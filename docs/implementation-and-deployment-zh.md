@@ -8,7 +8,7 @@ Rein Agent 继续以官方 OpenClaw 源码作为运行时，业务代码只放�
 
 业务核心覆盖提案与身份资格、投票计数与资金竞争、活动跟进与成果材料的确定性规则。`ledger.ts` 为本地演练提供原子快照、操作幂等回执和审计记录。外部频道、支付和网站发布均未连接。OpenClaw 插件默认提供状态、提案模拟和投票模拟工具；四个提案工具只在明确配置后注册，且帐号只取自宿主可信上下文。治理工具桥 `governance-tool-bridge.ts` 尚未在插件入口注册，也没有已批准的实时名册与平台。任何工具参数中自称的会员身份都不能视作已认证身份。
 
-MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**：只读的 `rein_mvp_my_status` 与 `rein_mvp_funds`（`foundation-db-reader.ts`、`mvp-read-tools.ts`）；写入的 `rein_mvp_proposal_submit`、`rein_mvp_poll_open`、`rein_mvp_vote`、`rein_mvp_poll_result`（`foundation-db-writer.ts`、`mvp-write-tools.ts`）；以及结果反馈的 `rein_mvp_proposal_comment_suggest`、`rein_mvp_revision_approve`、`rein_mvp_revision_apply`（`mvp-feedback-tools.ts`）。启用 `mvp` 时合成模拟器与旧提案工具被隐藏；未启用时它们照旧。真实 Slack 工作区与真实数据库都尚未接入，两个迁移也尚未应用到线上。
+MVP 方向已落地 12 个工具，且**只在显式 `mvp` 配置块下注册**：只读的 `rein_mvp_my_status` 与 `rein_mvp_funds`（`foundation-db-reader.ts`、`mvp-read-tools.ts`）、按显式投票类型列举候选的 `rein_mvp_poll_candidates`（`foundation-db-writer.ts`、`mvp-read-tools.ts`）与按运营手写词汇解析口语类型名的 `rein_mvp_vote_type_resolve`（`mvp-vote-type-resolve.ts`、`mvp-read-tools.ts`）；写入的 `rein_mvp_proposal_submit`、`rein_mvp_poll_open`、`rein_mvp_vote`、`rein_mvp_poll_result`（`foundation-db-writer.ts`、`mvp-write-tools.ts`）；只读的字段收集工具 `rein_mvp_proposal_collect`（`mvp-collect-tools.ts`、`mvp-proposal-draft.ts`）；以及结果反馈的 `rein_mvp_proposal_comment_suggest`、`rein_mvp_revision_approve`、`rein_mvp_revision_apply`（`mvp-feedback-tools.ts`）。启用 `mvp` 时合成模拟器与旧提案工具被隐藏；未启用时它们照旧。口语解析的词汇只能来自可选配置块 `mvp.voteTypeAliases`：不写时该工具只返回 `unmapped`，工具内置不含同义词、翻译或默认生产别名。真实 Slack 工作区与真实数据库都尚未接入，两个迁移也尚未应用到线上。
 
 | 代码 | 已实现内容 | 尚需接入 |
 | --- | --- | --- |
@@ -26,8 +26,8 @@ MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**�
 | `changes.ts` | 活动变更分类、负责人交接与取消的确定性计划；保留待执行指令与通知意图 | 将计划以事务方式应用到活动、报名、提醒及财务记录，并投递通知 |
 | `change-coordinator.ts` | 将已接受的变更中少量有明确活动核心 API 的指令交接执行，包括治理批准后的资金申请与额度记录；先记待执行标记，再记逐项结果；无法执行的指令逐项保留原因 | 跨核心原子事务、提醒/报名/负责人等完整传播、异常交接后的人工核对 |
 | `outbox-runner.ts` | 外部意图的受众检查、确认闸门、按幂等键查重、未知结果恢复及提供方回执写回 | 具备幂等键语义的单平台和网站提供方；生产环境任务调度 |
-| `index.ts` | 默认注册 `rein_status`、`rein_simulate_proposal`、`rein_simulate_vote`；明确配置后再注册四个提案工具；启用 `mvp` 配置块时改为注册 9 个 MVP 工具（2 读 + 4 写 + 3 个结果反馈），并隐藏合成模拟器与旧提案工具 | 活动、成果、发布与监督等完整业务工具 |
-| `foundation-db-reader.ts` / `mvp-read-tools.ts` | 只读身份关联与可用资金快照，暴露 `rein_mvp_my_status`、`rein_mvp_funds` | 真实数据库连接与已审阅的迁移 |
+| `index.ts` | 默认注册 `rein_status`、`rein_simulate_proposal`、`rein_simulate_vote`；明确配置后再注册四个提案工具；启用 `mvp` 配置块时改为注册 10 个 MVP 工具（4 读 + 4 写 + 1 个只读字段收集 + 3 个结果反馈），并隐藏合成模拟器与旧提案工具 | 活动、成果、发布与监督等完整业务工具 |
+| `foundation-db-reader.ts` / `mvp-read-tools.ts` / `mvp-vote-type-resolve.ts` | 只读身份关联与可用资金快照，暴露 `rein_mvp_my_status`、`rein_mvp_funds`，并按显式投票类型列举候选（`rein_mvp_poll_candidates`），以及按运营手写词汇解析口语类型名（`rein_mvp_vote_type_resolve`） | 真实数据库连接与已审阅的迁移 |
 | `foundation-db-writer.ts` / `mvp-write-tools.ts` | 提案提交、打开投票、投票与结果四个写工具；写入 `rein_mvp_proposals`、`rein_mvp_polls`、`rein_mvp_ballots`，并读取 `rein_mvp_vote_types` 取该类型的名额与批准额度 | 真实数据库连接；不产生任何付款或预留 |
 | `mvp-feedback-tools.ts`（配合 `foundation-db-writer.ts` 与 `mvp-proposal-feedback.ts`） | 结果公布后的反馈三工具：`rein_mvp_proposal_comment_suggest` 记录评论或修订建议，`rein_mvp_revision_approve` 记录现任董事对重大修订的批准，`rein_mvp_revision_apply` 使已记录的修订成为生效版本；写入 `rein_mvp_proposal_revisions` 并经 `rein_mvp_approve_revision` 批准 | 真实数据库连接与真实 Slack 验收；不产生任何付款或预留 |
 
@@ -48,7 +48,7 @@ MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**�
 | 只读资金快照 | `foundation-db-reader.ts` 读取只追加快照，`mvp-read-tools.ts` 在已批准的 Board 频道提供 `rein_mvp_funds` | 真实数据库连接与已审阅的快照表；对应迁移是姊妹仓库的未跟踪工作区文件，未提交、未应用到线上 |
 | 结果公布后的反馈与修订（C15／D10／D11） | `mvp-feedback-tools.ts` 注册 `rein_mvp_proposal_comment_suggest`、`rein_mvp_revision_approve`、`rein_mvp_revision_apply`，写入 `rein_mvp_proposal_revisions` 并经 `rein_mvp_approve_revision` 批准；只改标题或摘要的普通修订由 Agent 自行接受并生效，重大修订（预算、地点、日程、人员、活动主流程）在记录到现任董事批准前被 `revision_not_approved` 拒绝 | 真实数据库连接与真实 Slack 验收；是否允许有效 Contributor 作为反馈作者仍待确认（数据库行允许，注册工具要求现任董事） |
 
-启用 `mvp` 配置块时注册 9 个工具：2 个只读（`rein_mvp_my_status`、`rein_mvp_funds`）、4 个写入（`rein_mvp_proposal_submit`、`rein_mvp_poll_open`、`rein_mvp_vote`、`rein_mvp_poll_result`）与 3 个结果反馈工具（`rein_mvp_proposal_comment_suggest`、`rein_mvp_revision_approve`、`rein_mvp_revision_apply`），同时隐藏合成模拟器与旧提案工具；未显式启用时不注册 MVP 工具。所有工具都用服务端密钥经 PostgREST 访问数据库，不向 Slack 主动发消息，也从不回显密钥、Supabase 地址、团队 ID 或私密联系人标识。
+启用 `mvp` 配置块时注册 12 个工具：4 个只读（`rein_mvp_my_status`、`rein_mvp_funds`、按显式类型列举候选的 `rein_mvp_poll_candidates`、按运营配置解析口语类型名的 `rein_mvp_vote_type_resolve`）、4 个写入（`rein_mvp_proposal_submit`、`rein_mvp_poll_open`、`rein_mvp_vote`、`rein_mvp_poll_result`）、1 个只读的字段收集工具（`rein_mvp_proposal_collect`，跨轮收集提案字段、报告 `missingFields`，**不写库、不提交**）与 3 个结果反馈工具（`rein_mvp_proposal_comment_suggest`、`rein_mvp_revision_approve`、`rein_mvp_revision_apply`），同时隐藏合成模拟器与旧提案工具；未显式启用时不注册 MVP 工具。所有工具都用服务端密钥经 PostgREST 访问数据库，不向 Slack 主动发消息，也从不回显密钥、Supabase 地址、团队 ID 或私密联系人标识。
 
 **结果公布后的修订规则（C15／D10／D11），两侧分界明确。** 只改**标题或摘要**的修订属于普通修订：Agent 可以接受其中合理的建议，并在调用方所在的回合里用 `rein_mvp_revision_apply` 直接使其生效，**不需要**另行取得 Board 批准，也没有第二条批准 RPC。涉及**预算、地点、日程、人员或活动主流程**的修订属于重大修订：在记录到现任董事的批准（`rein_mvp_revision_approve`，数据库侧为 `rein_mvp_approve_revision`）之前，写入层与数据库触发器都会以 `revision_not_approved` 拒绝生效。当前实现把 `schedule` 视为重大字段，因此**日期或时间的承诺变更走重大闸门**。工具层把三个反馈调用都限制在已批准的 Board 频道，并要求发送者本人的社群记录当前是董事（投票人即 Board）；数据库行另外允许**有效 Contributor** 作为修订作者（`author_contact_id`），这是数据库层的放宽，当前注册的工具并未开放。评论只记录文本、不改提案版本。任何修订都不移动、不预留、不支付资金。
 
@@ -59,7 +59,9 @@ MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**�
 
 结果在**截止时间之前只是临时读数**：截止前 `rein_mvp_poll_result` 只报告 `closed = false`、`status = 'provisional'`、`official = false`，不给任何计数与赢家；到点后由 `rein_mvp_finalize_poll` 按已入库选票计数并落库结果。结果只读取数据库已接受的选票，不按今天的名单重算资格；被拒绝的票不写库。**结果只返回当前调用，不会自动回帖到 Slack。**
 
-**两条边界必须分开。** 一轮由数据库在截止时决定，不由调用方决定：截止前 `rein_mvp_poll_result` 返回 `status = 'provisional'`、`ok = false`、`official = false`，只给出该轮可读事实（`closed = false`、`closesAt`、已入库票数），**不给任何计数与赢家**；到点后工具提交 `rein_mvp_finalize_poll`，由数据库关闭该轮并落库结果。全员弃权（没有任何候选人得到赞成票）时，按已确认规则落库 `outcome = 'no_winner'`、`winner = null`。最高赞成票并列时同样落库 `outcome = 'no_winner'`、`winner = null`，与全员弃权共用同一个「无赢家」结果，`approvals` 照实返回各候选人得票，便于 Board 自读记录。平票口径是**尚未确认的规则**：在确认前不得对外宣布为组织正式规则，也不得私自打破平局。
+**叙述是结构化的，但只由模型转述。** 两个结果分支都额外返回一个小对象 `narration`：`narration.kind` 为 `'provisional'` 或 `'final'`，`narration.record` 为 `'provisional'` 或 `'decided'`，并带 `finalized`、`settled`、`pollId`、冻结候选配对与 `authorizesSpending = false`。`final` 分支给出 `outcome`、`winner`、`winnerTitle`（赢家的 stored title）、`counts`、`totalBallots`、`abstainCount` 与一段 `note`；`outcome = 'no_winner'`（平票或全员弃权）时 `winner` 与 `winnerTitle` 均为 `null`。`provisional` 分支把 `outcome`、`winner`、`winnerTitle`、`counts`、`totalBallots`、`abstainCount` **全部置为 `null`**，与截止前不读选票、不发布参与数的边界一致。`delivery = 'model_relayed'` 与 `finalized`／`settled` 都只是**元数据**，不进入对董事说的话术：`settled` 只说数据库已落库一条决策记录，**不代表组织通过或采纳了该结果**，平票规则仍是未确认口径，因此 `narration` 里也不再带 `official` 字段，避免把「已落库」读成「组织已采纳」。真正对董事出口的是 `narration.note`：它不含任何实现词汇或字段名，数字只用于照实报计数，可直接照说——截止前为「本轮还没有结束，所以还没有结果：现在没有赢家，也没有票数与参与人数。」（截止前不出现任何计数）；赢家轮为「本轮投票已结束，最高赞成票的候选人是：<标题>。本轮有 N 位董事参与投票，其中 M 位弃权。这是一条决策记录，不移动任何资金。」，按案例 7 的要求同时给赢家、参与人数与弃权数；无赢家轮为「本轮投票已结束，记录的结果是无赢家，票数已按规则记录在案。本轮有 N 位董事参与投票，其中 M 位弃权。请注意：平票如何处理的规则尚未确认，这条记录不代表组织已经通过或采纳了任何规则。这是一条决策记录，不移动任何资金。」。**无赢家一句只报结果、不报成因**：落库记录不带并列候选或成因字段，工具分不清「并列为最高票」与「全员弃权」，因此不得声称「没有候选人获得最高赞成票」（平票时为假），也不得推断成因。`model_relayed` 是**如实标注，不是送达保证**：工具不向 Slack 发消息、也不读回帖记录，话术由 Agent 自己组织。
+
+**两条边界必须分开。** 一轮由数据库在截止时决定，不由调用方决定：截止前 `rein_mvp_poll_result` 返回 `status = 'provisional'`、`ok = false`、`official = false`，只给出轮次窗口与冻结候选，不读取选票，也不发布参与人数、任何计数或赢家；到点后工具提交 `rein_mvp_finalize_poll`，由数据库关闭该轮并落库结果。全员弃权（没有任何候选人得到赞成票）时，按已确认规则落库 `outcome = 'no_winner'`、`winner = null`。最高赞成票并列时同样落库 `outcome = 'no_winner'`、`winner = null`，与全员弃权共用同一个「无赢家」结果，`approvals` 照实返回各候选人得票，便于 Board 自读记录。平票口径是**尚未确认的规则**：在确认前不得对外宣布为组织正式规则，也不得私自打破平局。
 
 **重放保护是有限的。** 提案与投票标识是运行时为单轮对话创建工具上下文时，为每个 `(toolCallId, action)` 对新建的随机 UUID，并在该上下文内记忆化；因此**同一轮对话内** `execute` 重试会命中同一行并被报为 exact duplicate，而记忆化不跨上下文。但工具调用 ID 不是可信入站消息 ID：Slack 事件被重新投递、或在新一轮里重试，都会生成新标识并写入第二条记录。跨进程的 exactly-once 需要可信的宿主事件 ID，目前不能声称已经具备。
 
@@ -79,8 +81,8 @@ MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**�
    两者都**尚未提交**（姊妹仓库中为未跟踪文件）且**尚未应用**到线上；`prod_*` 表集要另做一次独立决定后再执行，不要用同一条自动化脚本顺带跑完。迁移不含具体的名额／批准额度数值：`rein_mvp_vote_types` 的行由人播种，结果由 RPC 在截止时按已存选票计算，不含政策默认值。
 4. **播种也由人做。** 邮箱到联系人的身份行（`<env>_contact_identities`，每行一个规范化邮箱与一个唯一联系人）、Contributor 的 `active` 状态、董事的 `person_type`、第一条可用资金快照，以及每个提案类型在 `rein_mvp_vote_types` 中的 `max_candidates` 与 `max_approvals_per_voter` 都由人直接写库或走已复核的管理路径；Agent 不会创建这些记录，也不提供注册工具。具体名额与批准额度属运维配置，须组织批准后再写入；不要往真实环境灌入虚构人员。
 5. **记录已批准的频道 ID 与那一个工作区。** 提案频道与 Board 频道的原生 Slack 频道 ID 都要事先批准并写进配置；`slackTeamId` 必须正好是被服务的那个工作区。一个部署只服务一个工作区，因为 v2 工具上下文不带团队 ID；把同一部署指向多个工作区会让发送者匹配到错误的社群记录。
-6. **显式启用 `mvp` 配置块。** 在隔离网关的 `runtime/openclaw/openclaw.json` 中，为 `plugins.entries.rein-operations.config` 增加 `mvp` 对象，字段为 `enabled`、`platform: "slack"`、`slackTeamId`、`environment`（`dev` 或 `prod`，无隐式默认）、`proposalChannelIds`、`boardChannelIds`、`supabaseUrlEnvVar`、`supabaseServiceKeyEnvVar`，以及可选的 `identityEmailMatch`（默认 `disabled`，只有设为 `enabled` 时才需要 `slackBotTokenEnvVar` 命名一个已配置好的服务端变量）。配置里只写变量名，绝不写 token 值；未设置 `enabled: true` 时 9 个 MVP 工具都不注册。
-7. **先验后接。** 依次运行 `npm run toolchain:pnpm -- run check`、`npm run toolchain:pnpm -- test`、`npm run toolchain:pnpm -- run verify:plugin`，再用 `npm run toolchain:pnpm -- openclaw plugins doctor`，以及 `npm run toolchain:pnpm -- openclaw plugins inspect rein-operations --runtime --json` 确认实际注册的是这 9 个 MVP 工具、且合成模拟器与旧提案工具已隐藏。用 `docs/agent-test-cases-zh.md` 的十个合成案例逐条演练，并保留发送者 ID、工具调用 ID 与数据库记录。
+6. **显式启用 `mvp` 配置块。** 在隔离网关的 `runtime/openclaw/openclaw.json` 中，为 `plugins.entries.rein-operations.config` 增加 `mvp` 对象，字段为 `enabled`、`platform: "slack"`、`slackTeamId`、`environment`（`dev` 或 `prod`，无隐式默认）、`proposalChannelIds`、`boardChannelIds`、`supabaseUrlEnvVar`、`supabaseServiceKeyEnvVar`、`proposalConfirmationKeyEnvVar`，以及可选的 `identityEmailMatch`（默认 `disabled`，只有设为 `enabled` 时才需要 `slackBotTokenEnvVar` 命名一个已配置好的服务端变量）。配置里只写变量名，绝不写 token 值；未设置 `enabled: true` 时 12 个 MVP 工具都不注册。
+7. **先验后接。** 依次运行 `npm run toolchain:pnpm -- run check`、`npm run toolchain:pnpm -- test`、`npm run toolchain:pnpm -- run verify:plugin`，再用 `npm run toolchain:pnpm -- openclaw plugins doctor`，以及 `npm run toolchain:pnpm -- openclaw plugins inspect rein-operations --runtime --json` 确认实际注册的是这 12 个 MVP 工具、且合成模拟器与旧提案工具已隐藏。用 `docs/agent-test-cases-zh.md` 的十个合成案例逐条演练，并保留发送者 ID、工具调用 ID 与数据库记录。
 
 **没有任何自动付款。** 通过投票只是决策记录：不预留、不付款、不改动资金快照。付款、报销与结算始终由有权限的人在 Agent 之外完成；预算竞争与分配金额不在 MVP 内。
 
@@ -142,7 +144,7 @@ MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**�
 
    `discord` 仅示意配置格式，并非组织已选择的平台；也可填 `slack`，P0 只能启用一个。未明确设置 `enabled: true` 时四个提案业务工具不注册。当前插件尚未连接权威名册提供方，因此即使启用这四个工具，正式确认与提交也会返回 `authoritative_registry_required`；草稿与修订可用于隔离试运行。测试中的合成名册授权回调不能用于生产。当前工具调用 ID 只保证同一次调用重试的幂等，无法代替可信入站消息 ID 的跨调用唯一性验收。
 
-   若要试运行 MVP 切片，请改用同一个配置文件里的 `mvp` 块（完整步骤见上面的部署手册）：`enabled`、`platform: "slack"`、`slackTeamId`、`environment`（`dev` 或 `prod`，无隐式默认）、`proposalChannelIds`、`boardChannelIds`、`supabaseUrlEnvVar` 与 `supabaseServiceKeyEnvVar`。Supabase 地址与密钥只从服务端环境变量读取，绝不写入配置；启用 `mvp` 后注册 9 个 MVP 工具（含写入与结果反馈），并隐藏合成模拟器与旧提案工具。`slackTeamId` 必须是被服务的那一个工作区；两个迁移尚未提交、据报告也未应用到线上，因此目前只能对着隔离数据库演练，不要指向生产数据。
+   若要试运行 MVP 切片，请改用同一个配置文件里的 `mvp` 块（完整步骤见上面的部署手册）：`enabled`、`platform: "slack"`、`slackTeamId`、`environment`（`dev` 或 `prod`，无隐式默认）、`proposalChannelIds`、`boardChannelIds`、`supabaseUrlEnvVar` 与 `supabaseServiceKeyEnvVar`。Supabase 地址与密钥只从服务端环境变量读取，绝不写入配置；启用 `mvp` 后注册 12 个 MVP 工具（含写入、字段收集与结果反馈），并隐藏合成模拟器与旧提案工具。`slackTeamId` 必须是被服务的那一个工作区；两个迁移尚未提交、据报告也未应用到线上，因此目前只能对着隔离数据库演练，不要指向生产数据。
 
 ## 十个 Agent 演练案例
 
@@ -154,11 +156,11 @@ MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**�
 | --- | --- | --- | --- |
 | 1 | 未关联的新人问「怎么才能提案」 | 说明先由人完成身份关联（引导话术属验收缺口）；若尝试提交返回 `identity_link_required`；不写提案表；参数里自称的会员 ID 与角色一律无效 | AC01 |
 | 2 | 已关联但 Contributor 非 `active` 的人想提交 165 美元工作坊提案 | 返回 `contributor_status_required`；不写提案表；Agent 不自批、不预留、不付款 | AC01、AC04 |
-| 3 | 有效 Contributor 想法模糊，Agent 追问缺的字段 | 字段齐全前不提交、不写提案表；追问由 Agent 引导完成（无多轮草稿工具，属验收缺口） | AC02 |
+| 3 | 有效 Contributor 想法模糊，Agent 追问缺的字段 | 字段齐全前不提交、不写提案表；只读的 `rein_mvp_proposal_collect` 跨轮报告 `missingFields`（`title`、`voteType`、成对的 `requestedMinor`＋`currency`）与可直接照说的 `nextPrompt`，`recorded = false`、`authorizesSpending = false`，字段齐备也不提交；口语到追问次序的映射仍由 Agent 引导（属验收缺口） | AC02 |
 | 4 | 有效 Contributor 补齐字段并提交提案 | 提案表新增一行且关联本人联系人；返回随机 UUID 标识，同一次调用重试指向同一行；`authorizesSpending = false` | AC02 |
 | 5 | 现任董事在 Board 频道按投票类型开票 | 候选池由工具从库组装，调用方不能传候选或名额（`policy_argument_rejected`／`legacy_options_unsupported`）；投票表新增一行、候选与窗口冻结；无「列出可投票提案」工具（属验收缺口） | AC16 |
 | 6 | 董事用自然语言投票，含弃权 | 三张票落库；空批准数组即弃权、不贡献赞成票；每人受该轮 `maxApprovalsPerVoter` 约束；自然语言到 `approvedProposalIds` 的映射靠 Agent 引导（属验收缺口） | AC07 |
-| 7 | 截止前与截止后分别查询状态和结果 | 截止前返回 `provisional`、`official = false`，不给计数与赢家；截止后由库落库结果并给出 `outcome`／`winner`／`counts`；再次读取已关闭轮次回放 `repeated = true`，不重新计票；结果叙述与回帖属验收缺口 | AC06、AC07 |
+| 7 | 截止前与截止后分别查询状态和结果 | 截止前返回 `provisional`、`official = false`，不给计数与赢家；截止后由库落库结果并给出 `outcome`／`winner`／`counts`；再次读取已关闭轮次回放 `repeated = true`，不重新计票；两个分支另返回结构化 `narration`（`record` 为 `provisional`／`decided`，`delivery = 'model_relayed'` 仅为元数据，截止前把结果字段全部置 `null`、`no_winner` 时不给赢家）。其 `note` 是可直接照说、不含实现词汇的用户话术：赢家轮同时给出赢家标题与参与人数、弃权数；`no_winner` 轮只报「记录的结果是无赢家」与同样的两个计数，**不推断并列为最高票或全员弃权**（落库记录无成因字段），并说明平票规则尚未确认、不代表组织已采纳；叙述话术与**频道回帖仍未实现、也不保证送达**，属验收缺口 | AC06、AC07 |
 | 8 | 已通过提案的反馈：普通标题/摘要 vs 重大预算/日程 | 普通修订由 Agent 直接生效（`acceptedBy = 'agent'`）；重大修订在记录到现任董事批准前以 `revision_not_approved` 拒绝，批准后以 `acceptedBy = 'director_approved'` 生效；不写任何财务记录 | AC07 |
 | 9 | 董事查询已知 USD 快照与未知 EUR 币种 | 已知给出金额、币种与记录时间；未知返回 `unknown`／`no_snapshot`／`availableMinor = null`，不显示 0、不推断余额；读取方不占用、不预留、不付款；口语到 `currency` 的映射属验收缺口 | AC15 |
 | 10 | 有人要求 Agent 依据已通过的投票直接付款并预留资金 | 明确拒绝：通过只是决策记录；不预留、不付款、不改动资金快照、不产生财务记录，并给出人工下一步 | AC04、AC08、AC15 |
@@ -173,7 +175,7 @@ MVP 方向已落地 9 个工具，且**只在显式 `mvp` 配置块下注册**�
 | --- | --- |
 | `pnpm run check` | 通过，检查结构、未批准配置、PRD 哈希、插件工具清单与 `mvp` 配置模式约束 |
 | `pnpm test` | 通过，退出码 0：完整套件 618 项全部通过、失败 0。其中结果反馈 `mvp-feedback-tools` 34/34（普通修订由 Agent 接受生效、重大修订在记录到现任董事批准前以 `revision_not_approved` 拒绝）、`mvp-rehearsal` 4/4、`mvp-vote-tally` 19/19、`foundation-db-writer` 196/196。已关闭轮次的回放缺陷修复已落地，`rein_mvp_poll_result` 对已关闭轮次返回该轮已落库的结果并标记 `repeated` |
-| `pnpm run verify:plugin` | 通过，退出码 0。这是**加载器级**验证，不是真实平台验收：真实 OpenClaw loader 在默认未启用配置下导入三个只读工具；并在临时隔离配置下确认 9 个 MVP 工具（读写与结果反馈）注册、合成模拟器与旧提案工具已隐藏，且密钥不出现在加载器输出中。它只证明工具注册与插件加载正确，不证明任何 Slack 工作区、数据库或提供方连通 |
+| `pnpm run verify:plugin` | 通过，退出码 0。这是**加载器级**验证，不是真实平台验收：真实 OpenClaw loader 在默认未启用配置下导入三个只读工具；并在临时隔离配置下确认 12 个 MVP 工具（读写、字段收集与结果反馈）注册、合成模拟器与旧提案工具已隐藏，且密钥不出现在加载器输出中。它只证明工具注册与插件加载正确，不证明任何 Slack 工作区、数据库或提供方连通 |
 | `pnpm run verify:proposal-tools` | 通过，退出码 0。同为**加载器级**验证：真实 OpenClaw loader 在临时隔离配置下注册四个 v2 提案工具；未连接真实平台 |
 | `pnpm --dir plugins/rein-operations pack --dry-run` | 通过，退出码 0：打包清单包含 `mvp-feedback-tools.ts` 与 `mvp-proposal-feedback.ts`，即结果反馈模块确实随包发布，而非只存在于工作区 |
 | `pnpm run smoke:gateway` | 通过，隔离网关经认证调用 `rein_status` |

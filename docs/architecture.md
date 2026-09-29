@@ -50,11 +50,18 @@ proposal, governance, activity, change, oversight and outbox modules can be exer
 budgets, website publishing and production adapters remain pending. A manifest declaration is not
 an authorization check.
 
-An explicit `mvp` configuration block instead registers two database-backed read tools,
-`rein_mvp_my_status` and `rein_mvp_funds`, and suppresses the synthetic simulators and the legacy
-proposal bridge. They read identity links and available-funds snapshots through
-`foundation-db-reader.ts`, are read-only, and fail closed when `mvp.enabled` is absent or false. No
-live database is connected yet.
+An explicit `mvp` configuration block instead registers four database-backed read tools,
+`rein_mvp_my_status`, `rein_mvp_funds`, `rein_mvp_poll_candidates` and `rein_mvp_vote_type_resolve`,
+plus the read-only field-collection tool `rein_mvp_proposal_collect`, and suppresses the synthetic
+simulators and the legacy proposal bridge. The status and funds reads go through
+`foundation-db-reader.ts`; the candidate listing reads the configured type table and the proposals of
+one explicitly named type, and the phrase resolver matches only the display names and aliases the
+operator wrote in `mvp.voteTypeAliases`, by exact equality after normalization, with several matches
+reported as ambiguous and none as unmapped rather than guessed. The field-collection tool gathers the
+fields a proposer has given so far, reports which a submit still needs, and writes nothing: it never
+submits, even when every required field is present, and its optional draft token carries the
+collected fields under its own key and prefix rather than acting as a submit confirmation. All are
+read-only and fail closed when `mvp.enabled` is absent or false. No live database is connected yet.
 
 Nothing else is registered. The other deterministic modules, including the approve-only
 tally, the weighted governance rounds and the activity, change, oversight and outbox modules, are
@@ -85,10 +92,10 @@ flowchart LR
 
 | MVP step | Local code today | Still required |
 | --- | --- | --- |
-| Slack identity | `registry-snapshot.ts` validates a supplied snapshot and its account links; `request-context.ts` binds a host sender; `foundation-db-reader.ts` and `mvp-read-tools.ts` resolve a sender. Under D13 that resolver matches the sender's Slack profile email against exactly one `<env>_contact_identities` row at each request when it is on, with no persisted link and with a revoked or conflicting link row kept only as a veto. The resolver exists in `slack-email-lookup.ts` plus the reader's email-first path and is covered by local tests, but it is opt-in and off by default (`mvp.identityEmailMatch`), and the `users:read` / `users:read.email` bot scopes and bot token it needs are not installed or configured, so by default the reader still resolves against the identity-link table. | The installed bot scopes, a configured bot token, the resolver enabled, a Slack app, approved workspace and channel IDs, and the reviewed identity records. The migration that adds it is uncommitted and, as reported, not applied to the live project. |
+| Slack identity | `registry-snapshot.ts` validates a supplied snapshot and its account links; `request-context.ts` binds a host sender; `foundation-db-reader.ts` and `mvp-read-tools.ts` resolve a sender. Under D13 that resolver matches the sender's Slack profile email against exactly one `<env>_contact_identities` row at each request when it is on, with no persisted link and with a revoked or conflicting link row kept only as a veto. The resolver exists in `slack-email-lookup.ts` plus the reader's email-first path and is covered by local tests, but it is opt-in and off by default (`mvp.identityEmailMatch`), and the `users:read` / `users:read.email` bot scopes and bot token it needs are not installed or configured, so by default the reader still resolves against the identity-link table. | The installed bot scopes, a configured bot token, the resolver enabled, a Slack app, approved workspace and channel IDs, and the reviewed identity records. The migration that adds the identity table is committed in the sibling repository `tempest2023/ReinProtocolFoundation` at `4bd5ce8`, but not applied to the live project. |
 | Contributor proposal | `proposals.ts` and `proposal-store.ts` with the optional proposal bridge. | A Slack conversation wired to the bridge plus the database-backed active-Contributor source. |
-| Board approval vote and result | `mvp-write-tools.ts` registers `rein_mvp_poll_open`, `rein_mvp_vote` and `rein_mvp_poll_result`; `mvp-vote-tally.ts` counts a frozen eligible list at one equal weight per member; `governance.ts` holds the older weighted round model. The registered tools still take a curator-supplied option list and do not assemble a candidate pool, apply a per-type candidate cap or enforce per-type approval budgets. | The plugin and schema update for the confirmed approve-only rule (C08, C14, C15), an approved voter list, and confirmation of the highest-count tie rule. No tool posts to Slack, so the result returns to the calling turn only. |
-| Read-only funds snapshot | `foundation-db-reader.ts` reads the append-only snapshot table and `mvp-read-tools.ts` exposes `rein_mvp_funds` to approved Board channels. | A live database connection and the reviewed snapshot table, whose migration is uncommitted and, as reported, not applied to the live project. |
+| Board approval vote and result | `mvp-write-tools.ts` registers `rein_mvp_poll_open`, `rein_mvp_vote` and `rein_mvp_poll_result`. The round takes its candidate cap from the stored vote type and the tool reads the candidate pool from the database itself, so no caller supplies candidates, a cap or an option label; an options-only call is refused with `legacy_options_unsupported`. `rein_mvp_vote` accepts `approvedProposalIds` only, bounded by the poll's own `maxApprovalsPerVoter`, and an empty list is the abstention; the database freezes the candidate list and both limits at insert time. `mvp-vote-tally.ts` counts a frozen eligible list at one equal weight per member, and `governance.ts` holds the older weighted round model that stays unregistered. | An approved voter list and confirmation of the highest-count tie rule. No tool posts to Slack, so the result returns to the calling turn only. |
+| Read-only funds snapshot | `foundation-db-reader.ts` reads the append-only snapshot table and `mvp-read-tools.ts` exposes `rein_mvp_funds` to approved Board channels. | A live database connection and the reviewed snapshot table, whose migration is committed in the sibling repository `tempest2023/ReinProtocolFoundation` at `4bd5ce8`, but not applied to the live project. |
 
 Weighted rounds, quorum, recusal, competing-budget allocation, payments, activity spaces, reminders,
 articles, website publication and oversight are deferred from the MVP. Their local modules stay

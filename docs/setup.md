@@ -146,11 +146,16 @@ npm run toolchain:pnpm -- openclaw plugins doctor
 manifest. With no `mvp` block configured, expect three tools - `rein_status`,
 `rein_simulate_proposal` and `rein_simulate_vote` - and no live business action. Configuring the
 optional `proposalTools` block adds the four legacy proposal tools; configuring `mvp` instead
-registers the nine MVP tools and hides both the simulators and the legacy proposal tools. The nine
-are `rein_mvp_my_status`, `rein_mvp_funds`, `rein_mvp_proposal_submit`, `rein_mvp_poll_open`,
-`rein_mvp_vote`, `rein_mvp_poll_result`, `rein_mvp_proposal_comment_suggest`,
-`rein_mvp_revision_approve` and `rein_mvp_revision_apply`. `verify:plugin` checks all of this through
-the real loader; `verify:proposal-tools` does the same for the four v2 proposal tools.
+registers the twelve MVP tools and hides both the simulators and the legacy proposal tools. The
+twelve are `rein_mvp_my_status`, `rein_mvp_funds`, `rein_mvp_poll_candidates`,
+`rein_mvp_vote_type_resolve`, `rein_mvp_proposal_submit`, `rein_mvp_poll_open`, `rein_mvp_vote`,
+`rein_mvp_poll_result`, `rein_mvp_proposal_collect`, `rein_mvp_proposal_comment_suggest`,
+`rein_mvp_revision_approve` and `rein_mvp_revision_apply`. The read-only field-collection tool takes
+the fields a proposer has given so far and reports what a submit still needs; it writes nothing and
+never submits. The candidate read takes an explicit vote type, and the phrase resolver
+matches only the operator-authored `mvp.voteTypeAliases` vocabulary, so an unconfigured block
+resolves nothing. `verify:plugin` checks all of this through the real loader;
+`verify:proposal-tools` does the same for the four v2 proposal tools.
 
 ## 6. Run the gateway locally
 
@@ -215,6 +220,7 @@ plugin config names server environment variables rather than carrying credential
     "boardChannelIds": ["APPROVED_BOARD_CHANNEL_ID"],
     "supabaseUrlEnvVar": "REIN_SUPABASE_URL",
     "supabaseServiceKeyEnvVar": "REIN_SUPABASE_SERVICE_KEY",
+    "proposalConfirmationKeyEnvVar": "REIN_PROPOSAL_CONFIRMATION_KEY",
     "identityEmailMatch": "disabled",
     "slackBotTokenEnvVar": "REIN_SLACK_BOT_TOKEN"
   }
@@ -226,6 +232,21 @@ be the single workspace this installation serves. Enable this only against an is
 two migrations are not applied to any live environment. The full reviewed sequence, including the
 human migration and seeding steps, is in the
 [deployment runbook](implementation-and-deployment-zh.md).
+
+All three `*EnvVar` fields name server environment variables; the values are read from the server
+process and never stored in plugin config, results or logs. Set them on the deployment side:
+
+- `REIN_SUPABASE_URL` is the bare project URL. It must be `https`, except for a loopback address
+  (`http://localhost` or `http://127.0.0.1`) during local development, so the key is never sent over
+  a plaintext network hop.
+- `REIN_SUPABASE_SERVICE_KEY` is the server-only Supabase key. Both key generations work: a legacy
+  `service_role` JWT is presented in `apikey` and `Authorization: Bearer`, while a modern
+  `sb_secret_` key is presented in `apikey` only, because Supabase rejects it as a bearer token.
+- `REIN_PROPOSAL_CONFIRMATION_KEY` is a random server-only secret of at least 32 bytes, used to sign
+  the short-lived proposal confirmation token. Generate it once per deployment, for example with
+  `openssl rand -base64 48`, keep it out of the repository, and rotate it only if it may have leaked:
+  rotating invalidates any confirmation prepared before the rotation, which the proposer can simply
+  re-prepare.
 
 ### Slack identity email match (opt-in, disabled by default)
 
@@ -252,6 +273,40 @@ Enabling it is four human steps; none of them is an Agent action:
 The token is read from the server process only and never appears in plugin config, a status, a
 result or a log. The lookup calls `users.info` for the trusted sender alone, and a profile from
 another team is refused.
+
+### Proposal author confirmation
+
+A stored proposal must be the version its author confirmed (PRD §2.3 step 2). Because the MVP
+proposal table has no draft status or confirmation column, the registered
+`rein_mvp_proposal_submit` tool enforces this in two steps instead of storing a draft row:
+
+1. The first call, without `confirmationToken`, writes nothing and returns `status: "prepared"` with
+   the canonical proposal text (`prepared`), a short-lived `confirmationToken`, and its `expiresAt`.
+2. The Agent reads that text back to the proposer. Only after the proposer explicitly agrees does it
+   call the tool again with `confirmationToken` returned unchanged and
+   `confirmPronouncedByAuthor: true`.
+
+The token is an AES-256-GCM encryption of the proposer and the exact proposal fields, keyed from the
+server-only signing secret through HKDF with an explicit domain separation label, and carrying a
+fresh 12-byte nonce. The expiry, the token version and the proposer binding are authenticated as
+additional data, so the token cannot be re-dated or re-aimed at another author, and no readable part
+of it names the proposer or repeats the proposal text: the payload is not legible in a chat
+transcript. Changing the title, the type, the amount or the currency after the preview is refused
+with `proposal_confirmation_mismatch`, an expired token with `proposal_confirmation_expired`, a
+missing statement or token with `proposal_confirmation_required`, and a token the server did not
+mint, a re-dated one or another author's one with `proposal_confirmation_invalid`. The proposal
+identifier is derived from the confirmed text, so re-confirming the same version returns the same
+record instead of inserting a second proposal.
+
+Encryption preserves length rather than shrinking it, so the token can be larger than the text it
+carries, and the confirmation token's own schema cap is a measured bound over the longest legal
+payload in the widest encoding rather than the proposal text's 4000-character summary cap. A payload
+that could not be sealed into a token of that size is refused before a token is minted, so a caller
+never receives a token the confirm phase would reject.
+
+The conversation is the requirement: the proposer has to confirm the prepared text. The token and
+the boolean are only the technical gate that stops a tool call from standing in for that
+confirmation.
 
 ## Before any real operation
 

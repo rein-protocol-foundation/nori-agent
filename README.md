@@ -19,12 +19,13 @@ Deterministic business modules plus a local ledger support development rehearsal
 
 The confirmed P0 MVP is one Slack vertical slice: link a Slack account to a community record, submit a
 simple Contributor proposal, run a simple Board vote with a posted result, and read a funds snapshot.
-Six MVP tools exist against the organization's own database — `rein_mvp_my_status` and
-`rein_mvp_funds` are read-only, and `rein_mvp_proposal_submit`, `rein_mvp_poll_open`, `rein_mvp_vote`
-and `rein_mvp_poll_result` write proposals, polls and ballots. They register **only** when an explicit
-`mvp` config block enables them, and enabling it hides the simulators and the legacy proposal tools.
-Two database migrations for that slice exist locally in the sibling Foundation repository and neither
-is applied to a live environment.
+Seven MVP tools exist against the organization's own database — `rein_mvp_my_status` and
+`rein_mvp_funds` are read-only, the read-only `rein_mvp_proposal_collect` gathers a proposal's fields
+over several turns without writing anything, and `rein_mvp_proposal_submit`, `rein_mvp_poll_open`,
+`rein_mvp_vote` and `rein_mvp_poll_result` write proposals, polls and ballots. They register **only**
+when an explicit `mvp` config block enables them, and enabling it hides the simulators and the legacy
+proposal tools. Two database migrations for that slice exist locally in the sibling Foundation
+repository and neither is applied to a live environment.
 
 No Slack workspace, Discord, Foundation website or real member data is connected, and no live database
 is wired. A passed vote is a decision record: payments, reservations and publishing are not enabled,
@@ -36,7 +37,7 @@ oversight remain deferred. See the [implementation and deployment record](docs/i
 | Path | Purpose |
 | --- | --- |
 | `vendor/openclaw` | Official OpenClaw source as a git submodule, pinned to one reviewed commit. Upstream-owned; use it, do not edit it. |
-| `plugins/rein-operations` | Rein-owned business modules; three default status/simulation tools, four proposal tools, and nine MVP Slack tools (two read, four write, three result-feedback) that register only with explicit platform/channel/storage configuration. |
+| `plugins/rein-operations` | Rein-owned business modules; three default status/simulation tools, four proposal tools, and ten MVP Slack tools (two read, four write, one read-only field-collection, three result-feedback) that register only with explicit platform/channel/storage configuration. |
 | `workspace/` | OpenClaw-compatible agent workspace template: identity, policy and avatar. |
 | `config/operations.example.json` | Proposed business configuration. Not native OpenClaw config, and nothing loads it. |
 | `scripts/` | Local bootstrap, CLI wrapper and upstream update helpers. |

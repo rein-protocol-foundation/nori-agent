@@ -115,6 +115,19 @@ time, so D04, D08 and D09 now have a registered code path. The concrete cap and 
 values are still operator configuration, and no live database or Slack workspace has exercised any
 of it.
 
+The multi-turn half of step 2 now has a registered path as well. PRD §2.3 step 2 asks the Agent to
+collect the missing fields of a vague idea before anything is submitted, and until 2026-09-27 that
+collection was the agent's own prose with no tool behind it. The read-only
+`rein_mvp_proposal_collect` (`mvp-collect-tools.ts`, `mvp-proposal-draft.ts`) closes that gap: it
+takes the fields a proposer has already given, reports the exact `missingFields` a submit still
+requires, and returns a short prompt to ask next. It writes nothing and never submits, even when
+every required field is present, so it cannot stand in for the prepare/confirm submit that PRD §2.3
+step 2 also requires. Its optional draft token carries the collected fields under its own key and
+prefix, so it is not a submit confirmation and neither token is accepted as the other. An
+`approximateWhen` the proposer gives in their own words is carried as advice only: the proposal table
+has no schedule column, so it is not a stored field and has to be confirmed inside the summary
+before submit.
+
 Feedback revisions after a result have a registered path too:
 `rein_mvp_proposal_revisions` records a comment or a suggested revision, and a revision that moves a
 material field is refused with `revision_not_approved` until a current director records an approval
@@ -192,7 +205,7 @@ All items below are unresolved. PRD suggestions remain suggestions.
 | The MVP voting window length | First real vote |
 | Tie rule when the highest approval count is shared | First real vote that ties |
 | Who may see an individual ballot versus the published result | First real vote |
-| Whether the local migration at the sibling repo `BeneficenceProtocol/supabase/migrations/20260924094436_rein_slack_identity_and_fund_snapshots.sql` is reviewed, committed and applied to the live `dev_*` and `prod_*` tables | First real Slack link and funds read |
+| Whether the two MVP migrations in the sibling repo `tempest2023/ReinProtocolFoundation` (`supabase/migrations/20260924094436_rein_slack_identity_and_fund_snapshots.sql` and `supabase/migrations/20260924095705_rein_mvp_proposals_polls_ballots.sql`) are reviewed, merged and applied to the live `dev_*` and `prod_*` tables. They are committed at `4bd5ce8` on branch `tempest/agent-mvp-schema-and-welcome-email` with pgTAP coverage, but not yet merged or applied to any live environment. | First real Slack link and funds read |
 | Installing the `users:read` and `users:read.email` bot scopes on the governance app, configuring its bot token, and enabling the implemented, opt-in D13 email resolver (`mvp.identityEmailMatch`) | Enabling the opt-in Slack identity path |
 | Zero-budget activity scope and exception authority | Automatic approval |
 | Cadence, timezone and notification lead time | Selection rounds |

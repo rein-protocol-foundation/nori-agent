@@ -35,7 +35,8 @@ assert.deepEqual(manifest.contracts.tools, [
   'rein_status', 'rein_simulate_vote', 'rein_simulate_proposal',
   'rein_proposal_create', 'rein_proposal_revise', 'rein_proposal_confirm', 'rein_proposal_submit',
   'rein_mvp_my_status', 'rein_mvp_funds',
-  'rein_mvp_proposal_submit', 'rein_mvp_poll_open', 'rein_mvp_vote', 'rein_mvp_poll_result',
+  'rein_mvp_poll_candidates', 'rein_mvp_vote_type_resolve',
+  'rein_mvp_proposal_submit', 'rein_mvp_poll_open', 'rein_mvp_vote', 'rein_mvp_poll_result', 'rein_mvp_proposal_collect',
   'rein_mvp_proposal_comment_suggest', 'rein_mvp_revision_approve', 'rein_mvp_revision_apply',
 ]);
 // The MVP read slice registers only from explicit configuration, and it names server environment
@@ -44,10 +45,10 @@ const mvpSchema = manifest.configSchema.properties.mvp;
 assert.equal(mvpSchema.additionalProperties, false, 'mvp config block must reject unknown keys');
 assert.deepEqual(Object.keys(mvpSchema.properties).sort(), [
   'boardChannelIds', 'enabled', 'environment', 'identityEmailMatch', 'platform',
-  'proposalChannelIds', 'slackBotTokenEnvVar', 'slackTeamId',
-  'supabaseServiceKeyEnvVar', 'supabaseUrlEnvVar',
+  'proposalChannelIds', 'proposalConfirmationKeyEnvVar', 'slackBotTokenEnvVar', 'slackTeamId',
+  'supabaseServiceKeyEnvVar', 'supabaseUrlEnvVar', 'voteTypeAliases',
 ]);
-for (const field of ['supabaseUrlEnvVar', 'supabaseServiceKeyEnvVar', 'slackBotTokenEnvVar']) {
+for (const field of ['supabaseUrlEnvVar', 'supabaseServiceKeyEnvVar', 'proposalConfirmationKeyEnvVar', 'slackBotTokenEnvVar']) {
   assert.match(mvpSchema.properties[field].description, /environment variable/i, `mvp.${field} must name a server environment variable`);
 }
 // Email-first identity matching is opt-in and off by default, so the Slack bot token it needs is
@@ -70,7 +71,75 @@ for (const p of ['mvp-read-tools.ts', 'mvp-write-tools.ts', 'mvp-feedback-tools.
 }
 assert.ok(existsSync(resolve(root, 'plugins/rein-operations/mvp-read-tools.ts')), 'Missing plugins/rein-operations/mvp-read-tools.ts');
 assert.ok(pluginPackage.files.includes('mvp-read-tools.ts'), 'package files must ship mvp-read-tools.ts');
+// Spoken-name resolution is operator configuration, not a built-in dictionary: the matcher may
+// carry no synonym, translation or production mapping of its own, so both the pure resolver and the
+// tool that wires it must stay free of any non-ASCII label literal.
+assert.ok(existsSync(resolve(root, 'plugins/rein-operations/mvp-vote-type-resolve.ts')), 'Missing plugins/rein-operations/mvp-vote-type-resolve.ts');
+assert.ok(pluginPackage.files.includes('mvp-vote-type-resolve.ts'), 'package files must ship mvp-vote-type-resolve.ts');
+for (const p of ['mvp-vote-type-resolve.ts', 'mvp-read-tools.ts']) {
+  assert.ok(
+    !/[\u0080-\uffff]/.test(read(`plugins/rein-operations/${p}`)),
+    `${p} must not embed a hardcoded label, synonym or translation; the operator writes the vocabulary`,
+  );
+}
+assert.ok(
+  read('plugins/rein-operations/mvp-read-tools.ts').includes("'./mvp-vote-type-resolve.ts'"),
+  'mvp-read-tools.ts must resolve phrases through mvp-vote-type-resolve.ts',
+);
+assert.ok(
+  read('plugins/rein-operations/mvp-read-tools.ts').includes('voteTypeAliases'),
+  'mvp-read-tools.ts must read the operator-authored voteTypeAliases block',
+);
 assert.ok(pluginPackage.files.includes('foundation-db-reader.ts'), 'package files must ship foundation-db-reader.ts');
+// The proposal confirmation token is minted and verified by this module, and the tool that needs it
+// must ship alongside the writer it guards.
+assert.ok(existsSync(resolve(root, 'plugins/rein-operations/mvp-proposal-confirmation.ts')), 'Missing plugins/rein-operations/mvp-proposal-confirmation.ts');
+assert.ok(pluginPackage.files.includes('mvp-proposal-confirmation.ts'), 'package files must ship mvp-proposal-confirmation.ts');
+// Multi-turn field collection is read-only. Its draft token is sealed under its own key and prefix,
+// so it is a separate domain from the submit confirmation: neither tool accepts the other's token,
+// and the collection tool must ship alongside the module that seals its own token.
+assert.ok(existsSync(resolve(root, 'plugins/rein-operations/mvp-proposal-draft.ts')), 'Missing plugins/rein-operations/mvp-proposal-draft.ts');
+assert.ok(existsSync(resolve(root, 'plugins/rein-operations/mvp-collect-tools.ts')), 'Missing plugins/rein-operations/mvp-collect-tools.ts');
+for (const p of ['mvp-proposal-draft.ts', 'mvp-collect-tools.ts']) {
+  assert.ok(pluginPackage.files.includes(p), `package files must ship ${p}`);
+}
+assert.ok(read('plugins/rein-operations/index.ts').includes('./mvp-collect-tools.ts'), 'index.ts must register the MVP proposal collection tool');
+{
+  const collect = read('plugins/rein-operations/mvp-collect-tools.ts');
+  // The collection path writes nothing: no submit call, no database write method, and the answer
+  // always states that nothing was recorded and that no spending is authorized.
+  assert.ok(
+    !/submitProposal|createPoll|castBallot|finalizePoll/.test(collect),
+    'mvp-collect-tools.ts must not reach a write path',
+  );
+  assert.ok(
+    /recorded: false/.test(collect) && /authorizesSpending: false/.test(collect),
+    'every collected answer must state that nothing was recorded and no spending is authorized',
+  );
+  // The draft domain must be its own prefix and version, and must derive its own key, so a submit
+  // confirmation and a draft token can never be read as each other.
+  const draft = read('plugins/rein-operations/mvp-proposal-draft.ts');
+  assert.ok(/DRAFT_TOKEN_PREFIX = 'rein_mvp_draft'/.test(draft) && /DRAFT_TOKEN_VERSION = 'rpd1'/.test(draft), 'the draft token must carry its own prefix and version');
+  assert.ok(
+    /rein\.mvp\.proposal-draft\.hkdf-salt-rpd1/.test(draft) &&
+      /rein\.mvp\.proposal-draft\.aes-256-gcm-rpd1/.test(draft),
+    'the draft token must derive its own key with its own salt and label',
+  );
+  assert.ok(
+    /MAX_DRAFT_DOCUMENT_BYTES/.test(draft) && /COLLECT_TOKEN_CAP/.test(draft),
+    'the draft token must keep a size fence tied to the cap its schema advertises',
+  );
+}
+assert.ok(
+  read('plugins/rein-operations/mvp-write-tools.ts').includes('./mvp-proposal-confirmation.ts'),
+  'mvp-write-tools.ts must verify the author confirmation through mvp-proposal-confirmation.ts',
+);
+for (const p of ['plugins/rein-operations/mvp-proposal-confirmation.ts', 'plugins/rein-operations/mvp-write-tools.ts']) {
+  assert.ok(
+    !/(eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9_]{8,})/.test(read(p)),
+    `${p} must not contain a credential literal`,
+  );
+}
 assert.ok(read('plugins/rein-operations/index.ts').includes('./mvp-read-tools.ts'), 'index.ts must register the MVP read tools');
 for (const p of ['mvp-write-tools.ts', 'foundation-db-writer.ts', 'mvp-vote-tally.ts']) {
   assert.ok(

@@ -9,18 +9,22 @@ The strict P0 MVP is the four steps in [PRD §2.3](PRD-agent-community-operation
 AC01–AC04, plus the parts of AC05–AC07 and AC16–AC17 those steps exercise. AC08–AC14 and AC18–AC20
 belong to the deferred remainder and stay open until their phase starts.
 
-Build state as of 2026-09-24. Two read tools, four write tools and three post-result feedback tools
-exist and register only when an explicit `mvp` config block enables them; enabling it hides the
-synthetic simulators and the legacy proposal bridge.
+Build state as of 2026-09-24 (field collection added 2026-09-27). Four read tools — the identity,
+funds and candidate reads plus the read-only proposal field collection — four write tools and three
+post-result feedback tools exist and register only when an explicit `mvp` config block enables them;
+enabling it hides the synthetic simulators and the legacy proposal bridge.
 
 | Tool | Kind | Code |
 | --- | --- | --- |
 | `rein_mvp_my_status` | read | `foundation-db-reader.ts`, `mvp-read-tools.ts` |
 | `rein_mvp_funds` | read | `foundation-db-reader.ts`, `mvp-read-tools.ts` |
+| `rein_mvp_poll_candidates` | read (lists stored proposals, writes nothing) | `foundation-db-writer.ts`, `mvp-read-tools.ts` |
+| `rein_mvp_vote_type_resolve` | read (resolves an operator-authored name, writes nothing) | `mvp-vote-type-resolve.ts`, `mvp-read-tools.ts` |
+| `rein_mvp_proposal_collect` | read (collects proposal fields across turns, writes nothing) | `mvp-collect-tools.ts`, `mvp-proposal-draft.ts` |
 | `rein_mvp_proposal_submit` | write | `foundation-db-writer.ts`, `mvp-write-tools.ts` |
 | `rein_mvp_poll_open` | write | `foundation-db-writer.ts`, `mvp-write-tools.ts` |
 | `rein_mvp_vote` | write | `foundation-db-writer.ts`, `mvp-write-tools.ts` |
-| `rein_mvp_poll_result` | write (reads ballots, stores nothing) | `mvp-vote-tally.ts`, `mvp-write-tools.ts` |
+| `rein_mvp_poll_result` | write | `mvp-vote-tally.ts`, `mvp-write-tools.ts` |
 | `rein_mvp_proposal_comment_suggest` | write | `mvp-feedback-tools.ts`, `foundation-db-writer.ts` |
 | `rein_mvp_revision_approve` | write | `mvp-feedback-tools.ts`, `foundation-db-writer.ts` |
 | `rein_mvp_revision_apply` | write | `mvp-feedback-tools.ts`, `foundation-db-writer.ts` |
@@ -58,32 +62,85 @@ trusted inbound message ID and the derivation is memoized per turn. A re-deliver
 retry in a new turn can still insert a second record, so these rows are not evidence of
 cross-process exactly-once behaviour.
 
-No live database is connected and no real Slack workspace is wired. One installation serves one Slack
+No live (prod) database is connected and no production Slack workspace is wired. A **dedicated test
+workspace** (`[redacted-channel-or-user]`) is in use instead: human accounts holding user tokens with only
+`chat:write` have posted real Slack messages into its two approved channels (`[redacted-channel-or-user]` proposal,
+`[redacted-channel-or-user]` board), the gateway bot replied in-channel, and `runtime/mvp-test-log.md` records each
+send's ts, reply and database read/write. Those messages are synthetic rehearsals in a test
+workspace, not a production pass. One installation serves one Slack
 workspace; the pinned runtime supplies a trusted per-message sender in admitted channel and group
 messages as well as in DMs, but no team ID. Slack sender identity is specified by D13 as an exact
 match between the sender's Slack profile email and one `<env>_contact_identities` row, which needs
 the governance app's `users:read` and `users:read.email` bot scopes; the resolver is implemented in
 local code with tests, but it is opt-in and off by default (`mvp.identityEmailMatch` defaults to
-`disabled`), and the scopes and bot token are not installed or configured, so no live workspace or
-database exercises it and the retained link table stays the read path until it is enabled.
-Two migrations exist as **untracked working-tree files**
-in the sibling Foundation repository (`git grep rein_mvp HEAD` finds nothing, so neither is committed
-and neither is applied to a live environment):
+`disabled`), and the scopes and bot token are not installed or configured, so the link table stays
+the read path until it is enabled and no test-workspace send has exercised the email match at all: all
+five test accounts resolve through the retained link table. Two
+migrations exist and are now **tracked in the sibling Foundation repository**
+(`tempest2023/ReinProtocolFoundation`) in commit `4bd5ce8` ("Add the Rein Agent MVP Slack identity,
+fund snapshot, and governance schema") on branch `tempest/agent-mvp-schema-and-welcome-email`. The
+earlier "never applied to any environment" claim is now out of date: both migrations **have been
+applied to the synthetic `dev_*` table set** (Supabase project `ksgyfyysnojqrwfuyqwe`, dev only),
+with `runtime/mvp-test-log.md` recording the creation, constraint reads and rehearsals; **neither is
+applied to a live (prod) environment**, whose twin tables stay empty:
 `supabase/migrations/20260924094436_rein_slack_identity_and_fund_snapshots.sql` (identity links,
 append-only funds snapshots) and
 `supabase/migrations/20260924095705_rein_mvp_proposals_polls_ballots.sql` (proposals, polls, ballots).
 The phase-two migration now carries the vote types, the approve-only ballot shape, the frozen
-candidate list, the finalize RPC and the material-revision approval rule this document describes, but
-it is still uncommitted working-tree content, so no schema claim here should be treated as verified
-against a live environment. Nothing here is a production pass.
+candidate list, the finalize RPC and the material-revision approval rule this document describes, and
+it is committed with pgTAP coverage in the sibling repository. It is still not applied to any live
+environment, so no schema claim here should be treated as verified against live or prod data; the
+`dev_*` application only shows the schema and flows are reproducible in a synthetic environment.
+Nothing here is a production pass.
+
+**Proposal confirmation is a two-turn contract.** `rein_mvp_proposal_submit` prepares first: a call
+without `confirmationToken` writes nothing and returns the canonical proposal text plus a short-lived
+`confirmationToken`; the proposal is stored only on a later turn that echoes that unchanged token
+with `confirmPronouncedByAuthor: true`. A same-turn echo of a token this module issued is refused, a
+changed field returns `proposal_confirmation_mismatch`, and expiry returns
+`proposal_confirmation_expired`. The stored `proposalId` derives from the proposer and the confirmed
+content, so resubmitting the same confirmed payload is the same record rather than a second proposal.
+The token seals the proposer and the proposal fields with AES-256-GCM under a key derived from the
+server-only signing secret, so no readable part of it names the proposer or repeats the request text,
+and a re-dated token or another author's token fails `proposal_confirmation_invalid`. Its schema cap
+is a measured bound over the longest legal payload in the widest encoding, not the summary's own
+4000-character cap, and a payload too large to seal is refused before a token is minted. Tokens from
+the superseded clear-text shape are not accepted; the TTL is short, so the proposer prepares again.
+
+**Frozen candidates travel with their stored titles.** `rein_mvp_poll_open` answers with the frozen
+candidate list as `proposalId` and `title` pairs read from the proposals table in the round's own
+order, and `rein_mvp_poll_result` returns that same pairing in both its provisional and finalized
+forms. A title the proposals table cannot answer for stays `null` (`candidateTitlesResolved` is
+`false`), and two frozen candidates whose titles compare equal are named in `ambiguousCandidateTitles` so the
+caller asks which one is meant. This list is the reference for mapping a spoken proposal name to an
+identifier; the module itself never turns a spoken name into an identifier.
+
+**The type vocabulary is operator configuration, and the reader never guesses it.**
+`rein_mvp_poll_candidates` requires the caller to name one already-stored vote type explicitly, is
+limited to the approved Board channel and to current directors, and returns the eligible proposals
+of that type as `proposalId`, `title`, `status`, `voteType` and `createdAt` only, minus every
+proposal a currently open round already froze — the database refuses a candidate that already sits
+on an open poll, and it does not look at the vote type when it does, so the exclusion is cross-type
+and both this listing and `rein_mvp_poll_open` are opened over the same free pool, with the database
+trigger left as the final race guard. It creates, selects, withdraws and votes on nothing, and an
+identifier it returns is not an approval. An unreadable, malformed or truncated open-round
+inventory is reported as unavailable rather than answered with a pool that may not be free.
+`rein_mvp_vote_type_resolve` matches one spoken phrase against the display names and aliases the
+operator wrote in the optional `mvp.voteTypeAliases` block, by exact equality after trimming,
+collapsing internal whitespace and case folding: one match resolves, several are reported as
+ambiguous with no type chosen, and none is reported as unmapped with the operator's own names
+offered for clarification. The module ships no built-in synonym, translation, closest match or
+default production alias, and a resolved code is handed back only when the stored vote type table
+already has it. Both tools are read-only and fail closed: an unreadable type table or proposal pool
+is an outage, never an empty configuration or an empty pool.
 
 | AC | Current evidence | Status | Evidence still required for launch |
 | --- | --- | --- | --- |
 | AC01 | `proposals.test.mjs` rejects formal submission by an unidentified account; `proposal-tool-bridge.test.mjs` proves a first unidentified sender can draft using host identity and cannot confirm; `foundation-db-reader.test.mjs` resolves a sender only through a verified identity link in the configured team. The D13 email resolver — trusted sender to a `users.info` profile email, exact match to one `<env>_contact_identities` row, contact and current role derived per request, a `revoked` or conflicting `verified` link row vetoing, and a missing, hidden, unmatched or ambiguous email failing closed — is implemented in local code and covered by `slack-email-lookup.test.mjs` and `foundation-db-reader.test.mjs`, but it is opt-in and off by default, so the reader still resolves through the link table unless `mvp.identityEmailMatch` is enabled. | Local tool, link-based reader and email resolver tested; the resolver is implemented but disabled by default, and its bot scopes and token are not installed or configured | The installed `users:read` and `users:read.email` scopes, a configured bot token, the resolver enabled against a live workspace, and a selected-platform sender joined to the authoritative current member registry. A normally invited member whose profile email is unmatched or missing is expected to fail closed as unidentified rather than to be treated as an ordinary unlinked user. |
-| AC02 | `proposals.test.mjs` checks fields, versions and reconfirmation; `proposal-tool-bridge.test.mjs` exercises guarded create/revise/confirm/submit calls. | Local tool tested | Real chat conversation that gathers fields across messages and returns the confirmed summary. |
+| AC02 | `proposals.test.mjs` checks fields, versions and reconfirmation; `proposal-tool-bridge.test.mjs` exercises guarded create/revise/confirm/submit calls; `mvp-collect-tools.test.mjs` covers the read-only `rein_mvp_proposal_collect`, which gathers fields across turns, reports the exact `missingFields` and never writes or submits. | Local tools tested | Real chat conversation that gathers fields across messages and returns the confirmed summary. |
 | AC03 | `proposals.test.mjs` checks explicit zero-budget authorization and blockers. | Core tested | Approved policy scope, responsible exception handler and real fast-track rehearsal. |
 | AC04 | `proposals.test.mjs` routes complete funding requests to governance, including small amounts. | Core tested | Live Board round presentation and provider-backed proposal records. |
-| AC05 | `governance.test.mjs` freezes versions, roster, weights and rules; `governance-store.test.mjs` restores an explicitly approved round after restart; `foundation-db-writer.test.mjs` and `mvp-rehearsal.test.mjs` assemble a round's candidate pool from stored proposals of the named vote type, re-offering recently unselected ones, bounded by that type's own cap. The concrete cap values are still unapproved configuration. | Local modules and MVP tools tested; no live database | Approved per-type cap values, authoritative finance availability and delivered Board briefing. |
+| AC05 | `governance.test.mjs` freezes versions, roster, weights and rules; `governance-store.test.mjs` restores an explicitly approved round after restart; `foundation-db-writer.test.mjs` and `mvp-rehearsal.test.mjs` assemble a round's candidate pool from stored proposals of the named vote type, re-offering recently unselected ones, bounded by that type's own cap. The concrete cap values are still unapproved configuration. | Local modules and MVP tools tested; no live database (synthetic `dev_*` only) | Approved per-type cap values, authoritative finance availability and delivered Board briefing. |
 | AC06 | `governance.test.mjs` rejects invalid, ineligible and late ballots; `governance-store.test.mjs` audits refused attempts; `registry-snapshot.test.mjs` checks role expiry and identity conflicts; `governance-tool-bridge.test.mjs` binds votes to host identity and Board scope; `foundation-db-reader.test.mjs` resolves the member and director role from the database; `mvp-write-tools.test.mjs` refuses a late ballot and a choice outside a stored poll's options. | Local modules tested; MVP tools registered only under explicit `mvp` config | Trusted sender-to-member identity, explicit vote confirmation in Slack, private ballot access, and a real round audit. |
 | AC07 | `governance.test.mjs` covers replacement, recusal, abstention, quorum, ties and thresholds; `governance-tool-bridge.test.mjs` checks Board-scoped recusal and retry behavior; `mvp-vote-tally.test.mjs` covers one equal weight per eligible member, an empty approval list casting no approval and a tie or empty poll producing `no_winner`; `mvp-write-tools.test.mjs` and `mvp-rehearsal.test.mjs` exercise the registered tools' approve-only enforcement, the per-poll `maxApprovalsPerVoter` bound, the frozen candidate list and the deadline that decides a round. `mvp-feedback-tools.test.mjs` covers the post-result rule in both directions: an ordinary title or summary revision is applied by the Agent with no separate approval, a material revision is refused with `revision_not_approved` until a current director's approval is recorded, a comment applies nothing, and every feedback call is Board-scoped. The per-type maximum approvals and candidate cap are confirmed rules (C08, C14, D08, D09) with concrete values still unapproved configuration. | Local modules and MVP tools tested, including the post-result feedback tools; MVP tools registered only under explicit `mvp` config | Confirmation of the highest-count tie rule, the approved per-type values, an approved voter list, the feedback author scope and a real round audit. Weighted, quorum and recusal rules are deferred from the MVP. |
 | AC08 | `governance.test.mjs` reports shortfall and holds allocation when funds are unknown or insufficient. | Core tested; deferred from the MVP | Atomic reservation against an authoritative finance source under concurrent rounds. The MVP does not allocate one budget across competing proposals. |
