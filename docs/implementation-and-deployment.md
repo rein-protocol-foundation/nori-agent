@@ -1,5 +1,14 @@
 # Nori-Agent development, verification and deployment record
 
+## 2026-11-14 — #58 authorized live restart observation
+
+Owner: Codex. Partial observation, not acceptance. Real Slack A/B tasks and OCI restart on
+`87416cc7`: A was interrupted, B lacked an accepted receipt before restart; automatic combined
+status reply reached Slack. Delayed ingress/follow-ups created different owners and an extra flow,
+so same-owner coalescence was not tested. Missing review revision, overclaimed unknown outcome
+and pending cancellation remain. All test stop intents persisted; original config restored.
+[Evidence and next steps](task-continuation-live-2026-11-14.md). No source fix or milestone advancement.
+
 ## 2026-11-13 — #82 review: unmanaged M1 replacement compatibility
 
 Owner: Codex. Addressed review comment 4561989210: continuation now accepts the exact
