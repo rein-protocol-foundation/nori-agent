@@ -1,5 +1,36 @@
 # Nori-Agent implementation roadmap
 
+## 2026-11-15 — Community runtime ticket accepted and closed
+
+#54 / SA-M0-06; scope owner: project owner; record owner: Codex.
+**COMPLETED under the owner-confirmed current scope.** The owner accepts existing
+OpenClaw time controls and Rein admission/concurrency/daily-request budgets as
+sufficient for Community. Concurrent Community subagent calls are not required.
+Strict whole-chain deadlines, uncooperative-tool settlement guarantees and full
+Gateway cancellation/reload/restart verification are deferred enhancements, not
+completion gates for this ticket. Earlier BLOCKED entries are historical and
+superseded for ticket status; their technical evidence remains valid.
+GitHub #54 was updated with a scope note and closed as completed. No new runtime
+implementation, deployment or live acceptance is claimed; other migration/privacy
+gates remain unchanged. Existing evidence: 20/20 admission/routing regressions and
+native diagnostic passed in the prior investigation. Next: no further implementation
+for this scope; revisit only if stricter execution or concurrent child work is needed.
+
+## Current plan — November 15, 2026
+
+Owner: product owner (scope), Codex (documentation); implementation owners pending.
+**SCOPE UPDATED; NO NEW PRODUCT ACCEPTANCE.** [Remaining development and acceptance](super-agent-delivery-plan.md)
+is the current task order and acceptance contract under [PRD v0.7](super-agent-nori-prd-en.md).
+Use OpenClaw native/community tools; preserve delivered task, mail and Rein internal capabilities.
+Complete general coordination and an isolated development-to-acceptance exercise before Nori-led
+internal business-tool expansion. Optional mail is not a core completion gate. Community rollout,
+shared-Gateway migration and operations remain separately tracked with their existing gates.
+The current runtime-limit investigation and all uncommitted evidence are retained; first resolve its
+supported deadline/settlement seams while independent work may proceed. Retention and other recorded
+native limitations remain open. Earlier dated next-step statements below are historical, not current
+sequencing. Local documents only; remote tickets remain unsynchronized.
+
+
 ## Slack reaction permission maintenance / #77 / C02 support — November 13, 2026
 
 Owner: Codex. **LIVE API VERIFIED; configuration-only**. Existing Nori reauthorized with only
@@ -201,3 +232,13 @@ SA-OBS-02 follow-up (2026-11-13, Codex): explicit zero-usage failures for identi
 models now count as $0 in receipts. DEPLOYED / LIVE PREVIEW VERIFIED: 35 tests,
 scaffold/diff and PR #80 CI passed; deployed `400019cf2b01`. November 6 preview
 retains cost and error count, with zero unpriced DeepSeek records; no milestone advancement.
+
+### Community runtime limits — November 14, 2026
+
+#54 / SA-M0-06; owner Codex; **BLOCKED, native gaps reproduced locally**.
+[Native inventory and reproduction](community-runtime-limits.md) on `4a11f89e`:
+Community-only run timeout/concurrency configuration rejected; native timeout queue
+can admit a successor before held work settles. Existing admission/routing 20/20
+passed. No product milestone advanced. Model/tool/fallback deadline integration,
+Gateway reload/restart and live acceptance remain pending. Next: review the narrow
+host-owned deadline and actual-settlement lease contract; retain #52 admission/budgets.
