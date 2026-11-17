@@ -1,5 +1,37 @@
 # Nori-Agent implementation roadmap
 
+## Development-channel native Cron repair — November 16, 2026
+
+SA-OPS-01 / #66 follow-up; owner Codex. **CONFIGURATION APPLIED / LIVE CREATION BLOCKED.**
+Authorized three-field configuration repair preserved SSH sandbox isolation and hot-reloaded.
+Real Slack creation reached the tool but was rejected by the Router creation gate. A minimal
+native thread-projection compatibility patch is locally verified: 41 targeted tests, full Node
+1423 pass / 4 conditional skips, and native threaded scheduler/restart fixture pass. Source-release
+approval and successful real timed execution/delivery remain pending. No product milestone advances.
+[Evidence, recovery, and next step](slack-development-cron-live-2026-11-16.md).
+
+## Community migration preflight and live baseline — November 16, 2026
+
+#57; owner Codex (runtime-verified Astra High). **CUTOVER BLOCKED; TOPOLOGY RETAINED.**
+[Fresh evidence](community-migration-preflight-2026-11-16.md): actual Slack/main and development
+calculations, Discord onboarding/resource/event calls; 55 targeted tests pass. Current-pin private
+workspace memory still lacks audience ACL, and latest upstream has one global memory slot.
+Community actual calls used DeepSeek High; attachment delivery and main thread destination remain
+unaccepted. Restricted online backup restored to staging (7 DBs/22 files), not full cutover rollback.
+Concurrent #92 deployment advanced production to bbba1fa; no migration/source deployment by this task.
+Next: native memory integration preserving main, applicable routing/media/usage gates, then fresh
+quiesced backup and agent-run real-entry migration acceptance. #54 accepted scope stays closed.
+
+## NORI-AI-NEWS — November 16, 2026
+
+Owner: Codex. **ENABLED / REAL WEEKLY DELIVERY VERIFIED**. Optional public-news skill
+and two native jobs run daily 09:00 and Mondays 09:15, America/Los_Angeles. Nine feeds
+fetched; 28 focused tests passed. Ten-story weekly edition delivered to both dedicated
+Slack/Discord channels; actual clients show native cards and original-link buttons.
+Daily five-story preview passed. First clock-triggered runs remain pending; initial
+weekly deployment interruption is retained as failed evidence. [Runbook and evidence](ai-news.md).
+No unrelated milestone advanced.
+
 ## Task stop/change and recovery follow-up — November 16, 2026
 
 #58 / SA-M2-01–05; owner Codex (runtime-verified Astra Medium).
@@ -14,32 +46,6 @@ passes; policy-disabled M1 probe failed its ACP report wait once and passed stan
 No new deployment/live acceptance. Retention/delete and ACP hard deadline remain unsupported;
 #54's accepted Community scope does not waive internal controls. Next: authorized real-entry
 stop/change acceptance; product retention/SDK decision separately. Existing unrelated work retained.
-
-## 2026-11-15 — Community runtime ticket accepted and closed
-
-#54 / SA-M0-06; scope owner: project owner; record owner: Codex.
-**COMPLETED under the owner-confirmed current scope.** The owner accepts existing
-OpenClaw time controls and Rein admission/concurrency/daily-request budgets as
-sufficient for Community. Concurrent Community subagent calls are not required.
-Strict whole-chain deadlines, uncooperative-tool settlement guarantees and full
-Gateway cancellation/reload/restart verification are deferred enhancements, not
-completion gates for this ticket. Earlier BLOCKED entries are historical and
-superseded for ticket status; their technical evidence remains valid.
-GitHub #54 was updated with a scope note and closed as completed. No new runtime
-implementation, deployment or live acceptance is claimed; other migration/privacy
-gates remain unchanged. Existing evidence: 20/20 admission/routing regressions and
-native diagnostic passed in the prior investigation. Next: no further implementation
-for this scope; revisit only if stricter execution or concurrent child work is needed.
-
-### Community runtime limits — November 14, 2026
-
-#54 / SA-M0-06; owner Codex; **BLOCKED, native gaps reproduced locally**.
-[Native inventory and reproduction](community-runtime-limits.md) on `4a11f89e`:
-Community-only run timeout/concurrency configuration rejected; native timeout queue
-can admit a successor before held work settles. Existing admission/routing 20/20
-passed. No product milestone advanced. Model/tool/fallback deadline integration,
-Gateway reload/restart and live acceptance remain pending. Next: review the narrow
-host-owned deadline and actual-settlement lease contract; retain #52 admission/budgets.
 
 ## #58 scoped live acceptance — November 15, 2026
 
@@ -69,7 +75,21 @@ updated locally; native denial branding remains blocked on an upstream presentat
 API. No product milestone advancement. [Scope and next steps](nori-branding.md).
 
 
+## 2026-11-15 — Community runtime ticket accepted and closed
 
+#54 / SA-M0-06; scope owner: project owner; record owner: Codex.
+**COMPLETED under the owner-confirmed current scope.** The owner accepts existing
+OpenClaw time controls and Rein admission/concurrency/daily-request budgets as
+sufficient for Community. Concurrent Community subagent calls are not required.
+Strict whole-chain deadlines, uncooperative-tool settlement guarantees and full
+Gateway cancellation/reload/restart verification are deferred enhancements, not
+completion gates for this ticket. Earlier BLOCKED entries are historical and
+superseded for ticket status; their technical evidence remains valid.
+GitHub #54 was updated with a scope note and closed as completed. No new runtime
+implementation, deployment or live acceptance is claimed; other migration/privacy
+gates remain unchanged. Existing evidence: 20/20 admission/routing regressions and
+native diagnostic passed in the prior investigation. Next: no further implementation
+for this scope; revisit only if stricter execution or concurrent child work is needed.
 
 ## Current plan — November 15, 2026
 
@@ -80,8 +100,8 @@ Use OpenClaw native/community tools; preserve delivered task, mail and Rein inte
 Complete general coordination and an isolated development-to-acceptance exercise before Nori-led
 internal business-tool expansion. Optional mail is not a core completion gate. Community rollout,
 shared-Gateway migration and operations remain separately tracked with their existing gates.
-The November 15 owner decision accepts existing Community runtime controls (#54); stricter
-whole-chain limits are deferred. Preserve the separate uncommitted investigation evidence. Retention and other recorded
+The current runtime-limit investigation and all uncommitted evidence are retained; first resolve its
+supported deadline/settlement seams while independent work may proceed. Retention and other recorded
 native limitations remain open. Earlier dated next-step statements below are historical, not current
 sequencing. Local documents only; remote tickets remain unsynchronized.
 
@@ -302,3 +322,20 @@ rollout pending. Known non-runtime docs fast-forward without build/restart/repor
 current-to-target diff keeps code, workspace policies and skills on the deployment path.
 Source-sync journal preserves recovery and build-cache continuity. Configuration/maintenance
 work only; no product milestone advancement. [Runbook](auto-update-zh.md#纯文档自动拉取).
+
+### Community runtime limits — November 14, 2026
+
+#54 / SA-M0-06; owner Codex; **BLOCKED, native gaps reproduced locally**.
+[Native inventory and reproduction](community-runtime-limits.md) on `4a11f89e`:
+Community-only run timeout/concurrency configuration rejected; native timeout queue
+can admit a successor before held work settles. Existing admission/routing 20/20
+passed. No product milestone advanced. Model/tool/fallback deadline integration,
+Gateway reload/restart and live acceptance remain pending. Next: review the narrow
+host-owned deadline and actual-settlement lease contract; retain #52 admission/budgets.
+
+## #58 / PR #94 live-control checkpoint — 2026-11-16
+
+Owner: Codex. Scoped live checks passed on 9ed4cb2: prepared change/stop and accepted subagent
+cancellation, independently checked against native state and Slack delivery. No product-wide
+completion. [Evidence](task-continuation-controls-live-2026-11-16.md). Next: separate remaining
+race/ACP/active-change acceptance and presentation follow-up; no runtime blocker in tested paths.
