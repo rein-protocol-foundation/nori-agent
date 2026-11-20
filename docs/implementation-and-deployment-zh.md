@@ -1098,3 +1098,15 @@ SA-OPS-01 / SA-M1。Codex 在 OCI 独立 Gateway 用模拟 Slack 创建和调整
 负责人为 Codex。已在 OCI 应用管理员批准的 main 路由与定时配置。两项网关健康检查通过，16 个原有任务定义、46 份私有文件及基线历史记录通过核对。正式 Slack 线程已完成创建、同编号改期、自动触发、SSH 沙箱执行和原线程投递。编码验收分别暴露了执行器选择和长任务文本抄写问题。修复后 104 项针对性测试通过，正式 Codex 运行和永久摘要回读待复验。
 
 2026-11-19 · Codex 已将 PR #121、#125 和 #126 部署到 OCI。正式频道实测同编号定时改期、SSH 沙箱自动执行、原线程投递、两项真实 Codex 开发任务及原线程摘要回读。最终版本由 main 自主发起补充执行并完成审核，服务器摘要无到期时间。Claude 专用账号待组织登录。[验收记录](slack-scheduler-compatibility.md#production-acceptance-on-november-19-2026)。
+
+## 2026-11-19 · US14 运维 · Slack 表情确认告警
+
+Nori 运维已在 OCI 安装 Slack 确认事件插件和独立的 systemd 导出服务。网关报告插件启动，导出服务已启动，Axiom 返回监控 `eWp4aVfHFuP1lqLpYg` 更新成功。每条超时消息独立分组；共享规则每 5 分钟评估一次，并有 120 秒入库延迟。按操作方要求跳过功能测试和真实告警投递演练。主机配置备份位于 `/var/backups/nori-slack-acknowledgements/20261120T005537Z`。[事件口径与回滚](slack-acknowledgement-alert.md)
+
+## NORI-BRANDING · 2026-11-19
+
+已更新本地初始化、社区配置生成器和任务回复说明。现有实例使用隐式心跳目标时需应用文档中的配置变更。本次未部署。下一步为上游直发通知展示接口及频道验收。 [Nori branding](nori-branding.md). Owner: Codex.
+
+## NORI-BRANDING · 2026-11-20
+
+已在本地实现有状态或错误标记的通知文案、Discord 实时语音默认身份和插件展示名称。保留已有自定义语音指令。本次未部署，未向频道发送消息。 [Coverage and pending producers](nori-branding.md). Owner: Codex.

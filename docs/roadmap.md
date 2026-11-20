@@ -590,3 +590,11 @@ Status: implemented, verification/rollout in progress. Owner: Codex. Link curren
 SA-OPS-01 / SA-M1 · Codex verified one production Slack thread creating and adjusting the same timer. Native automatic sandbox execution and original-thread delivery passed. Formal Codex acceptance remains open pending the assignment-reference rollout.
 
 SA-OPS-01 / SA-M1 · 2026-11-19, Codex. The approved formal-channel production rollout passed timed sandbox execution, in-thread adjustment and delivery, real Codex development, autonomous parent review and indefinite summary storage. [Acceptance evidence](slack-scheduler-compatibility.md#production-acceptance-on-november-19-2026).
+
+## NORI-BRANDING · 2026-11-19
+
+Partially implemented locally. Heartbeat configuration and task reply guidance updated. Direct ACP notifications and early Slack denials still require a public presentation interface. [Nori branding](nori-branding.md). Owner: Codex.
+
+## NORI-BRANDING · 2026-11-20
+
+Local implementation now covers marked status/error replies and configured Discord realtime voice identity. Channel-native surfaces remain pending upstream. No milestone advanced. [Coverage and pending producers](nori-branding.md). Owner: Codex.

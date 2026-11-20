@@ -1602,3 +1602,15 @@ Owner: Codex. Implemented optional existing-profile association for Discord/Slac
 Codex activated the administrator-reviewed main routing and scheduling configuration on OCI. Both Gateway health checks passed. Sixteen original job definitions, 46 private files and the baseline history checks passed. Production natural-language timer creation, same-ID adjustment, automatic SSH sandbox execution and thread delivery succeeded. The initial named-harness attempts exposed a runtime-selection error and brittle model transcription of the assignment. The follow-up covers both and passed 104 focused checks. Codex execution and retained-summary readback await production confirmation.
 
 2026-11-19 · Codex deployed PRs #121, #125 and #126 to OCI. The formal-channel timer, two Codex flows and same-thread summary lookup were verified. The final revision closed the CLI task autonomously after a bounded supplement. The dedicated Claude account still needs an organization login. [Release and acceptance](slack-scheduler-compatibility.md#production-acceptance-on-november-19-2026).
+
+## 2026-11-19 · US14 observability · Slack acknowledgement deadline
+
+Operations owner: Nori maintenance. Installed the optional gateway observer and independent systemd exporter on OCI. The gateway reported observer startup, the exporter started, and Axiom reported that monitor `eWp4aVfHFuP1lqLpYg` was updated. Each missed Slack 👀 deadline now has its own group. The shared monitor retains its five-minute schedule and 120-second ingestion delay. Functional tests and incident delivery exercises were skipped at the operator’s request. The host config backup is `/var/backups/nori-slack-acknowledgements/20261120T005537Z`. See the [event contract and rollback](slack-acknowledgement-alert.md).
+
+## NORI-BRANDING · 2026-11-19
+
+Updated local initialization, community config builders and task reply instructions. Existing installations require the documented config delta where the target is implicit. No deployment. Next: upstream direct-notice renderer and channel acceptance. [Nori branding](nori-branding.md). Owner: Codex.
+
+## NORI-BRANDING · 2026-11-20
+
+Implemented Nori rendering for recognized typed chat notices, Discord realtime voice defaults and plugin display labels. Existing explicit voice prompts take precedence. No deployment or live channel sends. [Coverage and pending producers](nori-branding.md). Owner: Codex.
