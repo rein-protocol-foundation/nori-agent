@@ -404,7 +404,10 @@ function assertExplicitPolicyWorks(raw){
 }
 test('host automation authority survives actual Console refresh/save/reload/restart without settings duplication',async t=>{
   const f=await fixture(t);await f.sync.save(settings());
-  const authority={trustedSlackChannels:[approvedSlack],nativeAgentRoutes:{main:['general']}};
+  const authority={trustedSlackChannels:[approvedSlack],nativeAgentRoutes:{main:['general']},
+    participation:{enabled:true,version:'host-policy-v1',duties:'Help with deployment reliability.',
+      channels:[{accountId:'default',workspaceId:'TFIXTURE1',channelId:'CFIXTURE1',agentId:'main'}],
+      timeoutMs:3000,minProbability:0.8,maxMessageChars:4000}};
   await setHostAuthority(f,authority);
   await f.sync.refresh();assert.deepEqual((await hostPolicy(f)).nativeAgentRoutes,authority.nativeAgentRoutes);
   assertExplicitPolicyWorks(await hostPolicy(f));
@@ -428,8 +431,10 @@ test('merge discards generated defaults for omitted host authority; implicit gra
   const fragment=compile(undefined,{...settings(),developmentChannels:[development]}).fragment;
   const merged=mergeRouterFragment({},fragment,{pluginPath:'/test',typesafePath:'/typesafe'});
   assert.ok(!Object.hasOwn(merged.plugins.entries['rein-router'].config,'trustedSlackChannels'));
+  assert.ok(!Object.hasOwn(merged.plugins.entries['rein-router'].config,'participation'));
   const f=await fixture(t);await f.sync.save({...settings(),developmentChannels:[development]});
   assert.ok(!Object.hasOwn(await hostPolicy(f),'trustedSlackChannels'));
+  assert.ok(!Object.hasOwn(await hostPolicy(f),'participation'));
   assert.deepEqual(validateRouterConfig(await hostPolicy(f)).trustedSlackChannels,[development]);
   await f.sync.save({...settings(),developmentChannels:[]});await f.sync.refresh();
   await f.sync.close();const restarted=f.restart();await restarted.init();

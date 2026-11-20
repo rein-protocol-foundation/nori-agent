@@ -1,5 +1,91 @@
 # Nori-Agent development, verification and deployment record
 
+## 2026-11-19 — Firecrawl enabled for OCI web search
+
+Codex switched the shared Gateway default from `parallel-free` to `firecrawl`. The
+plugin reads its key through an OpenClaw file SecretRef in the preserved private runtime.
+The main agent's `web_search` returned two results for an IETF query and identified
+Firecrawl as the provider. Community listed Firecrawl as available, configured and
+selected. Both agents passed authenticated Gateway health checks. The standalone
+Community tool probe was blocked by its active-request policy and triggered the first
+rollback. Verification used the shared Gateway without sending a Discord message.
+During restart, the Gateway logged an interrupted cron run associated with Slack.
+
+## 2026-11-19 — Super Agent v2 Linear credential provisioned on OCI
+
+Owner: Codex. The authorized Linear credential was provisioned in the active OCI release's
+preserved private environment. An authenticated, read-only Linear request from OCI returned
+the Rein Protocol Foundation team (REI). No app service restart or issue mutation was needed.
+The task tracking CLI is absent from the active release. The next check is to load the
+credential in the deployed task tracking workflow and verify native two-way issue sync.
+
+## 2026-11-19 — Super Agent v2 requirements clarified
+
+Owner: Codex. The [v2 PRD](super-agent-v2-prd.md) records `#rein-agent-test` as the
+authorized Slack test channel and specifies a standalone Nori acceptance workflow.
+Document checks cover the test scope and the revised acceptance matrix. Implementation
+and live verification remain pending. Next: implement the standalone workflow and
+verify Linear integration and the scoped Slack behavior.
+
+## 2026-11-18 — Discord daily archive deployed
+
+COMMUNITY-ONBOARDING-01; owner Codex. PR #117 passed CI and deployed `faaa9d0` at
+2026-11-19 07:19 UTC. Configuration activation used the updater lock, retained private
+rollback snapshots, preserved existing DM/identity/search/skills/router/sandbox settings
+and all 14 prior Cron definitions. Gateway health and the actual new plugin load passed.
+Initial historical collection recorded one contribution and sent nothing. The new daily
+UTC16 job is enabled in **archive-only mode**: Nori lacks Send Messages in welcome and
+Manage Roles/Channels. The user has been asked to grant only that channel permission.
+No privilege grant, test-channel message, or production reminder was sent.
+Next: verify permission, enable the existing job's delivery branches, and observe actual
+daily/Sunday receipts and human recognition. A local follow-up fixes opt-out/resume
+controls being mistaken for completed introductions; 37 focused tests pass.
+[Evidence and rollback](daily-discord-onboarding.md).
+
+## 2026-11-18 — Daily Discord onboarding prepared
+
+COMMUNITY-ONBOARDING-01; owner Codex with a runtime-verified Sol High worker for the
+collector/store. **Local verified, live activation pending.** Added deterministic
+UTC16 native-job runner, durable original-message archive, recovery/receipt handling,
+optional current-member recall tool and pure additive configuration builders. Preserved
+all pre-existing changes and vendor source. 25 new focused checks, 34 compatibility
+checks, scaffold and native plugin loading passed. Full suite and live sends/archival/
+scheduled-run/recognition acceptance were not run. No configuration or schedule changed
+on production. Pending: user channel choice, deployment coordination and native operator
+activation, then real acceptance. Verified backend identity binding remains separate;
+cross-platform profile joining is future work. [Details](daily-discord-onboarding.md).
+
+
+## 2026-11-18 — Super Agent v2: separate PRD and first implementation
+
+Owner: Codex; two runtime-verified Sol High workers own Slack participation and Acceptance.
+IDs: SA2-TASK / SA2-PARTICIPATION / SA2-FEEDBACK / SA2-IDENTITY / SA2-ACCEPTANCE.
+**LOCAL IMPLEMENTATION; not published, merged, deployed or product-accepted.** The original
+Super Agent PRD is untouched; [v2 has its own requirements](super-agent-v2-prd.md).
+Pre-existing dirty files and unrelated development work were preserved.
+
+Implemented: native-first Linear/GitHub status adapter and reusable skill with durable recovery;
+optional Router Jev participation with separate duty/helpfulness and preserved model eligibility;
+pinned LobeHub Acceptance skill/CLI, private local reports, immutable input seals and saved feedback.
+Nori's own identity is default; the tracking adapter checks real credential actor IDs and explicit
+delegation expiration. Broad delegated mailbox/account support and automatic feedback promotion
+are not implemented by this change. OCI remains the execution target; no multi-device system added.
+
+Local CLI smoke and native skill discovery passed. No-mention activation remains staged because
+plugin-owned bindings can run before the public Router gate. Linear connection/team/project/native
+sync and actual account mappings are missing. Live OCI/Slack/Linear verification is pending.
+The first full test run saw one failure in a newly added fake-resolver worker-silence probe; after
+review the invalid probe was removed, and real worker/model silence remains an explicit acceptance
+gap. Initial arm64 PATH Node/esbuild mismatch was resolved by using the repository x64 Node.
+Final checks: repository Node 24.16.0/x64 full suite **1,519 total, 1,515 passed, 4 existing
+conditional skips, 0 failures**. The final native/policy subset passed 15/15; tracking tests passed
+13/13; Acceptance tests passed 9/9. Scaffold, native skill discovery, source/CLI integrity and
+diff checks passed. The prior failed probe and remaining live gaps above are retained explicitly.
+
+Next: obtain Linear project/connection, review actual Slack binding and the narrow upstream silent
+admission proposal, then run authorized live checks. Rollback: disable the optional participation
+policy/skill caller, preserve private receipts/reports and original native state; no vendor changes.
+
 ## 2026-11-17 — Shared Gateway migration completed
 
 SA-M0 / #57; owner Codex; **LIVE ACCEPTANCE PASSED**. PR #103 passed all seven CI checks and
@@ -165,6 +251,48 @@ A narrowly scoped distro bubblewrap/AppArmor repair is prepared but awaits expli
 PR #97 review at f6dd3df has no findings; no feature activation or shared release yet. [Live record](task-lifecycle-live-2026-11-16.md),
 [summary contract/rollback](task-summary-retention.md). No product milestone advanced.
 
+## Development-channel Cron live repair — November 16, 2026
+
+SA-OPS-01 / #66 follow-up; owner Codex. **CONFIGURATION APPLIED; SOURCE FIX LOCAL VERIFIED.**
+Authorized live change added native automations to the development Agent/sandbox policies and
+configured the existing administrator's native owner grant. Private rollback snapshot and exact
+three-field comparison retained; hot reload at 17:41:23 PST, no restart. SSH isolation, disabled
+elevation, filesystem boundaries, other channels, and existing scheduler retained. Real Slack
+creation failed at the Router gate; native threaded context projection compatibility patch prepared.
+41 targeted checks, full Node 1423 pass / 4 conditional skips, scaffold and native scheduler fixture
+pass. Source-release authorization and real timed delivery remain pending; no source publish/deploy
+or product milestone advancement. [Evidence and recovery](slack-development-cron-live-2026-11-16.md).
+
+## Community migration preflight and real-entry checks — November 16, 2026
+
+#57; owner Codex (Astra High verified from runtime). **BLOCKED BEFORE CUTOVER.**
+User authorized migration and minimal real tests. Executed Slack main/development and Discord
+onboarding/catalog tests through real user UI, read actual bot replies and scoped native tool/model
+evidence. [Full evidence and recovery boundaries](community-migration-preflight-2026-11-16.md).
+55 targeted regressions pass; native memory diagnostic reproduces the privacy blocker. Latest
+upstream MemoryAudience does not yet provide per-agent provider selection preserving main memory-core.
+Prepared public seed remains inactive. Actual Community model is DeepSeek High; attachment delivery,
+main thread destination and remaining public routing/usage gates are not accepted.
+Two backup attempts correctly stopped at the concurrent updater lock. After external #92 finished
+(64d0ff1 → bbba1fa), created root-only online config/7-DB preflight backup and restored 22 files to
+fresh staging; integrity/counts match. This excludes full credentials/workspace and is not a quiesced
+production rollback rehearsal. No service/config mutation or manual history conversion, PR/merge or source deployment by
+this task. Current dual native Gateways remain; unrelated shared-checkout work is preserved.
+Next: supported audience-aware memory integration with main compatibility, then remaining media,
+route/budget/usage gates and fresh candidate/backup/real-entry cutover. #54 deferred deadline stays deferred.
+
+## NORI-AI-NEWS — November 16, 2026
+
+Owner Codex. **ENABLED / REAL DELIVERY VERIFIED**. User-authorized nine public sources,
+Chinese daily/weekly newsletters and dedicated Slack/Discord channels. Optional skill under
+preserved `runtime/ai-news/skills`; both profiles use native `skills.load.extraDirs` with
+configuration backups. Native daily 09:00 and Monday 09:15 jobs enabled in America/Los_Angeles.
+28 targeted tests, source fetches, skill discovery, daily preview and weekly generation pass.
+Reviewed ten-story weekly edition delivered in four messages per platform; all eight receipts
+confirmed and both clients visually checked. First weekly run failed during independent
+`bbba1fa` deployment; rerun passed, services healthy and skill preserved across cutover.
+First clock-triggered runs remain pending. No vendored changes, new timer, credential expansion,
+app-source merge or private runtime records committed. [Runbook, receipts and rollback](ai-news.md).
 
 ## Task stop/change, recovery and budget handoff — November 16, 2026
 
@@ -344,6 +472,56 @@ PR #84 deployed because every merged main PR triggers deployment; docs-only filt
 is absent. Existing unrelated checkout edits were preserved.
 
 
+
+## 2026-11-15 — Community runtime ticket accepted and closed
+
+#54 / SA-M0-06; scope owner: project owner; record owner: Codex.
+**COMPLETED under the owner-confirmed current scope.** The owner accepts existing
+OpenClaw time controls and Rein admission/concurrency/daily-request budgets as
+sufficient for Community. Concurrent Community subagent calls are not required.
+Strict whole-chain deadlines, uncooperative-tool settlement guarantees and full
+Gateway cancellation/reload/restart verification are deferred enhancements, not
+completion gates for this ticket. Earlier BLOCKED entries are historical and
+superseded for ticket status; their technical evidence remains valid.
+GitHub #54 was updated with a scope note and closed as completed. No new runtime
+implementation, deployment or live acceptance is claimed; other migration/privacy
+gates remain unchanged. Existing evidence: 20/20 admission/routing regressions and
+native diagnostic passed in the prior investigation. Next: no further implementation
+for this scope; revisit only if stricter execution or concurrent child work is needed.
+
+## 2026-11-15 — Super Agent scope and remaining acceptance plan
+
+Owner: Codex; scope confirmed by the product owner. Updated PRD to v0.7 and aligned the feature
+checklist, roadmap and acceptance index with the [remaining plan](super-agent-delivery-plan.md).
+General tools use OpenClaw/native community integrations. Preserve completed mail and existing Rein
+business tools; new internal business functionality follows general Super Agent acceptance and is
+then led by Nori through development and acceptance. Added cross-business reuse and an isolated
+coding-delivery acceptance contract. Public rollout/operations retain their independent gates.
+Existing uncommitted runtime-limit diagnostics and document changes were preserved. No runtime code,
+configuration, vendor, external tickets, publishing or deployment changed. Documentation checks are
+recorded below after validation; product checks were not run and no product milestone advances.
+Blockers: existing native limits and undecided retention remain, as listed in the plan. Next: assign
+the next bounded integration/acceptance task; remote issue synchronization remains pending.
+
+
+Validation: scaffold, local document links, preservation of pre-existing tracking records and diff whitespace checks passed. Runtime/product tests were not run (documentation-only).
+
+## 2026-11-14 — Community runtime/concurrency feasibility (#54 / SA-M0-06)
+
+Owner: Codex. **LOCAL GAP REPRODUCED; implementation/product acceptance BLOCKED**.
+Synced to `87416cc`, including merged #83/#84. The renamed canonical acceptance
+record is `acceptance-evidence.md`; the pre-existing untracked
+`product-acceptance-evidence.md` is preserved. Added an isolated native diagnostic
+and [configuration inventory / narrow host proposal](community-runtime-limits.md).
+The real schema rejects per-Community run timeout/concurrency, and the native queue
+starts a successor before a timed-out held task actually settles. Cooperative
+synthetic signal consumers settle; this is not provider/tool integration acceptance.
+Existing admission/routing tests: 20/20 passed, including reload, dead-process recovery,
+contention and fallback budget preservation. Initial fixture alias/roster setup failures
+were corrected. No production code/config or upstream source changed; no external
+send, paid inference, PR, merge or deployment. Full Gateway fallback/cancellation,
+reload/restart and live acceptance remain pending. Next: obtain the narrow supported
+host deadline/actual-settlement contract before implementing a Community adapter.
 
 ## 2026-11-13 — Slack emoji reaction permission repair / #77 / C02 support
 
@@ -1451,9 +1629,22 @@ with a backup and no active transaction before expecting live behavior. Next: CI
 then authorized controller installation and a merged documentation-only PR acceptance.
 No product milestone advancement. [Runbook](auto-update-zh.md#纯文档自动拉取).
 
-## 2026-11-16 — Scope documentation PR preparation
+## PR #94 live verification — November 16, 2026
 
-Owner: Codex. Seven documentation files isolated from unrelated uncommitted runtime diagnostics.
-Reconciled owner-accepted Community runtime scope and November 15 scoped continuation acceptance.
-Scaffold, document links and whitespace checks pass; runtime tests not applicable to this docs-only change.
-Next: authorized PR, CI/review and merge; no deployment or business-tool expansion.
+#58 / SA-M2-01–05. Owner: Codex. User authorized Slack verification after merge/automatic
+deployment. Verified 9ed4cb2 includes #94 and healthy services. Dedicated real Slack checks
+passed for prepared change/stop and accepted subagent cancellation; independently read only
+the two test native Flows, both terminal. [Evidence, failed input and limitations](task-continuation-controls-live-2026-11-16.md).
+No source/config change, restart, deployment or unrelated task mutation. Broader tests not run;
+next: presentation issues and separate remaining acceptance. Existing local changes preserved.
+
+## 2026-11-18 — SA-OBS-02 receipt schedule recovery
+
+Owner: Codex. Applied the operator-requested 07:30 America/Los_Angeles schedule to the existing daily receipt job using native authenticated RPC. Read-back confirmed exact schedule, enabled state and November 19 15:30 UTC next run. Preserved command, timeout, delivery settings and prior send records; saved private schedule rollback. Local collector retry patch discards partial pagination and retries once after 1 second; 18/18 targeted tests and scaffold passed. Runtime retry patch is not deployed; normal merged-PR rollout remains required. Next: deploy the optional robustness patch through that flow and verify the next clock-triggered delivery. No gateway restart or additional Slack send.
+
+Live integrated preview also passed with the current production renderer: source export, usage refresh and PNG generation for November 17 completed without sending. Output was isolated under the private schedule-fix-preview directory; original artifacts and delivery state were preserved. This verifies generation outside the contention window, not the undeployed retry or next scheduled delivery.
+
+
+## 2026-11-19 — COMMUNITY-PROFILE-LINK deployment handoff
+
+Owner: Codex; status: deployed/enabled, real-human acceptance pending. Foundation #45 and Nori #119 implement current-sender canonical binding lookup and optional cross-platform public-introduction recall. Deployment ordering was backend first, then Nori. The enabled addon reuses the existing Discord Community and Slack main backend profiles; no caller scope, credential, native channel enrollment, role, private-memory source or private session history was changed. Under updater lock, config and introduction SQLite were backed up; the validated candidate changed only addon linkedProfiles and main’s optional tool admission. Shared nori-slack restarted, health/plugin checks passed, and 16 jobs plus archive integrity/counts were preserved. Activation receipt: 2026-11-19 10:10:09 UTC. Private recovery directory: `runtime/openclaw/operator-backups/linked-member-profile-20261119T100900Z`. Roll back only the addon selection and added main tool policy; do not overwrite newly collected archive data. Final code is published; these handoff notes were appended locally without staging unrelated checkout changes. Next: observe actual linked Discord/Slack human recall; no chat messages were sent during rollout.

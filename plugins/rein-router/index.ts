@@ -8,6 +8,7 @@ import { createProfileAdminAuthorizer, FOUNDATION_ADMIN_TIMEOUT_MS } from './fou
 import { createCronIngress, assertTrustedSlackBoundaries } from './cron-ingress.mjs';
 import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-store-runtime';
 import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from './slack-development.mjs';
+import { createSlackParticipation } from './slack-participation.mjs';
 
 export default definePluginEntry({
   id: 'rein-router', name: 'Nori-Agent Subscription Router',
@@ -33,6 +34,15 @@ export default definePluginEntry({
     const router = createRouter({ config, decisions: api.runtime.decisions, gatewayReady: gateway?.isReady,
       authorizeAdmin, authorizeDevelopment, usage });
     if (!router.config.enabled) return;
+    if (config.participation?.enabled) {
+      const participation = createSlackParticipation({ policy: config.participation,
+        decisions: api.runtime.decisions, allowPaidJev: config.decision.allowPaidJev,
+        observe: observation => api.logger.info(`rein_router_participation ${JSON.stringify(observation)}`) });
+      api.on('reply_dispatch', participation.replyDispatch,
+        { priority: 200, timeoutMs: config.participation.timeoutMs + 1000, eligibleDispatchKinds: ['agent', 'acp'] });
+      if (api.lifecycle.onDispose) api.lifecycle.onDispose(() => participation.close());
+      else api.lifecycle.registerRuntimeLifecycle({ id: 'rein-router-participation', dispose: () => participation.close() });
+    }
     bindRouterLifecycle(router, { events: api.runtime.events, lifecycle: api.lifecycle });
     if (usage) {
       if (api.lifecycle.onDispose) api.lifecycle.onDispose(() => usage.close());
