@@ -1,0 +1,8 @@
+{
+  "name": "nori-acceptance-cli",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@lobehub/cli": "0.0.120"
+  }
+}

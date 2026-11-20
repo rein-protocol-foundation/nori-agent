@@ -1,0 +1,63 @@
+{
+  "skill": {
+    "repository": "https://github.com/lobehub/acceptance",
+    "commit": "5e9115da117f54fafadd56083e83394ba2dc4a76",
+    "version": "0.10.2",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "SKILL.md": "5d86407e31cc0f0a39cc3ea241b56c010975bae5807a174884ea04b2e51420c8",
+      "agents/openai.yaml": "fcea31636c9ffd639237b12d502e6306e6b2e2950538d30a79aaf17d9343ea76",
+      "references/acceptance-checker.md": "6666c5e0a9ae1e7ecf29f1dc743a8fee205f3b745e47206760f62c8ec712c565",
+      "references/agent-browser.md": "82c3a94866d386e6aff391112c41813490b35bfb3c6966eacc4f5814d0eb5cb4",
+      "references/auth-web.md": "1ecf884ffeaafb39614a5b7b9b80795c34860559c2250be5ab596633bb706d80",
+      "references/axe.md": "7e0a755fd23cf72345cffd143e02e5c820de07d9be51953e3998423e80ff6528",
+      "references/common-mistakes.md": "5d138533d4514b55946790f6b947a1eaf73c5c88901a981477d6bbae141f6855",
+      "references/computer-use.md": "e87056a6d8adfbfbf8dd58fc5360bbded267d873d546c7df9b456624e730126c",
+      "references/delegation.md": "4d4b50e233bad952851aacecb94418fd48c713499378f3fedabc9b30f093e0eb",
+      "references/evidence.md": "80a3133de61e3958c7d1a418ae48dbc842dd1ef729082ec7dc92698adbadbf0a",
+      "references/flows.md": "576490ea3651f690536c6c9f80e81aa2a84732aae4533ea59f3790b93f64e95f",
+      "references/interaction-cost.md": "8b2a8ac9ee5c1600c4e4a7ff62708a1af954b62140e311dfb50d3d61637fdbe8",
+      "references/legacy-plan-handoff.md": "011758b64c30b8ba7dcd225cfb0b9206ac2b078339f88997be4b304af1c44c89",
+      "references/plan-format.md": "8a1ed100f4ce5aaa7a32d6e8835351aa387fb13c6faf3ee8357073372add832f",
+      "references/probe-mock-patterns.md": "9cb058dc6bf08893a9a011eb6f7c8996dc0d126746dc3336783926eb97b503ed",
+      "references/project-adapter.md": "df68384c004f3f4a166c938ad98b867aba2a860ce677d54462048c2eff3a00ba",
+      "references/publication-recovery.md": "d2c661680fb2ef300ac2586d0e9ed0e60a02b79c830763c129a61fff9a900200",
+      "references/recording-cdp.md": "b3bf20caf57ee17b4ca759b33365dcf1fc711ba1b137b144e9340c6107039de2",
+      "references/recording-ios-simulator.md": "e84fdf4f8c3e217e36815d74543eeb103d4a90752652d604a45f801b0849da9f",
+      "references/recording-native-macos.md": "b065eb8a9640f3b611734c89a005924964922026e9307437a1a55f06ff8e50d4",
+      "references/report-schema.md": "cad7bc9a84d71e2e405da1542a1ec9b4c76677042f6cc0f520eb2db9d58674ec",
+      "references/report.md": "87964da6d7094b524ce028e97a76c4a7be3fae3ea005bc62a0a53e22e7a09144",
+      "references/resource-guard.md": "ce06b18e9179220f4bc040eb24fd694f13669e007cff37124f9dd47ac7a72383",
+      "references/screenshot-helpers.md": "35eeebd57df17bcd7ce26e59e6ced55e0c2f0d8cd41a4dd7de619d189a24ca67",
+      "references/sim-use.md": "42facf30ab11a0900f5d1a80232f9a17554b09dbd7464820cb92f9beb224055e",
+      "references/video-chapters.md": "860b35ab92dd0c03f06b1b151c67bea88cd129fe16d5cf0541ce1032c0e597d0",
+      "scripts/cdp-capture.cjs": "8d5cfb0a394214bc17b4b0f805a4653dcfa4531c7d6d7c6387a3dde3d37a31bd",
+      "scripts/cdp-screenshot.sh": "1af0a8775b0f1e13d9d73f85721acc55ff2a482e82bdaa161bb1922c7535be71",
+      "scripts/check-screen-recording.sh": "24427af7c5ab8e487f6bef3a5b44a9b6a18126f88e02ee1e14c215240afeb54d",
+      "scripts/image-brightness.sh": "a229316c6e27f145878dc44130e04104050fa61c43c75e4db6b88887e73387ad",
+      "scripts/resource-guard.sh": "ee75b8b68bf74594a30c8d42c954933cc68387659f005acd891df3a6666ca5a9",
+      "surfaces/cli.md": "d6f9fa71b187bf1c612aec61543100f9de12add82282da154d6783cf8d88d8a4",
+      "surfaces/electron.md": "a833bb8a9f6be6011e1f2ad8d817bcc33ba6bb92ac8b92991bfb4d08e04b583b",
+      "surfaces/ios-simulator.md": "184a44b10628fd52ac893916572631fd1df17839a8f1a139418bad8952aec19b",
+      "surfaces/native.md": "871f5c78b7a8f3f30da8f85949308bb4966ca2faf91ee7876438f5189189992f",
+      "surfaces/web.md": "f7cf21eabbecbb91c3cba8e8ca6f8718a32dad981e3562d88b444e0663be05b8"
+    }
+  },
+  "cli": {
+    "name": "@lobehub/cli",
+    "version": "0.0.120",
+    "tarball": "https://registry.npmjs.org/@lobehub/cli/-/cli-0.0.120.tgz",
+    "integrity": "sha512-QI6+LdZrmTPPJwn4i2fy92Erp4h/w0kDf0Gio9eT3KaFGosAY0nAjX0QYS1QsPE0KMfRplsxVEi6QCTkd4FuLQ==",
+    "files": {
+      "README.md": "72fcb802651d45d94795b2ab90bf26bd288c8efa4559ef57590451692fcd14e1",
+      "dist/acceptance-report.html": "82a1b069528f25e12c122cee45d926c0fc765bf7781af14596b541b7c807cd74",
+      "dist/index.js": "d4ff0216cdb50704596b8c8bbda48ccfb23e6cffaf08540facb9d2c3dde85bd7",
+      "dist/maintenanceWorker.mjs": "9602578523498e427656d08f173f3573f3902c659771141b6bb752bcb977cfef",
+      "man/man1/lh.1": "47b4b07ac85d95c04033cc5c8119e8f2017fe19e43f9a9d7ee4a9d5ed67f7b67",
+      "man/man1/lobe.1": "b71c4a05058660d508f6f860edd33b395c76476b9bdffd2a252b50e73d1a758f",
+      "man/man1/lobehub.1": "b71c4a05058660d508f6f860edd33b395c76476b9bdffd2a252b50e73d1a758f",
+      "package.json": "81f991ddbd6e96772bf2a0c8cb0e68cbcfb2d5467734785235a9b1928a463728"
+    }
+  }
+}
