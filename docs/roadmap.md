@@ -1,5 +1,9 @@
 # Nori-Agent implementation roadmap
 
+## 2026-11-20 Pacific — Lark scheduled delivery
+
+Codex installed the Lark notification service for public AI News and private automation alerts and deployments. All three target groups received a labeled test. The next naturally generated edition, incident and deployment report will provide production-source acceptance. [Acceptance evidence](acceptance-evidence.md#2026-11-20-pacific--lark-scheduled-delivery).
+
 ## 2026-11-20 UTC — Lark routing
 
 Owner Codex. Connect approved Lark community groups to the existing `nori-community` agent and approved internal groups to `main`. The candidate passed local routing checks. Production routing and same-group delivery require live acceptance. [Current evidence](acceptance-evidence.md#2026-11-20-utc--lark-routing).

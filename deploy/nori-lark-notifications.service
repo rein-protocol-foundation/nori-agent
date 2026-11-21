@@ -1,0 +1,16 @@
+[Unit]
+Description=Deliver Nori scheduled publications and operations notifications to Lark
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/nori-updater/nori-lark-notifications.py
+TimeoutStartSec=180
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+StateDirectory=nori-lark-notifications
+StateDirectoryMode=0700

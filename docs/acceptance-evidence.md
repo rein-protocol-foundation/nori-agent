@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## 2026-11-20 Pacific — Lark scheduled delivery
+
+Codex verified the group settings and read back one labeled message from the expected bot in each of `ai-news`, `nori-alerts`, and `nori-deployment`. The Lark API confirmed all three chat destinations and message receipts. A second send invocation for each test reused its saved receipt. Local tests covered bilingual edition completeness, exclusion of earlier editions, Slack alert provenance and separation of the two Lark bots. OCI validated both systemd units and completed repeated live scans. Existing production jobs and timers remained enabled. The test deliveries exercised Lark transport. Naturally generated outputs after activation are pending readback. [Deployment record](implementation-and-deployment.md#2026-11-20-pacific--lark-scheduled-delivery).
+
 ## US14 operations · Slack acknowledgement monitor · 2026-11-19
 
 Nori maintenance deployed the acknowledgement observer and exporter. The OCI startup receipt and Axiom save receipt establish deployment and configuration. End-to-end trigger, suppression and Slack notifier delivery were not exercised at operator request. Product acceptance remains open. [Operational record](slack-acknowledgement-alert.md)

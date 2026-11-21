@@ -1,5 +1,11 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-20 太平洋时间 · Lark 定时与事件通知
+
+负责人 Codex。在 OCI 上启用了 `nori-lark-notifications.timer` 及配套服务，从启用时刻起每分钟检查投递。公开群 `ai-news` 复用社区机器人，接收已在 Slack 和 Discord 完成投递的双语日报及周报。私有群 `nori-alerts` 由内部机器人接收每天太平洋时间 07:30 的 AI 用量报告、定时任务失败与恢复以及三项 Axiom 监控的告警与恢复，Slack 来源限定为原告警群、已核验的机器人和自动化消息格式。私有群 `nori-deployment` 由内部机器人接收原发布报告器已完成记录的成功部署报告。
+
+群 ID 和凭证位置在仅 root 可读的 `/etc/nori-lark-notifications.json`，Lark 回执和 Slack 游标在 `/var/lib/nori-lark-notifications`。Lark 投递使用稳定的 UUID，结果不确定时保留投递意图。暂停接入时停用定时器和服务，保留配置及状态供恢复。[验收记录](acceptance-evidence.md#2026-11-20-pacific--lark-scheduled-delivery)。
+
 ## 2026-11-19 · US14 运维 · Slack 表情确认告警
 
 Nori 运维已在 OCI 安装 Slack 确认事件插件和独立的 systemd 导出服务。网关报告插件启动，导出服务已启动，Axiom 返回监控 `eWp4aVfHFuP1lqLpYg` 更新成功。每条超时消息独立分组；共享规则每 5 分钟评估一次，并有 120 秒入库延迟。按操作方要求跳过功能测试和真实告警投递演练。主机配置备份位于 `/var/backups/nori-slack-acknowledgements/20261120T005537Z`。[事件口径与回滚](slack-acknowledgement-alert.md)

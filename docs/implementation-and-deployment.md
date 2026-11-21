@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+## 2026-11-20 Pacific — Lark scheduled delivery
+
+Codex installed `nori-lark-notifications.timer` and its service on OCI alongside the existing tasks. They scan once a minute from the activation timestamp. Public `ai-news` uses the existing community bot and publishes the verified bilingual daily and weekly editions after their current Slack and Discord deliveries. Private `nori-alerts` uses the internal bot and mirrors the existing daily AI usage receipt at 07:30 Pacific, Cron failure and recovery notices, and the three Axiom alerts and recoveries. The alert reader restricts Slack reads to the existing alert channel and filters by expected bot and automation format. Private `nori-deployment` uses the internal bot and reads the existing reporter's completed deployment records.
+
+Host group IDs and credential locators are in the root-only `/etc/nori-lark-notifications.json`. Lark receipts and the Slack cursor are in `/var/lib/nori-lark-notifications`. Lark delivery uses a stable message UUID and retains a local intent when the result is uncertain. Stop the timer and service to pause the integration. Keep the private configuration and state so restart can resume without replaying delivered messages. [Acceptance evidence](acceptance-evidence.md#2026-11-20-pacific--lark-scheduled-delivery).
+
 ## 2026-11-19 · US14 observability · Slack acknowledgement deadline
 
 Operations owner: Nori maintenance. Installed the optional gateway observer and independent systemd exporter on OCI. The gateway reported observer startup, the exporter started, and Axiom reported that monitor `eWp4aVfHFuP1lqLpYg` was updated. Each missed Slack 👀 deadline now has its own group. The shared monitor retains its five-minute schedule and 120-second ingestion delay. Functional tests and incident delivery exercises were skipped at the operator’s request. The host config backup is `/var/backups/nori-slack-acknowledgements/20261120T005537Z`. See the [event contract and rollback](slack-acknowledgement-alert.md).
