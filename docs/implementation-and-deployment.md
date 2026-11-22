@@ -1,5 +1,17 @@
 # Nori-Agent development, verification and deployment record
 
+## 2026-11-20 — Discord Community voice
+
+R01/R03 · Owner Codex. Updated the Community bootstrap, SOUL, IDENTITY, onboarding guide and shared operations reference. Public replies explain who acts and what the member sees. The owner supplied the distinction between underlying projects and the capabilities developed by Nori Team. The optional personal origin story remains available for its own purpose. Checks use Wukong’s original question, a quiet newcomer, privacy and team attribution. See [acceptance evidence](acceptance-evidence.md#2026-11-20--discord-community-voice). The two enrolled production channels already carry catalog instructions in their native systemPrompt. The local configuration builder appends the Discord voice there and preserves existing channel instructions. DMs use the Community workspace. Refresh the seed, shared skill and those two channel prompts together when authorized; production acceptance is pending.
+
+## 2026-11-20 — Discord public operations walkthrough
+
+R01/R03, UC09 · Owner Codex. The Community bootstrap and onboarding guide point to the shared public operations skill. The Community status tool identifies the scope of its flags. The original question and follow-up are in the [acceptance suite](discord-onboarding-use-cases-zh.md#uc09--从组织治理讲到一个已完成的真实任务). No live activation. On rollout, refresh the shared skill and reviewed guidance in the existing immutable Community seed, preserving site-specific public navigation, ownership and member state. Verify both answers against the tool traces from an authorized Discord test conversation.
+
+## 2026-11-20 — Documentation status reconciliation
+
+Owner Codex. Recorded the owner's confirmation that the completed shared Gateway now connects Lark public groups to existing nori-community and internal groups to main, alongside Slack/Discord. Corrected stale blanket descriptions of pending migration and Slack v2 activation/acknowledgement. Classified remaining items as observed defects, missing coverage or additional scope rather than claiming working features are absent. No runtime changes, live tests, publication or GitHub updates. [Status explanation](super-agent-status-2026-11-20.md).
+
 ## 2026-11-20 UTC — Lark community and internal routing
 
 Owner Codex. `configureLarkRouting()` builds a candidate from the existing shared Slack and Discord Gateway and Router Console settings. It takes two distinct Lark applications, disjoint group allowlists, and an app-specific internal administrator identity. Both accounts accept explicit group mentions. The candidate isolates conversations by group and sender and disables gateway chat history and Lark document tools. Community uses its existing metered subscription policy. The internal Lark app was published and OCI received an administrator test mention. Shared Gateway configuration and same-group replies are pending [live verification](acceptance-evidence.md#2026-11-20-utc--lark-routing).
@@ -1645,3 +1657,7 @@ Codex activated the administrator-reviewed main routing and scheduling configura
 2026-11-19 America/Los_Angeles · Administrator approved the additional CODEX_PATH launcher difference. The isolated ACP launcher now selects official Codex CLI 0.170.0. Live ACP initialize and session/new succeeded and reported gpt-6.2-astra[high]. Actual parent/child turn_context records verified gpt-6.2-astra/high and routine gpt-6.2-sol/low with the development policy present. The launcher backup is stored under /var/backups/nori-codex-launcher-20261120T002636Z. Configuration is installed in the isolated service account, outside the replaceable application checkout.
 
 2026-11-19 · Marked the requested lifecycle, retained-summary deletion and autonomous development acceptance scope complete, linked its existing live evidence and corrected stale status headers. This is a documentation and branch-cleanup closeout. Separate PR #132 remains open.
+
+## 2026-11-20 — Development Codex credential delivery
+
+SA2-TASK · Owner Codex. Deployed the opt-in route from PR #147. A retained plugin operation prevented hot reload. A service restart loaded the validated config, and a fresh trusted Slack request completed binding. Existing Slack execution identities were preserved. The two dedicated Codex runs and parent review completed the 94-task Linear acceptance. The credential binding and project remain in place.

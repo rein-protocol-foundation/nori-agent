@@ -71,14 +71,6 @@ export function registerAgentProfiles(api, registerLegacy) {
             ctx.assertInvocationCurrent();
             if (identity.some((value, index) => value !== [ctx.agentId, ctx.messageChannel, ctx.agentAccountId][index]))
               throw new Error('foundation_agent_scope_changed');
-            if (tool.name === 'rein_status' && profile.capabilities === 'community') {
-              const details = { stage: 'development', implemented: [...COMMUNITY_TOOLS],
-                identityBindToolsEnabled: true, memberStatusToolEnabled: true, communityQueryToolsEnabled: true,
-                foundationDbReadToolsEnabled: false, foundationDbWriteToolsEnabled: false,
-                foundationDbCollectToolsEnabled: false, foundationDbFeedbackToolsEnabled: false,
-                automationEnabled: false };
-              return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
-            }
             return tool.execute(...args);
           },
         }));

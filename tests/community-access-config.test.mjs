@@ -39,3 +39,27 @@ test('DM enrollment refuses ambiguous organization workspaces',()=>{
  const input=fixture(); const ws=input.plugins.entries['rein-operations'].config.agentProfiles['nori-community'].foundationDb.workspaces;ws.push({...ws[0],workspaceId:'other'});
  assert.throws(()=>configureCommunityAccess(input,{sharedSkillsDir:'/public/skills'}),/unique_dm_workspace_required/);
 });
+
+test('Community voice preserves native channel instructions and enrollment on repeated configuration', () => {
+  const input = fixture();
+  const channels = input.channels.discord.guilds.guild.channels;
+  channels.room = { systemPrompt: 'Keep the course lookup rules.', requireMention: true };
+  channels.other = { systemPrompt: 'Other channel guidance' };
+  channels['*'] = { requireMention: true };
+  const options = { sharedSkillsDir: '/public/skills' };
+  const out = configureCommunityAccess(input, options);
+  const updated = out.channels.discord.guilds.guild.channels;
+  assert.ok(updated.room.systemPrompt.startsWith(channels.room.systemPrompt + '\n\n'));
+  assert.match(updated.room.systemPrompt, /SOUL\.md 和 IDENTITY\.md/);
+  assert.match(updated.room.systemPrompt, /Nori Team/);
+  assert.equal(updated.room.requireMention, true);
+  assert.deepEqual(updated.other, channels.other);
+  assert.deepEqual(updated['*'], channels['*']);
+  assert.deepEqual(Object.keys(updated), Object.keys(channels));
+  assert.deepEqual(configureCommunityAccess(out, options), out);
+  out.channels.discord.guilds.guild.channels.room.systemPrompt = 'Before\n<!-- nori-discord-voice -->\nOld voice\n<!-- /nori-discord-voice -->\nAfter';
+  const refreshed = configureCommunityAccess(out, options).channels.discord.guilds.guild.channels.room.systemPrompt;
+  assert.ok(refreshed.startsWith('Before\n') && refreshed.endsWith('\nAfter'));
+  assert.ok(!refreshed.includes('Old voice'));
+  assert.equal(refreshed.split('<!-- nori-discord-voice -->').length, 2);
+});

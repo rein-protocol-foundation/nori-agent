@@ -1,5 +1,11 @@
 # Super Agent v2 verification, 2026-11-19
 
+## Current correction — November 20, 2026 (America/Los_Angeles)
+
+Slack participation is already enabled in production: fcf0b69 handled a natural unmentioned request with five-message context and a real threaded reply. On 0bdc8be, Tempest confirmed the acknowledgement and the gateway/Slack readbacks matched. The November 19 activation-pending description below is a historical checkpoint, not current production state. Human review exists for the scoped reopen and acknowledgement cases. The formal report receipt, feedback-to-policy promotion and remaining scenario coverage are distinct unfinished checks; they do not invalidate enabled production participation. See [current acceptance evidence](acceptance-evidence.md) and [plain-language status](super-agent-status-2026-11-20.md).
+
+## Historical November 19 matrix
+
 Owner: Codex. Product reviewer assigned by the requester: Tempest. Overall status: partial product verification, awaiting human review. All Slack probes were confined to the designated test channel. The production gateway kept its existing mention requirement. A separate candidate gateway later connected over its own installed Slack app, scoped to the private test channel. The worktree was based on `da7b7f8` and integrated the later mainline scheduler changes in `1ff49c1`. The [v2 PRD](super-agent-v2-prd.md) defines these independent scenarios.
 
 | # | Scenario | Evidence observed | Remaining product check |

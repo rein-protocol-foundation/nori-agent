@@ -1,5 +1,20 @@
 # Nori-Agent implementation roadmap
 
+## 2026-11-20 — Discord Community voice
+
+R01/R03 · UC09/UC10 · Owner Codex. Discord guidance now uses the shared Nori identity, plain-language accounts of real work and explicit Nori Team credit. Candidate implementation; real-channel rollout pending. [Conversation checks](discord-onboarding-use-cases-zh.md#uc10--nori-是谁谁帮她学会社区里的这些事)
+
+## 2026-11-20 — Discord Foundation walkthrough
+
+R01/R03, UC09 · Owner Codex. Community onboarding now covers public governance, human and agent responsibilities, and an attributed task from request to readback. Local candidate; production rollout and Discord acceptance pending. [Acceptance case](discord-onboarding-use-cases-zh.md#uc09--从组织治理讲到一个已完成的真实任务)
+
+
+Rein’s community roadmap, version 1: [English](foundation-community-roadmap.md) · [中文](foundation-community-roadmap-zh.md).
+
+## 2026-11-20 — Current status correction and Lark topology
+
+Owner Codex. Shared Gateway cutover is complete. The project owner confirms existing Community now also serves Lark public groups and main serves Lark internal groups; #144/#145 are merged. This is owner-confirmed rollout information, not a new independent channel test. Slack participation and acknowledgement have production evidence on fcf0b69/0bdc8be, including the owner's acknowledgement confirmation. Earlier blanket “production activation pending” statements are historical. Separate uncovered acceptance cases from missing features; [current explanation](super-agent-status-2026-11-20.md).
+
 ## 2026-11-20 UTC — Lark routing
 
 Owner Codex. Connect approved Lark community groups to the existing `nori-community` agent and approved internal groups to `main`. The candidate passed local routing checks. Production routing and same-group delivery require live acceptance. [Current evidence](acceptance-evidence.md#2026-11-20-utc--lark-routing).
@@ -620,3 +635,7 @@ SA-OPS-01 / SA-M1 · 2026-11-19, Codex. The approved formal-channel production r
 
 
 2026-11-19 · OCI Codex policy closeout. Owner Codex. Status complete for the approved configuration and ACP verification. The live CLI 0.170.0 parent and routine child used GPT-6.2 Astra High and Sol Low. Implementation High and default-child Medium are configured but were not separately exercised. Related product issues #58, #60 and #66 are already closed. This configuration-only closeout adds no product milestone.
+
+## 2026-11-20 — Development Codex credential delivery
+
+SA2-TASK · Owner Codex. The trusted development-channel handoff passed live acceptance for the Linear project import. All 94 tasks through v2.1 were read back in 11 milestones. Detailed results are recorded in [acceptance evidence](acceptance-evidence.md).

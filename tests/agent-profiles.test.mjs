@@ -42,6 +42,7 @@ test('one registration owner exposes only Community identity, self-status and ca
   const internal = loaded.create(context('main', 'slack'));
   assert.ok(internal.some(tool => tool.name === 'rein_poll_vote'));
   const status = await community.find(tool => tool.name === 'rein_status').execute('fixture-call', {});
+  assert.equal(status.details.scope, 'community-plugin-configuration');
   assert.equal(status.details.foundationDbWriteToolsEnabled, false);
   assert.equal(status.details.implemented.includes('rein_poll_vote'), false);
   assert.equal(status.details.implemented.includes('rein_member_status'), true);

@@ -1,12 +1,33 @@
 // Pure access/configuration update for an existing isolated Community agent.
 // Deployment, credentials, skills publication and provider acceptance remain operator actions.
 import { isAbsolute } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 export const COMMUNITY_SERVICE_TOOLS = Object.freeze([
   'read', 'web_search', 'web_fetch', 'rein_member_status',
   'rein_resources_search', 'rein_resource_get', 'rein_events_search', 'rein_event_get',
   'rein_identity_bind_start', 'rein_identity_bind_status', 'rein_identity_bind_complete',
 ]);
+
+// Append only to explicitly enrolled channel entries on the candidate configuration.
+export function applyCommunityChannelVoice(discord, workspace) {
+  const channels = discord.guilds?.[workspace.workspaceId]?.channels;
+  const voice = readFileSync(new URL('../templates/discord-community-voice.md', import.meta.url), 'utf8').trim();
+  const start = '<!-- nori-discord-voice -->', end = '<!-- /nori-discord-voice -->';
+  const section = [start, voice, end].join('\n');
+  for (const id of workspace.nativeChannelIds ?? []) {
+    const channel = channels?.[id];
+    if (!channel || id === '*' || channel.enabled === false) continue;
+    const existing = channel.systemPrompt ?? '';
+    const from = existing.indexOf(start);
+    const to = existing.indexOf(end, from + start.length);
+    if (from >= 0 && to >= 0) {
+      channel.systemPrompt = existing.slice(0, from) + section + existing.slice(to + end.length);
+    } else {
+      channel.systemPrompt = existing ? existing + '\n\n' + section : section;
+    }
+  }
+}
 
 export function configureCommunityAccess(input, { sharedSkillsDir } = {}) {
   const cfg = structuredClone(input);
@@ -23,6 +44,7 @@ export function configureCommunityAccess(input, { sharedSkillsDir } = {}) {
   if (profile?.capabilities !== 'community' || profile.platform !== 'discord' || workspaces?.length !== 1) {
     throw new Error('community_access_unique_dm_workspace_required');
   }
+  applyCommunityChannelVoice(discord, workspaces[0]);
   workspaces[0].directMessages = true;
   discord.dmPolicy = 'open';
   discord.allowFrom = ['*'];
