@@ -216,7 +216,8 @@ try {
     const [rawModel, effort] = model.slice('fixture/'.length).split(':');
     assert.ok(calls.every(request => request.model === (magpieSource ? rawModel : model)), `${marker} selected wrong route: ${calls.map(c => c.model)}`);
     if (magpieSource) assert.ok(calls.every(request => request.reasoning_effort === effort), `${marker}: actual Magpie upstream effort disagrees with route`);
-    const toolResult = calls[1].messages.find(message => message.role === 'tool');
+    // The native guild session keeps earlier turns; check this turn's result.
+    const toolResult = calls[1].messages.findLast(message => message.role === 'tool');
     assert.ok(toolResult, `${marker} missing actual tool result`);
     assert.match(JSON.stringify(toolResult.content), new RegExp(`${marker}.*agent:main:discord:channel:100000000000000002`),
       `${marker} tool did not run with the native Discord requester context`);
