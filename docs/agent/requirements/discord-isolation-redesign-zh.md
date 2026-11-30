@@ -31,6 +31,21 @@
 隐私审计会拒绝所有请求启用 `rein-discord` 的配置，即使满足旧版 guard。恢复原生配置必须显式完成；
 仅关闭替代插件而继续禁用原生插件，不会恢复 Discord 连接。
 
+## 2026-11-30 删除记录（#262）
+
+负责人决定删除两个替换原生渠道的适配器。上表记录 2026-11-04 的撤回，下表记录本次删除的处理。
+
+| 范围 | 处理 |
+| --- | --- |
+| `plugins/rein-discord`（已撤回的入口、旧注册流程及辅助模块） | 删除，连同其网关 fixture 和仅针对适配器的测试。合并前已在 OCI 确认没有线上 profile 引用它。 |
+| `plugins/rein-slack` 及 `config/slack-isolated.example.json` | 删除，连同 `verify:slack-isolation` 及其测试。它从未上线，线上 Slack 使用原生插件。 |
+| 共享核心（`plugins/rein-isolation`） | 移到 `packages/isolation-core` 作为库保留（包名不变），供以后基于原生 hook 重新实现。目前没有网关加载它。 |
+| 用户范围、笔记、重置／删除和活动调用控制的回归测试 | 保留在 `tests/isolation-core.test.mjs`，通过仅用于测试的策略适配器运行。 |
+| Router 测试及模型选择 | 改用原生 Discord 的 hook 上下文和宿主原生路由解析。同一频道内按发送者区分的模型选择只存在于旧适配器；原生群聊 session 仍按频道共享。 |
+| 隐私审计 | 继续拒绝所有请求 `rein-discord` 的配置，改为按插件 ID（entries、allow 或加载路径）判断，不依赖插件目录是否存在。 |
+
+下文的新方案要求和验收门槛不变。
+
 ## 旧方案为什么不符合目标
 
 它保留了 `discord` 标识，却没有完整保留原生 outbound/actions、媒体、交互命令和插件接口。

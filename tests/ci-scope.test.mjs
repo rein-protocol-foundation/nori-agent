@@ -124,10 +124,10 @@ test('git diff includes deletions, both sides of renames, and uses the PR merge 
 });
 
 test('review summary groups direct edits independently of CI selection', () => {
-  const summary = pluginReviewSummary(['plugins/rein-isolation/scope.mjs', 'plugins/new/README.md',
+  const summary = pluginReviewSummary(['packages/isolation-core/scope.mjs', 'plugins/new/README.md',
     'plugins/new/index.ts', 'docs/agent/reference/setup.md', 'plugins/untrusted\n`name/index.ts']);
   assert.match(summary, /plugins\/new` \(2\)/);
-  assert.match(summary, /plugins\/rein-isolation` \(1\)/);
+  assert.match(summary, /packages\/isolation-core` \(1\)/);
   assert.match(summary, /plugins\/untrusted%0A%60name/);
   assert.match(summary, /其他变更路径数: 1/);
   assert.match(pluginReviewSummary(['config/example.json']), /None/);
@@ -138,5 +138,8 @@ test('the bilingual plugin map links every package directory', () => {
   const map = readFileSync(new URL('../docs/human/plugin-map.md', import.meta.url), 'utf8');
   for (const entry of readdirSync(new URL('../plugins/', import.meta.url), { withFileTypes: true })) {
     if (entry.isDirectory()) assert.ok(map.includes(`[${entry.name}](../../plugins/${entry.name}/`), entry.name);
+  }
+  for (const entry of readdirSync(new URL('../packages/', import.meta.url), { withFileTypes: true })) {
+    if (entry.isDirectory()) assert.ok(map.includes(`(../../packages/${entry.name}/`), entry.name);
   }
 });

@@ -138,8 +138,7 @@ commit. A newer commit cancels the older run. Manual `workflow_dispatch` always 
 | --- | --- |
 | Nori business tools, tool-call reply guards, operations manifest or entry point | Nori plugin checks: all Rein Node tests, scaffold validation, offline routing corpus, real OpenClaw loader checks for default, backend-backed and legacy proposal tools |
 | `plugins/rein-router/**` | Plugin checks plus Router/Magpie native probes, offline provider fixtures and Router Console browser checks |
-| `plugins/rein-discord/**`, `plugins/rein-slack/**`, `plugins/rein-isolation/**` | Plugin checks plus native isolation and routing probes, because routing consumes these adapters' ingress contracts |
-| Upstream pin, dependencies, CI setup, shared runtime scripts, native fixtures, or unfamiliar executable paths | All suites |
+| Upstream pin, dependencies, CI setup, shared runtime scripts, shared libraries (`packages/**`, including `packages/isolation-core`), native fixtures, or unfamiliar executable paths | All suites |
 | Documentation, brand assets, or coding assistant development configuration only | Scaffold checks and CI scope tests; no OpenClaw installation/build |
 
 Unit-test-only changes run the plugin suite; native fixture and explicitly enabled native-test

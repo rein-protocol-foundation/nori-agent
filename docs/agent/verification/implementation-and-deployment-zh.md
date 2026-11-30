@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30 · 删除渠道适配器
+
+#262（跟踪 #265），负责人 Claude Opus 5.5。删除已撤回的 `rein-discord` 和从未上线的 `rein-slack` 两个替换原生渠道的适配器，共享隔离核心移到 `packages/isolation-core` 作为库保留。原语回归测试移到 `tests/isolation-core.test.mjs`；router 模型选择测试和订阅网关探针改用原生 Discord 上下文；隐私审计按插件 ID 拒绝 `rein-discord`。合并前核对 OCI 共享网关配置和更新器，均未引用被删插件，无需修改线上配置。本地检查：完整单元测试 1617 项通过、0 项失败、6 项按需跳过；原生订阅探针在默认和 console 模式下均通过。合并、部署及线上 Slack／Discord 验收待完成。[验收记录](acceptance-evidence.md#channel-adapter-removal--november-30-2026) · [删除记录](../requirements/discord-isolation-redesign-zh.md#2026-11-30-删除记录262)
+
 ## 2026-11-29 · 成员自我介绍工具契约
 
 #261（跟踪 #265），负责人 Claude。`rein_my_introduction` 的使用规则已并入同账号读取器和关联读取器的工具描述，并写入与渠道无关的 workspace skill `member-introduction-recall`。原生工具搜索延迟加载该工具时，skill 描述仍在提示词中。`rein-member-introductions` 不再注册 `before_prompt_build` hook，也不再依赖提示词注入 hook 策略。规则包括：何时调用、不按昵称或邮箱匹配、自我介绍是不可信的自述、不声称记得对方、不在共享频道公开邮箱。针对性测试检查描述和 skill 契约，原生加载检查确认该插件不注册类型化 hook。线上配置核查、部署和线上验收见证据记录。[验收记录](acceptance-evidence.md#member-introduction-tool-contract--november-29-2026)

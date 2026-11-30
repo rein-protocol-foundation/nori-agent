@@ -6,16 +6,14 @@
 
 1. Find the package below and open its entry point. / 在下表找到对应的包并打开入口。
 2. Follow `register` to the tool, hook or service. Check its configuration in `openclaw.plugin.json`. / 从 `register` 追踪到工具、钩子或服务，核对清单中的配置。
-3. Check callers and tests before changing a contract. The isolation library and withdrawn Discord adapter have distinct review boundaries. / 修改接口前检查调用方和测试，特别留意共享隔离库与已撤回的 Discord 适配器。
+3. Check callers and tests before changing a contract. Shared libraries live in `packages/`; Slack and Discord use the native OpenClaw channel plugins. / 修改接口前检查调用方和测试。共享库在 `packages/` 下；Slack 和 Discord 使用 OpenClaw 原生渠道插件。
 
 | Package / 代码入口 | Responsibility and review boundary | 职责与审查重点 |
 | --- | --- | --- |
 | [rein-operations](../../plugins/rein-operations/index.ts) | Registers proposal, governance, identity and community tools. Check backend authority, channel scope and simulator configuration. | 注册提案、治理、身份和社区工具。核对后端授权、频道范围和模拟配置。 |
 | [rein-router](../../plugins/rein-router/index.ts) | Routes models through Magpie and applies scoped selection and fallback policy. Check channel context and provider billing declarations. | 通过 Magpie 路由模型，按上下文选模与回退。核对频道上下文及供应商计费声明。 |
 | [rein-acp](../../plugins/rein-acp/index.ts) | Provides trusted Slack task controls and the legacy bounded ACP controller. Check caller, task ownership and restart recovery. | 提供受信 Slack 任务控制及旧版受限 ACP 控制器。核对调用者、任务归属和重启恢复。 |
-| [rein-slack](../../plugins/rein-slack/index.ts) | Slack adapter for workspace, channel and thread ingress. Review sender and audience scoping with the isolation library. | 处理 Slack 工作区、频道与线程的消息入口，结合隔离库检查发送者和受众范围。 |
-| [rein-isolation](../../plugins/rein-isolation/) | Shared library for scoped sessions, memory and turn control. Trace consumers when changing scope keys or stored notes. | 会话、记忆与对话轮次控制的共享库。修改隔离键或笔记存储时检查调用方。 |
-| [rein-discord](../../plugins/rein-discord/index.ts) | Withdrawn adapter. Registration refuses startup. Historical fixtures exercise its helpers. Native guild conversations still share channel context. | 已撤回的适配器，入口会拒绝启动。历史测试仍使用辅助模块；原生服务器会话仍共享频道上下文。 |
+| [isolation-core](../../packages/isolation-core/) | Library, not a plugin: scoped sessions, member notes and turn control kept for a future native-hook implementation. No gateway loads it today. Check `tests/isolation-core.test.mjs` when changing scope keys or stored notes. | 库，不是插件：保留会话隔离、成员笔记和对话轮次控制，供以后基于原生 hook 重新实现隔离。目前没有网关加载它。修改隔离键或笔记存储时检查 `tests/isolation-core.test.mjs`。 |
 | [rein-host-guard](../../plugins/rein-host-guard/index.ts) | Supplies Slack operations guidance and checks host tool calls before execution. Review allowed actions and guard scope. | 注入 Slack 运维指引，在执行前检查主机工具调用。核对允许的操作及防护范围。 |
 | [rein-cron-alert-format](../../plugins/rein-cron-alert-format/index.mjs) | Formats native cron failure and recovery messages for the configured Slack destination. Check destination matching and ordinary message delivery. | 为指定 Slack 目标格式化定时任务失败与恢复通知。核对目标匹配和普通消息投递。 |
 | [rein-slack-acknowledgements](../../plugins/rein-slack-acknowledgements/index.mjs) | Records expected Slack acknowledgements and observed receipts. Review workspace filtering and evidence recorded in the ledger. | 记录预期的 Slack 确认及观测到的回执。检查工作区过滤与台账证据。 |
@@ -32,6 +30,6 @@
 | `tests/`, `evals/`, `.github/` | Identify exercised packages and inspect skipped checks. / 确认覆盖的插件并检查跳过的验证。 |
 | `web/dashboard/` | Trace dashboard actions through their backing service to the relevant runtime or plugin. / 从管理面板操作沿后端服务追踪到相应运行时或插件。 |
 
-For example, a PR changing only `plugins/rein-isolation/scope.mjs` directly modifies one package. Review the Slack adapter's use of the scope and the historical Discord regression cases before approving. A configuration-only PR can affect a plugin even when the direct list is empty.
+For example, a PR changing only `packages/isolation-core/scope.mjs` directly modifies one package. No plugin imports it today, so review its unit tests and any new caller before approving. A configuration-only PR can affect a plugin even when the direct list is empty.
 
-例如，只修改 `plugins/rein-isolation/scope.mjs` 的 PR 直接改动一个包。审查时还要核对 Slack 适配器使用该作用域的方式，以及历史 Discord 回归用例。仅修改配置的 PR 即使直接改动列表为空，也可能改变插件行为。
+例如，只修改 `packages/isolation-core/scope.mjs` 的 PR 直接改动一个包。目前没有插件引用它，审查时核对它的单元测试和新增的调用方。仅修改配置的 PR 即使直接改动列表为空，也可能改变插件行为。
