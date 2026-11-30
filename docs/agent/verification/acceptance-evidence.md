@@ -42,7 +42,16 @@ Behaviour differences from the withdrawn adapter (production was not using it):
 - Per-sender `/model` selection inside a shared Discord room existed only in the adapter. Native guild sessions are channel-shared.
 - The adapter's `/reset` cleared the selection. Native `/new` and `/reset` keep a user-sourced `/model` choice, so the next turn stays manual until `/model auto`.
 
-Live acceptance after deployment is pending. It covers gateway health and `rein_status`, a Slack test-account mention with native reply and 👀, and a Discord test-account message with a native reply.
+Live acceptance passed on November 30, 2026 (UTC), after PR #270 deployed as `bd0ff96` (updater state `updated` at 09:41:22):
+
+- **Deployment and health.** `plugins/rein-discord`, `plugins/rein-slack` and `plugins/rein-isolation` are absent from the production checkout; `packages/isolation-core` is present. All five Nori services were active. The updater's own `rein_status` probes for `main` and `nori-community` returned HTTP 200. The gateway journal showed no plugin errors, and the gateway loaded 16 plugins including native `discord`.
+- **Slack.** The `rein-test-lead` test account mentioned Nori in the `proposal` test channel at 09:41:37 UTC. Native Slack replied in the thread 9.3 seconds later from Nori's bot user. The test tokens carry only `chat:write`, so the reply was read back with the gateway bot's `conversations.replies`. That bot lacks `reactions:read`. For 👀, the Slack acknowledgement ledger recorded the bot's successful native `reactions.add` as `confirmed` 0.81 seconds after the message. Its `required` row (+5.37 s) marks the admitted request that starts the 120-second deadline; it is written once per message by a later hook, so the order is expected and the acknowledgement was timely. The reaction itself was not independently read back.
+- **Discord.** The owner approved using the organisation admin account in their existing Chrome session for one `#ask-nori` message. Browser steps ran through the owner's Chrome bridge; results were read back with the QA bot API.
+  - The first attempt (10:54:29 UTC) arrived while the unrelated #272 deployment was restarting the gateway (SIGTERM at 10:54:13; Discord ready at 10:55:28). Native Discord does not replay missed messages, so there was no reply; that message was deleted.
+  - The resend at 11:07:40 UTC received a native reply from Nori at 11:07:49 (9.0 seconds). The gateway journal showed no errors for that window.
+  - With the owner's approval, the resend and Nori's reply were then deleted; the API returns 404 for each.
+
+No production configuration was changed. Discord was verified with an administrator account rather than an ordinary member account, as agreed with the owner.
 
 ## Member introduction tool contract · November 29, 2026
 
