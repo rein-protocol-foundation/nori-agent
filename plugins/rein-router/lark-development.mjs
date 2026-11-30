@@ -71,7 +71,7 @@ export function assertLarkDevelopmentRuntime(host, groupId) {
     fail('native_group_policy_invalid');
   const router = host.plugins?.entries?.['rein-router'];
   if (router?.enabled !== true || router.config?.enabled !== true || router.config.larkDevelopmentGroup !== groupId || router.hooks?.allowConversationAccess !== true ||
-      router.hooks?.allowPromptInjection === false || router.config?.scopedPolicies?.main)
+      router.config?.scopedPolicies?.main)
     fail('router_required');
 }
 

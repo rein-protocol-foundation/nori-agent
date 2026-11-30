@@ -5,7 +5,9 @@ its Main agent binding and sender/topic sessions. An approved sender must explic
 Nori in every group message, including replies in a topic. Main can delegate one-shot work to
 the existing `nori-development` sandbox and report the outcome in the originating conversation.
 The Router can consider eligible development models for complex coding when Jev is enabled.
-Community and other internal groups retain their existing admission and effective tool policies.
+The candidate adds delegation guidance to the approved account's native group prompt and
+preserves existing guidance there. Community and other internal groups retain their existing
+admission and effective tool policies.
 
 ## Prepare a candidate
 

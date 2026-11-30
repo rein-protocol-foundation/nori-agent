@@ -50,6 +50,8 @@ function fixture() {
 }
 
 test('initial setup and existing upgrade opt one exact chat into development, preserving installed routes', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../plugins/rein-router/package.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.files.includes('lark-development.mjs'));
   const { raw, options, existing } = fixture();
   const candidate = configureLarkDevelopment(existing, developmentGroup);
   assert.deepEqual(configureLarkRouting({ ...options, developmentGroupId: developmentGroup }).config, candidate);
@@ -66,6 +68,10 @@ test('initial setup and existing upgrade opt one exact chat into development, pr
   assert.ok(!candidate.plugins.allow.includes('rein-lark-acknowledgements'));
   assert.equal(channel.accounts['lark-internal'].groups[developmentGroup].requireMention, true);
   assert.equal(channel.accounts['lark-community'].groups[developmentGroup].enabled, false);
+  assert.match(channel.accounts['lark-internal'].groups[developmentGroup].systemPrompt,
+    /sessions_spawn.*sandbox="require"/);
+  assert.equal(channel.accounts['lark-internal'].groups[otherGroup]?.systemPrompt, undefined);
+  assert.equal(channel.accounts['lark-community'].groups[developmentGroup].systemPrompt, undefined);
   assert.deepEqual(candidate.bindings, existing.bindings);
   assert.deepEqual(candidate.agents, existing.agents);
   for (const other of ['discord', 'slack']) assert.deepEqual(candidate.channels[other], existing.channels[other]);
@@ -77,6 +83,22 @@ test('initial setup and existing upgrade opt one exact chat into development, pr
   assert.deepEqual(merged.channels, candidate.channels);
   assert.throws(() => configureLarkDevelopment(existing, communityGroup), /trusted_internal_group_required/);
   assert.throws(() => configureLarkDevelopment(candidate, otherGroup), /development_router_conflict/);
+
+  const custom = structuredClone(existing);
+  custom.plugins.entries['rein-router'].hooks.allowPromptInjection = false;
+  custom.channels.feishu.accounts['lark-internal'].groups = {
+    [developmentGroup]: { systemPrompt: 'Existing development guidance.' },
+    [otherGroup]: { systemPrompt: 'Other internal group guidance.' },
+  };
+  const withGuidance = configureLarkDevelopment(custom, developmentGroup);
+  const { groups } = withGuidance.channels.feishu.accounts['lark-internal'];
+  assert.match(groups[developmentGroup].systemPrompt, /^Existing development guidance\.\n\nDelegate repository work/);
+  assert.equal(groups[otherGroup].systemPrompt, 'Other internal group guidance.');
+  assert.deepEqual(configureLarkDevelopment(withGuidance, developmentGroup), withGuidance);
+
+  const previousOptIn = structuredClone(withGuidance);
+  previousOptIn.channels.feishu.accounts['lark-internal'].groups[developmentGroup].systemPrompt = 'Existing development guidance.';
+  assert.deepEqual(configureLarkDevelopment(previousOptIn, developmentGroup), withGuidance);
 });
 
 const source = (group = developmentGroup, senderId = sender, extra = {}) => ({
