@@ -4,7 +4,7 @@ import { validateRouterConfig, buildOpenClawFragment } from '../plugins/rein-rou
 import { resolveScopedPolicy, describeScopedPolicies } from '../plugins/rein-router/scoped-policy.mjs';
 import { createRouter, assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
 import { createScopedFallbackStream } from '../plugins/rein-router/scoped-stream.mjs';
-import { configureLarkAcknowledgements, configureLarkRouting } from '../scripts/configure-lark-routing.mjs';
+import { configureLarkRouting } from '../scripts/configure-lark-routing.mjs';
 const key = name => `sk-magpie-key-fixture-singleton-${name}-00000000`;
 const route = id => ({ id, provider: 'Fixture', gatewayModel: `fixture/${id}`, gatewayKeyEnvVar: `M0_ROUTE_${id.toUpperCase()}`,
   billingSource: 'Synthetic subscription', billingMode: 'subscription', billingVerified: true, purpose: 'Synthetic test route',
@@ -332,14 +332,13 @@ test('Lark candidate binds two distinct accounts without altering Slack or Disco
     { agentId: 'main', match: { channel: 'feishu', accountId: 'lark-internal' } },
   ]);
   const feishu = candidate.config.channels.feishu;
-  assert.deepEqual(configureLarkAcknowledgements(candidate.config), candidate.config);
-  assert.throws(() => configureLarkAcknowledgements(original), /dual_account_bindings_required/);
   assert.equal(feishu.dmPolicy, 'disabled');
   assert.equal(feishu.historyLimit, 0);
-  assert.ok(candidate.config.plugins.load.paths.some(path => path.endsWith('/rein-lark-acknowledgements')));
-  assert.ok(candidate.config.plugins.allow.includes('rein-lark-acknowledgements'));
-  assert.deepEqual(candidate.config.plugins.entries['rein-lark-acknowledgements'],
-    { enabled: true, hooks: { allowConversationAccess: true } });
+  assert.equal(feishu.typingIndicator, true);
+  assert.deepEqual(candidate.config.plugins.load, original.plugins.load);
+  assert.deepEqual(candidate.config.plugins.allow, [...new Set([...(original.plugins.allow ?? []), 'feishu'])]);
+  assert.deepEqual(Object.keys(candidate.config.plugins.entries).sort(),
+    [...new Set([...Object.keys(original.plugins.entries), 'feishu'])].sort());
   assert.equal(feishu.requireMention, true);
   assert.deepEqual(feishu.accounts['lark-community'].groupAllowFrom, community.groupIds);
   assert.deepEqual(feishu.accounts['lark-internal'].groupAllowFrom, internal.groupIds);
@@ -356,27 +355,21 @@ test('Lark candidate binds two distinct accounts without altering Slack or Disco
   assert.throws(() => configureLarkRouting({ ...input, internal: { ...internal, senderIds: ['*'] } }), /trusted_internal/);
 });
 
-test('the scoped Discord community route uses only public grounding for its voice', async () => {
-  const { communityReplyGuidance } = await import('../plugins/rein-router/community-reply-guidance.mjs');
-  const guidance = communityReplyGuidance({ channel: 'discord', agentId: 'nori-community' });
-  assert.match(guidance.appendSystemContext, /discord-onboarding-access-2026-11-18.md#real-acceptance/);
-  assert.equal(communityReplyGuidance({ channel: 'feishu', agentId: 'nori-community' }), undefined);
-  assert.equal(communityReplyGuidance({ channel: 'discord', agentId: 'main' }), undefined);
-});
-
-test('public references accompany the latest question while preserving original chat and tool results', async () => {
-  const { withCommunityReferences } = await import('../plugins/rein-router/community-reply-guidance.mjs');
-  const input = [{ role: 'user', content: '基金会怎么运作？' }, { role: 'tool', content: 'result' }];
-  const annotated = withCommunityReferences(input);
-  assert.match(annotated[0].content, /11 月 18 日/);
-  assert.equal(annotated[1], input[1]);
-  assert.equal(input[0].content, '基金会怎么运作？');
-  assert.equal(withCommunityReferences(annotated), annotated);
-  const other = [...input, { role: 'user', content: 'hello' }];
-  assert.equal(withCommunityReferences(other), other);
+test('the Discord community route forwards prompts and messages unchanged', async () => {
+  const r = fixtureRouter(); const source = ctx({ chatId: 'OTHER' });
+  const selected = await r.beforeModelResolve({ prompt: '基金会是怎么运作的？' }, source);
+  assert.equal(r.beforeAgentRun({}, { ...source, modelId: selected.modelOverride }).outcome, 'pass');
   const image = { type: 'image_url', image_url: { url: 'fixture' } };
-  const parts = [{ role: 'user', content: [image, { type: 'text', text: '回答我刚才的原问题时做了什么？' }] }];
-  const next = withCommunityReferences(parts);
-  assert.equal(next[0].content[0], image);
-  assert.match(next[0].content.at(-1).text, /按每条用户消息划开记录/);
+  const messages = [{ role: 'user', content: '基金会是怎么运作的？谁来做决定？' },
+    { role: 'tool', content: 'result' }, { role: 'user', content: [image, { type: 'text', text: '你刚才具体做了什么？' }] }];
+  const original = structuredClone(messages);
+  const forwarded = [];
+  const wrapped = r.wrapStreamFn({ agentId: 'nori-community', streamFn: async (m, _context, options) => {
+    forwarded.push(await options.onPayload({ model: 'fixture', max_tokens: 64, messages }, m));
+    return stream(terminal());
+  } });
+  await wrapped(model('b'), {}, { sessionId: 'session' }).result();
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].messages, messages);
+  assert.deepEqual(messages, original);
 });

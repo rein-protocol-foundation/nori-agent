@@ -166,10 +166,6 @@ jobs:
       - uses: ./.github/actions/checkout-openclaw
       - uses: ./.github/actions/setup-openclaw
       - run: pnpm setup:local
-      - name: Verify historical Discord isolation fixture and Slack native pipeline
-        run: |
-          pnpm verify:discord-isolation
-          pnpm verify:slack-isolation
       - name: Verify Community public seed, shared skills and native filesystem boundary
         run: node scripts/verify-community-workspace.mjs
       - name: Reproduce native shared-room, DM and private-memory boundaries

@@ -61,6 +61,9 @@ test('initial setup and existing upgrade opt one exact chat into development, pr
   assert.deepEqual(channel.groups[otherGroup].tools.allow, statusTools);
   assert.ok(channel.groups[developmentGroup].tools.allow.includes('exec'));
   assert.equal(channel.requireMention, true);
+  assert.equal(channel.typingIndicator, true);
+  assert.equal(candidate.plugins.entries['rein-lark-acknowledgements'], undefined);
+  assert.ok(!candidate.plugins.allow.includes('rein-lark-acknowledgements'));
   assert.equal(channel.accounts['lark-internal'].groups[developmentGroup].requireMention, true);
   assert.equal(channel.accounts['lark-community'].groups[developmentGroup].enabled, false);
   assert.deepEqual(candidate.bindings, existing.bindings);

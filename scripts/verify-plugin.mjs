@@ -158,6 +158,8 @@ try {
   assert.equal(linked.report.plugin.imported, true);
   assert.notEqual(linked.report.plugin.status, 'error', linked.report.plugin.error);
   assert.deepEqual(linked.report.tools.flatMap(tool => tool.names), ['rein_my_introduction']);
+  // Usage rules live in the tool contract; the plugin needs no prompt hook or hook permission.
+  assert.deepEqual(linked.report.typedHooks, []);
   assert.equal(linked.report.diagnostics.filter(item => item.level === 'error').length, 0);
   assert.ok(!linked.stdout.includes(CREDENTIAL));
   console.log('Verified native linked introduction registration using separate Discord and Slack backend profiles.');
@@ -180,6 +182,7 @@ try {
     assert.equal(report.plugin.imported, true);
     assert.notEqual(report.plugin.status, 'error', report.plugin.error);
     assert.deepEqual(report.tools.flatMap(tool => tool.names), enabled ? ['rein_my_introduction'] : []);
+    assert.deepEqual(report.typedHooks, []);
     assert.equal(report.diagnostics.filter(item => item.level === 'error').length, 0);
   }
   console.log('Verified native member-introduction plugin enable/disable and optional registration.');

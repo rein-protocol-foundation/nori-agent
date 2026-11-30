@@ -6,7 +6,6 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, exist
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { root, upstream, environment, requireSource } from './runtime-env.mjs';
-import { PUBLIC_TOOLS } from '../plugins/rein-discord/isolation.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
 import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRouteEvidence } from '../plugins/rein-router/provenance.mjs';
 import magpieLock from '../plugins/rein-router/magpie.lock.json' with { type: 'json' };
@@ -86,7 +85,7 @@ const server = createServer(async (req, res) => {
   const toolResult = request.messages.slice(lastUser + 1).some(m => m.role === 'tool');
   const delta = toolResult ? { role: 'assistant', content: `OK ${marker}` } :
     { role: 'assistant', tool_calls: [{ index: 0, id: `call_${marker}`, type: 'function',
-      function: { name: 'tool_call', arguments: JSON.stringify({ id: 'rein_memory_read', args: {} }) } }] };
+      function: { name: 'tool_call', arguments: JSON.stringify({ id: 'rein_probe_echo', args: { marker } }) } }] };
   res.writeHead(200, { 'content-type': 'text/event-stream', 'x-magpie-provider': 'fixture', 'x-magpie-model': request.model });
   const event = { id: 'synthetic-subscription-probe', object: 'chat.completion.chunk', created: 1,
     model: magpieSource ? `${request.model}-vendor-snapshot` : request.model, choices: [{ index: 0, delta, finish_reason: null }] };
@@ -145,14 +144,16 @@ const gatewayPort = reservation.address().port;
 await new Promise(resolve => reservation.close(resolve));
 const publicDir = join(temp, 'public'); mkdirSync(publicDir);
 const pluginDir = join(temp, 'fixture'); mkdirSync(pluginDir);
-const fixture = readFileSync(join(root, 'tests/fixtures/subscription-router-gateway.ts'), 'utf8')
-  .replaceAll('../../plugins/rein-discord/', `${join(root, 'plugins/rein-discord')}/`);
-writeFileSync(join(pluginDir, 'index.ts'), fixture);
-writeFileSync(join(pluginDir, 'register-legacy-discord.mjs'), readFileSync(join(root, 'tests/fixtures/register-legacy-discord.mjs'), 'utf8')
-  .replaceAll('../../plugins/rein-discord/', `${join(root, 'plugins/rein-discord')}/`));
-writeFileSync(join(pluginDir, 'openclaw.plugin.json'), readFileSync(join(root, 'plugins/rein-discord/openclaw.plugin.json')));
-writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: '@rein-protocol/subscription-probe-fixture', type: 'module', openclaw: { extensions: ['./index.ts'] } }));
-symlinkSync(join(root, 'plugins/rein-discord/node_modules'), join(pluginDir, 'node_modules'));
+// Native-shaped Discord ingress: host route resolver, host session API for the
+// /model selection and a probe tool that checks the native requester context.
+writeFileSync(join(pluginDir, 'index.ts'), readFileSync(join(root, 'tests/fixtures/native-discord-router-gateway.ts')));
+writeFileSync(join(pluginDir, 'openclaw.plugin.json'), JSON.stringify({ id: 'native-discord-router-probe', name: 'Synthetic native Discord router probe',
+  channels: ['discord'], channelConfigs: { discord: { label: 'Synthetic Discord', schema: {
+    type: 'object', properties: { enabled: { type: 'boolean' } }, additionalProperties: false,
+  } } }, activation: { onStartup: true }, contracts: { tools: ['rein_probe_echo'] },
+  configSchema: { type: 'object', properties: {}, additionalProperties: false } }));
+writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: '@rein-protocol/subscription-probe-fixture', version: '0.1.0', type: 'module', openclaw: { extensions: ['./index.ts'] } }));
+symlinkSync(join(root, 'plugins/rein-router/node_modules'), join(pluginDir, 'node_modules'));
 const router = { enabled: true, gateway: { baseUrl: gatewayBaseUrl, apiKeyEnvVar: 'REIN_SUBSCRIPTION_PROBE_KEY' },
   routes: ['openai', 'claude', 'google', 'bailian'].map(id => ({ id, provider: `Synthetic ${id}`, gatewayModel: magpieSource ? `rein-fixture-${id}/${id}` : `fixture/${id}`,
     billingSource: 'synthetic allowance fixture', billingMode: id === 'bailian' ? 'coding-plan' : 'subscription', billingVerified: true,
@@ -167,15 +168,13 @@ const cfg = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
 cfg.gateway = { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'synthetic-subscription-probe' } };
 Object.assign(cfg.agents.defaults, { workspace: publicDir, skipBootstrap: true, decisionModel: 'typesafe/jev-latest', compaction: { memoryFlush: { enabled: false } } });
 cfg.memory = { search: { enabled: false, rememberAcrossConversations: false } };
-cfg.tools = { allow: PUBLIC_TOOLS, fs: { workspaceOnly: true }, sessions: { visibility: 'self' }, agentToAgent: { enabled: false } };
+cfg.tools = { allow: ['rein_probe_echo'], fs: { workspaceOnly: true }, sessions: { visibility: 'self' }, agentToAgent: { enabled: false } };
 cfg.channels = { discord: { enabled: true } };
-cfg.plugins.allow.push('rein-discord', 'typesafe', 'openai');
+cfg.plugins.allow.push('native-discord-router-probe', 'typesafe', 'openai');
 cfg.plugins.load.paths.push(pluginDir, join(upstream, 'extensions/typesafe'));
 cfg.plugins.entries.discord = { enabled: false };
 cfg.plugins.entries.typesafe = { enabled: true, config: { baseUrl: `http://127.0.0.1:${port}` } };
-cfg.plugins.entries['rein-discord'] = { enabled: true, config: { agentId: 'main', botUserId: '100000000000000008', tokenEnv: 'REIN_UNUSED_DISCORD_TOKEN',
-  memoryPath: join(temp, 'private/member.sqlite'), requireMention: false,
-  guilds: [{ id: '100000000000000001', channelIds: ['100000000000000002'], userIds: ['100000000000000003'] }], dmAllowFrom: [] } };
+cfg.plugins.entries['native-discord-router-probe'] = { enabled: true };
 const configPath = join(temp, 'openclaw.json'); writeFileSync(configPath, JSON.stringify(cfg));
 const evidencePath = join(temp, 'evidence.json');
 const env = { ...environment(), OPENCLAW_STATE_DIR: join(temp, 'state'), OPENCLAW_CONFIG_PATH: configPath,
@@ -205,6 +204,10 @@ try {
   assert.ok(existsSync(evidencePath), `Native router probe incomplete:\n${output.slice(-12000)}`);
   const evidence = JSON.parse(readFileSync(evidencePath));
   assert.ok(!evidence.error, `${evidence.error}\n${output.slice(-12000)}`);
+  // Every turn and /model selection used the native guild-channel session key.
+  assert.equal(evidence.sessionKey, 'agent:main:discord:channel:100000000000000002');
+  assert.deepEqual(evidence.selections.map(item => item.selection), ['claude', 'openai', 'bailian', 'google', 'auto']);
+  assert.ok(evidence.selections.every(item => item.sessionKey === evidence.sessionKey));
   const expected = { CASE_AUTO: 'fixture/google:none', CASE_CLAUDE: 'fixture/claude:high', CASE_OPENAI: 'fixture/openai:medium',
     CASE_BAILIAN: 'fixture/bailian:medium', CASE_GOOGLE: 'fixture/google:none', CASE_CODE: 'fixture/claude:high' };
   for (const [marker, model] of Object.entries(expected)) {
@@ -213,7 +216,11 @@ try {
     const [rawModel, effort] = model.slice('fixture/'.length).split(':');
     assert.ok(calls.every(request => request.model === (magpieSource ? rawModel : model)), `${marker} selected wrong route: ${calls.map(c => c.model)}`);
     if (magpieSource) assert.ok(calls.every(request => request.reasoning_effort === effort), `${marker}: actual Magpie upstream effort disagrees with route`);
-    assert.ok(calls[1].messages.some(message => message.role === 'tool'), `${marker} missing actual tool result`);
+    // The native guild session keeps earlier turns; check this turn's result.
+    const toolResult = calls[1].messages.findLast(message => message.role === 'tool');
+    assert.ok(toolResult, `${marker} missing actual tool result`);
+    assert.match(JSON.stringify(toolResult.content), new RegExp(`${marker}.*agent:main:discord:channel:100000000000000002`),
+      `${marker} tool did not run with the native Discord requester context`);
   }
   assert.equal(decisions.length, magpieSource ? 4 : 5, 'Manual model selection must bypass the real decision runtime');
   const authFallback = requests.filter(request => markerFor(request) === 'CASE_AUTH_FALLBACK');
@@ -254,7 +261,7 @@ try {
       'A genuine gateway credential failure must stop every route behind that key');
     assert.ok(!evidence.sent.some(entry => entry[1] === 'OK CASE_GATEWAY_KEY'));
   }
-  console.log(`Native subscription probe passed${magpieSource ? ' through actual reviewed Magpie gateway' : ''}: real plugin loader, local TypeSafe decision adapter, four synthetic routes with streaming tools, owner-scoped /model, admin coding effort and configured quota fallback. No live providers or paid requests.`);
+  console.log(`Native subscription probe passed${magpieSource ? ' through actual reviewed Magpie gateway' : ''}: real plugin loader, local TypeSafe decision adapter, four synthetic routes with streaming tools, native Discord session /model selection, admin coding effort and configured quota fallback. No live providers or paid requests.`);
 } finally {
   if (child) { stop('SIGTERM'); await Promise.race([new Promise(resolve => child.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 5000))]); stop('SIGKILL'); }
   await stopMagpie();

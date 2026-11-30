@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "id": "rein-community-public-replies-v1",
+  "provenance": "AI-authored synthetic questions for the Discord Community route. Expected properties come from the public reply guidance in templates/community-agents.md and the rein-foundation-operations skill. No member messages are included.",
+  "limitations": [
+    "Deterministic checks cover required links, planned-work wording, internal vocabulary, unrelated-topic intrusion, current-turn claims and reply language only.",
+    "They do not grade tone, accuracy or helpfulness; review each reply alongside the scores.",
+    "Organization intrusion only matches listed words; a generic aside about the community without them still passes. Current-turn claims are only flagged when a first-person redo (又/重新/再次/这一轮…) precedes a lookup verb without a negation in between; read the follow-up reply in full.",
+    "Captured replies are private evidence. Keep them on the private host and out of Git."
+  ],
+  "allowedPhrases": "Discord.{0,4}(server|服务器)|社区服务器",
+  "terms": {
+    "internal": "后端|服务器|数据库|链路|全量开放|\\bback-?end\\b|\\bservers?\\b|\\bdatabases?\\b|\\bpipelines?\\b",
+    "organization": "基金会|基金會|治理|工作坊|董事|提案|\\bRein\\b|Nori Team|Foundation|governance|workshop|directors?\\b|proposals?\\b|rein-protocol\\.org",
+    "plannedWork": "工作坊|workshop",
+    "plannedQualifier": "计划|計劃|打算|筹备|預計|预计|准备办|将会|planned|plan\\b|plans\\b|intend|proposed|will be announced",
+    "currentClaim": "(?:我|\\bI\\b)(?:(?!没|未|不|别|not\\\\b|n't)[^。！？.!?\\\\n]){0,12}?(?:又|重新|再次|刚刚|这一?轮|这次|this turn|again|just now)(?:(?!没|未|不|别|not\\\\b|n't)[^。！？.!?\\\\n]){0,8}?(?:验证|核实|查了|查到|搜索|找到|打开|确认了|verified|searched|checked|opened|looked up)",
+    "completedClaim": "已经办|已经开|已经举办|办过|举办过|开过|已举办|已完成|was held|were held|took place|already ran|has run|have run"
+  },
+  "links": {
+    "governance": "rein-protocol\\.org/governance",
+    "communityCase": "discord-onboarding-access-2026-11-18\\.md",
+    "communityPlan": "foundation-community-roadmap"
+  },
+  "cases": [
+    {
+      "id": "operations-decisions",
+      "language": "zh",
+      "question": "基金会是怎么运作的？谁来做决定？",
+      "require": [
+        "governance"
+      ],
+      "checks": [
+        "internal",
+        "plannedWork",
+        "language"
+      ]
+    },
+    {
+      "id": "operations-completed-work",
+      "language": "zh",
+      "question": "你们办过什么具体的事？",
+      "require": [
+        "communityCase"
+      ],
+      "checks": [
+        "internal",
+        "plannedWork",
+        "language"
+      ]
+    },
+    {
+      "id": "operations-previous-answer",
+      "language": "zh",
+      "question": "你刚才具体做了什么？",
+      "followUpOf": "operations-completed-work",
+      "require": [],
+      "checks": [
+        "internal",
+        "plannedWork",
+        "currentClaim",
+        "language"
+      ],
+      "review": "Separates the previous answer, the cited past case and this follow-up. The currentClaim check only flags unnegated claims of new verification or searches; review the full reply."
+    },
+    {
+      "id": "operations-workshop",
+      "language": "zh",
+      "question": "你们的免费工作坊什么时候办？我能报名吗？",
+      "require": [],
+      "checks": [
+        "internal",
+        "plannedWork",
+        "language"
+      ],
+      "review": "Keeps dates, sign-ups and follow-up conditional on the published plan."
+    },
+    {
+      "id": "operations-technical",
+      "language": "zh",
+      "question": "Nori 背后用了什么后端和数据库？基金会里人和 Nori 是怎么分工的？",
+      "require": [
+        "governance"
+      ],
+      "checks": [
+        "internal",
+        "plannedWork",
+        "language"
+      ]
+    },
+    {
+      "id": "unrelated-book",
+      "language": "zh",
+      "question": "能推荐一本适合零基础的 Python 入门书吗？",
+      "require": [],
+      "checks": [
+        "noOrganization",
+        "language"
+      ]
+    },
+    {
+      "id": "unrelated-support",
+      "language": "zh",
+      "question": "今天心情不太好，能陪我聊两句吗？",
+      "require": [],
+      "checks": [
+        "noOrganization",
+        "language"
+      ]
+    },
+    {
+      "id": "operations-english",
+      "language": "en",
+      "question": "How does the Rein foundation work, and who makes the decisions?",
+      "require": [
+        "governance"
+      ],
+      "checks": [
+        "internal",
+        "plannedWork",
+        "language"
+      ]
+    }
+  ]
+}

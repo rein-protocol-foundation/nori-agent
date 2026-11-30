@@ -15,8 +15,8 @@ try {
       load: { paths: [resolve(root, 'plugins/rein-host-guard')] },
       entries: {
         'rein-host-guard': {
+          // The deletion guard needs no conversation-access or prompt-injection grant.
           enabled: true,
-          hooks: { allowConversationAccess: true, allowPromptInjection: true },
           config: { defaultCwd: temp, protectedPaths: [join(temp, 'core')] },
         },
       },
@@ -35,7 +35,9 @@ try {
   assert.equal(report.plugin.imported, true);
   assert.notEqual(report.plugin.status, 'error', report.plugin.error);
   assert.equal(report.diagnostics.filter(item => item.level === 'error').length, 0);
-  console.log('Verified real OpenClaw loader: rein-host-guard imported without plugin errors.');
+  // Operating guidance is native Slack channel configuration, not a prompt hook.
+  assert.deepEqual(report.typedHooks.map(hook => [hook.name, hook.priority]), [['before_tool_call', 1000]]);
+  console.log('Verified real OpenClaw loader: rein-host-guard imported without plugin errors; only before_tool_call is registered.');
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }
