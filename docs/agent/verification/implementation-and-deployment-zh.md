@@ -4,7 +4,7 @@
 
 #260（跟踪 #265），负责人 Claude Opus 5.5。`rein-host-guard` 只保留 `before_tool_call` 删除防护，entry 不再有 `hooks` 授权。`templates/trusted-slack-operations.md` 是唯一来源，写入原生 `channels.slack.channels["*"].systemPrompt` 和开发频道自己的提示词；删除插件内的重复文件和 prompt hook。线上护栏副本有一次未入库的 2026-11-07 修复：经 owner 同意，其更长的指引已成为模板原文，问候时禁用工具的 hook 退役。
 
-检查：本地 24 项测试通过（指引 10 项、护栏 14 项）；在 OCI 已构建的上游 `4a11f89e` 上，加载器只注册 `before_tool_call`；独立评审通过，发现的问题均已修复。持更新器锁在 OCI 写入原生提示词、审核过的护栏文件和一个一次性哨兵保护路径；原生校验通过，且只改动了预期字段；之后受控重启，`main` 和 `nori-community` 的认证健康检查均通过。备份与回滚：`/var/lib/nori-updater/config-backups/host-guard-guidance-20261130T080924Z`。Slack 测试账号线上验收通过；Discord 部分待完成。[Runbook](../runbooks/trusted-slack-host-access-zh.md) · [验收记录](acceptance-evidence.md#trusted-slack-guidance-in-native-channel-prompts--november-30-2026)
+检查：本地 24 项测试通过（指引 10 项、护栏 14 项）；在 OCI 已构建的上游 `4a11f89e` 上，加载器只注册 `before_tool_call`；独立评审通过，发现的问题均已修复。持更新器锁在 OCI 写入原生提示词、审核过的护栏文件和一个一次性哨兵保护路径；原生校验通过，且只改动了预期字段；之后受控重启，`main` 和 `nori-community` 的认证健康检查均通过。备份与回滚：`/var/lib/nori-updater/config-backups/host-guard-guidance-20261130T080924Z`。线上验收通过：Slack 测试账号得到正确指引，`uname -a` 返回真实输出，哨兵删除被护栏拦截；Discord 社区 agent 未获得主机指引，并表示不能执行系统命令。[Runbook](../runbooks/trusted-slack-host-access-zh.md) · [验收记录](acceptance-evidence.md#trusted-slack-guidance-in-native-channel-prompts--november-30-2026)
 
 ## 2026-11-30 · 删除渠道适配器
 
