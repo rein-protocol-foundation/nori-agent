@@ -11,7 +11,7 @@ Local verification against the pinned OpenClaw build:
 - `tests/isolation-core.test.mjs`: 55 passed. Mutation checks failed 16 tests when the sender was dropped from the scope tuple and 2 when receiver reset/forget handling was disabled.
 - `tests/discord-router-selection.test.mjs`: 10 passed. Mutation checks failed tests when router channel gating or Discord session-only status was removed.
 - `tests/discord-privacy.test.mjs`: 22 passed. Withdrawn-plugin rejection is tested by entry, allowlist and load path, including when Discord is disabled or the directory is missing.
-- Full unit suite: 1,620 passed, 0 failed, 6 opt-in skips.
+- Full unit suite: 1,620 passed, 0 failed, 6 opt-in skips (on main including #266 and #267).
 - `scripts/verify-subscriptions.mjs` passed in default and `--console-mode`. Every turn and `/model` selection used the native session key `agent:main:discord:channel:<room>`, and each tool ran with the native Discord requester context. The actual-Magpie mode runs in CI.
 
 Behaviour differences from the withdrawn adapter (production was not using it):
