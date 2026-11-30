@@ -26,6 +26,7 @@
 | --- | --- |
 | `vendor/openclaw/` | Pinned read-only runtime. Review a pin update against affected SDK consumers. / 固定版本的只读运行时。更新指针时检查使用相应 SDK 的插件。 |
 | `workspace/`, `workspace/skills/` | Runtime guidance and channel-independent skills. Check what enters prompts or memory and which tools can act. / 运行指引及跨频道技能。检查进入提示词或记忆的内容，以及实际可执行的工具。 |
+| `templates/community-agents.md` | Community `AGENTS.md`, including the always-on public facts and reply voice. Merging does not update the live copy: the root-owned seed is replaced manually under the updater lock. / 社区 `AGENTS.md`，含始终生效的公开事实和回复语气。合并不会更新线上副本：root 所有的 seed 需在更新器锁内手动替换。 |
 | `config/`, `templates/`, `scripts/`, `deploy/` | Trace example settings through setup and deployment to the package that reads them. / 从示例配置沿初始化和部署流程追踪到读取配置的插件。 |
 | `tests/`, `evals/`, `.github/` | Identify exercised packages and inspect skipped checks. / 确认覆盖的插件并检查跳过的验证。 |
 | `web/dashboard/` | Trace dashboard actions through their backing service to the relevant runtime or plugin. / 从管理面板操作沿后端服务追踪到相应运行时或插件。 |

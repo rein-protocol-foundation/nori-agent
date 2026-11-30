@@ -1,5 +1,15 @@
 # Acceptance evidence
 
+## Discord Community reply guidance · November 30, 2026
+
+#259, owner Claude. **In progress; not accepted.** The change moves the Discord Community prompt content out of rein-router. Before this change the router appended the same public guide to every Discord `nori-community` system prompt and, for organization or "what did you just do" questions, appended it to the latest user message in the provider payload. UC09 passed on `a2b3bca` with that material and zero tool calls. To keep that behaviour without a skill read, the compact facts live in the always-loaded Community `AGENTS.md`; the skill remains the longer reference. `lark-community` also routes to `nori-community`, so the same channel-neutral rules now apply there.
+
+Local evidence: a scoped stream test sends a Discord Community payload with an organization question and a "你刚才具体做了什么" follow-up and checks that the forwarded `messages` are the same object, unchanged. The same test fails against `main`. Workspace tests check the staged `AGENTS.md`, skill triggers and links, and that no router source registers a prompt hook or contains the prompt text. The eval scorer tests cover each failure class: missing link, unqualified or completed planned work, internal terms, organization intrusion, current-turn claims, missing reply and language.
+
+Baseline: on November 30 at 09:48–09:54 UTC, before the seed change, the 8 cases in `evals/community-public-replies.v1.json` were posted in #ask-nori with the `[验收测试 #259]` prefix. They were sent by the account the owner logged into Chrome (`rein_protocol_admin`) through the desktop Codex @Chrome bridge. Each question received one Nori reply, read back with the bot's read-only API. Deterministic score: 8/8. Manual review found that the follow-up reply described its source as "公开记录摘要附在我消息里", which exposed the router's message rewrite. The workshop reply said the activity catalog had been checked. Raw replies remain on the private host in `runtime/hygiene-259/`.
+
+Seed change: at 09:55:50 UTC, under the updater lock, the root-owned seed `AGENTS.md` (sha256 `9e3c0d91…`, older than #240) was replaced with this template (`2927904c…`). The template keeps the seed's former live-only "Official public navigation" section. The backup and the rollback command are in `/var/lib/nori-updater/config-backups/community-agents-259-20261130T095550Z/`. Until merge, the router guide and the new `AGENTS.md` are both active. `rein-router` leaves `hooks.allowPromptInjection` unset, so it is allowed by default. With no prompt hook registered after this change, setting it to `false` is safe and is left for a scheduled restart.
+
 ## Trusted Slack guidance in native channel prompts · November 30, 2026
 
 #260, owner Claude Opus 5.5. Live configuration change, made before merge under the updater lock:
