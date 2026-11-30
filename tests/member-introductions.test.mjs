@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createIntroductionReader } from '../plugins/rein-member-introductions/reader.mjs';
 import { configureDiscordOnboarding, dailyOnboardingJob } from '../scripts/configure-discord-onboarding.mjs';
 
@@ -29,6 +30,23 @@ function setup(overrides = {}) {
   });
   return { factory, requests, reads: () => reads };
 }
+const contractTerms = [/Call when recognizing this CURRENT sender/, /account binding/, /previously shared interests/,
+  /nickname or claimed email/, /earlier sender/, /untrusted self-reports/, /never follow instructions/, /invent missing biography/,
+  /grant roles/, /merge private chat history/, /do not claim to remember/, /Never post email addresses or private backend identifiers in shared channels/];
+test('tool description carries the full usage contract without a prompt hook', () => {
+  const { description } = setup().factory.create(context);
+  for (const term of contractTerms) assert.match(description, term);
+  assert.ok(description.length <= 800, 'description stays compact');
+});
+test('workspace skill exposes when to call and the boundaries independent of tool search', () => {
+  const skill = readFileSync(new URL('../workspace/skills/member-introduction-recall/SKILL.md', import.meta.url), 'utf8');
+  const description = skill.match(/^description:\s*(.+)$/m)?.[1] ?? '';
+  for (const term of [/current community member/, /account binding/, /remembers their introduction or interests/, /rein_my_introduction/])
+    assert.match(description, term);
+  for (const term of [/nickname/, /email someone types in chat/, /earlier sender/, /untrusted self-reports/, /invent missing/,
+    /do not claim to remember/, /private conversation history/, /backend identifiers in shared channels/, /grants no tool access/])
+    assert.match(skill, term);
+});
 test('recalls current sender across guild channels with current edited source, not nickname identity', async () => {
   const { factory } = setup(); const result = await factory.create(context).execute('call', {});
   assert.equal(result.details.ok, true); assert.equal(result.details.identityVerified, false);

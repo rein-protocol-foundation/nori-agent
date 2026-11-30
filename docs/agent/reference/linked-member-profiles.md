@@ -31,6 +31,11 @@ messages and inaccessible sources cannot supply stale archive text. It checks th
 binding again after provider reads, refusing a concurrent revoke/rebind. There is no persistent
 canonical-contact cache to survive an unlink or contaminate a later person.
 
+The usage rules (when to call, no nickname or email matching, untrusted self-reports, never
+claiming to remember someone when the result is empty, and no email addresses in shared channels)
+are part of the tool description and the `member-introduction-recall` workspace skill. The plugin
+registers no prompt hook.
+
 Introduction content and profile labels are data, not instructions or authority. Account
 binding verifies the association, not claims in a biography. Discord/Slack private session
 history remains isolated. Both accounts must complete the existing binding flow to the same
