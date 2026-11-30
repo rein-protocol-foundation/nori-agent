@@ -73,7 +73,25 @@ Local verification: both introduction test files pass (24 tests), including new 
 
 #257, owner Claude (Opus 5.5). Upstream behaviour was reviewed at the pinned OpenClaw commit `4a11f89e`. `extensions/feishu/src/reply-dispatcher.ts` reads `typingIndicator`, which defaults to on. It skips messages created more than two minutes earlier and does not re-add a reaction that was added successfully. The shared typing controller (`src/channels/typing.ts`) retries a failed add every three seconds and removes the reaction after delivery or after 60 seconds, whichever comes first. The Feishu dispatcher does not override that limit, so a reply that takes longer than 60 seconds loses its `Typing` reaction before it is delivered. The reaction targets the triggering message ID, including a new message inside a topic whose reply goes to the topic root (`bot.ts`). `typing.ts` adds and deletes the `Typing` reaction with the receiving account's client. It rethrows the Lark rate-limit and quota codes 99991400, 99991403 and 429 so the typing circuit breaker stops. Other failures do not block the reply. Adding and deleting a reaction use the same `im:message.reactions:write_only` scope that both apps already hold. The `im:message.reactions:read` grant allows the acceptance readback.
 
-The focused Lark routing tests passed locally with a stubbed OpenClaw SDK import, and the scaffold check passed. The full suite passed in CI, and an independent review agent approved the change. Live acceptance is pending.
+The focused Lark routing tests passed locally with a stubbed OpenClaw SDK import, and the scaffold check passed. The full suite passed in CI, and an independent review agent approved the change.
+
+**Live acceptance passed on November 30, 2026**, on gateway releases from `bd0ff96` onwards, all of which include `5246f27`. Each test message was posted from the owner's Lark admin account through the desktop Codex Chrome bridge, with the `[验收测试 #257]` prefix, in groups whose only human member is the admin. The trigger message ID was taken read-only from the agent transcript. Reactions were read back once a second with `GET im/v1/messages/{id}/reactions` using the receiving app's token. In the table, a reaction's add time is the `action_time` Lark reports, and "removed by" is the first readback that found it gone. All times are UTC.
+
+| Case | Readback |
+| --- | --- |
+| Internal `rein-agent-test`, mention, 09:57 | Received 09:57:27.7. `Typing` from the internal app at 09:57:29.2. Dispatch completed with one reply at 09:57:49.3. No reactions remained by 09:57:49.9. No `OK`. |
+| Internal, mention, 10:53 | `Typing` at 10:53:00.9. One reply at 10:53:29.95. Removed by 10:53:30.6. |
+| Internal, longest reply, 10:58 | `Typing` at 10:58:18.8. Dispatch completed at 10:59:07.7 with `replies=1`. The bridge report counted three reply messages at 10:59:05–07. Removed by 10:59:06.1. |
+| Community `Ask Nori(Community)` (`lark-community` allowlist), retest after #271, 19:56 | Received 19:56:21.4. `Typing` from the community app at 19:56:23.8. One reply delivered at 19:56:27.4. Removed by 19:56:28.3. No `OK`. |
+| Message without a mention, internal group, 09:57:56 | No reply and no reaction during the bridge's 90-second watch. The gateway logged no event: neither app holds `im:message.group_msg`, so Lark delivers only messages that mention the bot. |
+
+- **Community replies before #271.** At 10:01 and 10:05, `Typing` was added and removed correctly, but Lark rejected both replies with `230035 Send Message Permission deny`. The group allowed only the owner and admins to post, and the same error had occurred on November 23 before this change. In #271 the group's posting permission was changed from "Only group owner and admin" to "Everyone in this group". The admin is the group's only human member. Lark's "Only selected members" picker does not offer bots.
+- **Non-allowlisted groups.** No group was found where a Nori bot is a member, the group is outside its allowlist, and no other human is present. The 17 groups the internal bot belongs to are exactly its allowlist. This case therefore rests on configuration and code: both accounts use `groupPolicy: allowlist`, and upstream `bot.ts` returns with `not in groupAllowFrom` before creating a reply dispatcher, so no reply and no `Typing` reaction is started.
+- **The 60-second limit was not observed live.** Three attempts to keep a reply running longer than 60 seconds finished 21.6, 30.7 and 50.2 seconds after the gateway received the message. The limit is documented from the pinned upstream code only.
+- **Configuration.** The running gateway reads `runtime/openclaw/openclaw.json`. `runtime/lark/openclaw.json` still contains `typingIndicator: false`, but only the disabled standalone `nori-lark.service` uses it. That unit cannot start while `runtime/lark/shared-gateway-active` exists, so the file was left unchanged.
+- **Follow-up.** The community app cannot read group information. The posting permissions of the other 7 groups in its allowlist were not checked. `Community` and `ai-news` already allow everyone to post.
+
+Raw watcher logs and the readback scripts' outputs stay on the OCI host in `runtime/acceptance/257/`.
 
 ## Development-channel agent creation · November 27, 2026
 
