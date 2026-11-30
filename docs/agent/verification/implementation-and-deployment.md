@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## November 29, 2026 · Lark native Typing acknowledgement
+
+#257, owner Claude (Opus 5.5). The Lark routing candidate now enables the native Feishu `typingIndicator` and no longer loads `rein-lark-acknowledgements`. The plugin, its test and its workspace entry are removed. Upstream adds `Typing` to the triggering message when a reply starts and removes it after delivery, or after 60 seconds if the reply takes longer. The owner accepted this in place of the persistent `OK`. To turn it off, set `channels.feishu.typingIndicator` to `false`. On November 30 at 08:01:51 UTC, under the updater lock, the OCI gateway configuration was changed before the merge. It enabled `typingIndicator` and removed the plugin's entry, allow-list item and load path. The backup and rollback steps are in `runtime/openclaw/operator-backups/lark-typing-indicator-20261130T080151Z/`. The change hot-reloaded at 08:02:08 UTC, both Lark accounts reconnected, and the updater health probe passed for `main` and `nori-community`. Live acceptance is pending. [Acceptance evidence](acceptance-evidence.md#lark-native-typing-acknowledgement--november-29-2026)
+
 ## November 27, 2026 · Development-channel agent creation
 
 SA2, owner Codex. Implemented persistent agent creation through the parent task tool with an individual Slack owner check, native one-time approval and a native roster readback. Local tests cover admission, creation and retry. The change is local only. [Configuration](../reference/slack-development.md#persistent-agent-creation) · [Evidence](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)
