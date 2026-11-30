@@ -1,6 +1,6 @@
 ---
 name: member-introduction-recall
-description: Use when recognizing the current community member, right after they complete account binding, when they ask whether Nori remembers their introduction or interests, or before personalizing help from interests they shared earlier. Covers when to call rein_my_introduction and how to handle its results privately.
+description: rein_my_introduction usage. Use when recognizing the current community member, right after they complete account binding, when they ask whether Nori remembers their introduction or interests, or before personalizing help from interests they shared earlier. Covers when to call the tool and how to handle its results privately.
 ---
 
 # Recall the current member's introduction
