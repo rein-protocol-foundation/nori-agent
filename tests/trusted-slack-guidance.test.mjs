@@ -28,6 +28,8 @@ test('the template is the only copy of the trusted Slack guidance', () => {
   assert.doesNotMatch(entry, /before_prompt_build|prependSystemContext|readFileSync/);
   assert.match(entry, /before_tool_call/);
   assert.match(template, /Do not delete OpenClaw core/);
+  assert.match(template, /Do not edit\ngateway configuration just to remember a fact/);
+  assert.match(template, /This authority is specific to trusted Slack ingress/);
 });
 
 test('installs guidance on the wildcard and on channels with their own prompt', () => {

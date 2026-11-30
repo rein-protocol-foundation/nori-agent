@@ -98,6 +98,12 @@ Lark 和 Community profile 不读取 `channels.slack`。新增频道若没有自
 与旧插件 hook 的范围差异：旧 hook 对所有 channel 为 Slack 的回合注入，包括 Slack 发起的子 agent
 回合；原生频道提示词覆盖 Slack 频道及线程消息和斜杠命令。Slack 私信保持关闭。
 
+2026-11-30 线上漂移收敛（owner 决定）：2026-11-07 一次未入库的运维修复扩展了运行副本。其更长的
+指引（线程内回复、用记忆而非改配置、执行环境说明）已原样成为模板；其只对 `sandbox.mode: off` 且
+`exec.host: gateway` 的 agent 注入的判断不再需要，因为所有已准入 Slack 频道都绑定到这类 agent（`main`）；
+其 Slack 问候 hook（仅问候的回合设 `toolsAllow: []`）退役。指引和开发频道提示词都要求简短、不调用工具地
+回复问候，因此这一点改为提示词约束，不再是硬性限制。
+
 原 Slack 配置及 controller AGENTS 存于私有 runtime/host-permission-backups/。
 runtime 会被自动更新器保留，**合并插件源码不会自动更新这份运行副本**。
 后续升级须先备份运行副本，复制审核过的插件文件，验证配置，重启 Slack 并检查健康。

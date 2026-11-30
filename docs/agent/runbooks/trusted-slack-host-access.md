@@ -64,6 +64,14 @@ Scope compared with the former plugin hook: the hook added the text to every tur
 channel was Slack, including Slack-originated subagent turns. Native channel prompts reach
 inbound Slack channel and thread messages and slash commands; Slack DMs are disabled.
 
+Live drift reconciled on 2026-11-30 (owner decision): an uncommitted 2026-11-07 operator repair
+had extended the runtime guard copy. Its longer guidance text (thread replies, memory instead of
+config edits, execution-environment caveat) is now the template verbatim. Its gate to agents
+with `sandbox.mode: off` and `exec.host: gateway` is unnecessary because every admitted Slack
+channel binds to such an agent (`main`). Its Slack greeting hook, which set `toolsAllow: []` for
+greeting-only turns, is retired: the guidance and the development channel prompt both ask for
+brief tool-free greeting replies, so this is now prompt guidance, not hard enforcement.
+
 This guard detects common literal destructive commands and patch deletions, including
 ancestor targets. It permits edits and ordinary project work. It is intentionally NOT
 a shell parser or a security boundary: variable expansion, arbitrary scripts, delegated
