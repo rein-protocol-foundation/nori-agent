@@ -79,11 +79,48 @@ test('check reports channels whose resolved prompt would lack the guidance', () 
     ['channels.slack.channels.*', 'channels.slack.channels.C0NEWPROMPT']);
 });
 
+test('an empty channel prompt still receives the block, since it would hide the wildcard', () => {
+  const config = baseline();
+  config.channels.slack.channels.C0EMPTY0001 = { enabled: true, systemPrompt: '' };
+  assert.deepEqual(missingTrustedSlackGuidance(config, template).includes('channels.slack.channels.C0EMPTY0001'), true);
+  assert.equal(applyTrustedSlackGuidance(config, template).channels.slack.channels.C0EMPTY0001.systemPrompt, block);
+});
+
 test('refuses to create a wildcard entry, which would change Slack admission', () => {
   const config = baseline();
   delete config.channels.slack.channels['*'];
   assert.throws(() => applyTrustedSlackGuidance(config, template), /wildcard_entry_required/);
-  assert.deepEqual(missingTrustedSlackGuidance(config, template), ['channels.slack.channels.*']);
+  assert.deepEqual(missingTrustedSlackGuidance(config, template),
+    ['channels.slack.channels.*', 'channels.slack.channels.C0DEVEL0001']);
+});
+
+test('accepts configs whose channel maps are all account-scoped', () => {
+  const config = baseline();
+  delete config.channels.slack.channels;
+  config.channels.slack.accounts = { ops: { channels: { '*': { enabled: true } } } };
+  const candidate = applyTrustedSlackGuidance(config, template);
+  assert.equal(candidate.channels.slack.channels, undefined);
+  assert.deepEqual(missingTrustedSlackGuidance(candidate, template), []);
+});
+
+test('CLI writes a 0600 candidate and never overwrites', async () => {
+  const { mkdtempSync, writeFileSync, statSync, rmSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const script = new URL('../scripts/configure-trusted-slack-guidance.mjs', import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), 'trusted-slack-guidance-'));
+  try {
+    const input = join(dir, 'in.json'), out = join(dir, 'out.json');
+    writeFileSync(input, JSON.stringify(baseline()));
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+    assert.equal(run('--config', input, '--check').status, 1);
+    assert.equal(run('--config', input, '--out', out).status, 0, 'writes candidate');
+    assert.equal(statSync(out).mode & 0o777, 0o600);
+    assert.notEqual(run('--config', input, '--out', out).status, 0, 'refuses to overwrite');
+    assert.equal(run('--check', '--config', out).status, 0);
+    assert.notEqual(run('--config', input).status, 0, 'usage error');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('covers account-scoped Slack channel maps and rejects ambiguous markers', () => {
@@ -91,6 +128,9 @@ test('covers account-scoped Slack channel maps and rejects ambiguous markers', (
   config.channels.slack.accounts = { ops: { channels: { '*': { enabled: true } } } };
   const candidate = applyTrustedSlackGuidance(config, template);
   assert.equal(candidate.channels.slack.accounts.ops.channels['*'].systemPrompt, block);
+  const middle = applyTrustedSlackGuidance(baseline(), template);
+  middle.channels.slack.channels.C0DEVEL0001.systemPrompt = `Head\n\n${block}\n\nTail`;
+  assert.deepEqual(applyTrustedSlackGuidance(middle, template), middle, 'mid-prompt block is kept in place');
   config.channels.slack.channels.C0DEVEL0001.systemPrompt = `${guidanceStart}\nA\n${guidanceStart}\nB\n${guidanceEnd}`;
   assert.throws(() => applyTrustedSlackGuidance(config, template), /ambiguous_markers/);
   assert.throws(() => guidanceBlock(''), /invalid_template/);

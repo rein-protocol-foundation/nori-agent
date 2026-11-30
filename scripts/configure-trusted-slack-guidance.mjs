@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 // Native resolution takes a channel's own systemPrompt before the "*" entry's, so the guidance
 // goes into the "*" entry (every admitted channel without a prompt of its own) and into each
 // channel prompt. Discord, Lark and other channels never read channels.slack.
+// Input must be the plain-JSON private config (no JSON5 syntax or $include).
 export const guidanceStart = '<!-- nori:trusted-slack-operations:start -->';
 export const guidanceEnd = '<!-- nori:trusted-slack-operations:end -->';
 export const defaultTemplate = new URL('../templates/trusted-slack-operations.md', import.meta.url);
@@ -31,9 +32,11 @@ function withGuidance(prompt, block) {
 function slackChannelScopes(config) {
   const slack = config?.channels?.slack;
   if (!slack) fail('slack_channel_missing');
-  const scopes = [['channels.slack.channels', slack.channels]];
+  const scopes = [];
   for (const [id, account] of Object.entries(slack.accounts ?? {}))
     if (account?.channels) scopes.push([`channels.slack.accounts.${id}.channels`, account.channels]);
+  // The root map is required unless every channel map is account-scoped.
+  if (slack.channels || !scopes.length) scopes.unshift(['channels.slack.channels', slack.channels]);
   return scopes;
 }
 
@@ -42,8 +45,8 @@ export function missingTrustedSlackGuidance(config, template) {
   const block = guidanceBlock(template);
   const missing = [];
   for (const [scope, channels] of slackChannelScopes(config)) {
-    if (!channels?.['*']) { missing.push(`${scope}.*`); continue; }
-    for (const [key, entry] of Object.entries(channels))
+    if (!channels?.['*']) missing.push(`${scope}.*`);
+    for (const [key, entry] of Object.entries(channels ?? {}))
       if ((key === '*' || entry?.systemPrompt !== undefined) && !String(entry?.systemPrompt ?? '').includes(block))
         missing.push(`${scope}.${key}`);
   }

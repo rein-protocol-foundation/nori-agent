@@ -51,6 +51,14 @@ The helper writes the marked block to `channels.slack.channels["*"].systemPrompt
 it at the front of every Slack channel entry that already has its own `systemPrompt`; other
 prompt text and all other settings are preserved, and rerunning replaces the block in place.
 It refuses to create a missing `"*"` entry, because that would change Slack admission.
+The input must be the plain-JSON private config (no JSON5 syntax or `$include`).
+
+Production procedure: hold the updater lock (`sudo flock -n /var/lib/nori-updater/update.lock …`),
+re-read the current private config and copy it to a dated root-only backup directory, generate
+the candidate from that fresh copy, run `--check` and native `openclaw config validate` on it,
+confirm that only `systemPrompt` fields under `channels.slack` changed, then install it over the
+config with the original owner and mode. `systemPrompt` is hot-reloaded without a gateway
+restart; recheck health afterwards. Never overwrite the config with an older copy.
 
 Why native channel config, not a workspace `AGENTS.md`: in the shared gateway `main` serves
 admitted Slack channels **and** internal Lark, and its workspace is the deployed repository
@@ -69,8 +77,9 @@ had extended the runtime guard copy. Its longer guidance text (thread replies, m
 config edits, execution-environment caveat) is now the template verbatim. Its gate to agents
 with `sandbox.mode: off` and `exec.host: gateway` is unnecessary because every admitted Slack
 channel binds to such an agent (`main`). Its Slack greeting hook, which set `toolsAllow: []` for
-greeting-only turns, is retired: the guidance and the development channel prompt both ask for
-brief tool-free greeting replies, so this is now prompt guidance, not hard enforcement.
+greeting-only turns, is retired: the guidance asks for prompt, concise greeting replies without
+restarting earlier investigations, and the development channel prompt asks for greeting replies
+without tools, so this is now prompt guidance, not hard enforcement.
 
 This guard detects common literal destructive commands and patch deletions, including
 ancestor targets. It permits edits and ordinary project work. It is intentionally NOT
@@ -96,8 +105,9 @@ Do not treat model routing or AGENTS prose alone as filesystem isolation.
 ## Channel boundaries
 
 **Update 2026-11-29:** since [2026-11-17](shared-gateway-acceptance-2026-11-17.md) Slack,
-Discord and Lark run in one shared gateway on port 18791; the two-gateway description below is
-the original 2026-11-06 layout. The operating-guidance boundary is the native Slack channel
+Discord and Lark run in one shared gateway on port 18791, and every admitted Slack channel,
+including the development channel, binds to `main`; the two-gateway and `director-control`
+description below is the original 2026-11-06 layout. The operating-guidance boundary is the native Slack channel
 configuration described above, not a separate process.
 
 Slack and Discord use separate gateway processes and private configurations (ports 18791

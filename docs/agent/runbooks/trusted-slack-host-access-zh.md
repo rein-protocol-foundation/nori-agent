@@ -40,7 +40,8 @@ rein-host-guard 是本仓库新增的自定义插件，不是社区插件，也�
 ## Slack 与 Discord 的区分
 
 **2026-11-29 更新：** 自 [2026-11-17](shared-gateway-acceptance-2026-11-17.md) 起 Slack、Discord 和 Lark
-共用 18791 端口的同一个网关；下表是 2026-11-06 的原始双网关布局。运维指引的边界是上文的原生 Slack
+共用 18791 端口的同一个网关，所有已准入 Slack 频道（含开发频道）都绑定到 `main`；下表及 `controller`
+路由描述是 2026-11-06 的原始双网关布局。运维指引的边界是上文的原生 Slack
 频道配置，而不是独立进程。
 
 | 层级 | Slack | Discord |
@@ -87,7 +88,13 @@ node scripts/configure-trusted-slack-guidance.mjs --config <候选.json> --check
 
 脚本把带标记的指引块写入 `channels.slack.channels["*"].systemPrompt`，并插入到每个已有自己
 `systemPrompt` 的 Slack 频道开头；保留原有提示词和其他全部设置，重复执行只原位替换标记块。
-缺少 `"*"` 条目时拒绝执行，因为新建通配条目会改变 Slack 准入。
+缺少 `"*"` 条目时拒绝执行，因为新建通配条目会改变 Slack 准入。输入必须是纯 JSON 私有配置（不含 JSON5
+语法或 `$include`）。
+
+线上步骤：持更新器锁（`sudo flock -n /var/lib/nori-updater/update.lock …`），重新读取当前私有配置并复制到
+带日期、仅 root 可读的备份目录；用这份最新副本生成候选，运行 `--check` 和原生 `openclaw config validate`，
+确认只改变了 `channels.slack` 下的 `systemPrompt`，再以原属主和权限覆盖安装。`systemPrompt` 热加载，
+不重启网关；之后复查健康状态。不得用旧副本覆盖配置。
 
 不选 workspace `AGENTS.md` 的原因：共享网关中 `main` 同时服务已准入的 Slack 频道和内部 Lark，
 其 workspace 就是部署中的仓库 `workspace/`，写进去会进入 Lark 及 main 的所有回合。原生 Slack
@@ -101,8 +108,8 @@ Lark 和 Community profile 不读取 `channels.slack`。新增频道若没有自
 2026-11-30 线上漂移收敛（owner 决定）：2026-11-07 一次未入库的运维修复扩展了运行副本。其更长的
 指引（线程内回复、用记忆而非改配置、执行环境说明）已原样成为模板；其只对 `sandbox.mode: off` 且
 `exec.host: gateway` 的 agent 注入的判断不再需要，因为所有已准入 Slack 频道都绑定到这类 agent（`main`）；
-其 Slack 问候 hook（仅问候的回合设 `toolsAllow: []`）退役。指引和开发频道提示词都要求简短、不调用工具地
-回复问候，因此这一点改为提示词约束，不再是硬性限制。
+其 Slack 问候 hook（仅问候的回合设 `toolsAllow: []`）退役。指引要求对问候及时简短回复、不重启先前的调查，
+开发频道提示词要求不调用工具地回复问候，因此这一点改为提示词约束，不再是硬性限制。
 
 原 Slack 配置及 controller AGENTS 存于私有 runtime/host-permission-backups/。
 runtime 会被自动更新器保留，**合并插件源码不会自动更新这份运行副本**。
