@@ -39,7 +39,7 @@ rein-host-guard 是本仓库新增的自定义插件，不是社区插件，也�
 
 ## Slack 与 Discord 的区分
 
-**2026-11-29 更新：** 自 [2026-11-17](shared-gateway-acceptance-2026-11-17.md) 起 Slack、Discord 和 Lark
+**2026-11-29 更新：** 自 [2026-11-17](../../archive/agent/shared-gateway-acceptance-2026-11-17.md) 起 Slack、Discord 和 Lark
 共用 18791 端口的同一个网关，所有已准入 Slack 频道（含开发频道）都绑定到 `main`；下表及 `controller`
 路由描述是 2026-11-06 的原始双网关布局。运维指引的边界是上文的原生 Slack
 频道配置，而不是独立进程。
@@ -78,7 +78,7 @@ allowPromptInjection。不要覆盖私有配置为示例配置。
 
 ### 运维指引：原生 Slack 频道 systemPrompt
 
-[`templates/trusted-slack-operations.md`](../templates/trusted-slack-operations.md) 是运维指引的唯一来源，
+[`templates/trusted-slack-operations.md`](../../../templates/trusted-slack-operations.md) 是运维指引的唯一来源，
 插件中的重复文件 OPERATIONS.md 已删除。用以下脚本写入原生配置：
 
 ```sh
@@ -121,7 +121,7 @@ runtime 会被自动更新器保留，**合并插件源码不会自动更新这�
 
 回滚前持有部署锁、确认无切换事务；同时恢复匹配的 Slack 配置与 controller AGENTS，
 校验后重启 Slack。旧工具策略与旧 rein-acp 必须配套恢复。保留未使用插件文件即可，
-无需删除；Discord 不需要回滚。锁和保留规则见[自动更新文档](auto-update-zh.md)。
+无需删除；Discord 不需要回滚。锁和保留规则见[自动更新文档](../../human/auto-update-zh.md)。
 
 已验证：14 项护栏测试通过；一次不投递消息的 controller agent 执行中，
 shell 标记输出、sudo -n true、临时文件写入和读回成功；两个网关健康检查通过。

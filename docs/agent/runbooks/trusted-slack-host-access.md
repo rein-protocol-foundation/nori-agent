@@ -39,7 +39,7 @@ accident guard; its entry needs no `hooks` grants (`allowConversationAccess` and
 
 ### Operating guidance (native Slack channel prompt)
 
-[`templates/trusted-slack-operations.md`](../templates/trusted-slack-operations.md) is the only
+[`templates/trusted-slack-operations.md`](../../../templates/trusted-slack-operations.md) is the only
 source of the operating guidance. Install it as native Slack channel `systemPrompt` text:
 
 ```sh
@@ -104,7 +104,7 @@ Do not treat model routing or AGENTS prose alone as filesystem isolation.
 
 ## Channel boundaries
 
-**Update 2026-11-29:** since [2026-11-17](shared-gateway-acceptance-2026-11-17.md) Slack,
+**Update 2026-11-29:** since [2026-11-17](../../archive/agent/shared-gateway-acceptance-2026-11-17.md) Slack,
 Discord and Lark run in one shared gateway on port 18791, and every admitted Slack channel,
 including the development channel, binds to `main`; the two-gateway and `director-control`
 description below is the original 2026-11-06 layout. The operating-guidance boundary is the native Slack channel
