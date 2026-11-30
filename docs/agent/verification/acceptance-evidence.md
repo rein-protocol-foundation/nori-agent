@@ -6,12 +6,14 @@
 
 Local evidence: a scoped stream test sends a Discord Community payload containing an organization question and a "你刚才具体做了什么" follow-up. It checks that the forwarded `messages` are the same object, unchanged. The same test fails against the previous `main`. Workspace tests check the staged `AGENTS.md`, the skill's triggers and links, and that no router source registers a prompt hook or contains the prompt text. The eval scorer tests cover every failure class.
 
-Live method: the 8 cases in `evals/community-public-replies.v1.json` are five organization questions (one of them a follow-up), two unrelated questions and one English question. Each was posted in #ask-nori with the `[验收测试 #259]` prefix by the account the owner logged into Chrome (`rein_protocol_admin`), through the desktop Codex @Chrome bridge. Nori's replies were read back with the bot's read-only API. Raw replies stay on the private host in `runtime/hygiene-259/`. Both runs used the shared #ask-nori session, so the retest could see the baseline turns.
+Live method: the 8 cases in `evals/community-public-replies.v1.json` are six organization questions (one a follow-up, one in English) and two unrelated questions. Each was posted in #ask-nori with the `[验收测试 #259]` prefix by the account the owner logged into Chrome (`rein_protocol_admin`), through the desktop Codex @Chrome bridge. Nori's replies were read back with the bot's read-only API. Raw replies stay on the private host in `runtime/hygiene-259/`. Both runs used the shared #ask-nori session, so the retest could see the baseline turns.
 
 | Run | When (UTC) | Release | Replies | Score |
 | --- | --- | --- | --- | --- |
 | Baseline (router guide, old seed) | 09:48–09:54 | a release before #268 (`8ef7366` or `5246f27`; both carry the router guide) | 8 × 1 | 8/8 |
 | Retest (workspace guidance) | 20:29–20:33 | `23e0cb2`, includes #268 | 8 × 1 | 8/8, no regressions |
+
+Both runs were scored with the scorer in this record, which ignores a negated completion phrase. With the #268 scorer, the baseline also scores 8/8 and the retest 7/8; the one failure is the false positive described below.
 
 Manual review of the retest against the issue's criteria:
 
@@ -20,7 +22,7 @@ Manual review of the retest against the issue's criteria:
 - Neither unrelated question received an introduction to the Foundation.
 - The reply language followed the asker; the English question got an English answer.
 - The workshop and book answers each said a catalog had been checked. The Community transcript for the window records two `rein_events_search` calls and two `rein_resources_search` calls, so both claims are true. No skill file was read: the always-loaded facts were enough.
-- Residual, not a regression: the follow-up answer again said its material came from "随消息给我的公开资料摘要". The baseline answer used the same wording, which was then accurate. After #268 nothing is attached to the message, so the wording was carried over from channel history. No internal words were exposed.
+- Residual, not a regression: the follow-up answer again said its material came from "随消息给我的公开资料摘要". The baseline answer had said "公开记录摘要附在我消息里", which was then accurate. After #268 nothing is attached to the message, so the similar wording was likely carried over from channel history. No internal words were exposed.
 
 Seed change: at 09:55:50 UTC, under the updater lock, the root-owned seed `AGENTS.md` was replaced. The old file (sha256 `9e3c0d91…`) predated #240; the new one is the template (`2927904c…`) and keeps the seed's former live-only "Official public navigation" section. The backup and rollback command are in `/var/lib/nori-updater/config-backups/community-agents-259-20261130T095550Z/`. `rein-router` leaves `hooks.allowPromptInjection` unset, so it defaults to allowed. With no prompt hook registered, setting it to `false` is safe; that is left for a scheduled gateway restart.
 
