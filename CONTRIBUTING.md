@@ -38,6 +38,10 @@
 
   **合并。** 有合并权限的维护者确认当前改动获得独立批准、必需 CI 通过、阻塞讨论已解决。跨插件改动须覆盖各受影响接口。关联决定，为待验收事项记录负责人。生产部署及对外发送须另行获得授权。
 
+**Single-maintainer exception.** PRs into `main` normally require one approval. While `tempest2023` is the sole maintainer with write access, that account may use GitHub’s review bypass on the PR after the required `check` and `integration` checks pass on an up-to-date branch. Revisit this exception when a second maintainer gains write access.
+
+**单维护者例外。** 合入 `main` 的 PR 默认需要一次批准。仅有 `tempest2023` 一位维护者具备写权限期间，该账号可在分支同步最新主线、`check` 与 `integration` 通过后，在 PR 页面跳过审查要求。第二位维护者获得写权限时，重新评估此例外。
+
 Track product milestones in the roadmap, acceptance results in the evidence record and dated implementation handoffs in both deployment logs. For a runtime upgrade, follow the upstream procedure. Agent development handoffs follow the usage guide.
 
 产品里程碑记入路线图，验收结果记入证据记录，注明日期的开发交接记入中英文部署日志。运行时升级依照上游流程，代理开发任务交接依照用量指南。[Roadmap / 路线图](docs/agent/verification/roadmap.md) · [Evidence / 验收](docs/agent/verification/acceptance-evidence.md) · [Handoff](docs/agent/verification/implementation-and-deployment.md) · [交接](docs/agent/verification/implementation-and-deployment-zh.md) · [Upstream / 上游](docs/human/upstream.md) · [Usage / 用量](docs/agent/verification/agent-token-usage.md)
