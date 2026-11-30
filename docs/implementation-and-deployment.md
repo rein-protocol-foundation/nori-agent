@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+## November 29, 2026 · Lark internal development review follow-up
+
+SA2 / PR #255, owner Codex. Added opt-in routing and constrained parent delegation to the existing `nori-development` sandbox for one approved internal Lark group. Explicit @mention remains required; community tool caps and admission policies are preserved. At `9851f7c`, 66 focused tests, scaffold, native loader, skill discovery and all seven CI checks passed. [Verification evidence](acceptance-evidence.md#lark-internal-development--november-29-2026)
+
+Deployment and real-user acceptance remain pending. Next: apply the code and private configuration candidate during an authorized rollout, verify worker prerequisites, then let the operator manually run the Sam task. No production configuration, Lark message or Sam execution was changed by this work. [Rollout and rollback instructions](lark-development.md)
+
 ## November 27, 2026 · Development-channel agent creation
 
 SA2, owner Codex. Implemented persistent agent creation through the parent task tool with an individual Slack owner check, native one-time approval and a native roster readback. Local tests cover admission, creation and retry. The change is local only. [Configuration](slack-development.md#persistent-agent-creation) · [Evidence](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)

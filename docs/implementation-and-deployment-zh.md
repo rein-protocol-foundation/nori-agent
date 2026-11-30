@@ -1,5 +1,11 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-29 · Lark 内部开发群评审补充
+
+SA2 / PR #255，负责人 Codex。为一个获准的 Lark 内部群增加可选开发路由，由父代理受限地委派给既有 `nori-development` 沙箱。仍须显式 @Nori；社区群的工具上限和准入规则保持不变。提交 `9851f7c` 已通过 66 项针对性测试、scaffold、原生插件加载、skill 发现及全部 7 项 CI 检查。[验证证据](acceptance-evidence.md#lark-internal-development--november-29-2026)
+
+部署与真实用户验收仍待完成。下一步：在获准发布时应用代码和私有配置候选文件，检查 worker 所需的仓库与凭证访问，再由用户手动执行 Sam 任务。本次工作未修改生产配置、发送 Lark 消息或执行 Sam 任务。[发布与回滚说明](lark-development.md)
+
 ## 2026-11-27 · 开发频道创建持久 agent
 
 SA2，负责人 Codex。开发频道的父代理工具现在可以核验 Slack 用户的网关 owner 身份、发起原生单次审批，并在创建后回读 agent 列表。本地测试覆盖权限检查、创建和重复请求。本次仅在本地修复和验证。[配置说明](slack-development.md#persistent-agent-creation) · [验收记录](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)
