@@ -1,5 +1,11 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30 · 受信 Slack 运维指引迁入原生频道提示词
+
+#260（跟踪 #265），负责人 Claude Opus 5.5。`rein-host-guard` 只保留 `before_tool_call` 删除防护，entry 不再有 `hooks` 授权。`templates/trusted-slack-operations.md` 是唯一来源，写入原生 `channels.slack.channels["*"].systemPrompt` 和开发频道自己的提示词；删除插件内的重复文件和 prompt hook。线上护栏副本有一次未入库的 2026-11-07 修复：经 owner 同意，其更长的指引已成为模板原文，问候时禁用工具的 hook 退役。
+
+检查：本地 24 项测试通过（指引 10 项、护栏 14 项）；在 OCI 已构建的上游 `4a11f89e` 上，加载器只注册 `before_tool_call`；独立评审通过，发现的问题均已修复。持更新器锁在 OCI 写入原生提示词、审核过的护栏文件和一个一次性哨兵保护路径；原生校验通过，且只改动了预期字段；之后受控重启，`main` 和 `nori-community` 的认证健康检查均通过。备份与回滚：`/var/lib/nori-updater/config-backups/host-guard-guidance-20261130T080924Z`。线上验收通过：Slack 测试账号得到正确指引，`uname -a` 返回真实输出，哨兵删除被护栏拦截；Discord 社区 agent 未获得主机指引，并表示不能执行系统命令。[Runbook](../runbooks/trusted-slack-host-access-zh.md) · [验收记录](acceptance-evidence.md#trusted-slack-guidance-in-native-channel-prompts--november-30-2026)
+
 ## 2026-11-30 · 删除渠道适配器
 
 #262（跟踪 #265），负责人 Claude Opus 5.5。删除已撤回的 `rein-discord` 和从未上线的 `rein-slack` 两个替换原生渠道的适配器，共享隔离核心移到 `packages/isolation-core` 作为库保留。原语回归测试移到 `tests/isolation-core.test.mjs`；router 模型选择测试和订阅网关探针改用原生 Discord 上下文；隐私审计按插件 ID 拒绝 `rein-discord`。合并前核对 OCI 共享网关配置和更新器，均未引用被删插件，无需修改线上配置。本地检查：完整单元测试 1620 项通过、0 项失败、6 项按需跳过（基于含 #266、#267 的 main）；原生订阅探针在默认和 console 模式下均通过。合并、部署及线上 Slack／Discord 验收待完成。[验收记录](acceptance-evidence.md#channel-adapter-removal--november-30-2026) · [删除记录](../requirements/discord-isolation-redesign-zh.md#2026-11-30-删除记录262)
