@@ -19,7 +19,7 @@
 | [rein-host-guard](../../plugins/rein-host-guard/index.ts) | Supplies Slack operations guidance and checks host tool calls before execution. Review allowed actions and guard scope. | 注入 Slack 运维指引，在执行前检查主机工具调用。核对允许的操作及防护范围。 |
 | [rein-cron-alert-format](../../plugins/rein-cron-alert-format/index.mjs) | Formats native cron failure and recovery messages for the configured Slack destination. Check destination matching and ordinary message delivery. | 为指定 Slack 目标格式化定时任务失败与恢复通知。核对目标匹配和普通消息投递。 |
 | [rein-slack-acknowledgements](../../plugins/rein-slack-acknowledgements/index.mjs) | Records expected Slack acknowledgements and observed receipts. Review workspace filtering and evidence recorded in the ledger. | 记录预期的 Slack 确认及观测到的回执。检查工作区过滤与台账证据。 |
-| [rein-member-introductions](../../plugins/rein-member-introductions/index.ts) | Recalls public introductions collected by the daily onboarding job for current members. Check membership and visibility. | 为当前成员检索每日入群任务收集的公开自我介绍。检查成员资格和内容可见性。 |
+| [rein-member-introductions](../../plugins/rein-member-introductions/index.ts) | Recalls public introductions collected by the daily onboarding job for current members. Usage rules live in the tool description and the `member-introduction-recall` skill; it registers no prompt hook. Check membership and visibility. | 为当前成员检索每日入群任务收集的公开自我介绍。使用规则写在工具描述和 `member-introduction-recall` skill 中，不注册提示词 hook。检查成员资格和内容可见性。 |
 | [rein-partnership](../../plugins/rein-partnership/index.ts) | Coordinates Lobster approval of an exact draft and mail to a designated test recipient. Review approval binding, retries and receipts. | 协调 Lobster 对指定草稿的人工审批及向指定测试收件人的发信。检查审批绑定、重试与回执。 |
 
 ## Shared paths / 共用目录
