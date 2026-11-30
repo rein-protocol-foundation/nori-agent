@@ -21,10 +21,10 @@ test('ordinary Nori tools and reply guards avoid unrelated native integrations',
   }
 });
 
-test('routing changes select routing; channel contracts select both native suites', () => {
+test('routing changes select routing; shared libraries fail safe to both native suites', () => {
   assert.deepEqual(classifyChanges(['plugins/rein-router/runtime.mjs']), { ...plugins, routing: true });
   assert.deepEqual(classifyChanges(['plugins/rein-router/magpie.lock.json']), { ...plugins, routing: true });
-  for (const path of ['plugins/rein-discord/index.ts', 'plugins/rein-slack/gateway.mjs', 'plugins/rein-isolation/scope.mjs']) {
+  for (const path of ['packages/isolation-core/scope.mjs', 'packages/isolation-core/package.json', 'packages/future-library/index.mjs']) {
     assert.deepEqual(classifyChanges([path]), all, path);
   }
 });
@@ -33,7 +33,7 @@ test('upstream, CI, dependencies, native fixtures and unknown code fail safe to 
   for (const path of [
     'vendor/openclaw', '.gitmodules', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
     'scripts/runtime-env.mjs', 'scripts/ci-scope.mjs', '.github/workflows/openclaw.yml',
-    '.github/actions/setup-openclaw/action.yml', 'tests/fixtures/slack-isolation-gateway.ts',
+    '.github/actions/setup-openclaw/action.yml', 'tests/fixtures/scoped-routing-gateway.ts',
     'tests/magpie-ui-native.test.mjs', 'plugins/future-plugin/index.ts', 'new-runtime/file.mjs',
     'config/subscription-router.example.json',
   ]) assert.deepEqual(classifyChanges([path]), all, path);

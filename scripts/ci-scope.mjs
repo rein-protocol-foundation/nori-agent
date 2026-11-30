@@ -13,11 +13,6 @@ export function classifyChanges(paths, { full = false } = {}) {
     if (/^plugins\/rein-operations\//.test(path)) continue;
     if (/^(workspace\/|templates\/|evals\/)/.test(path)) continue;
     if (/^plugins\/rein-router\//.test(path)) { scope.routing = true; continue; }
-    if (/^plugins\/rein-(discord|slack|isolation)\//.test(path)) {
-      // Routing also consumes these adapters' native ingress/context contracts.
-      scope.routing = scope.isolation = true;
-      continue;
-    }
     if (/^tests\/.*\.test\.mjs$/.test(path) && !/-native\.test\.mjs$/.test(path)) continue;
     if (/^scripts\/(check|validate-community-directory|verify-plugin|verify-proposal-tools)\.mjs$/.test(path)) continue;
     if (/^(scripts\/(agent-browser[^/]*|verify-agent-browser)\.mjs|config\/agent-browser[^/]*|bin\/agent-browser)$/.test(path)) continue;

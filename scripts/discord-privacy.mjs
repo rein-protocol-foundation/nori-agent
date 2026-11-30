@@ -1,21 +1,32 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discordAccountPolicies, effectiveDiscordDmScopes } from './discord-dm-scopes.mjs';
 
 // Audit the pinned runtime's configuration; this is not a security certification.
 // In this pin groupScope supports only per-group/main. dmScope never adds a
 // sender to a guild/channel session key (see OpenClaw routing/session-key.ts).
+// The replacement adapter was removed from the repository. Reject a profile that
+// still asks for it by plugin ID, whether or not the plugin directory exists.
+export const WITHDRAWN_DISCORD_PLUGIN_IDS = Object.freeze(['rein-discord']);
+
+export function requestsWithdrawnDiscordPlugin(config) {
+  const plugins = config.plugins ?? {};
+  const paths = Array.isArray(plugins.load?.paths) ? plugins.load.paths : [];
+  return WITHDRAWN_DISCORD_PLUGIN_IDS.some(id =>
+    (plugins.entries?.[id] !== undefined && plugins.entries[id]?.enabled !== false) ||
+    (Array.isArray(plugins.allow) && plugins.allow.includes(id)) ||
+    paths.some(path => typeof path === 'string' && basename(path.replace(/[\\/]+$/, '')) === id));
+}
+
 export function inspectDiscordPrivacy(config) {
   const discord = config.channels?.discord;
   const enabled = Boolean(discord) && discord.enabled !== false;
-  const adapter = config.plugins?.entries?.['rein-discord'];
-  const requestedAdapter = enabled && adapter?.enabled === true;
-  if (requestedAdapter) return {
+  if (requestsWithdrawnDiscordPlugin(config)) return {
     enabled, routingImplementation: 'withdrawn-adapter', isolatedAdapterConfigured: false,
     groupSessionIncludesSender: false, perUserPersistentMemoryImplemented: false,
     findings: [{ code: 'isolation_adapter_withdrawn', severity: 'critical',
-      detail: 'rein-discord is withdrawn and refuses registration. Restore a reviewed native Discord profile; native guild sessions remain channel-shared. See docs/agent/requirements/discord-isolation-redesign.md.' }],
+      detail: 'rein-discord was withdrawn and removed from the repository. Restore a reviewed native Discord profile; native guild sessions remain channel-shared. See docs/agent/requirements/discord-isolation-redesign.md.' }],
   };
   const effectiveDmScopes = !enabled ? [] : effectiveDiscordDmScopes(config);
   const dmEnabled = enabled && effectiveDmScopes.length > 0;
