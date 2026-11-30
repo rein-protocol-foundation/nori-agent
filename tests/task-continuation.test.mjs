@@ -1401,3 +1401,135 @@ test('ACP lifecycle saves and wakes when run lookup switches to a linked project
   assert.equal(result.phase, 'complete');
   assert.equal(result.attempts[0].taskId, task.id);
 });
+
+test('native spawn argument overlay clears parent-only delivery and preserves the admitted thread', async () => {
+  const f = fixture(); await f.restart();
+  const prepared = await f.prepare();
+  const { gate, event } = await f.spawn(prepared, { completionTarget: 'parent' });
+  const nativeParams = { ...event.params, ...gate.params };
+  assert.equal(nativeParams.completionTarget, undefined);
+  assert.equal(nativeParams.task, prepared.task);
+  assert.deepEqual(f.flows.get(prepared.flowId).requesterOrigin, origin);
+});
+
+async function reviewedSlackFlow(reportTransport) {
+  const f = fixture();
+  f.dependencies.reportTransport = reportTransport;
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
+  const review = { action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' };
+  return { f, review };
+}
+
+test('review finishes with a Slack receipt for the original thread', async () => {
+  const sends = [];
+  const { f, review } = await reviewedSlackFlow({ post: async args => { sends.push(args); return { ts: '12.123' }; } });
+  await assert.rejects(f.call({ ...review, finalReply: undefined }), /final_reply_required/);
+  const done = await f.call(review);
+  assert.equal(done.nativeStatus, 'succeeded');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].text, review.finalReply);
+  assert.deepEqual(done.delivery, { channel: src.chatId, thread: origin.threadId, ts: '12.123' });
+});
+
+test('restart reconciles a lost thread acknowledgement without sending the report again', async () => {
+  const sends = [];
+  let found = false;
+  const { f, review } = await reviewedSlackFlow({
+    post: async args => { sends.push(args); throw Error('lost ack'); },
+    lookup: async args => { assert.equal(args.id, sends[0].id); return found ? { ts: '13.123' } : {}; },
+  });
+  assert.equal((await f.call(review)).nativeStatus, 'waiting');
+  await f.runtime.gatewayStop();
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal((await f.call({ action: 'status', flow: review.flow })).phase, 'awaiting_slack_receipt');
+  found = true;
+  await Promise.all([f.call({ action: 'status', flow: review.flow }), f.call({ action: 'status', flow: review.flow })]);
+  assert.equal(sends.length, 1);
+  assert.equal(f.flows.get(review.flow).status, 'succeeded');
+  await f.runtime.gatewayStop();
+});
+
+test('an explicit channel rejection is retained and cannot finish the Super Agent flow', async () => {
+  const sends = [];
+  const { f, review } = await reviewedSlackFlow({ post: async args => {
+    sends.push(args); return args.thread ? { threadRejected: true } : { rejected: 'not_in_channel' };
+  } });
+  const result = await f.call(review);
+  assert.equal(result.nativeStatus, 'waiting');
+  assert.equal(result.delivery, 'not_in_channel');
+  assert.deepEqual(sends.map(s => [s.channelId, s.thread]), [[src.chatId, origin.threadId], [src.chatId, null]]);
+  assert.equal(sends[0].id, sends[1].id);
+});
+
+test('a fresh controller resumes the durable channel route after a crash before fallback I/O', async () => {
+  const destinations = [];
+  const { f, review } = await reviewedSlackFlow({ post: async args => {
+    destinations.push(args.thread);
+    return args.thread ? { threadRejected: true } : { ts: '14.123' };
+  } });
+  const binding = f.tasks.async.managedFlows.bindSession();
+  const save = binding.setWaiting;
+  let crashed = false;
+  binding.setWaiting = async args => {
+    const result = await save(args);
+    if (!crashed && args.stateJson.slackReport?.thread === null) {
+      crashed = true;
+      throw Error('fixture process stopped after route commit');
+    }
+    return result;
+  };
+  await assert.rejects(f.call(review), /fixture process stopped/);
+  assert.deepEqual(destinations, [origin.threadId]);
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.deepEqual(destinations, [origin.threadId, null]);
+  assert.equal(f.flows.get(review.flow).status, 'succeeded');
+  await f.runtime.gatewayStop();
+});
+
+test('only an explicit rejection can be retried after access to the channel is restored', async () => {
+  let restored = false;
+  const sends = [];
+  const { f, review } = await reviewedSlackFlow({ post: async args => {
+    sends.push(args); return restored ? { ts: '14.456' } : { rejected: 'not_in_channel' };
+  } });
+  await f.call(review);
+  restored = true;
+  const result = await f.call({ action: 'retry_delivery', flow: review.flow });
+  assert.equal(result.nativeStatus, 'succeeded');
+  assert.equal(sends.length, 2);
+  assert.equal(sends[0].id, sends[1].id);
+  const event = { kind: 'final', runId: f.context.runId, payload: { text: review.finalReply } };
+  const ctx = { sessionKey: src.sessionKey, accountId: origin.accountId, conversationId: origin.to, channelId: 'slack' };
+  assert.equal((await f.runtime.reviewedReplySending(event, ctx)).cancel, true);
+  assert.equal(await f.runtime.reviewedReplySending({ ...event, runId: 'different' }, ctx), undefined);
+  assert.equal(await f.runtime.reviewedReplySending({ ...event, payload: { ...event.payload, mediaUrl: 'asset' } }, ctx), undefined);
+  assert.equal(await f.runtime.reviewedReplySending(event, { ...ctx, conversationId: 'channel:OTHER' }), undefined);
+});
+
+test('a report awaiting its Slack receipt is reconciled on start without a model wake or recovery marker', async () => {
+  const sends = [], events = [];
+  let lookups = 0, found = false;
+  const { f, review } = await reviewedSlackFlow({
+    post: async args => { sends.push(args); throw Error('lost ack'); },
+    lookup: async () => { lookups++; return found ? { ts: '15.123' } : {}; },
+  });
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  assert.equal((await f.call(review)).phase, 'awaiting_slack_receipt');
+  for (let start = 0; start < 3; start++) {
+    await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  }
+  const pending = f.flows.get(review.flow);
+  assert.equal(pending.status, 'waiting');
+  assert.equal(pending.stateJson.recoveryWake, undefined);
+  assert.equal(events.length, 0);
+  assert.equal(lookups, 3);
+  found = true;
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(f.flows.get(review.flow).status, 'succeeded');
+  assert.equal(sends.length, 1);
+  assert.equal(events.length, 0);
+  await f.runtime.gatewayStop();
+});

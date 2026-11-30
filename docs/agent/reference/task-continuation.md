@@ -379,3 +379,27 @@ assignment reusable after correction. Unknown native errors and missing receipts
 retry. M1 permits tools for a verified current continuation attempt; stopped, changed,
 expired, foreign and unauthorized attempts retain report-only handling. These checks do not
 establish exactly-once external effects or final Slack delivery; live evidence is separate.
+
+### Receipt-gated Slack reports · 2026-11-29
+
+For managed Slack tasks, the parent supplies the user-facing text in the terminal
+review's `finalReply` field. Internal review evidence stays in the Flow. The
+controller persists the reviewed text, a report UUID and the captured destination
+before posting. A successful review stays waiting until Slack returns a channel
+and message timestamp, or the controller finds the matching bot message in Slack.
+A blocked review keeps its blocked outcome after the report is delivered.
+
+On an explicit thread rejection the controller saves a top-level route for the
+same channel before posting. A timeout leaves the attempted route and UUID in
+the Flow. Startup and periodic reconciliation read Slack replies or channel
+history, checking the workspace, author, route and report identity. Incomplete
+history or a missing match leaves the report waiting. After a confirmed rejection
+of the destination, an authorized human can request `retry_delivery` following
+an access repair. Automatic recovery never relaunches the child.
+
+Run `node scripts/verify-acp-settlement.mjs --slack-report-restart` to exercise
+two real local Gateway processes with synthetic Slack. The first receives a
+thread rejection and loses the channel acknowledgement. The second reads the
+existing message and settles the durable Flow. This contract covers the reviewed
+text of managed Slack continuations. Ordinary native announcements, attachments
+and previously terminal records keep their existing delivery paths.

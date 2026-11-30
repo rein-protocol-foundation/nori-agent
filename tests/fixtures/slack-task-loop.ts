@@ -68,7 +68,12 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
   api.registerChannel({ id: 'slack', meta: { id: 'slack', label: 'Synthetic Slack task loop', selectionLabel: 'Synthetic Slack task loop', docsPath: '/channels/slack', blurb: 'Loopback only' },
     capabilities: { chatTypes: ['channel', 'direct'], media: false, nativeCommands: false },
     config: { listAccountIds: () => ['default', 'other'], resolveAccount: (_cfg, accountId) => ({ accountId, enabled: true }), isEnabled: () => true, isConfigured: () => true },
-    outbound: { deliveryMode: 'direct', async sendText({ to, text, threadId }) { state.sent.push({ to, text, threadId, background: true }); save(); return { channel: 'slack', messageId: `task-loop-${state.sent.length}` }; } },
+    outbound: { deliveryMode: 'direct', async sendText({ to, text, threadId }) {
+      if (process.env.TASK_LOOP_REJECT_THREAD === '1' && threadId && text.includes('TASK_LOOP_SHORTLIST_FINAL')) {
+        state.rejectedCompletionThread = String(threadId); save();
+        throw Error('An API error occurred: thread_not_found');
+      }
+      state.sent.push({ to, text, threadId, background: true }); save(); return { channel: 'slack', messageId: `task-loop-${state.sent.length}` }; } },
     gateway: { async startAccount(ctx) {
       if (ctx.accountId === 'other') { await new Promise(resolve => ctx.abortSignal.addEventListener('abort', resolve, { once: true })); return; }
       const waitFor = async (check, label, timeout = 30000) => { const end = Date.now() + timeout; while (!check()) { if (Date.now() > end) throw Error(`Slack task loop deadline: ${label}`); await new Promise(resolve => setTimeout(resolve, 50)); } };

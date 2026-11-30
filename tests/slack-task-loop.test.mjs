@@ -383,3 +383,16 @@ test('only a current private development member can bind and launch credentialed
   }
   assert.deepEqual(bound, ['NORI_TEST_TOKEN']);
 });
+
+test('direct and compact Slack spawns clear a parent-only target at admission', async () => {
+  const f = fixture(); await f.runtime.beforeAgentRun({}, f.src);
+  const args = { task: 'check configuration', completionTarget: 'parent' };
+  for (const compact of [false, true]) {
+    const event = compact ? { toolName: 'tool_call', params: { id: 'openclaw:core:sessions_spawn', args } }
+      : { toolName: 'sessions_spawn', params: args };
+    const gate = await f.runtime.beforeToolCall(event, toolContext(f.src));
+    const merged = { ...event.params, ...gate.params };
+    assert.equal((compact ? merged.args : merged).completionTarget, undefined);
+    assert.equal((compact ? merged.args : merged).task, args.task);
+  }
+});

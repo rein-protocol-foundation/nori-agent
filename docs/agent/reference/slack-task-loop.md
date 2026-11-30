@@ -294,3 +294,33 @@ evidence proves the extra Gateway wait prevents replacement in that interval. Na
 be queued into an active requester turn, so a scripted model must handle that context truthfully.
 General memory readiness, arbitrary harness shutdown guarantees and restart recovery are not
 established. Live Slack/research/Codex acceptance remains pending.
+
+### Slack completion delivery after a background task
+
+The Slack task loop clears a parent-only completion target on an admitted one-shot
+native spawn. OpenClaw merges hook overrides onto the original tool arguments.
+An explicit undefined override restores native delivery to the captured origin.
+The normal Gateway probe passes a parent-only target deliberately and checks the
+reviewed final answer, destination channel and thread on the synthetic transport.
+
+Run `node scripts/verify-slack-task-loop.mjs --reject-completion-thread` to exercise
+the open same-channel fallback requirement. The synthetic Slack transport rejects
+only the final thread post with `thread_not_found` and accepts a top-level post.
+On OpenClaw 4a11f89e84 the probe fails. The durable send keeps its dispatch marker,
+then recovery requires provider reconciliation. The plugin's best-effort
+`message_sent` observer receives no failure at this point.
+
+**Proposed OpenClaw extension.** Carry an optional same-channel fallback policy
+on externally deliverable task-completion intents. The Slack adapter should
+classify a provider-confirmed missing or unreplyable parent as a rejected thread
+send. The native queue owner can then record a route transition on the same
+intent, clear its thread and reply identifiers, and deliver the outstanding
+payload parts under the original account and channel. Persist this transition
+before sending, including the acknowledged part receipts, so restart and retry
+use the same destination and preserve attachments. A timeout or ambiguous send
+still requires reconciliation. Record completion against the Slack receipt for
+the actual destination. A rejected channel post must remain visible as failed.
+
+Super Agent now owns delivery of reviewed text for managed Slack continuations.
+Its restart regression exercises a channel fallback and a lost acknowledgement.
+The native announcement probe above still describes tasks running outside Super Agent. See [receipt-gated Slack reports](task-continuation.md#receipt-gated-slack-reports--2026-11-29).
