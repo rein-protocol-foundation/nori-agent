@@ -219,7 +219,7 @@ test('tool factories reject missing, forged, stale or unrelated host identity', 
   const factory = createMemoryToolFactory(c, () => memory);
   assert.ok(factory(ctx));
   for (const override of [{ requesterSenderId: b.senderId }, { nativeChannelId: ids.otherRoom }, { sessionKey: sessionKey(b) },
-    { agentAccountId: 'other' }, { agentId: 'other' }, { messageChannel: 'slack' }, { assertInvocationCurrent: undefined },
+    { agentAccountId: 'other' }, { agentAccountId: 'second' }, { agentId: 'other' }, { messageChannel: 'slack' }, { assertInvocationCurrent: undefined },
     { sessionKey: 'agent:main:discord:channel:shared' }])
     assert.equal(factory({ ...ctx, ...override }), null);
   memory.reset(a);
@@ -464,7 +464,14 @@ test('startup requires closed native recall, no bindings, confined tools and pub
     { ...cfg, tools: { ...cfg.tools, alsoAllow: ['exec'] } }, { ...cfg, tools: { ...cfg.tools, byProvider: { x: { allow: ['exec'] } } } },
     { ...cfg, channels: { slack: { enabled: true } } }, { ...cfg, session: { groupScope: 'main' } },
     { ...cfg, agents: { ...cfg.agents, defaults: { ...cfg.agents.defaults, tools: { allow: ['exec'] } } } },
-    { ...cfg, agents: { ...cfg.agents, defaults: { ...cfg.agents.defaults, skipBootstrap: false } } }])
+    { ...cfg, agents: { ...cfg.agents, defaults: { ...cfg.agents.defaults, skipBootstrap: false } } },
+    { ...cfg, agents: { ...cfg.agents, list: [{ id: 'main' }] } },
+    { ...cfg, agents: { ...cfg.agents, defaults: { ...cfg.agents.defaults, memory: { search: { enabled: true } } } } },
+    { ...cfg, channels: { discord: { enabled: true, accounts: { second: {} } } } },
+    { ...cfg, skills: { load: { extraDirs: ['/synthetic/skills'] } } },
+    { ...cfg, plugins: { ...cfg.plugins, slots: { contextEngine: 'synthetic' } } },
+    { ...cfg, models: { providers: { synthetic: { agentRuntime: 'synthetic-alternate' } } } },
+    { ...cfg, agents: { ...cfg.agents, defaults: { ...cfg.agents.defaults, cliBackends: {} } } }])
     assert.throws(() => assertRuntime(modified, f.c, dir));
   mkdirSync(join(dir, 'memory')); assert.throws(() => assertRuntime(cfg, f.c, dir), /public reference/);
 });

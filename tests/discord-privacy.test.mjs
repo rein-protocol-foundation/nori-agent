@@ -148,6 +148,9 @@ test('withdrawn rein-discord profiles fail the audit by plugin ID', () => {
     c => { c.plugins.allow = ['rein-router', 'rein-discord']; },
     c => { c.plugins.load = { paths: ['/nonexistent/checkout/plugins/rein-discord'] }; },
     c => { c.plugins.load = { paths: ['/nonexistent/checkout/plugins/rein-discord/'] }; },
+    c => { c.plugins.load = { paths: ['/nonexistent/checkout/plugins/rein-discord/index.ts'] }; },
+    c => { c.plugins.load = { paths: ['C:\\checkout\\plugins\\rein-discord\\index.ts'] }; },
+    c => { c.plugins.installs = { 'rein-discord': { source: 'path', sourcePath: '/nonexistent/rein-discord' } }; },
     c => { c.plugins.entries['rein-discord'] = { enabled: true }; c.tools = { alsoAllow: ['exec'] }; },
     c => { c.plugins.entries['rein-discord'] = { enabled: true }; c.channels.discord.enabled = false; },
     c => { c.plugins.entries['rein-discord'] = { enabled: true }; delete c.channels; },
@@ -155,7 +158,8 @@ test('withdrawn rein-discord profiles fail the audit by plugin ID', () => {
 });
 test('withdrawn-adapter audit is not triggered by native or similarly named plugins', () => {
   const c = { channels: { discord: { enabled: true } }, plugins: { allow: ['discord', 'rein-router'],
-    load: { paths: ['/checkout/plugins/rein-router', '/checkout/plugins/rein-discord-notes'] },
+    load: { paths: ['/checkout/plugins/rein-router', '/checkout/plugins/rein-discord-notes', '/checkout/plugins/rein-discord-notes/index.ts'] },
+    installs: { 'rein-discord-notes': { source: 'path' } },
     entries: { discord: { enabled: true }, 'rein-discord': { enabled: false } } } };
   const result = inspectDiscordPrivacy(c);
   assert.equal(result.routingImplementation, 'native-or-invalid-profile');

@@ -51,7 +51,7 @@ The owner decided to delete both channel-replacement adapters. The table above r
 | `plugins/rein-slack` and `config/slack-isolated.example.json` | Deleted, with `verify:slack-isolation` and its tests. It never reached production; production Slack uses the native plugin. |
 | Shared core (`plugins/rein-isolation`) | Moved to `packages/isolation-core` as a library (same package name) for a future native-hook implementation. No gateway loads it. |
 | Scope, notes, generation/reset and active-turn regression tests | Kept in `tests/isolation-core.test.mjs` through a test-only policy adapter. |
-| Router probes and model-selection tests | Rewritten against native Discord hook contexts and the host's native route resolver. Per-sender selection in a shared room existed only in the adapter; native guild sessions stay channel-shared. |
+| Router probes and model-selection tests | Rewritten against native Discord hook contexts and the host's native route resolver. Per-sender selection in a shared room existed only in the adapter; native guild sessions stay channel-shared, and native `/reset` keeps a user `/model` choice. |
 | Privacy audit | Still rejects any profile requesting `rein-discord`, now by plugin ID (entry, allowlist or load path) without depending on the plugin directory. |
 
 The replacement requirements and acceptance gates below are unchanged.

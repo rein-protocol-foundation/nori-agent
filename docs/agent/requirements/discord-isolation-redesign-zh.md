@@ -41,7 +41,7 @@
 | `plugins/rein-slack` 及 `config/slack-isolated.example.json` | 删除，连同 `verify:slack-isolation` 及其测试。它从未上线，线上 Slack 使用原生插件。 |
 | 共享核心（`plugins/rein-isolation`） | 移到 `packages/isolation-core` 作为库保留（包名不变），供以后基于原生 hook 重新实现。目前没有网关加载它。 |
 | 用户范围、笔记、重置／删除和活动调用控制的回归测试 | 保留在 `tests/isolation-core.test.mjs`，通过仅用于测试的策略适配器运行。 |
-| Router 测试及模型选择 | 改用原生 Discord 的 hook 上下文和宿主原生路由解析。同一频道内按发送者区分的模型选择只存在于旧适配器；原生群聊 session 仍按频道共享。 |
+| Router 测试及模型选择 | 改用原生 Discord 的 hook 上下文和宿主原生路由解析。同一频道内按发送者区分的模型选择只存在于旧适配器；原生群聊 session 仍按频道共享，原生 `/reset` 会保留用户的 `/model` 选择。 |
 | 隐私审计 | 继续拒绝所有请求 `rein-discord` 的配置，改为按插件 ID（entries、allow 或加载路径）判断，不依赖插件目录是否存在。 |
 
 下文的新方案要求和验收门槛不变。

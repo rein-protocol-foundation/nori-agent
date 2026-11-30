@@ -147,7 +147,7 @@ const pluginDir = join(temp, 'fixture'); mkdirSync(pluginDir);
 // Native-shaped Discord ingress: host route resolver, host session API for the
 // /model selection and a probe tool that checks the native requester context.
 writeFileSync(join(pluginDir, 'index.ts'), readFileSync(join(root, 'tests/fixtures/native-discord-router-gateway.ts')));
-writeFileSync(join(pluginDir, 'openclaw.plugin.json'), JSON.stringify({ id: 'rein-discord-router-probe', name: 'Synthetic native Discord router probe',
+writeFileSync(join(pluginDir, 'openclaw.plugin.json'), JSON.stringify({ id: 'native-discord-router-probe', name: 'Synthetic native Discord router probe',
   channels: ['discord'], channelConfigs: { discord: { label: 'Synthetic Discord', schema: {
     type: 'object', properties: { enabled: { type: 'boolean' } }, additionalProperties: false,
   } } }, activation: { onStartup: true }, contracts: { tools: ['rein_probe_echo'] },
@@ -170,11 +170,11 @@ Object.assign(cfg.agents.defaults, { workspace: publicDir, skipBootstrap: true, 
 cfg.memory = { search: { enabled: false, rememberAcrossConversations: false } };
 cfg.tools = { allow: ['rein_probe_echo'], fs: { workspaceOnly: true }, sessions: { visibility: 'self' }, agentToAgent: { enabled: false } };
 cfg.channels = { discord: { enabled: true } };
-cfg.plugins.allow.push('rein-discord-router-probe', 'typesafe', 'openai');
+cfg.plugins.allow.push('native-discord-router-probe', 'typesafe', 'openai');
 cfg.plugins.load.paths.push(pluginDir, join(upstream, 'extensions/typesafe'));
 cfg.plugins.entries.discord = { enabled: false };
 cfg.plugins.entries.typesafe = { enabled: true, config: { baseUrl: `http://127.0.0.1:${port}` } };
-cfg.plugins.entries['rein-discord-router-probe'] = { enabled: true };
+cfg.plugins.entries['native-discord-router-probe'] = { enabled: true };
 const configPath = join(temp, 'openclaw.json'); writeFileSync(configPath, JSON.stringify(cfg));
 const evidencePath = join(temp, 'evidence.json');
 const env = { ...environment(), OPENCLAW_STATE_DIR: join(temp, 'state'), OPENCLAW_CONFIG_PATH: configPath,

@@ -29,10 +29,12 @@ function nativeDiscord({ sender = ids.alice, room = ids.room, direct = false, se
   const chatId = direct ? sender : room;
   return { runId: `native-run-${++sequence}`, agentId: 'main', sessionId: `${session}:${direct ? 'dm' : room}`,
     sessionKey: direct ? `agent:main:discord:default:direct:${sender}` : `agent:main:discord:channel:${room}`,
-    modelProviderId: 'rein-magpie', modelId: 'auto', channel: 'discord', messageProvider: 'discord', messageChannel: 'discord',
+    modelProviderId: 'rein-magpie', modelId: 'auto', channel: 'discord', messageProvider: 'discord',
     accountId: 'default', chatId, senderId: sender, trigger: 'user', inputProvenance: { kind: 'external_user' },
     channelContext: { chat: { id: chatId }, sender: { id: sender } }, ...extra };
 }
+// rein_route_status receives the version-2 tool context, which names the message channel.
+const toolContext = options => ({ ...nativeDiscord(options), messageChannel: 'discord' });
 function fixture(config = routerConfig(), choose = 'flash') {
   const decisions = [];
   const router = createRouter({ config, environment: { REIN_TEST_GATEWAY_KEY: 'sk-magpie-key-synthetic-local-probe-00000000' },
@@ -59,7 +61,7 @@ test('native Discord manual selection bypasses Jev and is recorded for exactly t
   assert.equal(await router.beforeModelResolve({ prompt: 'Continue the task.' }, ctx), undefined);
   assert.equal(decisions.length, 0);
   assert.equal(router.beforeAgentRun({}, ctx).outcome, 'pass');
-  const status = router.status(ctx);
+  const status = router.status({ ...ctx, messageChannel: 'discord' });
   assert.deepEqual(Object.keys(status).sort(), ['billingEvidence', 'currentSession', 'enabled']);
   assert.equal(status.currentSession.selection, 'manual');
   assert.equal(status.currentSession.configured.routeId, 'reasoning');
@@ -77,7 +79,7 @@ test('native Discord auto sentinel classifies only the current prompt and select
   assert.equal(decisions[0].state.channel, 'discord');
   assert.ok(!JSON.stringify(decisions[0]).includes('PRIVATE_HISTORY_CANARY'));
   assert.equal(router.beforeAgentRun({}, { ...ctx, modelId: 'flash' }).outcome, 'pass');
-  assert.equal(router.status(ctx).currentSession.configured.routeId, 'flash');
+  assert.equal(router.status({ ...ctx, messageChannel: 'discord' }).currentSession.configured.routeId, 'flash');
 });
 
 test('router channel scope gates automatic Discord classification without blocking manual selection', async () => {
@@ -85,34 +87,47 @@ test('router channel scope gates automatic Discord classification without blocki
   assert.deepEqual(await router.beforeModelResolve({ prompt: 'What is a semaphore?' }, nativeDiscord()),
     { providerOverride: 'rein-magpie', modelOverride: 'reasoning' });
   assert.equal(decisions.length, 0);
-  assert.equal(router.status(nativeDiscord()).currentSession.selection, 'channel-not-enabled');
+  assert.equal(router.status(toolContext()).currentSession.selection, 'channel-not-enabled');
   const manual = nativeDiscord({ room: ids.otherRoom, modelId: 'flash' });
   assert.equal(await router.beforeModelResolve({ prompt: 'hello' }, manual), undefined);
-  assert.equal(router.status(manual).currentSession.selection, 'manual');
+  assert.equal(router.status({ ...manual, messageChannel: 'discord' }).currentSession.selection, 'manual');
 });
 
-test('native guild sessions are channel-shared; DMs and other rooms keep separate selections', async () => {
+test('native guild sessions are channel-shared; per-peer DMs and other rooms keep separate selections', async () => {
   const { router } = fixture();
   await router.beforeModelResolve({ prompt: 'hello' }, nativeDiscord({ modelId: 'reasoning' }));
   // The native guild route keys the room, not the sender (docs/discord-isolation-redesign.md).
-  assert.equal(router.status(nativeDiscord({ sender: ids.bob })).currentSession.configured.routeId, 'reasoning');
-  assert.equal(router.status(nativeDiscord({ direct: true })).currentSession, null);
-  assert.equal(router.status(nativeDiscord({ room: ids.otherRoom })).currentSession, null);
+  assert.equal(router.status(toolContext({ sender: ids.bob })).currentSession.configured.routeId, 'reasoning');
+  assert.equal(router.status(toolContext({ direct: true })).currentSession, null);
+  assert.equal(router.status(toolContext({ room: ids.otherRoom })).currentSession, null);
   await router.beforeModelResolve({ prompt: 'hello' }, nativeDiscord({ direct: true, modelId: 'flash' }));
-  assert.equal(router.status(nativeDiscord({ direct: true })).currentSession.configured.routeId, 'flash');
-  assert.equal(router.status(nativeDiscord({ direct: true, sender: ids.bob })).currentSession, null);
-  assert.equal(router.status(nativeDiscord()).currentSession.configured.routeId, 'reasoning');
+  assert.equal(router.status(toolContext({ direct: true })).currentSession.configured.routeId, 'flash');
+  assert.equal(router.status(toolContext({ direct: true, sender: ids.bob })).currentSession, null);
+  assert.equal(router.status(toolContext()).currentSession.configured.routeId, 'reasoning');
 });
 
-test('a native /new or /reset session starts without the previous selection', async () => {
-  const { router } = fixture();
+test('a user /model choice survives native /new or /reset and stays manual', async () => {
+  const { router, decisions } = fixture();
   await router.beforeModelResolve({ prompt: 'hello' }, nativeDiscord({ modelId: 'reasoning' }));
-  // Native reset keeps the routed key for a room and issues a new session ID; status follows the key.
-  const fresh = nativeDiscord({ session: 'native-session-after-reset' });
-  assert.equal(router.status(fresh).currentSession.configured.routeId, 'reasoning');
-  await router.beforeModelResolve({ prompt: 'What is a queue?' }, fresh);
-  assert.equal(router.status(fresh).currentSession.selection, 'jev');
-  assert.equal(router.status(fresh).currentSession.configured.routeId, 'flash');
+  // Native reset keeps the routed room key, issues a new session ID and preserves a
+  // user-sourced model override (vendor/openclaw/src/config/sessions/reset-preserved-selection.ts).
+  const afterReset = nativeDiscord({ session: 'native-session-after-reset', modelId: 'reasoning' });
+  assert.equal(await router.beforeModelResolve({ prompt: 'What is a queue?' }, afterReset), undefined);
+  assert.equal(router.beforeAgentRun({}, afterReset).outcome, 'pass');
+  assert.equal(router.status({ ...afterReset, messageChannel: 'discord' }).currentSession.selection, 'manual');
+  assert.equal(router.status({ ...afterReset, messageChannel: 'discord' }).currentSession.configured.routeId, 'reasoning');
+  assert.equal(decisions.length, 0);
+});
+
+test('a session without a user override is classified automatically after a previous manual turn', async () => {
+  const { router, decisions } = fixture();
+  await router.beforeModelResolve({ prompt: 'hello' }, nativeDiscord({ modelId: 'reasoning' }));
+  // /model auto (or no override) gives the auto sentinel back to the router.
+  const automatic = nativeDiscord({ session: 'native-session-auto' });
+  assert.deepEqual(await router.beforeModelResolve({ prompt: 'What is a queue?' }, automatic),
+    { providerOverride: 'rein-magpie', modelOverride: 'flash' });
+  assert.equal(decisions.length, 1);
+  assert.equal(router.status({ ...automatic, messageChannel: 'discord' }).currentSession.selection, 'jev');
 });
 
 test('unknown, provider-qualified and case-variant selections cannot run or reach the gateway', async () => {
@@ -157,7 +172,7 @@ test('route status is an optional, separately allowlisted tool that exposes only
   await router.beforeModelResolve({ prompt: 'hello' }, nativeDiscord({ modelId: 'reasoning' }));
   const operator = router.status({ ...nativeDiscord(), messageChannel: 'slack' });
   assert.ok(operator.routes && operator.gateway, 'operator status keeps the configured catalog');
-  for (const status of [router.status(nativeDiscord()), router.status({ ...nativeDiscord(), messageChannel: 'slack' }, { sessionOnly: true })]) {
+  for (const status of [router.status(toolContext()), router.status({ ...nativeDiscord(), messageChannel: 'slack' }, { sessionOnly: true })]) {
     assert.deepEqual(Object.keys(status).sort(), ['billingEvidence', 'currentSession', 'enabled']);
     assert.ok(!JSON.stringify(status).includes('127.0.0.1'));
   }

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discordAccountPolicies, effectiveDiscordDmScopes } from './discord-dm-scopes.mjs';
 
@@ -16,7 +16,9 @@ export function requestsWithdrawnDiscordPlugin(config) {
   return WITHDRAWN_DISCORD_PLUGIN_IDS.some(id =>
     (plugins.entries?.[id] !== undefined && plugins.entries[id]?.enabled !== false) ||
     (Array.isArray(plugins.allow) && plugins.allow.includes(id)) ||
-    paths.some(path => typeof path === 'string' && basename(path.replace(/[\\/]+$/, '')) === id));
+    (plugins.installs?.[id] !== undefined && plugins.installs[id] !== null) ||
+    // A load path may name the plugin directory or a file inside it.
+    paths.some(path => typeof path === 'string' && path.split(/[\\/]+/).includes(id)));
 }
 
 export function inspectDiscordPrivacy(config) {

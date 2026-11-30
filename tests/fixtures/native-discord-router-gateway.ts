@@ -13,7 +13,7 @@ const senderId = '100000000000000003';
 const nativeGuildKey = `agent:main:discord:channel:${channelId}`;
 
 export default definePluginEntry({
-  id: 'rein-discord-router-probe', name: 'Synthetic native Discord router probe',
+  id: 'native-discord-router-probe', name: 'Synthetic native Discord router probe',
   register(api) {
     api.registerTool({ contextVersion: 2, create(ctx) {
       return { name: 'rein_probe_echo', label: 'Synthetic context echo',
@@ -64,7 +64,7 @@ export default definePluginEntry({
             const { agentId, sessionKey } = route;
             const messageId = String(100000000000000010n + BigInt(index));
             const ingress = await runtime.inbound.ingress.resolveStable({ channelId: 'discord', accountId: 'default', cfg,
-              identity: { key: 'discord-user-id', entryIdPrefix: 'rein-discord-probe-user' },
+              identity: { key: 'discord-user-id', entryIdPrefix: 'native-discord-probe-user' },
               subject: { stableId: senderId }, conversation: { kind: 'channel', id: channelId },
               contextBinding: { agentId, sessionKey, nativeChannelId: channelId, messageId, inboundEventKind: 'user_request' },
               dmPolicy: 'disabled', allowFrom: [], groupPolicy: 'allowlist', groupAllowFrom: [senderId] });

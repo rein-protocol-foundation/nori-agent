@@ -9,12 +9,15 @@ Pre-merge production check (OCI, read-only): the shared gateway `runtime/opencla
 Local verification against the pinned OpenClaw build:
 
 - `tests/isolation-core.test.mjs`: 55 passed. Mutation checks failed 16 tests when the sender was dropped from the scope tuple and 2 when receiver reset/forget handling was disabled.
-- `tests/discord-router-selection.test.mjs`: 9 passed. Mutation checks failed tests when router channel gating or Discord session-only status was removed.
+- `tests/discord-router-selection.test.mjs`: 10 passed. Mutation checks failed tests when router channel gating or Discord session-only status was removed.
 - `tests/discord-privacy.test.mjs`: 22 passed. Withdrawn-plugin rejection is tested by entry, allowlist and load path, including when Discord is disabled or the directory is missing.
-- Full unit suite: 1,617 passed, 0 failed, 6 opt-in skips.
+- Full unit suite: 1,620 passed, 0 failed, 6 opt-in skips.
 - `scripts/verify-subscriptions.mjs` passed in default and `--console-mode`. Every turn and `/model` selection used the native session key `agent:main:discord:channel:<room>`, and each tool ran with the native Discord requester context. The actual-Magpie mode runs in CI.
 
-Behaviour change: per-sender `/model` selection inside a shared Discord room existed only in the withdrawn adapter. Native guild sessions are channel-shared. Production was not using the adapter.
+Behaviour differences from the withdrawn adapter (production was not using it):
+
+- Per-sender `/model` selection inside a shared Discord room existed only in the adapter. Native guild sessions are channel-shared.
+- The adapter's `/reset` cleared the selection. Native `/new` and `/reset` keep a user-sourced `/model` choice, so the next turn stays manual until `/model auto`.
 
 Live acceptance after deployment is pending. It covers gateway health and `rein_status`, a Slack test-account mention with native reply and 👀, and a Discord test-account message with a native reply.
 
