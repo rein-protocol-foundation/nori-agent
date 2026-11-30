@@ -25,7 +25,7 @@ rein-host-guard 是本仓库新增的自定义插件，不是社区插件，也�
 
 - before_tool_call 在调用前检查 exec 中的常见删除命令及 apply_patch 的 Delete File。
 - 将候选路径规范化，检查是否指向受保护目录、内部文件或其祖先目录；命中返回阻止结果。
-- before_prompt_build 仅向 Slack 注入允许开发、禁止删除核心和绕过护栏的指令。
+- 插件只注册 before_tool_call；运维指引不再由插件注入，改由原生 Slack 频道 systemPrompt 承载（见下节）。
 - 普通项目读写、修改、安装软件允许；核心文件可以编辑，不允许直接删除。
 
 线上保护 /etc、/usr、/bin、/sbin、/lib、/lib64、/boot、/dev、/proc、
@@ -38,6 +38,10 @@ rein-host-guard 是本仓库新增的自定义插件，不是社区插件，也�
 操作指令要求先备份、检查目标、验证变更，并禁止规避护栏。14 项单元测试只覆盖已列明案例。
 
 ## Slack 与 Discord 的区分
+
+**2026-11-29 更新：** 自 [2026-11-17](shared-gateway-acceptance-2026-11-17.md) 起 Slack、Discord 和 Lark
+共用 18791 端口的同一个网关；下表是 2026-11-06 的原始双网关布局。运维指引的边界是上文的原生 Slack
+频道配置，而不是独立进程。
 
 | 层级 | Slack | Discord |
 | --- | --- | --- |
@@ -68,12 +72,39 @@ rein_status 与 rein_member_status。查询每次校验 Community Member 关联�
 
 线上插件安装在 runtime/host-guard/，由 Slack 私有配置的 plugins.load.paths 加载，
 同时加入 plugins.allow 和启用 entry。配置包含绝对路径的 protectedPaths 与 defaultCwd；
-hook 需要 allowConversationAccess 和 allowPromptInjection。不要覆盖私有配置为示例配置。
+before_tool_call 不需要任何 hooks 授权，entry 中不再配置 allowConversationAccess 和
+allowPromptInjection。不要覆盖私有配置为示例配置。
+
+### 运维指引：原生 Slack 频道 systemPrompt
+
+[`templates/trusted-slack-operations.md`](../templates/trusted-slack-operations.md) 是运维指引的唯一来源，
+插件中的重复文件 OPERATIONS.md 已删除。用以下脚本写入原生配置：
+
+```sh
+node scripts/configure-trusted-slack-guidance.mjs --config <私有 openclaw.json> --out <候选.json>
+node scripts/configure-trusted-slack-guidance.mjs --config <候选.json> --check
+```
+
+脚本把带标记的指引块写入 `channels.slack.channels["*"].systemPrompt`，并插入到每个已有自己
+`systemPrompt` 的 Slack 频道开头；保留原有提示词和其他全部设置，重复执行只原位替换标记块。
+缺少 `"*"` 条目时拒绝执行，因为新建通配条目会改变 Slack 准入。
+
+不选 workspace `AGENTS.md` 的原因：共享网关中 `main` 同时服务已准入的 Slack 频道和内部 Lark，
+其 workspace 就是部署中的仓库 `workspace/`，写进去会进入 Lark 及 main 的所有回合。原生 Slack
+先取频道自己的 `systemPrompt`，否则取 `"*"`，且只用于 Slack 频道消息和斜杠命令；Discord、
+Lark 和 Community profile 不读取 `channels.slack`。新增频道若没有自己的提示词，自动继承 `"*"`；
+若给频道单独配置提示词，必须包含该指引块，`--check` 会报告遗漏。
+
+与旧插件 hook 的范围差异：旧 hook 对所有 channel 为 Slack 的回合注入，包括 Slack 发起的子 agent
+回合；原生频道提示词覆盖 Slack 频道及线程消息和斜杠命令。Slack 私信保持关闭。
 
 原 Slack 配置及 controller AGENTS 存于私有 runtime/host-permission-backups/。
 runtime 会被自动更新器保留，**合并插件源码不会自动更新这份运行副本**。
 后续升级须先备份运行副本，复制审核过的插件文件，验证配置，重启 Slack 并检查健康。
 不得提交私有配置、运行日志、对话或凭据。
+
+指引回滚：持更新器锁，恢复备份中的 `channels.slack.channels` 提示词，以及含旧 prompt hook 的
+护栏运行副本和对应 `hooks` 授权，校验后重启共享网关。
 
 回滚前持有部署锁、确认无切换事务；同时恢复匹配的 Slack 配置与 controller AGENTS，
 校验后重启 Slack。旧工具策略与旧 rein-acp 必须配套恢复。保留未使用插件文件即可，
@@ -83,4 +114,5 @@ runtime 会被自动更新器保留，**合并插件源码不会自动更新这�
 shell 标记输出、sudo -n true、临时文件写入和读回成功；两个网关健康检查通过。
 没有为测试安装软件，没有发送 Slack 消息，真实 Slack 对话端到端验收仍待完成。
 
-Loader verification: npm run toolchain:pnpm -- exec node scripts/verify-host-guard.mjs (isolated temporary configuration; no live accounts).
+加载验证：npm run toolchain:pnpm -- exec node scripts/verify-host-guard.mjs（隔离临时配置，不使用线上账号；断言只注册 before_tool_call）。
+指引脚本测试：`node --test tests/trusted-slack-guidance.test.mjs`。

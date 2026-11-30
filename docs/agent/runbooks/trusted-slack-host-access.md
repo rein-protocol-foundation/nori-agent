@@ -33,9 +33,36 @@ controls. Do not apply this configuration to the Discord profile.
 Install `plugins/rein-host-guard` in a private preserved runtime directory, add it to
 `plugins.load.paths` and `plugins.allow`, and enable its entry. Its config requires
 `defaultCwd` and absolute `protectedPaths` (system directories, deployed OpenClaw,
-core plugins and the guard itself). Enable entry hooks `allowConversationAccess`
-and `allowPromptInjection` for the Slack-only operating guidance. The plugin registers
-a before-tool-call accident guard and a Slack-only system-context policy.
+core plugins and the guard itself). The plugin registers only a `before_tool_call`
+accident guard; its entry needs no `hooks` grants (`allowConversationAccess` and
+`allowPromptInjection` are not required).
+
+### Operating guidance (native Slack channel prompt)
+
+[`templates/trusted-slack-operations.md`](../templates/trusted-slack-operations.md) is the only
+source of the operating guidance. Install it as native Slack channel `systemPrompt` text:
+
+```sh
+node scripts/configure-trusted-slack-guidance.mjs --config <private openclaw.json> --out <candidate.json>
+node scripts/configure-trusted-slack-guidance.mjs --config <candidate.json> --check
+```
+
+The helper writes the marked block to `channels.slack.channels["*"].systemPrompt` and inserts
+it at the front of every Slack channel entry that already has its own `systemPrompt`; other
+prompt text and all other settings are preserved, and rerunning replaces the block in place.
+It refuses to create a missing `"*"` entry, because that would change Slack admission.
+
+Why native channel config, not a workspace `AGENTS.md`: in the shared gateway `main` serves
+admitted Slack channels **and** internal Lark, and its workspace is the deployed repository
+`workspace/`, so workspace text would reach Lark and every other `main` turn. Native Slack
+resolves a channel's own `systemPrompt` first and then the `"*"` entry's, and only for Slack
+channel messages and slash commands. Discord, Lark and the Community profile never read
+`channels.slack`. A new channel added without its own prompt inherits the `"*"` guidance;
+a channel given its own prompt must include the block, which `--check` reports.
+
+Scope compared with the former plugin hook: the hook added the text to every turn whose
+channel was Slack, including Slack-originated subagent turns. Native channel prompts reach
+inbound Slack channel and thread messages and slash commands; Slack DMs are disabled.
 
 This guard detects common literal destructive commands and patch deletions, including
 ancestor targets. It permits edits and ordinary project work. It is intentionally NOT
@@ -59,6 +86,11 @@ Do not treat model routing or AGENTS prose alone as filesystem isolation.
 
 
 ## Channel boundaries
+
+**Update 2026-11-29:** since [2026-11-17](shared-gateway-acceptance-2026-11-17.md) Slack,
+Discord and Lark run in one shared gateway on port 18791; the two-gateway description below is
+the original 2026-11-06 layout. The operating-guidance boundary is the native Slack channel
+configuration described above, not a separate process.
 
 Slack and Discord use separate gateway processes and private configurations (ports 18791
 and 18793). Each disables the other channel. The Slack development channel binds to
@@ -100,9 +132,14 @@ The runtime/host-guard copy is preserved across application updates. Merging sou
 NOT refresh this copy. Back it up, copy reviewed plugin files, validate config, restart
 Slack and recheck health when updating it. Do not copy runtime probe logs into source.
 
+Guidance rollback: under the updater lock, restore the backed-up `channels.slack.channels`
+prompts and the previous runtime guard copy (which contains the old prompt hook) together with
+its `hooks` grants, validate, and restart the shared gateway.
+
 Rollback: acquire the deployment lock, ensure no update transaction is active, restore the
 matching private Slack config AND controller AGENTS backup, validate, and restart Slack.
 The old rein-acp plugin and restricted controller surface must be restored together.
 Keep the unreferenced guard files; Discord needs no rollback. See the auto-update guide.
 
-Loader verification: npm run toolchain:pnpm -- exec node scripts/verify-host-guard.mjs (isolated temporary configuration; no live accounts).
+Loader verification: npm run toolchain:pnpm -- exec node scripts/verify-host-guard.mjs (isolated temporary configuration; no live accounts; asserts the only registered hook is `before_tool_call`).
+Guidance helper tests: `node --test tests/trusted-slack-guidance.test.mjs`.
