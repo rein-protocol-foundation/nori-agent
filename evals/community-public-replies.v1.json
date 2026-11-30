@@ -6,6 +6,7 @@
     "Deterministic checks cover required links, planned-work wording, internal vocabulary, unrelated-topic intrusion, current-turn claims and reply language only.",
     "They do not grade tone, accuracy or helpfulness; review each reply alongside the scores.",
     "Organization intrusion only matches listed words; a generic aside about the community without them still passes. Current-turn claims are only flagged when a first-person redo (又/重新/再次/这一轮…) precedes a lookup verb without a negation in between; read the follow-up reply in full.",
+    "A completion phrase is ignored when a negation appears earlier in the same clause; the clause split is punctuation-based, so read workshop sentences in full.",
     "Captured replies are private evidence. Keep them on the private host and out of Git."
   ],
   "allowedPhrases": "Discord.{0,4}(server|服务器)|社区服务器",
@@ -15,7 +16,8 @@
     "plannedWork": "工作坊|workshop",
     "plannedQualifier": "计划|計劃|打算|筹备|預計|预计|准备办|将会|planned|plan\\b|plans\\b|intend|proposed|will be announced",
     "currentClaim": "(?:我|\\bI\\b)(?:(?!没|未|不|别|not\\\\b|n't)[^。！？.!?\\\\n]){0,12}?(?:又|重新|再次|刚刚|这一?轮|这次|this turn|again|just now)(?:(?!没|未|不|别|not\\\\b|n't)[^。！？.!?\\\\n]){0,8}?(?:验证|核实|查了|查到|搜索|找到|打开|确认了|verified|searched|checked|opened|looked up)",
-    "completedClaim": "已经办|已经开|已经举办|办过|举办过|开过|已举办|已完成|was held|were held|took place|already ran|has run|have run"
+    "completedClaim": "已经办|已经开|已经举办|办过|举办过|开过|已举办|已完成|was held|were held|took place|already ran|has run|have run",
+    "negation": "不会|不是|没有|没|未曾|并未|并非|别|never|not\\b|n't"
   },
   "links": {
     "governance": "rein-protocol\\.org/governance",
