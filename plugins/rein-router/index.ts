@@ -37,7 +37,7 @@ export default definePluginEntry({
     const usage = config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)
       ? createUsageLedger({ stateDir: api.runtime.state.resolveStateDir() }) : undefined;
     const router = createRouter({ config, decisions: api.runtime.decisions, gatewayReady: gateway?.isReady,
-      authorizeAdmin, authorizeDevelopment, usage });
+      authorizeAdmin, authorizeDevelopment, usage, hostConfig: () => api.runtime.config.current() });
     if (!router.config.enabled) return;
     const configuredParticipation = config.participation;
     if (configuredParticipation?.enabled) {

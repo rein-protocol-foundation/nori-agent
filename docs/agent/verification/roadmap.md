@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2 · November 29, 2026. Owner Codex. [PR #255](https://github.com/rein-protocol-foundation/nori-agent/pull/255) adds opt-in, explicit-mention-only Lark development delegation. Synthetic verification passed; rollout and manual acceptance remain pending. This configuration repair does not advance the product milestone. [Evidence](acceptance-evidence.md#lark-internal-development--november-29-2026)
+
 SA2 · November 27, 2026. Owner Codex. Persistent OpenClaw agent creation from the private development channel passed local verification. Production acceptance remains open. [Evidence](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)
 
 US14/US15 · November 25, 2026. Owner Codex. **Production diagnosis passed.** In a new private development thread, the native Slack owner received verified failure reasons and latest run status for both daily jobs. [Incident and acceptance criteria](acceptance-evidence.md#development-channel-cron-diagnosis--november-25-2026)

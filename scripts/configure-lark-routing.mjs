@@ -1,10 +1,16 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
+import { projectLarkDevelopmentGroups } from '../plugins/rein-router/lark-development.mjs';
 import { assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
 import { isLarkChatId, isLarkSenderId } from '../plugins/rein-router/scoped-policy.mjs';
 
 const roles = { community: 'nori-community', internal: 'main' };
 const accountId = role => `lark-${role}`;
 const fail = reason => { throw new Error(`lark_routing_${reason}`); };
+const developmentGuidance = 'Delegate repository work to the nori-development sandbox with sessions_spawn, ' +
+  'runtime="subagent", agentId="nori-development", mode="run" and sandbox="require". Give the worker the complete ' +
+  'authorized scope, requested workspace skill, checks and any publication permission. Report the actual worker result in this conversation.';
 
 function validateAccount(source) {
   if (!source || !/^cli_[0-9a-f]{16}$/.test(source.appId) ||
@@ -15,7 +21,7 @@ function validateAccount(source) {
 }
 
 /** Prepare an explicit shared Gateway candidate. No credentials, deploy or state mutation. */
-export function configureLarkRouting({ original, consoleSettings, workspaceId, community, internal }) {
+export function configureLarkRouting({ original, consoleSettings, workspaceId, community, internal, developmentGroupId }) {
   validateAccount(community);
   validateAccount(internal);
   if (community.appId === internal.appId || community.appSecretEnv === internal.appSecretEnv)
@@ -79,5 +85,38 @@ export function configureLarkRouting({ original, consoleSettings, workspaceId, c
     exclusions.channels = [...new Set([...(exclusions.channels ?? []), 'feishu'])];
   }
   assertRuntimeConfig(validateRouterConfig(router), config);
-  return { config, consoleSettings: settings };
+  return { config: developmentGroupId === undefined ? config : configureLarkDevelopment(config, developmentGroupId),
+    consoleSettings: settings };
+}
+
+/** Prepare an opt-in upgrade for an existing dual-account Gateway. */
+export function configureLarkDevelopment(original, groupId) {
+  const config = structuredClone(original);
+  const router = config.plugins?.entries?.['rein-router']?.config;
+  if (!router?.enabled || (router.larkDevelopmentGroup !== undefined && router.larkDevelopmentGroup !== groupId))
+    fail('development_router_conflict');
+  if (!router.larkDevelopmentGroup) {
+    projectLarkDevelopmentGroups(config, groupId);
+    router.larkDevelopmentGroup = groupId;
+  }
+  assertRuntimeConfig(validateRouterConfig(router), config);
+  const group = config.channels.feishu.accounts[accountId('internal')].groups[groupId];
+  const existingPrompt = group.systemPrompt;
+  if (existingPrompt !== undefined && typeof existingPrompt !== 'string') fail('development_prompt_invalid');
+  if (!existingPrompt?.includes(developmentGuidance))
+    group.systemPrompt = [existingPrompt, developmentGuidance].filter(Boolean).join('\n\n');
+  return config;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [groupId, input, output, ...extra] = process.argv.slice(2);
+  try {
+    if (!groupId || !input || !output || extra.length) fail('expected_group_id_input_and_new_output');
+    const config = configureLarkDevelopment(JSON.parse(await readFile(input, 'utf8')), groupId);
+    await writeFile(output, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+  } catch (error) {
+    const message = /^(lark_(routing|development)_[a-z_]+)$/.test(error?.message) ? error.message : 'lark_routing_candidate_failed';
+    process.stderr.write(message + '\n');
+    process.exitCode = 1;
+  }
 }

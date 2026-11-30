@@ -129,6 +129,12 @@ The focused Lark routing tests passed locally with a stubbed OpenClaw SDK import
 
 Raw watcher logs and the readback scripts' outputs stay on the OCI host in `runtime/acceptance/257/`.
 
+## Lark internal development · November 29, 2026
+
+SA2 / PR #255, owner Codex. Commit `9851f7c` passed 66 focused local tests, scaffold checks, native plugin loading and workspace skill discovery (`rein-people` eligible), plus all seven GitHub CI checks. Synthetic tests cover explicit-mention admission, approved internal sender/group routing, sandbox worker tool inheritance, community isolation, existing Slack routes and Console configuration preservation. These results do not establish live task completion.
+
+Status: implementation verified, not deployed by this task; real-user acceptance pending. The remaining prerequisites are an authorized rollout of the code and the [gateway configuration candidate](../runbooks/lark-development.md), with worker repository/credential access checked. Next: the operator manually @mentions Nori with the Sam task, verifies the worker result in the originating conversation, and confirms an unmentioned reply does not trigger work. No Lark message or Sam task was sent during this fix.
+
 ## Development-channel agent creation · November 27, 2026
 
 SA2, owner Codex. The reported Slack request to create `cmo` reached the development sandbox, which could neither register an agent nor verify its creation. The parent tool now requests native one-time approval for a specific agent ID and generated directories, then uses the native CLI to register and read back the entry.
