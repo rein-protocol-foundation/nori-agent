@@ -27,6 +27,7 @@
     "verify:subscriptions:bailian": "node scripts/verify-bailian-subscription.mjs",
     "eval:subscriptions": "node scripts/evaluate-subscription-routing.mjs",
     "eval:subscriptions:hosted": "node scripts/evaluate-subscription-routing-hosted.mjs",
+    "eval:community-replies": "node scripts/evaluate-community-replies.mjs",
     "config:subscriptions": "node scripts/subscription-config.mjs",
     "magpie:setup": "node scripts/magpie-dependency.mjs",
     "magpie": "node scripts/magpie.mjs",

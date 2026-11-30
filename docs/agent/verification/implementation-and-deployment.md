@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## November 30, 2026 · Discord Community reply guidance in the workspace
+
+#259 (plugin hygiene #265), owner Claude. rein-router no longer appends Community guidance to the system prompt or rewrites provider `messages`. The Community `AGENTS.md` template carries the always-on public facts and the reply voice for every Community reply: governance, planned versus completed work, the dated community case, reply language, unrelated topics and internal vocabulary. The shared `rein-foundation-operations` skill carries the longer references and the follow-up rule. The live baseline was recorded at 09:48–09:54 UTC. At 09:55:50 UTC, under the updater lock, the root-owned Community seed `AGENTS.md` was replaced with this template, before merge. Backup and rollback: `/var/lib/nori-updater/config-backups/community-agents-259-20261130T095550Z/`. Do not replace the seed again for this change. Pending: merge, deployment and the same-question retest. [Acceptance evidence](acceptance-evidence.md#discord-community-reply-guidance--november-30-2026)
+
 ## November 30, 2026 · Trusted Slack guidance moved to native channel prompts
 
 #260 (tracking #265), owner Claude Opus 5.5. `rein-host-guard` now registers only the `before_tool_call` deletion guard, and its entry holds no `hooks` grants. `templates/trusted-slack-operations.md` is the single source. It is written into native `channels.slack.channels["*"].systemPrompt` and into the development channel's own prompt. The plugin's duplicate copy and its prompt hook were removed. The live guard copy had an uncommitted 2026-11-07 repair. With the owner's approval, its longer guidance became the template text and its greeting tool block was retired.

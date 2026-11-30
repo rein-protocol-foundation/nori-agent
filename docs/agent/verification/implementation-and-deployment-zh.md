@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30 · Discord 社区回复指引迁入 workspace
+
+#259（插件整治 #265），负责人 Claude。rein-router 不再向 Discord 社区追加系统提示词，也不再改写发给模型的 `messages`。始终生效的公开事实和回复语气写进社区 `AGENTS.md` 模板，适用于所有社区回复：治理链接、计划与已完成的区分、有日期的社区案例、回复语言、无关话题和内部用词。较长的参考资料和追问规则放在共享 skill `rein-foundation-operations`。线上基线于 09:48–09:54 UTC 录制。09:55:50 UTC 在合并前持更新器锁，把 root 所有的社区 seed `AGENTS.md` 替换为该模板。备份与回滚：`/var/lib/nori-updater/config-backups/community-agents-259-20261130T095550Z/`。这项改动不要再次替换 seed。待完成：合并、部署，以及用同样的问题复测。[验收记录](acceptance-evidence.md#discord-community-reply-guidance--november-30-2026)
+
 ## 2026-11-30 · 受信 Slack 运维指引迁入原生频道提示词
 
 #260（跟踪 #265），负责人 Claude Opus 5.5。`rein-host-guard` 只保留 `before_tool_call` 删除防护，entry 不再有 `hooks` 授权。`templates/trusted-slack-operations.md` 是唯一来源，写入原生 `channels.slack.channels["*"].systemPrompt` 和开发频道自己的提示词；删除插件内的重复文件和 prompt hook。线上护栏副本有一次未入库的 2026-11-07 修复：经 owner 同意，其更长的指引已成为模板原文，问候时禁用工具的 hook 退役。
