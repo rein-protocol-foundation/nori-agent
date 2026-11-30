@@ -2,7 +2,7 @@
 
 ## November 29, 2026 · Lark native Typing acknowledgement
 
-#257, owner Claude (Opus 5.5). The Lark routing candidate now enables the native Feishu `typingIndicator` and no longer loads `rein-lark-acknowledgements`. The plugin, its test and its workspace entry are removed. Upstream adds `Typing` to the triggering message when a reply starts and removes it after delivery. The owner accepted this in place of the persistent `OK`. To turn it off, set `channels.feishu.typingIndicator` to `false`. The pre-merge OCI configuration change and post-deployment acceptance are pending. [Acceptance evidence](acceptance-evidence.md#lark-native-typing-acknowledgement--november-29-2026)
+#257, owner Claude (Opus 5.5). The Lark routing candidate now enables the native Feishu `typingIndicator` and no longer loads `rein-lark-acknowledgements`. The plugin, its test and its workspace entry are removed. Upstream adds `Typing` to the triggering message when a reply starts and removes it after delivery, or after 60 seconds if the reply takes longer. The owner accepted this in place of the persistent `OK`. To turn it off, set `channels.feishu.typingIndicator` to `false`. The pre-merge OCI configuration change and post-deployment acceptance are pending. [Acceptance evidence](acceptance-evidence.md#lark-native-typing-acknowledgement--november-29-2026)
 
 ## November 27, 2026 · Development-channel agent creation
 

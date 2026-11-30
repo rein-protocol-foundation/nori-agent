@@ -2,7 +2,7 @@
 
 ## 2026-11-29 · Lark 原生 Typing 确认
 
-#257，负责人 Claude（Opus 5.5）。Lark 候选配置改为启用原生 Feishu `typingIndicator`，不再加载 `rein-lark-acknowledgements`。插件目录、对应测试和 workspace 条目已删除。上游在回复开始时给触发消息加 `Typing` 表情，回复送达后撤掉。owner 已接受用它替代常驻的 `OK`。如需关闭，把 `channels.feishu.typingIndicator` 设为 `false`。合并前的 OCI 配置修改和部署后的线上验收尚未完成。[验收记录](acceptance-evidence.md#lark-native-typing-acknowledgement--november-29-2026)
+#257，负责人 Claude（Opus 5.5）。Lark 候选配置改为启用原生 Feishu `typingIndicator`，不再加载 `rein-lark-acknowledgements`。插件目录、对应测试和 workspace 条目已删除。上游在回复开始时给触发消息加 `Typing` 表情，回复送达后撤掉；如果回复超过 60 秒，表情会在 60 秒时提前撤掉。owner 已接受用它替代常驻的 `OK`。如需关闭，把 `channels.feishu.typingIndicator` 设为 `false`。合并前的 OCI 配置修改和部署后的线上验收尚未完成。[验收记录](acceptance-evidence.md#lark-native-typing-acknowledgement--november-29-2026)
 
 ## 2026-11-27 · 开发频道创建持久 agent
 
