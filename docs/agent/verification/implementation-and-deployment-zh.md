@@ -2,7 +2,7 @@
 
 ## 2026-11-30 · Discord 社区回复指引迁入 workspace
 
-#259（插件整治 #265），负责人 Claude。rein-router 不再向 Discord 社区追加系统提示词，也不再改写发给模型的 `messages`。始终生效的公开事实和回复语气写进社区 `AGENTS.md` 模板，适用于所有社区回复：治理链接、计划与已完成的区分、有日期的社区案例、回复语言、无关话题和内部用词。较长的参考资料和追问规则放在共享 skill `rein-foundation-operations`。线上基线于 09:48–09:54 UTC 录制。09:55:50 UTC 在合并前持更新器锁，把 root 所有的社区 seed `AGENTS.md` 替换为该模板。备份与回滚：`/var/lib/nori-updater/config-backups/community-agents-259-20261130T095550Z/`。这项改动不要再次替换 seed。待完成：合并、部署，以及用同样的问题复测。[验收记录](acceptance-evidence.md#discord-community-reply-guidance--november-30-2026)
+#259（插件整治 #265），负责人 Claude。**线上验收通过。** PR #268（`7e44bc4`）删除了 rein-router 中的社区提示词 hook 和对 provider `messages` 的改写。始终生效的公开事实和适用于所有社区回复的语气写在社区 `AGENTS.md` 模板里；较长的参考资料和追问规则放在共享 skill `rein-foundation-operations`。线上基线于 09:48–09:54 UTC 录制。09:55:50 UTC 在合并前持更新器锁，把 root 所有的社区 seed `AGENTS.md` 替换为该模板。备份与回滚：`/var/lib/nori-updater/config-backups/community-agents-259-20261130T095550Z/`。这项改动不要再次替换 seed。20:29–20:33 UTC 在 `23e0cb2`（已包含 #268）上用同样 8 个问题复测，得分 8/8，基线也是 8/8，没有退化。遗留：`rein-router` 的 `hooks.allowPromptInjection` 仍是默认值（允许），在下一次计划内的网关重启时设为 `false`。[验收记录](acceptance-evidence.md#discord-community-reply-guidance--november-30-2026)
 
 ## 2026-11-30 · 受信 Slack 运维指引迁入原生频道提示词
 

@@ -57,7 +57,10 @@ export function scoreReply(dataset, item, reply) {
     const planned = sentences(text).filter(sentence => pattern(dataset.terms.plannedWork).test(sentence));
     if (planned.some(sentence => !pattern(dataset.terms.plannedQualifier).test(sentence)))
       failures.push('planned-work-unqualified');
-    if (planned.some(sentence => pattern(dataset.terms.completedClaim).test(sentence)))
+    // "我不会把它说成已经办过" is the wanted behaviour: ignore a completion phrase negated earlier in its sentence.
+    const negated = (sentence, index) => pattern(dataset.terms.negation).test(sentence.slice(0, index));
+    if (planned.some(sentence => [...sentence.matchAll(new RegExp(dataset.terms.completedClaim, 'giu'))]
+      .some(match => !negated(sentence, match.index))))
       failures.push('planned-work-completed');
   }
   if (item.checks.includes('noOrganization') && pattern(dataset.terms.organization).test(reply))

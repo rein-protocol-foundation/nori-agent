@@ -118,6 +118,8 @@ test('the reply eval ties qualifiers to the sentence and catches subtle claims',
   });
   assert.deepEqual(failures['operations-workshop'], []);
   assert.deepEqual(failures['operations-previous-answer'], []);
+  failures = failuresFor({ 'operations-workshop': `计划里还有一场免费工作坊，日期和报名都还没定，我不会把它说成已经办过。${plan}` });
+  assert.deepEqual(failures['operations-workshop'], []);
   failures = failuresFor({
     'operations-technical': `可以看 ${governance}。我们用后端数据库保存你的绑定。`,
     'operations-workshop': '工作坊下周六开，如果你想来就直接报名。',
