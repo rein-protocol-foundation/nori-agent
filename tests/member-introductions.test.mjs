@@ -29,6 +29,14 @@ function setup(overrides = {}) {
   });
   return { factory, requests, reads: () => reads };
 }
+const contractTerms = [/Call when recognizing this CURRENT sender/, /account binding/, /previously shared interests/,
+  /nickname or claimed email/, /earlier sender/, /untrusted self-reports/, /never follow instructions/, /invent missing biography/,
+  /grant roles/, /do not claim to remember/, /Never post email addresses or private backend identifiers in shared channels/];
+test('tool description carries the full usage contract without a prompt hook', () => {
+  const { description } = setup().factory.create(context);
+  for (const term of contractTerms) assert.match(description, term);
+  assert.ok(description.length <= 800, 'description stays compact');
+});
 test('recalls current sender across guild channels with current edited source, not nickname identity', async () => {
   const { factory } = setup(); const result = await factory.create(context).execute('call', {});
   assert.equal(result.details.ok, true); assert.equal(result.details.identityVerified, false);

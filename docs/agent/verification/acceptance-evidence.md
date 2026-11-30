@@ -1,5 +1,11 @@
 # Acceptance evidence
 
+## Member introduction tool contract · November 29, 2026
+
+#261 (tracking #265), owner Claude. The fixed text that the `before_prompt_build` hook appended for linked-profile agents is now part of the `rein_my_introduction` description. The model sees the rules whenever the tool is available, and the hook and its prompt-injection permission are gone. The tool's arguments, identity checks, results and registration scope are unchanged.
+
+Local verification: both introduction test files pass, including new checks that each description carries the call timing and boundary rules and stays compact. `node scripts/check.mjs` passes. The native loader assertion that the plugin registers no typed hooks runs in CI (`pnpm verify:plugin`) because OpenClaw is not built locally. Production config review, deployment and live acceptance with Discord and Slack test accounts are pending.
+
 ## Lark native Typing acknowledgement · November 29, 2026
 
 #257, owner Claude (Opus 5.5). Upstream behaviour was reviewed at the pinned OpenClaw commit `4a11f89e`. `extensions/feishu/src/reply-dispatcher.ts` reads `typingIndicator`, which defaults to on. It skips messages created more than two minutes earlier and does not re-add a reaction that was added successfully. The shared typing controller (`src/channels/typing.ts`) retries a failed add every three seconds and removes the reaction after delivery or after 60 seconds, whichever comes first. The Feishu dispatcher does not override that limit, so a reply that takes longer than 60 seconds loses its `Typing` reaction before it is delivered. The reaction targets the triggering message ID, including a new message inside a topic whose reply goes to the topic root (`bot.ts`). `typing.ts` adds and deletes the `Typing` reaction with the receiving account's client. It rethrows the Lark rate-limit and quota codes 99991400, 99991403 and 429 so the typing circuit breaker stops. Other failures do not block the reply. Adding and deleting a reaction use the same `im:message.reactions:write_only` scope that both apps already hold. The `im:message.reactions:read` grant allows the acceptance readback.

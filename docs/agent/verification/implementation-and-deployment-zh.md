@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-29 · 成员自我介绍工具契约
+
+#261（跟踪 #265），负责人 Claude。`rein_my_introduction` 的使用规则已并入同账号读取器和关联读取器的工具描述。`rein-member-introductions` 不再注册 `before_prompt_build` hook，也不再需要提示词注入权限。规则包括：何时调用、不按昵称或邮箱匹配、自我介绍是不可信的自述、不声称记得对方、不在共享频道公开邮箱。针对性测试检查描述契约，原生加载检查确认该插件不注册类型化 hook。线上配置核查、部署和线上验收见证据记录。[验收记录](acceptance-evidence.md#member-introduction-tool-contract--november-29-2026)
+
 ## 2026-11-29 · Lark 原生 Typing 确认
 
 #257，负责人 Claude（Opus 5.5）。Lark 候选配置改为启用原生 Feishu `typingIndicator`，不再加载 `rein-lark-acknowledgements`。插件目录、对应测试和 workspace 条目已删除。上游在回复开始时给触发消息加 `Typing` 表情，回复送达后撤掉；如果回复超过 60 秒，表情会在 60 秒时提前撤掉。owner 已接受用它替代常驻的 `OK`。如需关闭，把 `channels.feishu.typingIndicator` 设为 `false`。11 月 30 日 08:01:51 UTC 合并前，在更新器锁内修改了 OCI 网关配置：启用 `typingIndicator`，删除插件的 entry、allow 和加载路径。备份和回滚步骤在 `runtime/openclaw/operator-backups/lark-typing-indicator-20261130T080151Z/`。配置于 08:02:08 UTC 热加载，两个 Lark 账号都已重连，更新器健康探针对 `main` 和 `nori-community` 均通过。线上验收尚未完成。[验收记录](acceptance-evidence.md#lark-native-typing-acknowledgement--november-29-2026)
