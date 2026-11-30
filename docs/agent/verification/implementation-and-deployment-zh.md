@@ -22,6 +22,12 @@
 
 #257，负责人 Claude（Opus 5.5）。Lark 候选配置改为启用原生 Feishu `typingIndicator`，不再加载 `rein-lark-acknowledgements`。插件目录、对应测试和 workspace 条目已删除。上游在回复开始时给触发消息加 `Typing` 表情，回复送达后撤掉；如果回复超过 60 秒，表情会在 60 秒时提前撤掉。owner 已接受用它替代常驻的 `OK`。如需关闭，把 `channels.feishu.typingIndicator` 设为 `false`。11 月 30 日 08:01:51 UTC 合并前，在更新器锁内修改了 OCI 网关配置：启用 `typingIndicator`，删除插件的 entry、allow 和加载路径。备份和回滚步骤在 `runtime/openclaw/operator-backups/lark-typing-indicator-20261130T080151Z/`。配置于 08:02:08 UTC 热加载，两个 Lark 账号都已重连，更新器健康探针对 `main` 和 `nori-community` 均通过。PR #266 已部署为 `5246f27`。11 月 30 日在内部和社区测试群完成线上验收：触发消息上加了 `Typing`，回复送达 1 条，表情随后撤掉，没有 `OK`。社区回复要先经 #271 放开测试群的发言权限才能送达。60 秒上限没有在线上观察到。另有 7 个社区群的发言权限尚未核查。[验收记录](acceptance-evidence.md#lark-native-typing-acknowledgement--november-29-2026)
 
+## 2026-11-29 · Lark 内部开发群评审补充
+
+SA2 / PR #255，负责人 Codex。为一个获准的 Lark 内部群增加可选开发路由，由父代理受限地委派给既有 `nori-development` 沙箱。仍须显式 @Nori；社区群的工具上限和准入规则保持不变。提交 `9851f7c` 已通过 66 项针对性测试、scaffold、原生插件加载、skill 发现及全部 7 项 CI 检查。[验证证据](acceptance-evidence.md#lark-internal-development--november-29-2026)
+
+部署与真实用户验收仍待完成。下一步：在获准发布时应用代码和私有配置候选文件，检查 worker 所需的仓库与凭证访问，再由用户手动执行 Sam 任务。本次工作未修改生产配置、发送 Lark 消息或执行 Sam 任务。[发布与回滚说明](../runbooks/lark-development.md)
+
 ## 2026-11-27 · 开发频道创建持久 agent
 
 SA2，负责人 Codex。开发频道的父代理工具现在可以核验 Slack 用户的网关 owner 身份、发起原生单次审批，并在创建后回读 agent 列表。本地测试覆盖权限检查、创建和重复请求。本次仅在本地修复和验证。[配置说明](../reference/slack-development.md#persistent-agent-creation) · [验收记录](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)
