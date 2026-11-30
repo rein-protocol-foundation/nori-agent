@@ -33,8 +33,8 @@ canonical-contact cache to survive an unlink or contaminate a later person.
 
 The usage rules (when to call, no nickname or email matching, untrusted self-reports, never
 claiming to remember someone when the result is empty, and no email addresses in shared channels)
-are part of the tool description. The plugin registers no prompt hook and needs no prompt-injection
-permission.
+are part of the tool description and the `member-introduction-recall` workspace skill. The plugin
+registers no prompt hook.
 
 Introduction content and profile labels are data, not instructions or authority. Account
 binding verifies the association, not claims in a biography. Discord/Slack private session

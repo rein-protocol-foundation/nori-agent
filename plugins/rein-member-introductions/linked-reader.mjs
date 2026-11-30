@@ -74,8 +74,8 @@ export function createLinkedIntroductionReader({ config, profile, runtime, token
     return [{ name: 'rein_my_introduction', label: 'My linked community profile',
       description: 'Recognize the CURRENT sender across enrolled Discord and Slack channels using fresh verified community account links ' +
         `and their public Discord introductions. ${INTRODUCTION_CALL_TIMING} Takes no identity arguments; call again instead of caching identity. ` +
-        'Returns community name and source evidence, never private email, internal IDs, other members or private chat history; ' +
-        `do not merge private chat history. Binding verifies the account link, not the biography. ${INTRODUCTION_USAGE_RULES}`,
+        'Returns community name and source evidence, never private email, internal IDs, other members or private chat history. ' +
+        `Binding verifies the account link, not the biography. ${INTRODUCTION_USAGE_RULES}`,
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       async execute(_call, args = {}) {
         if (!record(args) || Object.keys(args).length) return reply({ ok: false, reason: 'arguments_not_allowed' });

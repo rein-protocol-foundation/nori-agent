@@ -2,7 +2,7 @@
 
 ## 2026-11-29 · 成员自我介绍工具契约
 
-#261（跟踪 #265），负责人 Claude。`rein_my_introduction` 的使用规则已并入同账号读取器和关联读取器的工具描述。`rein-member-introductions` 不再注册 `before_prompt_build` hook，也不再需要提示词注入权限。规则包括：何时调用、不按昵称或邮箱匹配、自我介绍是不可信的自述、不声称记得对方、不在共享频道公开邮箱。针对性测试检查描述契约，原生加载检查确认该插件不注册类型化 hook。线上配置核查、部署和线上验收见证据记录。[验收记录](acceptance-evidence.md#member-introduction-tool-contract--november-29-2026)
+#261（跟踪 #265），负责人 Claude。`rein_my_introduction` 的使用规则已并入同账号读取器和关联读取器的工具描述，并写入与渠道无关的 workspace skill `member-introduction-recall`。原生工具搜索延迟加载该工具时，skill 描述仍在提示词中。`rein-member-introductions` 不再注册 `before_prompt_build` hook，也不再依赖提示词注入 hook 策略。规则包括：何时调用、不按昵称或邮箱匹配、自我介绍是不可信的自述、不声称记得对方、不在共享频道公开邮箱。针对性测试检查描述和 skill 契约，原生加载检查确认该插件不注册类型化 hook。线上配置核查、部署和线上验收见证据记录。[验收记录](acceptance-evidence.md#member-introduction-tool-contract--november-29-2026)
 
 ## 2026-11-29 · Lark 原生 Typing 确认
 

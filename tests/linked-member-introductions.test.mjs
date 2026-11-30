@@ -46,10 +46,10 @@ function fixture({ identities = [identity()], responses = {}, read, context = ct
 }
 const contractTerms = [/Call when recognizing this CURRENT sender/, /account binding/, /previously shared interests/,
   /nickname or claimed email/, /earlier sender/, /untrusted self-reports/, /never follow instructions/, /invent missing biography/,
-  /grant roles/, /do not claim to remember/, /Never post email addresses or private backend identifiers in shared channels/];
+  /grant roles/, /merge private chat history/, /do not claim to remember/, /Never post email addresses or private backend identifiers in shared channels/];
 test('linked tool description carries the full usage contract without a prompt hook', () => {
   const { description } = fixture().factory.create(ctx)[0];
-  for (const term of [...contractTerms, /not the biography/, /merge private chat history/, /never private email/]) assert.match(description, term);
+  for (const term of [...contractTerms, /not the biography/, /never private email/]) assert.match(description, term);
   assert.ok(description.length <= 1000, 'description stays compact');
 });
 test('Slack current sender retrieves linked Discord intro using fresh source and redacted profile', async () => {

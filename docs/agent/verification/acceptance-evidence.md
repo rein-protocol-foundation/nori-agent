@@ -2,9 +2,9 @@
 
 ## Member introduction tool contract · November 29, 2026
 
-#261 (tracking #265), owner Claude. The fixed text that the `before_prompt_build` hook appended for linked-profile agents is now part of the `rein_my_introduction` description. The model sees the rules whenever the tool is available, and the hook and its prompt-injection permission are gone. The tool's arguments, identity checks, results and registration scope are unchanged.
+#261 (tracking #265), owner Claude. The fixed text that the `before_prompt_build` hook appended for linked-profile agents is now part of the `rein_my_introduction` description and the `member-introduction-recall` workspace skill. When `tools.toolSearch` is unset, the pinned OpenClaw defers plugin tools behind tool search, so the model may not see the tool description before it decides to look. The skill description is always listed in the prompt and names the tool and when to call it. The hook is gone, and the plugin no longer depends on the prompt-injection hook policy. The tool's arguments, identity checks, results and registration scope are unchanged.
 
-Local verification: both introduction test files pass, including new checks that each description carries the call timing and boundary rules and stays compact. `node scripts/check.mjs` passes. The native loader assertion that the plugin registers no typed hooks runs in CI (`pnpm verify:plugin`) because OpenClaw is not built locally. Production config review, deployment and live acceptance with Discord and Slack test accounts are pending.
+Local verification: both introduction test files pass (24 tests), including new checks that each description and the skill carry the call timing and boundary rules, and that the descriptions stay compact. CI's workspace-skill check confirms native discovery of the new skill. `node scripts/check.mjs` passes. The native loader assertion that the plugin registers no typed hooks runs in CI (`pnpm verify:plugin`) because OpenClaw is not built locally. Production config review, deployment and live acceptance with Discord and Slack test accounts are pending.
 
 ## Lark native Typing acknowledgement · November 29, 2026
 
