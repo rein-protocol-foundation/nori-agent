@@ -1,5 +1,26 @@
 # Acceptance evidence
 
+## Channel adapter removal · November 30, 2026
+
+#262, owner Claude Opus 5.5. Scope: delete `plugins/rein-discord` and `plugins/rein-slack`, keep the isolation core as `packages/isolation-core`, move router tests to native Discord contexts, and keep the privacy audit rejecting `rein-discord`.
+
+Pre-merge production check (OCI, read-only): the shared gateway `runtime/openclaw/openclaw.json` loads only the native `slack`, `discord` and `feishu` channel plugins. Neither `plugins.allow`, `plugins.entries` nor `plugins.load.paths` names `rein-discord`, `rein-slack` or `rein-isolation`. No JSON under `runtime/` and nothing in the updater references them. No production configuration change was needed.
+
+Local verification against the pinned OpenClaw build:
+
+- `tests/isolation-core.test.mjs`: 55 passed. Mutation checks failed 16 tests when the sender was dropped from the scope tuple and 2 when receiver reset/forget handling was disabled.
+- `tests/discord-router-selection.test.mjs`: 10 passed. Mutation checks failed tests when router channel gating or Discord session-only status was removed.
+- `tests/discord-privacy.test.mjs`: 22 passed. Withdrawn-plugin rejection is tested by entry, allowlist and load path, including when Discord is disabled or the directory is missing.
+- Full unit suite: 1,620 passed, 0 failed, 6 opt-in skips (on main including #266 and #267).
+- `scripts/verify-subscriptions.mjs` passed in default and `--console-mode`. Every turn and `/model` selection used the native session key `agent:main:discord:channel:<room>`, and each tool ran with the native Discord requester context. The actual-Magpie mode runs in CI.
+
+Behaviour differences from the withdrawn adapter (production was not using it):
+
+- Per-sender `/model` selection inside a shared Discord room existed only in the adapter. Native guild sessions are channel-shared.
+- The adapter's `/reset` cleared the selection. Native `/new` and `/reset` keep a user-sourced `/model` choice, so the next turn stays manual until `/model auto`.
+
+Live acceptance after deployment is pending. It covers gateway health and `rein_status`, a Slack test-account mention with native reply and 👀, and a Discord test-account message with a native reply.
+
 ## Member introduction tool contract · November 29, 2026
 
 #261 (tracking #265), owner Claude. The fixed text that the `before_prompt_build` hook appended for linked-profile agents is now part of the `rein_my_introduction` description and the `member-introduction-recall` workspace skill. When `tools.toolSearch` is unset, the pinned OpenClaw defers plugin tools behind tool search, so the model may not see the tool description before it decides to look. Whenever the `read` tool is visible, which tool search never hides, the pinned OpenClaw lists skill descriptions in the prompt. The description starts with the tool name, so it survives truncation under a tight context budget, and it says when to call the tool. The hook is gone, and the plugin no longer depends on the prompt-injection hook policy. The tool's arguments, identity checks, results and registration scope are unchanged.

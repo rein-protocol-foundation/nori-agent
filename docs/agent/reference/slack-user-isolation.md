@@ -1,9 +1,10 @@
 # Slack per-user sessions and memory
 
-> Status 2026-11-04: the Discord replacement is withdrawn. This Slack implementation is retained
-> to avoid breaking its separate dependencies; no Slack runtime change is made by that withdrawal.
-> Its transport/memory tradeoffs require compatibility review before any new deployment. See the
-> [dependency review and replacement requirements](../requirements/discord-isolation-redesign.md).
+> **Removed 2026-11-30 (#262).** The `rein-slack` adapter, its example configuration and its
+> `verify:slack-isolation` probe were deleted. It never reached production; production Slack uses
+> the native OpenClaw plugin. This page is kept as a design record only. The installation steps below
+> no longer work. The shared core lives on as the [isolation-core library](channel-user-isolation.md).
+> See the [removal record and replacement requirements](../requirements/discord-isolation-redesign.md).
 
 The opt-in `rein-slack` plugin replaces bundled Slack transport in a dedicated profile. It is stacked
 on the Discord isolation PR and uses the same [shared isolation core](channel-user-isolation.md).
@@ -71,7 +72,7 @@ tools remain on the explicitly enrolled organizational channels.
    resources, not personal/runtime data. Symlinks, hardlinks and special files fail startup recursively.
    Installing a script does not execute it or grant exec/browser/backend permissions. Existing
    workspaces containing only the discovery skill remain valid; no data/config migration is required.
-3. Adapt [the Slack example](../../../config/slack-isolated.example.json). All native IDs are synthetic
+3. Adapt the removed Slack example (`config/slack-isolated.example.json`). All native IDs are synthetic
    placeholders. Set real app/workspace/bot and channel IDs, declare each channel's audience, use a
    private memory path, and supply both tokens only through the named environment variables.
 4. In the Slack app, enable [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
@@ -105,11 +106,13 @@ this adapter's first transport. Those features must not bypass the shared scope 
 
 ## Verification
 
+Both adapter probes were removed with the adapters. The retained primitives run with the unit suite:
+
 ```sh
 npm run toolchain:pnpm -- test
-npm run toolchain:pnpm -- run verify:discord-isolation
-npm run toolchain:pnpm -- run verify:slack-isolation
 ```
+
+The historical description of the removed probe follows.
 
 The Slack probe uses production registration and transport admission, synthetic Socket Mode/Web API
 edges, the real OpenClaw ingress/session/tool pipeline and deterministic localhost model/backend

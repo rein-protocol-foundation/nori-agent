@@ -13,11 +13,6 @@ export function classifyChanges(paths, { full = false } = {}) {
     if (/^plugins\/rein-operations\//.test(path)) continue;
     if (/^(workspace\/|templates\/|evals\/)/.test(path)) continue;
     if (/^plugins\/rein-router\//.test(path)) { scope.routing = true; continue; }
-    if (/^plugins\/rein-(discord|slack|isolation)\//.test(path)) {
-      // Routing also consumes these adapters' native ingress/context contracts.
-      scope.routing = scope.isolation = true;
-      continue;
-    }
     if (/^tests\/.*\.test\.mjs$/.test(path) && !/-native\.test\.mjs$/.test(path)) continue;
     if (/^scripts\/(check|validate-community-directory|verify-plugin|verify-proposal-tools)\.mjs$/.test(path)) continue;
     if (/^(scripts\/(agent-browser[^/]*|verify-agent-browser)\.mjs|config\/agent-browser[^/]*|bin\/agent-browser)$/.test(path)) continue;
@@ -45,15 +40,17 @@ export function pluginReviewSummary(paths) {
   const counts = new Map();
   let outside = 0;
   for (const path of paths) {
-    const match = /^plugins\/([^/]+)\//.exec(path);
-    if (match) counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
+    // Plugins and shared libraries (packages/) are both reviewable packages.
+    const match = /^(plugins|packages)\/([^/]+)\//.exec(path);
+    const key = match && `${match[1]}/${match[2]}`;
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
     else outside++;
   }
   lines.push('Directly changed directories (path count) / 直接改动目录（路径数）', '');
-  for (const name of [...counts.keys()].sort()) {
+  for (const key of [...counts.keys()].sort()) {
     // Render arbitrary Git directory names as inert text in the Actions summary.
-    const safeName = encodeURIComponent(name);
-    lines.push(`- \`plugins/${safeName}\` (${counts.get(name)})`);
+    const [root, name] = key.split('/');
+    lines.push(`- \`${root}/${encodeURIComponent(name)}\` (${counts.get(key)})`);
   }
   if (!counts.size) lines.push('- None / 无');
   lines.push('', `Other changed paths / 其他变更路径数: ${outside}`,

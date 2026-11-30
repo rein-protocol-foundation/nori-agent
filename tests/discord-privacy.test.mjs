@@ -130,3 +130,41 @@ test('explicit per-agent disabling is distinguished from implicit native default
   c.agents.entries.other={};
   assert.ok(codes(c).includes('private_recall_implicit_policy'));
 });
+
+// rein-discord was removed from the repository. The audit still rejects any profile
+// that asks for it, by plugin ID, without needing the plugin directory.
+const withdrawn = result => {
+  assert.equal(result.routingImplementation, 'withdrawn-adapter');
+  assert.equal(result.isolatedAdapterConfigured, false);
+  assert.equal(result.groupSessionIncludesSender, false);
+  assert.deepEqual(result.findings.map(f => [f.code, f.severity]), [['isolation_adapter_withdrawn', 'critical']]);
+};
+test('withdrawn rein-discord profiles fail the audit by plugin ID', () => {
+  const base = () => ({ channels: { discord: { enabled: true } }, plugins: { entries: { discord: { enabled: false } } } });
+  for (const mutate of [
+    c => { c.plugins.entries['rein-discord'] = { enabled: true }; },
+    c => { c.plugins.entries['rein-discord'] = {}; },
+    c => { c.plugins.entries['rein-discord'] = { config: { agentId: 'main' } }; },
+    c => { c.plugins.allow = ['rein-router', 'rein-discord']; },
+    c => { c.plugins.load = { paths: ['/nonexistent/checkout/plugins/rein-discord'] }; },
+    c => { c.plugins.load = { paths: ['/nonexistent/checkout/plugins/rein-discord/'] }; },
+    c => { c.plugins.load = { paths: ['/nonexistent/checkout/plugins/rein-discord/index.ts'] }; },
+    c => { c.plugins.load = { paths: ['C:\\checkout\\plugins\\rein-discord\\index.ts'] }; },
+    c => { c.plugins.installs = { 'rein-discord': { source: 'path', sourcePath: '/nonexistent/rein-discord' } }; },
+    c => { c.plugins.entries['rein-discord'] = { enabled: true }; c.tools = { alsoAllow: ['exec'] }; },
+    c => { c.plugins.entries['rein-discord'] = { enabled: true }; c.channels.discord.enabled = false; },
+    c => { c.plugins.entries['rein-discord'] = { enabled: true }; delete c.channels; },
+  ]) { const c = base(); mutate(c); withdrawn(inspectDiscordPrivacy(c)); }
+});
+test('withdrawn-adapter audit is not triggered by native or similarly named plugins', () => {
+  const c = { channels: { discord: { enabled: true } }, plugins: { allow: ['discord', 'rein-router'],
+    load: { paths: ['/checkout/plugins/rein-router', '/checkout/plugins/rein-discord-notes', '/checkout/plugins/rein-discord-notes/index.ts'] },
+    installs: { 'rein-discord-notes': { source: 'path' } },
+    entries: { discord: { enabled: true }, 'rein-discord': { enabled: false } } } };
+  const result = inspectDiscordPrivacy(c);
+  assert.equal(result.routingImplementation, 'native-or-invalid-profile');
+  assert.ok(!result.findings.some(f => f.code === 'isolation_adapter_withdrawn'));
+});
+test('the withdrawn plugin is no longer present in the repository', () => {
+  assert.throws(() => readFileSync(new URL('../plugins/rein-discord/openclaw.plugin.json', import.meta.url)), { code: 'ENOENT' });
+});

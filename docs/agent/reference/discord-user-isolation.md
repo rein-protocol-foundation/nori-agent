@@ -1,6 +1,7 @@
 # Withdrawn Discord isolation adapter
 
-**The production `rein-discord` channel replacement is withdrawn. Do not enable it.**
+**The `rein-discord` channel replacement was withdrawn on 2026-11-04 and deleted from the repository
+on 2026-11-30 (#262).** The privacy audit still rejects any profile that requests it.
 The previous installation guide and example configuration have been removed. See the
 [withdrawal, dependency review and replacement design](../requirements/discord-isolation-redesign.md)
 ([中文](../requirements/discord-isolation-redesign-zh.md)).
@@ -17,11 +18,10 @@ PR #7 extracted shared primitives used by Slack. Those boundaries and synthetic 
 remain testable, but their production transport-replacement design did not preserve native Discord
 capabilities or the intended memory experience. Matching the `discord` channel ID was insufficient.
 
-`plugins/rein-discord/index.ts` now refuses registration with a withdrawal diagnostic, before claiming
-a channel or registering tools. It has no bot login or REST transport. Historical registration exists
-only in `tests/fixtures/register-legacy-discord.mjs`, with a required injected synthetic transport.
-`verify:discord-isolation` remains a historical Gateway/provider regression probe. It does not load a
-supported production adapter or establish real-account acceptance.
+The withdrawn entry, its legacy registration fixture and the `verify:discord-isolation` probe were
+deleted in #262. The shared primitives moved to `packages/isolation-core`; their regression tests run
+in `tests/isolation-core.test.mjs`. Router model-selection tests now use native Discord hook contexts
+and the host's native route resolver instead of the legacy entry.
 
 The old profile used one mention switch, a restricted public workspace and explicit owner-scoped
 named notes. It disabled native recall/automatic memory flush and excluded channel history, quoted

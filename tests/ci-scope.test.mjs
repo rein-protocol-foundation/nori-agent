@@ -21,10 +21,10 @@ test('ordinary Nori tools and reply guards avoid unrelated native integrations',
   }
 });
 
-test('routing changes select routing; channel contracts select both native suites', () => {
+test('routing changes select routing; shared libraries fail safe to both native suites', () => {
   assert.deepEqual(classifyChanges(['plugins/rein-router/runtime.mjs']), { ...plugins, routing: true });
   assert.deepEqual(classifyChanges(['plugins/rein-router/magpie.lock.json']), { ...plugins, routing: true });
-  for (const path of ['plugins/rein-discord/index.ts', 'plugins/rein-slack/gateway.mjs', 'plugins/rein-isolation/scope.mjs']) {
+  for (const path of ['packages/isolation-core/scope.mjs', 'packages/isolation-core/package.json', 'packages/future-library/index.mjs']) {
     assert.deepEqual(classifyChanges([path]), all, path);
   }
 });
@@ -33,7 +33,7 @@ test('upstream, CI, dependencies, native fixtures and unknown code fail safe to 
   for (const path of [
     'vendor/openclaw', '.gitmodules', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
     'scripts/runtime-env.mjs', 'scripts/ci-scope.mjs', '.github/workflows/openclaw.yml',
-    '.github/actions/setup-openclaw/action.yml', 'tests/fixtures/slack-isolation-gateway.ts',
+    '.github/actions/setup-openclaw/action.yml', 'tests/fixtures/scoped-routing-gateway.ts',
     'tests/magpie-ui-native.test.mjs', 'plugins/future-plugin/index.ts', 'new-runtime/file.mjs',
     'config/subscription-router.example.json',
   ]) assert.deepEqual(classifyChanges([path]), all, path);
@@ -124,10 +124,10 @@ test('git diff includes deletions, both sides of renames, and uses the PR merge 
 });
 
 test('review summary groups direct edits independently of CI selection', () => {
-  const summary = pluginReviewSummary(['plugins/rein-isolation/scope.mjs', 'plugins/new/README.md',
+  const summary = pluginReviewSummary(['packages/isolation-core/scope.mjs', 'plugins/new/README.md',
     'plugins/new/index.ts', 'docs/agent/reference/setup.md', 'plugins/untrusted\n`name/index.ts']);
   assert.match(summary, /plugins\/new` \(2\)/);
-  assert.match(summary, /plugins\/rein-isolation` \(1\)/);
+  assert.match(summary, /packages\/isolation-core` \(1\)/);
   assert.match(summary, /plugins\/untrusted%0A%60name/);
   assert.match(summary, /其他变更路径数: 1/);
   assert.match(pluginReviewSummary(['config/example.json']), /None/);
@@ -138,5 +138,8 @@ test('the bilingual plugin map links every package directory', () => {
   const map = readFileSync(new URL('../docs/human/plugin-map.md', import.meta.url), 'utf8');
   for (const entry of readdirSync(new URL('../plugins/', import.meta.url), { withFileTypes: true })) {
     if (entry.isDirectory()) assert.ok(map.includes(`[${entry.name}](../../plugins/${entry.name}/`), entry.name);
+  }
+  for (const entry of readdirSync(new URL('../packages/', import.meta.url), { withFileTypes: true })) {
+    if (entry.isDirectory()) assert.ok(map.includes(`(../../packages/${entry.name}/`), entry.name);
   }
 });

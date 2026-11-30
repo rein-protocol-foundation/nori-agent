@@ -341,11 +341,9 @@ npm run toolchain:pnpm -- openclaw gateway auth-token --show
 
 上游 UI 构建报告 Mermaid 包体积超出建议预算（gzip 后为 1555.8 KiB，预算为 960 KiB），但构建仍成功退出。这是上游输出，没有为消除提示而修改上游源码。
 
-## 隔离的 Slack 配置
+## 隔离的 Slack 配置（已删除）
 
-可选的 Socket Mode 传输方式见 [Slack 隔离指南](slack-user-isolation.md)和[示例配置](../../../config/slack-isolated.example.json)。需要禁用内置 Slack 插件、准备公共参考工作区并配置成员私有状态。
-
-`verify:slack-isolation` 使用本机模型／后端服务和合成原生事件，不代表已获准连接真实 Slack 工作区。共享核心重构也保留了原生 `verify:discord-isolation` 回归探针。
+可选的 `rein-slack` Socket Mode 适配器、示例配置以及 `verify:slack-isolation`／`verify:discord-isolation` 探针已在 #262 中删除。请使用原生 Slack 和 Discord 插件。共享隔离原语作为 [isolation-core 库](channel-user-isolation.md)保留，删除记录见[重新设计文档](../requirements/discord-isolation-redesign-zh.md#2026-11-30-删除记录262)。
 
 ## Slack 主机开发权限 / Trusted Slack host access
 
