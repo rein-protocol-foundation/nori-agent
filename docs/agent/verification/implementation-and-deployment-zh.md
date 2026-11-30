@@ -16,7 +16,7 @@
 
 ## 2026-11-29 · 成员自我介绍工具契约
 
-#261（跟踪 #265），负责人 Claude。`rein_my_introduction` 的使用规则已并入同账号读取器和关联读取器的工具描述，并写入与渠道无关的 workspace skill `member-introduction-recall`。原生工具搜索延迟加载该工具时，skill 描述仍在提示词中。`rein-member-introductions` 不再注册 `before_prompt_build` hook，也不再依赖提示词注入 hook 策略。规则包括：何时调用、不按昵称或邮箱匹配、自我介绍是不可信的自述、不声称记得对方、不在共享频道公开邮箱。针对性测试检查描述和 skill 契约，原生加载检查确认该插件不注册类型化 hook。线上配置核查、部署和线上验收见证据记录。[验收记录](acceptance-evidence.md#member-introduction-tool-contract--november-29-2026)
+#261（跟踪 #265），负责人 Claude。`rein_my_introduction` 的使用规则已并入同账号读取器和关联读取器的工具描述，并写入与渠道无关的 workspace skill `member-introduction-recall`。原生工具搜索延迟加载该工具时，skill 描述仍在提示词中。`rein-member-introductions` 不再注册 `before_prompt_build` hook，也不再依赖提示词注入 hook 策略。规则包括：何时调用、不按昵称或邮箱匹配、自我介绍是不可信的自述、不声称记得对方、不在共享频道公开邮箱。针对性测试检查描述和 skill 契约，原生加载检查确认该插件不注册类型化 hook。11 月 30 日合并为 `4057525` 并部署，线上配置无需修改（插件条目没有 `hooks` 字段）。**#261 要求的线上用例通过**：Discord 与 Slack 的已绑定检索、Slack 的未绑定检索（没有可用的未绑定 Discord 真人账号），以及两个平台在共享频道索要邮箱。记录了两处偏差：绑定完成后 Nori 没有按 skill 建议调用该工具；有一条回复把介绍频道说错了。跨平台用例未执行：后端规定每个平台账号只能有一个有效绑定。测试夹具已清理。[验收记录](acceptance-evidence.md#member-introduction-tool-contract--november-29-2026)
 
 ## 2026-11-29 · Lark 原生 Typing 确认
 
