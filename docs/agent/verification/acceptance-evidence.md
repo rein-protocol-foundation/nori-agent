@@ -1,5 +1,11 @@
 # Acceptance evidence
 
+## Lark native Typing acknowledgement · November 29, 2026
+
+#257, owner Claude (Opus 5.5). Upstream behaviour was reviewed at the pinned OpenClaw commit `4a11f89e`. `extensions/feishu/src/reply-dispatcher.ts` reads `typingIndicator`, which defaults to on. It skips messages created more than two minutes earlier and adds the reaction only once per reply. The reaction targets the triggering message ID, including a new message inside a topic whose reply goes to the topic root (`bot.ts`). `typing.ts` adds and deletes the `Typing` reaction with the receiving account's client. It rethrows the Lark rate-limit and quota codes 99991400, 99991403 and 429 so the typing circuit breaker stops. Other failures do not block the reply. Adding and deleting a reaction use the same `im:message.reactions:write_only` scope that both apps already hold. The `im:message.reactions:read` grant allows the acceptance readback.
+
+The focused Lark routing tests passed locally with a stubbed OpenClaw SDK import, and the scaffold check passed. The full suite runs in CI. Live acceptance is pending.
+
 ## Development-channel agent creation · November 27, 2026
 
 SA2, owner Codex. The reported Slack request to create `cmo` reached the development sandbox, which could neither register an agent nor verify its creation. The parent tool now requests native one-time approval for a specific agent ID and generated directories, then uses the native CLI to register and read back the entry.
