@@ -8,7 +8,7 @@
 
 ## 2026-11-30 · 删除渠道适配器
 
-#262（跟踪 #265），负责人 Claude Opus 5.5。删除已撤回的 `rein-discord` 和从未上线的 `rein-slack` 两个替换原生渠道的适配器，共享隔离核心移到 `packages/isolation-core` 作为库保留。原语回归测试移到 `tests/isolation-core.test.mjs`；router 模型选择测试和订阅网关探针改用原生 Discord 上下文；隐私审计按插件 ID 拒绝 `rein-discord`。合并前核对 OCI 共享网关配置和更新器，均未引用被删插件，无需修改线上配置。本地检查：完整单元测试 1620 项通过、0 项失败、6 项按需跳过（基于含 #266、#267 的 main）；原生订阅探针在默认和 console 模式下均通过。PR #270 已合并并部署为 `bd0ff96`。线上验收通过：两个 `rein_status` 探针正常；Slack 测试账号 @Nori 后收到原生回复，👀 已确认；`#ask-nori` 中的消息由原生 Discord 在 9 秒内回复。Discord 消息经 owner 同意用管理员账号发送，测试消息已删除。[验收记录](acceptance-evidence.md#channel-adapter-removal--november-30-2026) · [删除记录](../requirements/discord-isolation-redesign-zh.md#2026-11-30-删除记录262)
+#262（跟踪 #265），负责人 Claude Opus 5.5。删除已撤回的 `rein-discord` 和从未上线的 `rein-slack` 两个替换原生渠道的适配器，共享隔离核心移到 `packages/isolation-core` 作为库保留。原语回归测试移到 `tests/isolation-core.test.mjs`；router 模型选择测试和订阅网关探针改用原生 Discord 上下文；隐私审计按插件 ID 拒绝 `rein-discord`。合并前核对 OCI 共享网关配置和更新器，均未引用被删插件，无需修改线上配置。本地检查：完整单元测试 1620 项通过、0 项失败、6 项按需跳过（基于含 #266、#267 的 main）；原生订阅探针在默认和 console 模式下均通过。PR #270 已合并并部署为 `bd0ff96`。线上验收通过：两个 `rein_status` 探针正常；Slack 测试账号 @Nori 后收到原生回复，确认表情台账记录 👀 已成功添加；`#ask-nori` 中的消息由原生 Discord 约 9 秒后回复。Discord 消息经 owner 同意用管理员账号发送，测试消息和 Nori 的回复均已删除。[验收记录](acceptance-evidence.md#channel-adapter-removal--november-30-2026) · [删除记录](../requirements/discord-isolation-redesign-zh.md#2026-11-30-删除记录262)
 
 ## 2026-11-29 · 成员自我介绍工具契约
 
