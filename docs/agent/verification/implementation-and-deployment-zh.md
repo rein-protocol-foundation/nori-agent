@@ -1,5 +1,13 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30 · Lark 内部开发群合并（未开启 opt-in）
+
+PR #255（跟踪 #265），由 Claude Opus 5.5 rebase 并合并。分支 rebase 到 `5a4f8be`，合成一个提交（`0811a6b`）。#266、#268、#270 删除的内容没有恢复。独立 Claude 评审通过，没有阻塞问题；它提出的 6 条加固建议只在开启 opt-in 后才有影响，记在 #278。合并前在 OCI 上用 PR 的 router 代码只读加载线上网关配置：校验通过，`assertRuntimeConfig` 通过，router 可以正常创建。`larkDevelopmentGroup` 未设置时，Lark 工具钩子不起作用，也不读取 host 配置。线上配置不需要修改。`node scripts/check.mjs` 和全部 7 项 CI 都通过。PR #255 于 22:04 UTC 合并为 `a7b586b`（用 `--admin`，依单维护者例外）。22:07:49 UTC 部署完成；网关 ready，`rein-router` 已加载，两个 Lark 账号和 Slack 都重连了。
+
+**部署后冒烟：路由正常，回复被上游拦住。** 在 `rein-agent-test`（22:09）和 `Ask Nori(Community)`（22:10）各发一条 `[验收测试 #255]` 并 @Nori，分别进入 `lark-internal` → `main` 和 `lark-community` → `nori-community`，都出现了 `Typing`，但都没有回复。两次运行都在 `bailian-token-plan/deepseek-v4.1-flash:high` 收到 429：“token-plan 1-month quota has been exhausted”，额度 12 月 11 日 16:00 UTC 重置。同样的报错最早出现在 21:23 UTC，当时线上是 `5a4f8be`，早于本次合并；Slack 也受影响。19:54–20:03 UTC 时 Lark 还能正常回复。额度问题已报给 owner 决定。
+
+**opt-in 没有开启，是否开启由 owner 决定。** 按现在的线上配置也开不了：线上内部群都有 `rein-lark-workspace` 提供的逐群 Lark 工具白名单，生成候选配置会报 `lark_development_legacy_group_policy_required`；而且工具钩子会让所有 Lark 群失去这些工具。修复记在 #278。开启方案（改哪些字段、备份、验收、回滚）已发给协调者。[Runbook](../runbooks/lark-development.md) · [验收记录](acceptance-evidence.md#lark-internal-development--november-29-2026)
+
 ## 2026-11-30 · Discord 社区回复指引迁入 workspace
 
 #259（插件整治 #265），负责人 Claude。**线上验收通过。** PR #268（`7e44bc4`）删除了 rein-router 中的社区提示词 hook 和对 provider `messages` 的改写。始终生效的公开事实和适用于所有社区回复的语气写在社区 `AGENTS.md` 模板里；较长的参考资料和追问规则放在共享 skill `rein-foundation-operations`。线上基线于 09:48–09:54 UTC 录制。09:55:50 UTC 在合并前持更新器锁，把 root 所有的社区 seed `AGENTS.md` 替换为该模板。备份与回滚：`/var/lib/nori-updater/config-backups/community-agents-259-20261130T095550Z/`。这项改动不要再次替换 seed。20:29–20:33 UTC 在 `23e0cb2`（已包含 #268）上用同样 8 个问题复测，得分 8/8，基线也是 8/8，没有退化。两次都用忽略否定式“已经办过”的评分器；用 #268 版评分器，复测为 7/8，差的一项是误判。遗留：`rein-router` 的 `hooks.allowPromptInjection` 仍是默认值（允许），在下一次计划内的网关重启时设为 `false`。[验收记录](acceptance-evidence.md#discord-community-reply-guidance--november-30-2026)
