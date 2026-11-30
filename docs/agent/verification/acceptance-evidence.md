@@ -135,6 +135,15 @@ SA2 / PR #255, owner Codex. Commit `9851f7c` passed 66 focused local tests, scaf
 
 Status: implementation verified, not deployed by this task; real-user acceptance pending. The remaining prerequisites are an authorized rollout of the code and the [gateway configuration candidate](../runbooks/lark-development.md), with worker repository/credential access checked. Next: the operator manually @mentions Nori with the Sam task, verifies the worker result in the originating conversation, and confirms an unmentioned reply does not trigger work. No Lark message or Sam task was sent during this fix.
 
+**Merge and deploy on November 30, 2026, without the opt-in.** Rebased as `0811a6b`, reviewed by an independent Claude agent (approve, no blocking findings; hardening in #278), merged as `a7b586b` and deployed at 22:07:49 UTC. Before merge, the PR's router code loaded the live gateway config read-only on OCI. It validated and passed `assertRuntimeConfig`, and the Lark hook stayed inert with `larkDevelopmentGroup` unset. After deploy, both Lark apps reconnected and `rein-router` loaded.
+
+| Case | Readback |
+| --- | --- |
+| Internal `rein-agent-test`, mention, 22:09:11 UTC | Admitted on `lark-internal` and dispatched to `main`. `Typing` appeared. The run reached `rein-magpie` and ended with a 429: Bailian token-plan 1-month quota exhausted. No reply. |
+| Community `Ask Nori(Community)`, mention, 22:10:55 UTC | Admitted on `lark-community` and dispatched to `nori-community`. `Typing` appeared. The same 429 occurred. No reply. |
+
+The quota error predates this merge: it first appeared at 21:23 UTC on `5a4f8be` and also affects Slack. Replies need the quota reset (December 11, 16:00 UTC) or an owner-approved route change. **The opt-in cannot be enabled on the live layout.** The internal groups carry exact `rein-lark-workspace` tool allows. Generating the candidate fails with `lark_development_legacy_group_policy_required`, and the hook would block those tools in every Lark group. See #278. The Sam task and the sandbox worker remain unaccepted.
+
 ## Development-channel agent creation · November 27, 2026
 
 SA2, owner Codex. The reported Slack request to create `cmo` reached the development sandbox, which could neither register an agent nor verify its creation. The parent tool now requests native one-time approval for a specific agent ID and generated directories, then uses the native CLI to register and read back the entry.
