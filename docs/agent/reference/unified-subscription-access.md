@@ -738,6 +738,28 @@ node scripts/restart-resume-hold.mjs list
 node scripts/restart-resume-hold.mjs clear --all
 ```
 
+**Host continuations (#344).** OpenClaw 2026.11 runs two kinds of turn as internal session events
+with no sender: ACP parent-relay follow-ups (`inputProvenance.sourceTool: "task"`) and plugin wakes
+such as the continuation review (`"plugin"`). Each one runs on the session's stored runtime
+model, which can be a Magpie member name or the route a human turn was granted. For these two
+kinds only, rein-router keeps that model when native turns may use it, and otherwise uses
+`defaultRoute`, or the first route native turns may use. They never get an admin route. They
+get a development route only if an operator lists it for that agent in `nativeAgentRoutes`, the
+same grant cron turns use. A turn that carries a sender never qualifies.
+
+If the turn can't reach any model, it ends silently with a local `NO_REPLY` and no gateway or
+model call is made. That covers an unknown model id, and an unavailable gateway when the stored
+model is unknown or a route native turns may use. It applies to Magpie turns only.
+Otherwise OpenClaw would post "Your message could not be sent … (blocked by rein-router)" in the
+thread. A refusal of a real route, such as a stored restricted route on an agent with no native
+route, stays visible.
+
+Slack interactive events (buttons, shortcuts, modals) and presence events also arrive as
+sender-less `plugin` turns, so they follow the same rule. They gain no better route than the
+user's own message would. Each such turn logs `rein_router_run_budget {"event":"internal-turn-silenced",…}` with
+the reason and source. Cron, restart and other native turns keep their configured model and get
+the visible refusal.
+
 Once a limit trips, every further tool call is blocked. The block message tells the model to
 stop investigating the host and to tell the user what it finished, what is left and, for a tool
 failure, the error. The model gets `finalModelCalls` more calls to write that reply. Any call
