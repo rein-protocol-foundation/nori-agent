@@ -47,7 +47,7 @@ test('rein_task status returns the captured final reply tail only for the owner 
   finalReplies.accept({ runId: 'native-run', sessionKey: 'agent:codex:acp:child', stream: 'lifecycle',
     data: { phase: 'end', terminalReply: { disposition: 'visible', text: 'Working on it... FINAL: done' } } });
   const status = await f.call({ action: 'status', task: 'native-run' });
-  assert.deepEqual(status.finalReply, { text: ' FINAL: done', truncatedFromStart: true, totalChars: 28 });
+  assert.deepEqual(status.finalReply, { text: 'FINAL: done', truncatedFromStart: true, totalChars: 28 });
   // A reply captured for another child session never attaches to this task.
   finalReplies.accept({ runId: 'native-run', sessionKey: 'agent:codex:acp:other', stream: 'lifecycle',
     data: { phase: 'end', terminalReply: { disposition: 'visible', text: 'foreign' } } });
