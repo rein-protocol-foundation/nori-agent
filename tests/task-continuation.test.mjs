@@ -1647,75 +1647,86 @@ test('gateway start wakes only the ordinary waiting Flow when the same owner als
   await f.runtime.gatewayStop();
 });
 
-test('a non-human follow-up after a delivered managed report is suppressed only while that report owns the conclusion', async () => {
-  let now = 1000;
+async function reportedSession(transport = { post: async () => ({ ts: '19.123' }), lookup: async () => ({}) }) {
+  const time = { now: 1000 };
   const f = fixture();
-  f.dependencies.clock = () => now;
-  f.dependencies.reportTransport = { post: async () => ({ ts: '19.123' }), lookup: async () => ({}) };
+  f.dependencies.clock = () => time.now;
+  f.dependencies.reportTransport = transport;
   await f.restart();
   const prepared = await f.prepare();
   await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
-  now = 2000;
-  const done = await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
-    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' });
-  assert.equal(done.nativeStatus, 'succeeded');
-  const ctx = { channelId: 'slack', accountId: origin.accountId, conversationId: origin.to, sessionKey: src.sessionKey };
-  const wake = { to: origin.to, content: 'First heartbeat alert: ... Here are the results, restated.' };
-  // The human request that started the task is still active: its own replies pass.
-  assert.equal(await f.runtime.reportedFollowUpSending(wake, ctx), undefined);
+  // The requester's turn ends; the completion arrives in a native announce turn.
   f.runtime.agentEnd({}, f.context);
-  now = 125_000; // past the overlap grace of the human turn that started the task
-  assert.equal((await f.runtime.reportedFollowUpSending(wake, ctx)).cancel, true);
-  // Other sessions, accounts and conversations are untouched.
-  assert.equal(await f.runtime.reportedFollowUpSending(wake, { ...ctx, sessionKey: 'agent:main:slack:channel:other' }), undefined);
-  assert.equal(await f.runtime.reportedFollowUpSending(wake, { ...ctx, accountId: 'other' }), undefined);
-  assert.equal(await f.runtime.reportedFollowUpSending(wake, { ...ctx, conversationId: 'channel:OTHER' }), undefined);
-  // The ownership window ends.
-  now = 2000 + 30 * 60_000;
-  assert.equal(await f.runtime.reportedFollowUpSending(wake, ctx), undefined);
-  // A later human turn ends it as well.
-  now = 130_000;
-  assert.equal((await f.runtime.reportedFollowUpSending(wake, ctx)).cancel, true);
-  Object.assign(f.context, { runId: 'later-human' });
+  time.now = 2000;
+  Object.assign(f.context, { runId: 'native-announce', trigger: 'heartbeat', senderId: undefined, requesterSenderId: undefined,
+    inputProvenance: { kind: 'inter_session', sourceTool: 'subagent_announce', sourceSessionKey: 'agent:main:subagent:child' } });
   await f.runtime.beforeAgentRun({}, f.context);
+  const review = await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' }).catch(error => error);
   f.runtime.agentEnd({}, f.context);
-  assert.equal(await f.runtime.reportedFollowUpSending(wake, ctx), undefined);
+  const ctx = { channelId: 'slack', accountId: origin.accountId, conversationId: origin.to, sessionKey: src.sessionKey };
+  const send = (content = 'First heartbeat alert: ... the results, restated.', over = {}) =>
+    f.runtime.reportedFollowUpSending({ to: origin.to, content }, { ...ctx, ...over });
+  return { f, time, prepared, review, ctx, send };
+}
+
+test('a wake reply after a delivered managed report is suppressed while the report owns the conclusion', async () => {
+  const { f, time, review, send } = await reportedSession();
+  assert.equal(review.nativeStatus, 'succeeded', String(review));
+  time.now = 3000;
+  assert.equal((await send()).cancel, true);
+  // Other sessions, accounts and conversations are untouched.
+  assert.equal(await send(undefined, { sessionKey: 'agent:main:slack:channel:other' }), undefined);
+  assert.equal(await send(undefined, { accountId: 'other' }), undefined);
+  assert.equal(await send(undefined, { conversationId: 'channel:OTHER' }), undefined);
+  assert.equal(await send(undefined, { channelId: 'discord' }), undefined);
+  // The ownership window ends.
+  time.now = 2000 + 10 * 60_000;
+  assert.equal(await send(), undefined);
+  // A restarted controller never suppresses for a report it did not create.
+  time.now = 3000;
+  await f.restart();
+  f.runtime.agentEnd({}, f.context);
+  assert.equal(await send(), undefined);
 });
 
-test('a follow-up stays visible while another Flow in the session still needs a model-written report', async () => {
-  let now = 1000;
-  const f = fixture();
-  f.dependencies.clock = () => now;
-  f.dependencies.reportTransport = { post: async () => ({ ts: '20.123' }), lookup: async () => ({}) };
-  await f.restart();
-  const prepared = await f.prepare();
-  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
-  now = 2000;
-  await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
-    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' });
-  await f.call({ action: 'begin', goal: 'Draft a volunteer schedule', criteria: 'One week, two shifts', runtime: 'subagent' });
-  f.runtime.agentEnd({}, f.context);
-  now = 3000;
-  const ctx = { channelId: 'slack', accountId: origin.accountId, conversationId: origin.to, sessionKey: src.sessionKey };
-  assert.equal(await f.runtime.reportedFollowUpSending({ to: origin.to, content: 'Schedule ready' }, ctx), undefined);
+test('any human message after the task began keeps later replies visible, including one injected into a running turn', async () => {
+  const { f, time, send } = await reportedSession();
+  time.now = 2500;
+  // OpenClaw injected a follow-up question into the active run: no new run starts.
+  f.runtime.messageReceived({ content: 'can you also check X?' }, { channelId: 'slack', accountId: origin.accountId, sessionKey: src.sessionKey });
+  time.now = 3000;
+  assert.equal(await send('Here is X.'), undefined);
 });
 
-test('the final reply of a human turn that overlapped the report is not suppressed', async () => {
-  let now = 1000;
-  const f = fixture();
-  f.dependencies.clock = () => now;
-  f.dependencies.reportTransport = { post: async () => ({ ts: '21.123' }), lookup: async () => ({}) };
-  await f.restart();
-  const prepared = await f.prepare();
-  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
-  now = 2000;
-  await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
-    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' });
-  now = 2500;
-  f.runtime.agentEnd({}, f.context); // the human turn ends after the report, then delivers
-  const ctx = { channelId: 'slack', accountId: origin.accountId, conversationId: origin.to, sessionKey: src.sessionKey };
-  now = 2600;
-  assert.equal(await f.runtime.reportedFollowUpSending({ to: origin.to, content: 'Unrelated answer' }, ctx), undefined);
-  now = 2500 + 120_000;
-  assert.equal((await f.runtime.reportedFollowUpSending({ to: origin.to, content: 'Late wake' }, ctx)).cancel, true);
+test('an active or just-ended human turn keeps its reply visible', async () => {
+  const { f, time, send } = await reportedSession();
+  time.now = 2500;
+  Object.assign(f.context, { runId: 'human-again', trigger: 'user', senderId: src.senderId, requesterSenderId: src.senderId, inputProvenance: undefined });
+  await f.runtime.beforeAgentRun({}, f.context);
+  assert.equal(await send('Answer to a new question'), undefined);
+  f.runtime.agentEnd({}, f.context);
+  assert.equal(await send('Late final delivery of that answer'), undefined);
+});
+
+test('a pending report suppresses wakes; a rejected one and other unreported Flows do not', async () => {
+  const pending = await reportedSession({ post: async () => { throw Error('lost ack'); }, lookup: async () => ({}) });
+  assert.equal(pending.review.phase, 'awaiting_slack_receipt');
+  pending.time.now = 3000;
+  assert.equal((await pending.send()).cancel, true);
+  const rejected = await reportedSession({ post: async () => ({ rejected: 'not_in_channel' }), lookup: async () => ({}) });
+  rejected.time.now = 3000;
+  assert.equal(await rejected.send(), undefined);
+  const mixed = await reportedSession();
+  const binding = mixed.f.tasks.async.managedFlows.bindSession();
+  await binding.createManaged({ controllerId: 'rein/task-continuation', goal: 'Another task', status: 'waiting',
+    stateJson: { ...structuredClone(mixed.f.flows.get(mixed.prepared.flowId).stateJson), slackReport: undefined, phase: 'running', createdAt: 1500 } });
+  mixed.time.now = 3000;
+  assert.equal(await mixed.send('Another task finished'), undefined);
+});
+
+test('the continuation plugin registers the follow-up hooks', async () => {
+  const source = await import('node:fs').then(fs => fs.readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8'));
+  assert.match(source, /api\.on\('message_sending', continuation\.reportedFollowUpSending\)/);
+  assert.match(source, /api\.on\('message_received', continuation\.messageReceived\)/);
 });

@@ -432,15 +432,17 @@ would repeat the conclusion (#298). The `message_sending` hook therefore cancels
 Slack message in that session while a managed report owns the conclusion. It
 applies only when all of the following hold:
 
-- The report has a receipt or is still awaiting one.
-- It was created after the last human turn started.
-- It is less than 30 minutes old.
-- No human turn in the session is active, or ended after the report within the
-  last two minutes.
+- The report has a receipt or is still awaiting one; it is not rejected or closed.
+- It is less than 10 minutes old.
+- It was created by the running controller. A restart forgets human activity, so
+  older reports are never used.
+- No human message has arrived in the session since its Flow began. This is tracked
+  through `message_received`, so it includes a message injected into a running turn.
+- No human turn is active, or ended after the report within the last two minutes.
 - No other Flow in the session still needs a model-written report.
 
-Human replies, other sessions, other conversations and other accounts are
-unaffected.
+Other sessions, conversations and accounts are unaffected. A notice from an
+unmanaged background task in the same session within the window is also cancelled.
 
 Run `node scripts/verify-acp-settlement.mjs --slack-report-restart` to exercise
 two real local Gateway processes with synthetic Slack. The first receives a

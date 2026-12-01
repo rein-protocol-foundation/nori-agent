@@ -45,10 +45,17 @@ const publishedTerminalReceipt = (task, run) => {
 
 /** Native managed Flow controller. The Flow revision fences work and Slack report updates. */
 export function createTaskContinuation({ config, tasks, subagent, system, session, authorize, isNativeChild, confirmedReplacement = () => undefined, clock = Date.now, logger, reportTransport, retainedSummaries, events, writeFileWithinRoot, readFileWithinRoot }) {
-  const turns = new Map(), invocations = new Map(), admissions = new Map(), humanTurnAt = new Map(), humanTurnEndAt = new Map();
-  // A delivered or pending managed report owns the conclusion for this long. A later
-  // human turn, or another Flow that still needs a model-written report, ends it early.
-  const REPORT_FOLLOW_UP_WINDOW_MS = 30 * 60_000;
+  const turns = new Map(), invocations = new Map(), admissions = new Map(), humanActivityAt = new Map(), humanTurnEndAt = new Map();
+  // A delivered or pending managed report owns the conclusion for this long. Any human
+  // message after its Flow began, or another Flow that still needs a model-written
+  // report, ends it early. Activity is in memory, so a restarted controller only
+  // suppresses for reports it created itself.
+  const REPORT_FOLLOW_UP_WINDOW_MS = 10 * 60_000, controllerStartedAt = clock();
+  const noteHuman = (map, sessionKey) => {
+    const now = clock();
+    for (const [key, at] of map) if (now - at > REPORT_FOLLOW_UP_WINDOW_MS) map.delete(key);
+    map.set(sessionKey, now);
+  };
   const selected = ctx => ctx.agentId === config.channel.agentId && !isNativeChild(ctx);
   const flowsFor = sessionKey => tasks.async.managedFlows.bindSession({ sessionKey });
   const runsFor = sessionKey => tasks.async.runs.bindSession({ sessionKey, agentId: config.channel.agentId });
@@ -664,17 +671,26 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     // Native wakes (requester settle, heartbeat, restart sentinel) can run another model
     // turn after the review turn returned NO_REPLY. Their text is not the reviewed report,
     // so the same-run rule above misses it, and heartbeat delivery skips that hook.
+    // Inbound observation covers messages that OpenClaw injects into an active run,
+    // which start no run of their own and never reach before_agent_run.
+    messageReceived(_event, ctx) {
+      if (ctx.channelId === 'slack' && ctx.sessionKey && ctx.accountId === config.channel.accountId)
+        noteHuman(humanActivityAt, ctx.sessionKey);
+    },
     async reportedFollowUpSending(event, ctx) {
       if (!reportTransport || ctx.channelId !== 'slack' || !ctx.sessionKey || ctx.accountId !== config.channel.accountId) return;
       const now = clock();
       for (const turn of turns.values()) if (turn.human && turn.sessionKey === ctx.sessionKey) return;
       const flows = await ownList(ctx.sessionKey);
       if (flows.some(flow => !terminalFlow(flow) && !flow.stateJson.slackReport)) return;
-      const since = humanTurnAt.get(ctx.sessionKey) ?? 0, humanEnded = humanTurnEndAt.get(ctx.sessionKey) ?? 0;
+      const lastHuman = humanActivityAt.get(ctx.sessionKey) ?? 0, humanEnded = humanTurnEndAt.get(ctx.sessionKey) ?? 0;
       const owner = flows.find(flow => {
         const report = flow.stateJson.slackReport;
         return report && !report.abandoned && !report.rejected && (report.receipt || flow.stateJson.phase === 'awaiting_slack_receipt') &&
-          report.createdAt > since && now - report.createdAt < REPORT_FOLLOW_UP_WINDOW_MS &&
+          report.createdAt >= controllerStartedAt && now - report.createdAt < REPORT_FOLLOW_UP_WINDOW_MS &&
+          // Any human message after the task began, including one injected into a running
+          // turn without a new run, means a reply may answer that person.
+          lastHuman <= (flow.stateJson.createdAt ?? report.createdAt) &&
           // A human turn that overlapped the report may still be delivering its final reply.
           !(humanEnded >= report.createdAt && now - humanEnded < 120_000) &&
           (!ctx.conversationId || !flow.requesterOrigin?.to || flow.requesterOrigin.to.toLowerCase() === String(ctx.conversationId).toLowerCase());
@@ -702,7 +718,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         (ctx.inputProvenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(ctx.inputProvenance.sourceTool));
       if (!human && !native) return;
       if (human && !await authorize(ctx)) return;
-      if (human) humanTurnAt.set(ctx.sessionKey, clock());
+      if (human) noteHuman(humanActivityAt, ctx.sessionKey);
       for (const [runId, turn] of turns) if (clock() - turn.at > 3_600_000) turns.delete(runId);
       turns.set(ctx.runId, { human, source: { runId: ctx.runId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,
         agentId: ctx.agentId, channel: ctx.channel, accountId: ctx.accountId, senderId: ctx.senderId,
@@ -1116,7 +1132,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       await retainedSummaries?.close();
     },
     agentEnd(_event, ctx) {
-      if (turns.get(ctx.runId)?.human) humanTurnEndAt.set(ctx.sessionKey, clock());
+      if (turns.get(ctx.runId)?.human) noteHuman(humanTurnEndAt, ctx.sessionKey);
       turns.delete(ctx.runId);
       for (const [key, value] of invocations) if (value.runId === ctx.runId) invocations.delete(key);
       // Only Slack or reconciled Slack history can acknowledge a managed report.
