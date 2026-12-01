@@ -1567,7 +1567,9 @@ test('a human can resend an unconfirmed report or close it without sending', asy
     assert.equal((await f.call(review)).phase, 'awaiting_slack_receipt');
     assert.equal((await f.call({ action: 'status', flow: review.flow })).slackReport.waitingReason, 'slack_history_unavailable');
     fail = false;
-    const result = await f.call({ action, flow: review.flow });
+    if (action === 'retry_delivery')
+      await assert.rejects(f.call({ action, flow: review.flow }), /acceptDuplicateRisk/);
+    const result = await f.call({ action, flow: review.flow, ...(action === 'retry_delivery' ? { acceptDuplicateRisk: true } : {}) });
     if (action === 'retry_delivery') {
       assert.equal(result.nativeStatus, 'succeeded');
       assert.equal(sends.length, 2);
@@ -1580,4 +1582,45 @@ test('a human can resend an unconfirmed report or close it without sending', asy
       assert.equal(sends.length, 1);
     }
   }
+});
+
+test('another authorized member can inspect and close a report after the requester loses access', async () => {
+  const sends = [];
+  let aliceAllowed = true;
+  const f = fixture();
+  f.dependencies.authorize = async source => source.senderId === 'UBOB0001' || aliceAllowed;
+  f.dependencies.reportTransport = {
+    post: async args => { sends.push(args); throw Error('lost ack'); },
+    lookup: async () => ({}),
+  };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
+  await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' });
+  aliceAllowed = false;
+  Object.assign(f.context, { runId: 'bob-run', senderId: 'UBOB0001', requesterSenderId: 'UBOB0001' });
+  await f.runtime.beforeAgentRun({}, f.context);
+  assert.equal((await f.call({ action: 'status', flow: prepared.flowId })).phase, 'awaiting_slack_receipt');
+  const before = structuredClone(f.flows.get(prepared.flowId));
+  await assert.rejects(f.call({ action: 'retry_delivery', flow: prepared.flowId, acceptDuplicateRisk: true }), /authority_unavailable/);
+  assert.deepEqual(f.flows.get(prepared.flowId), before);
+  const closed = await f.call({ action: 'stop', flow: prepared.flowId });
+  assert.equal(closed.phase, 'report_unconfirmed');
+  assert.equal(sends.length, 1);
+});
+
+test('a Slack receipt survives a concurrent write to the same Flow', async () => {
+  let f;
+  const { f: fx, review } = await reviewedSlackFlow({ post: async () => {
+    // Another writer (for example a lifecycle fact) bumps the revision mid-post.
+    const flow = f.flows.get(review.flow);
+    Object.assign(flow, { revision: flow.revision + 1, stateJson: { ...flow.stateJson, lifecycleNote: 'concurrent' } });
+    return { ts: '18.123' };
+  } });
+  f = fx;
+  const done = await f.call(review);
+  assert.equal(done.nativeStatus, 'succeeded');
+  assert.equal(f.flows.get(review.flow).stateJson.lifecycleNote, 'concurrent');
+  assert.deepEqual(done.delivery, { channel: src.chatId, thread: origin.threadId, ts: '18.123' });
 });

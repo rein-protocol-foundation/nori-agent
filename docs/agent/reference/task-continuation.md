@@ -409,8 +409,10 @@ Slack responses fall into four classes:
 
 A human turn has two exits from a waiting report. `retry_delivery` resends after a
 rejection, or after recovery could not confirm the first post. In the second case
-the original message may already be visible, so check the thread first. `stop`
-closes the Flow without another send. The Flow fails with phase
+the original message may already be visible. The user checks the thread first, and
+the call must pass `acceptDuplicateRisk: true`. A resend still requires the original
+requester's current authority. `stop` is available to any authorized member, even
+after the requester has lost access. It closes the Flow without another send. The Flow fails with phase
 `report_unconfirmed`, keeps the reviewed text and shows delivery
 `unconfirmed_closed`. A report awaiting its receipt never wakes the owner's model
 on gateway start.
@@ -419,6 +421,9 @@ The bot token needs `chat:write`, plus `channels:history` for public channels or
 `groups:history` for private channels. Recovery uses `auth.test`, and
 `conversations.replies` or `conversations.history`. A missing history scope keeps
 the report waiting until a human chooses one of the exits above.
+
+A receipt that arrives while another writer changes the Flow is saved on the
+latest revision, as long as the report identity still matches.
 
 Run `node scripts/verify-acp-settlement.mjs --slack-report-restart` to exercise
 two real local Gateway processes with synthetic Slack. The first receives a
