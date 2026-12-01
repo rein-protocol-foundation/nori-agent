@@ -1,5 +1,30 @@
 # Acceptance evidence
 
+## Participant stop on rein-run-stop · December 1, 2026
+
+#309 (PR #313, merged as `3113604` at 03:06:38 PST; the updater deployed it at 03:09 PST on OpenClaw v2026.11.13). Owner Claude Opus 5.5. **Live acceptance passed.** All times are PST.
+
+| Step | Time | Evidence |
+| --- | --- | --- |
+| Checks before the change | 03:11 | `check-token-burn.sh 15`: `STATUS=OK`, 0 calls. `check-wake-282.sh`: `STATUS=HEALTHY`. Updater `status.json`: `updated`, revision `3113604`. |
+| Config change under `update.lock` | 03:12:25–03:12:27 | Backup `/var/lib/nori-updater/config-backups/run-stop-309-20261201T111225Z`, including `rollback.sh`. A JSON comparison showed only `plugins.allow`, `plugins.load.paths` and `plugins.entries.rein-run-stop` changed. Native 11.13 `openclaw config validate` passed on the candidate. The file was installed atomically with the original owner and mode. |
+| Hot reload | 03:12:29–03:12:30 | `Plugin replacement applied: rein-run-stop`, then `config hot reload applied`. No restart. |
+| Checks after the change | 03:13 | Token `STATUS=OK`; wake `STATUS=HEALTHY`. |
+| Attempt 1, `[验收测试 #309]` slow request (8 × `sleep 15 && date` via `exec`, no background work) | 03:13:12–03:17:23 | No stop was sent. I waited for a `model-fetch` log line that 11.13 does not emit at this log level. The run finished normally: 17 calls, 638,767 tokens, token check `OK`. This attempt is not counted as acceptance. |
+| Attempt 2, same request with the `[验收测试 #309]` prefix as the thread root, from the lead test account (`U0C4V074CTW`) in `#rein-agent-test` | root 03:17:41, run started 03:17:47 | Magpie calls at 03:17:48 and 03:18:12; first `exec` milestone at 03:18:12. |
+| `<@Nori> stop` in that thread | posted 03:18:26.97 | The message is exactly `@Nori stop`. A prefix would stop it from matching a stop word, so the prefix is on the thread root. |
+| Plugin request | 03:18:28.09 | `rein_run_stop {"phase":"request","activeRun":true,"stoppedTasks":0,"failedTasks":0,"senderId":"U0C4V074CTW"}` |
+| Run aborted | 03:18:29.10 | `rein_run_stop {"phase":"run","trigger":"fallback","activeRun":true,"aborted":true}`, then `lane task error … error="agent run aborted"` (lane duration 42,089 ms) and `model fallback chain stopped: reason=caller_signal_aborted`. That is 2.1 s after the stop was posted and 1.0 s after the plugin received it. |
+| Acknowledgement | 03:18:29.32 | `delivered reply to channel:C0C4L0YN814` ("⚙️ Stopping the current run."). No model turn answered the stop. |
+| Model calls after the stop | 03:18:24 → 03:20:00 | The one Magpie call in flight (started 03:18:23) ended `499` with 0 tokens. No calls followed, and the thread's session logged nothing more. |
+| Checks after acceptance | 03:20 | `check-token-burn.sh 15`: `STATUS=OK`, 20 calls, 706,477 tokens (attempt 1 included), `non200=1` (the cancelled call). `check-wake-282.sh`: `STATUS=HEALTHY`, `wake_turns=0`. |
+
+**Trigger:** the abort fired from the 1 s fallback, 0.2 s before Slack confirmed the acknowledgement. The acknowledgement still arrived. As designed, the fallback delays the brake by at most 1 s.
+
+**Rollback:** run the backup's `rollback.sh` as root under the updater lock. Hot reload removes the plugin.
+
+**Not covered:** child agents started from a thread are not cancelled on 11.13, because `api.runtime.tasks` was removed. The request in this test started none. The owner's native stop still covers them; upstream openclaw/openclaw#209882 tracks native abort-only authorization.
+
 ## Continuation on the plugin sqlite FlowStore · December 1, 2026
 
 #296 PR-2 (#307, merged as `24b5ca6`, deployed by the updater at 00:04 PST). Owner Claude Opus 5.5. **Live cutover and acceptance passed.** All times are PST.
