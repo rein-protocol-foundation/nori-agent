@@ -5,7 +5,9 @@ import { buildChannelInboundEventContext } from '../vendor/openclaw/src/plugin-s
 import { hasControlCommand } from '../vendor/openclaw/src/plugin-sdk/command-detection.js';
 import { isAbortRequestText } from '../vendor/openclaw/src/plugin-sdk/command-primitives-runtime.js';
 import { stripSlackMentionsForCommandDetection } from '../vendor/openclaw/extensions/slack/src/monitor/commands.js';
-import { createDecisionProvider } from '../vendor/openclaw/extensions/typesafe/src/decisions.js';
+// 11.13 exposes only the V2 prepared provider (vendor/openclaw/extensions/typesafe/src/decisions.ts:108).
+import { createPreparedDecisionProvider } from '../vendor/openclaw/extensions/typesafe/src/decisions.js';
+import typesafeManifest from '../vendor/openclaw/extensions/typesafe/openclaw.plugin.json' with { type: 'json' };
 import { createSlackParticipation, validateParticipationPolicy } from '../plugins/rein-router/slack-participation.mjs';
 import { isSlackMessageId, isSlackReviewerId } from '../plugins/rein-router/slack-participation-evidence.mjs';
 import { readPrivateJson, writePrivateJson } from './slack-participation-review.mjs';
@@ -58,7 +60,9 @@ export function projectSlackReadback(input) {
 export async function runSlackReadbackShadow(input, { allowPaidJev = false, apiKey } = {}) {
   const { policy, scope, model, messageId, ctx } = projectSlackReadback(input);
   const configured = allowPaidJev && typeof apiKey === 'string' && Boolean(apiKey.trim());
-  const provider = configured ? createDecisionProvider(() => ({ apiKey, timeoutMs: policy.timeoutMs })) : undefined;
+  const provider = configured ? createPreparedDecisionProvider(() => ({ apiKey, timeoutMs: policy.timeoutMs })) : undefined;
+  // V2 executors receive the host-prepared catalog model and auth (vendor/openclaw/src/decisions/provider-context.ts:9).
+  const catalogModel = typesafeManifest.modelCatalog.providers.typesafe.models.find(entry => entry.id === model);
   let hostedCalls = 0;
   let providerResult = null;
   const participation = createSlackParticipation({
@@ -67,8 +71,10 @@ export async function runSlackReadbackShadow(input, { allowPaidJev = false, apiK
     decisions: provider ? { async evaluate(batch, { signal, timeoutMs }) {
       if (hostedCalls !== 0) fail();
       hostedCalls++;
-      const result = await provider.evaluate(batch, { model, agentId: scope.agentId, signal,
-        deadlineMonotonicMs: performance.now() + timeoutMs });
+      if (!catalogModel) return { status: 'unavailable', reason: 'unsupported-input' };
+      const result = await provider.evaluate(batch, { model: { ...catalogModel, provider: 'typesafe' } as never,
+        config: {}, agentId: scope.agentId, auth: { apiKey, mode: 'api-key' }, signal,
+        deadlineMonotonicMs: performance.now() + timeoutMs, isAdmissible: () => !signal.aborted });
       providerResult = result.status === 'ok' ? { status: 'ok',
         model: typeof result.result.model === 'string' ? modelId.exec(result.result.model)?.[1] ?? null : null,
         usage: result.result.usage } : { status: 'unavailable', reason: result.reason };

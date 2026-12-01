@@ -10,6 +10,7 @@ import { parseFeishuMessageEvent } from '../../vendor/openclaw/extensions/feishu
 import { resolveFeishuGroupSenderActivationIngressAccess, resolveFeishuGroupToolPolicy,
   resolveFeishuReplyPolicy } from '../../vendor/openclaw/extensions/feishu/src/policy.js';
 import { FeishuConfigSchema } from '../../vendor/openclaw/extensions/feishu/src/config-schema.js';
+import { resolveFeishuSessionConversation } from '../../vendor/openclaw/extensions/feishu/src/session-conversation.js';
 
 const [path, development, community, other, sender, outsider] = process.argv.slice(2);
 const cfg = JSON.parse(readFileSync(path, 'utf8'));
@@ -18,6 +19,9 @@ FeishuConfigSchema.parse(cfg.channels.feishu);
 const registry = createEmptyPluginRegistry();
 registry.channels.push({ pluginId: 'feishu', source: 'native-policy-fixture', plugin: { id: 'feishu',
   groups: { resolveToolPolicy: resolveFeishuGroupToolPolicy },
+  // 11.13: a loaded plugin owns its session-key grammar; the bundled topic/sender fallback applies only
+  // when no plugin is registered (vendor/openclaw/src/channels/plugins/session-conversation.ts:164-167; real plugin wires it at extensions/feishu/src/channel.ts:1531).
+  messaging: { resolveSessionConversation: resolveFeishuSessionConversation },
   config: { listAccountIds: config => Object.keys(config.channels.feishu.accounts) },
 } } as typeof registry.channels[number]);
 setActivePluginRegistry(registry);

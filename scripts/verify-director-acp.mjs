@@ -49,9 +49,12 @@ writeFileSync(join(fixture, 'openclaw.plugin.json'), JSON.stringify({ id: 'rein-
 const config = {
   gateway: { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'synthetic-acp-probe-token' } },
   models: { catalogRefresh: { enabled: false }, providers: { fixture: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'synthetic', api: 'openai-completions', models: [{ id: 'fixture-model', name: 'Fixture', contextWindow: 32768, maxTokens: 1024, input: ['text'], reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } },
-  agents: { defaults: { workspace, skipBootstrap: true, model: { primary: 'fixture/fixture-model' }, compaction: { memoryFlush: { enabled: false } }, subagents: { runTimeoutSeconds: 45 } }, list: [
-    { id: 'director-control', default: true, sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, allow: ['sessions_spawn', 'subagents', 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'] } }, { id: 'codex', workspace },
-  ] },
+  // 11.13: agents.list and entry `default` markers are retired (vendor/openclaw/src/commands/doctor/shared/legacy-config-migrations.runtime.entries.ts:91-107);
+  // explicit ownership + systemAgent is what Doctor materializes for the old default (src/config/legacy.default-agent-roles.ts:151).
+  agents: { ownership: 'explicit', defaults: { workspace, skipBootstrap: true, systemAgent: { agentId: 'director-control' }, model: { primary: 'fixture/fixture-model' }, compaction: { memoryFlush: { enabled: false } }, subagents: { runTimeoutSeconds: 45 } }, entries: {
+    'director-control': { sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, allow: ['sessions_spawn', 'subagents', 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'] } }, codex: { workspace },
+  } },
+  bindings: [{ agentId: 'director-control', match: { channel: 'slack' } }],
   acp: { enabled: true, backend: 'rein-acp-fixture', defaultAgent: 'codex', allowedAgents: ['codex'] },
   commands: { allowFrom: { slack: [] } }, channels: { slack: { enabled: true } },
   memory: { search: { enabled: false } },
