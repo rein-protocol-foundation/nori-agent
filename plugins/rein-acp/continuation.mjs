@@ -53,7 +53,7 @@ const MODE_STATUS = { setWaiting: 'waiting', finish: 'succeeded', fail: 'failed'
 /** Managed Flow controller. The Flow revision fences work and Slack report updates.
  * Storage, wakes and native run control go through the FlowStore, Waker and RunControl
  * adapters; without explicit adapters they use the native TaskFlow runtime (`tasks`). */
-export function createTaskContinuation({ config, tasks, subagent, system, session, authorize, isNativeChild, confirmedReplacement = () => undefined, clock = Date.now, logger, reportTransport, retainedSummaries, events, writeFileWithinRoot, readFileWithinRoot,
+export function createTaskContinuation({ config, tasks, subagent, system, session, authorize, isNativeChild, confirmedReplacement = () => undefined, clock = Date.now, logger, reportTransport, retainedSummaries, events, writeFileWithinRoot, readFileWithinRoot, steered,
   flowStore = createTaskFlowStore(tasks), waker = createWaker(system, { logger }), runControl = createTaskRunControl({ tasks, subagent }) }) {
   const turns = new Map(), invocations = new Map(), admissions = new Map(), humanActivityAt = new Map(), humanTurnEndAt = new Map();
   // A delivered or pending managed report owns the conclusion for this long. Any human
@@ -892,6 +892,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       if (staleWake(ctx.runId)) return { block: true, blockReason: 'This review wake is stale: the task was already reviewed and reported. Reply NO_REPLY.' };
       const tool = unwrap(event), turn = turns.get(ctx.runId);
       if (tool.name === 'rein_continuation') {
+        // #329: human control requested from a background turn (likely a steered human message).
+        const humanOnly = ['begin', 'stop', 'change'].includes(tool.params?.action);
+        const steeredRefusal = (!turn || (!turn.human && humanOnly)) ? await steered?.refused?.(ctx, { control: humanOnly }) : undefined;
+        if (steeredRefusal) return { block: true, blockReason: steeredRefusal };
         if (!turn || !ctx.toolCallId) return { block: true, blockReason: 'A current authorized continuation turn is required. End this turn and report the unavailable operation. Repeating the call cannot authorize it.' };
         invocations.set(ctx.toolCallId, { runId: ctx.runId });
         return;

@@ -19,6 +19,8 @@ import { createWakeGuard } from './wake-guard.mjs';
 import { createTaskFlowStore } from './flow-store.mjs';
 import { createSqliteFlowStore, flowStoreBackendUrlForRuntime } from './flow-store-sqlite.mjs';
 import { createWaker } from './waker.mjs';
+import { createSteeredRequests } from './steered-requests.mjs';
+import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { createNativeRunControl, createTaskRunControl } from './run-control.mjs';
 
 export default definePluginEntry({
@@ -59,7 +61,16 @@ export default definePluginEntry({
       // Without native Tasks, run records come from a spawn ledger in the plugin sqlite database.
       const runControl = nativeTasks ? createTaskRunControl({ tasks: nativeTasks, subagent: api.runtime.subagent })
         : createNativeRunControl({ ledger: sqliteStore.spawns, subagent: api.runtime.subagent, logger: api.logger });
-      const runtime = createTaskLoop({ config, authorize, runControl,
+      // #329: a request steered into a background turn gets a resend notice on the normal reply path.
+      // The host Slack adapter sends it (no managed-report metadata); 11.13 runs no message_sending hook
+      // for adapter sends, and Slack ingress drops the bot's own messages, so it starts no run or wake.
+      const steered = createSteeredRequests({ config, logger: api.logger, hasControlCommand,
+        send: async ({ channelId, thread, accountId, text }) => {
+        const adapter = await api.runtime.channel.outbound.loadAdapter('slack');
+        if (typeof adapter?.sendPayload !== 'function') throw Error('slack_adapter_unavailable');
+        return adapter.sendPayload({ cfg: api.config, accountId, to: `channel:${channelId}`, threadId: thread, text, payload: { text } });
+      } });
+      const runtime = createTaskLoop({ config, authorize, runControl, steered,
         agentCreation: config.agentCreationChannelId ? nativeAgentCreation({ stateDir: api.runtime.state.resolveStateDir(), runtimeSource: api.runtimeSource }) : undefined,
         liveConfig: () => api.runtime.config.current(),
         inspectCron: names => inspectCronJobs({ database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
@@ -77,7 +88,7 @@ export default definePluginEntry({
       continuation = config.continuation ? createTaskContinuation({ config: { ...config, hostConfig: api.config }, authorize,
         flowStore: useSqlite ? sqliteStore : createTaskFlowStore(nativeTasks), runControl, waker,
         session: api.runtime.agent.session,
-        reportTransport: createSlackReportTransport(config.channel), events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
+        reportTransport: createSlackReportTransport(config.channel), steered, events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
         confirmedReplacement: runtime.confirmedReplacement, logger: api.logger, retainedSummaries }) : undefined;
       api.registerTool(runtime.toolFactory, { names: ['rein_task'], optional: true });
@@ -88,13 +99,20 @@ export default definePluginEntry({
         api.on('message_received', continuation.messageReceived);
         if (!runControl.recordSpawn) api.on('after_tool_call', continuation.afterToolCall);
         api.on('gateway_start', continuation.gatewayStart);
-        api.on('gateway_stop', continuation.gatewayStop);
       }
       // Native RunControl: ledger accepted spawns before continuation reconciles the receipt.
       if (runControl.recordSpawn) api.on('after_tool_call', async (event, ctx) => {
         if (ctx.agentId === config.channel.agentId) await runControl.recordSpawn(event, ctx);
         await continuation?.afterToolCall(event, ctx);
       });
+      // One gateway_stop handler: steered-request notices are memory-only and end with the gateway.
+      api.on('gateway_stop', async (event, ctx) => { steered.stop(); await continuation?.gatewayStop(event, ctx); });
+      // #329: a human Slack message that actually reached agent dispatch. reply_dispatch is a claiming hook that
+      // runs after before_dispatch and in priority order, stopping at the first claim, so this lowest-priority
+      // observer sees no message that rein-run-stop (before_dispatch), Slack participation (reply_dispatch 200),
+      // rein-router's participation fallback (199) or acknowledgements (-1000, which never claims) consumed;
+      // native fast abort and fast approval end before both hooks. It only records and never claims.
+      api.on('reply_dispatch', event => { steered.reachedDispatch(event); }, { priority: -1001, eligibleDispatchKinds: ['agent'] });
       // Opt-in; only the configured Slack controller agent, never native child sessions.
       const wakeGuard = createWakeGuard({ limit: config.wakeContextLimitTokens, logger: api.logger, admitsWake: waker.admits,
         applies: ctx => ctx.agentId === config.channel.agentId && !isSubagentSessionKey(ctx.sessionKey) && !isAcpSessionKey(ctx.sessionKey) });
@@ -102,11 +120,14 @@ export default definePluginEntry({
         // A queued Slack follow-up (OpenClaw 2026.11.13) reports the session-key peer as chatId; both the
         // task loop and continuation must see the channel it belongs to. Membership is still checked.
         const ctx = normalizeQueuedTaskTurn(config, hostContext);
+        // The person's own next turn reached the host, admitted or not: no resend notice for them.
+        if (ctx.agentId === config.channel.agentId) steered.humanTurn(ctx);
         // Before any authority or inventory work: an oversized background wake never reaches a model.
         const oversized = wakeGuard?.(event, ctx);
         if (oversized) return oversized;
         const admitted = await runtime.beforeAgentRun(event, ctx);
         if (admitted?.outcome === 'block') return admitted;
+        if (ctx.agentId === config.channel.agentId) steered.runStarted(ctx, { human: runtime.turnKind(ctx.runId) === 'interactive' });
         await continuation?.beforeAgentRun(event, ctx);
         return admitted;
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 3 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
@@ -122,7 +143,7 @@ export default definePluginEntry({
         const extra = await continuation?.beforeToolCall(base?.params ? { ...event, params: base.params } : event, ctx);
         return extra ?? base;
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 6 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-      api.on('agent_end', (event, ctx) => { runtime.agentEnd(event, ctx); continuation?.agentEnd(event, ctx); });
+      api.on('agent_end', (event, ctx) => { runtime.agentEnd(event, ctx); continuation?.agentEnd(event, ctx); steered.runEnded(ctx); });
       return;
     }
     assertAcpRuntimeConfig(config, api.config);

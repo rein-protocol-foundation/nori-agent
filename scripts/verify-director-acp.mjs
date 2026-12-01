@@ -105,6 +105,12 @@ try {
   const relays = evidence.contexts.filter(x => x.trigger === 'event' && x.inputProvenance?.kind === 'internal_system' && x.inputProvenance.sourceTool === 'task');
   assert.ok(relays.length || evidence.contexts.some(x => x.trigger === 'heartbeat'), JSON.stringify(evidence.contexts));
   assert.ok(!evidence.contexts.some(x => x.tool && relays.some(relay => relay.runId === x.runId)), JSON.stringify(evidence.contexts));
+  // #329: on 2026.11.13 ACP relay and completion-announce runs carry no sender in their hook context. Tool hooks
+  // take ctx.requester.senderId from the same field (buildHarnessHostRequester), so a request steered into such a
+  // run cannot be attributed from the tool context; steered-request detection uses message_received instead.
+  const background = evidence.contexts.filter(x => !x.tool && (x.trigger === 'event' || x.inputProvenance?.kind === 'inter_session'));
+  assert.ok(background.length, JSON.stringify(evidence.contexts));
+  assert.ok(background.every(x => x.senderId === undefined), JSON.stringify(background));
   console.log('Trusted Slack ACP synthetic end-to-end passed: native Slack ingress, trusted Slack membership without a Foundation role, native ACP child admission, running task status, progress and completion report. No live Slack, member records or external model contacted.');
 } finally {
   if (child) { try { process.kill(-child.pid, 'SIGTERM'); } catch {} await Promise.race([new Promise(resolve => child.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 3000))]); try { process.kill(-child.pid, 'SIGKILL'); } catch {} }

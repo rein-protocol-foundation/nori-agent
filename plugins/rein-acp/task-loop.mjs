@@ -57,7 +57,7 @@ export function assertTaskLoopRuntimeConfig(config, host) {
 
 /** Native records remain authoritative. This module retains only current tool-invocation custody.
  * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
-export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
+export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
   const turns = new Map(), calls = new Map(), reports = new Map();
   // Native RunControl only: runs that rein_task stop/change left for the model to cancel, by owner session.
   const modelCancels = new Map();
@@ -191,9 +191,12 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (!TASK_TOOLS.has(tool.name)) return;
       if (!turn && tool.name === 'sessions_spawn' && !acp && allowScheduledSpawn &&
           await allowScheduledSpawn(ctx, tool.params)) return;
-      if (!turn || clock() - turn.at >= 3_600_000) return deny('Task/session control requires a current host-admitted context.');
+      // #329: a human request steered into a background turn is refused here too; say so, without authority.
+      // Only a request a person would make (stop/change, an ACP spawn) can lead to a resend notice.
+      const steeredRefusal = async () => await steered?.refused?.(ctx, { control: acp || (tool.name === 'rein_task' && ['stop', 'change'].includes(tool.params?.action)) });
+      if (!turn || clock() - turn.at >= 3_600_000) return deny(await steeredRefusal() ?? 'Task/session control requires a current host-admitted context.');
       if (turn.kind !== 'interactive') {
-        if (tool.name === 'rein_task' || (acp && turn.kind !== 'native')) return deny('Task control requires a current trusted Slack request.');
+        if (tool.name === 'rein_task' || (acp && turn.kind !== 'native')) return deny(await steeredRefusal() ?? 'Task control requires a current trusted Slack request.');
         // Native background work retains host admission/inheritance; no fake online user is created.
         if (!acp) return;
       } else if (!validTurn(turn, ctx) || !await membership(turn.source) || !validTurn(turn, ctx))
@@ -246,6 +249,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (tool.name === 'rein_task' && ctx.toolCallId) calls.set(ctx.toolCallId, { turn, ctx });
       if (params) return { params: isDispatchEnvelope(event) ? { ...event.params, args: params } : params };
     },
+    /** How this module admitted a run: 'interactive' (current trusted human), 'native', 'outside', or undefined. */
+    turnKind: runId => turns.get(runId)?.kind,
     // Internal handoff only: the caller must first run this module's admission hook.
     // Never infer replacement authority from model-supplied task text alone.
     confirmedReplacement(event, ctx) {

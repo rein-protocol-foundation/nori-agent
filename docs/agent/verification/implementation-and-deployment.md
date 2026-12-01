@@ -1,5 +1,71 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Steered human requests on OpenClaw 2026.11.13 (#329)
+
+#329 (refs #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live acceptance pending.**
+
+Findings, from the 11.13 source at `v2026.11.13`:
+- **When 11.13 steers.** With a run active in the session, a message is steered when all of these hold (the requester condition is lifted by `allowCollaborativeSteering`, which 11.13 defaults to `true`, as the third review found):
+  - the resolved queue mode is `steer`. That is the default, resolved from inline, then session `queueMode`, then `messages.queue.byChannel`, then `messages.queue.mode` (`get-reply-run-admission.ts`);
+  - it is not a room event or reset;
+  - the Slack thread matches;
+  - the sender's requester principal equals the active run's (`session-controller.message-join.ts`).
+
+  Otherwise the message becomes a queued follow-up (`requester-mismatch` or authority/route changes), unless `allowCollaborativeSteering` is set, and we do not set it. Completion-announce and relay runs carry the spawning requester, so the same person's next message can be steered into them.
+- **What plugins see.** There is no `before_agent_run` and no new run. `message_received` fires at ingress for steered and queued messages alike. Tool hooks show the run's requester and no per-message provenance.
+- **No plugin-level prevention.** `before_dispatch` can only consume a message, `queueMode` is a reserved session key, and there is no steering hook. Only the host setting `messages.queue.byChannel.slack: "followup"` changes it, for every Slack message; that is an owner decision.
+
+Decision (owner rule in effect until 09:00 PST; findings sent to the parent first): option 3, fail closed with a clear notice.
+- Option 1 is not available to the plugin.
+- Option 2 is unsafe, because a steered message and a message queued behind the run look the same while the run is active.
+
+Change:
+- New `plugins/rein-acp/steered-requests.mjs`. It records human Slack messages that reached agent dispatch in task-channel sessions, through a lowest-priority `reply_dispatch` observer. It also records each admitted controller run and whether it is a current trusted human turn. Background runs carry no sender on 11.13 (pinned in `verify-director-acp`).
+- When task-loop (`rein_task` stop/change, ACP spawn) or continuation (`rein_continuation` begin/stop/change) refuses task control in a non-human run, and a person's message reached dispatch in that session after the run started, the refusal tells the model not to retry or report it.
+- The notice is decided by session boundaries. If that person's own next turn reaches `before_agent_run`, admitted or refused, there is no notice. Otherwise, after the session has been idle for 30 s, Nori sends one notice through the host Slack adapter (no report metadata) to that thread: "<@U…> your message arrived while I was finishing a background update, so it wasn't handled. Please send it again." Without an idle window in 30 minutes, the notice is dropped and logged. A restart loses pending notices.
+- Authority and membership checks are unchanged, and identity never comes from message text. `index.ts` shares `agent_end` and `gateway_stop` between continuation and the new module.
+
+Checks (08:29–08:33 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0):
+- `pnpm check` passed. `pnpm test`: 2172 tests, 2140 passed, 0 failed, 32 skipped.
+- `tests/steered-requests.test.mjs` (new, 4 tests):
+  - a steered stop is refused, then one notice goes to the right thread;
+  - a queued message that gets its own human turn produces no notice;
+  - no widening: child output without a human message, another sender, another channel/account/sender form, a message from before the run, and a human turn all keep the plain behaviour;
+  - continuation refuses stop with the same guidance.
+- The source-shape test for `message_received` registration was updated for the shared hook.
+- `pnpm verify:plugin`, `pnpm verify:director-acp`, `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed.
+- No gateway-level steering scenario: the race depends on timing, and the fixture's Slack shim has no `chat.postMessage`.
+
+Remaining: live acceptance (the task's requester sends "stop" while its completion turn runs and gets either a handled stop or the resend notice), and an owner decision on `messages.queue.byChannel.slack: "followup"`.
+
+Review fixes (08:36–08:48 PST, independent review of `6594806`). Checks: `pnpm check` passed; `pnpm test` 2177 tests, 2145 passed, 0 failed, 32 skipped; `pnpm verify:plugin`, `pnpm verify:director-acp`, `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13.
+- **B1.** The fixed 15 s timer is replaced by session boundaries, as described above. The person's turn cancels the notice even when it is refused at `before_agent_run`. New tests cover a follow-up that starts 40 s+ later behind relay turns, and a refused follow-up.
+- **B2.** The notice goes through the host Slack adapter, not the managed-report `chat.postMessage` with `nori_task_report` metadata (decision under the owner's 01:22 rule).
+- **N1.** `verify-director-acp` asserts that 11.13 relay and announce runs carry no sender. Detection therefore uses `message_received`.
+- **N2.** Only a refused stop/change/spawn/begin leads to a notice.
+- **N3.** Pending notices expire after 30 minutes, and `gateway_stop` cancels them.
+- **N4.** A restart loses pending notices.
+- **N5.** The registration test covers `observe`, `humanTurn`, `runStarted`, `runEnded`, `gateway_stop` and the adapter send. The timer tests advance time in order. The session-boundary guards were mutation-checked.
+- **N6.** `wake-guard.mjs` is added to the package files, with a test that every relative module reachable from `index.ts` is listed.
+- **N7.** The refusal text says "the task requester".
+
+Second review fixes (08:50–09:04 PST, re-review of `3f04be5`, decision under the owner's 01:22 rule). Checks: `pnpm check` passed; `pnpm test` 2179 tests, 2147 passed, 0 failed, 32 skipped; `pnpm verify:plugin`, `pnpm verify:director-acp`, `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13. (Corrected in the third round: only `gateway_stop` had been registered twice, from `3f04be5`; the real host runs every handler, so only the test fixture was affected.)
+- **F1.** `message_received` fires before `before_dispatch`/`reply_dispatch`, and 11.13 background runs never name a requester. Every sender seen during the run was therefore a candidate, including messages consumed without a turn (silent Slack participation, rein-run-stop). Candidates are now only the task's requesters, from rein-acp's own records: the sender of a current trusted human turn whose `sessions_spawn` was accepted in that session, and the `source.senderId` of the session's continuation Flows. New test: Bob and Carol chat (consumed, no turn) while Alice's steered stop is refused; only Alice gets a notice. A further test covers the case with no known requester, and recording at an accepted spawn. Removing the requester filter makes both fail.
+- **N-a.** The comment and docs no longer imply that a run-named requester protects 11.13; protection now rests on the recorded requester.
+- **N-b.** The model text says "A person's message arrived…".
+
+Third review fixes (09:05–09:15 PST, review of `dc92b00`, coordinator decision (b)). Checks: `pnpm check` passed; `pnpm test` 2179 tests, 2147 passed, 0 failed, 32 skipped; `pnpm verify:plugin`, `pnpm verify:director-acp`, `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13.
+- **B1.** 11.13 defaults `messages.queue.allowCollaborativeSteering` to `true`, so any member's message can be steered, and the requester lists from the second round are removed. A person is now a candidate when their human Slack message actually reached agent dispatch. A lowest-priority `reply_dispatch` observer (-1001, agent dispatch, never claims) records it. Source check at `v2026.11.13`:
+  - fast abort and fast approval end in `prepareDispatchOperation`, before both dispatch hooks;
+  - `before_dispatch`, then `reply_dispatch`, run in `chooseDispatchRoute`, each claiming in descending priority and stopping at the first claim. So rein-run-stop (`before_dispatch` 1000) and Slack participation (`reply_dispatch` 200, router fallback 199) consume messages before the observer;
+  - participation runs in `reply_dispatch`, after `before_dispatch`. A `before_dispatch` observer would therefore have recorded silenced messages, which is why the observer is on `reply_dispatch` below them;
+  - native and text slash commands reach dispatch but get no agent turn, so they are excluded by the host's `CommandTurn`/`CommandSource` and the SDK's `hasControlCommand`.
+
+  Tests cover each consumer, and a steered non-requester (Bob's stop during Alice's announce) gets exactly one notice. A further test checks that the observer has the lowest `reply_dispatch` priority of every plugin in the repository. Removing the command exclusion makes tests fail.
+- **N1.** Flow-source requesters are no longer used.
+- **N2.** Records are memory-only and expire after an hour; pending notices expire after 30 minutes.
+- **N3, correcting the second round's note.** On main, `after_tool_call` was registered once. Only `gateway_stop` was doubled, introduced at `3f04be5`. The real host appends and runs every handler, so nothing was dropped in production; only the test fixture, which keeps one handler per hook, was affected. `after_tool_call` and `message_received` are back to main's registrations, and `gateway_stop` is a single handler.
+
 ## December 1, 2026 (PST) · rein-router split into routing, Slack participation and Slack scheduling (#264)
 
 #264 (tracking #265), owner Claude Opus 5.5. **Merged, deployed and accepted.** PR #349 was squash-merged as `6050549` at 08:04:21 PST and deployed at 08:09:19 PST.
