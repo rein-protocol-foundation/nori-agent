@@ -90,6 +90,64 @@ exact shape back to the configured channel ID. They do so only when the session 
 channel's Slack session; membership is then checked through `authorize()` as for any human turn.
 Event and `internal_system` turns are never renamed.
 
+**Steered requests (OpenClaw 2026.11.13, #329).** While a session has an active run, 11.13 can steer a
+new message into that run instead of queueing it. It does so when the queue mode is the default `steer`
+and the Slack thread matches. With `messages.queue.allowCollaborativeSteering`, which defaults to `true`
+(`src/config/defaults.ts`), the message can come from any member, not only the run's requester. Steered
+into a completion announce or ACP relay run, a "stop" or "change" meets refused task control (fail
+closed).
+
+Plugins cannot prevent steering:
+- `before_dispatch` can only consume the message;
+- session `queueMode` is a reserved key.
+
+While the run is active, a plugin cannot tell a steered message from one queued behind it, and 11.13
+background runs carry no sender in their hook context (`verify-director-acp` pins this).
+
+**Which messages count.** Only a message that actually reached agent dispatch counts. rein-acp records
+it from a reply_dispatch observer at priority -1001, the lowest priority here, for agent dispatch only;
+the observer never claims. In 11.13, fast abort and fast approval run in `prepareDispatchOperation`,
+before both dispatch hooks. Then `before_dispatch` runs, and then `reply_dispatch`
+(`dispatch-from-config.choose-route.ts`). Each is a claiming hook that runs in descending priority and
+stops at the first claim. So these are never recorded:
+- rein-run-stop's `@Nori stop` (`before_dispatch`, priority 1000);
+- a message Slack participation keeps silent (`reply_dispatch` 200) or the router fallback handles (199);
+- native fast abort and fast approval.
+
+Native and text slash commands reach dispatch but are resolved without an agent turn. They are excluded
+by the host's own classification: `CommandTurn`/`CommandSource`, and the SDK's `hasControlCommand`.
+An explicit `/steer <text>` is therefore excluded as a command and gets no notice (a fail-safe miss).
+Identity comes only from host fields (`SenderId`, provider, account, channel, session), never from text.
+A collected follow-up turn that 11.13 drains from several senders carries no sender
+(`queue/drain.ts`); it cancels every pending notice in that session, so the case is a fail-safe miss.
+
+**Notice.** When task control a person would ask for (`rein_task` stop/change, an ACP spawn,
+`rein_continuation` begin/stop/change) is refused in a non-human run, every person whose message reached
+dispatch in that session after the run started becomes a candidate. The refusal tells the model not to
+retry or report it, and names nobody. The notice decision uses session boundaries, not a fixed delay:
+- If that person's own next turn reaches `before_agent_run` in the session, admitted or refused, their
+  message was queued and handled: no notice.
+- Otherwise, once the session has been idle for 30 s after its last run, Nori sends one notice through
+  the host Slack adapter (`loadAdapter('slack').sendPayload`) to that thread: "<@U…> your message
+  arrived while I was finishing a background update, so it wasn't handled. Please send it again."
+  - The notice carries no managed-report metadata and repeats nothing from the request.
+  - 11.13 runs no `message_sending` hook for adapter sends.
+  - Slack ingress drops the bot's own messages, so the notice starts no run, wake or model turn.
+- Without an idle window within 30 minutes, the notice is dropped and logged.
+
+**With `messages.queue.allowCollaborativeSteering: false` (#363).** 11.13 then steers only the run's own
+requester. Another sender gets `requester-mismatch`, and with the default `collaborativeSteeringFallback`
+the message becomes a queued follow-up (`agent-runner-steer-adoption.ts`). The current WebUI-admin and
+channel-owner exception still applies. A queued sender is still recorded at dispatch, but their own
+follow-up turn cancels the notice, even when it runs late behind relay turns or is refused at
+`before_agent_run`. The requester's own steered request still gets one notice; tests cover both modes.
+
+If `collaborativeSteeringFallback: "reject"` were set, 11.13 would answer the refused sender itself. That
+person would also get the resend notice. This is not configured, and it is documented here as a limit.
+
+Notices are limited to one per person per run. Records are memory-only and expire after an hour
+(pending notices after 30 minutes); `gateway_stop` cancels them, and a restart loses them.
+
 Native children/background execution keep native admission and capability inheritance,
 reusing #66. Public SDK session classifiers distinguish native children; classification does
 not grant human control-tool authority. Ordinary chat and existing file/shell/message tools
