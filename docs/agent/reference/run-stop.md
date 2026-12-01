@@ -19,24 +19,39 @@ Adding members to `commands.allowFrom` would also give them `/model`, `/export-s
 
 ## Behavior
 
-The plugin registers one `before_dispatch` hook (priority 1000). For a message on a configured channel
-whose text, after removing Slack mention markup, is a native stop word:
+The plugin registers a `before_dispatch` hook (priority 1000) and a `message_sent` hook. It acts on a
+group or channel message on a configured channel whose text, after removing Slack mention markup, is a
+native stop word. DMs are left to native authorization: with the default `session.dmScope` a DM shares
+the main session with other people's runs.
 
-1. It looks up the active run of the message's own session (`resolveActiveEmbeddedRunSessionId`) and
-   aborts it with `abortAgentHarnessRun` about 300 ms later. While a run is active, native dispatch
-   ties this message's acknowledgement to that run's abort signal, so an immediate abort would cancel
-   the acknowledgement. The delay lets the acknowledgement queue first.
-2. It cancels open background tasks owned by the same session through `api.runtime.tasks`.
-3. It answers "⚙️ Agent was aborted." (or "⚙️ Nothing is running in this thread.") without a model turn.
+1. It cancels open child agent tasks (`subagent` and `acp` runtimes) owned by the message's session
+   through `api.runtime.tasks`, as native stop does for the requester's subagents. Cron and CLI tasks
+   are left alone.
+2. It answers "⚙️ Stopping the current run." (or "⚙️ Nothing is running in this thread.") without a
+   model turn.
+3. If the session has an active run (`resolveActiveEmbeddedRunSessionId`), it aborts it with
+   `abortAgentHarnessRun` once that acknowledgement is sent (`message_sent` for the same session), or
+   after 1 second if no send is observed. While a run is active, native dispatch ties this message's
+   acknowledgement to that run's abort signal, so aborting first would cancel the acknowledgement. The
+   abort is armed only after the hook's own task reads finish. It re-resolves the session's active run
+   when it fires and skips a run that has already ended.
 
 The scope is the session of the thread that received the message. Other threads and channels are
 untouched. Senders authorized by `commands.allowFrom` never reach the hook: native fast abort handles
-them first, including queue clearing and abort cutoffs. Every stop is logged as
-`rein_run_stop {"phase":"request"|"run",…}` with session key, sender and outcome.
+them first. Every stop is logged as `rein_run_stop {"phase":"request"|"run",…}` with session key,
+sender, trigger and outcome.
 
-Limits compared with native stop: the plugin cannot clear followups that were already queued for the
-session or write an abort cutoff, because the public SDK does not expose them. A queued message from
-before the stop can therefore still start a new run afterwards. Send stop again if that happens.
+Limits compared with native stop:
+- The plugin cannot clear followups already queued for the session or write an abort cutoff; the public
+  SDK does not expose them. A message queued before the stop can still start a new run afterwards, and
+  a run that starts within the abort window is the one stopped. Send stop again if needed.
+- It reports "Stopping", not "aborted": a run that is compacting or finalizing may refuse the abort.
+  The `phase: "run"` log line records the result.
+- Conversations bound to a plugin-owned session and restricted-runtime sessions skip
+  `before_dispatch`, so stops there keep native behavior. A non-owner `/stop` is still rejected by the
+  native control-command gate before dispatch; plain stop words work.
+- Bots admitted through `allowBots` and any admitted participant can stop the thread's run. That is
+  the intent: anyone who may talk to Nori in the thread can apply the brake.
 
 ## Configuration
 
@@ -59,14 +74,17 @@ Disabling the entry restores native behavior exactly.
 v2026.11.13 keeps the same authorization gate, so the gap remains after the upgrade. It still exports
 `abortAgentHarnessRun` and `resolveActiveEmbeddedRunSessionId` from
 `openclaw/plugin-sdk/agent-harness-runtime`, now backed by the session controller, and keeps
-`before_dispatch`. `api.runtime.tasks` is no longer present; the plugin then skips task cancellation and
+`before_dispatch` and `message_sent`. `api.runtime.tasks` is no longer present; the plugin then skips task cancellation and
 still aborts the run. Rerun `tests/run-stop.test.mjs` against the new pin. Its native fixture imports
 dispatch internals and must be ported with the upgrade.
 
 ## Verification
 
-`tests/run-stop.test.mjs` covers the hook logic. Its native fixture, `tests/fixtures/run-stop-native.ts`,
-runs OpenClaw's real `dispatchReplyFromConfig` with production-shaped `commands.allowFrom` and an active
-reply operation. It reproduces #309 without the plugin, confirms the owner still uses native fast abort,
-and shows a participant's `stop`, `停止`, `Stop!` and `please stop` each aborting the active run in about
-300 ms. No model call is made and the acknowledgement is delivered.
+`tests/run-stop.test.mjs` covers the hook logic, including the acknowledgement trigger, the fallback,
+slow task reads and DM rejection. Its native fixture, `tests/fixtures/run-stop-native.ts`, runs
+OpenClaw's real `dispatchReplyFromConfig` with production-shaped `commands.allowFrom` and an active reply
+operation. It reproduces #309 without the plugin, confirms the owner still uses native fast abort, shows a
+participant's `stop`, `停止`, `Stop!` and `please stop` each aborting the active run with no model call and
+the acknowledgement delivered, and shows a DM stop declined. The fixture's active run is a reply
+operation without an embedded model loop, so the embedded-run abort during a real model turn is covered
+by live acceptance, not by this test.

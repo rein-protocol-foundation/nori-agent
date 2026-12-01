@@ -41,20 +41,24 @@ try {
   const stop = createRunStop({ isAbortRequestText: text => isAbortRequestText(text),
     resolveActiveSessionId: key => resolveActiveEmbeddedRunSessionId(key),
     abortRun: sessionId => abortAgentHarnessRun(sessionId),
+    // The task thread answers slowly, like the shared state worker, to prove the abort waits for the hook.
     listTasks: async key => key.endsWith(':thread:1000.000')
-      ? [{ id: 'task-running', status: 'running' }, { id: 'task-done', status: 'succeeded' }] : [],
+      ? (await new Promise(resolve => setTimeout(resolve, 600)), [{ id: 'task-running', status: 'running', runtime: 'subagent' },
+        { id: 'task-done', status: 'succeeded', runtime: 'subagent' }, { id: 'task-cron', status: 'running', runtime: 'cron' }])
+      : [],
     cancelTask: async (_key, taskId) => { cancelled.push(taskId); return { cancelled: true }; },
     log: observation => observations.push(observation) });
-  api.on('before_dispatch', async (event, ctx) => { hookCalls++; return enabled ? stop(event, ctx) : undefined; },
+  api.on('before_dispatch', async (event, ctx) => { hookCalls++; return enabled ? stop.beforeDispatch(event, ctx) : undefined; },
     { priority: 1000 });
   setActivePluginRegistry(registry.registry);
   initializeGlobalHookRunner(registry.registry);
 
   let thread = 0;
-  async function stopDuringActiveRun(params: { sender: string; text: string; active?: boolean }) {
+  async function stopDuringActiveRun(params: { sender: string; text: string; active?: boolean; direct?: boolean; waitMs?: number }) {
     thread++;
     const threadTs = `${1000 + thread}.000`;
-    const sessionKey = `agent:main:slack:channel:cfixture1:thread:${threadTs}`;
+    const sessionKey = params.direct ? `agent:main:slack:direct:${params.sender.toLowerCase()}:${thread}`
+      : `agent:main:slack:channel:cfixture1:thread:${threadTs}`;
     const active = createReplyOperation({ sessionKey, sessionId: `active-${thread}`, resetTriggered: false });
     active.setPhase('running');
     if (params.active === false) active.complete();
@@ -62,8 +66,11 @@ try {
     const finals: string[] = [];
     let workers = 0;
     const ctx = buildChannelInboundEventContext({ channel: 'slack', accountId: 'default',
-      messageId: `${1000 + thread}.500`, from: 'slack:channel:CFIXTURE1', sender: { id: params.sender },
-      conversation: { kind: 'channel', id: 'CFIXTURE1', nativeChannelId: 'CFIXTURE1', spaceId: 'TFIXTURE1', threadId: threadTs },
+      messageId: `${1000 + thread}.500`, from: params.direct ? `slack:${params.sender}` : 'slack:channel:CFIXTURE1',
+      sender: { id: params.sender },
+      conversation: params.direct ? { kind: 'direct', id: 'DFIXTURE1', nativeChannelId: 'DFIXTURE1', spaceId: 'TFIXTURE1' }
+        : { kind: 'channel', id: 'CFIXTURE1', nativeChannelId: 'CFIXTURE1', spaceId: 'TFIXTURE1', threadId: threadTs,
+          label: '#fixture' },
       route: { agentId: 'main', accountId: 'default', routeSessionKey: sessionKey },
       reply: { to: 'channel:CFIXTURE1', nativeChannelId: 'CFIXTURE1', messageThreadId: threadTs },
       // Slack prepare strips the bot mention into commandBody; rawBody keeps it.
@@ -79,7 +86,7 @@ try {
     const dispatch = withPluginRuntimeRegistryScope(registry.registry, () => dispatchReplyFromConfig({
       ctx, cfg, dispatcher, replyOptions: { abortSignal: caller.signal },
       replyResolver: async () => { workers++; return { text: 'model answered the stop message' }; } }));
-    const outcome = await settle(dispatch, 5000);
+    const outcome = await settle(dispatch, params.waitMs ?? 5000);
     if (params.active !== false) await settle(abortedSignal, 3000);
     const release = () => { caller.abort(); active.complete(); };
     if (outcome.settled) { release(); dispatcher.markComplete(); await dispatcher.waitForIdle(); }
@@ -89,7 +96,7 @@ try {
   }
 
   // Warm native session lifecycle so timings below measure dispatch, not first-use setup.
-  const warm = await stopDuringActiveRun({ sender: MEMBER, text: 'hello', active: false });
+  const warm = await stopDuringActiveRun({ sender: MEMBER, text: 'hello', active: false, waitMs: 60000 });
   assert.equal(warm.settled, true);
 
   // 1. Reproduce #309: an admitted, non-command participant's "stop" does not abort.
@@ -114,22 +121,23 @@ try {
     const after = await stopDuringActiveRun({ sender: MEMBER, text });
     assert.equal(after.settled, true, `${text}: dispatch completes without waiting for the active run`);
     assert.equal(after.aborted, true, `${text}: active run aborted`);
-    assert.ok((after.abortedAfterMs ?? Infinity) < 2000, `${text}: aborted within seconds`);
+    assert.ok((after.abortedAfterMs ?? Infinity) < 2500, `${text}: aborted within seconds`);
     assert.equal(after.workers, 0, `${text}: no model turn answers the stop message`);
-    assert.deepEqual(after.finals, ['⚙️ Agent was aborted.'], `${text}: native-style acknowledgement`);
+    assert.deepEqual(after.finals, ['⚙️ Stopping the current run.'], `${text}: acknowledgement delivered before the abort`);
     console.log(`PASS: participant "${text}" aborted the active run in ${after.abortedAfterMs} ms with no worker call.`);
   }
   assert.deepEqual(observations.filter(o => o.phase === 'run').map(o => o.aborted), [true, true, true, true]);
   assert.ok(observations.every(o => o.senderId === MEMBER));
 
-  // 4. Background tasks owned by the stopped conversation are cancelled; terminal ones are untouched.
+  // 4. Child agent tasks of the stopped conversation are cancelled; terminal and cron ones are untouched.
+  //    Their read takes 600 ms, longer than any delay before the abort used to be.
   thread = -1; // next thread is 1000.000, which owns the synthetic tasks
   observations.length = 0;
   const withTasks = await stopDuringActiveRun({ sender: MEMBER, text: 'stop' });
   assert.equal(withTasks.aborted, true);
   assert.deepEqual(cancelled, ['task-running']);
-  assert.deepEqual(withTasks.finals, ['⚙️ Agent was aborted. Stopped 1 background task.']);
-  console.log('PASS: open background tasks of the same conversation are cancelled; terminal tasks are not.');
+  assert.deepEqual(withTasks.finals, ['⚙️ Stopping the current run. Stopped 1 background task.']);
+  console.log('PASS: open child agent tasks of the same conversation are cancelled after a slow read; the acknowledgement still arrives.');
 
   // 5. Ordinary participant text still reaches the native active-run path untouched.
   thread = 10;
@@ -139,6 +147,15 @@ try {
   ordinary.release();
   await ordinary.dispatch.catch(() => undefined);
   console.log('PASS: non-trigger text containing "stop" is left to native dispatch.');
+
+  // 6. A DM stop is left to native authorization: a DM can share the main session with other runs.
+  const hooksBeforeDm = hookCalls;
+  const dm = await stopDuringActiveRun({ sender: MEMBER, text: 'stop', direct: true });
+  assert.equal(dm.aborted, false, 'the plugin never stops from a DM');
+  assert.ok(hookCalls > hooksBeforeDm, 'the DM did reach before_dispatch and was declined');
+  dm.release();
+  await dm.dispatch.catch(() => undefined);
+  console.log('PASS: a participant DM stop is declined by the plugin.');
 } finally {
   for (const release of pending) release();
   await disposePluginRegistryInstances(registry.registry);

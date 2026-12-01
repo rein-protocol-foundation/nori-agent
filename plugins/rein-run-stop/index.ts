@@ -23,6 +23,7 @@ export default definePluginEntry({
         : undefined,
       log: observation => api.logger.info(`rein_run_stop ${JSON.stringify(observation)}`),
     });
-    api.on('before_dispatch', stop, { priority: 1000 });
+    api.on('before_dispatch', stop.beforeDispatch, { priority: 1000 });
+    api.on('message_sent', stop.messageSent);
   },
 });
