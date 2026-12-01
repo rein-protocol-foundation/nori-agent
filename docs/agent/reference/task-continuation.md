@@ -439,9 +439,12 @@ consequences:
   that arrives after the report, including one injected into the running turn,
   turns cancellation off for that run.
 
-A rejected or closed report lets the run's reply through. Payloads count as text
-only when every other field is empty, because OpenClaw rebuilds final payloads
-with empty media fields. Each cancellation is logged.
+A rejected or closed report lets the run's reply through. OpenClaw rebuilds final
+payloads with empty media fields. A payload therefore counts as text-only when every
+field other than the text and the reply-threading fields (`replyToId`,
+`replyToTag`, `replyToCurrent`) is empty. Error notices (`isError`), media and
+rich payloads from the reviewing run are still delivered. Each cancellation is
+logged.
 
 Super Agent posts the reviewed text itself, and the review turn returns
 `NO_REPLY`. A native wake can still start another model turn in the same session,
