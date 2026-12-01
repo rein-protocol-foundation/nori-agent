@@ -24,18 +24,27 @@ cap. While the opt-in is set, the Router's tool hook gates exactly these additio
 session: Main may use the parent tools only from an authorized, mentioned turn in the development
 group, `sessions_spawn` must start one `nori-development` run in the sandbox, and Main can never use
 the worker tools. Every other tool, including the Lark workspace tools, stays under its group's
-native cap. A compact Tool Search call (`dispatch_action`, or its `tool_call` alias) must carry
-exactly `{ id, args }`.
+native cap. In every Lark session, community groups included, a compact Tool Search call
+(`dispatch_action`, or its `tool_call` alias) must carry exactly `{ id, args }`, or `{ id }` for a
+call with no arguments. This is an intended change: the native dispatcher also accepts `toolId`,
+`name`, `input`, dotted `args.*` keys and flattened arguments, and the model gets a clear reason to
+retry.
 
 An older installation with a single wildcard cap (`groups["*"].tools`) is first projected onto
 each admitted group with the same status-only cap. The candidate refuses a layout it cannot preserve
 exactly: a wildcard cap next to per-group caps, a missing group entry, `alsoAllow`, `deny`, tool
 groups or globs, or a group that already grants a development tool.
 
-The worker is a leaf. The candidate sets `agents.entries.nori-development.subagents.allowAgents` to
-`[]` and refuses one that names an agent. OpenClaw's spawn depth limit is global
+The worker is a leaf. The candidate sets `agents.entries.nori-development.subagents` to
+`allowAgents: []` and `requireAgentId: true`, and refuses a list that names an agent. The empty list
+refuses every explicit target; `requireAgentId` refuses the implicit self-spawn, which OpenClaw
+otherwise approves before it reads `allowAgents`. OpenClaw's spawn depth limit is global
 (`agents.defaults.subagents.maxSpawnDepth`) and would also limit Slack Main, so the Router also
 refuses `sessions_spawn` from a worker that a Lark turn started.
+
+The worker inherits the development group's whole cap, which also lists that group's own tools,
+such as the Lark workspace tools. For a worker that a Lark turn started, the Router allows only the
+status tools, the eight worker tools and `sessions_yield`.
 
 ## Disabling
 
@@ -45,7 +54,9 @@ group's native cap; OpenClaw has no per-agent group tool deny. Do not disable, u
 off, restore the previous private config as a unit. The Router does not load when
 `larkDevelopmentGroup` is set and the caps or worker settings drift, which leaves the same
 exposure: if `rein-router` fails to load while the opt-in config is installed, restore the
-previous config before the next Lark turn.
+previous config before the next Lark turn. A partly disabled config, with `larkDevelopmentGroup`
+unset but the development tools still on the group's cap, cannot be re-enabled: the candidate
+refuses it with `development_tools_already_granted`. Restore the previous config first.
 
 ## Prepare a candidate
 

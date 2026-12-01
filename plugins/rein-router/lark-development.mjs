@@ -86,10 +86,13 @@ export function assertLarkDevelopmentRuntime(host, groupId) {
       (development.groupSessionScope ?? 'group_topic_sender') !== 'group_topic_sender' ||
       (development.allowFrom?.length && !exactList(development.allowFrom, id => internal.groupSenderAllowFrom.includes(id))))
     fail('native_group_policy_invalid');
-  // The worker is a leaf: it may not spawn any agent. Native spawn depth is global
+  // The worker is a leaf. An empty allowAgents refuses every explicit target, and
+  // requireAgentId refuses the implicit self-spawn that OpenClaw otherwise approves
+  // before reading allowAgents. Native spawn depth is global
   // (agents.defaults.subagents.maxSpawnDepth), so the tool hook also refuses a
   // Lark-requested worker's own sessions_spawn.
-  if (!Array.isArray(worker.subagents?.allowAgents) || worker.subagents.allowAgents.length !== 0)
+  if (!Array.isArray(worker.subagents?.allowAgents) || worker.subagents.allowAgents.length !== 0 ||
+      worker.subagents.requireAgentId !== true)
     fail('worker_delegation_unbounded');
   const router = host.plugins?.entries?.['rein-router'];
   if (router?.enabled !== true || router.config?.enabled !== true || router.config.larkDevelopmentGroup !== groupId || router.hooks?.allowConversationAccess !== true ||
@@ -127,13 +130,14 @@ export function projectLarkDevelopmentGroups(host, groupId) {
     fail('exact_group_tool_caps_required');
   if (groupIds.some(id => groups[id].tools.allow.some(tool => additions.includes(tool))))
     fail('development_tools_already_granted');
-  if (worker.subagents?.allowAgents !== undefined &&
-      (!Array.isArray(worker.subagents.allowAgents) || worker.subagents.allowAgents.length !== 0))
+  if ((worker.subagents?.allowAgents !== undefined &&
+      (!Array.isArray(worker.subagents.allowAgents) || worker.subagents.allowAgents.length !== 0)) ||
+      worker.subagents?.requireAgentId === false)
     fail('worker_delegation_unbounded');
 
   const allow = groups[groupId].tools.allow;
   groups[groupId] = { ...groups[groupId], tools: { allow: [...allow, ...developmentTools.filter(tool => !allow.includes(tool))] } };
-  worker.subagents = { ...worker.subagents, allowAgents: [] };
+  worker.subagents = { ...worker.subagents, allowAgents: [], requireAgentId: true };
   internal.groups ??= {};
   community.groups ??= {};
   internal.groups[groupId] = { ...(internal.groups[groupId] ?? internal.groups['*']), requireMention: true };
@@ -163,12 +167,17 @@ export function larkDevelopmentSource(groupId, host, ctx) {
 const block = { block: true, blockReason: 'This Lark tool requires an authorized development-group mention.' };
 const envelopeBlock = { block: true, blockReason: 'Call the Tool Search dispatcher with exactly { id, args }.' };
 const leafBlock = { block: true, blockReason: 'The nori-development sandbox worker cannot delegate further.' };
+const workerBlock = { block: true, blockReason: 'The nori-development sandbox worker can use only its sandbox tools.' };
 // The native dispatcher also reads `toolId`, `name`, `input`, dotted `args.*` keys and
-// flattened arguments, and trims the selector. Accept only the canonical envelope.
+// flattened arguments, and trims the selector. Accept only the canonical envelope;
+// `{ id }` alone is a call with no arguments.
 const exactEnvelope = params => params !== null && typeof params === 'object' && !Array.isArray(params) &&
-  sameList(Object.keys(params), ['id', 'args']) && typeof params.id === 'string' &&
-  /^[A-Za-z0-9_.:-]{1,256}$/.test(params.id) &&
-  params.args !== null && typeof params.args === 'object' && !Array.isArray(params.args);
+  (sameList(Object.keys(params), ['id', 'args']) || sameList(Object.keys(params), ['id'])) &&
+  typeof params.id === 'string' && /^[A-Za-z0-9_.:-]{1,256}$/.test(params.id) &&
+  (!Object.hasOwn(params, 'args') || (params.args !== null && typeof params.args === 'object' && !Array.isArray(params.args)));
+// The worker inherits the development group's cap, which also lists that group's other
+// tools (for example the Lark workspace tools). It keeps only its own.
+const workerOwnTools = [...statusTools, ...workerTools, 'sessions_yield'];
 
 export function larkDevelopmentTool(groupId, host, event, ctx, source) {
   const sessionKey = ctx.sessionKey ?? '';
@@ -178,8 +187,9 @@ export function larkDevelopmentTool(groupId, host, event, ctx, source) {
   const compact = isDispatchEnvelope(event);
   if (compact && !exactEnvelope(event.params)) return envelopeBlock;
   const name = compact ? event.params.id.split(':').pop() : event.toolName;
-  // A Lark-requested sandbox worker keeps its own tools, at depth 1.
-  if (!peer && workerPattern.test(sessionKey)) return name === 'sessions_spawn' ? leafBlock : undefined;
+  // A Lark-requested sandbox worker keeps only its own tools, at depth 1.
+  if (!peer && workerPattern.test(sessionKey))
+    return name === 'sessions_spawn' ? leafBlock : workerOwnTools.includes(name) ? undefined : workerBlock;
   // Each group's exact native cap governs every tool the opt-in did not add.
   if (!additions.includes(name)) return;
   if (!source || ctx.sessionKey !== source.sessionKey || ctx.sessionId !== source.sessionId ||

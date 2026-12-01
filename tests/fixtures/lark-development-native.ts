@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveGroupToolPolicy } from '../../vendor/openclaw/src/agents/agent-tools.policy.js';
+import { resolveRequesterSpawnTargetPolicy } from '../../vendor/openclaw/src/agents/subagents/spawn/subagent-target-policy.js';
 import { createEmptyPluginRegistry } from '../../vendor/openclaw/src/plugins/registry-empty.js';
 import { setActivePluginRegistry } from '../../vendor/openclaw/src/plugins/runtime.js';
 import { createPluginRuntimeMock } from '../../vendor/openclaw/src/plugin-sdk/plugin-test-runtime.js';
@@ -42,10 +43,20 @@ for (const topic of [true, false]) {
   assert.ok(inherited?.allow?.includes('exec'));
   assert.ok(inherited?.allow?.includes('write'));
   assert.ok(!inherited?.allow?.includes('message'));
+  // The inherited cap also carries the group's own tools; the Router hook narrows the worker to its own.
+  for (const tool of expected.developmentBase ?? []) assert.ok(inherited?.allow?.includes(tool), tool);
   for (const [agent, group, accountId, allow] of [['main', other, 'lark-internal', expected.other ?? statusOnly],
     ['nori-community', community, 'lark-community', expected.community ?? statusOnly]] as const)
     assert.deepEqual(resolveGroupToolPolicy({ config: cfg, sessionKey: session(agent, group, topic), accountId })?.allow, allow);
 }
+
+// The worker is a leaf natively: no explicit target, and no implicit self-spawn.
+const configuredAgentIds = Object.keys(cfg.agents.entries);
+for (const requestedAgentId of [undefined, 'nori-development', 'main'])
+  assert.equal(resolveRequesterSpawnTargetPolicy({ cfg, requesterAgentId: 'nori-development',
+    targetAgentId: requestedAgentId ?? 'nori-development', requestedAgentId, configuredAgentIds }).ok, false, String(requestedAgentId));
+assert.equal(resolveRequesterSpawnTargetPolicy({ cfg, requesterAgentId: 'main', targetAgentId: 'nori-development',
+  requestedAgentId: 'nori-development', configuredAgentIds }).ok, true);
 
 const requireMention = resolveFeishuReplyPolicy({
   cfg, accountId: 'lark-internal', groupId: development, isDirectMessage: false, groupPolicy: 'allowlist',

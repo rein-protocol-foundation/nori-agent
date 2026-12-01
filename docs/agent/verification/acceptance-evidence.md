@@ -4,7 +4,7 @@
 
 #278, owner Claude Opus 5.5. **Pre-merge read-only check passed. Post-deploy check pending. The opt-in stays off in production.**
 
-At 08:25–08:29 PST, a private copy of the live gateway config (production `2d9d177`, OpenClaw 2026.11.13) was placed in a root-only temp directory on OCI. The #278 branch generated a candidate from it with `configureLarkDevelopment(<copy>, internal#1)`; nothing was written to the live config, whose hash was unchanged afterwards, and the temp directory was removed. Group labels follow the order of each account's `groupAllowFrom`; no chat, sender or app IDs, tokens or member details are recorded.
+At 08:25–08:29 PST, and again at 08:38 PST after the review fixes with the same results, a private copy of the live gateway config (production `2d9d177`, OpenClaw 2026.11.13) was placed in a root-only temp directory on OCI. The #278 branch generated a candidate from it with `configureLarkDevelopment(<copy>, internal#1)`; nothing was written to the live config, whose hash was unchanged afterwards, and the temp directory was removed. Group labels follow the order of each account's `groupAllowFrom`; no chat, sender or app IDs, tokens or member details are recorded.
 
 | Check | Result |
 | --- | --- |
@@ -19,7 +19,7 @@ Every other difference between the copy and the candidate:
 | Path | Before | After |
 | --- | --- | --- |
 | `plugins.entries.rein-router.config.larkDevelopmentGroup` | absent | internal#1 |
-| `agents.entries.nori-development.subagents` | absent | `{ allowAgents: [] }` |
+| `agents.entries.nori-development.subagents` | absent | `{ allowAgents: [], requireAgentId: true }` |
 | `channels.feishu.accounts.lark-internal.groups.internal#1.requireMention` | absent | `true` |
 | `channels.feishu.accounts.lark-internal.groups.internal#1.systemPrompt` | absent | the repository's 326-character delegation guidance |
 | `channels.feishu.accounts.lark-community.groups.internal#1` | absent | `{ enabled: false }` |

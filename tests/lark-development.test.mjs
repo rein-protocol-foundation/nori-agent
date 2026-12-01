@@ -74,7 +74,7 @@ test('initial setup and existing upgrade opt one exact chat into development, pr
   assert.equal(channel.accounts['lark-community'].groups[developmentGroup].systemPrompt, undefined);
   assert.deepEqual(candidate.bindings, existing.bindings);
   const leafWorker = structuredClone(existing.agents);
-  leafWorker.entries['nori-development'].subagents = { allowAgents: [] };
+  leafWorker.entries['nori-development'].subagents = { allowAgents: [], requireAgentId: true };
   assert.deepEqual(candidate.agents, leafWorker);
   for (const other of ['discord', 'slack']) assert.deepEqual(candidate.channels[other], existing.channels[other]);
   assert.deepEqual(channel.accounts['lark-community'].groupAllowFrom, oldChannel.accounts['lark-community'].groupAllowFrom);
@@ -266,7 +266,7 @@ test('per-group exact caps: the development group adds only development tools an
   assert.deepEqual(after.accounts['lark-internal'].groups, internal);
   assert.deepEqual(after.accounts['lark-community'].groups,
     { ...before.accounts['lark-community'].groups, [developmentGroup]: { enabled: false } });
-  assert.deepEqual(candidate.agents.entries['nori-development'].subagents, { allowAgents: [] });
+  assert.deepEqual(candidate.agents.entries['nori-development'].subagents, { allowAgents: [], requireAgentId: true });
   assert.equal(candidate.plugins.entries['rein-router'].config.larkDevelopmentGroup, developmentGroup);
 
   const router = createRouter({ config: candidate.plugins.entries['rein-router'].config, hostConfig: () => candidate,
@@ -324,6 +324,7 @@ test('the opt-in refuses group caps it cannot preserve exactly, and the runtime 
     [cfg => { cfg.channels.feishu.groups[otherGroup].tools.allow.push('exec'); }, /development_tools_already_granted/],
     [cfg => { cfg.channels.feishu.groups[developmentGroup].tools.allow.push('read'); }, /development_tools_already_granted/],
     [cfg => { cfg.agents.entries['nori-development'].subagents = { allowAgents: ['main'] }; }, /worker_delegation_unbounded/],
+    [cfg => { cfg.agents.entries['nori-development'].subagents = { requireAgentId: false }; }, /worker_delegation_unbounded/],
     [cfg => { cfg.agents.defaults.model.fallbacks = ['openai/gpt-fixture']; }, /sandboxed_worker_required/],
   ]) {
     const drift = perGroupFixture();
@@ -337,6 +338,7 @@ test('the opt-in refuses group caps it cannot preserve exactly, and the runtime 
     cfg => { cfg.channels.feishu.groups['*'].tools = { allow: statusTools }; },
     cfg => { delete cfg.agents.entries['nori-development'].subagents; },
     cfg => { cfg.agents.entries['nori-development'].subagents.allowAgents = ['nori-development']; },
+    cfg => { delete cfg.agents.entries['nori-development'].subagents.requireAgentId; },
   ]) {
     const drift = structuredClone(candidate);
     mutate(drift);
@@ -358,13 +360,17 @@ test('compact dispatcher calls must be exactly { id, args } in every Lark sessio
   // 2026.11.13 names the dispatcher `dispatch_action`; `tool_call` remains a policy alias.
   for (const toolName of ['dispatch_action', 'tool_call'])
     for (const params of [{ id, args, name: 'exec' }, { id, args, toolId: 'openclaw:core:exec' }, { id, args, 'args.thread': true },
-      { id, args, cwd: '/alternate' }, { id, input: args }, { id }, { id: 'openclaw:core:feishu_doc', args, name: 'exec' },
+      { id, args, cwd: '/alternate' }, { id, input: args }, { id: 'openclaw:core:feishu_doc', args, name: 'exec' },
       { id: ' exec', args: {} }, { id: 'exec\n', args: {} }, { id: 42, args }, { id, args: [] }, { id, args: null }, { args },
       { name: 'exec', args: {} }, null, 'exec'])
       for (const ctx of contexts)
         assert.equal((await router.beforeToolCall({ toolName, params }, ctx))?.block, true, `${toolName} ${JSON.stringify(params)}`);
   assert.deepEqual(await router.beforeToolCall({ toolName: 'dispatch_action', params: { id, args } }, contexts[0]),
     { params: { id, args: { ...args, mode: 'run', sandbox: 'require' } } });
+  // `{ id }` alone is a call with no arguments: it reaches non-development tools, and a spawn still needs its task.
+  for (const ctx of contexts.slice(0, 2))
+    assert.equal(await router.beforeToolCall({ toolName: 'tool_call', params: { id: 'openclaw:rein-lark-workspace:feishu_chat' } }, ctx), undefined);
+  assert.equal((await router.beforeToolCall({ toolName: 'dispatch_action', params: { id } }, contexts[0])).block, true);
 });
 
 test('a Lark-requested sandbox worker is a leaf: its own tools pass, further delegation is refused', async () => {
@@ -373,8 +379,13 @@ test('a Lark-requested sandbox worker is a leaf: its own tools pass, further del
     usage: {}, decisions: { evaluate: () => complex } });
   const worker = { agentId: 'nori-development', sessionKey: 'agent:nori-development:subagent:fixture',
     requester: { channel: 'feishu', accountId: 'lark-internal', senderId: sender } };
-  for (const name of ['exec', 'write', 'read', 'process'])
+  for (const name of ['exec', 'write', 'read', 'process', 'web_fetch', 'rein_route_status'])
     assert.equal(await router.beforeToolCall({ toolName: name, params: {} }, worker), undefined, name);
+  // The inherited development cap also lists the group's Lark workspace tools; the worker keeps only its own.
+  for (const event of [{ toolName: 'feishu_doc', params: {} }, { toolName: 'nori_lark_sheets', params: {} },
+    { toolName: 'feishu_bitable_create_record', params: {} }, { toolName: 'message', params: {} },
+    { toolName: 'dispatch_action', params: { id: 'openclaw:rein-lark-workspace:feishu_doc', args: {} } }])
+    assert.equal((await router.beforeToolCall(event, worker)).block, true, JSON.stringify(event));
   const spawn = { task: 'Nested work', agentId: 'nori-development' };
   for (const event of [{ toolName: 'sessions_spawn', params: spawn },
     { toolName: 'dispatch_action', params: { id: 'openclaw:core:sessions_spawn', args: spawn } },
