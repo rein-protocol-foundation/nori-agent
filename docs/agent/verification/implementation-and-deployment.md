@@ -1,5 +1,48 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · rein-router split into routing, Slack participation and Slack scheduling (#264)
+
+#264 (tracking #265), owner Claude Opus 5.5. **Merged, deployed and accepted.** PR #349 was squash-merged as `6050549` at 08:04:21 PST and deployed at 08:09:19 PST.
+
+**What changed**
+- `rein-router` now owns model routing only.
+- `rein-slack-participation` owns `reply_dispatch` 200 and the evidence hooks.
+- `rein-slack-scheduling` owns the wildcard membership gate and cron ingress at 110.
+- **Shared resolvers:**
+  - `@rein-protocol/slack-trust/host-config` now has two owners: development channels come from rein-router, scheduling channels from rein-slack-scheduling.
+  - `@rein-protocol/router-config` resolves the console's paid-Jev switch and participation scopes.
+- **Fail-closed fallbacks in rein-router:** `before_tool_call` 109, `before_agent_run` 109 and `reply_dispatch` 199. Each one stands down only when the owning gate recorded a pass in the same hook dispatch (`split-presence.mjs`).
+- **Hot reload:** cross-plugin values are read on every call from `runtime.config.current()`, because a hot reload re-registers only plugins whose own entry changed.
+- **Deprecated router fields:** `participation`, `participationPolicySource`, `trustedSlackChannels` and `scheduleInPublicChannels` stay accepted for rollback, and the fallbacks also read them.
+
+**Checks**
+- **CI on `759c43f`:** all green.
+- **Local:** unit 2136/2136, `pnpm check`, boundaries, both native suites, `verify-router-split` (real loader with priorities), and the partnership and task-loop verifiers.
+- `verify-sa-ops-cron` fails the same way on main. It is a known 11.13 issue and is not run in CI.
+
+**Reviews**
+- Four independent reviews (A, B, C, D). The blocking findings from A and B were fixed.
+- C and D approved, and C2, D2, C3 and D3 re-approved `fe03c84`.
+- Coordinator review: approve.
+- The merge used the owner's one-time bypass of the review requirement, as for #340.
+
+**Live config**
+- Migrated before the merge under the updater lock at 07:43:36 PST. It was a hot plugin reload, not a restart.
+- Backup: `/var/lib/nori-updater/config-backups/router-split-20261201T154307Z/`.
+- Rollback: revert the code first, then restore the backup.
+
+**Acceptance:** 08:10–08:13 PST; see [acceptance evidence](acceptance-evidence.md).
+- **Pass:** hook table, Slack, Discord and Lark routing, participation scope, 👀 telemetry, token/wake.
+- **Skipped:** the participation reply path (its only scope has real members) and schedule creation (native owner gate, as for #263).
+
+**Operational rule:** the 199 fallback is decided when the router registers. If Slack or participation is first enabled by a hot reload on a host whose router started without either, restart the gateway or touch the rein-router entry.
+
+**Follow-ups**
+- Keep the per-thread cron restriction for in-flight runs after scheduling refuses all channels (review C3). Done in #356 (`1783a37`): it passed an independent review and green CI, and needs no live acceptance because it changes nothing while the live configuration passes.
+- Remove the deprecated router fields: tracked in #354, not before 2026-12-02 08:10 PST.
+
+Token usage for this task: input 128,885,537 / cache 128,884,839 (subset of input) / output 312,516 / total 129,198,053, as of 07:40 PST. This is the session total from the local Claude session record and excludes the review sub-agents and later calls.
+
 ## December 1, 2026 (PST) · #295 OpenClaw 2026.9.5 → v2026.11.13 and the recurring update process
 
 #295 (tracking #265), owner Claude Opus 5.5. **Done.** Production has run OpenClaw v2026.11.13 (`4325eea`) since 02:02 PST. The evaluation report and the cutover record are comments on #295. The owner chose to upgrade immediately and skip the offline rehearsal (01:22 PST rule). Acceptance is in [acceptance evidence](acceptance-evidence.md#openclaw-v20261113-upgrade-295--december-1-2026).
