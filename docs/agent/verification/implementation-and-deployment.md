@@ -1,5 +1,23 @@
 # Nori-Agent development, verification and deployment record
 
+## November 30, 2026 (PST) · Channel sessions stop exploring the host
+
+#310 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **PR open; deployment and live acceptance pending.**
+
+Cause: at 23:08 PST a harmless Super Agent request in `#rein-agent-test` (list the Mondays of February 2027) led the `main` agent to make about 25 `exec`/`read` calls before starting the task, using 2.39M tokens. It grepped `/home/ubuntu` for an earlier thread's ts, read `plugins/rein-acp/continuation.mjs`, listed `runtime/openclaw/state`, and copied the production state database to `/tmp` to query it (the main thread shredded the copy). Non-development Slack channels bind to `main`, which runs with `sandbox.mode: off`, the `full` tool profile and gateway `exec`, so nothing stopped it. A secret scan found no credential values in any transcript.
+
+Change:
+- Guidance: the trusted Slack operations template, the `nori-task-loop` skill and `workspace/AGENTS.md` now say to do the task asked and not to search the host or read Nori's runtime state, session databases, logs, credentials or plugin source outside an operator's explicit diagnostics request in the development channel.
+- Boundary (owner decision, 2026-11-30 PST: exempt the development channel and the operator main session): `rein-host-guard` gains an optional `readProtection` block. Outside the exempt session keys it refuses file tools, `apply_patch` and `exec`/`process`/`terminal` arguments that name protected runtime state, credentials or plugin source, plus tree walks over their ancestors. The exact policy, its limits and the v2026.11.13 check are in the [host access runbook](../runbooks/trusted-slack-host-access.md#channel-read-boundary-for-runtime-state-and-credentials).
+
+Checks:
+- `tests/host-guard-read.test.mjs` (80 tests) replays the incident's commands with synthetic paths and covers variants (wildcards, braces, quotes, git, environment dumps), existing project folders, allowed skill commands, exempt and fail-closed session keys and the legacy deletion-only mode. `tests/trusted-slack-guidance.test.mjs` pins the new guidance.
+- Independent Claude Opus 5.5 High reviews, nine rounds (2026-11-30 to 2026-12-01 PST): each round's findings (false positives on project folders and git writes, glob/brace/quote/git/environment bypasses, regex backtracking and memory or time blow-ups on large scripts, deploy-doc accuracy) were fixed with tests. `tests/host-guard-read.test.mjs` includes timing tests for those inputs (limits ×4 on CI runners, which ran the deep-workdir case about five times slower than a laptop), and the reviewers' 1 MB benchmark sets (repeated and distinct operands, deep relative paths, brace groups across all four spellings, cd and git -C chains, deep and huge workdirs) found no hook call over 0.2 s, and real 13- to 117-level workdirs with 1 MB of distinct deep `rm`, `cat` or `git -C` operands stay under 0.65 s and about 60 MB of heap growth, on an Apple M-series laptop (the relative-path budget is charged by path length, so a 4,000-character workdir also stays under about 0.35 s in the ninth reviewer's simulated Linux filesystem); production CPUs may be slower.
+- Read-only dry run on OCI: the guard module was evaluated against the real checkout paths without running any command; every incident command was refused and the skill scripts, media searches, `git status`/`commit`/`push` and the development-channel exemption were allowed.
+- Full local suite: no new failures against `21ae978`; the 61 local failures are the same unbuilt-upstream and missing-package failures on both trees. CI runs the full suite against built upstream.
+
+Rebased onto the v2026.11.13 upgrade (#317, `6c9a7d4`) as one commit; the guard keeps #317's dispatcher unwrapping. Remaining: CI, merge and deploy through the #265 queue (confirm `plugins.load.paths`, then `readProtection` config and one restart, Slack guidance install), then the live #310 checks in `#rein-agent-test` with `check-token-burn.sh 15` before and after.
+
 ## December 1, 2026 (PST) · Channel participants can stop their thread's run
 
 #309 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **PR open; not deployed; live acceptance pending.** PR #313 adds the opt-in `rein-run-stop` plugin. Upstream report: openclaw/openclaw#209882. See [run stop](../reference/run-stop.md).

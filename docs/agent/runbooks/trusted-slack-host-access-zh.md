@@ -71,7 +71,7 @@ rein_status 与 rein_member_status。查询每次校验 Community Member 关联�
 
 ## 部署、验证与回滚
 
-线上插件安装在 runtime/host-guard/，由 Slack 私有配置的 plugins.load.paths 加载，
+线上插件安装在 runtime/host-guard/（截至 2026-12-01；计划中的改为从检出加载见下文部署段落），由 Slack 私有配置的 plugins.load.paths 加载，
 同时加入 plugins.allow 和启用 entry。配置包含绝对路径的 protectedPaths 与 defaultCwd；
 before_tool_call 不需要任何 hooks 授权，entry 中不再配置 allowConversationAccess 和
 allowPromptInjection。不要覆盖私有配置为示例配置。
@@ -111,8 +111,101 @@ Lark 和 Community profile 不读取 `channels.slack`。新增频道若没有自
 其 Slack 问候 hook（仅问候的回合设 `toolsAllow: []`）退役。指引要求对问候及时简短回复、不重启先前的调查，
 开发频道提示词要求不调用工具地回复问候，因此这一点改为提示词约束，不再是硬性限制。
 
+### 频道读取边界：运行状态与凭据
+
+owner 于 2026-11-30（PST）决定：频道任务会话保留 `exec` 和文件工具，但不得读取、列出、搜索或复制
+Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会话保留完整读取权限。护栏可选的
+`readProtection` 配置块在 `before_tool_call` 中执行这一规则；不配置时护栏仍只拦截删除，行为不变。
+
+线上策略写在 `plugins.entries["rein-host-guard"].config` 中，与现有 `protectedPaths`、`defaultCwd`
+并列。完整 JSON（`R` 代表 `/home/ubuntu/rein-agent`，写入时须展开为绝对路径）见
+[英文版](trusted-slack-host-access.md#channel-read-boundary-for-runtime-state-and-credentials)，要点：
+
+- **豁免会话**：`agent:main:slack:channel:c0cd97xd6ca`（开发频道，线程键为其后接 `:thread:<ts>`）和
+  `agent:main:main`（CLI、TUI、Control UI）。会话键等于豁免键或以「豁免键 + `:`」开头时不检查。
+  其他会话一律检查，没有会话键的调用也检查：其他 Slack 频道、Lark、cron 模型回合、OpenClaw 后台
+  curator，以及 subagent（即使由开发频道派生，其键 `agent:main:subagent:<id>` 无法证明来源）。
+  cron 的 `command` 负载不经模型工具，不受影响。
+- **受保护对象**：目录 `runtime/openclaw/{state,agents,logs,config-backups,operator-backups,rein-acp}`、
+  `runtime/magpie`、`runtime/host-permission-backups`、`runtime/host-guard`、`plugins`、`secrets`、
+  `/var/lib/nori-updater`；路径模式 `runtime/**/*.env`、`runtime/**/*.sqlite*`、`runtime/**/openclaw*.json*`、
+  `runtime/openclaw/*.key`；任意位置的文件名 `.env`、`.env.*`、`SECRETs.md`、`providers.json`、`logins.json`、
+  `auth-profiles.json`、`openclaw*.sqlite*`、`openclaw.json`、`openclaw.json.*`。
+- **允许遍历的目录**（`walkablePaths`）：`runtime/openclaw/media`、`runtime/seo`、`runtime/openclaw/skills`、
+  `runtime/openclaw/plugin-skills`。
+- **拦截范围**：
+  - 文件工具：`read`、`write`、`edit`、`ls`、`pdf`、`view_image`、`image`、`memory_get` 以及 `message` 工具的本地
+    媒体路径指向受保护路径；`apply_patch` 新增、修改、移动或删除受保护文件。
+  - Shell 工具：`exec`、`process`（含 `send-keys` 数组）、`terminal` 参数中出现受保护路径或文件名。文件名在命令
+    任意位置出现都算，包括只是提到它的文本（如 `echo .env >> .gitignore`、提到 `.env` 的 heredoc）和开发项目
+    自己的 `.env*` 文件；非豁免会话中这类操作需改用脚本或其他文件名。
+  - 写法变体：展开形如路径的 `{a,b}`（组合超过 64 种时按通配符处理）；`{x..y}` 序列和 `[…]` 字符类按通配符处理；
+    去掉词中引号和反斜杠（`"$HOME"/rein-agent/…`、`sta\te`）。通配符（`runtime/openclaw/*`、`lo*/x.log`、`*.env`）
+    按遍历其固定目录处理。
+  - 相对路径按工作目录以及 `cd`、`pushd`、`git -C` 目标解析；多级路径若首段在该处不存在，再按工作目录的
+    各级上级目录解析，因此从 workspace 输入 `runtime/openclaw/state` 会被拦截，而项目自己的 `plugins/`、
+    `secrets/` 目录（含其中新建的文件）在项目内运行或先 `cd` 进项目、且该目录已存在时不会。位于生产检出内、
+    或从生产检出 `cd` 进入的项目，无法通过 shell 首次创建 `plugins/` 或 `secrets/` 目录。超过 4096 字符、超过
+    128 段或某段超过 255 字符的片段（如内联 base64）不按路径处理。任何会话中，工作目录超过 4096 字符或深于 128 级的调用一律拒绝
+    （远超任何任务实际使用的工作目录），含超过 20,000 个不同字面参数的删除命令直接拒绝，不逐个检查。每次调用的相对路径解析有固定预算（且最多处理
+    64 次 `cd`、32 个工作目录），超大脚本因此仍然很快；超出预算后只检查绝对路径和受保护文件名。
+  - 递归遍历（`grep -r`、`rg`、`find`、`tar`、`rsync`、`cp -r`、`ls -R`、`du` 等）指向受保护路径的上级目录（如
+    `grep -rn … /home/ubuntu/`），或指向路径模式固定前缀（`runtime/`）下 `walkablePaths` 以外的位置时拒绝。
+    没有显式路径参数的遍历（`rg TODO`）按其运行目录判断：最后一个 `cd` 目标，否则为工作目录。只有形如路径
+    的参数（含 `/`、`.`、`..` 或通配符）才算路径参数。
+  - 在包含受保护路径的仓库中输出内容的 git 命令。生产 workspace 位于生产检出的仓库内，所以从默认工作目录
+    执行以下命令会被拒绝：
+    - 带补丁选项（`-p`、`-u`、`-U<n>`、`--unified…`、`--patch…`、`--cc`、`-c`、`-m`、`--full-diff`、`--word-diff…`、
+      `--binary`、`-L/-G/-S…`）的 `log`、`show`、`diff`、`whatchanged`、`stash`、`reflog`、`range-diff` 和 `diff-*`，
+      无论是否同时带摘要选项。其他子命令中的同名字母（`commit -m`、`push -u`、`fetch -p`）不算补丁选项；
+    - 未带仅输出摘要选项（`--stat…`、`--shortstat`、`--numstat`、`--dirstat…`、`--raw`、`--compact-summary`、
+      `--name-only`、`--name-status`、`--summary`、`-s`、`--no-patch`、`--quiet`、`--exit-code`）的 `show` 和 `diff`；
+    - `archive`、`bundle`、`cat-file`、`format-patch`、`grep` 一律拒绝。
+
+    `git status`、不带补丁选项的 `git log`（含 `--oneline`、`--format`）、上述摘要形式，以及其他仓库中的所有 git
+    命令仍可用。只有处于命令位置的 `git` 才算调用，句中提到 `git diff` 的文本不算；但以 `git diff` 开头（或跟在
+    `then` 之后）的 heredoc 行仍算调用。仓库由 `-C`、`--git-dir`、
+    `--work-tree`（相对最近的 `cd` 目标解析）确定，否则取命令的运行目录。
+  - 环境变量与日志：不带待执行命令的 `env`/`printenv`；单独的 `export`、`declare`、`typeset`、`set`；
+    `compgen -e`；`bash -c env`；BSD 风格的 `ps e…`；`systemctl show-environment`，以及不带 `-p`（或带
+    `-p Environment`）的 `systemctl show`；`/proc/*/environ`；`journalctl`。`exec` 子进程继承网关环境，而 OpenClaw
+    只剔除危险变量名，否则网关的凭据变量会被打印。带常见选项（`-u <用户>`、`-E`、`-i`、`-s` 等，并非所有长选项）的 `sudo env`、`/usr/bin/env`、`command env`、`bash -lc env`、`env --` 和
+    `env 2>&1 | …` 同样拒绝。`env VAR=x cmd`、`env -u VAR cmd`、
+    `export FOO=1`、`set -e`、`ps -ef` 和 `systemctl show <unit> -p ActiveState` 仍可用。`systemctl status` 允许，
+    但会打印最近几行日志；只需状态时加 `-n0`。
+- **不受影响**：普通 `exec`；在脚本内部读取自身配置的 skill（`nori-seo`、`nori-oci-ops`）；`walkablePaths`
+  中的读取和遍历（入站附件、`runtime/seo`、skills 和 plugin-skills）；对 `runtime/openclaw` 等非受保护目录的
+  `ls`（对受保护路径的上级目录执行普通 `ls` 只显示名称，不显示内容）；`git status` 和摘要形式的 git 命令；开发检出与项目目录（受保护文件名除外）；豁免会话中的全部路径。
+  删除护栏先执行，且对所有会话生效。在 `walkablePaths` 目录中，`media/*.env` 这类通配符不会被拒绝，字面
+  名称 `media/x.env` 会被拒绝。
+- **局限**：只检查工具参数中的字面内容。除 `$HOME` 外的变量、命令替换、编码、运行时计算路径或打印自身环境的脚本（如 `node -e 'console.log(process.env)'`）、
+  运行时新建的符号链接，以及 ACP harness 进程（acpx 不经过 `before_tool_call`）都能绕过。运维指引禁止
+  绕过；它能阻止 2026-11-30 那类误入式探查，但不是操作系统级隔离。OpenClaw 没有针对 `exec` 的原生
+  路径级拒绝。硬边界只有两种做法：按频道原生 `tools.deny` 掉 `group:runtime` 和 `group:fs`（同时使这些
+  频道的 skill 脚本和 ACP 派发失效），或像 `nori-development` 的 ssh 沙箱那样以另一系统用户运行。二者
+  都是能力变更，须由 owner 决定。
+- **升级核对（v2026.11.13）**：护栏只用 `event.toolName`、`event.params` 和 `ctx.sessionKey`，这些在
+  v2026.11.13 中不变；该版本新增 `ctx.trigger`（元数据，不是授权依据）。该版本把 Tool Search 的紧凑分发工具
+  从 `tool_call` 改名为 `dispatch_action`；护栏会解开两种信封（`{ id, args }`，带或不带 `openclaw:core:` 前缀），
+  对内层工具同样执行删除和读取检查。自该版本起，Slack 频道工具策略必须以频道 ID 为键，名称键需
+  `dangerouslyAllowNameMatching`。
+
+部署：先确认网关从哪里加载护栏，即私有配置 `plugins.load.paths` 中 `rein-host-guard` 的路径。2026-12-01 时为保留的
+`runtime/host-guard` 副本；v2026.11.13 升级（2026-12-01 01:50 PST 合并）将其改为从检出中的 `plugins/rein-host-guard` 加载；部署前读取线上
+实际值，不要预设任一情况。
+- **从 `runtime/host-guard` 加载**：持更新器锁，备份该目录和私有配置；把审核过的 `plugins/rein-host-guard` 文件复制
+  进去，在 entry 中加入 `readProtection`，运行原生 `openclaw config validate`，以原属主和权限安装配置，重启共享网关
+  一次。旧副本的 schema 不接受 `readProtection`，因此必须先复制文件再改配置。回滚：恢复两份备份并重启。
+- **从 `plugins/rein-host-guard` 加载**：正常合并，由更新器部署；未配置 `readProtection` 时合并后的代码行为不变。
+  随后持更新器锁，备份私有配置，加入 `readProtection`，校验、安装并重启一次。回滚：删除 `readProtection`（或恢复
+  配置备份）并重启；回退合并即恢复旧代码。
+
+两种情况都在前后各运行一次 `~/.nori-hygiene/check-token-burn.sh 15`。只删除 `readProtection` 总能恢复仅拦截删除的护栏。
+本变更不改变运维指引的投递方式：线上护栏副本自 2026-11-30 起已无 prompt hook（2026-12-01 核实），指引由原生 Slack
+`systemPrompt` 提供。按上文用 `configure-trusted-slack-guidance.mjs` 安装更新后的模板；它热加载，与护栏代码相互独立。
+
 原 Slack 配置及 controller AGENTS 存于私有 runtime/host-permission-backups/。
-runtime 会被自动更新器保留，**合并插件源码不会自动更新这份运行副本**。
+网关加载 runtime/host-guard 副本期间，runtime 会被自动更新器保留，**合并插件源码不会自动更新这份运行副本**。
 后续升级须先备份运行副本，复制审核过的插件文件，验证配置，重启 Slack 并检查健康。
 不得提交私有配置、运行日志、对话或凭据。
 

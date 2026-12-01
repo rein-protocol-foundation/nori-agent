@@ -34,7 +34,7 @@ Install `plugins/rein-host-guard` in a private preserved runtime directory, add 
 `plugins.load.paths` and `plugins.allow`, and enable its entry. Its config requires
 `defaultCwd` and absolute `protectedPaths` (system directories, deployed OpenClaw,
 core plugins and the guard itself). The plugin registers only a `before_tool_call`
-accident guard; its entry needs no `hooks` grants (`allowConversationAccess` and
+accident guard (deletions, plus the optional channel read boundary below); its entry needs no `hooks` grants (`allowConversationAccess` and
 `allowPromptInjection` are not required).
 
 ### Operating guidance (native Slack channel prompt)
@@ -81,6 +81,160 @@ greeting-only turns, is retired: the guidance asks for prompt, concise greeting 
 restarting earlier investigations, and the development channel prompt asks for greeting replies
 without tools, so this is now prompt guidance, not hard enforcement.
 
+### Channel read boundary for runtime state and credentials
+
+Owner decision, 2026-11-30 PST: channel task sessions keep `exec` and the file tools, but
+may not read, list, search or copy Nori's runtime state, credentials or plugin source. Only
+the development channel and the operator main session keep full read access. The guard's
+optional `readProtection` block enforces this in `before_tool_call`; without it the guard
+only blocks deletions, as before.
+
+Production policy (inside `plugins.entries["rein-host-guard"].config`, next to the existing
+`protectedPaths` and `defaultCwd`; `R` stands for `/home/ubuntu/rein-agent`):
+
+```json
+"readProtection": {
+  "exemptSessionKeys": ["agent:main:slack:channel:c0cd97xd6ca", "agent:main:main"],
+  "paths": [
+    "R/runtime/openclaw/state", "R/runtime/openclaw/agents", "R/runtime/openclaw/logs",
+    "R/runtime/openclaw/config-backups", "R/runtime/openclaw/operator-backups",
+    "R/runtime/openclaw/rein-acp", "R/runtime/magpie", "R/runtime/host-permission-backups",
+    "R/runtime/host-guard", "R/plugins", "R/secrets", "/var/lib/nori-updater"
+  ],
+  "globs": [
+    "R/runtime/**/*.env", "R/runtime/**/*.sqlite*", "R/runtime/**/openclaw*.json*",
+    "R/runtime/openclaw/*.key"
+  ],
+  "names": [
+    ".env", ".env.*", "SECRETs.md", "providers.json", "logins.json", "auth-profiles.json",
+    "openclaw*.sqlite*", "openclaw.json", "openclaw.json.*"
+  ],
+  "walkablePaths": [
+    "R/runtime/openclaw/media", "R/runtime/seo", "R/runtime/openclaw/skills",
+    "R/runtime/openclaw/plugin-skills"
+  ]
+}
+```
+
+Write `R` out in full; the guard requires absolute paths. The production checkout's own
+`.env*` and `SECRETs.md` match by name, and so does `runtime/magpie/config` (`providers.json`,
+`logins.json`), which is also covered by its directory.
+
+- **Who is exempt.** A session key equal to an exempt key, or one starting with it followed by `:`,
+  is not checked. Development-channel thread keys look like
+  `agent:main:slack:channel:c0cd97xd6ca:thread:<ts>`; `agent:main:main` is the CLI, TUI and Control UI
+  session. Every other session is checked, and so is a call with no session key: other Slack
+  channels, Lark, cron agent turns, OpenClaw's background curators, and subagents. Subagents
+  are checked even when the development channel started them, because their key
+  (`agent:main:subagent:<id>`) does not say where they came from. Cron `command` payloads run
+  without model tools and are not affected.
+- **What is refused.**
+  - File tools: `read`, `write`, `edit`, `ls`, `pdf`, `view_image`, `image`, `memory_get` and the
+    `message` tool's local media paths, on a protected path; `apply_patch` adding, updating, moving
+    or deleting one.
+  - Shell tools: `exec`, `process` (including `send-keys` arrays) and `terminal` arguments that name
+    one. A name match counts anywhere in the command, so `cp …/openclaw.sqlite /tmp/x` and querying
+    `/tmp/openclaw-inspect.sqlite` are both refused. This includes text that only mentions a name,
+    such as `echo .env >> .gitignore` or a heredoc that mentions `.env`, and a development project's
+    own `.env*` files: outside the exempt sessions those need a script or another file name.
+  - Spelling variants: path-like `{a,b}` braces are expanded (more than 64 combinations become
+    wildcards), `{x..y}` sequences and `[…]` classes count as wildcards, and quotes and backslashes
+    inside a word are removed (`"$HOME"/rein-agent/…`, `sta\te`). A wildcard (`runtime/openclaw/*`,
+    `lo*/x.log`, `*.env`) counts as a walk of its fixed directory.
+  - Relative paths resolve against the working directory and any `cd`, `pushd` or `git -C`
+    target. A multi-segment path whose first segment does not exist there is also tried against
+    the working directory's ancestors, so `runtime/openclaw/state` typed from the workspace is
+    caught. A project's own `plugins/` or `secrets/` folder, including new files in it, is not,
+    when the command runs in the project or `cd`s into it first and the folder already exists.
+    A project inside the production checkout, or one entered by `cd` from it, cannot create its
+    first `plugins/` or `secrets/` folder through the shell.
+    Fragments longer than 4096 characters, with more than 128 segments, or with a segment over 255
+    are not treated as paths (for example an inline base64 blob). In every session, a call whose
+    working directory is longer than 4096 characters or deeper than 128 levels is refused (far
+    beyond any working directory a task uses), and a deletion command with more than 20,000 distinct literal
+    operands is refused rather than checked one by one. Each call has a fixed budget for
+    relative-path resolution (and at most 64 `cd` steps and 32 working directories), so very large
+    scripts stay fast; beyond the budget only absolute paths and protected names are checked.
+  - Tree walks (`grep -r`, `rg`, `find`, `tar`, `rsync`, `cp -r`, `ls -R`, `du`, …) on an ancestor of
+    a protected path, such as `grep -rn … /home/ubuntu/`, and anywhere under a glob's fixed prefix
+    (`runtime/`) except the `walkablePaths`. A walk without an explicit path operand (`rg TODO`) is
+    judged by the directory it runs in: the last `cd` target, else the working directory. Only
+    path-like arguments (containing `/`, `.`, `..` or a wildcard) count as operands.
+  - Git commands that print contents in a repository that contains a protected path. The
+    production workspace sits inside the production checkout's repository, so from the default
+    working directory these are refused:
+    - `log`, `show`, `diff`, `whatchanged`, `stash`, `reflog`, `range-diff` and `diff-*` with a patch
+      option (`-p`, `-u`, `-U<n>`, `--unified…`, `--patch…`, `--cc`, `-c`, `-m`, `--full-diff`,
+      `--word-diff…`, `--binary`, `-L/-G/-S…`), whatever summary flags accompany it. The same letters
+      on other subcommands (`commit -m`, `push -u`, `fetch -p`) are not patch options;
+    - `show` and `diff` unless an output-only option is given (`--stat…`, `--shortstat`, `--numstat`,
+      `--dirstat…`, `--raw`, `--compact-summary`, `--name-only`, `--name-status`, `--summary`, `-s`,
+      `--no-patch`, `--quiet`, `--exit-code`);
+    - `archive`, `bundle`, `cat-file`, `format-patch` and `grep` always.
+
+    `git status`, `git log` without a patch option (including `--oneline` and `--format`), the
+    output-only forms above, and every git command in another repository still work. Only `git`
+    in command position counts, so text that mentions `git diff` mid-sentence is not a call; a
+    heredoc line that starts with `git diff` (or follows `then`) still counts. The repository is
+    found from `-C`, `--git-dir` or `--work-tree` (resolved from the latest `cd` target), else the
+    directory the command runs in.
+  - Environment and journal: `env` or `printenv` without a command to run, bare `export`,
+    `declare`, `typeset` or `set`, `compgen -e`, `bash -c env`, BSD-style `ps e…`, `systemctl
+    show-environment` or `show` without `-p` (or with `-p Environment`), `/proc/*/environ` and
+    `journalctl`. `exec` children inherit the gateway's environment, and OpenClaw strips only
+    dangerous variable names, so the gateway's credential variables would otherwise print.
+    `sudo` with common options (`-u <user>`, `-E`, `-i`, `-s`, …; not every long option) before `env`, `/usr/bin/env`, `command env`, `bash -lc env`, `env --` and `env 2>&1 | …`
+    count too. `env VAR=x cmd`, `env -u VAR cmd`, `export FOO=1`,
+    `set -e`, `ps -ef` and `systemctl show <unit> -p ActiveState` still work. `systemctl status`
+    is allowed and prints the last few journal lines; use `-n0` when only the state is needed.
+- **What still works.** Ordinary `exec`, skill scripts that read their own configuration
+  internally (`nori-seo`, `nori-oci-ops`), reads and tree walks in the `walkablePaths` (inbound media,
+  `runtime/seo`, skills and plugin skills), `ls` of non-protected directories such as
+  `runtime/openclaw` (a plain `ls` of a protected path's parent shows names, not contents),
+  `git status` and summary git commands, development checkouts and project
+  folders (except files named like a protected name), and every path in the exempt sessions. The
+  deletion guard runs first and still applies everywhere. Inside a `walkablePaths` directory a
+  wildcard such as `media/*.env` is not refused; the literal name `media/x.env` is.
+- **Refusal text.** The model gets `readBlockReason` from `guard.mjs`, which tells it to do the
+  requested task with its own tools and not to retry through other paths.
+- **Limits.** This reads literal tool arguments. Variables other than `$HOME`, command
+  substitution, encodings, scripts that compute a path or print their environment (for example
+  `node -e 'console.log(process.env)'`), symlinks created at run time and ACP harness processes
+  (acpx has no `before_tool_call` wiring) can evade it. The operating guidance
+  forbids that, and it stops the accidental exploration seen on 2026-11-30. It is not OS-level
+  isolation: OpenClaw has no native path-level deny for `exec`. A hard boundary needs either a
+  native per-channel `tools.deny` of `group:runtime` and `group:fs` (which also removes skill
+  scripts and refuses ACP spawns in those channels) or sandboxing those channels as another OS
+  user, as the `nori-development` ssh sandbox does. Each is a capability change for the owner to decide.
+- **Upgrade check (v2026.11.13).** The guard uses only `event.toolName`, `event.params` and
+  `ctx.sessionKey`; the before-tool-call event and these context fields are unchanged in
+  v2026.11.13, which adds `ctx.trigger` (metadata, not authorization). That release renames the
+  compact Tool Search dispatcher from `tool_call` to `dispatch_action`. The guard unwraps both
+  envelopes (`{ id, args }`, with or without the `openclaw:core:` prefix) and checks the inner
+  tool, for deletions and reads alike. Slack channel tool policy keys must be channel IDs from
+  that release on; name keys need `dangerouslyAllowNameMatching`.
+
+Deploy. First check where the gateway loads the guard: the `rein-host-guard` entry in the private
+config's `plugins.load.paths`. On 2026-12-01 it was the preserved `runtime/host-guard` copy. The
+v2026.11.13 rollout (merged 2026-12-01 01:50 PST) switches it to the checkout's
+`plugins/rein-host-guard`; read the live value before deploying rather than assuming either.
+- **Loaded from `runtime/host-guard`:** under the updater lock, back up that directory and the
+  private config, copy the reviewed `plugins/rein-host-guard` files into it, add `readProtection` to
+  the entry, run native `openclaw config validate`, install the config with the original owner and
+  mode, and restart the shared gateway once. The copy's old schema rejects `readProtection`, so
+  the files must be copied before the config changes. Rollback: restore both backups and restart.
+- **Loaded from `plugins/rein-host-guard`:** merge and let the updater deploy as usual; without
+  `readProtection` the merged code behaves as before. Then, under the updater lock, back up the
+  private config, add `readProtection`, validate, install and restart once. Rollback: remove
+  `readProtection` (or restore the config backup) and restart; reverting the merge restores the
+  previous code.
+
+Either way, run `~/.nori-hygiene/check-token-burn.sh 15` before and after. Removing `readProtection`
+alone always restores the deletion-only guard. This change does not touch how operating guidance
+is delivered: the production guard copy has had no prompt hook since 2026-11-30 (checked on
+2026-12-01), and the guidance is native Slack `systemPrompt`. Install the updated template with
+`configure-trusted-slack-guidance.mjs` as described above; it hot-reloads independently of the guard.
+
 This guard detects common literal destructive commands and patch deletions, including
 ancestor targets. It permits edits and ordinary project work. It is intentionally NOT
 a shell parser or a security boundary: variable expansion, arbitrary scripts, delegated
@@ -91,9 +245,10 @@ Package manager installation is allowed with the service user's existing sudo au
 
 The 2026-11-06 host change preserved a private rollback copy of the Slack configuration
 and controller AGENTS file under `runtime/host-permission-backups/`. The guard is deployed
-under `runtime/host-guard/`, preserved across normal application updates. No private
+under `runtime/host-guard/`, preserved across normal application updates (as of 2026-12-01; see
+the deploy paragraph above for the planned switch to the checkout). No private
 configuration or conversation data belongs in Git. Local regression verification:
-`node --test tests/host-guard.test.mjs`.
+`node --test tests/host-guard.test.mjs tests/host-guard-read.test.mjs`.
 
 Discord continues to use its existing tool allowlist and backend community identity checks.
 At the initial host-access rollout, Discord used a fixed Qwen model without rein-router.
@@ -146,8 +301,8 @@ the guard directory. This is not a complete system-file inventory. Complex comma
 also be falsely blocked. The 14 focused tests cover common literal cases, not arbitrary-code
 resistance or delegated ACP processes.
 
-The runtime/host-guard copy is preserved across application updates. Merging source does
-NOT refresh this copy. Back it up, copy reviewed plugin files, validate config, restart
+While the gateway loads the runtime/host-guard copy, it is preserved across application updates,
+and merging source does NOT refresh it. Back it up, copy reviewed plugin files, validate config, restart
 Slack and recheck health when updating it. Do not copy runtime probe logs into source.
 
 Guidance rollback: under the updater lock, restore the backed-up `channels.slack.channels`

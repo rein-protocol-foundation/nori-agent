@@ -1,5 +1,23 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30（PST）· 频道会话不再探查主机
+
+#310（跟踪 #265，在 #275 第三次复测中发现），负责人 Claude Opus 5.5。**PR 已开，部署与线上验收待完成。**
+
+原因：23:08 PST，`#rein-agent-test` 中一个无害的 Super Agent 请求（列出 2027 年 2 月的所有周一），让 `main` agent 在开始任务前先做了约 25 次 `exec`/`read`，用掉 2.39M token。它在 `/home/ubuntu` 中 grep 上一个测试线程的 ts，读取 `plugins/rein-acp/continuation.mjs`，列出 `runtime/openclaw/state`，并把生产状态库复制到 `/tmp` 查询（副本已由主线程粉碎）。非开发 Slack 频道绑定到 `main`，其配置为 `sandbox.mode: off`、`full` 工具档和网关 `exec`，因此没有任何拦截。凭据扫描未在任何对话记录中发现凭据值。
+
+变更：
+- 指引：受信 Slack 运维模板、`nori-task-loop` skill 和 `workspace/AGENTS.md` 现在要求只做所请求的任务；除非运维人员在开发频道明确要求诊断，不得搜索主机，也不得读取 Nori 的运行状态、会话数据库、日志、凭据或插件源码。
+- 边界（owner 于 2026-11-30 PST 决定豁免开发频道和运维主会话）：`rein-host-guard` 新增可选 `readProtection`。在豁免会话键之外，它拒绝文件工具、`apply_patch` 以及 `exec`/`process`/`terminal` 参数中指向受保护运行状态、凭据或插件源码的调用，并拒绝对其上级目录的递归遍历。完整策略、局限和 v2026.11.13 核对见[主机权限手册](../runbooks/trusted-slack-host-access-zh.md#频道读取边界运行状态与凭据)。
+
+验证：
+- `tests/host-guard-read.test.mjs`（80 项）用合成路径重放事故命令，并覆盖变体（通配符、花括号、引号、git、环境变量打印）、已存在的项目目录、允许的 skill 命令、豁免与默认拒绝的会话键，以及仅拦截删除的旧模式。`tests/trusted-slack-guidance.test.mjs` 固定新指引。
+- 独立 Claude Opus 5.5 High 评审共九轮（2026-11-30 至 2026-12-01 PST）：每轮发现的问题（项目目录与 git 写操作误拦、通配符/花括号/引号/git/环境变量绕过、大脚本下的正则回溯与内存或耗时暴涨、部署文档准确性）均已修复并补测试。`tests/host-guard-read.test.mjs` 含这些输入的耗时测试（CI 运行器上限放宽为 4 倍，深层工作目录用例在 CI 上约比笔记本慢五倍）；评审方的 1 MB 基准集（重复与不同参数、深层相对路径、四种写法下的花括号组、cd 与 git -C 链、深或超长工作目录）中单次 hook 调用最慢不超过 0.2 秒；在真实 13 至 117 级工作目录下处理 1 MB 不同的深层 `rm`、`cat` 或 `git -C` 参数，也不超过 0.65 秒、约 60 MB 堆增长；相对路径预算按路径长度计费，第九轮评审在模拟 Linux 文件系统中测得 4,000 字符工作目录也不超过约 0.35 秒（Apple M 系列笔记本测得，生产 CPU 可能更慢）。
+- OCI 只读演练：在真实检出路径上只评估护栏模块、不执行任何命令；事故命令全部拒绝，skill 脚本、媒体搜索、`git status`/`commit`/`push` 及开发频道豁免均放行。
+- 本地全量测试：相对 `21ae978` 无新增失败；本地 61 项失败在两棵树上相同，均因上游未构建或缺少依赖包。CI 会在构建好的上游上跑全量测试。
+
+已作为单个提交 rebase 到 v2026.11.13 升级（#317，`6c9a7d4`）之后，护栏沿用 #317 的分发信封解包。待办：CI，经 #265 队列合并并部署（核对 `plugins.load.paths`，配置 `readProtection` 并重启一次，安装 Slack 指引），之后在 `#rein-agent-test` 完成 #310 线上检查，前后各运行一次 `check-token-burn.sh 15`。
+
 ## 2026-12-01（PST）· 频道成员可停止所在 thread 的运行
 
 #309（跟踪 #265，第三次 #275 复测中发现），负责人 Claude Opus 5.5。**PR 已开，未部署，线上验收待做。** PR #313 新增可选插件 `rein-run-stop`。上游报告：openclaw/openclaw#209882。详见 [run stop](../reference/run-stop.md)。

@@ -32,6 +32,17 @@ test('the template is the only copy of the trusted Slack guidance', () => {
   assert.match(template, /This authority is specific to trusted Slack ingress/);
 });
 
+test('channel task turns stay on the requested work instead of exploring the host', () => {
+  assert.match(template, /Do the task that was asked/);
+  assert.match(template, /Outside the development channel,\ndo not investigate the host/);
+  assert.match(template, /runtime state, session or\ntranscript databases/);
+  const skill = readFileSync(new URL('../workspace/skills/nori-task-loop/SKILL.md', import.meta.url), 'utf8');
+  assert.match(skill, /Start on the requested work/);
+  assert.match(skill, /Do not search the host, read Nori's plugin source/);
+  const agents = readFileSync(new URL('../workspace/AGENTS.md', import.meta.url), 'utf8');
+  assert.match(agents, /In every channel task, do the task asked/);
+});
+
 test('installs guidance on the wildcard and on channels with their own prompt', () => {
   const original = baseline();
   const before = JSON.stringify(original);
