@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRetainedSummaries } from '../plugins/rein-acp/retained-summaries.mjs';
 import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
+import { sqliteFlowStoreMode, sqliteFlowBinding } from './fixtures/sqlite-flow-binding.mjs';
 
 const config = { channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1' },
   continuation: { maxActiveFlows: 16, maxRuntimeMs: 3600000, maxAttempts: 4, maxNoProgress: 2 },
@@ -16,10 +17,12 @@ const src = { runId: 'human-run', agentId: 'main', sessionKey: 'agent:main:slack
 const origin = { channel: 'slack', accountId: 'default', to: 'channel:CFIXTURE1', threadId: '1.001' };
 
 function fixture() {
-  const flows = new Map(), native = new Map();
+  // CONTINUATION_FLOW_STORE=sqlite runs the same suite on the plugin-owned sqlite FlowStore.
+  const sqlite = sqliteFlowStoreMode ? sqliteFlowBinding({ owner: src.sessionKey, origin, clock: () => dependencies.clock() }) : undefined;
+  const flows = sqlite?.flows ?? new Map(), native = new Map();
   let member = true, number = 0, runtime, cancellations = 0;
   const copy = value => value && structuredClone(value);
-  const binding = {
+  const binding = sqlite?.binding ?? {
     list: async () => [...flows.values()].map(copy), get: async id => copy(flows.get(id)),
     createManaged: async args => {
       const flow = { ...args, flowId: `flow-${flows.size + 1}`, syncMode: 'managed', ownerKey: src.sessionKey,
@@ -28,7 +31,7 @@ function fixture() {
     },
     runTask: async () => ({ created: true }),
   };
-  for (const [method, status] of [['setWaiting', 'waiting'], ['fail', 'failed'], ['finish', 'succeeded']]) binding[method] = async args => {
+  if (!sqlite) for (const [method, status] of [['setWaiting', 'waiting'], ['fail', 'failed'], ['finish', 'succeeded']]) binding[method] = async args => {
     const flow = flows.get(args.flowId);
     if (flow.revision !== args.expectedRevision) return { applied: false, code: 'revision_conflict' };
     Object.assign(flow, { stateJson: copy(args.stateJson), revision: flow.revision + 1, status,
@@ -45,7 +48,8 @@ function fixture() {
     } }) } };
   const dependencies = { config, tasks, subagent: { waitForRun: async () => ({ status: 'error', endedAt: 100 }) },
     session: { listSessionEntries: () => [{ sessionKey: src.sessionKey, entry: { sessionId: src.sessionId } }] },
-    system: {}, authorize: async () => member, isNativeChild: () => false, clock: () => 1000 };
+    system: {}, authorize: async () => member, isNativeChild: () => false, clock: () => 1000,
+    ...(sqlite ? { flowStore: sqlite.flowStore } : {}) };
   const context = { ...src, deliveryContext: origin, requesterSenderId: src.senderId, assertInvocationCurrent() {} };
   const f = { flows, native, tasks, dependencies, context, setMember(value) { member = value; }, cancellations: () => cancellations,
     get runtime() { return runtime; },
@@ -796,7 +800,7 @@ test('current authorized human can recall the same owner/audience summary after 
 });
 
 
-test('terminal run before first reconciliation keeps exact references without creating an active projection', async () => {
+test('terminal run before first reconciliation keeps exact references without creating an active projection', { skip: sqliteFlowStoreMode && 'native TaskFlow run projection linking; a plugin-owned Flow has none' }, async () => {
   for (const runtime of ['subagent', 'acp']) {
     const f = fixture(); let links = 0;
     const binding = f.tasks.async.managedFlows.bindSession();
@@ -859,7 +863,7 @@ test('terminal reference-only path rejects foreign owner/scope/run/child/runtime
   }
 });
 
-test('active backing link refusal remains an error and is never converted to terminal reference-only success', async () => {
+test('active backing link refusal remains an error and is never converted to terminal reference-only success', { skip: sqliteFlowStoreMode && 'native TaskFlow run projection linking; a plugin-owned Flow has none' }, async () => {
   const f = fixture(); await f.restart(); const prepared = await f.prepare();
   f.tasks.async.managedFlows.bindSession().runTask = async () => ({ created: false, reason: 'Task backing ownership could not be verified.' });
   await assert.rejects(f.accept(prepared, { status: 'running' }), /rein_continuation_link_Task backing ownership could not be verified/);
@@ -1291,7 +1295,8 @@ test('observer conflict retry rejects concurrent scope, stop, bounds, report and
       await binding.setWaiting({ flowId: flow.flowId, expectedRevision: flow.revision, stateJson: state });
       if (variation === 'owner') flow.ownerKey = 'foreign-owner';
     });
-    await assert.rejects(probe.f.call(args), /rein_continuation_revision_conflict/, variation);
+    // Owner-scoped stores (native TaskFlow, sqlite) report a Flow moved to another owner as not_found.
+    await assert.rejects(probe.f.call(args), sqliteFlowStoreMode && variation === 'owner' ? /rein_continuation_not_found/ : /rein_continuation_revision_conflict/, variation);
     assert.equal(attempts.filter(attempt => !attempt.applied).length, 1, variation);
     const state = probe.f.flows.get(probe.begun.flowId).stateJson;
     if (variation === 'scope') assert.equal(state.scopeRevision, 2);

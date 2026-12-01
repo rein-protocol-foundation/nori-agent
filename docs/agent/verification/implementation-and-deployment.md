@@ -1,5 +1,20 @@
 # Nori-Agent development, verification and deployment record
 
+## November 30, 2026 (PST) · Plugin-owned sqlite FlowStore for continuation
+
+#296 PR-2 (tracking #265), owner Claude Opus 5.5. **PR open; deployment, live cutover and acceptance pending.** Builds on PR-1's adapters.
+
+Change: `continuation.storage: "sqlite"` stores continuation Flows in `<stateDir>/rein-acp/continuation.sqlite` through the public `sqlite-runtime` worker. The store keeps its own `revision` column and checks it in one `BEGIN IMMEDIATE` transaction. It follows native TaskFlow field rules, list order and the 7-day retention for terminal Flows. Before its first operation it imports existing native continuation Flows once, keeping their `flowId`, `revision` and `stateJson`. The import is read-only toward native TaskFlow and guarded by a marker row. The default stays `"taskflow"`, so merging alone changes nothing in production. Details, rollback and limits are in [task continuation](../reference/task-continuation.md#plugin-owned-sqlite-flowstore).
+
+Checks (21:50 PST, against built upstream `4a11f89e`):
+- Full local suite: 1820 passed, 0 failed, 8 skipped. `pnpm check` passed.
+- `tests/task-continuation-sqlite.test.mjs` runs the whole continuation suite on the sqlite store: 83 passed, 2 skipped (native run-projection linking only). One assertion accepts `not_found` in sqlite mode where an owner-scoped store reports a Flow moved to another owner.
+- `tests/flow-store-sqlite.test.mjs` (real worker): the shared FlowStore contract; native field rules and order; one winner among 10 concurrent writers across two store instances; restart; expiry and prune; exact, read-only, idempotent import; retry after a failed import; unsafe paths.
+- `tests/rein-acp-flow-store-selection.test.mjs` loads the real plugin entry: the default and `taskflow` never open the database; `sqlite` opens it and imports once; an invalid value is refused.
+- `node scripts/verify-acp-settlement.mjs` passed on the real pinned gateway in four modes: native TaskFlow, `--flow-store=sqlite`, `--flow-store=sqlite --slack-report-restart` (#275 receipt recovery across two gateway starts) and `--flow-store=sqlite --blocked-artifact`. `pnpm verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` passed.
+
+Remaining: after merge and deploy, set `continuation.storage: "sqlite"` in the live rein-acp config under the updater lock, with a dated backup, then restart. Check that the import count matches the native `flow_runs` rows still inside retention, then run live acceptance with the test account.
+
 ## November 30, 2026 (PST) · Continuation adapters for FlowStore, Waker and RunControl
 
 #296 PR-1 (tracking #265; sequencing from #295 §9), owner Claude Opus 5.5. **PR open; no deployment yet.** Upstream OpenClaw removed the plugin Tasks/TaskFlow runtime after our 2026.9.5 pin, so continuation has to leave it before the pin bump. This first step changes no behavior.
