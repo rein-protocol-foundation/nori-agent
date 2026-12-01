@@ -180,6 +180,19 @@ test('one-time import copies native continuation Flows exactly, read-only and id
   assert.deepEqual({ ...(await rerun.importStatus()), at: undefined }, { at: undefined, imported: 0, existing: 3, expired: 1, malformed: 1, owners: 2 });
 });
 
+test('a row SQLite refuses is counted as malformed without aborting the import, and an empty inventory warns', async t => {
+  const rows = [nativeRow('good'), nativeRow('object-goal', { goal: { text: 'g' } }), nativeRow('nan-time', { updatedAt: NaN, endedAt: NaN }), nativeRow('also-good')];
+  const f = await setup(t, { importFrom: { store: nativeSource(rows).store, owners: () => [ownerA] } });
+  const store = f.open();
+  assert.deepEqual((await store.list(ownerA)).map(flow => flow.flowId).sort(), ['also-good', 'good']);
+  assert.deepEqual({ ...(await store.importStatus()), at: undefined }, { at: undefined, imported: 2, existing: 0, expired: 0, malformed: 2, owners: 1 });
+  const levels = [];
+  const empty = await setup(t, { importFrom: { store: nativeSource([]).store, owners: () => [] } });
+  await empty.open({ logger: { info: m => levels.push(['info', m]), warn: m => levels.push(['warn', m]) } }).list(ownerA);
+  assert.deepEqual(levels.map(([level]) => level), ['warn']);
+  assert.match(levels[0][1], /from 0 owner sessions/);
+});
+
 test('a failed import serves nothing and retries on the next operation', async t => {
   let fail = true;
   const rows = [nativeRow('native-done')];

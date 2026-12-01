@@ -1,5 +1,48 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Native RunControl for OpenClaw without native Tasks
+
+#296 PR-3 (tracking #265), owner Claude Opus 5.5. **PR open; deployment and the OpenClaw pin bump (#295) pending.** Builds on PR-1's adapters and PR-2's sqlite FlowStore. On 2026.9.5 (native Tasks present) behaviour is unchanged.
+
+Change: OpenClaw v2026.11.5 removed `api.runtime.tasks` and `system.requestHeartbeat`. Without native Tasks, the RunControl calls in task-loop admission, `rein_task` and `rein_continuation` threw TypeErrors. `index.ts` now feature-detects `api.runtime.tasks` and selects a native RunControl when it is absent:
+- a spawn ledger (`spawns` table in `continuation.sqlite`) records accepted `sessions_spawn` receipts from `after_tool_call`;
+- run status comes from `subagent.waitForRun` and settled lifecycle facts, with conservative mapping; the first terminal observation is saved;
+- `cancel()` returns `model_cancel_required` without throwing. The Flow stays `cancellation_pending`, and the model cancels with the native `subagents` tool (`action: "cancel"`, `runId`). `before_tool_call` allows exactly that run while its stop is pending. This is the capability downgrade the owner accepted; a plugin cancel API is requested in openclaw/openclaw#209813;
+- a `plugin` session-event wake is admitted like `background-task`, including by the #291 wake guard.
+Also in this PR: a sqlite import row that SQLite refuses counts as malformed instead of aborting the import; an empty owner inventory logs the import as a warning; the verifiers and fixtures feature-detect native Tasks. Details and known differences are in [task continuation](../reference/task-continuation.md#native-runcontrol-without-native-tasks).
+
+Checks (November 30, 23:55 – December 1, 00:15 PST, 9.5 against built upstream `4a11f89e`):
+- Full local suite: 1903 passed, 0 failed, 40 skipped (the 8 existing skips plus the 32 native-mode skips below). `pnpm check` passed. No existing test assertion was changed.
+- `tests/run-control-native.test.mjs` (new, 11 tests): ledger persistence across restart, owner isolation, `waitForRun` mapping, early lifecycle facts, non-throwing cancel, the exact-runId allowance in continuation and task-loop, `rein_task` stop/change, `plugin` provenance admission, and plugin selection without `api.runtime.tasks`.
+- `tests/task-continuation-native.test.mjs` runs the continuation suite on sqlite plus the native RunControl: 55 passed, 32 skipped with a reason each. 30 depend on 9.5-only facts (task records, plugin cancel, distinct task ids, races injected into the Tasks binding); 2 are the existing sqlite projection skips.
+- `node scripts/verify-acp-settlement.mjs` passed on 9.5 in seven modes: default, `--flow-store=sqlite`, `--slack-report-restart`, sqlite + restart, `--flow-store=import --slack-report-restart`, `--blocked-artifact`, sqlite + blocked. The first default run of the night failed once with only a Node trailer while other tests were competing for CPU; its two reruns passed.
+- `pnpm verify:plugin`, `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed on the real pinned gateway.
+
+Real v2026.11.13 (scratch checkout of tag `v2026.11.13`, commit `4325eea`, pnpm 12.15.0; repo pin and submodule untouched):
+- `verify-acp-settlement.mjs` with `REIN_TEST_OPENCLAW` passed with `runControl: "native"` in `--flow-store=sqlite`, `--flow-store=sqlite --slack-report-restart` and `--flow-store=sqlite --blocked-artifact`: settlement `native_acp_lifecycle`, one child execution, and the #275 Slack receipt recovered across two gateway starts. The config lines #295 owns (`agents.defaults.heartbeat`, `allowPromptInjection` → `allowPromptModification`) were patched in a local copy only.
+- Real 11.13 `agent.wait` for a finished ACP run: `{status: "ok", stopReason: "end_turn", endedAt, terminalReply}` with no liveness field.
+- The real `rein-acp` entry, loaded by 11.13 `plugins inspect --runtime`: imported, both tools and all ten hooks registered, no diagnostics.
+- Known 11.13 difference: an ACP reply such as "Permission denied" now ends as a clean `ok`. 9.5 classified it as blocked on its task record. Only the reviewer's verdict remains, and the verifier asserts this per backend.
+
+Review fixes (December 1, 00:14–00:25 PST, rebased on main after #307 merged):
+- **Plugin wakes are bound to our own wakes.** 11.13 marks every plugin session event `plugin`, including Slack button clicks and modals. The Waker records each wake it issues for 5 minutes, and a `plugin` turn counts as a native wake only by consuming one such record. Continuation, task-loop (both places) and the wake guard use it. `background-task` is unchanged.
+- **Runs started under 9.5.** On the native backend, an ACP attempt pinned to an old Task id resolves by run id, and the attempt's own receipt is adopted into the ledger when no row exists. The reference adds a cutover step: drain or stop non-terminal Flows before the bump.
+- **`rein_task` on an ended run.** Stop/change no longer loop on a run that already ended. A second `change` stays refused on 9.5.
+- **Deadline exit.** A stop whose run has no `agent.wait` record ends as `outcome_unknown` 15 minutes after the deadline.
+- **Status mapping and lifecycle.** `ok` with abandoned liveness maps to `failed`; a `restart` stop maps to `cancelled`. A lifecycle fact is held before the ledger write.
+- **Codex review threads.** On the native backend, a run timeout with an end time now settles; a wait deadline without one still does not. A lifecycle fact settles the ledger only after every identity it carries matches the ledgered run, child and owner, including a fact held before its receipt.
+- **Dispatch envelope.** 11.13 renamed the Tool Search dispatch tool `tool_call` to `dispatch_action`. The new dependency-free `plugins/rein-acp/tool-envelope.mjs` handles both names in continuation and task-loop.
+- **Tests.**
+  - The native suite now reads status from the suite's task records and settles through each test's wait: 63 passed, 24 skipped, with 8 un-skipped (including both `read_review_file` authority tests).
+  - `tests/run-control-native.test.mjs`: 17 tests. `tests/tool-envelope.test.mjs`: 3 tests.
+- **Checks after the fixes.**
+  - 9.5: `pnpm check` passed; `pnpm test` 1920 passed, 0 failed, 32 skipped; `verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` passed; `verify-acp-settlement` passed in the same seven modes.
+  - 11.13: the settlement verifier passed again in sqlite, sqlite+restart and sqlite+blocked, and the real entry loads with no diagnostics.
+
+Not verified on 11.13: the model-performed cancel and a real Slack interaction turn against a real gateway (covered only by unit tests), `verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` (blocked by #295's config and `plugin-sdk/discord` items). `verify-slack-task-loop.mjs` reads the spawn ledger when `task_runs` is absent. Its scripted model still expects plugin-side cancellation, so the stop/change steps need a `subagents` cancel step on 11.13.
+
+Remaining: after #295 bumps the pin, run live acceptance, including one real stop that the model cancels. Port the slack-task-loop scenario's stop/change steps to the model-cancel flow.
+
 ## November 30, 2026 (PST) · Plugin-owned sqlite FlowStore for continuation
 
 #296 PR-2 (tracking #265), owner Claude Opus 5.5. **Merged as `24b5ca6` at 00:01 PST on December 1 and deployed at 00:04 PST. Live cutover to `storage: "sqlite"` and acceptance passed at 00:08–00:15 PST;** see [acceptance evidence](acceptance-evidence.md#continuation-on-the-plugin-sqlite-flowstore--december-1-2026). Builds on PR-1's adapters.

@@ -4,17 +4,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { terminalSummary } from './retained-summaries.mjs';
 import { developmentChannelFor } from '../rein-router/slack-development.mjs';
 import { createTaskFlowStore, FLOW_CONTROLLER } from './flow-store.mjs';
-import { createWaker } from './waker.mjs';
-import { createTaskRunControl } from './run-control.mjs';
+import { createWaker, isHeartbeatWake } from './waker.mjs';
+import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
+import { createTaskRunControl, MODEL_CANCEL_REQUIRED } from './run-control.mjs';
 
 const CONTROLLER = FLOW_CONTROLLER;
 const observerConflict = Symbol('continuationObserverConflict');
 const terminalRun = status => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(status);
 const terminalFlow = flow => ['succeeded', 'failed', 'cancelled', 'lost'].includes(flow.status) || flow.endedAt != null;
 const string = (value, max = 8000) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
-const unwrap = event => event.toolName === 'tool_call'
-  ? { name: event.params?.id?.replace(/^openclaw:core:/, ''), params: event.params?.args }
-  : { name: event.toolName, params: event.params };
+const unwrap = unwrapToolEvent;
 const output = details => ({ content: [{ type: 'text', text: JSON.stringify(details) }], details });
 // The reference only selects an immutable prepared assignment inside the admitted
 // owner's flows. Native launch always receives the complete server-stored text.
@@ -26,6 +25,8 @@ const last = state => state.attempts.at(-1);
 // none once its deadline is older than this window. Status and the prompt
 // inventory still list every Flow, so the next owner turn reconciles the rest.
 const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
+// Native RunControl: how long after the deadline a stop waits for a run that has no wait record.
+const MODEL_CANCEL_GRACE_MS = 15 * 60_000;
 const recoveryWakeDue = (flow, now) => flow.status === 'waiting' && !terminalFlow(flow) && !flow.stateJson.recoveryWake &&
   !(Number.isFinite(flow.stateJson.deadlineAt) && now - flow.stateJson.deadlineAt > RECOVERY_WAKE_WINDOW_MS);
 const missingBackingNotice = 'Accepted run has no current owner-bound native task backing; no retry.';
@@ -73,6 +74,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   const writeFlow = (owner, mode, { flowId, expectedRevision, ...change }) =>
     flowStore.apply(owner, flowId, expectedRevision, { status: MODE_STATUS[mode], ...change });
   const runsFor = sessionKey => runControl.forOwner(sessionKey, config.channel.agentId);
+  // Without native Tasks (later OpenClaw) the plugin cannot cancel runs; see run-control.mjs.
+  const nativeRuns = runControl.backend === 'native';
   const originAllowed = (origin, chatId) => origin?.channel === 'slack' && origin.accountId === config.channel.accountId &&
     taskChannels(config).some(channel => channel.channelId === chatId && origin.to?.toLowerCase() === `channel:${chatId}`.toLowerCase());
   const owned = (flow, owner) => flow?.syncMode === 'managed' && flow.controllerId === CONTROLLER && flow.ownerKey === owner &&
@@ -259,8 +262,15 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     // Run lookup can switch to that projection at settlement. Keep the exact
     // backing already bound to this attempt, including on recovered flows.
     const pinnedId = flow.stateJson.runtime === 'acp' ? attempt.taskId : undefined;
-    const task = await runsFor(flow.ownerKey).resolve(pinnedId ?? attempt.runId);
-    if (pinnedId && task?.id !== pinnedId) return undefined;
+    // Native RunControl: the record id is the run id. An attempt from 2026.9.5 may pin a Task id,
+    // and its run may predate the spawn ledger; the attempt's own accepted receipt is ledgered then.
+    let task = await runsFor(flow.ownerKey).resolve(nativeRuns ? attempt.runId : pinnedId ?? attempt.runId);
+    if (!task && nativeRuns && attempt.childSessionKey) {
+      await runControl.adoptAttempt?.({ runId: attempt.runId, childSessionKey: attempt.childSessionKey, ownerKey: flow.ownerKey,
+        ownerAgentId: config.channel.agentId, runtime: flow.stateJson.runtime, title: attempt.task, startedAt: attempt.acceptedAt });
+      task = await runsFor(flow.ownerKey).resolve(attempt.runId);
+    }
+    if (pinnedId && task?.id !== pinnedId && !(nativeRuns && task?.id === attempt.runId)) return undefined;
     return task?.ownerKey === flow.ownerKey && task.scope === 'session' && task.runId === attempt.runId &&
       task.childSessionKey === attempt.childSessionKey && task.runtime === flow.stateJson.runtime ? task : undefined;
   };
@@ -317,6 +327,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     if (task.terminalOutcome === 'blocked' && task.status !== 'succeeded') return false;
     if (fact.outcome === 'blocked' ? !(task.status === 'succeeded' && task.terminalOutcome === 'blocked') :
         fact.outcome !== task.status) return false;
+    return identitiesMatch(fact, task);
+  };
+  // Every identity a lifecycle fact carries must name this exact run, child, owner and child session.
+  const identitiesMatch = (fact, task) => {
     const childAgent = task.agentId ?? /^agent:([^:]+):/.exec(task.childSessionKey)?.[1];
     for (const identity of fact.identities) {
       if ((identity.runId !== undefined && identity.runId !== task.runId) ||
@@ -375,6 +389,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     throw Error('rein_continuation_acp_settlement_revision_conflict');
   };
   const captureLifecycleFact = async fact => {
+    // Native RunControl derives run status from these settled facts too.
+    // Only a fact whose every identity names the ledgered run may settle it.
+    await runControl.observeLifecycle?.(fact, task => identitiesMatch(fact, task));
     let saved = false;
     for (const { sessionKey } of inventory()) {
       if (isNativeChild({ sessionKey })) continue;
@@ -472,6 +489,12 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   const requestCancellation = async (flow, task, attempt, cfg) => {
     try {
       const receipt = await runsFor(flow.ownerKey).cancel({ taskId: task.id, cfg });
+      // Native RunControl: the plugin cannot cancel; the model cancels this exact run itself.
+      if (receipt?.reason === MODEL_CANCEL_REQUIRED) {
+        attempt.cancellation = { status: 'pending', at: clock(), reason: MODEL_CANCEL_REQUIRED, runId: task.runId,
+          instruction: `${receipt.instruction} Then call rein_continuation status to confirm settlement.` };
+        return receipt;
+      }
       attempt.cancellation = { status: receipt?.cancelled === true || receipt?.reason === 'Subagent completion is still being finalized.' ? 'pending' : 'failed', at: clock(),
         reason: receipt?.cancelled === true ? 'Native request accepted; execution settlement still requires evidence.' :
           (receipt?.reason || 'Native cancellation was not confirmed.') };
@@ -496,10 +519,14 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     try {
       const run = await runControl.waitForRun({ runId: task.runId, timeoutMs: 1000 });
       const receiptConfirmed = publishedTerminalReceipt(task, run);
-      if (['ok', 'error'].includes(run?.status) && Number.isFinite(run.endedAt) && !run.yielded && !run.pendingError &&
+      // Native RunControl: a run timeout with an end time is terminal too; a wait deadline has none.
+      if ((['ok', 'error'].includes(run?.status) || (nativeRuns && run?.status === 'timeout')) &&
+          Number.isFinite(run.endedAt) && !run.yielded && !run.pendingError &&
           (run.runId == null || run.runId === task.runId) &&
           (run.terminalReceipt?.runId == null || run.terminalReceipt.runId === task.runId) &&
-          (!run.livenessState || run.livenessState === 'finished' || receiptConfirmed) && !provisionalKill(task)) {
+          (!run.livenessState || run.livenessState === 'finished' || receiptConfirmed ||
+            // Later OpenClaw ends a blocked run as an error with blocked liveness; it is terminal.
+            (nativeRuns && run.status === 'error' && run.livenessState === 'blocked')) && !provisionalKill(task)) {
         attempt.settlement = { key: settlementKey(task), source: receiptConfirmed ? 'native_terminal_receipt' : 'native_wait', endedAt: run.endedAt, at: clock() };
         return true;
       }
@@ -605,6 +632,13 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
             state.goal = state.pendingChange.goal; state.criteria = state.pendingChange.criteria;
             state.pendingChange = null; state.stopRequested = null; state.phase = 'ready'; attempt.reviewed = true;
           }
+        } else if (nativeRuns && observed?.waitMissing && !terminalRun(observed.status) && clock() >= state.deadlineAt + MODEL_CANCEL_GRACE_MS) {
+          // Native RunControl: no run record remains to settle against, long after the deadline.
+          // End the stop as unknown instead of waiting forever; nothing proves execution stopped.
+          attempt.nativeStatus = 'lost';
+          attempt.cancellation = { status: 'unconfirmed', at: clock(), reason: 'No run record remains after the deadline; cancellation and execution outcome are unknown.' };
+          state.phase = 'outcome_unknown'; state.notice = attempt.cancellation.reason;
+          return persist(flow, state, 'fail', task);
         } else {
           state.phase = 'cancellation_pending';
           attempt.cancellation ||= { status: 'pending', at: clock(), reason: 'Execution settlement is not established.' };
@@ -645,6 +679,24 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     return { flowId: flow.flowId, nativeStatus: flow.status, ...state,
       origin: flow.requesterOrigin, ...(flow.summaryRetention ? { summaryRetention: flow.summaryRetention } : {}), delivery: state.slackReport?.receipt ?? (state.slackReport?.abandoned ? 'unconfirmed_closed' : undefined) ?? state.slackReport?.rejected ?? (state.slackReport ? 'awaiting_slack_receipt' : 'Native delivery evidence only; parent report receipt is not established by agent_end.') };
   };
+  // Native RunControl only: a stop is pending on this exact run and needs the model's native cancel.
+  const modelCancelRun = state => {
+    const attempt = last(state);
+    return nativeRuns && state.stopRequested && attempt?.runId && !terminalRun(attempt.nativeStatus) &&
+      attempt.cancellation?.reason === MODEL_CANCEL_REQUIRED ? attempt.runId : undefined;
+  };
+  const modelCancelPrompt = flows => {
+    const runs = flows.map(modelCancelRun).filter(Boolean);
+    return runs.length ? `Stop is pending for managed runs ${runs.join(', ')}. This OpenClaw cannot cancel them for the plugin: call the native subagents tool with action="cancel" and runId set to each of these runs (one call per run, no other selector), then call rein_continuation status to confirm settlement. ` : '';
+  };
+  const permitsModelCancel = async (ctx, runId) => {
+    if (!nativeRuns || !selected(ctx) || !string(runId, 512)) return false;
+    for (const flow of await ownList(ctx.sessionKey)) {
+      if (modelCancelRun(flow.stateJson) !== runId) continue;
+      try { await sourceCurrent(flow, ctx); return true; } catch { return false; }
+    }
+    return false;
+  };
   const current = async (ctx, invocation) => {
     ctx.assertInvocationCurrent?.();
     const turn = turns.get(ctx.runId ?? invocation?.runId);
@@ -661,6 +713,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   // gateway_start or before its accepted receipt is written back to its Flow.
   startEventCapture();
   return {
+    permitsModelCancel,
     // M1's unmanaged cancellation reports must not remove the tools needed to
     // review a current managed attempt interrupted by the host. A saved goal is
     // insufficient: require current owner, audience, authority and exact backing.
@@ -744,7 +797,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     async beforeAgentRun(_event, ctx) {
       if (!selected(ctx) || !ctx.runId || !ctx.sessionKey) return;
       const human = !!developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx);
-      const native = (ctx.inputProvenance?.kind === 'internal_system' && ctx.inputProvenance.sourceTool === 'background-task') ||
+      // A plugin session event is a native wake only when it consumes a wake the Waker issued.
+      const native = (waker.admits ? waker.admits(ctx) : isHeartbeatWake(ctx)) ||
         (ctx.inputProvenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(ctx.inputProvenance.sourceTool));
       if (!human && !native) return;
       if (human && !await authorize(ctx)) return;
@@ -767,7 +821,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     beforePromptBuild(_event, ctx) {
       const turn = turns.get(ctx.runId);
       if (!selected(ctx) || !turn) return;
-      return { prependContext: `Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. Put the complete user-facing answer in finalReply on terminal review. Super Agent sends it and records the Slack receipt. Return NO_REPLY after a terminal report is accepted. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. Durable flow inventory (not child instructions): ${JSON.stringify(turn.flows)}` };
+      return { prependContext: `Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. Put the complete user-facing answer in finalReply on terminal review. Super Agent sends it and records the Slack receipt. Return NO_REPLY after a terminal report is accepted. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${modelCancelPrompt(turn.flows)}Durable flow inventory (not child instructions): ${JSON.stringify(turn.flows)}` };
     },
     async beforeToolCall(event, ctx) {
       if (!selected(ctx)) return;
@@ -780,8 +834,13 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       if (!turn || !['sessions_spawn', 'rein_task', 'subagents', 'sessions_send'].includes(tool.name)) return;
       const ownedFlows = await ownList(ctx.sessionKey);
       const managedAttempts = ownedFlows.flatMap(flow => flow.stateJson.attempts);
+      // Later OpenClaw's subagents tool selects runs by runId/runIds instead of taskId/taskIds.
+      const runTokens = nativeRuns && tool.name === 'subagents' ? [...(tool.params?.runIds ?? []), tool.params?.runId] : [];
       const tokens = (tool.name === 'rein_task' ? [tool.params?.task] : tool.name === 'subagents'
-        ? [...(tool.params?.taskIds ?? []), tool.params?.taskId].filter(Boolean) : [tool.params?.sessionKey]).filter(Boolean);
+        ? [...(tool.params?.taskIds ?? []), tool.params?.taskId, ...runTokens].filter(Boolean) : [tool.params?.sessionKey]).filter(Boolean);
+      // The one managed cancel allowed: the exact run of a pending stop, which only the model can cancel.
+      if (nativeRuns && tool.name === 'subagents' && tool.params?.action === 'cancel' && tokens.length === 1 &&
+          tool.params?.runId === tokens[0] && await permitsModelCancel(ctx, tokens[0])) return;
       const targetsManaged = tokens.some(token => managedAttempts.some(attempt =>
         [attempt.taskId, attempt.runId, attempt.childSessionKey].includes(token)));
       const broadCancel = tool.name === 'subagents' && tool.params?.action === 'cancel' && tokens.length === 0 && ownedFlows.some(flow => !terminalFlow(flow));
@@ -817,7 +876,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       if (taskName && (!/^[a-z][a-z0-9_-]{0,63}$/.test(taskName) || ['all', 'last'].includes(taskName)))
         return { block: true, blockReason: 'Invalid taskName. Use 1-64 lowercase characters matching [a-z][a-z0-9_-]*, excluding all and last, or omit it. The assignment remains prepared; correct the handle and spawn once.' };
       // Compact dispatch is checked again at the canonical hook, where custody is reserved.
-      if (event.toolName === 'tool_call') return;
+      if (isDispatchEnvelope(event)) return;
       if (!ctx.toolCallId) return { block: true, blockReason: 'Native launch invocation identity unavailable.' };
       attempt.phase = 'launching'; attempt.admittedAt = clock(); state.phase = 'launching';
       flow = await persist(flow, state);

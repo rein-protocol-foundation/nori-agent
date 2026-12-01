@@ -2,15 +2,15 @@ import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
 import { promptHooksDenied, taskChannels } from './runtime.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
-import { createTaskRunControl } from './run-control.mjs';
+import { createTaskRunControl, MODEL_CANCEL_REQUIRED, modelCancelInstruction } from './run-control.mjs';
+import { isHeartbeatWake } from './waker.mjs';
+import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
 
 const TASK_TOOLS = new Set(['sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'rein_task']);
 const ACP_PARAMS = new Set(['task', 'label', 'runtime', 'agentId', 'cwd', 'mode', 'thread', 'streamTo']);
 const terminal = value => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(value);
 const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
-const unwrap = event => event.toolName === 'tool_call'
-  ? { name: typeof event.params?.id === 'string' ? event.params.id.replace(/^openclaw:core:/, '') : undefined, params: event.params?.args }
-  : { name: event.toolName, params: event.params };
+const unwrap = unwrapToolEvent;
 const result = details => {
   const observation = { ok: !['unavailable', 'cancellation_failed', 'change_already_requested'].includes(details.status), ...details };
   return { content: [{ type: 'text', text: JSON.stringify(observation) }], details: observation };
@@ -65,8 +65,20 @@ export function assertTaskLoopRuntimeConfig(config, host) {
 
 /** Native records remain authoritative. This module retains only current tool-invocation custody.
  * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
-export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
+export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
   const turns = new Map(), calls = new Map(), reports = new Map();
+  // Native RunControl only: runs that rein_task stop/change left for the model to cancel, by owner session.
+  const modelCancels = new Map();
+  const modelCancelKey = (sessionKey, runId) => JSON.stringify([sessionKey, runId]);
+  // Exactly `subagents action=cancel runId=<pending run>`; any other selector is refused.
+  const modelCancelAllowed = async (tool, ctx) => {
+    const p = tool.params;
+    if (runControl.backend !== 'native' || tool.name !== 'subagents' || p?.action !== 'cancel' || !text(p.runId, 512) ||
+        p.runIds !== undefined || p.taskId !== undefined || p.taskIds !== undefined) return false;
+    const at = modelCancels.get(modelCancelKey(ctx.sessionKey, p.runId));
+    if (at !== undefined && clock() - at < 3_600_000) return true;
+    try { return await permitsModelCancel(ctx, p.runId) === true; } catch { return false; }
+  };
   const selected = ctx => ctx.agentId === config.channel.agentId;
   const membership = async source => {
     let timer;
@@ -134,7 +146,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         return { prependContext: 'This ACP announcement relays child progress only. Give one short plain-text update that parent review is pending. End this announcement immediately without tool calls, file reads, summary claims or retries. The owning background-task turn handles review.' };
       }
       const reviewWake = config.continuation && developmentSession(config, ctx) &&
-        provenance?.kind === 'internal_system' && provenance.sourceTool === 'background-task'
+        admitsNativeWake(ctx)
         ? 'For a settled ACP flow, inspect its status, review against the current criteria and actual test evidence, and report the returned summaryRetention status. If an operation is unavailable, report the gap once and end this turn. Retained-copy reads and deletes require a current human turn. ' : '';
       const fileReview = config.continuation && developmentSession(config, ctx)
         ? 'For ACP text deliverables use the assigned review file. On the tool-enabled parent turn call rein_continuation read_review_file with flow and scopeRevision, then review the actual content. A tool-less announcement leaves the review to the owning parent wake. ' : '';
@@ -157,8 +169,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       const dedicatedSession = dedicatedOwner && (ctx.sessionKey === dedicatedOwner || ctx.sessionKey?.startsWith(dedicatedOwner + ':thread:'));
       const trustedDevelopment = dedicatedSession && (
         (turn?.kind === 'interactive' && validTurn(turn, ctx) && turn.source.chatId === dedicated.channelId) ||
-        (acp && turn?.kind === 'native' && turn.source.inputProvenance?.kind === 'internal_system' &&
-          turn.source.inputProvenance.sourceTool === 'background-task' && await permitsDevelopmentAssignment(ctx, tool.params?.task))
+        (acp && turn?.kind === 'native' && admitsNativeWake(turn.source) && await permitsDevelopmentAssignment(ctx, tool.params?.task))
       );
       if (dedicatedSession && acp && !trustedDevelopment && (!config.alternateHarness || tool.params?.agentId !== config.alternateHarness))
         return deny('Development Codex requires a current member or their verified continuation assignment.');
@@ -178,7 +189,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
             return deny('This coding harness requires explicit runtime="acp". Keep the requested harness. Begin the continuation with runtime="acp", then delegate and spawn with its returned spawnTask using runtime="acp".');
           if ((tool.params?.runtime ?? 'subagent') !== 'subagent' || tool.params?.agentId !== 'nori-development')
             return deny('Development execution requires the nori-development sandbox.');
-        } else if (!['sessions_spawn', 'rein_continuation', 'rein_task', 'rein_route_status', 'tool_describe'].includes(tool.name)) {
+        } else if (!['sessions_spawn', 'rein_continuation', 'rein_task', 'rein_route_status', 'tool_describe'].includes(tool.name) &&
+            !await modelCancelAllowed(tool, ctx)) {
           return deny('Use write_development_file for project files and delegate execution to the development sandbox or an approved ACP harness.');
         }
       }
@@ -220,7 +232,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         const runtime = tool.params?.runtime ?? 'subagent';
         if (runtime !== turn.change.runtime) return { block: true, blockReason: 'Keep the changed task on its original native runtime.' };
         // Compact dispatch also invokes the canonical hook. Reserve only at that inner boundary.
-        if (event.toolName !== 'tool_call') turn.change.spawned = true;
+        if (!isDispatchEnvelope(event)) turn.change.spawned = true;
       }
       if (tool.name === 'rein_task' && tool.params?.action === 'create_agent') {
         if (!agentCreation || !ctx.toolCallId || !creationOwner(config, liveConfig(), turn, ctx))
@@ -228,7 +240,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         let plan;
         try { plan = agentCreation.plan(tool.params); } catch { return deny('Use a new canonical agent ID only.'); }
         // Compact dispatch invokes the canonical hook before the actual tool executes.
-        if (event.toolName === 'tool_call') return;
+        if (isDispatchEnvelope(event)) return;
         if (calls.has(ctx.toolCallId)) return deny('This tool call already has a pending decision.');
         const call = { turn, ctx, plan, approved: false };
         calls.set(ctx.toolCallId, call);
@@ -240,7 +252,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         } };
       }
       if (tool.name === 'rein_task' && ctx.toolCallId) calls.set(ctx.toolCallId, { turn, ctx });
-      if (params) return { params: event.toolName === 'tool_call' ? { ...event.params, args: params } : params };
+      if (params) return { params: isDispatchEnvelope(event) ? { ...event.params, args: params } : params };
     },
     // Internal handoff only: the caller must first run this module's admission hook.
     // Never infer replacement authority from model-supplied task text alone.
@@ -323,7 +335,9 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
             progress: task.progressSummary || 'No further native progress summary is available.', result: task.terminalSummary,
             taskError: task.error, deliveryStatus: task.deliveryStatus });
           if (args.action === 'change') {
-            if (call.turn.change) return result({ ...identity, status: 'change_already_requested', replacementAllowed: false });
+            // A change waiting on the model's native cancel of this same run may be confirmed again.
+            if (call.turn.change && !(runControl.backend === 'native' && call.turn.change.modelCancelRunId &&
+                call.turn.change.modelCancelRunId === task.runId)) return result({ ...identity, status: 'change_already_requested', replacementAllowed: false });
             call.turn.change = { runtime: task.runtime };
           }
           if (!task.runId || !task.childSessionKey) return result({ ...identity, status: 'cancellation_failed', replacementAllowed: false, message: 'Native run identity is unavailable.' });
@@ -333,6 +347,18 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
           } catch { return result({ ...identity, status: 'cancellation_failed', replacementAllowed: false }); }
           await current();
           const observed = await binding.get(task.id);
+          if (cancellation?.reason === MODEL_CANCEL_REQUIRED && terminal(observed?.status)) {
+            // The run already ended: confirm a cancelled end, otherwise report that nothing was cancelled.
+            cancellation = observed.status === 'cancelled' ? { cancelled: true }
+              : { cancelled: false, reason: `The run already ended (${observed.status}); nothing was cancelled.` };
+          } else if (cancellation?.reason === MODEL_CANCEL_REQUIRED) {
+            // Native RunControl: the plugin cannot cancel. The model cancels this exact run, then confirms.
+            for (const [key, at] of modelCancels) if (clock() - at >= 3_600_000) modelCancels.delete(key);
+            modelCancels.set(modelCancelKey(ctx.sessionKey, task.runId), clock());
+            if (args.action === 'change') call.turn.change.modelCancelRunId = task.runId;
+            return result({ ...identity, status: 'cancellation_pending', nativeStatus: observed?.status, replacementAllowed: false,
+              reason: MODEL_CANCEL_REQUIRED, message: `${modelCancelInstruction(task.runId)} Then call rein_task ${args.action} again for this task to confirm settlement${args.action === 'change' ? ' and receive the replacement task' : ''}. No replacement started.` });
+          }
           if (!cancellation.cancelled || observed?.status !== 'cancelled') return result({ ...identity, status: 'cancellation_failed',
             replacementAllowed: false, nativeStatus: observed?.status, reason: cancellation.reason || 'Native cancellation was not confirmed.' });
           // A terminal task projection alone is insufficient: ACP cancellation may finish before its turn unwinds.

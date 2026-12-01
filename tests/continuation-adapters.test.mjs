@@ -165,3 +165,21 @@ test('continuation restart recovery runs through FlowStore and a session-event W
   assert.deepEqual((await flowStore.get(ownerA, waiting.flowId)).stateJson.recoveryWake, { at: 1000 });
   assert.equal((await flowStore.get(ownerA, done.flowId)).revision, 2, 'a completed Flow is never touched');
 });
+
+test('gateway stop closes the FlowStore even when draining lifecycle work fails', async () => {
+  const { createHash } = await import('node:crypto');
+  const channel = { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CDRAIN001' };
+  // A lifecycle write still pending from the previous capture of this scope, which then fails.
+  const scopes = process[Symbol.for('rein.acp.continuation.lifecycleScopes')] ??= new Map();
+  const failed = Promise.reject(Error('lifecycle drain failed')); failed.catch(() => {});
+  scopes.set(createHash('sha256').update(JSON.stringify(['main', 'default', 'cdrain001'])).digest('hex'),
+    { cache: new Map(), pending: new Map([['run-x', failed]]), retire() {} });
+  let closed = 0;
+  const runtime = createTaskContinuation({
+    config: { channel, continuation: { maxActiveFlows: 4, maxRuntimeMs: 3_600_000, maxAttempts: 2, maxNoProgress: 2 }, harnessAgentId: 'codex', cwd: '/tmp/c' },
+    flowStore: { close: async () => { closed++; } }, waker: { wake() {} }, runControl: createTaskRunControl({}),
+    events: { onAgentEvent: () => () => {} }, session: { listSessionEntries: () => [] },
+    authorize: async () => true, isNativeChild: () => false, clock: () => 1000 });
+  await assert.rejects(runtime.gatewayStop(), /lifecycle drain failed/);
+  assert.equal(closed, 1);
+});

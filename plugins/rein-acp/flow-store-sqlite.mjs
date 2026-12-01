@@ -80,7 +80,8 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
         if (flow.controllerId === FLOW_CONTROLLER && flow.syncMode === 'managed' && flow.ownerKey === owner) flows.push(flow);
     const result = await raw('import', { flows, owners: owners.length, marker: TASKFLOW_IMPORT_MARKER,
       now: clock(), retentionMs: FLOW_RETENTION_MS });
-    logger?.[result.malformed ? 'warn' : 'info']?.(`Continuation FlowStore imported native TaskFlow rows: ${result.imported} imported, ${result.existing} already present, ${result.expired} past retention, ${result.malformed} malformed (left in TaskFlow), from ${owners.length} owner sessions.`);
+    // No owner sessions means nothing could be read; that is worth a warning, as malformed rows are.
+    logger?.[result.malformed || !owners.length ? 'warn' : 'info']?.(`Continuation FlowStore imported native TaskFlow rows: ${result.imported} imported, ${result.existing} already present, ${result.expired} past retention, ${result.malformed} malformed (left in TaskFlow), from ${owners.length} owner sessions.`);
   }
   // Every operation waits for the one-time import, so no caller sees a partial store.
   // A failed import is retried by the next operation; nothing is served until it succeeds.
@@ -117,6 +118,15 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
     // run and child references in stateJson.
     linkRun: undefined,
     importStatus: () => execute('marker', { marker: TASKFLOW_IMPORT_MARKER }),
+    // Spawn ledger for the native RunControl (run-control.mjs). It shares this database but not
+    // the Flow import gate: a failed TaskFlow import never hides run state.
+    spawns: {
+      record: entry => raw('spawn_record', entry),
+      find: async (ownerKey, token, ownerAgentId) => (await raw('spawn_find', { ownerKey, token, ownerAgentId })) ?? undefined,
+      // Unscoped read by run id, only to check a lifecycle fact's identities against its row.
+      get: async runId => (await raw('spawn_get', { runId })) ?? undefined,
+      settle: async input => (await raw('spawn_settle', input)) ?? undefined,
+    },
     async close() {
       const pending = opening;
       opening = undefined; ready = undefined;

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "files": ["index.ts", "runtime.mjs", "development-credentials.mjs", "task-loop.mjs", "slack-report-delivery.mjs", "cron-diagnostics.mjs", "agent-creation.mjs", "continuation.mjs", "flow-store.mjs", "flow-store-sqlite.mjs", "flow-store-backend.mjs", "waker.mjs", "run-control.mjs", "retained-summaries.mjs", "retained-summaries-backend.mjs", "openclaw.plugin.json"],
+  "files": ["index.ts", "runtime.mjs", "development-credentials.mjs", "task-loop.mjs", "slack-report-delivery.mjs", "cron-diagnostics.mjs", "agent-creation.mjs", "continuation.mjs", "flow-store.mjs", "flow-store-sqlite.mjs", "flow-store-backend.mjs", "waker.mjs", "run-control.mjs", "tool-envelope.mjs", "retained-summaries.mjs", "retained-summaries-backend.mjs", "openclaw.plugin.json"],
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" },
   "openclaw": { "extensions": ["./index.ts"], "compat": { "pluginApi": ">=2026.9.5", "minGatewayVersion": "2026.9.5" } }

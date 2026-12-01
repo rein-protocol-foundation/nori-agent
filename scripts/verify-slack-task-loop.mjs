@@ -177,9 +177,17 @@ try {
   assert.notEqual(nativeId('task-loop-acp-replacement'), nativeId('task-loop-acp-slow'));
   // ACP stores a summary in its native Task row; the accepted full prompt must reach
   // the native backend unchanged, including the predecessor and revised criteria.
-  const db = new DatabaseSync(join(temp, 'state/state/openclaw.sqlite'), { readOnly: true });
+  // Native Tasks keep the row in task_runs. Without them (later OpenClaw) the rein-acp spawn
+  // ledger holds it, keyed by run id, which is also the task id there.
+  const taskDb = join(temp, 'state/state/openclaw.sqlite');
+  const nativeTasks = existsSync(taskDb) && (() => {
+    const probe = new DatabaseSync(taskDb, { readOnly: true });
+    try { return !!probe.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_runs'").get(); } finally { probe.close(); }
+  })();
+  const db = new DatabaseSync(nativeTasks ? taskDb : join(temp, 'state/rein-acp/continuation.sqlite'), { readOnly: true });
   try {
-    const row = db.prepare('SELECT task_id, owner_key, task FROM task_runs WHERE run_id = ?').get(spawned('task-loop-acp-replacement').runId);
+    const row = db.prepare(nativeTasks ? 'SELECT task_id, owner_key, task FROM task_runs WHERE run_id = ?'
+      : 'SELECT run_id AS task_id, owner_key, title AS task FROM spawns WHERE run_id = ?').get(spawned('task-loop-acp-replacement').runId);
     assert.equal(row.task_id, nativeId('task-loop-acp-replacement'));
     assert.equal(row.owner_key, e.ingress.find(i => i.text === 'TASK_LOOP_ACP_CHANGE_SETTLED').sessionKey);
     assert.ok(row.task.startsWith('Goal: TASK_LOOP_ACP_REPLACEMENT'));

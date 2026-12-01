@@ -21,9 +21,13 @@ globalThis.fetch = async (url, options) => {
 
 export default definePluginEntry({ id: 'task-continuation-fixture', name: 'Native continuation seam fixture', register(api) {
   // Negative assertion, never a storage fallback. Local plugin trust remains unchanged.
+  // OpenClaw with native Tasks (2026.9.5) refuses a local plugin's keyed store, and must keep
+  // refusing. Later OpenClaw (no api.runtime.tasks) removed that trust gate; either outcome is
+  // recorded there, and the store is never used.
   try {
     api.runtime.state.openKeyedStore({ namespace: 'continuation-seam', maxEntries: 8, overflowPolicy: 'reject-new' });
-    throw Error('Expected local keyed-store trust refusal');
+    if (api.runtime.tasks) throw Error('Expected local keyed-store trust refusal');
+    record('keyed-store-opened', { gate: 'removed upstream' });
   } catch (error) {
     if (error?.code !== 'PLUGIN_TRUST_REFUSED') throw error;
     record('keyed-store-refused', { code: error.code, message: error.message });

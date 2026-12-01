@@ -55,7 +55,8 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
   }, stop() { for (const hold of holds.values()) hold.release(); releaseResearch(); unregisterAcpRuntimeBackend('task-loop-acp-fixture'); globalThis.fetch = originalFetch; } });
   api.on('reply_dispatch', tryDispatchAcpReplyHook, { eligibleDispatchKinds: ['acp'] });
   api.on('before_agent_run', async (_event, ctx) => {
-    if (ctx.inputProvenance?.sourceSessionKey) {
+    // Native task records exist only with api.runtime.tasks (OpenClaw 2026.9.5).
+    if (ctx.inputProvenance?.sourceSessionKey && api.runtime.tasks) {
       const task = await api.runtime.tasks.async.runs.bindSession({ sessionKey: ctx.sessionKey, agentId: ctx.agentId }).resolve(ctx.inputProvenance.sourceSessionKey);
       (state.completionTasks ??= []).push({ runId: ctx.runId, task });
     }
