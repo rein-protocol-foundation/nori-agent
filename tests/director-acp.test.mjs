@@ -132,6 +132,26 @@ test('an OpenClaw 2026.11 ACP progress event turn is report-only; forged event t
     assert.equal((await r.beforeAgentRun({}, { ...ctx, trigger: 'event', inputProvenance })).outcome, 'block');
 });
 
+// OpenClaw 2026.11.13 runs a Slack message that arrives during another turn (for example an ACP progress
+// relay) as a queued follow-up. Its hook context loses channelContext.chat and reports the session-key peer.
+test('a queued Slack follow-up in the configured channel session keeps admission; near misses stay blocked', async () => {
+  const seen = [];
+  const r = createDirectorAcp({ config, authorize: async turn => { seen.push(turn.chatId); return turn.chatId === 'CFIXTURE1' && turn.senderId === ctx.senderId; } });
+  const queued = { ...ctx, messageProvider: 'slack', chatId: 'cfixture1:thread:1000.001', channelContext: { sender: { id: ctx.senderId } },
+    sessionKey: 'agent:director-control:slack:channel:cfixture1:thread:1000.001' };
+  assert.equal((await r.beforeAgentRun({}, queued)).outcome, 'pass');
+  assert.deepEqual(seen, ['CFIXTURE1']);
+  const tool = { ...toolCtx(), sessionKey: queued.sessionKey };
+  assert.equal(await r.beforeToolCall({ toolName: 'subagents', params: { action: 'list' } }, tool), undefined);
+  assert.equal((await r.beforeToolCall(spawn(), tool)).params.cwd, config.cwd);
+  assert.equal((await r.beforeAgentRun({}, { ...queued, chatId: 'cfixture1', sessionKey: 'agent:director-control:slack:channel:cfixture1' })).outcome, 'pass');
+  for (const delta of [{ sessionKey: 'agent:director-control:slack:channel:cfixture1:thread:1000.002' }, { sessionKey: 'agent:other:slack:channel:cfixture1:thread:1000.001' },
+    { chatId: 'cother01:thread:1000.001', sessionKey: 'agent:director-control:slack:channel:cother01:thread:1000.001' },
+    { channelContext: { chat: { id: 'COTHER01' }, sender: { id: ctx.senderId } } }, { accountId: 'other' }, { messageProvider: 'discord' },
+    { trigger: 'cron' }, { inputProvenance: { kind: 'inter_session' } }, { chatId: 'fixture-udirect1', sessionKey: 'agent:director-control:slack:channel:fixture-udirect1' }])
+    assert.equal((await r.beforeAgentRun({}, { ...queued, ...delta })).outcome, 'block', JSON.stringify(delta));
+});
+
 test('authority errors, deadlines, cancellation, expiration and end-of-run all fail closed', async () => {
   for (const authorize of [async () => { throw Error('PRIVATE_CANARY'); }, () => new Promise(() => {})]) {
     const r = createDirectorAcp({ config, authorize, timeoutMs: 5 });

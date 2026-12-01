@@ -19,6 +19,22 @@ const ENVELOPE_KEYS = ['id', 'args'];
 const strictEnvelope = envelope => envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) &&
   Object.keys(envelope).every(key => ENVELOPE_KEYS.includes(key));
 
+// A Slack message queued behind an active turn in the same session (OpenClaw 2026.11.13: for example
+// behind an ACP progress relay turn) runs as a follow-up whose host template omits NativeChannelId.
+// Its hook context then reports the raw peer from the session key (including any thread suffix) as
+// chatId, without channelContext.chat. Accept only that exact SDK representation for one of the
+// given configured channels: the session key must be exactly that channel's Slack session.
+export function normalizeQueuedSlackTurn(config, ctx, channelIds = []) {
+  if (!human(ctx) || ctx.channel !== 'slack' || ctx.messageProvider !== 'slack' ||
+      ctx.agentId !== config.channel.agentId || ctx.accountId !== config.channel.accountId ||
+      typeof ctx.chatId !== 'string') return ctx;
+  const match = /^([cg][a-z0-9]{5,31})(?::thread:\d+\.\d+)?$/.exec(ctx.chatId);
+  const channelId = match && channelIds?.find(id => id.toLowerCase() === match[1]);
+  if (!channelId || ctx.sessionKey !== `agent:${ctx.agentId}:slack:channel:${ctx.chatId}` ||
+      (ctx.channelContext?.chat?.id !== undefined && ctx.channelContext.chat.id !== channelId)) return ctx;
+  return { ...ctx, chatId: channelId };
+}
+
 export function taskChannels(config) {
   return [config.channel, ...(config.additionalChannelIds ?? []).map(channelId => ({ ...config.channel, channelId }))];
 }
@@ -112,8 +128,9 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
     } finally { clearTimeout(timer); }
   }
   return {
-    async beforeAgentRun(_event, ctx) {
-      if (!selected(ctx)) return;
+    async beforeAgentRun(_event, hostContext) {
+      if (!selected(hostContext)) return;
+      const ctx = normalizeQueuedSlackTurn(config, hostContext, [config.channel.channelId]);
       runs.delete(ctx.runId);
       // Runtime completion/progress can be summarized, but never acquires tool authority.
       const provenance = ctx.inputProvenance;
