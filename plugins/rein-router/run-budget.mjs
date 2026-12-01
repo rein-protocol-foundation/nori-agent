@@ -97,7 +97,7 @@ export function budgetBlockReason(reason, budget) {
 }
 
 /** Per-run counters live on the router's run record and are dropped with it. */
-export function createRunBudget(config, { observe = () => {} } = {}) {
+export function createRunBudget(config, { observe = () => {}, onExhausted = () => {} } = {}) {
   const limitsFor = agentId => ({ ...config, ...(config.agents?.[agentId] ?? {}) });
   const createState = () => ({ toolCalls: 0, promptTokens: 0, modelCalls: 0, pendingDispatches: 0,
     frameworkErrorAt: undefined, execReadStreak: 0, exhausted: undefined, finalCallsUsed: 0, stopped: false });
@@ -108,6 +108,8 @@ export function createRunBudget(config, { observe = () => {} } = {}) {
     budget.exhausted = reason;
     observe({ event: 'exhausted', reason, agentId: run.agentId, toolCalls: budget.toolCalls,
       promptTokens: budget.promptTokens, modelCalls: budget.modelCalls });
+    // Session identity stays out of the log line; it only feeds the restart-resume hold (#326).
+    try { onExhausted({ sessionKey: run.sessionKey, agentId: run.agentId, reason }); } catch { /* never block the run guard */ }
   };
   return {
     enabled: config.enabled,

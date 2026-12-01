@@ -723,6 +723,21 @@ step; a new message starts with fresh counters.
 | `finalModelCalls` | 1 | Model calls still allowed once a limit has tripped. |
 | `maxConsecutiveExecRead` | 20 | The 21st consecutive `exec`/`read`/`process` call is blocked. Any other tool resets the streak; a Tool Search dispatch envelope is neutral (its target counts by name). `0` disables it, for example for `agents.nori-development`. |
 
+**Restart-resume holds (#326).** OpenClaw 2026.11 resumes every session that was still
+running when the gateway stopped, by sending it an internal `restart` event. There is no
+config switch for this. rein-router therefore blocks a restart-resume turn (`before_agent_run`,
+priority 300) in two cases: when that session's last run tripped this budget, and when an
+operator has held it. Holds live in `<stateDir>/rein-router/restart-resume-holds.json` with
+mode 0600. A budget hold expires after 24 h and is consumed by the one resume it blocks. The
+user sees a short note asking them to reply "continue". Emergency brake: hold the runaway
+session, or `*`, **before** stopping the gateway, then restart:
+
+```sh
+node scripts/restart-resume-hold.mjs add 'agent:main:slack:channel:c0…' --hours 6
+node scripts/restart-resume-hold.mjs list
+node scripts/restart-resume-hold.mjs clear --all
+```
+
 Once a limit trips, every further tool call is blocked. The block message tells the model to
 stop investigating the host and to tell the user what it finished, what is left and, for a tool
 failure, the error. The model gets `finalModelCalls` more calls to write that reply. Any call
