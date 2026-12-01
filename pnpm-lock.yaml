@@ -229,6 +229,12 @@ importers:
         specifier: link:../../vendor/openclaw
         version: link:../../vendor/openclaw
 
+  plugins/rein-run-stop:
+    devDependencies:
+      openclaw:
+        specifier: link:../../vendor/openclaw
+        version: link:../../vendor/openclaw
+
   plugins/rein-slack-acknowledgements: {}
 
 packages:

@@ -1,0 +1,14 @@
+{
+  "id": "rein-run-stop",
+  "name": "Nori run stop",
+  "description": "Lets admitted channel participants stop the active run of their own conversation with a native stop word, without granting other commands.",
+  "activation": { "onStartup": true },
+  "enabledByDefault": false,
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "channels": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "uniqueItems": true }
+    }
+  }
+}
