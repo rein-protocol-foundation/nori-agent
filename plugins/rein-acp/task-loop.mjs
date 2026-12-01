@@ -1,6 +1,6 @@
 import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
-import { taskChannels } from './runtime.mjs';
+import { promptHooksDenied, taskChannels } from './runtime.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
 
 const TASK_TOOLS = new Set(['sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'rein_task']);
@@ -54,7 +54,7 @@ export function assertTaskLoopRuntimeConfig(config, host) {
       throw Error('rein_development_codex_launcher_invalid');
   }
   const agent = host.agents?.entries?.[config.channel.agentId] ?? host.agents?.list?.find(a => a.id === config.channel.agentId);
-  if (entry?.hooks?.allowConversationAccess !== true || entry.hooks.allowPromptInjection === false || host.tools?.sessions?.visibility !== 'tree')
+  if (entry?.hooks?.allowConversationAccess !== true || promptHooksDenied(entry.hooks) || host.tools?.sessions?.visibility !== 'tree')
     throw Error('rein_task_runtime_invalid: grant conversation/prompt hooks and configure native sessions visibility=tree');
   if (!agent || (agent.sandbox?.mode ?? host.agents?.defaults?.sandbox?.mode) !== 'off' ||
       host.acp?.enabled !== true || host.acp.dispatch?.enabled === false || !text(host.acp.backend, 128) ||
