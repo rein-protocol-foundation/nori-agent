@@ -1265,3 +1265,9 @@ SA-OPS-01 / SA-M1。Codex 在 OCI 独立 Gateway 用模拟 Slack 创建和调整
 SA2-TASK · 负责人 Codex。PR #147 已部署。插件有尚未释放的操作，热重载失败；服务重启加载已验证的配置后，由可信 Slack 请求完成首次绑定。其他 Slack 频道沿用原执行身份。两轮专用 Codex 执行及 Nori 父级复核完成了 94 条 Linear 任务验收，项目及绑定已保留。
 
 SA2 #200 · 2026-11-22。负责人 Codex。Router 注册时可读取已推广的单范围策略。#199 和 #200 合并验证时本地通过 1,661 项，按配置跳过 5 项。待 PR 合并部署后，在线上 Slack 核对生效版本、行为和回滚。
+
+### 2026-11-27 — Slack 后台子任务最终答复
+
+SA-M1 · Codex。修正了托管任务和 Slack 交互任务启动原生子任务时的参数覆盖。使用模拟 Slack 的本地 Gateway 已验证结论发回原线程。线程拒收用例在 OpenClaw 4a11f89e84 上复现了频道补发缺失。[上游改动提案](../reference/slack-task-loop.md#slack-completion-delivery-after-a-background-task)记录了持久化投递队列需要支持的回退操作。生产部署和真实 Slack 验收待进行。
+
+2026-11-29 · SA-M2 · Codex 为 Slack 托管任务加入最终报告回执。控制器回归和两个本地 Gateway 进程的强制重启测试通过，Slack 使用模拟服务。生产发布和真实 Slack 回执验收待进行。

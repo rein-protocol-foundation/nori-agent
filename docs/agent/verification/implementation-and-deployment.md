@@ -1774,3 +1774,9 @@ Implemented Nori rendering for recognized typed chat notices, Discord realtime v
 SA2-TASK · Owner Codex. Deployed the opt-in route from PR #147. A retained plugin operation prevented hot reload. A service restart loaded the validated config, and a fresh trusted Slack request completed binding. Existing Slack execution identities were preserved. The two dedicated Codex runs and parent review completed the 94-task Linear acceptance. The credential binding and project remain in place.
 
 SA2 #200 · November 22, 2026. Owner Codex. The optional review-store source loads at Router registration. Combined local checks for #199 and #200 passed 1,661 tests with five opt-in skips. Production Slack rollout and restoration are pending merge and deployment.
+
+### 2026-11-27 — Slack background task completion
+
+SA-M1 · Codex. Fixed the native spawn argument override for managed and interactive Slack task runs. The normal Gateway regression passed with synthetic Slack. The thread-rejection regression reproduced the missing channel fallback on OpenClaw 4a11f89e84. Next step is the [upstream delivery change](../reference/slack-task-loop.md#slack-completion-delivery-after-a-background-task). Production rollout and live acceptance remain pending.
+
+2026-11-29 · SA-M2 · Codex implemented receipt-gated managed Slack reports. Local controller tests and the two-Gateway synthetic restart probe passed. Rollout and real Slack receipt verification are pending.

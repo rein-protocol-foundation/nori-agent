@@ -12,6 +12,7 @@ import { isSubagentSessionKey, isAcpSessionKey } from 'openclaw/plugin-sdk/routi
 import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
 import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp } from './runtime.mjs';
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedDevelopmentTurn } from './task-loop.mjs';
+import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
 
 export default definePluginEntry({
@@ -51,12 +52,13 @@ export default definePluginEntry({
           backendModuleUrl: retainedSummaryBackendUrlForRuntime(api.runtimeSource) }) : undefined;
       continuation = config.continuation ? createTaskContinuation({ config: { ...config, hostConfig: api.config }, authorize,
         tasks: api.runtime.tasks, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent.session,
-        events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
+        reportTransport: createSlackReportTransport(config.channel), events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
         confirmedReplacement: runtime.confirmedReplacement, logger: api.logger, retainedSummaries }) : undefined;
       api.registerTool(runtime.toolFactory, { names: ['rein_task'], optional: true });
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
+        api.on('reply_payload_sending', continuation.reviewedReplySending);
         api.on('after_tool_call', continuation.afterToolCall);
         api.on('gateway_start', continuation.gatewayStart);
         api.on('gateway_stop', continuation.gatewayStop);
