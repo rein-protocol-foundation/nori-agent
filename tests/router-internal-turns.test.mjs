@@ -141,3 +141,12 @@ test('an unavailable console gateway never silences a continuation whose stored 
     assert.equal(gate.outcome, silenced ? 'pass' : 'block', stored);
   }
 });
+
+test('a continuation that moved off the Magpie provider is refused, never silenced (#346 re-review N1)', async () => {
+  const { router, observed } = make(config({ nativeAgentRoutes: { main: [] } }));
+  const ctx = { ...internal('n1', 'plugin', 'gpt-fallback'), modelProviderId: 'openai' };
+  await router.beforeModelResolve({ prompt: 'wake' }, { ...ctx, modelProviderId: 'rein-magpie', modelId: 'auto' });
+  const gate = router.beforeAgentRun({ prompt: 'wake' }, ctx);
+  assert.equal(gate.outcome, 'block');
+  assert.equal(observed.filter(o => o.event === 'internal-turn-silenced').length, 0);
+});

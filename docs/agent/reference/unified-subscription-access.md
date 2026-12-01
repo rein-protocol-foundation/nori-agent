@@ -747,8 +747,9 @@ kinds only, rein-router keeps that model when native turns may use it, and other
 get a development route only if an operator lists it for that agent in `nativeAgentRoutes`, the
 same grant cron turns use. A turn that carries a sender never qualifies.
 
-If the turn can't reach any model, because its model id is unknown or the gateway is
-unavailable, it ends silently with a local `NO_REPLY` and no gateway or model call is made.
+If the turn can't reach any model, it ends silently with a local `NO_REPLY` and no gateway or
+model call is made. That covers an unknown model id, and an unavailable gateway when the stored
+model is unknown or a route native turns may use. It applies to Magpie turns only.
 Otherwise OpenClaw would post "Your message could not be sent … (blocked by rein-router)" in the
 thread. A refusal of a real route, such as a stored restricted route on an agent with no native
 route, stays visible.

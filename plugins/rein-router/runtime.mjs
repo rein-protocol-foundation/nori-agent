@@ -700,8 +700,9 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     const run = runs.get(ctx.runId);
     // Even if the wrapper later misses this run, the turn's model is then either rejected by the wrapper
     // (unknown id) or a route native turns may use anyway; never a restricted one (console mode included).
-    if (decision?.outcome === 'block' && run?.native && hostContinuation(ctx) && SILENT_INTERNAL_BLOCKS.has(decision.reason) &&
-        (!routeById(ctx.modelId) || nativeRouteAllowed(ctx, ctx.modelId))) {
+    // Only a Magpie turn can be silenced: the local NO_REPLY lives in the Magpie stream wrapper.
+    if (decision?.outcome === 'block' && run?.native && hostContinuation(ctx) && ctx.modelProviderId === PROVIDER_ID &&
+        SILENT_INTERNAL_BLOCKS.has(decision.reason) && (!routeById(ctx.modelId) || nativeRouteAllowed(ctx, ctx.modelId))) {
       run.silentStop = decision.reason;
       observe({ event: 'internal-turn-silenced', reason: decision.reason, agentId: ctx.agentId,
         sourceTool: typeof ctx.inputProvenance.sourceTool === 'string' ? ctx.inputProvenance.sourceTool.slice(0, 40) : undefined });
