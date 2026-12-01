@@ -2,13 +2,13 @@
 
 ## 2026-12-01 · 模型目录刷新：quick 用 Gemini 3.8 Flash，code 用 GPT 6.2
 
-Issue #280（跟踪 #265），负责人 Claude Opus 5.5。owner 于 12 月 1 日 01:33 UTC 决定路由由 Magpie 负责，所以本任务不加 OpenClaw fallback。额度用尽的处理、Magpie 切换和临时切换的回退都移到了 #281。本条只记录模型目录刷新。
+Issue #280（跟踪 #265），负责人 Claude Opus 5.5。仓库 owner 于 12 月 1 日 01:33 UTC 决定路由由 Magpie 负责，所以本任务不加 OpenClaw fallback。额度用尽的处理、Magpie 切换和临时切换的回退都移到了 #281。本条只记录模型目录刷新。更早的临时切换（01:36–01:54 UTC：`general`、`research`、`quick` 改为 Gemini 3.8 Flash，`nori-community` 临时允许付费，`director-control` 改为 `rein-magpie/general`）以及当时的 Slack、Lark 验证，记录在 [#280 临时切换评论](https://github.com/rein-protocol-foundation/nori-agent/issues/280)。
 
-**线上改动，热加载生效，没有重启。** updater 锁从 02:20:33 持有到 02:22:58 UTC。备份在 `/var/lib/nori-updater/config-backups/model-refresh-280-20261201T022033Z/`。
+**线上改动，热加载生效，没有重启。** 更新器锁从 02:20:33 持有到 02:22:58 UTC。备份在 `/var/lib/nori-updater/config-backups/model-refresh-280-20261201T022033Z/`。
 - Magpie 重新拉取了 OpenAI 目录（原为 10-29，现 59 个模型）和 Google 目录（原为 10-27，现 34 个模型）。
 - OpenAI 现在开放 `gpt-6.2-astra` 和 `gpt-6.2-sol`，替换 `gpt-6-astra` 和 `gpt-6.1-sol`。
 - `code` → `openai/gpt-6.2-astra` high；OpenAI 的使用范围仍是 `development-complex-coding`。
-- `quick` 保持临时切换时设的 `google/models/gemini-3.8-flash` high。
+- `quick` 保持 `google/models/gemini-3.8-flash` high。它是在临时切换时改的，但这是 owner 的长期选择，不在回退范围内。
 - `general` 和 `research` 没有改动，仍是临时切换的 Gemini 3.8 Flash。
 - 网关在 02:21:16 和 02:22:18 UTC 两次热加载；`NRestarts=0`。
 
@@ -17,7 +17,7 @@ Issue #280（跟踪 #265），负责人 Claude Opus 5.5。owner 于 12 月 1 日
 - `gpt-6.2-astra`、`gpt-6.2-sol`、Gemini 3.8 Flash 各发一次小请求，都返回 200，`X-Magpie-Model` 与请求的模型一致。
 - Slack `#rein-agent-test`：02:23:02 的 `[验收测试 #280]` 提及在 02:23:20 收到回复。网关日志依次是 `model overridden to general` 和 `google/models/gemini-3.8-flash:high status=200`。
 - 会话存储里没有引用已删除目录路由的记录。
-- 没有发 Lark 提及：Lark 用的是同一份 router 配置，而且它的 Gemini 路径在 01:54 已验证通过。
+- 没有发 Lark 提及：Lark 用的是同一份 router 配置，而且它的 Gemini 路径在 01:54 UTC 已验证通过。
 
 **本条未覆盖。** fallback 验收（百炼返回 429 时仍能回复）由 #281 负责。2026-12-11 16:00 UTC 额度重置后，把 `general` 和 `research` 改回百炼，也由 #281 负责。示例配置 `config/subscription-router.example.json` 是合成样例，没有改动；它的 `fallbackRoutes: []` 与线上策略一致。Magpie 里遗留的 caller key「Nori restricted-model validation」仍列着已删除的模型，现在不对应任何可用模型。[线上路由与刷新步骤](../reference/unified-subscription-access.md#live-oci-route-layout-and-model-refresh)
 

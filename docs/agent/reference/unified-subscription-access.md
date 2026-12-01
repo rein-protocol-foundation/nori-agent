@@ -801,7 +801,7 @@ Role routes on December 1, 2026 (UTC):
 | --- | --- | --- | --- |
 | `general` | `google/models/gemini-3.8-flash` | high | Temporary #280 stopgap while the Bailian Token Plan quota is exhausted. Normally `bailian-token-plan/deepseek-v4.1-flash`. |
 | `research` | `google/models/gemini-3.8-flash` | high | Same stopgap. |
-| `quick` | `google/models/gemini-3.8-flash` | high | Owner choice: the newest text Flash. `gemini-omni-*` is multimodal and excluded. |
+| `quick` | `google/models/gemini-3.8-flash` | high | Permanent owner choice: the newest text Flash. `gemini-omni-*` is multimodal and excluded. Not part of the stopgap revert. |
 | `code` | `openai/gpt-6.2-astra` | high | OpenAI Usage scope stays `development-complex-coding`. |
 
 Magpie exposes exactly these OpenAI models: `gpt-6.2-astra` and `gpt-6.2-sol`. They replace
@@ -824,4 +824,5 @@ Setting `HOME` alone writes a stray config tree.
 
 Do not set a Magpie `provider fallback` on a routed provider. The Console catalog
 (`readMagpieCatalog`) marks every model of such a provider `hasFallback`, and `compileCatalog`
-excludes them from routing.
+excludes them from routing. A role whose policy model is on that provider fails the Console save
+with `router_policy_model_missing_<role>`.
