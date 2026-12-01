@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSlackParticipation, validateParticipationPolicy } from '../plugins/rein-router/slack-participation.mjs';
+import { createSlackParticipation, validateParticipationPolicy } from '../plugins/rein-slack-participation/slack-participation.mjs';
 import { createRouter } from '../plugins/rein-router/runtime.mjs';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
+import { validateParticipationConfig } from '../plugins/rein-slack-participation/config.mjs';
 import { readFile } from 'node:fs/promises';
 
 const channel = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' };
@@ -201,12 +202,26 @@ test('policy validation is bounded and rejects unknown scope or authority fields
 
 test('review-store source requires evidence and one scope for enabled participation', () => {
   const participation = { ...policy, recordEvidence: true };
-  const source = { participationPolicySource: 'review-store' };
-  assert.equal(validateRouterConfig({ ...source, participation }).participationPolicySource, 'review-store');
-  assert.throws(() => validateRouterConfig({ participation, participationPolicySource: '/private/store.sqlite' }), /participationPolicySource/);
+  const source = { policySource: 'review-store' };
+  assert.equal(validateParticipationConfig({ ...source, policy: participation }).policySource, 'review-store');
+  assert.throws(() => validateParticipationConfig({ policy: participation, policySource: '/private/store.sqlite' }), /policySource/);
   for (const invalid of [{ recordEvidence: false }, { channels: [channel, { ...channel, channelId: 'CFIXTURE2' }] }])
-    assert.throws(() => validateRouterConfig({ ...source, participation: { ...participation, ...invalid } }), /participationPolicySource/);
-  assert.equal(validateRouterConfig({ ...source, participation: { enabled: false } }).participation.enabled, false);
+    assert.throws(() => validateParticipationConfig({ ...source, policy: { ...participation, ...invalid } }), /policySource/);
+  assert.equal(validateParticipationConfig({ ...source, policy: { enabled: false } }).policy.enabled, false);
+  assert.throws(() => validateParticipationConfig({ policy: { ...policy, tools: ['exec'] } }), /participation_config_invalid: policy/);
+  assert.throws(() => validateParticipationConfig({ policy, allowPaidJev: true }), /participation_config_invalid: config/,
+    'paid Jev follows the router console, never a participation field');
+  // The policy is kept exactly as validated, so its digest and a review-store baseline stay the same.
+  assert.deepEqual(validateParticipationConfig({ policy }).policy, validateParticipationPolicy(policy));
+});
+
+test('rein-router accepts the moved participation fields unchanged and ignores them (#264)', () => {
+  const participation = { ...policy, recordEvidence: true };
+  const kept = validateRouterConfig({ participation, participationPolicySource: 'review-store' });
+  assert.deepEqual(kept.participation, participation);
+  assert.equal(kept.participationPolicySource, 'review-store');
+  assert.ok(!Object.hasOwn(validateRouterConfig({ enabled: false }), 'participation'));
+  assert.throws(() => validateRouterConfig({ participation: JSON.parse('{"__proto__": {"x": 1}}') }), /participation/);
 });
 
 test('positive participation retains existing restricted-route, billing, manual and attachment boundaries', async () => {
@@ -215,9 +230,7 @@ test('positive participation retains existing restricted-route, billing, manual 
     purpose: 'Capable work', contextWindow: 32768, maxTokens: 1024, ...extra });
   const config = { enabled: true, gateway: { baseUrl: 'http://127.0.0.1:3425/v1', apiKeyEnvVar: 'TEST_GATEWAY_KEY' },
     routes: [route('general'), route('restricted', { access: 'admin-complex-coding' })], defaultRoute: 'general',
-    decision: { allowPaidJev: true }, participation: policy };
-  assert.equal(validateRouterConfig(config).participation.enabled, true);
-  assert.ok(!Object.hasOwn(validateRouterConfig({ enabled: false }), 'participation'));
+    decision: { allowPaidJev: true } };
   const ctx = { runId: 'synthetic-routing', sessionId: 'synthetic-session', agentId: 'main',
     sessionKey: context().SessionKey, modelProviderId: 'rein-magpie', modelId: 'auto',
     channel: 'slack', accountId: 'default', senderId: 'UALICE01', chatId: 'CFIXTURE1', trigger: 'user' };
@@ -267,13 +280,28 @@ test('only a new positive decision with visible local delivery starts a receipt'
   assert.deepEqual(sent, ['1000.001']);
 });
 
-test('Router package ships the participation module required by its entry and validator', async () => {
-  const root = new URL('../plugins/rein-router/', import.meta.url);
+test('the participation plugin ships its modules and owns the policy schema; the router keeps only a deprecated copy', async () => {
+  const root = new URL('../plugins/rein-slack-participation/', import.meta.url);
   const pkg = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
-  assert.ok(pkg.files.includes('slack-participation.mjs'));
-  assert.ok(pkg.files.includes('slack-participation-review-store.mjs'));
-  for (const file of ['index.ts', 'policy.mjs'])
-    assert.match(await readFile(new URL(file, root), 'utf8'), /from '\.\/slack-participation\.mjs'/);
+  for (const file of ['index.ts', 'config.mjs', 'slack-participation.mjs', 'slack-participation-ack.ts',
+    'slack-participation-evidence.mjs', 'slack-participation-review-store.mjs', 'openclaw.plugin.json'])
+    assert.ok(pkg.files.includes(file), file);
+  for (const file of ['index.ts', 'config.mjs'])
+    assert.match(await readFile(new URL(file, root), 'utf8'), /from '\.\/slack-participation(?:-review-store)?\.mjs'/);
   const manifest = JSON.parse(await readFile(new URL('openclaw.plugin.json', root), 'utf8'));
-  assert.equal(manifest.configSchema.properties.participation.additionalProperties, false);
+  assert.equal(manifest.id, 'rein-slack-participation');
+  assert.equal(manifest.configSchema.additionalProperties, false);
+  assert.equal(manifest.configSchema.properties.policy.additionalProperties, false);
+  const router = new URL('../plugins/rein-router/', import.meta.url);
+  const routerManifest = JSON.parse(await readFile(new URL('openclaw.plugin.json', router), 'utf8'));
+  // The previous release's participation config must still validate against the router schema.
+  assert.deepEqual({ ...routerManifest.configSchema.properties.participation, deprecated: undefined, description: undefined },
+    { ...manifest.configSchema.properties.policy, deprecated: undefined, description: undefined });
+  assert.equal(routerManifest.configSchema.properties.participation.deprecated, true);
+  const routerPkg = JSON.parse(await readFile(new URL('package.json', router), 'utf8'));
+  assert.ok(!routerPkg.files.some(file => file.startsWith('slack-participation')));
+  const routerIndex = await readFile(new URL('index.ts', router), 'utf8');
+  assert.doesNotMatch(routerIndex, /from '[^']*slack-participation/);
+  // The router's only reply_dispatch is its fail-closed fallback for deprecated participation channels.
+  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]), ['createParticipationFallback']);
 });

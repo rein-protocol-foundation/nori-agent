@@ -1,9 +1,9 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { participationBelief, validateParticipationPolicy } from '../plugins/rein-router/slack-participation.mjs';
+import { participationBelief, validateParticipationPolicy } from '../plugins/rein-slack-participation/slack-participation.mjs';
 import { isSlackMessageId, isSlackReviewerId, openParticipationEvidence,
-  participationPolicyDigest, participationScopeKey } from '../plugins/rein-router/slack-participation-evidence.mjs';
+  participationPolicyDigest, participationScopeKey } from '../plugins/rein-slack-participation/slack-participation-evidence.mjs';
 import { ingestParticipationFeedback, inspectParticipationThread } from './slack-participation-feedback.mjs';
 import { oneScopePolicy, openParticipationReviewStore } from './slack-participation-review-store.mjs';
 

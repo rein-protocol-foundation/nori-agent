@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { root, upstream } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
+import { addSplitPlugin, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
 import { selectContinuationChildInput } from '../tests/fixtures/task-continuation-model-input.mjs';
 
 assert.ok(existsSync(join(upstream, 'dist')), 'Build the pinned vendor/openclaw runtime first; see docs/agent/reference/setup.md. This probe never installs or builds.');
@@ -82,10 +83,12 @@ symlinkSync(join(root, 'plugins/rein-router/node_modules'), join(fixture, 'node_
 writeFileSync(join(fixture, 'package.json'), JSON.stringify({ name: '@rein/continuation-fixture', type: 'module', openclaw: { extensions: ['./index.ts'] } }));
 writeFileSync(join(fixture, 'openclaw.plugin.json'), JSON.stringify({ id: 'task-continuation-fixture', channels: ['slack'], activation: { onStartup: true }, contracts: { tools: ['continuation_probe'] },
   channelConfigs: { slack: { label: 'Synthetic Slack', schema: { type: 'object', properties: { enabled: { type: 'boolean' } }, additionalProperties: false } } }, configSchema: { type: 'object', properties: {}, additionalProperties: false } }));
-const router = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'CONTINUATION_KEY' },
+// #264: the trusted scheduling channels belong to rein-slack-scheduling.
+const { trustedSlackChannels, ...router } = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'CONTINUATION_KEY' },
   routes: [{ id: 'standard', provider: 'fixture', gatewayModel: 'fixture/standard', effort: 'high', billingSource: 'synthetic', billingMode: 'subscription', billingVerified: true, purpose: 'Native continuation fixture', contextWindow: 131072, maxTokens: 2048 }], defaultRoute: 'standard', nativeAgentRoutes: { main: ['standard'] },
   trustedSlackChannels: [{ agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'CONTINUATION_SLACK' }] };
 const config = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
+addSplitPlugin(config, SCHEDULING_PLUGIN_ID, join(root, 'plugins/rein-slack-scheduling'), { enabled: true, trustedSlackChannels });
 Object.assign(config, { gateway: { mode: 'local', bind: 'loopback', port, auth: { mode: 'token', token: 'continuation-synthetic-gateway' } }, channels: { slack: { enabled: true } }, session: { groupScope: 'per-group' },
   agents: { defaults: { workspace: join(temp, 'workspace'), skipBootstrap: true, heartbeat: { every: '0m', target: 'last' }, model: { primary: 'rein-magpie/standard', fallbacks: [] }, subagents: { runTimeoutSeconds: 20 }, compaction: { memoryFlush: { enabled: false } } },
     entries: { main: { default: true, sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, allow: ['continuation_probe', 'rein_task', 'sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'read', 'exec'] } }, codex: {} } },

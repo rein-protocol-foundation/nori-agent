@@ -30,7 +30,8 @@ test('config CLI preserves stdout JSON and the optional plugin path', t => {
   const result = f.run(f.input, pluginPath);
   assert.equal(result.status, 0, result.stderr);
   const fragment = JSON.parse(result.stdout);
-  assert.deepEqual(fragment.plugins.load.paths, [pluginPath]);
+  // #264: the scheduling plugin that gates cron creation is generated next to the router.
+  assert.deepEqual(fragment.plugins.load.paths, [pluginPath, join(f.root, 'plugins/rein-slack-scheduling')]);
   assert.equal(fragment.agents.defaults.model.primary, 'rein-magpie/auto');
   assert.deepEqual(readdirSync(f.root), ['router.json']);
 });

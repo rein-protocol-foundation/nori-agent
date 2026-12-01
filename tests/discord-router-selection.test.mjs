@@ -47,7 +47,7 @@ test('native /model catalog is the router provider catalog: auto plus validated 
   assert.deepEqual(fragment.models.providers['rein-magpie'].models.map(model => model.id), ['auto', 'flash', 'reasoning']);
   assert.deepEqual(fragment.agents.defaults.modelPolicy.allow, ['rein-magpie/auto', 'rein-magpie/flash', 'rein-magpie/reasoning']);
   assert.equal(fragment.agents.defaults.model.primary, 'rein-magpie/auto');
-  assert.deepEqual(fragment.plugins.allow, ['rein-router']);
+  assert.deepEqual(fragment.plugins.allow, ['rein-router', 'rein-slack-scheduling']);
   for (const routes of [[{ ...route('auto') }], [route('flash'), route('flash')], [{ ...route('flash'), id: 'attacker/provider' }],
     [{ ...route('flash'), id: 'FLASH' }]])
     assert.throws(() => validateRouterConfig(routerConfig({ routes, defaultRoute: routes[0].id })));

@@ -159,7 +159,8 @@ export function createSlackParticipation({ policy: raw, decisions, allowPaidJev 
       const message = ctx.CommandBody;
       if (typeof message !== 'string' || !message.trim() || message.length > policy.maxMessageChars)
         return decided('silence', 'message-bounds');
-      if (!allowPaidJev || typeof decisions?.evaluate !== 'function')
+      // `allowPaidJev` may be a function so it follows the current host config on every decision (#264).
+      if (!(typeof allowPaidJev === 'function' ? allowPaidJev() === true : allowPaidJev) || typeof decisions?.evaluate !== 'function')
         return decided('silence', 'decision-unavailable', { failure: 'unavailable' });
       if (signal?.aborted) return record('silence', 'cancelled', { failure: 'cancelled' });
       if (inFlight.size >= 4) return decided('silence', 'capacity');

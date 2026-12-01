@@ -1,0 +1,11 @@
+{
+  "name": "@rein-protocol/openclaw-rein-slack-scheduling",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": ["index.ts", "config.mjs", "openclaw.plugin.json"],
+  "dependencies": { "@rein-protocol/router-config": "workspace:*", "@rein-protocol/slack-trust": "workspace:*" },
+  "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
+  "peerDependencies": { "openclaw": "2026.11.13" },
+  "openclaw": { "extensions": ["./index.ts"], "compat": { "pluginApi": ">=2026.9.5", "minGatewayVersion": "2026.9.5" } }
+}

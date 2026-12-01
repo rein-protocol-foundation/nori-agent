@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { parseSlackScheduling } from '../packages/slack-trust/trusted-channels.mjs';
 import { request } from 'node:http';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -453,10 +454,12 @@ test('merge discards generated defaults for omitted host authority; implicit gra
   assert.ok(!Object.hasOwn(await hostPolicy(f),'trustedSlackChannels'));
   assert.ok(!Object.hasOwn(await hostPolicy(f),'participation'));
   assert.ok(!Object.hasOwn(await hostPolicy(f),'participationPolicySource'));
-  assert.deepEqual(validateRouterConfig(await hostPolicy(f)).trustedSlackChannels,[development]);
+  // Without its own list, rein-slack-scheduling uses the router's development channels (#264).
+  const implicitScheduling=async()=>parseSlackScheduling({},validateRouterConfig(await hostPolicy(f)).developmentChannels,field=>{throw new Error(field);}).trustedSlackChannels;
+  assert.deepEqual(await implicitScheduling(),[development]);
   await f.sync.save({...settings(),developmentChannels:[]});await f.sync.refresh();
   await f.sync.close();const restarted=f.restart();await restarted.init();
-  assert.deepEqual(validateRouterConfig(await hostPolicy(f)).trustedSlackChannels,[]);await restarted.close();
+  assert.deepEqual(await implicitScheduling(),[]);await restarted.close();
 });
 test('explicit empty authority remains revoked across UI edits and Console restart',async t=>{
   const f=await fixture(t);await f.sync.save(settings());

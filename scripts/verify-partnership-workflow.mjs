@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { root, upstream } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
+import { addSplitPlugin, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
 
 assert.ok(existsSync(join(upstream, 'dist')), 'Build the pinned native runtime first.');
 const temp = mkdtempSync(join(tmpdir(), 'nori-partnership-'));
@@ -41,10 +42,12 @@ symlinkSync(join(root, 'plugins/rein-router/node_modules'), join(fixture, 'node_
 writeFileSync(join(fixture, 'package.json'), JSON.stringify({ name: '@rein/partnership-fixture', version: '0.1.0', type: 'module', openclaw: { extensions: ['./index.ts'] } }));
 writeFileSync(join(fixture, 'openclaw.plugin.json'), JSON.stringify({ id: 'partnership-fixture', channels: ['slack'], activation: { onStartup: true },
   channelConfigs: { slack: { label: 'Synthetic Slack', schema: { type: 'object', additionalProperties: false, properties: { enabled: { type: 'boolean' } } } } }, configSchema: { type: 'object', properties: {}, additionalProperties: false } }));
-const router = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'PARTNERSHIP_MODEL_KEY' },
+// #264: the trusted scheduling channels belong to rein-slack-scheduling.
+const { trustedSlackChannels, ...router } = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'PARTNERSHIP_MODEL_KEY' },
   routes: [{ id: 'standard', provider: 'fixture', gatewayModel: 'fixture/standard', effort: 'high', billingSource: 'synthetic', billingMode: 'subscription', billingVerified: true, purpose: 'Synthetic partnership fixture', contextWindow: 131072, maxTokens: 4096 }], defaultRoute: 'standard', nativeAgentRoutes: { main: ['standard'] },
   trustedSlackChannels: [{ agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'PARTNERSHIP_SLACK' }] };
 const config = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
+addSplitPlugin(config, SCHEDULING_PLUGIN_ID, join(root, 'plugins/rein-slack-scheduling'), { enabled: true, trustedSlackChannels });
 Object.assign(config, { gateway: { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'partnership-synthetic-gateway' } },
   channels: { slack: { enabled: true } }, session: { dmScope: 'per-account-channel-peer', groupScope: 'per-group' },
   commands: { text: true, allowFrom: { slack: ['UALICE01', 'UBOB0001'] } },

@@ -1,9 +1,11 @@
 import { isLarkChatId, validateScopedPolicies } from './scoped-policy.mjs';
-import { isAbsolute } from 'node:path';
-import { validateParticipationPolicy } from './slack-participation.mjs';
+import { dirname, isAbsolute, join } from 'node:path';
+import { parseTrustedSlackChannels } from '@rein-protocol/slack-trust/trusted-channels';
 import { validateRunBudget } from './run-budget.mjs';
 
 const PROVIDER_ID = 'rein-magpie';
+import { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from './split-entries.mjs';
+export { SCHEDULING_PLUGIN_ID };
 const ROUTE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const RESERVED_ENV = /^(?:HOME|USERPROFILE|PATH|SHELL|PWD|OLDPWD|USER|LOGNAME|LANG|TZ|TMP|TEMP|TMPDIR|APPDATA|LOCALAPPDATA|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_CLI_HOME|ENV|BASH_ENV|ZDOTDIR|MAGPIE_ADDR|MAGPIE_NO_ACCOUNTS|MAGPIE_TRUST_PROXY|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR|SYSTEMROOT|COMSPEC|PATHEXT)$|^(?:XDG_|NODE_|NPM_|PNPM_|OPENCLAW_|DYLD_|LD_)/;
@@ -115,6 +117,25 @@ function route(raw, index) {
     maxTokens: integer(raw.maxTokens, `${field}.maxTokens`, 1, contextWindow) };
 }
 
+/** Router fields that moved to the Slack participation and scheduling plugins (#264). */
+export const DEPRECATED_FIELDS = ['participation', 'participationPolicySource', 'trustedSlackChannels', 'scheduleInPublicChannels'];
+
+// A deprecated value is kept verbatim. Accept only bounded plain JSON so it cannot smuggle prototypes.
+function plainJson(value, field, depth = 0) {
+  if (depth > 8) invalid(field);
+  if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) return value;
+  if (Array.isArray(value)) {
+    if (value.length > 512) invalid(field);
+    return Array.from(value, item => plainJson(item, field, depth + 1));
+  }
+  if (typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+      Object.keys(value).length > 64) invalid(field);
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+    if (['__proto__', 'constructor', 'prototype'].includes(key)) invalid(field);
+    return [key, plainJson(item, field, depth + 1)];
+  }));
+}
+
 function freeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child);
@@ -169,24 +190,8 @@ export function validateRouterConfig(raw = {}) {
       senderId: text(sender.senderId, `${field}.senderId`, 256) };
   });
   if (new Set(adminSenders.map(sender => JSON.stringify(sender))).size !== adminSenders.length) invalid('adminSenders');
-  const parseSlackChannels = (input, allowMain) => array(input, 'developmentChannels', allowMain ? 512 : 16, []).map((entry, index) => {
-    const field = `developmentChannels[${index}]`;
-    object(entry, field, ['accountId', 'workspaceId', 'channelId', 'agentId', 'botTokenEnvVar']);
-    const result = { accountId: text(entry.accountId, `${field}.accountId`, 128),
-      workspaceId: text(entry.workspaceId, `${field}.workspaceId`, 32),
-      channelId: text(entry.channelId, `${field}.channelId`, 32),
-      agentId: text(entry.agentId, `${field}.agentId`, 128),
-      botTokenEnvVar: text(entry.botTokenEnvVar ?? 'SLACK_BOT_TOKEN', `${field}.botTokenEnvVar`, 128) };
-    const workspaceSchedule = allowMain && raw.scheduleInPublicChannels === true && result.channelId === '*';
-    if (!/^T[A-Z0-9]{5,31}$/.test(result.workspaceId) || (!workspaceSchedule && !/^[CG][A-Z0-9]{5,31}$/.test(result.channelId)) ||
-        !/^[a-z][a-z0-9_-]*$/.test(result.agentId) || (!allowMain && result.agentId === 'main') ||
-        !isGatewayCredentialEnvironmentName(result.botTokenEnvVar)) invalid(field);
-    return result;
-  });
-  const developmentChannels = parseSlackChannels(raw.developmentChannels, false);
-  const trustedSlackChannels = raw.trustedSlackChannels === undefined ? developmentChannels : parseSlackChannels(raw.trustedSlackChannels, true);
-  if (new Set(trustedSlackChannels.map(entry => entry.channelId === '*' ? `${entry.accountId}/*/${entry.agentId}` : `${entry.accountId}/${entry.channelId}`)).size !== trustedSlackChannels.length)
-    invalid('trustedSlackChannels');
+  const developmentChannels = parseTrustedSlackChannels(raw.developmentChannels,
+    { field: 'developmentChannels', maxLength: 16, invalid });
   if (new Set(developmentChannels.map(entry => `${entry.accountId}/${entry.channelId}`)).size !== developmentChannels.length)
     invalid('developmentChannels');
   const larkDevelopmentGroup = raw.larkDevelopmentGroup;
@@ -221,15 +226,15 @@ export function validateRouterConfig(raw = {}) {
       });
     }
   }
-  const participation = raw.participation === undefined ? undefined : validateParticipationPolicy(raw.participation);
-  const participationPolicySource = raw.participationPolicySource;
-  if (participationPolicySource !== undefined && (participationPolicySource !== 'review-store' ||
-      (participation?.enabled && (!participation.recordEvidence || participation.channels.length !== 1))))
-    invalid('participationPolicySource');
-  return freeze({ ...(contextTokens ? { contextTokens } : {}), ...(participation ? { participation } : {}), ...(participationPolicySource ? { participationPolicySource } : {}),
+  // Moved to rein-slack-participation and rein-slack-scheduling (#264). Still accepted, unchanged and
+  // unused, so the previous release keeps working against a migrated config and a router console
+  // publish keeps them for that rollback. Remove after the deprecation window.
+  const deprecated = {};
+  for (const field of DEPRECATED_FIELDS) if (raw[field] !== undefined) deprecated[field] = plainJson(raw[field], field);
+  return freeze({ ...deprecated, ...(contextTokens ? { contextTokens } : {}),
     ...(larkDevelopmentGroup ? { larkDevelopmentGroup } : {}),
     ...(scopedPolicies ? { scopedPolicies } : {}), enabled, gateway: normalizedGateway ?? undefined, routes, defaultRoute: defaultRoute ?? undefined, fallbackRoutes,
-    allowPaidUsage, channels, adminSenders, developmentChannels, trustedSlackChannels, scheduleInPublicChannels: boolean(raw.scheduleInPublicChannels, 'scheduleInPublicChannels', false), ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,
+    allowPaidUsage, channels, adminSenders, developmentChannels, ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,
     runBudget: validateRunBudget(raw.runBudget) });
 }
 
@@ -258,6 +263,8 @@ export function buildOpenClawFragment(raw, pluginPath) {
       reasoning: candidate.effort !== 'off', input: ['text'],
       contextWindow: candidate.contextWindow, maxTokens: candidate.maxTokens })),
   ].map(model => capContextTokens(model, config.contextTokens));
+  const derived = splitEntries({ enabled: true, config });
+  const splitIds = [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID].filter(id => derived[id]);
   return {
     models: { mode: 'merge', providers: { [PROVIDER_ID]: {
       baseUrl: config.gateway.baseUrl, api: 'openai-completions',
@@ -270,8 +277,13 @@ export function buildOpenClawFragment(raw, pluginPath) {
       models: Object.fromEntries(['auto', ...config.routes.map(candidate => candidate.id)]
         .map(id => [`${PROVIDER_ID}/${id}`, { alias: id === 'auto' ? 'rein-auto' : `rein-${id}` }])),
     } },
-    plugins: { allow: ['rein-router'], load: { paths: [pluginPath] },
-      entries: { 'rein-router': { enabled: true, hooks: { allowConversationAccess: true }, config } } },
+    // Before #264 an enabled router always ran Slack scheduling (and participation when configured).
+    // Generate those plugins with the router (sibling directories, loaded right after it), derived from
+    // the router's fields exactly as scripts/router-split-config.mjs migrates them, so an old-style
+    // router config keeps its workspace scope and participation policy.
+    plugins: { allow: ['rein-router', ...splitIds], load: { paths: [pluginPath, ...splitIds.map(id => join(dirname(pluginPath), id))] },
+      entries: { 'rein-router': { enabled: true, hooks: { allowConversationAccess: true }, config },
+        ...Object.fromEntries(splitIds.map(id => [id, splitEntry(derived[id])])) } },
   };
 }
 

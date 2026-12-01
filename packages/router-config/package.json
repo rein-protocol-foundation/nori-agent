@@ -1,0 +1,12 @@
+{
+  "name": "@rein-protocol/router-config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only resolvers for the rein-router plugin's operator configuration that other Nori plugins need, such as the router console's separately billed Jev decision setting, and the per-dispatch proof that a gate split out of rein-router actually ran, which rein-router's fail-closed fallbacks rely on.",
+  "exports": {
+    "./host-config": "./host-config.mjs",
+    "./split-presence": "./split-presence.mjs"
+  },
+  "files": ["host-config.mjs", "split-presence.mjs"]
+}

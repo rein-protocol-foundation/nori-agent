@@ -84,7 +84,8 @@ export function configureLarkRouting({ original, consoleSettings, workspaceId, c
     const exclusions = memory.config.memoryPolicy.excludeSessions ??= {};
     exclusions.channels = [...new Set([...(exclusions.channels ?? []), 'feishu'])];
   }
-  assertRuntimeConfig(validateRouterConfig(router), config);
+  // A candidate config must also pass the trusted Slack scheduling checks (rein-slack-scheduling, #264).
+  { const { schedulingRefused } = assertRuntimeConfig(validateRouterConfig(router), config); if (schedulingRefused) throw new Error(schedulingRefused); }
   return { config: developmentGroupId === undefined ? config : configureLarkDevelopment(config, developmentGroupId),
     consoleSettings: settings };
 }
@@ -99,7 +100,8 @@ export function configureLarkDevelopment(original, groupId) {
     projectLarkDevelopmentGroups(config, groupId);
     router.larkDevelopmentGroup = groupId;
   }
-  assertRuntimeConfig(validateRouterConfig(router), config);
+  // A candidate config must also pass the trusted Slack scheduling checks (rein-slack-scheduling, #264).
+  { const { schedulingRefused } = assertRuntimeConfig(validateRouterConfig(router), config); if (schedulingRefused) throw new Error(schedulingRefused); }
   const group = config.channels.feishu.accounts[accountId('internal')].groups[groupId];
   const existingPrompt = group.systemPrompt;
   if (existingPrompt !== undefined && typeof existingPrompt !== 'string') fail('development_prompt_invalid');

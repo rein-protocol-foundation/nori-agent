@@ -1,0 +1,336 @@
+// #264: rein-router, rein-slack-participation and rein-slack-scheduling loaded together. Registers the
+// real plugin entries, then runs their hooks through OpenClaw's own hook runner in every load order.
+// Synthetic config; no network (no Slack bot token is set, so every live membership check fails closed).
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHookRunner } from '../../vendor/openclaw/src/plugins/hooks.js';
+import { createMockPluginRegistry } from '../../vendor/openclaw/src/plugins/hooks.test-helpers.js';
+import routerEntry from '../../plugins/rein-router/index.ts';
+import participationEntry from '../../plugins/rein-slack-participation/index.ts';
+import schedulingEntry from '../../plugins/rein-slack-scheduling/index.ts';
+import { buildOpenClawFragment } from '../../plugins/rein-router/policy.mjs';
+import { createRestartResumeHolds } from '../../plugins/rein-router/restart-resume-holds.mjs';
+import { addSplitPlugin, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from '../../scripts/router-split-config.mjs';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const stateDir = mkdtempSync(join(tmpdir(), 'router-split-'));
+const scope = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' };
+const router = { enabled: true, gateway: { baseUrl: 'http://127.0.0.1:3425/v1', apiKeyEnvVar: 'FIXTURE_MAGPIE_KEY' },
+  routes: [{ id: 'general', provider: 'fixture', gatewayModel: 'fixture/model', billingSource: 'fixture',
+    billingMode: 'subscription', billingVerified: true, purpose: 'General assistance', effort: 'low',
+    contextWindow: 16000, maxTokens: 4000 }], defaultRoute: 'general', decision: { allowPaidJev: true } };
+const host = buildOpenClawFragment(router, join(root, 'plugins/rein-router')) as Record<string, any>;
+addSplitPlugin(host, PARTICIPATION_PLUGIN_ID, join(root, 'plugins', PARTICIPATION_PLUGIN_ID),
+  { policy: { enabled: true, duties: 'Help with deployments.', channels: [scope], timeoutMs: 5000, recordEvidence: true } });
+addSplitPlugin(host, SCHEDULING_PLUGIN_ID, join(root, 'plugins', SCHEDULING_PLUGIN_ID),
+  { enabled: true, scheduleInPublicChannels: true, trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }] });
+host.channels = { slack: { channels: { '*': { enabled: true } } } };
+assert.deepEqual(host.plugins.load.paths.map((path: string) => path.split('/').at(-1)), ['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]);
+
+type Registration = { pluginId: string; hookName: string; handler: (...args: any[]) => any; priority?: number; timeoutMs?: number; eligibleDispatchKinds?: string[] };
+const entries = { 'rein-router': routerEntry, [PARTICIPATION_PLUGIN_ID]: participationEntry, [SCHEDULING_PLUGIN_ID]: schedulingEntry } as Record<string, any>;
+const warnings: string[] = [];
+// Registers real plugin entries against `config` as one plugin generation. A plugin whose
+// registration throws is left out, as the host does. `drop` removes hooks the host would refuse to
+// register (for example conversation hooks without `allowConversationAccess`). `with` adds hooks carried
+// over from another generation (a partial reload keeps unchanged plugins).
+function register(order: string[], config: Record<string, any> = host,
+  { drop = () => false, with: carried = [], current = () => config }: { drop?: (hook: Registration) => boolean, with?: Registration[], current?: () => Record<string, any> } = {}) {
+  const hooks: Registration[] = [];
+  const failed: string[] = [];
+  for (const pluginId of order) {
+    const mine: Registration[] = [];
+    try {
+      entries[pluginId].register({
+        id: pluginId, config, pluginConfig: config.plugins.entries[pluginId]?.config,
+        runtime: { state: { resolveStateDir: () => stateDir }, config: { current },
+          decisions: { evaluate: async () => ({ status: 'unavailable' }) }, events: { onAgentEvent: () => () => {} } },
+        logger: { info() {}, warn: (message: string) => warnings.push(message), error() {}, debug() {} },
+        lifecycle: { onDispose() {} },
+        on: (hookName: string, handler: Registration['handler'], options: Record<string, any> = {}) =>
+          mine.push({ pluginId, hookName, handler, ...options }),
+        registerProvider() {}, registerTool() {}, registerService() {},
+      });
+      hooks.push(...mine.filter(hook => !drop(hook)));
+    } catch { failed.push(pluginId); }
+  }
+  const calls: string[] = [];
+  const traced = [...hooks, ...carried].map(hook => ({ ...hook, conversationAccessAllowed: true as const,
+    handler: (...args: any[]) => { calls.push(`${hook.hookName}:${hook.pluginId}:${hook.priority ?? 0}`); return hook.handler(...args); } }));
+  return { hooks, failed, calls, runner: createHookRunner(createMockPluginRegistry(traced), { catchErrors: false }) };
+}
+
+// 1. The registration table: the pre-split rein-router's 13 hooks (recorded from origin/main e5117b8
+//    with the same configuration), plus rein-router's three fail-closed fallbacks one step below the
+//    moved gates (cron creation, wildcard admission, participation silence).
+const describe = (hooks: Registration[]) => hooks.map(({ pluginId, hookName, priority, timeoutMs, eligibleDispatchKinds }) =>
+  [hookName, priority ?? 0, timeoutMs ?? '-', eligibleDispatchKinds?.join(',') ?? '-', pluginId].join(' ')).sort();
+const preSplit = [
+  'agent_end 0 - - rein-slack-scheduling',
+  'after_tool_call 0 - - rein-router',
+  'before_agent_run 100 - - rein-router',
+  'before_agent_run 110 9000 - rein-slack-scheduling',
+  'before_agent_run 300 - - rein-router',
+  'before_model_resolve 100 18500 - rein-router',
+  'before_tool_call 100 9000 - rein-router',
+  'before_tool_call 110 9000 - rein-slack-scheduling',
+  'llm_output 0 - - rein-router',
+  'llm_output 0 - - rein-slack-participation',
+  'message_sent 0 - - rein-slack-participation',
+  'reply_dispatch 200 6000 agent,acp rein-slack-participation',
+  'reply_payload_sending 0 - - rein-slack-participation',
+];
+const fallbacks = ['before_agent_run 109 9000 - rein-router', 'before_tool_call 109 9000 - rein-router', 'reply_dispatch 199 - agent,acp rein-router'];
+assert.deepEqual(describe(register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]).hooks), [...preSplit, ...fallbacks].sort());
+console.log('PASS: three plugins register the pre-split hook table (names, priorities, timeouts, dispatch kinds) plus the three router fallbacks.');
+
+// 2. Execution through OpenClaw's hook runner is the same in every load order.
+const restart = { agentId: 'main', sessionKey: 'agent:main:slack:channel:cfixture1:thread:1.001', runId: 'resume-1',
+  inputProvenance: { kind: 'internal_system', sourceTool: 'restart' } };
+const wildcardTurn = () => ({ agentId: 'main', sessionKey: 'agent:main:slack:channel:cnew00001', sessionId: 's1', runId: 'user-1',
+  channel: 'slack', trigger: 'user', accountId: 'default', senderId: 'UALICE01', chatId: 'CNEW00001',
+  modelProviderId: 'rein-magpie', modelId: 'auto' });
+const cronCreate = () => ({ toolName: 'automations', toolCallId: 'call-1', params: { action: 'add', job: { name: 'fixture' } } });
+const cronCtx = (extra: Record<string, unknown> = {}) => ({ runId: 'user-2', sessionId: 's2', sessionKey: 'agent:main:slack:channel:cfixture1', agentId: 'main',
+  channelId: 'channel:CFIXTURE1', requester: { channel: 'slack', accountId: 'default', senderId: 'UALICE01' }, ...extra });
+const orders = [
+  ['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID],
+  [SCHEDULING_PLUGIN_ID, PARTICIPATION_PLUGIN_ID, 'rein-router'],
+  [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, 'rein-router'],
+];
+const outcomes = [];
+for (const order of orders) {
+  createRestartResumeHolds({ stateDir }).hold(restart.sessionKey, 'operator');
+  const generation = register(order);
+  const held = await generation.runner.runBeforeAgentRun({}, { ...restart } as never);
+  const heldCalls = generation.calls.splice(0);
+  const gated = await generation.runner.runBeforeAgentRun({}, wildcardTurn() as never);
+  const gatedCalls = generation.calls.splice(0);
+  const tool = await generation.runner.runBeforeToolCall(cronCreate() as never, cronCtx() as never);
+  const toolCalls = generation.calls.splice(0);
+  const read = await generation.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'call-3', params: { action: 'list' } } as never, cronCtx() as never);
+  const readCalls = generation.calls.splice(0);
+  outcomes.push({ held: [held?.pluginId, held?.decision.reason], heldCalls, gated: [gated?.pluginId, gated?.decision.reason], gatedCalls,
+    tool: [tool?.block === true, tool?.blockReason], toolCalls, read: read?.block === true, readCalls });
+}
+for (const outcome of outcomes.slice(1)) assert.deepEqual(outcome, outcomes[0]);
+const [first] = outcomes;
+// The restart-resume hold (300) wins before anything at 110, 109 or 100 runs.
+assert.deepEqual(first.held, ['rein-router', 'rein_router_restart_resume_held']);
+assert.deepEqual(first.heldCalls, ['before_agent_run:rein-router:300']);
+// A non-member in a channel admitted by the Slack wildcard is stopped by scheduling's live check (110);
+// the router fallback (109) and routing (100) never run.
+assert.deepEqual(first.gated, [SCHEDULING_PLUGIN_ID, 'rein_scheduler_membership_required']);
+assert.deepEqual(first.gatedCalls, ['before_agent_run:rein-router:300', `before_agent_run:${SCHEDULING_PLUGIN_ID}:110`]);
+// Cron creation from an unverified turn is refused once, by scheduling (110).
+assert.equal(first.tool[0], true);
+assert.deepEqual(first.toolCalls, [`before_tool_call:${SCHEDULING_PLUGIN_ID}:110`]);
+// A read passes scheduling, then the router fallback (109) stands down because scheduling decided it.
+assert.equal(first.read, false);
+assert.deepEqual(first.readCalls, [`before_tool_call:${SCHEDULING_PLUGIN_ID}:110`, 'before_tool_call:rein-router:109', 'before_tool_call:rein-router:100']);
+assert.ok(!warnings.some(message => message.startsWith('rein_router_deprecated_config')), 'a migrated-only config carries no deprecated router fields');
+assert.ok(!warnings.some(message => message.startsWith('rein_router_scheduling_absent')), 'with scheduling present the router never refused for it');
+console.log('PASS: hold 300, scheduling 110 and routing 100 run in the same order and decide the same way in every load order.');
+
+// 3. Fail closed. Whenever the scheduling gate is not in the active dispatch, the router refuses.
+const wrapped = (id: string) => ({ toolName: 'tool_call', toolCallId: id, params: { id: 'cron', args: { action: 'add', job: { name: 'fixture' } } } });
+const refusesCreation = async (generation: ReturnType<typeof register>, name: string) => {
+  for (const extra of [{}, { agentId: 'nori-development' }, { requester: undefined, channelId: undefined }]) {
+    assert.equal((await generation.runner.runBeforeToolCall(cronCreate() as never, cronCtx(extra) as never))?.block, true, `${name}: add refused`);
+    assert.equal((await generation.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'u', params: { action: 'update', jobId: 'j1', job: { schedule: 'x' } } } as never, cronCtx(extra) as never))?.block, true, `${name}: update refused`);
+    assert.equal((await generation.runner.runBeforeToolCall(wrapped('w') as never, cronCtx(extra) as never))?.block, true, `${name}: dispatcher-wrapped add refused`);
+    assert.equal((await generation.runner.runBeforeToolCall({ ...wrapped('a'), toolName: 'dispatch_action' } as never, cronCtx(extra) as never))?.block, true, `${name}: dispatch_action-wrapped add refused`);
+    assert.notEqual((await generation.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'l', params: { action: 'list' } } as never, cronCtx(extra) as never))?.block, true, `${name}: reads pass`);
+    assert.notEqual((await generation.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'd', params: { action: 'update', jobId: 'j1', job: { enabled: false } } } as never, cronCtx(extra) as never))?.block, true, `${name}: disable-only update passes`);
+    assert.notEqual((await generation.runner.runBeforeToolCall({ toolName: 'read', toolCallId: 'r', params: { path: 'x' } } as never, cronCtx(extra) as never))?.block, true, `${name}: other tools pass`);
+  }
+};
+const refusesWildcard = async (generation: ReturnType<typeof register>, name: string) => {
+  const result = await generation.runner.runBeforeAgentRun({}, wildcardTurn() as never);
+  assert.deepEqual([result?.pluginId, result?.decision.reason], ['rein-router', 'rein_scheduler_membership_required'], name);
+};
+const variant = (mutate: (config: Record<string, any>) => void) => { const config = structuredClone(host); mutate(config); return config; };
+const cases: Array<[string, ReturnType<typeof register>, boolean]> = [
+  ['router only', register(['rein-router'], variant(config => { delete config.plugins.entries[SCHEDULING_PLUGIN_ID]; delete config.plugins.entries[PARTICIPATION_PLUGIN_ID]; })), false],
+  ['scheduling configured but not loaded', register(['rein-router', PARTICIPATION_PLUGIN_ID]), true],
+  ['scheduling entry config disabled', register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.enabled = false; })), true],
+  ['scheduling registration fails', register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.unknown = true; })), true],
+  // A scheduling config both plugins check and refuse (a workspace scope without scheduleInPublicChannels):
+  // scheduling does not start, the router stays up and its fallbacks refuse.
+  ['scheduling config the router also refuses', register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.scheduleInPublicChannels = false; })), true],
+];
+for (const [name, generation, scoped] of cases) {
+  if (['scheduling registration fails', 'scheduling config the router also refuses'].includes(name)) assert.deepEqual(generation.failed, [SCHEDULING_PLUGIN_ID], name);
+  await refusesCreation(generation, name);
+  if (scoped) await refusesWildcard(generation, name);
+  else assert.notEqual((await generation.runner.runBeforeAgentRun({}, wildcardTurn() as never))?.decision.reason, 'rein_scheduler_membership_required', `${name}: no configured scope, native admission as before`);
+}
+assert.ok(warnings.some(message => message.startsWith('rein_router_scheduling_refused')), 'the router reports the refused scheduling config');
+console.log(`PASS: without the scheduling gate in the dispatch (${cases.map(([name]) => name).join('; ')}) the router refuses cron creation at 109, wrapped calls included, and unverified wildcard turns.`);
+
+// Hot reload: an older generation whose scheduling was never disposed does not help a newer generation
+// whose scheduling failed to register; that generation's dispatches still refuse. A partial reload that
+// carries the unchanged scheduling hooks into the new registry is served by them.
+{
+  const older = register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]);
+  const newer = register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID],
+    variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.unknown = true; }));
+  assert.deepEqual(newer.failed, [SCHEDULING_PLUGIN_ID]);
+  await refusesCreation(newer, 'newer generation, scheduling failed, older not disposed');
+  await refusesWildcard(newer, 'newer generation, scheduling failed, older not disposed');
+  // The older generation's own dispatches still run its own scheduling gate.
+  assert.equal((await older.runner.runBeforeAgentRun({}, wildcardTurn() as never))?.pluginId, SCHEDULING_PLUGIN_ID);
+  const carried = register(['rein-router'], host, { with: older.hooks.filter(hook => hook.pluginId === SCHEDULING_PLUGIN_ID) });
+  const read = await carried.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'c', params: { action: 'list' } } as never, cronCtx() as never);
+  assert.notEqual(read?.block, true);
+  assert.equal((await carried.runner.runBeforeAgentRun({}, wildcardTurn() as never))?.pluginId, SCHEDULING_PLUGIN_ID, 'carried-over scheduling still gates');
+}
+// Conversation hooks blocked for scheduling (no allowConversationAccess): the host refuses its
+// before_agent_run, so the router's wildcard fallback refuses; its cron gate still refuses creation.
+{
+  const config = variant(config => { delete config.plugins.entries[SCHEDULING_PLUGIN_ID].hooks; });
+  const generation = register(['rein-router', SCHEDULING_PLUGIN_ID], config,
+    { drop: hook => hook.pluginId === SCHEDULING_PLUGIN_ID && ['before_agent_run', 'agent_end'].includes(hook.hookName) });
+  assert.ok(warnings.some(message => message.startsWith('rein_slack_scheduling_conversation_access_missing')));
+  await refusesWildcard(generation, 'conversation hooks blocked');
+  await refusesCreation(generation, 'conversation hooks blocked');
+}
+console.log('PASS: across hot-reload generations and with blocked conversation hooks the router refuses unless the active dispatch ran the scheduling gate.');
+
+// The pass lives in a module-private WeakMap keyed by the host's ctx object (split-presence.mjs), never
+// as a property of ctx or event, so nothing a model, tool argument, message or event field can carry
+// sets it. Forged look-alike fields on ctx and event leave the router refusing.
+{
+  const generation = register(['rein-router', PARTICIPATION_PLUGIN_ID]);
+  const forgedKey = Symbol.for('rein-protocol.router-split.gate-pass');
+  const forge = (target: Record<string | symbol, unknown>) => Object.assign(target, {
+    'rein-protocol.router-split.gate-pass': true, gatePass: true, cron: true, passes: ['cron'],
+    [forgedKey]: new Set(['cron\u0000call-1\u0000automations', 'wildcard\u0000user-1\u0000default']) });
+  const event = forge({ ...cronCreate(), params: forge({ action: 'add', job: { name: 'fixture' } }) });
+  assert.equal((await generation.runner.runBeforeToolCall(event as never, forge(cronCtx()) as never))?.block, true, 'forged cron pass refused');
+  const forged = await generation.runner.runBeforeAgentRun(forge({}) as never, forge(wildcardTurn()) as never);
+  assert.equal(forged?.decision.reason, 'rein_scheduler_membership_required', 'forged wildcard pass refused');
+}
+// An owner gate that throws or times out records no pass: the router refuses (fail closed).
+{
+  const base = register(['rein-router', SCHEDULING_PLUGIN_ID]);
+  const sabotage = (mode: 'throw' | 'hang') => base.hooks.map(hook => hook.pluginId !== SCHEDULING_PLUGIN_ID ? hook : {
+    ...hook, timeoutMs: 50, handler: mode === 'throw' ? () => { throw new Error('owner failed'); } : () => new Promise(() => {}) });
+  for (const mode of ['throw', 'hang'] as const) {
+    const runner = createHookRunner(createMockPluginRegistry(sabotage(mode).map(hook => ({ ...hook, conversationAccessAllowed: true as const }))), { catchErrors: true });
+    const tool = await runner.runBeforeToolCall(cronCreate() as never, cronCtx() as never);
+    assert.equal(tool?.block, true, `${mode}: cron creation refused`);
+    // before_agent_run fails closed in the host runner itself; either way the turn does not run.
+    let turnRefused: boolean;
+    try { turnRefused = (await runner.runBeforeAgentRun({}, wildcardTurn() as never))?.decision.outcome === 'block'; }
+    catch { turnRefused = true; }
+    assert.equal(turnRefused, true, `${mode}: wildcard turn refused`);
+    const read = await runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'l', params: { action: 'list' } } as never, cronCtx() as never);
+    assert.notEqual(read?.block === true && read.blockReason?.includes('Automation creation'), true, `${mode}: reads are not refused by the router`);
+  }
+}
+console.log('PASS: forged pass fields and failing or hanging owner gates leave the router refusing.');
+
+// Values read from another plugin's entry follow the current host config without re-registration
+// (a hot reload re-registers only plugins whose own entry changed).
+{
+  // A workspace scope added to rein-slack-scheduling later reaches the router's fallback at once.
+  let live = variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config = { enabled: true }; });
+  const generation = register(['rein-router'], live, { current: () => live });
+  assert.notEqual((await generation.runner.runBeforeAgentRun({}, wildcardTurn() as never))?.decision.reason, 'rein_scheduler_membership_required');
+  live = variant(() => {});
+  await refusesWildcard(generation, 'scope added after the router registered');
+  // Scheduling re-validates the router's development channels on each change, with the host checks:
+  // an unsandboxed development agent is refused (no channels used) instead of trusted.
+  const developer = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CDEVEL001', agentId: 'nori-development', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' };
+  let hostNow = variant(() => {});
+  const scheduling = register([SCHEDULING_PLUGIN_ID], hostNow, { current: () => hostNow });
+  hostNow = variant(config => { config.plugins.entries['rein-router'].config.developmentChannels = [developer]; });
+  const before = warnings.length;
+  await scheduling.runner.runBeforeAgentRun({}, wildcardTurn() as never);
+  assert.ok(warnings.slice(before).some(message => message.startsWith('rein_slack_scheduling_channels_refused')),
+    'an unsandboxed development agent is refused at the live re-read');
+}
+  // If this plugin's own trusted channels fail the live host checks too, it trusts none of them:
+  // an explicitly listed public channel whose agent lost its sandbox stops admitting anything.
+  const ops = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'COPS00001', agentId: 'ops', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' };
+  const sandboxed = (config: Record<string, any>, safe: boolean) => {
+    config.plugins.entries[SCHEDULING_PLUGIN_ID].config.trustedSlackChannels.push(ops);
+    config.agents = { list: [{ id: 'ops', sandbox: { mode: 'all', backend: 'docker' }, tools: { elevated: { enabled: !safe } } }] };
+  };
+  let opsHost = variant(config => sandboxed(config, true));
+  const opsGeneration = register(['rein-router', SCHEDULING_PLUGIN_ID], opsHost, { current: () => opsHost });
+  assert.deepEqual(opsGeneration.failed, []);
+  assert.equal((await opsGeneration.runner.runBeforeAgentRun({}, wildcardTurn() as never))?.pluginId, SCHEDULING_PLUGIN_ID, 'scheduling gates while its channels are safe');
+  opsHost = variant(config => sandboxed(config, false));
+  await refusesWildcard(opsGeneration, 'own trusted channel lost its sandbox');
+console.log('PASS: cross-plugin values follow the current host config without re-registration, with the host checks.');
+
+// The deprecated router copy of the workspace scope also counts (a host not yet migrated).
+{
+  const config = variant(config => {
+    delete config.plugins.entries[SCHEDULING_PLUGIN_ID];
+    Object.assign(config.plugins.entries['rein-router'].config, { scheduleInPublicChannels: true,
+      trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }] });
+  });
+  const generation = register(['rein-router'], config);
+  await refusesWildcard(generation, 'deprecated scope');
+  assert.notEqual((await generation.runner.runBeforeAgentRun({}, { ...wildcardTurn(), accountId: 'other' } as never))?.decision.reason, 'rein_scheduler_membership_required');
+  const explicit = structuredClone(config); explicit.channels.slack.channels.CNEW00001 = { enabled: true };
+  assert.notEqual((await register(['rein-router'], explicit).runner.runBeforeAgentRun({}, wildcardTurn() as never))?.decision.reason, 'rein_scheduler_membership_required',
+    'an explicitly configured channel keeps native admission');
+  // Scheduling present but without its own workspace scope: it did not check membership, so the router refuses.
+  const unscoped = variant(config => {
+    config.plugins.entries[SCHEDULING_PLUGIN_ID].config = { enabled: true };
+    Object.assign(config.plugins.entries['rein-router'].config, { scheduleInPublicChannels: true,
+      trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }] });
+  });
+  await refusesWildcard(register(['rein-router', SCHEDULING_PLUGIN_ID], unscoped), 'scheduling without the workspace scope');
+}
+console.log('PASS: with a deprecated workspace scope and no scheduling check the router refuses unverified wildcard turns.');
+
+// A host that cannot have Slack participation registers no reply_dispatch fallback: any such hook moves
+// every agent dispatch onto OpenClaw's claiming-hook path.
+{
+  const noSlack = register(['rein-router'], variant(config => { delete config.channels; delete config.plugins.entries[PARTICIPATION_PLUGIN_ID]; }));
+  assert.ok(!noSlack.hooks.some(hook => hook.hookName === 'reply_dispatch'));
+}
+console.log('PASS: a host without Slack or participation scopes gets no reply_dispatch fallback.');
+
+// 4. Participation fails closed too: deprecated router participation without the participation gate in
+//    the dispatch keeps unmentioned messages silent; mentions and other channels keep native handling.
+{
+  const hostCtx = () => { const effects: unknown[] = []; return { effects, cfg: {}, dispatcher: { getQueuedCounts: () => ({ final: 0 }) },
+    recordProcessed: (...args: unknown[]) => effects.push(args), markIdle: (value: unknown) => effects.push(value), abortSignal: new AbortController().signal }; };
+  const passive = (extra: Record<string, unknown> = {}) => ({ ctx: { Provider: 'slack', Surface: 'slack', ChatType: 'channel', AccountId: 'default', GroupSpace: 'TFIXTURE1',
+    NativeChannelId: 'CFIXTURE1', ChatId: 'CFIXTURE1', AgentId: 'main', WasMentioned: false, CommandBody: 'anyone around?', MessageSid: '1000.001',
+    SenderId: 'UALICE01', InboundAccessAuthorized: true, SessionKey: 'agent:main:slack:channel:cfixture1', ...extra } });
+  const deprecated = (config: Record<string, any>) => { config.plugins.entries['rein-router'].config.participation = { enabled: true, duties: 'Help.', channels: [scope] }; };
+  const alone = register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { delete config.plugins.entries[PARTICIPATION_PLUGIN_ID]; deprecated(config); }));
+  const fallback = alone.hooks.find(hook => hook.pluginId === 'rein-router' && hook.hookName === 'reply_dispatch')!;
+  assert.equal(fallback.priority, 199);
+  assert.deepEqual(fallback.eligibleDispatchKinds, ['agent', 'acp']);
+  const silenced = hostCtx();
+  assert.deepEqual(await alone.runner.runReplyDispatch(passive() as never, silenced as never), { handled: true, queuedFinal: false, counts: { final: 0 } });
+  assert.deepEqual(silenced.effects, [['completed', { reason: 'rein_router_passive_silence' }], 'message_completed']);
+  for (const event of [passive({ WasMentioned: true }), passive({ CommandBody: '/status' }), passive({ NativeChannelId: 'COTHER001' })])
+    assert.equal(await alone.runner.runReplyDispatch(event as never, hostCtx() as never), undefined);
+  // A channel configured only in the new participation entry is covered too while the plugin is absent.
+  const newOnly = register(['rein-router'], variant(config => { config.plugins.entries[PARTICIPATION_PLUGIN_ID].config.policy.channels = [{ ...scope, channelId: 'CNEWONLY1' }]; }));
+  assert.equal((await newOnly.runner.runReplyDispatch(passive({ NativeChannelId: 'CNEWONLY1', ChatId: 'CNEWONLY1' }) as never, hostCtx() as never))?.handled, true);
+  // With the participation plugin in the dispatch, its decision stands: a mention passes to native
+  // handling (the router stands down), a passive message is silenced by participation itself.
+  const both = register(['rein-router', PARTICIPATION_PLUGIN_ID], variant(config => { deprecated(config); config.plugins.entries['rein-router'].config.decision.allowPaidJev = false; }));
+  assert.equal(await both.runner.runReplyDispatch(passive({ WasMentioned: true, MessageSid: '1000.002' }) as never, hostCtx() as never), undefined);
+  const passiveCalls = both.calls.splice(0);
+  assert.ok(passiveCalls.includes('reply_dispatch:rein-router:199'), 'the router fallback ran after participation and stood down');
+  const handled = await both.runner.runReplyDispatch(passive({ MessageSid: '1000.003' }) as never, hostCtx() as never);
+  assert.equal(handled?.handled, true);
+  assert.deepEqual(both.calls.splice(0), [`reply_dispatch:${PARTICIPATION_PLUGIN_ID}:200`], 'participation silenced it; the router was not needed');
+}
+console.log('PASS: without the participation gate in the dispatch the router keeps unmentioned messages silent in the deprecated participation channels.');
+rmSync(stateDir, { recursive: true, force: true });
+console.log('PASS: router split composition.');

@@ -1,0 +1,177 @@
+{
+  "id": "rein-slack-participation",
+  "name": "Nori Slack participation",
+  "description": "Optional reply to unmentioned Slack messages in configured channels after a bounded Jev decision, with a 👀 receipt and a participation evidence ledger. Split from rein-router; paid Jev follows the router console's decision.allowPaidJev.",
+  "categories": [
+    "agent-orchestration"
+  ],
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "uiHints": {
+    "policy": {
+      "label": "Optional Slack participation policy",
+      "help": "Staged: agent/ACP reply dispatch only; plugin-owned bindings claim earlier. Full-channel activation requires compatibility acceptance. Uses a separate bounded Jev decision before existing model routing."
+    },
+    "policySource": {
+      "label": "Slack participation review store",
+      "help": "Opt in to reading the committed one-scope policy at Router registration. Keep the original enabled participation policy with evidence recording as the baseline and fallback."
+    }
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "policy": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": false
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "default": "slack-participation-v1"
+          },
+          "duties": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "channels": {
+            "type": "array",
+            "maxItems": 16,
+            "default": [],
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "accountId",
+                "workspaceId",
+                "channelId",
+                "agentId"
+              ],
+              "properties": {
+                "accountId": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+                },
+                "workspaceId": {
+                  "type": "string",
+                  "pattern": "^T[A-Z0-9]{5,31}$"
+                },
+                "channelId": {
+                  "type": "string",
+                  "pattern": "^[CG][A-Z0-9]{5,31}$"
+                },
+                "agentId": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                }
+              }
+            }
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 10000,
+            "default": 3000
+          },
+          "minProbability": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 1,
+            "default": 0.8
+          },
+          "recordEvidence": {
+            "type": "boolean",
+            "default": false
+          },
+          "maxMessageChars": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 32000,
+            "default": 4000
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "enabled"
+              ],
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "duties",
+                "channels"
+              ],
+              "properties": {
+                "duties": {
+                  "minLength": 1
+                },
+                "channels": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "policySource": {
+        "type": "string",
+        "enum": [
+          "review-store"
+        ]
+      }
+    },
+    "allOf": [
+      {
+        "if": {
+          "required": [
+            "policySource",
+            "policy"
+          ],
+          "properties": {
+            "policy": {
+              "required": [
+                "enabled"
+              ],
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              }
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "policy": {
+              "required": [
+                "recordEvidence"
+              ],
+              "properties": {
+                "recordEvidence": {
+                  "const": true
+                },
+                "channels": {
+                  "maxItems": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

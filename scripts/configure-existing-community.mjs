@@ -56,7 +56,8 @@ export function configureExistingCommunity({ original, workspace, sandbox, dmUse
     usageLimits: { ...COMMUNITY_REQUEST_LIMITS } } };
   const config = configureCommunitySessionMemory(cfg, { previousConfig: { agents: { entries: {} } }, agentId: 'main' });
   config.plugins.allow = [...new Set([...(config.plugins.allow ?? []), 'memory-core'])];
-  assertRuntimeConfig(validateRouterConfig(router), config);
+  // A candidate config must also pass the trusted Slack scheduling checks (rein-slack-scheduling, #264).
+  { const { schedulingRefused } = assertRuntimeConfig(validateRouterConfig(router), config); if (schedulingRefused) throw new Error(schedulingRefused); }
   return { config, databaseOwnerUnchanged: 'main', activationReady: false,
     required: ['Immutable public seed verified as service user', 'Dedicated singleton model key',
       'Locked backup and single-service restart', 'Real DM/public/restart acceptance'] };

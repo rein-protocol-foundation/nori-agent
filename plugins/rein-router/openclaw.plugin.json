@@ -12,8 +12,8 @@
     "gateway.apiKeyEnvVar": { "label": "Magpie credential environment variable", "help": "The variable name only. Keep the credential in the server environment." },
     "gateway.subscriptionOnly": { "label": "Subscription and coding-plan routes only", "help": "Enabled by default. Pay-as-you-go requires disabling this restriction and explicitly enabling allowPaidUsage." },
     "decision.allowPaidJev": { "label": "Allow separately billed Jev decisions", "help": "Disabled by default. Hosted Jev usage is separate from LLM subscription allowances; configure its credential through OpenClaw's TypeSafe decision provider." },
-    "participation": { "label": "Optional Slack participation policy", "help": "Staged: agent/ACP reply dispatch only; plugin-owned bindings claim earlier. Full-channel activation requires compatibility acceptance. Uses a separate bounded Jev decision before existing model routing." },
-    "participationPolicySource": { "label": "Slack participation review store", "help": "Opt in to reading the committed one-scope policy at Router registration. Keep the original enabled participation policy with evidence recording as the baseline and fallback." },
+    "participation": { "label": "Deprecated Slack participation policy", "help": "Deprecated (#264): moved to rein-slack-participation policy. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
+    "participationPolicySource": { "label": "Deprecated Slack participation review store", "help": "Deprecated (#264): moved to rein-slack-participation policySource. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
     "routes": { "label": "Verified gateway routes", "help": "Use fully qualified Magpie provider/model IDs. Verification covers billing and deployment eligibility; a successful login alone does not establish permission for a public service." }
   },
   "configSchema": {
@@ -48,10 +48,11 @@
         }
       },
       "larkDevelopmentGroup": { "type": "string", "pattern": "^oc_[0-9a-f]{32}$", "description": "One mention-only internal Lark group with access to the configured development sandbox. Configure native groups and sender restrictions together." },
-      "scheduleInPublicChannels": { "type": "boolean", "default": false, "description": "Allow verified workspace members to schedule in listed internal public Slack channels. Requires sandboxed scheduling agents." },
-      "trustedSlackChannels": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/slackScheduleChannel" }, "description": "Approved Slack scheduling agents and channels. With scheduleInPublicChannels, a channelId of * matches member channels in the specified workspace." },
-      "participationPolicySource": { "type": "string", "enum": ["review-store"] },
+      "scheduleInPublicChannels": { "type": "boolean", "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-scheduling scheduleInPublicChannels. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
+      "trustedSlackChannels": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/slackScheduleChannel" }, "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-scheduling trustedSlackChannels. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
+      "participationPolicySource": { "type": "string", "enum": ["review-store"], "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-participation policySource. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
       "participation": {
+        "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-participation policy. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working.",
         "type": "object", "additionalProperties": false,
         "properties": {
           "enabled": { "type": "boolean", "default": false },

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { root, upstream } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
+import { addSplitPlugin, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
 import { selectTaskLoopModelInput as currentInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice, completionCheckReply, modelCancelStep } from '../tests/fixtures/slack-task-loop-model-input.mjs';
 
 assert.ok(existsSync(join(upstream, 'dist')), 'Parent must finish the pinned native build first; this script never installs/builds.');
@@ -117,10 +118,12 @@ symlinkSync(join(root, 'plugins/rein-router/node_modules'), join(fixture, 'node_
 writeFileSync(join(fixture, 'package.json'), JSON.stringify({ name: '@rein/task-loop-fixture', version: '0.1.0', type: 'module', openclaw: { extensions: ['./index.ts'] } }));
 writeFileSync(join(fixture, 'openclaw.plugin.json'), JSON.stringify({ id: 'task-loop-task-fixture', channels: ['slack'], activation: { onStartup: true },
   channelConfigs: { slack: { label: 'Synthetic Slack', schema: { type: 'object', additionalProperties: false, properties: { enabled: { type: 'boolean' } } } } }, configSchema: { type: 'object', properties: {}, additionalProperties: false } }));
-const router = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'TASK_LOOP_KEY' },
+// #264: the trusted scheduling channels belong to rein-slack-scheduling.
+const { trustedSlackChannels, ...router } = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'TASK_LOOP_KEY' },
   routes: [{ id: 'standard', provider: 'fixture', gatewayModel: 'fixture/standard', effort: 'high', billingSource: 'synthetic', billingMode: 'subscription', billingVerified: true, purpose: 'Slack task loop loopback fixture', contextWindow: 131072, maxTokens: 2048 }], defaultRoute: 'standard',
   nativeAgentRoutes: { main: ['standard'], codex: ['standard'] }, trustedSlackChannels: [{ agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'TASK_LOOP_SLACK' }] };
 const config = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
+addSplitPlugin(config, SCHEDULING_PLUGIN_ID, join(root, 'plugins/rein-slack-scheduling'), { enabled: true, trustedSlackChannels });
 Object.assign(config, { gateway: { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'task-loop-synthetic-gateway' } },
   channels: { slack: { enabled: true } }, session: { dmScope: 'per-account-channel-peer', groupScope: 'per-group' },
   // 11.13: entry `default` markers and agents.defaults.heartbeat are retired (vendor/openclaw/src/commands/doctor/shared/legacy-config-migrations.runtime.entries.ts:91-107);

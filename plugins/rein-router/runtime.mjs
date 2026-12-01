@@ -5,6 +5,8 @@ import { createRunBudget, stoppedRunText } from './run-budget.mjs';
 import { usageIdentity, nativeUsageIdentity } from './usage-limits.mjs';
 import { validateRouterConfig, selectRoute, describeRoute, isRestrictedRoute } from './policy.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
+import { assertTrustedSlackRuntime, parseSlackScheduling } from '@rein-protocol/slack-trust/trusted-channels';
+import { enabledSlackScheduling } from '@rein-protocol/slack-trust/host-config';
 import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
 import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentSource, larkDevelopmentTool } from './lark-development.mjs';
 import { wrapQuotaErrors, normalizeQuotaWindowError } from './quota.mjs';
@@ -117,22 +119,22 @@ export function assertRuntimeConfig(config, host) {
         throw new Error('rein_router_runtime_invalid: direct messages require sender-scoped native bindings without session aliases');
     }
   }
-  const sandboxChannels = config.scheduleInPublicChannels ? [...config.developmentChannels, ...config.trustedSlackChannels.filter(entry => entry.channelId !== '*')] : config.developmentChannels;
-  for (const entry of sandboxChannels) {
-    const agent = host.agents?.entries?.[entry.agentId] ?? host.agents?.list?.find(agent => agent.id === entry.agentId);
-    if (!agent || agent.sandbox?.mode !== 'all' || !['ssh', 'docker', 'podman', 'openshell'].includes(agent.sandbox.backend) ||
-        agent.tools?.elevated?.enabled !== false)
-      throw new Error('rein_router_runtime_invalid: development agent requires sandbox and elevated disabled');
-  }
-  for (const scope of config.trustedSlackChannels.filter(entry => entry.channelId === '*')) {
-    const parent = host.agents?.entries?.[scope.agentId] ?? host.agents?.list?.find(agent => agent.id === scope.agentId);
-    for (const channel of config.developmentChannels.filter(entry => entry.accountId === scope.accountId &&
-        entry.workspaceId === scope.workspaceId && entry.agentId !== scope.agentId)) {
-      const worker = host.agents?.entries?.[channel.agentId] ?? host.agents?.list?.find(agent => agent.id === channel.agentId);
-      if (!parent?.subagents?.allowAgents?.includes(channel.agentId) || worker?.tools?.exec?.host !== 'sandbox' ||
-          worker?.sandbox?.scope !== 'session' || host.cron?.triggers?.enabled === false)
-        throw new Error('rein_router_runtime_invalid: scheduled development requires native delegated session sandbox execution');
-    }
+  // The scheduling channels live in rein-slack-scheduling (#264). The router keeps checking the whole
+  // trusted Slack configuration. Its own development channels must pass, as before the split, or it
+  // refuses to start. A failure that comes only from the scheduling owner's config makes that plugin
+  // refuse to start too; the router then stays up so its fail-closed fallbacks refuse schedule creation
+  // and unverified wildcard turns, and reports the reason instead of throwing.
+  const developmentChannels = config.developmentChannels;
+  const code = 'rein_router_runtime_invalid';
+  try {
+    const scheduling = parseSlackScheduling(enabledSlackScheduling(host), developmentChannels, field => {
+      throw new Error(`${code}: rein-slack-scheduling ${field}`);
+    });
+    assertTrustedSlackRuntime({ developmentChannels, ...scheduling }, host, code);
+    return {};
+  } catch (error) {
+    assertTrustedSlackRuntime({ developmentChannels, trustedSlackChannels: developmentChannels, scheduleInPublicChannels: false }, host, code);
+    return { schedulingRefused: error instanceof Error ? error.message : code };
   }
 }
 
