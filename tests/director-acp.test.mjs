@@ -40,7 +40,7 @@ test('forged, missing and wrong-run authority cannot start, inspect or cancel AC
 
 test('spawn overrides cannot escape the configured one-shot harness, workspace or delivery target', async () => {
   const r = createDirectorAcp({ config, authorize: async () => true }); await r.beforeAgentRun({}, ctx);
-  for (const params of [{ runtime: 'subagent' }, { cwd: '/private' }, { agentId: 'other' }, { mode: 'session' }, { thread: true }, { streamTo: 'other' }, { resumeSessionId: 'foreign' }, { model: 'other' }, { task: '' }, { attachments: [] }, { completionTarget: 'other' }])
+  for (const params of [{ runtime: 'subagent' }, { cwd: '/private' }, { agentId: 'other' }, { mode: 'session' }, { thread: true }, { streamTo: 'other' }, { resumeSessionId: 'foreign' }, { model: 'other' }, { task: '' }, { attachments: [] }, { completionTarget: 'other' }, { expectsCompletionMessage: true }])
     assert.equal((await r.beforeToolCall(spawn(params), toolCtx())).block, true);
   assert.equal((await r.beforeToolCall({ toolName: 'exec', params: {} }, toolCtx())).block, true);
   for (const action of ['list', 'wait', 'cancel']) assert.equal(await r.beforeToolCall({ toolName: 'subagents', params: { action } }, toolCtx()), undefined);
@@ -64,6 +64,7 @@ test('compact tool_call envelopes receive the same gate and bounded parameters',
   const wrap = event => ({ toolName: 'tool_call', params: { id: event.toolName, args: event.params } });
   const result = await r.beforeToolCall(wrap(spawn()), toolCtx());
   assert.equal(result.params.id, 'sessions_spawn'); assert.equal(result.params.args.streamTo, 'parent');
+  assert.equal(result.params.args.expectsCompletionMessage, false);
   const canonical = wrap(spawn()); canonical.params.id = 'openclaw:core:sessions_spawn';
   assert.equal((await r.beforeToolCall(canonical, toolCtx())).params.args.runtime, 'acp');
   assert.equal((await r.beforeToolCall(wrap(spawn({ runtime: 'acp' })), toolCtx({ agentId: 'main' }))).block, true);

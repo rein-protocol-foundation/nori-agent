@@ -148,8 +148,9 @@ test('fixed ACP parameters are filled on both compact/canonical calls; forbidden
   const compact = params => ({ toolName: 'tool_call', params: { id: 'openclaw:core:sessions_spawn', args: params } });
   const outer = await f.runtime.beforeToolCall(compact(args), toolContext(f.src));
   const inner = await f.runtime.beforeToolCall({ ...canonical, params: outer.params.args }, toolContext(f.src));
-  assert.deepEqual(inner.params, { ...args, agentId: 'codex', cwd: config.cwd, mode: 'run', thread: false, streamTo: 'parent' });
-  for (const delta of [{ agentId: 'other' }, { cwd: '/private' }, { mode: 'session' }, { thread: true }, { streamTo: 'other' }, { model: 'other' }, { resumeSessionId: 'old' }, { completionTarget: 'other' }, { attachments: [] }]) {
+  // ACP never requests a registry completion message: upstream cannot settle it (#285).
+  assert.deepEqual(inner.params, { ...args, agentId: 'codex', cwd: config.cwd, mode: 'run', thread: false, streamTo: 'parent', expectsCompletionMessage: false });
+  for (const delta of [{ agentId: 'other' }, { cwd: '/private' }, { mode: 'session' }, { thread: true }, { streamTo: 'other' }, { model: 'other' }, { resumeSessionId: 'old' }, { completionTarget: 'other' }, { attachments: [] }, { expectsCompletionMessage: true }]) {
     for (const event of [{ ...canonical, params: { ...args, ...delta } }, compact({ ...args, ...delta })])
       assert.equal((await f.runtime.beforeToolCall(event, toolContext(f.src))).block, true);
   }
