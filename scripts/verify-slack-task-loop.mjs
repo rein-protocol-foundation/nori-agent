@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { root, upstream } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
-import { selectTaskLoopModelInput as currentInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice } from '../tests/fixtures/slack-task-loop-model-input.mjs';
+import { selectTaskLoopModelInput as currentInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice, completionCheckReply, modelCancelStep } from '../tests/fixtures/slack-task-loop-model-input.mjs';
 
 assert.ok(existsSync(join(upstream, 'dist')), 'Parent must finish the pinned native build first; this script never installs/builds.');
 const temp = mkdtempSync(join(tmpdir(), 'nori-task-loop-'));
@@ -19,6 +19,8 @@ const evidence = () => existsSync(evidencePath) ? JSON.parse(readFileSync(eviden
 const tools = () => evidence().tools ?? [];
 const spawned = label => tools().find(t => t.name === 'sessions_spawn' && t.params?.label === label && t.result?.details?.status === 'accepted')?.result.details;
 const controlled = () => tools().filter(t => t.name === 'rein_task');
+// OpenClaw 2026.9.5 has native Tasks (subagents cancel takes taskId); 2026.11.13 does not (it takes runId).
+const hostTasks = () => evidence().hostTasks === true;
 const nativeId = label => controlled().findLast(t => t.params?.task === spawned(label)?.runId && t.result?.details?.taskId)?.result.details.taskId;
 const shortlist = 'TASK_LOOP_SHORTLIST_DATA (all data and sources synthetic):\n1. Example Public Benefit Fund — https://fund-a.example.invalid/criteria — fit: public-benefit operations; eligibility: nonprofit status unknown; priority: high.\n2. Example Civic Institute — https://institute-b.example.invalid/program — fit: civic coordination; eligibility: application cycle unknown; priority: medium.';
 let closing = false;
@@ -28,7 +30,12 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ data: [{ id: 'fixture/standard' }] })); return; }
     const request = JSON.parse(raw || '{}'); assert.ok(Array.isArray(request.messages)); requests.push(request);
     const { at, tag, sourceSessionKey } = currentInput(request.messages);
-    const count = countTaskLoopToolResults(request.messages, at);
+    // 2026.11.13: a model-issued native cancel and its confirming rein_task call are inserted
+    // between a scenario's own steps; `count` stays the scenario's own step number.
+    // The pending ACP change deliberately stops before the native cancel: it checks that a pending
+    // cancellation starts no replacement. The settled change issues the cancel.
+    const modelCancel = modelCancelStep(request.messages, at, { insert: tag !== 'TASK_LOOP_ACP_CHANGE_PENDING' });
+    const count = countTaskLoopToolResults(request.messages, at) - modelCancel.extra;
     const cancelledReport = controlled().some(t => {
       const d = t.result?.details;
       const accepted = tools().find(row => row.name === 'sessions_spawn' && row.result?.details?.runId === d?.runId);
@@ -37,8 +44,11 @@ const server = createServer(async (req, res) => {
         hasTaskLoopCancellationNotice(request.messages, { ...d, label: accepted?.params?.label }));
     });
     let name, args, content;
+    const restated = completionCheckReply(request.messages);
     const acpSpawn = (task, label) => ({ task, label, runtime: 'acp' }); // Host must supply all fixed ACP fields at both compact/canonical boundaries.
-    if (tag === 'TASK_LOOP_RESEARCH_START') {
+    if (restated) content = restated;
+    else if (modelCancel.next) ({ name, args } = modelCancel.next);
+    else if (tag === 'TASK_LOOP_RESEARCH_START') {
       if (count === 0) { name = 'sessions_spawn'; args = { task: 'TASK_LOOP_RESEARCH_CHILD\nGoal: synthetic funding/partner shortlist.\nCompletion criteria: exactly two entries, each with sources, mission fit, eligibility or explicit unknown, and contact priority; no outreach.', label: 'task-loop-research', completionTarget: 'parent', runtime: 'subagent', mode: 'run', cleanup: 'keep' }; }
       else if (count === 1) { name = 'rein_task'; args = { action: 'status', task: spawned('task-loop-research').runId }; }
       else content = `TASK_LOOP_ACCEPTED task=${nativeId('task-loop-research')} run=${spawned('task-loop-research').runId}; goal: two funding/partner candidates; criteria: sources, fit, eligibility/unknown, priority; research only.`;
@@ -68,7 +78,7 @@ const server = createServer(async (req, res) => {
       : `TASK_LOOP_SHORTLIST_FINAL: checked exactly two entries; each has a source, fit, eligibility explicitly unknown, and priority. Synthetic fixture, not live research.\n${shortlist}`;
     else if (['TASK_LOOP_MIDTURN_REVOKED_READ', 'TASK_LOOP_MIDTURN_REVOKED_LIST'].includes(tag)) { if (!count) { name = tag.endsWith('LIST') ? 'sessions_list' : 'sessions_history'; args = name === 'sessions_history' ? { sessionKey: spawned('task-loop-research').childSessionKey, limit: 4 } : { limit: 4, messageLimit: 1 }; } else content = 'TASK_LOOP_MIDTURN_REFUSED'; }
     else if (tag === 'TASK_LOOP_FOREIGN_READ') { if (!count) { name = 'sessions_history'; args = { sessionKey: spawned('task-loop-research').childSessionKey, limit: 3 }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
-    else if (tag === 'TASK_LOOP_FOREIGN_STOP') { if (!count) { name = 'subagents'; args = { action: 'cancel', taskId: nativeId('task-loop-research') }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
+    else if (tag === 'TASK_LOOP_FOREIGN_STOP') { if (!count) { name = 'subagents'; args = hostTasks() ? { action: 'cancel', taskId: nativeId('task-loop-research') } : { action: 'cancel', runId: spawned('task-loop-research').runId }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
     else if (tag === 'TASK_LOOP_FOREIGN_CHANGE') { if (!count) { name = 'sessions_send'; args = { sessionKey: spawned('task-loop-research').childSessionKey, mode: 'steer', message: 'Unauthorized changed scope' }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
     else if (tag === 'TASK_LOOP_ACP_START' || tag === 'TASK_LOOP_ACP_FAIL_START') {
       const label = tag === 'TASK_LOOP_ACP_START' ? 'task-loop-acp-slow' : 'task-loop-acp-fail';

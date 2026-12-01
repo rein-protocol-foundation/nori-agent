@@ -24,6 +24,7 @@ globalThis.fetch = async (url, options) => {
   return originalFetch(url, options);
 };
 export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Slack task-loop fixture', register(api) {
+  state.hostTasks = Boolean(api.runtime.tasks);
   api.registerService({ id: 'task-loop-acp-fixture', start() {
     registerAcpRuntimeBackend({ id: 'task-loop-acp-fixture', healthy: () => true, runtime: {
       async ensureSession(input) { return { sessionKey: input.sessionKey, backend: 'task-loop-acp-fixture', runtimeSessionName: input.sessionKey, cwd: input.cwd }; },
@@ -46,6 +47,9 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
       },
       async cancel({ handle }) {
         const hold = holds.get(handle.sessionKey); state.backend.push({ event: 'cancel', session: handle.sessionKey }); save();
+        // 2026.11.13: the model's native subagents cancel waits for this cleanup, so it completes
+        // shortly after the acknowledgement instead of on a later fixture step.
+        if (!state.hostTasks && hold) setTimeout(() => hold.release(), 1000);
         if (hold?.fail) throw Error('Slack task loop synthetic cancellation failure');
         // Intentionally acknowledge cancellation while runTurn still holds cleanup custody.
         if (!hold?.slow) hold?.release();
@@ -54,6 +58,19 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
     } });
   }, stop() { for (const hold of holds.values()) hold.release(); releaseResearch(); unregisterAcpRuntimeBackend('task-loop-acp-fixture'); globalThis.fetch = originalFetch; } });
   api.on('reply_dispatch', tryDispatchAcpReplyHook, { eligibleDispatchKinds: ['acp'] });
+  // Human turn attribution. 2026.11.13 queues a message that arrives during another turn (for example an
+  // ACP progress relay) and later runs it as a follow-up whose replies go out through outbound sendText.
+  // Each dispatch waits until its own turn has run, and replies sent during it keep their request.
+  const humanTag = event => typeof event?.prompt === 'string' ? [...event.prompt.matchAll(/^[ \t]*(TASK_LOOP_[A-Z_]+)[ \t]*$/gm)].at(-1)?.[1] : undefined;
+  api.on('before_agent_run', (event, ctx) => {
+    const tag = ctx.trigger === 'user' && !ctx.inputProvenance ? humanTag(event) : undefined;
+    if (tag) { state.active = { runId: ctx.runId, request: tag, sender: ctx.senderId }; save(); }
+  }, { priority: 100 });
+  api.on('agent_end', (_event, ctx) => {
+    if (state.active?.runId !== ctx.runId) return;
+    (state.handled ??= {})[state.active.request] = (state.handled[state.active.request] ?? 0) + 1;
+    state.active = undefined; save();
+  });
   api.on('before_agent_run', async (_event, ctx) => {
     // Native task records exist only with api.runtime.tasks (OpenClaw 2026.9.5).
     if (ctx.inputProvenance?.sourceSessionKey && api.runtime.tasks) {
@@ -74,7 +91,7 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         state.rejectedCompletionThread = String(threadId); save();
         throw Error('An API error occurred: thread_not_found');
       }
-      state.sent.push({ to, text, threadId, background: true }); save(); return { channel: 'slack', messageId: `task-loop-${state.sent.length}` }; } },
+      state.sent.push({ to, text, threadId, background: true, ...(state.active ? { request: state.active.request, sender: state.active.sender, queued: true } : {}) }); save(); return { channel: 'slack', messageId: `task-loop-${state.sent.length}` }; } },
     gateway: { async startAccount(ctx) {
       if (ctx.accountId === 'other') { await new Promise(resolve => ctx.abortSignal.addEventListener('abort', resolve, { once: true })); return; }
       const waitFor = async (check, label, timeout = 30000) => { const end = Date.now() + timeout; while (!check()) { if (Date.now() > end) throw Error(`Slack task loop deadline: ${label}`); await new Promise(resolve => setTimeout(resolve, 50)); } };
@@ -84,6 +101,7 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         const runtime = ctx.channelRuntime, agentId = 'main', sessionKey = `agent:main:slack:${account}:${kind}:${(direct ? sender : channel).toLowerCase()}${separateThread ? `:thread:${thread}` : ''}`;
         const messageId = `task-loop-${state.runs.length}-${text}`;
         (state.ingress ??= []).push({ text, sessionKey, thread, account, channel }); save();
+        const before = { handled: state.handled?.[text] ?? 0, sent: state.sent.length };
         const ingress = await runtime.inbound.ingress.resolveStable({ channelId: 'slack', accountId: account, cfg: ctx.cfg,
           identity: { key: 'task-loop-user', entryIdPrefix: 'task-loop' }, subject: { stableId: sender }, conversation: { kind, id: channel },
           contextBinding: { agentId, sessionKey, nativeChannelId: channel, messageId, inboundEventKind: 'user_request' },
@@ -94,8 +112,20 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
           reply: { to: `${direct ? 'user' : 'channel'}:${direct ? sender : channel}`, originatingTo: `${direct ? 'user' : 'channel'}:${direct ? sender : channel}`, nativeChannelId: channel, messageThreadId: direct ? undefined : thread },
           message: { rawBody: text, bodyForAgent: text, inboundEventKind: 'user_request' },
           command: { kind: 'normal', authorized: false }, access: { commands: { authorized: false }, mentions: { canDetectMention: true, wasMentioned: true } } });
-        await runtime.inbound.dispatch({ cfg: ctx.cfg, channel: 'slack', accountId: account, route: { agentId, sessionKey }, ctxPayload: payload, messageId,
-          replyOptions: { abortSignal: ctx.abortSignal }, delivery: { deliver: async out => { if (out.text) state.sent.push({ text: out.text, request: text, channel, account, thread, sender }); save(); return { visibleReplySent: Boolean(out.text) }; }, onError: error => { throw error; } } });
+        // 2026.11.13 can refuse a message that would steer into an active run whose tool authority changed
+        // while the message was being prepared. Nothing is admitted then; redeliver the same message (bounded).
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await runtime.inbound.dispatch({ cfg: ctx.cfg, channel: 'slack', accountId: account, route: { agentId, sessionKey }, ctxPayload: payload, messageId,
+              replyOptions: { abortSignal: ctx.abortSignal }, delivery: { deliver: async out => { if (out.text) state.sent.push({ text: out.text, request: text, channel, account, thread, sender }); save(); return { visibleReplySent: Boolean(out.text) }; }, onError: error => { throw error; } } });
+            await waitFor(() => (state.handled?.[text] ?? 0) > before.handled || state.sent.slice(before.sent).some(item => item.request === text), `turn for ${text}`);
+            break;
+          } catch (error) {
+            if (attempt >= 3 || !String(error?.message ?? error).includes('Reply steering authority changed during preparation')) throw error;
+            (state.redelivered ??= []).push(text); save();
+            await new Promise(resolve => setTimeout(resolve, 500));
+          }
+        }
       }
       try {
         await dispatch('TASK_LOOP_RESEARCH_START');
@@ -122,13 +152,23 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         await dispatch('TASK_LOOP_ACP_START');
         await waitFor(() => state.backend.some(s => s.event === 'start' && s.text.includes('TASK_LOOP_ACP_SLOW')), 'ACP start');
         await dispatch('TASK_LOOP_ACP_CHANGE_PENDING', { sender: 'UBOB0001' });
-        for (const hold of holds.values()) if (hold.slow) hold.release();
-        await waitFor(() => state.backend.some(s => s.event === 'settled'), 'ACP cleanup settlement');
-        // Exercise a standalone late completion, not only a notification coalesced
-        // into the next human turn (which previously hid prompt-hook ordering bugs).
         const oldRun = state.tools.find(t => t.name === 'sessions_spawn' && t.params?.label === 'task-loop-acp-slow' && t.result?.details?.status === 'accepted')?.result.details;
-        await waitFor(() => state.sent.some(s => s.background && s.text.includes('TASK_LOOP_CANCELLED_REPORT') && s.text.includes(oldRun.childSessionKey)), 'cancelled ACP report before replacement');
-        await dispatch('TASK_LOOP_ACP_CHANGE_SETTLED');
+        const cancelledReport = () => state.sent.some(s => s.background && s.text.includes('TASK_LOOP_CANCELLED_REPORT') && s.text.includes(oldRun.childSessionKey));
+        if (state.hostTasks) {
+          for (const hold of holds.values()) if (hold.slow) hold.release();
+          await waitFor(() => state.backend.some(s => s.event === 'settled'), 'ACP cleanup settlement');
+          // Exercise a standalone late completion, not only a notification coalesced
+          // into the next human turn (which previously hid prompt-hook ordering bugs).
+          await waitFor(cancelledReport, 'cancelled ACP report before replacement');
+          await dispatch('TASK_LOOP_ACP_CHANGE_SETTLED');
+        } else {
+          // 2026.11.13: the plugin cannot cancel. The pending change left the run untouched; the settled
+          // change's own turn issues the model's native cancel, and cleanup settles during that cancel.
+          state.cancelsBeforeSettledChange = state.backend.filter(s => s.event === 'cancel').length; save();
+          await dispatch('TASK_LOOP_ACP_CHANGE_SETTLED');
+          await waitFor(() => state.backend.some(s => s.event === 'settled'), 'ACP cleanup settlement');
+          await waitFor(cancelledReport, 'cancelled ACP report');
+        }
         await waitFor(() => state.backend.some(s => s.event === 'start' && s.text.includes('User-directed replacement')), 'replacement native admission');
         await dispatch('TASK_LOOP_ACP_REPLACEMENT_STATUS');
         for (const hold of holds.values()) if (!hold.fail && !hold.slow) hold.release();

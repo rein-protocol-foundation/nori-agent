@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWakeGuard, isBackgroundWake, lastPromptTokens } from '../plugins/rein-acp/wake-guard.mjs';
+import { createWakeGuard, isBackgroundWake, isRestartResume, lastPromptTokens } from '../plugins/rein-acp/wake-guard.mjs';
 import { validateAcpConfig } from '../plugins/rein-acp/runtime.mjs';
 
 const assistant = (input, cacheRead = 0) => ({ role: 'assistant', content: [], usage: { input, cacheRead, cacheWrite: 0, output: 30 } });
@@ -42,6 +42,23 @@ test('human turns, progress relays, recovery, cron, other agents and small wakes
   for (const ctx of passing) assert.equal(guard({ messages: large }, ctx), undefined, JSON.stringify(ctx));
   for (const ctx of wakes) assert.equal(guard({ messages: small }, ctx), undefined);
   for (const ctx of wakes) assert.equal(guard({ messages: [] }, ctx), undefined);
+});
+
+// OpenClaw 2026.11.13 resumes an interrupted run as an internal_system session event from "restart".
+test('a 2026.11.13 restart resume over the limit is blocked too, without becoming a background wake', () => {
+  const warnings = [], guard = guardWith({ logger: { warn: message => warnings.push(message) } });
+  const resume = { ...main, trigger: 'event', inputProvenance: { kind: 'internal_system', sourceTool: 'restart', runId: 'interrupted-run' } };
+  const decision = guard({ messages: large }, resume);
+  assert.equal(decision.outcome, 'block'); assert.equal(decision.reason, 'rein_wake_context_limit');
+  assert.match(decision.message, /restart/); assert.match(warnings[0], /Restart resume skipped: session context 390000 tokens exceeds 150000/);
+  // Within the limit, and outside the guarded agent, it passes untouched.
+  assert.equal(guard({ messages: small }, resume), undefined);
+  assert.equal(guard({ messages: large }, { ...resume, sessionKey: 'agent:main:subagent:child' }), undefined);
+  // The cap only: it is not a background wake, so no admission or continuation path treats it as one.
+  assert.equal(isRestartResume(resume), true);
+  assert.equal(isBackgroundWake(resume, () => true), false);
+  for (const inputProvenance of [{ kind: 'inter_session', sourceTool: 'restart' }, { kind: 'internal_system', sourceTool: 'main-session-restart' }, undefined])
+    assert.equal(isRestartResume({ ...main, inputProvenance }), false);
 });
 
 test('the guard is opt-in', () => {
