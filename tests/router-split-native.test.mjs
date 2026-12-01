@@ -23,5 +23,8 @@ test('the three split plugins compose with the pre-split hook priorities, timeou
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
     assert.match(result.stdout, /PASS: three plugins register the pre-split hook table/);
     assert.match(result.stdout, /PASS: hold 300, scheduling 110 and routing 100 run in the same order/);
+    assert.match(result.stdout, /PASS: without an active scheduling plugin \(router only; scheduling explicitly disabled; scheduling config disabled; scheduling missing from allow; scheduling denied; scheduling load path unavailable\) the router refuses cron creation at 110/);
+    assert.match(result.stdout, /PASS: with a deprecated workspace scope and no scheduling plugin the router refuses unverified wildcard turns/);
+    assert.match(result.stdout, /PASS: with the scheduling plugin active only it gates at 110; the router fallback is not registered/);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });

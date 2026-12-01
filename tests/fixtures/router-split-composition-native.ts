@@ -116,5 +116,75 @@ assert.equal(first.tool, true);
 assert.deepEqual(first.toolCalls, [`before_tool_call:${SCHEDULING_PLUGIN_ID}:110`]);
 console.log('PASS: hold 300, scheduling 110 and routing 100 run in the same order and decide the same way in every load order.');
 assert.ok(!warnings.some(message => message.startsWith('rein_router_deprecated_config')), 'a migrated-only config carries no deprecated router fields');
+assert.ok(!warnings.some(message => message.startsWith('rein_router_scheduling_absent')), 'an active scheduling plugin needs no router fallback');
+
+// 3. Fail closed without an active rein-slack-scheduling: the router keeps the pre-split default-deny
+//    cron creation gate (110, every agent, dispatcher-wrapped too) and refuses unverified wildcard turns.
+const without = (mutate: (config: Record<string, any>) => void, routerExtra: Record<string, unknown> = {}) => {
+  const config = structuredClone(host);
+  Object.assign(config.plugins.entries['rein-router'].config, routerExtra);
+  mutate(config);
+  const hooks: Registration[] = [];
+  const logged: string[] = [];
+  routerEntry.register({ id: 'rein-router', config, pluginConfig: config.plugins.entries['rein-router'].config,
+    runtime: { state: { resolveStateDir: () => stateDir }, config: { current: () => config },
+      decisions: { evaluate: async () => assert.fail('no Jev call in this fixture') }, events: { onAgentEvent: () => () => {} } },
+    logger: { info() {}, warn: (message: string) => logged.push(message), error() {}, debug() {} }, lifecycle: { onDispose() {} },
+    on: (hookName: string, handler: Registration['handler'], options: Record<string, any> = {}) => hooks.push({ pluginId: 'rein-router', hookName, handler, ...options }),
+    registerProvider() {}, registerTool() {}, registerService() {} });
+  return { hooks, logged, runner: createHookRunner(createMockPluginRegistry(hooks.map(hook => ({ ...hook, conversationAccessAllowed: true as const }))), { catchErrors: false }) };
+};
+const cases: Array<[string, (config: Record<string, any>) => void]> = [
+  ['router only', config => { delete config.plugins.entries[SCHEDULING_PLUGIN_ID]; delete config.plugins.entries[PARTICIPATION_PLUGIN_ID];
+    config.plugins.allow = ['rein-router']; config.plugins.load.paths = config.plugins.load.paths.slice(0, 1); }],
+  ['scheduling explicitly disabled', config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].enabled = false; }],
+  ['scheduling config disabled', config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.enabled = false; }],
+  ['scheduling missing from allow', config => { config.plugins.allow = config.plugins.allow.filter((id: string) => id !== SCHEDULING_PLUGIN_ID); }],
+  ['scheduling denied', config => { config.plugins.deny = [SCHEDULING_PLUGIN_ID]; }],
+  ['scheduling load path unavailable', config => { config.plugins.load.paths = config.plugins.load.paths.map((path: string) =>
+    path.endsWith(SCHEDULING_PLUGIN_ID) ? join(stateDir, 'missing', SCHEDULING_PLUGIN_ID) : path); }],
+];
+const wrapped = { toolName: 'tool_call', params: { id: 'cron', args: { action: 'add', job: { name: 'fixture' } } } };
+for (const [name, mutate] of cases) {
+  const { hooks, logged, runner } = without(mutate);
+  const gates = hooks.filter(hook => hook.hookName === 'before_tool_call' && hook.priority === 110);
+  assert.equal(gates.length, 1, `${name}: one fallback gate`);
+  assert.equal(gates[0].timeoutMs, 9000, name);
+  assert.ok(logged.some(message => message.startsWith('rein_router_scheduling_absent')), name);
+  for (const ctx of [cronCtx, { ...cronCtx, agentId: 'nori-development' }, { ...cronCtx, requester: undefined, channelId: undefined }]) {
+    assert.equal((await runner.runBeforeToolCall(cronCreate as never, ctx as never))?.block, true, `${name}: add refused`);
+    assert.equal((await runner.runBeforeToolCall({ toolName: 'cron', params: { action: 'update', jobId: 'j1', job: { schedule: 'x' } } } as never, ctx as never))?.block, true, `${name}: update refused`);
+    assert.equal((await runner.runBeforeToolCall(wrapped as never, ctx as never))?.block, true, `${name}: dispatcher-wrapped add refused`);
+    assert.notEqual((await runner.runBeforeToolCall({ toolName: 'cron', params: { action: 'list' } } as never, ctx as never))?.block, true, `${name}: reads pass`);
+    assert.notEqual((await runner.runBeforeToolCall({ toolName: 'cron', params: { action: 'update', jobId: 'j1', job: { enabled: false } } } as never, ctx as never))?.block, true, `${name}: disable-only update passes`);
+    assert.notEqual((await runner.runBeforeToolCall({ toolName: 'read', params: { path: 'x' } } as never, ctx as never))?.block, true, `${name}: other tools pass`);
+  }
+  // No deprecated workspace scope: wildcard turns keep their pre-split native admission.
+  assert.equal(hooks.filter(hook => hook.hookName === 'before_agent_run' && hook.priority === 110).length, 0, name);
+}
+console.log(`PASS: without an active scheduling plugin (${cases.map(([name]) => name).join('; ')}) the router refuses cron creation at 110, wrapped calls included.`);
+
+// The live router entry still carries the deprecated workspace scope: refuse unverified wildcard turns.
+const scoped = without(cases[1][1], { scheduleInPublicChannels: true, trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }] });
+const wildcardGates = scoped.hooks.filter(hook => hook.hookName === 'before_agent_run' && hook.priority === 110);
+assert.equal(wildcardGates.length, 1);
+assert.equal(wildcardGates[0].timeoutMs, 9000);
+const refused = await scoped.runner.runBeforeAgentRun({}, wildcardTurn as never);
+assert.deepEqual([refused?.pluginId, refused?.decision.reason], ['rein-router', 'rein_scheduler_membership_required']);
+// Other accounts and explicit channels are not refused by this gate (routing at 100 decides as usual).
+assert.notEqual((await scoped.runner.runBeforeAgentRun({}, { ...wildcardTurn, accountId: 'other' } as never))?.decision.reason, 'rein_scheduler_membership_required');
+// An explicitly configured channel keeps its native admission, as before the split.
+const explicit = without(config => { cases[1][1](config); config.channels.slack.channels.CNEW00001 = { enabled: true }; },
+  { scheduleInPublicChannels: true, trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }] });
+assert.notEqual((await explicit.runner.runBeforeAgentRun({}, wildcardTurn as never))?.decision.reason, 'rein_scheduler_membership_required');
+console.log('PASS: with a deprecated workspace scope and no scheduling plugin the router refuses unverified wildcard turns.');
+
+// 4. Exactly one cron gate decides a call when all three plugins are active: no double refusal.
+{
+  const hooks = register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]);
+  assert.deepEqual(hooks.filter(hook => hook.hookName === 'before_tool_call' && hook.priority === 110).map(hook => hook.pluginId), [SCHEDULING_PLUGIN_ID]);
+  assert.deepEqual(hooks.filter(hook => hook.hookName === 'before_agent_run' && hook.priority === 110).map(hook => hook.pluginId), [SCHEDULING_PLUGIN_ID]);
+}
+console.log('PASS: with the scheduling plugin active only it gates at 110; the router fallback is not registered.');
 rmSync(stateDir, { recursive: true, force: true });
 console.log('PASS: router split composition.');

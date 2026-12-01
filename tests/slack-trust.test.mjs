@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { configuredDevelopmentChannels, enabledDevelopmentChannels, enabledSlackScheduling, publicChannelScheduling,
+import { configuredDevelopmentChannels, enabledDevelopmentChannels, enabledSlackScheduling, publicChannelScheduling, slackSchedulingActive,
   SLACK_DEVELOPMENT_CONFIG_PLUGIN_ID, SLACK_TRUST_CONFIG_PLUGIN_ID } from '../packages/slack-trust/host-config.mjs';
 import { parseSlackScheduling, parseTrustedSlackChannels, assertTrustedSlackRuntime } from '../packages/slack-trust/trusted-channels.mjs';
 import { DISPATCH_TOOL_NAMES, isDispatchEnvelope } from '../packages/slack-trust/tool-search-dispatch.mjs';
@@ -99,6 +99,29 @@ test('enabled scheduling exposes only the two scheduling fields of an enabled ow
   assert.equal(enabledSlackScheduling(host(undefined, { enabled: false, config: { enabled: true } })), undefined);
   assert.equal(enabledSlackScheduling(host(undefined, { enabled: true, config: { enabled: false } })), undefined);
   assert.equal(enabledSlackScheduling(host({ enabled: true, config: { enabled: true, trustedSlackChannels } })), undefined);
+});
+
+test('scheduling is active only when the plugin will load: enabled, allowed, not denied and on a load path', () => {
+  const path = '/srv/nori/plugins/rein-slack-scheduling';
+  const active = { plugins: { allow: ['rein-router', SLACK_TRUST_CONFIG_PLUGIN_ID], load: { paths: ['/srv/nori/plugins/rein-router', path] },
+    entries: { [SLACK_TRUST_CONFIG_PLUGIN_ID]: { enabled: true, config: { enabled: true } } } } };
+  const present = candidate => candidate === `${path}/openclaw.plugin.json`;
+  assert.equal(slackSchedulingActive(active, present), true);
+  assert.equal(slackSchedulingActive(active, () => false), false, 'no manifest on the load path');
+  const variants = [
+    host => { host.plugins.enabled = false; },
+    host => { host.plugins.entries[SLACK_TRUST_CONFIG_PLUGIN_ID].enabled = false; },
+    host => { host.plugins.entries[SLACK_TRUST_CONFIG_PLUGIN_ID].config.enabled = false; },
+    host => { host.plugins.allow = ['rein-router']; },
+    host => { host.plugins.deny = [SLACK_TRUST_CONFIG_PLUGIN_ID]; },
+    host => { host.plugins.load.paths = ['/srv/nori/plugins/rein-router']; },
+    host => { delete host.plugins.entries[SLACK_TRUST_CONFIG_PLUGIN_ID]; },
+  ];
+  for (const mutate of variants) { const host = structuredClone(active); mutate(host); assert.equal(slackSchedulingActive(host, present), false, String(mutate)); }
+  const noAllow = structuredClone(active); delete noAllow.plugins.allow;
+  assert.equal(slackSchedulingActive(noAllow, present), true, 'an absent allow list admits every configured plugin');
+  assert.equal(slackSchedulingActive({ plugins: { ...active.plugins, load: { paths: [`${path}/`] } } }, candidate => candidate === `${path}/openclaw.plugin.json`), true);
+  assert.equal(slackSchedulingActive(undefined), false);
 });
 
 test('one parser validates development and scheduling channel lists', () => {

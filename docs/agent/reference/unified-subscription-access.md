@@ -347,6 +347,17 @@ rein-router owns model routing only. Two plugins carry the rest, with the same h
 | `rein-slack-participation` | `reply_dispatch` (200, agent and ACP dispatch); evidence on `reply_payload_sending`, `llm_output`, `message_sent` | `{ policy, policySource? }`; paid Jev follows `decision.allowPaidJev` above |
 | `rein-slack-scheduling` | `before_agent_run` wildcard membership gate and cron observation (110); `before_tool_call` cron creation gate (110); `agent_end` | `{ enabled, trustedSlackChannels?, scheduleInPublicChannels? }`; development channels from rein-router |
 
+**Fail closed without scheduling.** Before the split an enabled router always gated cron/automation
+creation. When `rein-slack-scheduling` is not active (`slackSchedulingActive` in
+`@rein-protocol/slack-trust/host-config`: entry and config enabled, allowed, not denied, and a load path
+with its manifest), rein-router registers `scheduling-fallback.mjs` instead and logs
+`rein_router_scheduling_absent`: a default-deny cron creation gate on `before_tool_call` (110, every
+agent, dispatcher-wrapped calls included; reads and disable-only updates pass, as before), and, for
+accounts that the deprecated router `trustedSlackChannels` still gives a `*` scope, a refusal of
+unverified wildcard Slack turns on `before_agent_run` (110). With the plugin active the fallback is not
+registered, so a call is never refused twice. Generated fragments and Console publishes include the
+plugin.
+
 All three entries need `hooks.allowConversationAccess: true`; none registers a prompt-modification
 hook, so none needs `allowPromptModification` (formerly `allowPromptInjection`). Hooks run by priority,
 so plugin load order does not change their order; same-priority hooks follow `plugins.load.paths`, and
