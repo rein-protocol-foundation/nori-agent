@@ -1813,3 +1813,12 @@ SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
 - **Configuration.** No migration was needed. The bot token, workspace and the `chat:write`, `channels:history` and `groups:history` scopes were already present.
 - **Live acceptance: blocked.** At 19:47 PST a test request in `#rein-agent-test` reached `rein_continuation` through `tool_call` on the Gemini `general` route. Gemini tool-call IDs of 3–8k characters exceeded OpenClaw's 1,024-character `parentToolCallId` limit, and the call failed. The model then looped on `exec` for 7.95M tokens until a thread `stop` ended it at 19:54 PST. No Flow or report was created. Tracked in #292.
 - **Next.** Rerun live acceptance once #292 is resolved or the route changes.
+
+### 2026-11-30 PST — #275 live retests, #298 and #305
+
+SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
+- **First retest.** #292 was fixed by #294, so live acceptance resumed. At 21:05 the report reached the original thread once (21:09:18), and the Flow settled only after the Slack receipt. At 21:09:43, after the review turn returned `NO_REPLY`, a requester-settle wake re-posted the conclusion (#298).
+- **#299.** It cancels Slack messages from a session while a managed report owns the conclusion. It merged at 21:36 as `9a035f3` and deployed with one restart; no wake turns followed.
+- **Second retest.** At 21:43 the report again posted exactly once (21:46:02) and settled after the receipt (Flow `76007384…`). The settle wake answered `NO_REPLY` by itself, so #299's cancellation log line is still unconfirmed in production. At 21:46:27 OpenClaw posted its waiting-status placeholder after the reviewing human turn's `NO_REPLY` (#305). The follow-up PR cancels text-only finals from the reviewing run.
+- **Tokens.** Both retests stayed under the alarm: 1.65M and 0.9M tokens, no prompt over 150k and no exec loop.
+- **Next.** After the #305 fix deploys, rerun the acceptance and close #275.

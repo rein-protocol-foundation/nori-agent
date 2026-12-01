@@ -667,9 +667,15 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
           ctx.accountId !== config.channel.accountId ||
           Object.keys(event.payload ?? {}).some(key => !['text', 'replyToId', 'replyToCurrent'].includes(key))) return;
       const flows = await ownList(ctx.sessionKey);
-      if (flows.some(flow => flow.stateJson.slackReport?.reviewRun === event.runId && flow.stateJson.slackReport.text === event.payload?.text?.trim() &&
-          flow.requesterOrigin.to?.toLowerCase() === ctx.conversationId?.toLowerCase()))
-        return { cancel: true, reason: 'Reviewed reply is owned by the Slack report sender.' };
+      // The run that submitted the review handed its user-facing answer to the report
+      // sender. Any later text-only final from that run, including OpenClaw's native
+      // "still working" placeholder after NO_REPLY, would contradict or repeat it.
+      if (flows.some(flow => {
+        const report = flow.stateJson.slackReport;
+        return report?.reviewRun === event.runId && !report.abandoned && !report.rejected &&
+          (report.receipt || flow.stateJson.phase === 'awaiting_slack_receipt') &&
+          flow.requesterOrigin.to?.toLowerCase() === ctx.conversationId?.toLowerCase();
+      })) return { cancel: true, reason: 'The reviewing run handed its answer to the Slack report sender.' };
     },
     // Native wakes (requester settle, heartbeat, restart sentinel) can run another model
     // turn after the review turn returned NO_REPLY. Their text is not the reviewed report,

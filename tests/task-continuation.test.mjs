@@ -1741,3 +1741,28 @@ test('an early human message in a long task is remembered after activity elsewhe
   time.now = 2600;
   assert.equal(await send('Sending X as requested'), undefined);
 });
+
+test('the reviewing human turn cannot post a native waiting placeholder after the managed report', async () => {
+  const placeholder = 'I’m continuing this work and will send the result when it is ready.';
+  const ctx = { sessionKey: src.sessionKey, accountId: origin.accountId, conversationId: origin.to, channelId: 'slack' };
+  const final = (runId, payload = { text: placeholder }) => ({ kind: 'final', runId, payload });
+  // Delivered: the human run that reviewed returns NO_REPLY, then OpenClaw adds its placeholder.
+  const delivered = await reviewedSlackFlow({ post: async () => ({ ts: '22.123' }) });
+  assert.equal((await delivered.f.call(delivered.review)).nativeStatus, 'succeeded');
+  const reviewRun = delivered.f.context.runId;
+  assert.equal((await delivered.f.runtime.reviewedReplySending(final(reviewRun), ctx)).cancel, true);
+  // Other runs, media payloads, other conversations and other channels are untouched.
+  assert.equal(await delivered.f.runtime.reviewedReplySending(final('another-run'), ctx), undefined);
+  assert.equal(await delivered.f.runtime.reviewedReplySending(final(reviewRun, { text: placeholder, mediaUrl: 'asset' }), ctx), undefined);
+  assert.equal(await delivered.f.runtime.reviewedReplySending(final(reviewRun), { ...ctx, conversationId: 'channel:OTHER' }), undefined);
+  assert.equal(await delivered.f.runtime.reviewedReplySending(final(reviewRun), { ...ctx, channelId: 'discord' }), undefined);
+  assert.equal(await delivered.f.runtime.reviewedReplySending({ ...final(reviewRun), kind: 'block' }, ctx), undefined);
+  // A report still awaiting its receipt also owns the answer.
+  const pending = await reviewedSlackFlow({ post: async () => { throw Error('lost ack'); }, lookup: async () => ({}) });
+  assert.equal((await pending.f.call(pending.review)).phase, 'awaiting_slack_receipt');
+  assert.equal((await pending.f.runtime.reviewedReplySending(final(pending.f.context.runId), ctx)).cancel, true);
+  // A rejected report does not: the run's own reply may be the only visible answer.
+  const rejected = await reviewedSlackFlow({ post: async () => ({ rejected: 'not_in_channel' }) });
+  await rejected.f.call(rejected.review);
+  assert.equal(await rejected.f.runtime.reviewedReplySending(final(rejected.f.context.runId), ctx), undefined);
+});

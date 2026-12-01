@@ -425,6 +425,13 @@ the report waiting until a human chooses one of the exits above.
 A receipt that arrives while another writer changes the Flow is saved on the
 latest revision, as long as the report identity still matches.
 
+The run that submits the review hands its user-facing answer to Super Agent.
+`reply_payload_sending` cancels every later text-only final payload from that run
+while its report is delivered or still awaiting a receipt. This includes OpenClaw's
+native "I’m continuing this work…" placeholder, which OpenClaw adds after
+`NO_REPLY` because it cannot see the report Super Agent posted (#305). A rejected
+report lets the run's reply through.
+
 Super Agent posts the reviewed text itself, and the review turn returns
 `NO_REPLY`. A native wake can still start another model turn in the same session,
 for example the requester-settle wake after a yielded run. Its plain-text answer
