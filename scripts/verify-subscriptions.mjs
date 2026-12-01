@@ -273,7 +273,11 @@ try {
     await denied.body?.cancel();
     assert.ok(!requests.some(request => request.model === 'payg'), 'Revoked-key request escaped to a paid fallback');
   } else {
-    assert.equal(requests.filter(request => markerFor(request) === 'CASE_GATEWAY_KEY' && !isCompletionCheck(request)).length, 1,
+    // The last case can still be settling after the evidence file is written (main bfe71c7 counted 0).
+    const gatewayKeyCalls = () => requests.filter(request => markerFor(request) === 'CASE_GATEWAY_KEY' && !isCompletionCheck(request)).length;
+    for (const until = Date.now() + 30_000; !gatewayKeyCalls() && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise(resolve => setTimeout(resolve, 2000)); // a wrongful fallback would follow within milliseconds
+    assert.equal(gatewayKeyCalls(), 1,
       'A genuine gateway credential failure must stop every route behind that key');
     assert.ok(!evidence.sent.some(entry => entry[1] === 'OK CASE_GATEWAY_KEY'));
   }

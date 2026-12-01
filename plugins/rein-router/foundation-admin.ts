@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parseBackendConfig, resolveTrustedWorkspace } from '../rein-operations/backend-config.ts';
 import { createBackendTransport, type BackendTransport } from '../rein-operations/backend-transport.ts';
+import { normalizeQueuedSlackChat } from './slack-queued-turn.mjs';
 
 export const FOUNDATION_ADMIN_TIMEOUT_MS = 6500;
 const nativeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -22,7 +23,11 @@ export function createFoundationAdminAuthorizer({ config, env = process.env, tra
     backend = transport ?? createBackendTransport({ baseUrl: resolved.baseUrl, callerId: resolved.callerId,
       credential: resolved.credential, timeoutMs: 3000 });
   } catch { return async () => false; }
-  return async (ctx: any): Promise<boolean> => {
+  // A queued Slack follow-up reports its channel only as the lowercased session peer (#324, #339).
+  const slackChannelIds = (resolved.workspaces ?? []).filter(workspace => workspace.platform === 'slack')
+    .flatMap(workspace => workspace.nativeChannelIds);
+  return async (hostCtx: any): Promise<boolean> => {
+    const ctx = normalizeQueuedSlackChat(hostCtx, slackChannelIds);
     const platform = ctx?.channel ?? ctx?.messageProvider;
     const sender = ctx?.senderId;
     // Legacy channelId can be derived from an isolated session key. chatId and

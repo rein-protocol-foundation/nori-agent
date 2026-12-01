@@ -119,3 +119,38 @@ test('normal production identity latency above 1.25 seconds still permits fresh 
   const check=createFoundationDeveloperAuthorizer({config,env:{...env,TEST_BACKEND_URL:`http://127.0.0.1:${server.address().port}`}});
   assert.equal(await check(context),true);
 });
+
+// #339: OpenClaw 2026.11 runs a Slack message that arrives while the previous run in the same session
+// is finishing as a queued follow-up. Its context keeps the sender but reports the lowercased session
+// peer as chatId and no channelContext.chat (#324). The authorizer accepts exactly that shape.
+test('a queued 2026.11 Slack follow-up keeps administrator authority for its configured channel only', async () => {
+  const { canonicalQueuedSlackChannel } = await import('../plugins/rein-router/slack-queued-turn.mjs');
+  const real = { ...config, workspaces: [{ platform: 'slack', workspaceId: 'T0FIXTURE1', nativeChannelIds: ['C0FIXTURE1'] }],
+    proposalChannelIds: ['C0FIXTURE1'], boardChannelIds: ['C0FIXTURE1'] };
+  const calls = [];
+  const check = createFoundationAdminAuthorizer({ config: real, env, transport: {
+    relayIngress: async tuple => { calls.push(tuple); return success({ ok: true, assertion: 'proof' }); },
+    resolveIdentity: async () => success(member()),
+  } });
+  const queued = { runId: 'queued-run', agentId: 'main', accountId: 'default', channel: 'slack', messageProvider: 'slack',
+    senderId: 'U_ALICE', trigger: 'user', chatId: 'c0fixture1', sessionKey: 'agent:main:slack:channel:c0fixture1',
+    channelContext: { sender: { id: 'U_ALICE' } } };
+  assert.equal(await check(queued), true);
+  assert.equal(calls.at(-1).channel_id, 'C0FIXTURE1', 'the relay sees the configured channel ID, never the session peer');
+  const thread = { ...queued, chatId: 'c0fixture1:thread:1764590000.000100', sessionKey: 'agent:main:slack:channel:c0fixture1:thread:1764590000.000100' };
+  assert.equal(await check(thread), true);
+  assert.equal(calls.at(-1).channel_id, 'C0FIXTURE1');
+  const before = calls.length;
+  for (const delta of [
+    { sessionKey: 'agent:main:slack:channel:c0other001' },            // the peer must be this session's
+    { sessionKey: 'agent:other:slack:channel:c0fixture1' },           // and this agent's
+    { chatId: 'c0other001', sessionKey: 'agent:main:slack:channel:c0other001' }, // unconfigured channel
+    { trigger: 'event' }, { inputProvenance: { kind: 'internal_system', sourceTool: 'restart' } },
+    { messageProvider: undefined }, { channelContext: { chat: { id: 'C0OTHER001' } } },
+    { channelContext: { sender: { id: 'U_BOB' } } }, { senderId: undefined },
+  ]) assert.equal(await check({ ...queued, ...delta }), false, JSON.stringify(delta));
+  assert.equal(calls.length, before, 'rejected shapes never reach the relay');
+  // The helper never names a workspace wildcard and leaves fresh turns alone.
+  assert.equal(canonicalQueuedSlackChannel(queued, ['*']), undefined);
+  assert.equal(canonicalQueuedSlackChannel({ ...queued, chatId: 'C0FIXTURE1' }, ['C0FIXTURE1']), undefined);
+});

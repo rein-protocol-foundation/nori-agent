@@ -5,6 +5,7 @@ import { createRunBudget, stoppedRunText } from './run-budget.mjs';
 import { usageIdentity, nativeUsageIdentity } from './usage-limits.mjs';
 import { validateRouterConfig, selectRoute, describeRoute, isRestrictedRoute } from './policy.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from './slack-development.mjs';
+import { normalizeQueuedSlackChat } from './slack-queued-turn.mjs';
 import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentSource, larkDevelopmentTool } from './lark-development.mjs';
 import { wrapQuotaErrors, normalizeQuotaWindowError } from './quota.mjs';
 import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRouteEvidence, readGatewayMemberIdentity, readGatewayAuthenticationScope } from './provenance.mjs';
@@ -184,8 +185,11 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       ]);
     } finally { clearTimeout(timer); }
   }
-  async function verifiedDeveloper(ctx) {
-    if (ctx.channel === 'feishu') return Boolean(larkDeveloper(ctx));
+  async function verifiedDeveloper(hostCtx) {
+    if (hostCtx.channel === 'feishu') return Boolean(larkDeveloper(hostCtx));
+    // A queued Slack follow-up names its channel only as the lowercased session peer (#324, #339).
+    const ctx = normalizeQueuedSlackChat(hostCtx, config.developmentChannels
+      .filter(entry => entry.agentId === hostCtx.agentId && entry.accountId === hostCtx.accountId).map(entry => entry.channelId));
     if (!developmentChannelFor(config, ctx) || typeof authorizeDevelopment !== 'function') return false;
     let timer;
     try {

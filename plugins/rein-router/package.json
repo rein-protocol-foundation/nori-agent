@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "files": ["index.ts", "catalog-sync.mjs", "console", "policy.mjs", "runtime.mjs", "lark-development.mjs", "slack-participation.mjs", "slack-participation-ack.ts", "slack-participation-evidence.mjs", "slack-participation-review-store.mjs", "scoped-policy.mjs", "scoped-stream.mjs", "tool-call-ids.mjs", "tool-search-dispatch.mjs", "run-budget.mjs", "restart-resume-holds.mjs", "usage-limits.mjs", "quota.mjs", "provenance.mjs", "upstream-errors.mjs", "managed-gateway.mjs", "service-bridge.mjs", "process-tree.mjs", "spend-policy.mjs", "magpie.lock.json", "openclaw.plugin.json"],
+  "files": ["index.ts", "catalog-sync.mjs", "console", "policy.mjs", "runtime.mjs", "lark-development.mjs", "slack-participation.mjs", "slack-participation-ack.ts", "slack-participation-evidence.mjs", "slack-participation-review-store.mjs", "scoped-policy.mjs", "scoped-stream.mjs", "tool-call-ids.mjs", "tool-search-dispatch.mjs", "slack-queued-turn.mjs", "run-budget.mjs", "restart-resume-holds.mjs", "usage-limits.mjs", "quota.mjs", "provenance.mjs", "upstream-errors.mjs", "managed-gateway.mjs", "service-bridge.mjs", "process-tree.mjs", "spend-policy.mjs", "magpie.lock.json", "openclaw.plugin.json"],
   "dependencies": { "@openclaw/slack": "link:../../vendor/openclaw/dist/extensions/slack" },
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" },

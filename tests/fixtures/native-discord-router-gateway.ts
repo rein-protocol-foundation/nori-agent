@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { buildJsonChannelConfigSchema } from 'openclaw/plugin-sdk/channel-config-schema';
 import { applyModelOverrideToSessionEntry } from 'openclaw/plugin-sdk/model-session-runtime';
+import { resolveActiveEmbeddedRunSessionId } from 'openclaw/plugin-sdk/agent-harness-runtime';
 
 const guildId = '100000000000000001';
 const channelId = '100000000000000002';
@@ -120,9 +121,11 @@ export default definePluginEntry({
             // arrives meanwhile is queued as a follow-up and settles after dispatch returns. Wait
             // for this case's delivered reply so the next case never races the previous run.
             const marker = /^CASE_[A-Z_]+/.exec(text)?.[0];
-            if (marker && marker !== 'CASE_GATEWAY_KEY') {
+            // CASE_GATEWAY_KEY never replies OK; for it, waiting for the run to end is enough.
+            if (marker) {
               const until = Date.now() + 45_000;
-              while (!sent.some(entry => String(entry[1]).includes(`OK ${marker}`)) && Date.now() < until && !ctx.abortSignal.aborted)
+              while (((marker !== 'CASE_GATEWAY_KEY' && !sent.some(entry => String(entry[1]).includes(`OK ${marker}`))) ||
+                  resolveActiveEmbeddedRunSessionId(sessionKey)) && Date.now() < until && !ctx.abortSignal.aborted)
                 await new Promise(resolve => setTimeout(resolve, 100));
             }
           }
