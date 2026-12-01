@@ -7,7 +7,7 @@
 改动：`rein_continuation` 和 `rein_task` 改为只通过 `plugins/rein-acp` 里的三个适配层访问宿主：`flow-store.mjs`（按 owner 限定范围的 Flow 创建、读取、列出，带 compare-and-set 的 `apply`，以及 `linkRun`）、`waker.mjs`（唤醒 owner）、`run-control.mjs`（原生 run 的 resolve/get/cancel 和 `waitForRun`）。目前的后端就是现在在用的原生实现。Waker 每次调用时检测宿主能力：存在 `requestHeartbeat`（2026.9.5）时用 `enqueueSystemEvent` + `requestHeartbeat`，否则用 `enqueueSessionEvent`。详见[任务续跑](../reference/task-continuation.md#storage-wake-and-run-control-adapters)。
 
 验证（21:33 PST，基于已构建的上游 `4a11f89e`）：
-- 本地完整测试：1726 通过，0 失败，6 跳过（已 rebase 到 #299 之后）。`pnpm check` 通过。现有测试断言一处未改。
+- 本地完整测试：1737 通过，0 失败，6 跳过（已 rebase 到 #303 之后）。`pnpm check` 通过。现有测试断言一处未改。
 - 新增 `tests/continuation-adapters.test.mjs`：FlowStore 契约（owner 隔离、revision 冲突、不支持的状态）、原生调用逐字转发、Waker 双向功能检测及 session event 被拒时记日志、RunControl 的 owner 绑定，以及在只有 session event 的宿主上、完全经由适配层的重启恢复（#282）。
 - `pnpm verify:plugin`、`pnpm verify:slack-task-loop`、`pnpm verify:director-acp` 和 `node scripts/verify-acp-settlement.mjs` 在真实固定版本 gateway 上通过。
 
