@@ -2,6 +2,7 @@ import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
 import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
+import { announceSplitGates } from '@rein-protocol/router-config/split-presence';
 import { validateParticipationConfig } from './config.mjs';
 import { readParticipationRelease } from './slack-participation-review-store.mjs';
 import { acknowledgeSlackParticipation } from './slack-participation-ack.ts';
@@ -64,7 +65,9 @@ export default definePluginEntry({
       api.logger.info(`rein_router_participation_policy ${JSON.stringify({ source: release ? 'review-store' : 'config',
         generation: release?.generation ?? null, version: participationPolicy.version, digest: participationPolicyDigest(participationPolicy) })}`);
     }
-    const dispose = () => { participation.close(); evidence?.close(); };
+    // rein-router keeps passive turns in these scopes silent until this announcement exists.
+    const withdraw = announceSplitGates('rein-slack-participation', { scopes: participationPolicy.channels.map(scope => ({ ...scope })) });
+    const dispose = () => { withdraw(); participation.close(); evidence?.close(); };
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(dispose);
     else api.lifecycle.registerRuntimeLifecycle({ id: 'rein-router-participation', dispose });
   },

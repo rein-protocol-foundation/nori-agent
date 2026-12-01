@@ -3,9 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Read-only resolvers for the rein-router plugin's operator configuration that other Nori plugins need, such as the router console's separately billed Jev decision setting.",
+  "description": "Read-only resolvers for the rein-router plugin's operator configuration that other Nori plugins need, such as the router console's separately billed Jev decision setting, and the runtime handshake through which the plugins split from rein-router announce the gates they registered.",
   "exports": {
-    "./host-config": "./host-config.mjs"
+    "./host-config": "./host-config.mjs",
+    "./split-presence": "./split-presence.mjs"
   },
-  "files": ["host-config.mjs"]
+  "files": ["host-config.mjs", "split-presence.mjs"]
 }

@@ -12,9 +12,10 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
+import { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from '../plugins/rein-router/split-entries.mjs';
+
+export { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries };
 export const ROUTER_PLUGIN_ID = 'rein-router';
-export const PARTICIPATION_PLUGIN_ID = 'rein-slack-participation';
-export const SCHEDULING_PLUGIN_ID = 'rein-slack-scheduling';
 
 /**
  * Add one split plugin: allow it, load it right after rein-router (same-priority hooks of the
@@ -39,23 +40,8 @@ export function addSplitPlugin(config, id, pluginPath, entryConfig) {
     paths.splice(last < 0 ? paths.length : last + 1, 0, pluginPath);
   }
   plugins.entries ??= {};
-  plugins.entries[id] = { enabled: true, hooks: { allowConversationAccess: true }, config: structuredClone(entryConfig) };
+  plugins.entries[id] = splitEntry(structuredClone(entryConfig));
   return config;
-}
-
-/** The two new entries' configuration derived from the rein-router entry's pre-split fields. */
-export function splitEntries(router) {
-  const config = router?.config ?? {};
-  const entries = {};
-  if (config.participation !== undefined)
-    entries[PARTICIPATION_PLUGIN_ID] = { policy: config.participation,
-      ...(config.participationPolicySource !== undefined ? { policySource: config.participationPolicySource } : {}) };
-  // Before the split the scheduling hooks were always on with an enabled router.
-  if (router?.enabled === true && config.enabled === true)
-    entries[SCHEDULING_PLUGIN_ID] = { enabled: true,
-      ...(config.trustedSlackChannels !== undefined ? { trustedSlackChannels: config.trustedSlackChannels } : {}),
-      ...(config.scheduleInPublicChannels !== undefined ? { scheduleInPublicChannels: config.scheduleInPublicChannels } : {}) };
-  return entries;
 }
 
 /**
@@ -71,7 +57,7 @@ export function migrateRouterSplit(host, root) {
   const pluginRoot = routerPath ? resolve(routerPath, '..') : join(root, 'plugins');
   for (const [id, entryConfig] of Object.entries(splitEntries(router))) {
     const existing = host.plugins.entries[id];
-    const wanted = { enabled: true, hooks: { allowConversationAccess: true }, config: entryConfig };
+    const wanted = splitEntry(entryConfig);
     if (existing && !isDeepStrictEqual(existing, wanted)) throw new Error(`router_split_entry_conflict: ${id}`);
     addSplitPlugin(out, id, join(pluginRoot, id), entryConfig);
   }

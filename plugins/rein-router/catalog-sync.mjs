@@ -1,6 +1,8 @@
 import { assertLarkDevelopmentRuntime } from './lark-development.mjs';
 import { createHash } from 'node:crypto';
-import { buildOpenClawFragment, capContextTokens, isRestrictedRoute, validateRouterConfig, SCHEDULING_PLUGIN_ID } from './policy.mjs';
+import { buildOpenClawFragment, capContextTokens, isRestrictedRoute, validateRouterConfig } from './policy.mjs';
+import { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from './split-entries.mjs';
+import { dirname, join } from 'node:path';
 
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/;
 const efforts = ['off', 'low', 'medium', 'high'];
@@ -136,10 +138,6 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   if (out.plugins.allow !== undefined) out.plugins.allow = [...new Set([...out.plugins.allow, ...fragment.plugins.allow])];
   out.plugins.load.paths = [...new Set([...(out.plugins.load.paths ?? []), pluginPath,
     ...(fragment.plugins.entries.typesafe ? [typesafePath] : [])])];
-  // The generated scheduling plugin loads directly after the router unless the host already loads it.
-  const schedulingPath = fragment.plugins.load.paths.find(path => path !== pluginPath && path.endsWith(`/${SCHEDULING_PLUGIN_ID}`));
-  if (schedulingPath && !out.plugins.load.paths.some(path => path.replace(/\/+$/, '').endsWith(`/${SCHEDULING_PLUGIN_ID}`)))
-    out.plugins.load.paths.splice(out.plugins.load.paths.indexOf(pluginPath) + 1, 0, schedulingPath);
   // Host Dashboard/config is the only authority for these policies. Compiler defaults
   // must not turn omission/inheritance into an explicit grant or resurrect a revocation.
   const authority = host.plugins?.entries?.['rein-router']?.config ?? {};
@@ -153,13 +151,29 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   catch { throw new Error('router_host_policy_invalid'); }
   // Validation computes defaults for runtime use; retain omission in persisted config.
   for (const field of ROUTER_HOST_POLICIES) if (!Object.hasOwn(authority, field)) delete validated[field];
-  // The host owns an existing scheduling entry (its channels, or a deliberate disable); add the
-  // generated default only when the host has none.
-  const { [SCHEDULING_PLUGIN_ID]: scheduling, ...generated } = fragment.plugins.entries;
+  const { [SCHEDULING_PLUGIN_ID]: generatedScheduling, ...generated } = fragment.plugins.entries;
   Object.assign(out.plugins.entries, generated, {
     'rein-router': { ...fragment.plugins.entries['rein-router'], config: validated },
   });
-  if (scheduling && !Object.hasOwn(out.plugins.entries, SCHEDULING_PLUGIN_ID)) out.plugins.entries[SCHEDULING_PLUGIN_ID] = scheduling;
+  // #264: the host owns existing split-plugin entries (their settings, or a deliberate disable). A host
+  // without them gets entries derived from the router's pre-split fields, exactly as
+  // scripts/router-split-config.mjs migrates them, so a publish on a host not yet migrated keeps
+  // participation and scheduling as the router ran them; otherwise the generated scheduling default.
+  const derived = splitEntries({ enabled: true, config: validated });
+  if (!derived[SCHEDULING_PLUGIN_ID] && generatedScheduling) derived[SCHEDULING_PLUGIN_ID] = generatedScheduling.config;
+  for (const id of [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]) {
+    if (Object.hasOwn(out.plugins.entries, id) || !derived[id]) continue;
+    out.plugins.entries[id] = splitEntry(structuredClone(derived[id]));
+    if (out.plugins.allow !== undefined && !out.plugins.allow.includes(id)) out.plugins.allow.push(id);
+    const loaded = out.plugins.load.paths.some(path => path.replace(/\/+$/, '').endsWith(`/${id}`));
+    if (!loaded) {
+      // Load order rein-router, rein-slack-participation, rein-slack-scheduling (same-priority hooks follow it).
+      const anchors = ['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID].slice(0, id === PARTICIPATION_PLUGIN_ID ? 1 : 2);
+      const at = Math.max(...out.plugins.load.paths.map((path, index) =>
+        anchors.some(anchor => path === pluginPath && anchor === 'rein-router' || path.replace(/\/+$/, '').endsWith(`/${anchor}`)) ? index : -1));
+      out.plugins.load.paths.splice(at + 1, 0, join(dirname(pluginPath), id));
+    }
+  }
   // The catalog compiler never sees host authority, so apply the host context cap here.
   const provider = out.models.providers['rein-magpie'];
   if (provider?.models) provider.models = provider.models.map(model => capContextTokens(model, validated.contextTokens));

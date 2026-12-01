@@ -249,6 +249,9 @@ importers:
       '@rein-protocol/foundation-backend':
         specifier: workspace:*
         version: link:../../packages/foundation-backend
+      '@rein-protocol/router-config':
+        specifier: workspace:*
+        version: link:../../packages/router-config
       '@rein-protocol/slack-trust':
         specifier: workspace:*
         version: link:../../packages/slack-trust
@@ -280,6 +283,9 @@ importers:
 
   plugins/rein-slack-scheduling:
     dependencies:
+      '@rein-protocol/router-config':
+        specifier: workspace:*
+        version: link:../../packages/router-config
       '@rein-protocol/slack-trust':
         specifier: workspace:*
         version: link:../../packages/slack-trust

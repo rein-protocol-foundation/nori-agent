@@ -48,7 +48,10 @@ try {
   assert.equal(report.valid, true, validation.stdout);
   console.log('PASS: pinned OpenClaw validates the migrated config (deprecated router fields and both new entries).');
   const expectedHooks = {
-    'rein-router': ['after_tool_call', 'before_agent_run', 'before_agent_run', 'before_model_resolve', 'before_tool_call', 'llm_output'],
+    // Routing hooks plus the fail-closed fallbacks (cron creation, wildcard admission, deprecated
+    // participation channels), which stand down while the split plugins announce their gates.
+    'rein-router': ['after_tool_call', 'before_agent_run', 'before_agent_run', 'before_agent_run', 'before_model_resolve',
+      'before_tool_call', 'before_tool_call', 'llm_output', 'reply_dispatch'],
     [PARTICIPATION_PLUGIN_ID]: ['llm_output', 'message_sent', 'reply_dispatch', 'reply_payload_sending'],
     [SCHEDULING_PLUGIN_ID]: ['agent_end', 'before_agent_run', 'before_tool_call'],
   };

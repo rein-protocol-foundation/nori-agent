@@ -7,9 +7,6 @@
 // Plugins never read those entries themselves; when ownership moves again, only this module changes.
 // Selecting a channel grants nothing: every caller still runs the live Slack membership check.
 
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-
 /** Plugin entry that owns `developmentChannels`. */
 export const SLACK_DEVELOPMENT_CONFIG_PLUGIN_ID = 'rein-router';
 /** Plugin entry that owns the trusted Slack scheduling channels. */
@@ -71,18 +68,11 @@ export function enabledSlackScheduling(host) {
 }
 
 /**
- * Whether rein-slack-scheduling will actually load and gate schedule creation: plugins are on, its
- * entry and config are enabled, the allow list (when present) names it, the deny list does not, and a
- * configured load path for it holds a plugin manifest. rein-router keeps its default-deny fallback gate
- * whenever this is false, so no configuration is more open than before the split (#264).
- * @returns {boolean}
+ * The scheduling owner's configured `trustedSlackChannels`, whether or not it is enabled (like
+ * `configuredDevelopmentChannels`). rein-router uses the workspace (`*`) scopes to keep refusing
+ * unverified wildcard turns while the scheduling plugin is not running. Unvalidated operator input.
+ * @returns {unknown}
  */
-export function slackSchedulingActive(host, exists = existsSync) {
-  const plugins = host?.plugins;
-  if (plugins?.enabled === false || !enabledConfigOf(host, SLACK_TRUST_CONFIG_PLUGIN_ID)) return false;
-  if (Array.isArray(plugins.allow) && !plugins.allow.includes(SLACK_TRUST_CONFIG_PLUGIN_ID)) return false;
-  if (Array.isArray(plugins.deny) && plugins.deny.includes(SLACK_TRUST_CONFIG_PLUGIN_ID)) return false;
-  const paths = Array.isArray(plugins.load?.paths) ? plugins.load.paths : [];
-  return paths.some(path => typeof path === 'string' && path.replace(/\/+$/, '').split('/').at(-1) === SLACK_TRUST_CONFIG_PLUGIN_ID &&
-    exists(join(path, 'openclaw.plugin.json')));
+export function configuredSchedulingChannels(host) {
+  return entryOf(host, SLACK_TRUST_CONFIG_PLUGIN_ID)?.config?.trustedSlackChannels;
 }

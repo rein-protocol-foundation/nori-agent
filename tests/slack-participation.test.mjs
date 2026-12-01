@@ -300,5 +300,9 @@ test('the participation plugin ships its modules and owns the policy schema; the
   assert.equal(routerManifest.configSchema.properties.participation.deprecated, true);
   const routerPkg = JSON.parse(await readFile(new URL('package.json', router), 'utf8'));
   assert.ok(!routerPkg.files.some(file => file.startsWith('slack-participation')));
-  assert.doesNotMatch(await readFile(new URL('index.ts', router), 'utf8'), /from '[^']*slack-participation|api\.on\('reply_dispatch'/);
+  const routerIndex = await readFile(new URL('index.ts', router), 'utf8');
+  assert.doesNotMatch(routerIndex, /from '[^']*slack-participation/);
+  // The router's only reply_dispatch is its fail-closed fallback for deprecated participation channels.
+  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]), ['participation']);
+  assert.match(routerIndex, /const participation = createParticipationFallback\(/);
 });

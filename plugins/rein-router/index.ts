@@ -8,8 +8,11 @@ import { bindManagedService, managedServiceScope, managedServiceRegistry } from 
 import { createProfileAdminAuthorizer, FOUNDATION_ADMIN_TIMEOUT_MS } from './foundation-admin.ts';
 import { enabledFoundationBackendConfig } from '@rein-protocol/foundation-backend/host-config';
 import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
-import { slackSchedulingActive } from '@rein-protocol/slack-trust/host-config';
-import { createCronCreationFallback, createWildcardAdmissionFallback } from './scheduling-fallback.mjs';
+import { configuredSchedulingChannels, enabledSlackScheduling } from '@rein-protocol/slack-trust/host-config';
+import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
+import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
+import { createCronCreationFallback, createParticipationFallback, createWildcardAdmissionFallback,
+  deprecatedParticipationScopes, workspaceScopeAccounts } from './scheduling-fallback.mjs';
 
 export default definePluginEntry({
   id: 'rein-router', name: 'Nori Router',
@@ -46,14 +49,18 @@ export default definePluginEntry({
       observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`),
       onBudgetExhausted: ({ sessionKey }: { sessionKey?: string }) => restartHolds.hold(sessionKey, 'run-budget') });
     if (!router.config.enabled) return;
-    // #264 fail closed: without an active rein-slack-scheduling the router keeps the pre-split gates,
-    // at the same priority, refusing what it can no longer verify. Never registered beside the plugin.
-    if (!slackSchedulingActive(api.config)) {
-      api.logger.warn('rein_router_scheduling_absent rein-slack-scheduling is not active; rein-router refuses Slack schedule creation and unverified wildcard Slack channels until it is (scripts/router-split-config.mjs).');
-      api.on('before_tool_call', createCronCreationFallback(), { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-      const wildcard = createWildcardAdmissionFallback(config.trustedSlackChannels, () => api.config);
-      if (wildcard) api.on('before_agent_run', wildcard, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-    }
+    // #264 fail closed. The router keeps the gates that moved out, at their pre-split priorities; each
+    // stands down only while the owning plugin has announced at runtime that it registered that gate.
+    const warn = (message: string) => api.logger.warn(message);
+    if (!enabledSlackScheduling(api.config))
+      warn('rein_router_scheduling_absent rein-slack-scheduling is not enabled; rein-router refuses Slack schedule creation and unverified wildcard Slack turns (scripts/router-split-config.mjs).');
+    api.on('before_tool_call', createCronCreationFallback({ warn }), { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    const wildcard = createWildcardAdmissionFallback(workspaceScopeAccounts(configuredSchedulingChannels(api.config), config.trustedSlackChannels),
+      () => api.config, { warn });
+    if (wildcard) api.on('before_agent_run', wildcard, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    const participation = createParticipationFallback(deprecatedParticipationScopes(config.participation), { warn,
+      isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) });
+    if (participation) api.on('reply_dispatch', participation, { priority: 200, eligibleDispatchKinds: ['agent', 'acp'] });
     bindRouterLifecycle(router, { events: api.runtime.events, lifecycle: api.lifecycle });
     if (usage) {
       if (api.lifecycle.onDispose) api.lifecycle.onDispose(() => usage.close());

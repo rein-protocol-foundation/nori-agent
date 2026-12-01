@@ -4,8 +4,8 @@ import { parseTrustedSlackChannels } from '@rein-protocol/slack-trust/trusted-ch
 import { validateRunBudget } from './run-budget.mjs';
 
 const PROVIDER_ID = 'rein-magpie';
-/** The plugin that gates Slack schedule creation, generated with the router (#264). */
-export const SCHEDULING_PLUGIN_ID = 'rein-slack-scheduling';
+import { SCHEDULING_PLUGIN_ID } from './split-entries.mjs';
+export { SCHEDULING_PLUGIN_ID };
 const ROUTE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const RESERVED_ENV = /^(?:HOME|USERPROFILE|PATH|SHELL|PWD|OLDPWD|USER|LOGNAME|LANG|TZ|TMP|TEMP|TMPDIR|APPDATA|LOCALAPPDATA|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_CLI_HOME|ENV|BASH_ENV|ZDOTDIR|MAGPIE_ADDR|MAGPIE_NO_ACCOUNTS|MAGPIE_TRUST_PROXY|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR|SYSTEMROOT|COMSPEC|PATHEXT)$|^(?:XDG_|NODE_|NPM_|PNPM_|OPENCLAW_|DYLD_|LD_)/;

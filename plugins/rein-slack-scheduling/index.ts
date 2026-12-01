@@ -4,6 +4,7 @@ import { createCronIngress } from '@rein-protocol/slack-trust/cron-ingress';
 import { createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { enabledDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
 import { assertTrustedSlackRuntime } from '@rein-protocol/slack-trust/trusted-channels';
+import { announceSplitGates } from '@rein-protocol/router-config/split-presence';
 import { validateSchedulingConfig } from './config.mjs';
 
 // Split from rein-router in #264 with unchanged hooks: the wildcard membership gate and cron
@@ -39,5 +40,14 @@ export default definePluginEntry({
     }, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('agent_end', cronIngress.end);
     api.on('before_tool_call', cronIngress.beforeToolCall, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    // Tell rein-router which gates are really in place so its fail-closed fallbacks stand down for them.
+    // The host only runs this plugin's before_agent_run (wildcard gate, cron observation) when its own
+    // entry grants conversation access; without it the cron gate still refuses every creation.
+    const conversationAccess = api.config.plugins?.entries?.['rein-slack-scheduling']?.hooks?.allowConversationAccess === true;
+    if (!conversationAccess) api.logger.warn('rein_slack_scheduling_conversation_access_missing set plugins.entries.rein-slack-scheduling.hooks.allowConversationAccess: true; until then schedule creation is refused and rein-router keeps refusing unverified wildcard Slack turns.');
+    const withdraw = announceSplitGates('rein-slack-scheduling', { cronGate: true,
+      wildcardAccounts: conversationAccess ? [...new Set(config.trustedSlackChannels.filter(entry => entry.channelId === '*').map(entry => entry.accountId))] : [] });
+    if (api.lifecycle?.onDispose) api.lifecycle.onDispose(withdraw);
+    else api.lifecycle?.registerRuntimeLifecycle?.({ id: 'rein-slack-scheduling-presence', dispose: withdraw });
   },
 });

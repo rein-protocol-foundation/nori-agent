@@ -166,3 +166,32 @@ test('generated configs keep the cron creation gate; a console publish keeps the
   const disabled = structuredClone(migrated); disabled.plugins.entries[SCHEDULING_PLUGIN_ID] = { enabled: false };
   assert.deepEqual(consolePublish(disabled, false).plugins.entries[SCHEDULING_PLUGIN_ID], { enabled: false });
 });
+
+test('a console publish on a host not yet migrated derives the split entries from the router fields', () => {
+  // The live pre-migration shape: deprecated workspace scope, public scheduling and participation in the router.
+  const host = liveHost();
+  const published = consolePublish(structuredClone(host), true);
+  const derived = migrateRouterSplit(host, '/unused');
+  for (const id of [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID])
+    assert.deepEqual(published.plugins.entries[id], derived.plugins.entries[id], id);
+  assert.deepEqual(published.plugins.entries[SCHEDULING_PLUGIN_ID].config.trustedSlackChannels, trusted, 'the workspace scope survives');
+  assert.ok(published.plugins.allow.includes(PARTICIPATION_PLUGIN_ID) && published.plugins.allow.includes(SCHEDULING_PLUGIN_ID));
+  const order = published.plugins.load.paths.map(path => path.split('/').at(-1));
+  assert.ok(order.indexOf('rein-router') < order.indexOf(PARTICIPATION_PLUGIN_ID) && order.indexOf(PARTICIPATION_PLUGIN_ID) < order.indexOf(SCHEDULING_PLUGIN_ID), order.join());
+  // The migration script then agrees with what the console wrote: no conflict.
+  const migratedAfter = migrateRouterSplit({ ...published, plugins: { ...published.plugins } }, '/unused');
+  assert.deepEqual(migratedAfter.plugins.entries[SCHEDULING_PLUGIN_ID], published.plugins.entries[SCHEDULING_PLUGIN_ID]);
+});
+
+test('split plugins announce the gates they registered; withdrawal on dispose hands them back', async () => {
+  const { announceSplitGates, announcedSplitGates } = await import('../packages/router-config/split-presence.mjs');
+  const id = 'rein-slack-scheduling-presence-test';
+  assert.deepEqual(announcedSplitGates(id), []);
+  const first = announceSplitGates(id, { cronGate: true, wildcardAccounts: ['default'] });
+  const second = announceSplitGates(id, { cronGate: true, wildcardAccounts: [] });
+  assert.equal(announcedSplitGates(id).length, 2);
+  first();
+  assert.deepEqual(announcedSplitGates(id), [{ cronGate: true, wildcardAccounts: [] }]);
+  second(); second();
+  assert.deepEqual(announcedSplitGates(id), []);
+});
