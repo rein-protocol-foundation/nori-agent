@@ -5,7 +5,8 @@ import { createEmptyPluginRegistry } from '../../vendor/openclaw/src/plugins/reg
 import { setActivePluginRegistry } from '../../vendor/openclaw/src/plugins/runtime.js';
 import { createPluginRuntimeMock } from '../../vendor/openclaw/src/plugin-sdk/plugin-test-runtime.js';
 import { setFeishuRuntime } from '../../vendor/openclaw/extensions/feishu/src/runtime.js';
-import { checkBotMentioned } from '../../vendor/openclaw/extensions/feishu/src/bot-content.js';
+// checkBotMentioned is module-private since 2026.10; the public parser exposes the same mentionedBot.
+import { parseFeishuMessageEvent } from '../../vendor/openclaw/extensions/feishu/src/bot-content.js';
 import { resolveFeishuGroupSenderActivationIngressAccess, resolveFeishuGroupToolPolicy,
   resolveFeishuReplyPolicy } from '../../vendor/openclaw/extensions/feishu/src/policy.js';
 import { FeishuConfigSchema } from '../../vendor/openclaw/extensions/feishu/src/config-schema.js';
@@ -50,7 +51,8 @@ for (const [actor, mentions, expected] of [
   [sender, [], 'drop'], [sender, [mention('all')], 'drop'],
   [sender, [mention(outsider)], 'drop'],
 ] as const) {
-  const mentionedBot = checkBotMentioned({ message: { ...message, mentions: [...mentions] } }, botOpenId);
+  const { mentionedBot } = parseFeishuMessageEvent({ sender: { sender_id: { open_id: actor } },
+    message: { ...message, message_id: 'om_fixture_msg', chat_id: development, chat_type: 'group', mentions: [...mentions] } } as never, botOpenId);
   const admitted = await resolveFeishuGroupSenderActivationIngressAccess({ cfg, accountId: 'lark-internal',
     chatId: development, threadId: 'omt_fixture', allowFrom: [sender], senderOpenId: actor, requireMention, mentionedBot,
     command: { hasControlCommand: true } });
