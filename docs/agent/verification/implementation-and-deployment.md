@@ -1,5 +1,33 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Queued Slack follow-ups on OpenClaw 2026.11.13 (#319 item 1, #296 production block)
+
+#319 item 1 and the #296 production follow-up refusal, owner Claude Opus 5.5. **PR open; not merged or deployed.** #319 item 2 (Slack task-loop verifier) follows in a separate PR. Item 3 (Bailian probe) is not part of this work.
+
+Finding: the issue described the ACP progress relay turn (`trigger: "event"`, `internal_system`/`task`) as the refused turn. It is not refused. On 11.13 the relay comes from `startAcpSpawnParentStreamRelay` (`src/agents/subagents/spawn/acp-spawn-parent-stream.ts`) through `enqueueSessionEvent({ source: "task" })`. Only host code can use that source, because plugin session events are forced to `plugin`. The Director already passes such a turn as report-only: `toolsAllow: []`, and no tool call can succeed because the turn holds no admitted run. That matches 9.5. The refused turn is the requester's **next human message**. It arrives while the relay turn runs, so 11.13 queues it and runs it later as a follow-up. The same happens when steering is refused with `model-fallback-changed`, which is the production case at 02:39–02:44 PST. The follow-up's `before_agent_run` ctx, captured on the 11.13 gateway:
+- unchanged: `trigger: "user"`, no `inputProvenance`, same `senderId`, `messageProvider`/`channel`/`accountId`, and the same `requester` in `before_tool_call`;
+- changed: `chatId` is the lowercased session-key peer including `:thread:<ts>` (for example `cfixture1:thread:1000.001`), and `channelContext` has no `chat`.
+
+The Slack channel selector therefore saw no native channel ID. Effects:
+- the Director refused the turn;
+- task-loop classified it as outside the task channel ("Task control requires a current trusted Slack request");
+- continuation did not register it as human ("A current authorized continuation turn is required").
+
+Change:
+- `normalizeQueuedSlackTurn` (`plugins/rein-acp/runtime.mjs`, moved from task-loop) maps that exact shape to the configured channel ID. It applies only to a human turn (`trigger: "user"`, no or `external_user` provenance, Slack provider, configured agent and account), and only when the session key is exactly `agent:<agent>:slack:channel:<lowercased id>[:thread:<ts>]` and any `chat.id` that is present agrees. It only names the channel: `authorize()` still rechecks current membership, and `internal_system`/event turns are never renamed.
+- Task-loop and continuation now apply it to every task channel (`normalizeQueuedTaskTurn`); before, only the additional development channels were covered. The Director applies it to its one channel.
+- `verify-director-acp` uses native Slack channel session keys, accepts 11.13's `subagents list` shape for the exact accepted run, and reads the child's end from its settled native lifecycle event. 11.13 does not deliver `subagent_progress` `ended` for this ACP child to plugins, and no `subagent_ended` arrived either. The verifier also asserts that the relay turn ran without tool calls. `continue-on-error` is removed for that CI step.
+
+Decision taken under the owner rule in effect until 09:00 PST: keep the relay turn's existing report-only admission rather than add a child-match rule. The relay already has no tool authority, which is the 9.5 equivalent. Tightening it would only add refusal notices to report-only progress, and it is not what failed.
+
+Checks (02:43–02:53 PST, OpenClaw v2026.11.13 build of the pinned submodule, Node 24.16.0, pnpm 12.15.0):
+- `pnpm check` passed. `pnpm test`: 1980 tests, 1948 passed, 0 failed, 32 skipped (the existing native-mode skips).
+- New tests: the Director queued follow-up, plus a task-loop and a continuation test that replay the captured 11.13 follow-up ctx (raw refused, normalized admitted, membership revocation refused, relay never renamed).
+- `pnpm verify:plugin` and `pnpm verify:director-acp` passed (`verify:director-acp` also passed three times in a row during development).
+- `verify-acp-settlement.mjs`: `--flow-store=sqlite` and `--flow-store=sqlite --slack-report-restart` passed with `runControl: "native"`. The default mode stops with its designed message: "This OpenClaw has no native Tasks; run with --flow-store=sqlite".
+- `pnpm verify:slack-task-loop` still fails on 11.13 (#319 item 2, separate PR). Its CI step keeps `continue-on-error`.
+
+Remaining: deploy and run a real Slack acceptance with a second message during an active run; #319 item 2.
 ## November 30, 2026 (PST) · Channel sessions stop exploring the host
 
 #310 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **PR open; deployment and live acceptance pending.**

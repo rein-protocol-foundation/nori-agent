@@ -1,6 +1,6 @@
 import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
-import { promptHooksDenied, taskChannels } from './runtime.mjs';
+import { normalizeQueuedSlackTurn, promptHooksDenied, taskChannels } from './runtime.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED, modelCancelInstruction } from './run-control.mjs';
 import { isHeartbeatWake } from './waker.mjs';
@@ -17,19 +17,9 @@ const result = details => {
 };
 const text = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
 
-// A queued Slack reply omits NativeChannelId in the host template. The hook
-// then reports the raw peer from its session key (including the thread suffix).
-// Accept only that exact SDK representation for a configured development entry.
-export function normalizeQueuedDevelopmentTurn(config, ctx) {
-  if (!human(ctx) || ctx.channel !== 'slack' || ctx.messageProvider !== 'slack' ||
-      ctx.agentId !== config.channel.agentId || ctx.accountId !== config.channel.accountId ||
-      typeof ctx.chatId !== 'string') return ctx;
-  const match = /^([cg][a-z0-9]{5,31})(?::thread:\d+\.\d+)?$/.exec(ctx.chatId);
-  const channelId = match && config.additionalChannelIds?.find(id => id.toLowerCase() === match[1]);
-  if (!channelId || ctx.sessionKey !== `agent:${ctx.agentId}:slack:channel:${ctx.chatId}` ||
-      (ctx.channelContext?.chat?.id !== undefined && ctx.channelContext.chat.id !== channelId)) return ctx;
-  return { ...ctx, chatId: channelId };
-}
+// Every configured task channel: the primary one and the additional (development) ones. OpenClaw
+// 2026.11.13 runs a human message that arrives during an active run as a queued follow-up, in any channel.
+export const normalizeQueuedTaskTurn = (config, ctx) => normalizeQueuedSlackTurn(config, ctx, taskChannels(config).map(channel => channel.channelId));
 
 // Check both the host session key and admitted source. Completion/heartbeat turns
 // can have no user requester but must keep the originating channel's restrictions.

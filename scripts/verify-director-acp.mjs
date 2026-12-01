@@ -87,11 +87,24 @@ try {
   const started = evidence.results.find(x => x.name === 'sessions_spawn');
   assert.equal(started?.result?.details?.status, 'accepted', JSON.stringify(evidence));
   assert.match(started.result.details.childSessionKey, /:acp:/);
-  assert.ok(evidence.results.some(x => x.name === 'subagents' && x.result?.details?.tasks?.some(t => t.runtime === 'acp' && t.status === 'running')), JSON.stringify(evidence));
+  // 2026.9.5 lists native task records (`tasks`, with runtime "acp"); 2026.11.13 lists runs (`active`),
+  // where `runtime` is the elapsed time. The 11.13 row must be the accepted ACP child itself.
+  const listsRunningAcpChild = details => details?.tasks?.some(t => t.runtime === 'acp' && t.status === 'running') ||
+    details?.active?.some(t => t.runId === started.result.details.runId && t.sessionKey === started.result.details.childSessionKey && t.status === 'running');
+  assert.ok(evidence.results.some(x => x.name === 'subagents' && listsRunningAcpChild(x.result?.details)), JSON.stringify(evidence));
   assert.ok(evidence.progress.some(x => x.phase === 'started' && x.requester?.threadId === '1000.001'), JSON.stringify(evidence));
-  assert.ok(evidence.progress.some(x => x.phase === 'ended' && x.outcome === 'ok'), JSON.stringify(evidence));
+  // 2026.9.5 reports the child's end through subagent_progress. 2026.11.13 does not deliver that phase for
+  // this ACP child to plugins; its settled native lifecycle end for the exact accepted run and child is the same fact.
+  assert.ok(evidence.progress.some(x => x.phase === 'ended' && x.outcome === 'ok') ||
+    evidence.lifecycle?.some(x => x.runId === started.result.details.runId && x.sessionKey === started.result.details.childSessionKey &&
+      x.phase === 'end' && x.executionSettled === true && x.aborted !== true && x.status !== 'error'), JSON.stringify(evidence));
   assert.ok(evidence.sent.some(x => x.background && x.to === 'channel:CFIXTURE1' && x.threadId === '1000.001' && x.text.includes('ACP_FINAL_REPORT')), JSON.stringify(evidence));
   assert.ok(!requests.some(r => JSON.stringify(r.messages).includes('ACP_DENIED_TASK')), 'Non-member must be rejected before model execution');
+  // 2026.11.13 relays ACP child progress as an event turn with host internal_system/task provenance. It is
+  // report-only: it reaches the model without tool authority, and no tool call runs in it.
+  const relays = evidence.contexts.filter(x => x.trigger === 'event' && x.inputProvenance?.kind === 'internal_system' && x.inputProvenance.sourceTool === 'task');
+  assert.ok(relays.length || evidence.contexts.some(x => x.trigger === 'heartbeat'), JSON.stringify(evidence.contexts));
+  assert.ok(!evidence.contexts.some(x => x.tool && relays.some(relay => relay.runId === x.runId)), JSON.stringify(evidence.contexts));
   console.log('Trusted Slack ACP synthetic end-to-end passed: native Slack ingress, trusted Slack membership without a Foundation role, native ACP child admission, running task status, progress and completion report. No live Slack, member records or external model contacted.');
 } finally {
   if (child) { try { process.kill(-child.pid, 'SIGTERM'); } catch {} await Promise.race([new Promise(resolve => child.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 3000))]); try { process.kill(-child.pid, 'SIGKILL'); } catch {} }

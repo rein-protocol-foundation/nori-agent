@@ -1,5 +1,33 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· OpenClaw 2026.11.13 上排队的 Slack 后续消息（#319 第 1 项，#296 生产拦截）
+
+#319 第 1 项和 #296 生产环境后续消息被拒问题，负责人 Claude Opus 5.5。**PR 已开，未合并、未部署。** #319 第 2 项（Slack task-loop 验证脚本）另开 PR。第 3 项（Bailian 探针）不在本次范围。
+
+结论：issue 把 ACP 进度转发轮次（`trigger: "event"`、`internal_system`/`task`）当成了被拒的轮次，实际上它没有被拒。11.13 上这个转发来自 `startAcpSpawnParentStreamRelay`（`src/agents/subagents/spawn/acp-spawn-parent-stream.ts`），经 `enqueueSessionEvent({ source: "task" })` 发出。只有宿主代码能用这个来源，插件的会话事件一律被强制为 `plugin`。Director 原本就按只汇报处理这种轮次：`toolsAllow: []`，而且该轮次没有已准入的 run，任何工具调用都不会成功。这与 9.5 一致。真正被拒的是请求人的**下一条人工消息**：它在转发轮次运行时到达，11.13 把它排队，之后作为后续轮次运行。转向被以 `model-fallback-changed` 拒绝时也会这样，生产环境 02:39–02:44 PST 的情况就是这一种。在 11.13 网关上捕获的后续轮次 `before_agent_run` ctx：
+- 不变：`trigger: "user"`，没有 `inputProvenance`，`senderId` 相同，`messageProvider`/`channel`/`accountId` 相同，`before_tool_call` 里的 `requester` 也相同；
+- 变化：`chatId` 是会话键里的对端，已转小写并带 `:thread:<ts>`（例如 `cfixture1:thread:1000.001`），`channelContext` 里没有 `chat`。
+
+因此 Slack 频道选择器拿不到原生频道 ID。结果：
+- Director 拒绝了该轮次；
+- task-loop 把它归为任务频道之外（"Task control requires a current trusted Slack request"）；
+- continuation 没有把它登记为人工轮次（"A current authorized continuation turn is required"）。
+
+改动：
+- `normalizeQueuedSlackTurn`（`plugins/rein-acp/runtime.mjs`，从 task-loop 移来）把上述确切形态映射回配置的频道 ID。它只处理人工轮次（`trigger: "user"`，没有来源或来源为 `external_user`，Slack 提供方，配置的 agent 和账号），并且要求会话键恰好是 `agent:<agent>:slack:channel:<小写 id>[:thread:<ts>]`、已有的 `chat.id` 一致。它只确定频道：`authorize()` 仍会重新核验当前成员资格，`internal_system`/event 轮次从不改写。
+- task-loop 和 continuation 现在对所有任务频道使用它（`normalizeQueuedTaskTurn`）；此前只覆盖附加的开发频道。Director 对其唯一频道使用它。
+- `verify-director-acp` 改用原生 Slack 频道会话键，接受 11.13 `subagents list` 针对所接受 run 的返回形态，并从子 run 已结算的原生 lifecycle 事件读取其结束。11.13 不会把该 ACP 子任务的 `subagent_progress` `ended` 交给插件，也没有收到 `subagent_ended`。验证脚本还断言转发轮次没有发生工具调用。该 CI 步骤去掉了 `continue-on-error`。
+
+依据有效期至 09:00 PST 的负责人规则所做的决定：转发轮次保留现有的只汇报准入，不另加子任务匹配规则。转发轮次本来就没有工具权限，这与 9.5 等同。收紧它只会给只汇报的进度消息多加拒绝提示，而且出问题的也不是它。
+
+验证（02:43–02:53 PST，固定子模块构建的 OpenClaw v2026.11.13，Node 24.16.0，pnpm 12.15.0）：
+- `pnpm check` 通过。`pnpm test`：共 1980 项，1948 通过，0 失败，32 跳过（原有的 native 模式跳过）。
+- 新增测试：Director 排队后续消息，以及 task-loop、continuation 各一项回放所捕获 11.13 后续 ctx 的测试（原样被拒、规范化后准入、成员资格撤销后被拒、转发轮次从不改写）。
+- `pnpm verify:plugin`、`pnpm verify:director-acp` 通过（开发过程中 `verify:director-acp` 还连续通过三次）。
+- `verify-acp-settlement.mjs`：`--flow-store=sqlite` 和 `--flow-store=sqlite --slack-report-restart` 通过，`runControl: "native"`。默认模式按设计停止并提示 "This OpenClaw has no native Tasks; run with --flow-store=sqlite"。
+- `pnpm verify:slack-task-loop` 在 11.13 上仍失败（#319 第 2 项，另开 PR），其 CI 步骤保留 `continue-on-error`。
+
+待完成：部署，并用真实 Slack 验收"活动 run 期间发送第二条消息"；#319 第 2 项。
 ## 2026-11-30（PST）· 频道会话不再探查主机
 
 #310（跟踪 #265，在 #275 第三次复测中发现），负责人 Claude Opus 5.5。**PR 已开，部署与线上验收待完成。**

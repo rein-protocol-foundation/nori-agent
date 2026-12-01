@@ -19,6 +19,24 @@ const ENVELOPE_KEYS = ['id', 'args'];
 const strictEnvelope = envelope => envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) &&
   Object.keys(envelope).every(key => ENVELOPE_KEYS.includes(key));
 
+// A Slack message queued behind an active turn in the same session runs as a follow-up whose host
+// template omits NativeChannelId (OpenClaw 2026.11.13: behind an ACP progress relay turn, or after
+// steering is refused with model-fallback-changed). Its hook context keeps trigger "user", no input
+// provenance and the sender, but reports the lowercased session-key peer, with any ":thread:<ts>"
+// suffix, as chatId, and channelContext without chat. Accept only that exact SDK representation for
+// one of the given configured channels: the session key must be exactly that channel's Slack session.
+// This only names the channel; callers still check current membership through authorize().
+export function normalizeQueuedSlackTurn(config, ctx, channelIds = []) {
+  if (!human(ctx) || ctx.channel !== 'slack' || ctx.messageProvider !== 'slack' ||
+      ctx.agentId !== config.channel.agentId || ctx.accountId !== config.channel.accountId ||
+      typeof ctx.chatId !== 'string') return ctx;
+  const match = /^([cg][a-z0-9]{5,31})(?::thread:\d+\.\d+)?$/.exec(ctx.chatId);
+  const channelId = match && channelIds?.find(id => id.toLowerCase() === match[1]);
+  if (!channelId || ctx.sessionKey !== `agent:${ctx.agentId}:slack:channel:${ctx.chatId}` ||
+      (ctx.channelContext?.chat?.id !== undefined && ctx.channelContext.chat.id !== channelId)) return ctx;
+  return { ...ctx, chatId: channelId };
+}
+
 export function taskChannels(config) {
   return [config.channel, ...(config.additionalChannelIds ?? []).map(channelId => ({ ...config.channel, channelId }))];
 }
@@ -112,8 +130,9 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
     } finally { clearTimeout(timer); }
   }
   return {
-    async beforeAgentRun(_event, ctx) {
-      if (!selected(ctx)) return;
+    async beforeAgentRun(_event, hostContext) {
+      if (!selected(hostContext)) return;
+      const ctx = normalizeQueuedSlackTurn(config, hostContext, [config.channel.channelId]);
       runs.delete(ctx.runId);
       // Runtime completion/progress can be summarized, but never acquires tool authority.
       const provenance = ctx.inputProvenance;

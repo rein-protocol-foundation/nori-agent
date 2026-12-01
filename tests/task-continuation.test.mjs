@@ -87,6 +87,41 @@ function fixture() {
   return f;
 }
 
+// OpenClaw 2026.11.13 runs a human Slack message that arrives during an active run (an ACP relay turn,
+// or after steering is refused with model-fallback-changed) as a queued follow-up. Its before_agent_run
+// ctx keeps trigger "user", no provenance and the sender, but reports the lowercased session-key peer as
+// chatId and drops channelContext.chat. This replays that captured shape.
+test('a queued 11.13 Slack follow-up keeps human continuation authority; membership is still rechecked', async () => {
+  const { normalizeQueuedTaskTurn } = await import('../plugins/rein-acp/task-loop.mjs');
+  const f = fixture(); await f.restart();
+  const flow = await f.call({ action: 'begin', goal: 'Compare nonprofit tools', criteria: 'Three tools with sources', runtime: 'subagent' });
+  const followup = { ...src, runId: 'followup-run', chatId: 'cfixture1', channelId: 'cfixture1', messageProvider: 'slack',
+    channelContext: { sender: { id: src.senderId } } };
+  const gate = async (ctx, toolCallId) => f.runtime.beforeToolCall({ toolName: 'rein_continuation', params: { action: 'stop', flow: flow.flowId } },
+    { ...f.context, ...ctx, toolCallId });
+  // Unnormalized, the follow-up is not a human turn: this is the production refusal.
+  await f.runtime.beforeAgentRun({}, followup);
+  assert.equal((await gate(followup, 'raw-stop')).block, true);
+  const normalized = normalizeQueuedTaskTurn(config, followup);
+  assert.equal(normalized.chatId, 'CFIXTURE1');
+  await f.runtime.beforeAgentRun({}, normalized);
+  assert.equal(await gate(normalized, 'followup-stop'), undefined);
+  const stopped = (await f.runtime.toolFactory.create({ ...f.context, ...normalized }).execute('followup-stop', { action: 'stop', flow: flow.flowId })).details;
+  assert.ok(stopped.stopRequested, JSON.stringify(stopped));
+  // authorize() still decides: a follow-up from a sender who is no longer a member gets nothing.
+  f.setMember(false);
+  const revoked = normalizeQueuedTaskTurn(config, { ...followup, runId: 'revoked-run' });
+  await f.runtime.beforeAgentRun({}, revoked);
+  assert.equal((await gate(revoked, 'revoked-stop')).block, true);
+  f.setMember(true);
+  // A host event turn with the same peer shape is not a human turn and is never renamed.
+  const relay = { ...followup, runId: 'relay-run', trigger: 'event', senderId: undefined, channelContext: undefined,
+    inputProvenance: { kind: 'internal_system', sourceTool: 'task' } };
+  assert.equal(normalizeQueuedTaskTurn(config, relay), relay);
+  await f.runtime.beforeAgentRun({}, relay);
+  assert.equal((await gate(relay, 'relay-stop')).block, true);
+});
+
 test('invalid native task names leave launch custody prepared and permit one corrected spawn', async () => {
   const f = fixture(); await f.restart(); const prepared = await f.prepare();
   for (const taskName of ['GrantResearch', 'all', 'last', 'bad handle', 'a'.repeat(65)]) {

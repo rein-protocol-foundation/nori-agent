@@ -317,12 +317,39 @@ test('development thread denies host execution and config writes, including afte
   assert.equal((await runtime.beforeToolCall({ toolName: 'sessions_spawn', params: { runtime: 'subagent', agentId: 'main' } }, ctx)).block, true);
 });
 
+// The exact OpenClaw 2026.11.13 queued follow-up ctx in the primary task channel (production #296):
+// trigger "user", no provenance, the sender kept, chatId = lowercased session-key peer with thread suffix,
+// channelContext without chat.
+test('a queued 11.13 follow-up in the primary task channel is an interactive human turn after normalization', async () => {
+  const { normalizeQueuedTaskTurn } = await import('../plugins/rein-acp/task-loop.mjs');
+  const f = fixture({ source: { runId: 'followup-run', sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.001',
+    chatId: 'cfixture1:thread:1000.001', channelId: 'cfixture1:thread:1000.001', messageProvider: 'slack', channelContext: { sender: { id: 'UALICE01' } } } });
+  // Raw, the turn is classified outside the task channel: rein_task is refused as in production.
+  await f.runtime.beforeAgentRun({}, f.src);
+  assert.equal((await f.call({ action: 'status', task: 'native-run' })).block, true);
+  const normalized = normalizeQueuedTaskTurn(config, f.src);
+  assert.equal(normalized.chatId, 'CFIXTURE1');
+  assert.equal(await f.runtime.beforeAgentRun({}, normalized), undefined);
+  assert.equal((await f.call({ action: 'status', task: 'native-run' })).runId, 'native-run');
+  // Membership is still rechecked, at admission and at the tool call.
+  f.setMember(false);
+  assert.equal((await f.runtime.beforeAgentRun({}, { ...normalized, runId: 'revoked-run' })).outcome, 'block');
+  assert.equal((await f.call({ action: 'status', task: 'native-run' })).block, true);
+  f.setMember(true);
+  for (const delta of [{ sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.002' }, { sessionKey: 'agent:main:slack:channel:cother01:thread:1000.001', chatId: 'cother01:thread:1000.001' },
+    { trigger: 'event', inputProvenance: { kind: 'internal_system', sourceTool: 'task' } }, { inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } },
+    { messageProvider: 'discord' }, { channelContext: { sender: { id: 'UALICE01' }, chat: { id: 'COTHER01' } } }]) {
+    const other = { ...f.src, ...delta };
+    assert.equal(normalizeQueuedTaskTurn(config, other), other, JSON.stringify(delta));
+  }
+});
+
 test('queued Slack thread preserves the current human and checks live membership for yield', async () => {
-  const { normalizeQueuedDevelopmentTurn } = await import('../plugins/rein-acp/task-loop.mjs');
+  const { normalizeQueuedTaskTurn } = await import('../plugins/rein-acp/task-loop.mjs');
   const options = { ...config, additionalChannelIds: ['CDEV0001'], continuation: {}, alternateHarness: 'claude' };
   const host = source({ chatId: 'cdev0001:thread:123.456', messageProvider: 'slack',
     sessionKey: 'agent:main:slack:channel:cdev0001:thread:123.456' });
-  const src = normalizeQueuedDevelopmentTurn(options, host);
+  const src = normalizeQueuedTaskTurn(options, host);
   assert.equal(src.chatId, 'CDEV0001');
   let member = true;
   const runtime = createTaskLoop({ config: options, authorize: async turn => member && turn.senderId === host.senderId });
@@ -334,7 +361,7 @@ test('queued Slack thread preserves the current human and checks live membership
   for (const delta of [{ channelContext: { chat: { id: 'COTHER01' } } }, { sessionKey: host.sessionKey + '1' },
     { accountId: 'other' }, { trigger: 'cron' }, { inputProvenance: { kind: 'inter_session' } }]) {
     const other = { ...host, ...delta };
-    assert.equal(normalizeQueuedDevelopmentTurn(options, other), other);
+    assert.equal(normalizeQueuedTaskTurn(options, other), other);
   }
 });
 
