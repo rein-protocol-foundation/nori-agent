@@ -352,6 +352,43 @@ test('a plugin session event is a native wake only when it consumes a wake this 
   assert.equal(timed.admits({ ...click, runId: 'late-run' }), false);
 });
 
+test('a turn keeps its wake verdict for the whole run, and a refused or unstarted wake is released', async () => {
+  const plugin = { kind: 'internal_system', sourceTool: 'plugin' };
+  let now = 0, receipt;
+  const waker = createWaker({ enqueueSessionEvent: () => receipt }, { clock: () => now });
+  const turn = runId => ({ runId, agentId: 'main', sessionKey: ownerA, inputProvenance: plugin });
+  // A button turn refused at its start stays refused at a later hook, even after a new wake arrives.
+  receipt = {};
+  assert.equal(waker.admits(turn('click-run')), false);
+  now = WAKE_TTL_MS + 1000;
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  assert.equal(waker.admits(turn('click-run')), false, 'the old verdict holds past the pending-wake TTL');
+  assert.equal(waker.admits(turn('wake-run')), true, 'the real wake turn still gets its wake');
+  // A long-running or retried wake run (same runId; agent_end fires per attempt) keeps its verdict,
+  // and a refused run stays refused across attempts even when a new wake is pending.
+  now += 30 * 60_000;
+  assert.equal(waker.admits(turn('wake-run')), true);
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  assert.equal(waker.admits(turn('click-run')), false, 'a retried attempt of the refused click run cannot take the new wake');
+  assert.equal(waker.admits(turn('second-wake-run')), true);
+  // A wake the host refuses after enqueueing is released.
+  receipt = { accepted: Promise.resolve({ ok: false, error: 'busy' }), settled: new Promise(() => {}) };
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(waker.admits(turn('click-after-refusal')), false);
+  // So is one that settled without starting a turn.
+  receipt = { accepted: Promise.resolve({ ok: true }), settled: Promise.resolve({ status: 'cancelled', executionStarted: false }) };
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(waker.admits(turn('click-after-unstarted')), false);
+  // A started wake is not released by its settlement; only its own turn consumed it.
+  receipt = { accepted: Promise.resolve({ ok: true }), settled: Promise.resolve({ status: 'completed', executionStarted: true }) };
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  assert.equal(waker.admits(turn('started-wake')), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(waker.admits(turn('started-wake')), true);
+});
+
 test('a change rejects a late success from the old run and the stop allowance survives a restart', async t => {
   const f = continuation(t);
   await f.runtime.beforeAgentRun({}, human);
