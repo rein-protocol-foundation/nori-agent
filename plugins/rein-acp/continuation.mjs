@@ -74,16 +74,24 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   // A review wake asks the owner to review the latest settled attempt (#350). It has no work left
   // once the Flow has its Slack report, has ended with a report, or its latest attempt has a review
   // that is not a `continue` (phase ready/prepared still needs the owner to delegate the supplement).
-  // A Flow the host ended without any report still needs the owner turn, so it is not settled.
+  // A Flow the host ended without a review of its latest attempt (for example a deadline stop after an
+  // earlier `continue` review, whose `report` is still that older review) needs the owner turn to report
+  // it, so it is not settled.
   const REVIEW_WAKE = 'rein-continuation-review';
   const reviewSettled = flow => {
     const state = flow?.stateJson;
     if (!state) return false;
-    return !!state.slackReport || (terminalFlow(flow) && state.report != null) ||
-      (!!last(state)?.review && !['ready', 'prepared'].includes(state.phase));
+    return !!state.slackReport || (!!last(state)?.review && !['ready', 'prepared'].includes(state.phase));
   };
-  // Every Flow a review wake prompt names (`... settled for flow <id>.`); one turn can carry several.
-  const promptFlowIds = prompt => [...prompt.matchAll(/\bsettled for flow ([A-Za-z0-9_:-]+)/g)].map(match => match[1]);
+  // Every Flow a review wake prompt names; one turn can carry several merged wakes. The prompt counts
+  // only if each non-blank line is one of our review-wake lines (an optional host "[...]" stamp first);
+  // anything else in the turn means it is not purely our wake, so it runs normally (empty result).
+  const REVIEW_WAKE_LINE = /^(?:\[[^\]\n]*\]\s*)?ACP run \S+ settled for flow ([A-Za-z0-9_:-]+)\. Use rein_continuation status and review the current criteria\b/;
+  const promptFlowIds = prompt => {
+    const lines = prompt.split('\n').map(line => line.trim()).filter(Boolean);
+    const ids = lines.map(line => REVIEW_WAKE_LINE.exec(line)?.[1]);
+    return ids.length && ids.every(Boolean) ? ids : [];
+  };
   const writeFlow = async (owner, mode, { flowId, expectedRevision, ...change }) => {
     const result = await flowStore.apply(owner, flowId, expectedRevision, { status: MODE_STATUS[mode], ...change });
     // Withdraw this Flow's review wakes the host has not started yet.

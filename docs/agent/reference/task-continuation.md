@@ -195,11 +195,11 @@ present nothing changes.
   settles. The completion turn may review and report the Flow first, and on 11.13 the wake can then run
   minutes later, behind ACP relay follow-ups. A Flow counts as settled for its review wake when:
   - it has its Slack report; or
-  - it ended with a report; or
   - its latest attempt has a review whose phase is not `ready`/`prepared`.
 
   A `continue` review still needs the owner turn to delegate the supplement. A Flow the host ended
-  without a report still needs a turn to report it.
+  without a review of its latest attempt still needs a turn to report it. An example is a deadline stop
+  after an earlier `continue` review, whose `report` is still that older review.
 
   Two layers keep a settled Flow's review wake silent:
   - **Withdrawal before it runs (the main layer).** Each Waker record keeps its `SessionEventReceipt`,
@@ -209,7 +209,9 @@ present nothing changes.
     turn already started cannot be withdrawn and stays claimable.
   - **Recheck when it runs.** The admitted turn reports the record it consumed (`wakeOf(runId)`). The
     turn is stale only if all of the following hold:
-    - its prompt text names the record's Flows (`settled for flow <id>`);
+    - every non-blank line of its prompt is one of our review-wake lines (`ACP run <run> settled for
+      flow <id>. Use rein_continuation status ...`, optionally after a host `[...]` stamp), and those
+      lines name the record's Flows;
     - every Flow named in the prompt and in the record is settled. A turn into which the host merged
       several wakes stays normal while any of its Flows still needs review;
     - prompt text is available. Without it the turn fails open and runs normally.

@@ -15,8 +15,8 @@
 这指向该保护自身的前提条件：会话中还有另一个未出报告的进行中 Flow，或报告前后有人工活动或人工轮次结束。下面两层改动都不依赖 #306 即可覆盖这种情况。
 
 改动：
-- **派发之前。** Waker 为每次唤醒保存 `SessionEventReceipt`、`contextKey` 和 Flow id，并新增 `cancelWakes({ sessionKey, contextKey, flowId })`。只要某次 Flow 写入记录了最新尝试的复核、使 Flow 结束或生成报告，就通过 `receipt.cancel()` 撤回该 Flow 尚未运行的复核唤醒。在 11.13 上，这会中止宿主尚未启动的事件，并释放准入记录。已经开始运行的唤醒无法撤回，仍可被认领。
-- **运行之时。** `wakeOf(runId)` 返回某个 `plugin` 轮次所消耗的唤醒。若复核唤醒所列的 Flow 均已复核、已结束或已出报告（且提示中点名了这些 Flow），该轮次即标为过期：
+- **派发之前。** Waker 为每次唤醒保存 `SessionEventReceipt`、`contextKey` 和 Flow id，并新增 `cancelWakes({ sessionKey, contextKey, flowId })`。只要某次 Flow 写入使该 Flow 进入已结算状态，就通过 `receipt.cancel()` 撤回该 Flow 尚未运行的复核唤醒。已结算是指：已有 Slack 报告，或最新尝试已有复核且阶段不是 `ready`/`prepared`。在 11.13 上，这会中止宿主尚未启动的事件，并释放准入记录。已经开始运行的唤醒无法撤回，仍可被认领。
+- **运行之时。** `wakeOf(runId)` 返回某个 `plugin` 轮次所消耗的唤醒。只有同时满足以下条件，复核唤醒才标为过期：提示的每一行都是我们的复核唤醒行；提示点名了记录中的 Flow；提示或记录中点名的每个 Flow 都已结算。过期唤醒会：
   - 提示要求只回复 `NO_REPLY`，并设 `toolsAllow: []`；
   - 所有工具调用都被拦截；
   - 在 11.13 传递 run id 的路径上（仅直接分发，不含排队的 `routeReply` 路径），`reply_payload_sending` 取消该 run 的输出；`message_sending` 的 run id 检查面向未来。
@@ -38,9 +38,15 @@
 评审修正（07:00–07:11 PST，针对 `88a93a8` 的独立评审）。验证：`pnpm check` 通过；`pnpm test` 共 2137 项，2105 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` 在 11.13 上通过。
 - **文档不再夸大运行时这一层。** 在 11.13 上，`reply_payload_sending` 只有在直接会话事件分发时才带唤醒的 run id，`message_sending` 只有在群组线程分发中才带。排在活动 run 之后的唤醒经 `routeReply` 投递，不带 run id。这条路径上只有 `NO_REPLY` 提示和工具拦截生效，因此派发前撤回才是主要的一层。`message_sending` 的 run id 检查保留，并标注为面向未来。
 - **合并的唤醒。** 只有当提示中点名的每个 Flow 以及所消耗记录中的每个 Flow 都已结算时，唤醒轮次才会被静默。没有提示文本时轮次照常运行（失败即放行）。
-- **"已结算"的定义收窄。** Flow 满足以下任一条件才算已结算：已有 Slack 报告；已结束且有报告；最新尝试已有复核且阶段不是 `ready`/`prepared`。`continue` 复核保留其唤醒；宿主结束但没有报告的 Flow 不再被静默。
+- **"已结算"的定义收窄。** Flow 满足以下任一条件才算已结算：已有 Slack 报告；最新尝试已有复核且阶段不是 `ready`/`prepared`。`continue` 复核保留其唤醒；宿主结束但最新尝试未复核的 Flow 不会被静默。
 - **日志。** 被 `cancelWakes` 撤回的唤醒不再记录"did not complete"。
 - **新增测试。** 合并唤醒中点名了未复核的 Flow；失败即放行的情况；`continue` 的情况；同一会话中有两个 Flow 时只撤回 Flow A 的唤醒；被撤回唤醒的日志。每项保护都做过变异检查：去掉它就会有测试失败。
+
+第二轮评审修正（07:14–07:22 PST，针对 `c906c96` 的复审）。验证：`pnpm check` 通过；`pnpm test` 共 2146 项，2114 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` 在 11.13 上通过。
+- **阻塞项：带有旧报告的已结束 Flow 不再算已结算。** `state.report` 在 `delegate` 后仍然保留。`continue` 复核之后，后来的截止时间停止会因那份旧报告被当成已结算，其唤醒会被撤回或静默。该条件已删除。新增测试（`continue` 复核后的截止时间停止）在旧条件下会失败。
+- **同一会话中的两个真实 Flow。** 复核 A 只撤回 A 的唤醒，B 自己的唤醒照常运行。宿主合并后同时点名已复核的 A 和未复核的 B 的轮次不会被静默；去掉该保护时这项测试会失败。
+- **严格的提示检查。** 只有当提示的每个非空行都是我们的复核唤醒行时，唤醒轮次才会被静默。含有其他文本就照常运行；放宽检查时这项测试会失败。
+- 上方条目已按当前的"已结算"定义原地更正。
 
 ## 2026-12-01（PST）· #263 抽取共享 Slack 信任包与 Foundation 后端包
 
