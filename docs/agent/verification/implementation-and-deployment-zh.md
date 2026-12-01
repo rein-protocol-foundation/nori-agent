@@ -87,7 +87,7 @@
   - 11.13 默认值（`historyLimit` 50、`contextVisibility: "all"`）会把非成员文字带回下一个成员轮次。
   - `channels.slack.historyLimit: 0` 可关闭该路径，但只能在账号层级设置；没有 users 列表时，allowlist 形式的 `contextVisibility` 放行所有人。
   - `config/slack-task-loop.example.json` 已设为 `historyLimit: 0`。
-  - 生产环境也需相同设置，#330 的真实环境验收依赖于此，待负责人决定（后续 issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)）。
+  - 生产环境：见下方负责人决定。生产保留 11.13 默认值（[#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)）。
 - **N7，已在文档中修正。** `resolveActiveEmbeddedRunSessionId` 是 `resolveActiveSessionRunId` 的别名，会报告任何会话控制器操作，包括准备中的操作。已删除"CLI 不记录截断"的说法。
 - **N8，已写入文档。** 剩余的缓存竞态：没有活动操作时命中缓存，随后另一发送者的运行先被准入，该消息被转入其中。补救办法为 `dispatchMembershipCache: false`。
 - **验证脚本。** 现断言被撤销成员的消息出现在 0 个之后的请求中，因为运行处于活动状态、缓存被绕过。可选的空闲会话网关场景未添加，因为在该脚手架上成本不低。
@@ -109,9 +109,15 @@
 
 验证：11:33–11:34 PST。`pnpm check` 通过；`pnpm test`：2227 个测试，2195 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop`（含新增的写入形态断言）与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 22 个测试。
 
+**负责人对 [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) 的决定（2026-12-01 PST）：保持现有配置。** 生产环境保留 11.13 默认值（`channels.slack.historyLimit` 50、`contextVisibility: "all"`），作为已接受的已知风险。
+- 被拒消息的原文，以及频道或线程中的任何非成员文字，仍可能通过原生房间历史进入之后的提示词，且不带拒绝提示。
+- #368 只关闭转录这一路径。
+- 上游请求（方案 D）为 [openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182)。
+- `config/slack-task-loop.example.json` 保留 `historyLimit: 0` 作为推荐的更严格设置；生产环境有意保留默认值。
+- 本次仅改文档；代码、测试和验证脚本均未改动。
+
 待办：
-- 生产环境设置 `channels.slack.historyLimit: 0`，待负责人决定（后续 issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)）；#330 的真实环境验收依赖于此；
-- 真实环境验收：非成员文字不进入之后的轮次，`@Nori stop` 后排队的修改被取消；
+- 按现有配置进行真实环境验收：被拒消息不进入转录，`@Nori stop` 后排队的修改被取消，并记录已接受的房间历史风险（[#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)、[openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182)）；
 - Director 的上游请求 [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147)（Q4）。
 
 ## 2026-12-01（PST）· 开发频道单独的单轮预算（#376）

@@ -109,18 +109,25 @@ model requests. rein-acp now makes the same membership check earlier, in a `repl
     Director.
   - The owner was informed of this tradeoff. `dispatchMembershipCache: false` in the plugin config
     switches the cache off.
-- Room history is not filtered by the guard. It declines `room_event` and bot messages, and
-  participation keeps passive chatter silent. With 11.13's defaults (`channels.slack.historyLimit` 50,
-  `contextVisibility: "all"`), a non-member's channel or thread text still returns as `InboundHistory` or
-  thread context in the next member's turn (`extensions/slack/src/monitor/message-handler/prepare.ts`,
-  `thread.ts`).
-  - `channels.slack.historyLimit: 0` closes this path. 11.13 has no per-channel setting, only the account
+- **Accepted known risk: native room history.** #368 closes only the transcript path. The guard
+  declines `room_event` and bot messages, and participation keeps passive chatter silent. Even so, with
+  11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`), two kinds of text can
+  still reach later prompts as `InboundHistory` or thread context
+  (`extensions/slack/src/monitor/message-handler/prepare.ts`, `thread.ts`):
+  - the original text of a refused message;
+  - any non-member text in the channel or thread.
+
+  It arrives there without the refusal notice. The owner accepted this risk on 2026-12-01 PST ([#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)):
+  - Production deliberately keeps 11.13's defaults.
+  - The upstream request for a native fix is [openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182).
+  - #330's live acceptance runs against the current configuration and records this risk.
+
+  Notes on settings:
+  - `channels.slack.historyLimit: 0` closes the path. 11.13 has no per-channel setting, only the account
     level.
   - An allowlist `contextVisibility` does not close it. Without a `channels.slack.channels.<id>.users`
     list, an empty allowlist allows everyone (`allow-list.ts`).
-  - `config/slack-task-loop.example.json` now sets `historyLimit: 0`. The production config is not in the
-    repo; setting it there is pending the owner's decision ([#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)), and #330's live acceptance depends
-    on it.
+  - `config/slack-task-loop.example.json` sets `historyLimit: 0` as the recommended stricter setting.
 - `before_agent_run` still refuses as the backstop, for example when membership is revoked between
   dispatch and run, or for queued follow-ups.
 

@@ -87,7 +87,7 @@ Second review (`98e7a00` approved; non-blocking fixes, 11:00–11:16 PST). A gat
   - 11.13's defaults (`historyLimit` 50, `contextVisibility: "all"`) bring non-member text back into the next member turn.
   - `channels.slack.historyLimit: 0` closes this, at account level only. An allowlist `contextVisibility` without a users list allows everyone.
   - `config/slack-task-loop.example.json` now sets `historyLimit: 0`.
-  - Production needs the same before #330's live acceptance, pending the owner's decision (follow-up issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)).
+  - Production: see the owner's decision below. Production keeps the 11.13 defaults ([#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)).
 - **N7, fixed in docs.** `resolveActiveEmbeddedRunSessionId` aliases `resolveActiveSessionRunId` and reports any session-controller operation, including one being prepared. The "CLI records no cutoff" claim is removed.
 - **N8, documented.** A residual cache race remains: a cache hit while no operation is active, then another sender's run is admitted first and the message is steered into it. The remedy is `dispatchMembershipCache: false`.
 - **Verifier.** It now asserts that the revoked member's message is in 0 later requests, because the run is active and the cache is bypassed. The optional idle-session gateway case was not added, because it isn't cheap with this fixture.
@@ -109,9 +109,15 @@ Third review (`3210fd9` approved; non-blocking fixes, 11:24–11:34 PST):
 
 Checks: 11:33–11:34 PST. `pnpm check` passed. `pnpm test`: 2227 tests, 2195 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop`, with the new write-shape assertion, and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 22 tests.
 
+**Owner decision on [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) (2026-12-01 PST): keep the current configuration.** Production keeps 11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`) as an accepted known risk.
+- The original text of a refused message, and any non-member text in the channel or thread, can still reach later prompts through native room history. It arrives without the refusal notice.
+- #368 closes only the transcript path.
+- The upstream request (option D) is [openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182).
+- `config/slack-task-loop.example.json` keeps `historyLimit: 0` as the recommended stricter setting. Production deliberately keeps the default.
+- This is a docs-only change; code, tests and the verifier are unchanged.
+
 Remaining:
-- `channels.slack.historyLimit: 0` in production, pending the owner (follow-up issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)); #330's live acceptance depends on it;
-- live acceptance: a non-member's text never reaches a later turn, and a queued change after `@Nori stop` is cancelled;
+- live acceptance against the current configuration: a refused message never enters the transcript, and a queued change after `@Nori stop` is cancelled. It records the accepted room-history risk ([#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371), [openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182));
 - the Director's upstream request, [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147) (Q4).
 
 ## December 1, 2026 (PST) · Development channel per-run budget (#376)
