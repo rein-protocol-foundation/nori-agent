@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -49,8 +50,9 @@ test('armed then sent: one line each, with run id, time and no identifiers', asy
   assert.deepEqual(h.events().map(event => event.event), ['armed']);
   h.steered.runEnded(background);
   await h.advance(STEERED_NOTICE_QUIET_MS);
-  assert.deepEqual(h.events().map(event => [event.event, event.runId, event.reason]), [['armed', 'announce-run-1', undefined], ['sent', 'announce-run-1', undefined]]);
-  for (const event of h.events()) { assert.equal(typeof event.at, 'number'); assert.deepEqual(Object.keys(event).filter(key => !['event', 'runId', 'at', 'reason'].includes(key)), []); }
+  const run = createHash('sha256').update('announce-run-1').digest('hex').slice(0, 12);
+  assert.deepEqual(h.events().map(event => [event.event, event.run, event.reason]), [['armed', run, undefined], ['sent', run, undefined]]);
+  for (const event of h.events()) { assert.equal(typeof event.at, 'number'); assert.deepEqual(Object.keys(event).filter(key => !['event', 'run', 'at', 'reason'].includes(key)), []); }
   assertClean(h.lines, h.other);
 });
 
@@ -96,8 +98,8 @@ test('a second refusal in the same run arms nothing new; a non-control refusal l
 const report = (input, args = []) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/steered-notice-report.mjs', import.meta.url)), ...args],
   { input, encoding: 'utf8' });
 
-test('the report prints daily PST counts and totals from journal lines; exit 0, or 2 on bad input', () => {
-  const line = (iso, event, reason) => `Dec 02 01:00:00 oci node[1]: [plugins] rein_steered_notice ${JSON.stringify({ event, runId: 'r', at: Date.parse(iso), ...(reason ? { reason } : {}) })}`;
+test('the report prints daily PST/PDT counts and totals from journal lines; skips malformed lines; exit 2 only on usage', () => {
+  const line = (iso, event, reason) => `Dec 02 01:00:00 oci node[1]: [plugins] rein_steered_notice ${JSON.stringify({ event, run: 'abc', at: Date.parse(iso), ...(reason ? { reason } : {}) })}`;
   const input = [
     line('2026-12-02T17:00:00Z', 'armed'), line('2026-12-02T17:01:00Z', 'sent'),
     line('2026-12-02T18:00:00Z', 'armed'), line('2026-12-02T18:00:30Z', 'cancelled', 'own_turn'),
@@ -116,8 +118,13 @@ test('the report prints daily PST counts and totals from journal lines; exit 0, 
   // No events at all is a valid, empty report.
   const empty = report('');
   assert.equal(empty.status, 0); assert.match(empty.stdout, /no rein_steered_notice events/);
-  // A malformed event line or an unknown argument is a parse or usage error.
-  assert.equal(report('rein_steered_notice {not json').status, 2);
-  assert.equal(report('rein_steered_notice {"event":"bogus","at":1}').status, 2);
+  // A marker line without a valid event (a grep echo, an example, a suffixed line) is skipped and counted.
+  const noisy = report([line('2026-12-02T17:00:00Z', 'armed'), 'rein_steered_notice {not json', 'rein_steered_notice {"event":"bogus","at":1}'].join('\n'));
+  assert.equal(noisy.status, 0, noisy.stderr);
+  assert.match(noisy.stdout, /^2026-12-02 PST\s+armed 1\b/m);
+  assert.match(noisy.stdout, /^malformed 2 \(skipped\)$/m);
+  // A daylight-saving date is labelled PDT; 06:30 UTC on Jul 2 is still Jul 1 in Los Angeles.
+  assert.match(report(line('2026-07-02T06:30:00Z', 'armed')).stdout, /^2026-07-01 PDT\s+armed 1\b/m);
+  // An unknown argument is a usage error.
   assert.equal(report('', ['--bogus']).status, 2);
 });

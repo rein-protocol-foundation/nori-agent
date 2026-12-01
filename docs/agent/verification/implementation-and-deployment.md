@@ -2,21 +2,21 @@
 
 ## December 1, 2026 (PST) · Counting #361 resend notices for the #363 observation week
 
-#363 (refs #329, #296), owner Claude Opus 5.5. **PR open, stacked on #361 until it merges; not merged or deployed.** Collaborative steering was turned off in production at 09:46:53 PST, so #361's notice now covers only a requester steered into their own run.
+#363 (refs #329, #296), owner Claude Opus 5.5. **PR open on `main` after #361 merged; not merged or deployed.** Collaborative steering was turned off in production at 09:46:53 PST, so #361's notice now covers only a requester steered into their own run.
 
 Change:
-- `plugins/rein-acp/steered-requests.mjs` logs one line per notice event: `rein_steered_notice {"event":"armed|sent|cancelled|expired|failed","runId":…,"at":…,"reason":…}`.
+- `plugins/rein-acp/steered-requests.mjs` logs one line per notice event: `rein_steered_notice {"event":"armed|sent|cancelled|expired|failed","run":…,"at":…,"reason":…}`. `run` is a 12-hex SHA-256 prefix of the run id, because an 11.13 completion-announce run id embeds a child session key (review finding).
   - Cancel reasons are `own_turn`, `batch` and `gateway_stop`; `expired` carries `max_wait`, and `failed` carries `send_error`.
   - Lines carry no user id, session key, channel or message text. The existing warning lines no longer name the sender either.
   - Logging only: behaviour is unchanged, and the existing #361 tests pass unchanged.
-- New `scripts/steered-notice-report.mjs`: read-only. It reads the lines on stdin and prints daily counts in PST (armed, sent, cancelled by reason, expired, failed) and totals. It exits 0, or 2 on a usage or parse error. The wrapper for `~/.nori-hygiene/check-steered-notices.sh [days]` is in `slack-task-loop.md`; it is not installed by this PR.
-- New `tests/steered-notice-log.test.mjs` (5 tests): each event is exactly one line, no line names an id, session key, channel or text, and the report runs on synthetic journal input (PST day boundary, totals, exit codes).
+- New `scripts/steered-notice-report.mjs`: read-only. It reads the lines on stdin and prints daily counts in Los Angeles time, labelled PST or PDT (armed, sent, cancelled by reason, expired, failed), and totals. A marker line without a valid event is skipped and counted as malformed. It exits 0, or 2 on a usage error. The wrapper `~/.nori-hygiene/check-steered-notices.sh [days]`, in `slack-task-loop.md`, runs on the owner's Mac and reads the OCI journal over SSH with `sudo -n journalctl`; `NORI_REPO` defaults to `/home/ubuntu/rein-agent`. It is not installed by this PR.
+- New `tests/steered-notice-log.test.mjs` (5 tests): each event is exactly one line, no line names an id, session key, channel or text, and the report runs on synthetic journal input (PST day boundary, PDT label, totals, skipped malformed lines, exit codes). Independent review (Claude Opus 5.5 High, 09:56 PST) requested the SSH wrapper fix; its non-blocking findings (hashed run id, tolerant report, PDT label) are also applied.
 
 Checks (09:49–09:51 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0): `pnpm check` passed; `pnpm test` 2194 tests, 2162 passed, 0 failed, 32 skipped; `pnpm verify:slack-task-loop` passed.
 
 ## December 1, 2026 (PST) · Steered human requests on OpenClaw 2026.11.13 (#329)
 
-#329 (refs #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live acceptance pending.**
+#329 (refs #296), owner Claude Opus 5.5. **#361 merged 09:55:21 PST (`c76afd4`); the coordinator started the deploy. Live acceptance skipped:** during the #363 live check the requester's own correction almost always became a queued follow-up, because rein-router overrides the model to `general` and native steering then refuses with `model-fallback-changed`. A steered request is therefore very hard to reproduce live, and the notice rarely fires; CI and the native composition tests cover it.
 
 Findings, from the 11.13 source at `v2026.11.13`:
 - **When 11.13 steers.** With a run active in the session, a message is steered when all of these hold (the requester condition is lifted by `allowCollaborativeSteering`, which 11.13 defaults to `true`, as the third review found):

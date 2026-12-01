@@ -26,6 +26,7 @@
 // - after MAX_MS without an idle window, the pending notice is dropped and logged.
 // At most one notice per person per run; the notice repeats nothing from the request. All records are in
 // memory only and expire after an hour (pending notices after MAX_MS): a gateway restart drops them.
+import { createHash } from 'node:crypto';
 import { taskChannels } from './runtime.mjs';
 
 export const STEERED_NOTICE_QUIET_MS = 30_000;
@@ -54,10 +55,11 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
     }
     for (const [runId, run] of runs) if (now - run.at >= KEEP_MS) { runs.delete(runId); active.get(run.sessionKey)?.delete(runId); }
   };
-  // #363 observation: one line per notice event, for counting. It carries the run id, the time and a reason;
-  // never a user id, session key, channel or message text.
-  const note = (event, item, reason) => logger?.info?.(`rein_steered_notice ${JSON.stringify({ event, runId: item.runId, at: clock(),
-    ...(reason ? { reason } : {}) })}`);
+  // #363 observation: one line per notice event, for counting. It carries a short hash of the run id (11.13
+  // announce run ids embed a child session key), the time and a reason; never a user id, session key,
+  // channel or message text. The hash still links an armed line to its outcome.
+  const note = (event, item, reason) => logger?.info?.(`rein_steered_notice ${JSON.stringify({ event,
+    run: createHash('sha256').update(item.runId).digest('hex').slice(0, 12), at: clock(), ...(reason ? { reason } : {}) })}`);
   // Remove a pending notice; `event` logs why (cancelled with a reason, or expired). Sending removes it silently.
   const drop = (id, event, reason) => {
     const item = pending.get(id);
