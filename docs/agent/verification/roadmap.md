@@ -650,3 +650,7 @@ Local implementation now covers marked status/error replies and configured Disco
 SA2-TASK · Owner Codex. The trusted development-channel handoff passed live acceptance for the Linear project import. All 94 tasks through v2.1 were read back in 11 milestones. Detailed results are recorded in [acceptance evidence](acceptance-evidence.md).
 
 SA2 #200 · November 22, 2026. Owner Codex. Local Router promotion and rollback passed. Production Slack acceptance follows merge and deployment.
+
+SA-M1 / Slack completion delivery · 2026-11-27. Original-thread routing passed the local native Gateway regression. Same-channel fallback remains open pending a durable provider-rejection route transition. [Evidence](../reference/slack-task-loop.md#slack-completion-delivery-after-a-background-task).
+
+SA-M2 / 2026-11-29 · Codex verified receipt-gated terminal text reports for managed Slack continuations across a Gateway restart. Production deployment and real Slack acceptance remain pending. [Delivery contract](../reference/task-continuation.md#receipt-gated-slack-reports--2026-11-29)

@@ -39,7 +39,7 @@ const server = createServer(async (req, res) => {
     let name, args, content;
     const acpSpawn = (task, label) => ({ task, label, runtime: 'acp' }); // Host must supply all fixed ACP fields at both compact/canonical boundaries.
     if (tag === 'TASK_LOOP_RESEARCH_START') {
-      if (count === 0) { name = 'sessions_spawn'; args = { task: 'TASK_LOOP_RESEARCH_CHILD\nGoal: synthetic funding/partner shortlist.\nCompletion criteria: exactly two entries, each with sources, mission fit, eligibility or explicit unknown, and contact priority; no outreach.', label: 'task-loop-research', runtime: 'subagent', mode: 'run', cleanup: 'keep' }; }
+      if (count === 0) { name = 'sessions_spawn'; args = { task: 'TASK_LOOP_RESEARCH_CHILD\nGoal: synthetic funding/partner shortlist.\nCompletion criteria: exactly two entries, each with sources, mission fit, eligibility or explicit unknown, and contact priority; no outreach.', label: 'task-loop-research', completionTarget: 'parent', runtime: 'subagent', mode: 'run', cleanup: 'keep' }; }
       else if (count === 1) { name = 'rein_task'; args = { action: 'status', task: spawned('task-loop-research').runId }; }
       else content = `TASK_LOOP_ACCEPTED task=${nativeId('task-loop-research')} run=${spawned('task-loop-research').runId}; goal: two funding/partner candidates; criteria: sources, fit, eligibility/unknown, priority; research only.`;
     } else if (['TASK_LOOP_RESEARCH_CHANGE_START', 'TASK_LOOP_RESEARCH_STOP_START'].includes(tag)) {
@@ -125,7 +125,8 @@ config.plugins.entries['rein-acp'] = { enabled: true, hooks: { allowConversation
   channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'TASK_LOOP_SLACK' }, harnessAgentId: 'codex', cwd: join(temp, 'workspace') } };
 config.plugins.entries.slack = { enabled: false }; config.plugins.entries['rein-router'].hooks = { allowConversationAccess: true };
 const configPath = join(temp, 'openclaw.json'); writeFileSync(configPath, JSON.stringify(config));
-const env = { PATH: process.env.PATH, HOME: join(temp, 'home'), TMPDIR: join(temp, 'tmp'), OPENCLAW_STATE_DIR: join(temp, 'state'), OPENCLAW_CONFIG_PATH: configPath,
+const rejectThread = process.argv.includes('--reject-completion-thread');
+const env = { TASK_LOOP_REJECT_THREAD: rejectThread ? '1' : '0', PATH: process.env.PATH, HOME: join(temp, 'home'), TMPDIR: join(temp, 'tmp'), OPENCLAW_STATE_DIR: join(temp, 'state'), OPENCLAW_CONFIG_PATH: configPath,
   TASK_LOOP_EVIDENCE: evidencePath, TASK_LOOP_SLACK: 'xoxb-synthetic', TASK_LOOP_KEY: 'sk-magpie-key-synthetic-task-loop-000000000000', OPENCLAW_SKIP_CRON: '1', OPENCLAW_SKIP_BUNDLED_DOCTOR: '1' };
 let child, log = '';
 try {
@@ -145,7 +146,8 @@ try {
   assert.ok(nativeId('task-loop-research')); assert.ok(spawned('task-loop-research').runId);
   assert.ok(e.sent.some(s => s.request === 'TASK_LOOP_UNRELATED_CHAT' && s.text.includes('TASK_LOOP_UNRELATED_REPLY')));
   assert.ok(e.sent.some(s => s.request === 'TASK_LOOP_RESEARCH_STATUS' && s.sender === 'UBOB0001'));
-  assert.ok(e.sent.some(s => s.background && s.to === 'channel:CFIXTURE1' && String(s.threadId) === '1000.001' && s.text.includes('TASK_LOOP_SHORTLIST_FINAL')));
+  assert.ok(e.sent.some(s => s.background && s.to === 'channel:CFIXTURE1' && (rejectThread ? s.threadId == null : String(s.threadId) === '1000.001') && s.text.includes('TASK_LOOP_SHORTLIST_FINAL')));
+  if (rejectThread) assert.ok(e.rejectedCompletionThread === '1000.001');
   assert.ok(!requests.some(r => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(currentInput(r.messages).tag)), 'denied requester must not reach inference');
   assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
   const midturn = e.tools.filter(t => t.name === 'tool_call' && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
@@ -200,7 +202,7 @@ try {
   assert.ok(e.capabilities.find(r => r.runId === originalRun.runId)?.tools.includes('exec'));
   assert.deepEqual(e.capabilities.find(r => r.runId === originalRun.runId)?.tools, e.capabilities.find(r => r.runId === newRun.runId)?.tools);
   for (const label of ['task-loop-research-change', 'task-loop-research-stop', 'task-loop-acp-slow']) assert.ok(e.runs.filter(r => r.provenance?.sourceSessionKey === spawned(label).childSessionKey).length <= 1, 'cancelled native completion must not be converted into delivery retries');
-  console.log('PASS: real pinned loader/Gateway/native tasks, shared audience and foreign-scope denials, unrelated chat, original-thread shortlist, ACP pending/settled/failed cancellation and new actual replacement run. All transport/model/research/ACP data synthetic; live acceptance pending.');
+  console.log('PASS: real pinned loader/Gateway/native tasks, shared audience and foreign-scope denials, unrelated chat, shortlist delivered to the expected Slack destination, ACP pending/settled/failed cancellation and new actual replacement run. All transport/model/research/ACP data synthetic; live acceptance pending.');
 } finally {
   closing = true;
   if (child) { const stopped = new Promise(resolve => child.once('exit', resolve)); try { process.kill(-child.pid, 'SIGTERM'); } catch {} await Promise.race([stopped, new Promise(resolve => setTimeout(resolve, 4000))]); try { process.kill(-child.pid, 'SIGKILL'); } catch {} }
