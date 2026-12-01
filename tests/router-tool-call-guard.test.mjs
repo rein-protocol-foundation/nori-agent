@@ -210,6 +210,25 @@ test('tool-call cap blocks distinct calls that native loop detection would allow
   assert.equal(h.modelCalls(), 7);
 });
 
+test('consecutive exec/read streak stops host self-inspection; other tools reset it; 0 disables per agent', async () => {
+  const run = async (budget, pattern) => {
+    const h = harness(config({ runBudget: { maxToolCalls: 1000, finalModelCalls: 1, ...budget } }));
+    let allowed = 0;
+    for (const name of pattern) { await h.callModel(); if (!await h.callTool(name)) allowed++; }
+    return { allowed, observed: h.observed };
+  };
+  const streak = await run({ maxConsecutiveExecRead: 4 }, ['exec', 'read', 'process', 'exec', 'exec', 'read']);
+  assert.equal(streak.allowed, 4, 'the fifth consecutive exec/read is blocked');
+  assert.ok(streak.observed.some(o => o.event === 'exhausted' && o.reason === 'exec-read-streak'));
+  const reset = await run({ maxConsecutiveExecRead: 4 }, ['exec', 'exec', 'exec', 'web_fetch', 'exec', 'exec', 'exec']);
+  assert.equal(reset.allowed, 7, 'a non-exec tool resets the streak');
+  const disabled = await run({ maxConsecutiveExecRead: 0 }, Array(30).fill('exec'));
+  assert.equal(disabled.allowed, 30);
+  assert.equal(validateRunBudget({ agents: { 'nori-development': { maxConsecutiveExecRead: 0 } } }).agents['nori-development'].maxConsecutiveExecRead, 0);
+  assert.throws(() => validateRunBudget({ maxConsecutiveExecRead: -1 }), /router_config_invalid/);
+  assert.equal(RUN_BUDGET_DEFAULTS.maxConsecutiveExecRead, 20);
+});
+
 test('prompt-token cap stops a run whose context keeps growing', async () => {
   const h = harness(config({ runBudget: { maxPromptTokens: 100_000, maxToolCalls: 1000 } }));
   for (let step = 0; step < 50; step++) {

@@ -298,7 +298,7 @@ provider billing service.
 | `channels` | Supported automatic-routing channels, `discord` and/or `slack`. |
 | `adminSenders` | Trusted `(channel, accountId, senderId)` tuples from native OpenClaw ingress. `accountId` is the OpenClaw channel account, not a model account. Never derive administrator status from message text or display name. |
 | `decision` | `timeoutMs: 3000`, `minProbability: 0.8`, `maxPromptChars: 4000`, `allowPaidJev: false` by default. Hosted Jev requires its own explicit opt-in. |
-| `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`. `agents.<agentId>` overrides any limit; `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
+| `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`, `maxConsecutiveExecRead: 20`. `agents.<agentId>` overrides any limit; `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
 
 The selected label must name a declared, verified route and meet the configured probability
 threshold. Low confidence, unavailable decisions and attachments use the capable default rather
@@ -721,6 +721,7 @@ step; a new message starts with fresh counters.
 | `maxPromptTokens` | 4,000,000 | The run's summed prompt tokens reach the limit. |
 | `toolCallsAfterToolFrameworkError` | 6 | A tool call failed OpenClaw's schema validation (zod or TypeBox, such as `too_big` or `invalid_type`), and 6 more tool calls have run since. An ordinary tool error does not count. |
 | `finalModelCalls` | 1 | Model calls still allowed once a limit has tripped. |
+| `maxConsecutiveExecRead` | 20 | The 21st consecutive `exec`/`read`/`process` call is blocked. Any other tool resets the streak; a Tool Search dispatch envelope is neutral (its target counts by name). `0` disables it, for example for `agents.nori-development`. |
 
 Once a limit trips, every further tool call is blocked. The block message tells the model to
 stop investigating the host and to tell the user what it finished, what is left and, for a tool
