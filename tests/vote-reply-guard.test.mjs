@@ -19,6 +19,7 @@ import {
   MAX_VOTE_APPROVAL_COUNT,
   POLL_RESULT_READ_TOOL_NAME,
   TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+  TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
   VOTE_GUARD_CHANNEL,
   VOTE_GUARD_FINAL_KIND,
   VOTE_GUARD_TOOL_NAME,
@@ -229,10 +230,13 @@ function wrappedResult(guest, toolNameOverride) {
   };
 }
 
-/** Feed one Tool Search dispatch, exactly as the host reports it. */
+/**
+ * Feed one Tool Search dispatch, exactly as the host reports it: through `tool_call` by default, or
+ * `dispatch_action` (its OpenClaw 2026.11 name) when `options.toolName` says so.
+ */
 function observeViaToolSearch(guard, options = {}) {
   const event = {
-    toolName: TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+    toolName: options.toolName ?? TOOL_SEARCH_DISPATCHER_TOOL_NAME,
     // The model-authored outer params: the guard must never consult these for identity.
     params: options.params ?? { id: VOTE_GUARD_TOOL_NAME, args: {} },
     toolCallId: 'call-ts-1',
@@ -247,6 +251,7 @@ function observeViaToolSearch(guard, options = {}) {
 const FORBIDDEN_IN_MEMBER_TEXT = [
   'rein_',
   'tool_call',
+  'dispatch_action',
   'status',
   'reason',
   'inserted',
@@ -267,6 +272,8 @@ test('the guard names one ballot tool, one surface, one kind and one bounded fen
   assert.equal(VOTE_GUARD_CHANNEL, 'slack');
   assert.equal(VOTE_GUARD_FINAL_KIND, 'final');
   assert.equal(TOOL_SEARCH_DISPATCHER_TOOL_NAME, 'tool_call');
+  // OpenClaw 2026.11 renamed the dispatcher `dispatch_action`; both names are admitted and unwrapped.
+  assert.deepEqual([...TOOL_SEARCH_DISPATCHER_TOOL_NAMES], ['tool_call', 'dispatch_action']);
   assert.ok(VOTE_REPLY_GUARD_TTL_MS > 0);
   assert.ok(VOTE_REPLY_GUARD_MAX_ENTRIES >= 1);
   assert.match(VOTE_REPLY_GUARD_SHARED_STATE_KEY, /governance-vote-reply-guard\.v1$/);
@@ -278,7 +285,7 @@ test('the guard names one ballot tool, one surface, one kind and one bounded fen
       VOTE_GUARD_TOOL_NAME,
       ...VOTE_REPLY_GUARD_PREPARATORY_TOOL_NAMES,
       ...VOTE_REPLY_GUARD_OTHER_TOOL_NAMES,
-      TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+      ...TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
     ],
   );
   // The preparatory list is exactly the one round-read tool, and it is the poll guard's own tool: a
@@ -859,54 +866,73 @@ test('a sibling tool disqualifies the run through either channel', () => {
 // tool named `tool_call`, so `after_tool_call` reports that outer name and the dispatcher's envelope
 // rather than the guest tool.
 
-test('a Tool Search dispatch arms the guard through the host tool identity', () => {
-  const guard = observeViaToolSearch(buildGuard());
-  assert.equal(guard.pendingCount(), 1);
-  const outcome = send(guard);
-  assert.ok(outcome);
-  assert.equal(outcome.payload.text, approvedText(1));
-  for (const forbidden of FORBIDDEN_IN_MEMBER_TEXT) {
-    assert.ok(!outcome.payload.text.includes(forbidden), `member text leaked ${forbidden}`);
-  }
-});
-
-test('a model-authored dispatcher id can neither arm nor clear the guard', () => {
-  // The outer params name the ballot tool while the host envelope names another tool the guard knows:
-  // the params are ignored, so the run is disqualified by that other tool instead of armed.
-  const spoofed = buildGuard();
-  observeViaToolSearch(spoofed, {
-    result: wrappedResult({ details: { tool: 'rein_member_status', ok: true } }, 'rein_member_status'),
+// The 2026.9 `tool_call` and 2026.11 `dispatch_action` dispatchers get exactly the same treatment.
+for (const dispatcher of ['tool_call', 'dispatch_action']) {
+  test(`a Tool Search dispatch (${dispatcher}) arms the guard through the host tool identity`, () => {
+    const guard = observeViaToolSearch(buildGuard(), { toolName: dispatcher });
+    assert.equal(guard.pendingCount(), 1);
+    const outcome = send(guard);
+    assert.ok(outcome);
+    assert.equal(outcome.payload.text, approvedText(1));
+    for (const forbidden of FORBIDDEN_IN_MEMBER_TEXT) {
+      assert.ok(!outcome.payload.text.includes(forbidden), `member text leaked ${forbidden}`);
+    }
   });
-  assert.equal(send(spoofed), undefined);
 
-  // The outer params name an unrelated tool while the host envelope names the ballot tool: the envelope
-  // wins, so the guard arms.
-  const real = observeViaToolSearch(buildGuard(), { params: { id: 'rein_status', args: {} } });
-  assert.equal(real.pendingCount(), 1);
-  assert.ok(send(real));
+  test(`a model-authored dispatcher (${dispatcher}) id can neither arm nor clear the guard`, () => {
+    // The outer params name the ballot tool while the host envelope names another tool the guard knows:
+    // the params are ignored, so the run is disqualified by that other tool instead of armed.
+    const spoofed = buildGuard();
+    observeViaToolSearch(spoofed, {
+      toolName: dispatcher,
+      result: wrappedResult({ details: { tool: 'rein_member_status', ok: true } }, 'rein_member_status'),
+    });
+    assert.equal(send(spoofed), undefined);
 
-  // A dispatch whose guest the guard cannot name still keeps the outer dispatcher name, which is in the
-  // observed set: the run is disqualified, never rewritten from an envelope it cannot read.
-  const unnamed = buildGuard();
-  observeViaToolSearch(unnamed, {
-    result: {
-      details: { tool: { id: 'openclaw:rein-operations:bash', name: 'bash', source: 'openclaw' }, result: { details: {} } },
-    },
+    // The outer params name an unrelated tool while the host envelope names the ballot tool: the envelope
+    // wins, so the guard arms.
+    const real = observeViaToolSearch(buildGuard(), { toolName: dispatcher, params: { id: 'rein_status', args: {} } });
+    assert.equal(real.pendingCount(), 1);
+    assert.ok(send(real));
+
+    // A dispatch whose guest the guard cannot name still keeps the outer dispatcher name, which is in the
+    // observed set: the run is disqualified, never rewritten from an envelope it cannot read.
+    const unnamed = buildGuard();
+    observeViaToolSearch(unnamed, {
+      toolName: dispatcher,
+      result: {
+        details: { tool: { id: 'openclaw:rein-operations:bash', name: 'bash', source: 'openclaw' }, result: { details: {} } },
+      },
+    });
+    assert.equal(send(unnamed), undefined);
+
+    // A dispatcher envelope with no usable host identity or guest outcome arms nothing either.
+    for (const result of [
+      { details: { tool: { name: VOTE_GUARD_TOOL_NAME } } },
+      { details: {} },
+      {},
+      'not an object',
+    ]) {
+      const guard = buildGuard();
+      observeViaToolSearch(guard, { toolName: dispatcher, result });
+      assert.equal(send(guard), undefined, JSON.stringify(result));
+    }
   });
-  assert.equal(send(unnamed), undefined);
 
-  // A `tool_call` envelope with no usable host identity or guest outcome arms nothing either.
-  for (const result of [
-    { details: { tool: { name: VOTE_GUARD_TOOL_NAME } } },
-    { details: {} },
-    {},
-    'not an object',
-  ]) {
-    const guard = buildGuard();
-    observeViaToolSearch(guard, { result });
-    assert.equal(send(guard), undefined, JSON.stringify(result));
-  }
-});
+  test(`a ballot followed by an unnamed ${dispatcher} dispatch is disqualified, never rewritten`, () => {
+    // The dispatcher is in the observed set under either name, so a second call whose guest the guard
+    // cannot name still makes the turn more than a single ballot.
+    const guard = observe(buildGuard());
+    assert.equal(guard.pendingCount(), 1);
+    observeViaToolSearch(guard, {
+      toolName: dispatcher,
+      result: {
+        details: { tool: { id: 'openclaw:core:exec', name: 'exec', source: 'openclaw' }, result: { details: {} } },
+      },
+    });
+    assert.equal(send(guard), undefined);
+  });
+}
 
 // --- Shared store, bound and failure modes --------------------------------------------------------
 
@@ -1123,6 +1149,18 @@ test('the real entry registers the vote guard hooks, matched to the ballot and t
       runId: RUN,
     }),
     'a Tool Search dispatch must arm the registered reply hook',
+  );
+
+  // So does the same dispatch under the OpenClaw 2026.11 dispatcher name.
+  voteArm.handler({
+    toolName: 'dispatch_action',
+    params: { id: VOTE_GUARD_TOOL_NAME },
+    runId: RUN,
+    result: wrappedResult(voteAnswer()),
+  });
+  assert.ok(
+    voteReply({ payload: unsafeFinalPayload(), kind: VOTE_GUARD_FINAL_KIND, channel: VOTE_GUARD_CHANNEL, runId: RUN }),
+    'a dispatch_action dispatch must arm the registered reply hook',
   );
 
   // The live read-then-vote chain round-trips too: one provisional round read, carrying the host's own

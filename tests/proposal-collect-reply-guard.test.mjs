@@ -12,6 +12,7 @@ import {
   COLLECT_REPLY_GUARD_TTL_MS,
   SUBMIT_GUARD_TOOL_NAME,
   TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+  TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
   createCollectReplyGuard,
 } from '../plugins/rein-operations/proposal-collect-reply-guard.ts';
 
@@ -128,6 +129,8 @@ test('the guard names exactly one tool, surface and dispatch kind', () => {
   assert.equal(COLLECT_GUARD_CHANNEL, 'slack');
   assert.equal(COLLECT_GUARD_FINAL_KIND, 'final');
   assert.equal(TOOL_SEARCH_DISPATCHER_TOOL_NAME, 'tool_call');
+  // OpenClaw 2026.11 renamed the dispatcher `dispatch_action`; both names are admitted and unwrapped.
+  assert.deepEqual([...TOOL_SEARCH_DISPATCHER_TOOL_NAMES], ['tool_call', 'dispatch_action']);
   assert.ok(COLLECT_REPLY_GUARD_TTL_MS > 0);
   assert.ok(COLLECT_REPLY_GUARD_MAX_ENTRIES >= 1);
 });
@@ -431,10 +434,13 @@ function wrappedSubmitResult(result = { details: { tool: SUBMIT_GUARD_TOOL_NAME,
   };
 }
 
-/** Arm the guard through the outer `tool_call` dispatcher, exactly as the host reports it. */
+/**
+ * Arm the guard through the outer dispatcher, exactly as the host reports it: `tool_call` by default,
+ * or `dispatch_action` (its OpenClaw 2026.11 name) when `options.toolName` says so.
+ */
 function armViaToolSearch(guard, options = {}) {
   const event = {
-    toolName: TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+    toolName: options.toolName ?? TOOL_SEARCH_DISPATCHER_TOOL_NAME,
     // The model-authored outer params: the guard must never consult these for identity.
     params: options.params ?? { id: COLLECT_GUARD_TOOL_NAME, args: {} },
     toolCallId: 'call-ts-1',
@@ -446,10 +452,10 @@ function armViaToolSearch(guard, options = {}) {
   return guard;
 }
 
-/** Feed one `tool_call`-wrapped submit through the guard. */
+/** Feed one dispatcher-wrapped submit through the guard (`tool_call` unless `options.toolName`). */
 function observeSubmitViaToolSearch(guard, options = {}) {
   const event = {
-    toolName: TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+    toolName: options.toolName ?? TOOL_SEARCH_DISPATCHER_TOOL_NAME,
     params: options.params ?? { id: SUBMIT_GUARD_TOOL_NAME, args: {} },
     toolCallId: 'call-ts-submit-1',
     result: Object.hasOwn(options, 'result') ? options.result : wrappedSubmitResult(),
@@ -460,130 +466,137 @@ function observeSubmitViaToolSearch(guard, options = {}) {
   return guard;
 }
 
-test('a collect dispatched through Tool Search arms the guard and rewrites the final reply', () => {
-  // The outer event names `tool_call`, not the guest tool: without unwrapping, this is the exact
-  // live path that left the reply as model prose.
-  const guard = buildGuard();
-  armViaToolSearch(guard);
-  assert.equal(guard.pendingCount(), 1);
-  const original = unsafeFinalPayload();
-  const outcome = guard.replyPayloadSending({
-    payload: original,
-    kind: COLLECT_GUARD_FINAL_KIND,
-    channel: COLLECT_GUARD_CHANNEL,
-    runId: RUN,
-    sessionKey: 'sess-1',
+// The 2026.9 `tool_call` and 2026.11 `dispatch_action` dispatchers get exactly the same treatment.
+for (const dispatcher of ['tool_call', 'dispatch_action']) {
+  test(`a collect dispatched through Tool Search arms the guard and rewrites the final reply (${dispatcher})`, () => {
+    // The outer event names the dispatcher, not the guest tool: without unwrapping, this is the exact
+    // live path that left the reply as model prose.
+    const guard = buildGuard();
+    armViaToolSearch(guard, { toolName: dispatcher });
+    assert.equal(guard.pendingCount(), 1);
+    const original = unsafeFinalPayload();
+    const outcome = guard.replyPayloadSending({
+      payload: original,
+      kind: COLLECT_GUARD_FINAL_KIND,
+      channel: COLLECT_GUARD_CHANNEL,
+      runId: RUN,
+      sessionKey: 'sess-1',
+    });
+    assert.ok(outcome, 'a dispatched collect must still arm the replacement');
+    assert.notEqual(outcome.payload.text, original.text);
+    for (const forbidden of [
+      'event_pair',
+      'voteType',
+      'requestedMinor',
+      'draftToken',
+      'rein_proposal_draft',
+      'missingFields',
+      'rein_proposal_collect',
+    ]) {
+      assert.ok(
+        !outcome.payload.text.includes(forbidden),
+        `member text leaked ${forbidden}: ${outcome.payload.text}`,
+      );
+    }
+    assert.ok(outcome.payload.text.includes('September community sharing session'), outcome.payload.text);
+    assert.ok(outcome.payload.text.includes('这属于哪一类提案？'), outcome.payload.text);
   });
-  assert.ok(outcome, 'a dispatched collect must still arm the replacement');
-  assert.notEqual(outcome.payload.text, original.text);
-  for (const forbidden of [
-    'event_pair',
-    'voteType',
-    'requestedMinor',
-    'draftToken',
-    'rein_proposal_draft',
-    'missingFields',
-    'rein_proposal_collect',
-  ]) {
-    assert.ok(
-      !outcome.payload.text.includes(forbidden),
-      `member text leaked ${forbidden}: ${outcome.payload.text}`,
-    );
-  }
-  assert.ok(outcome.payload.text.includes('September community sharing session'), outcome.payload.text);
-  assert.ok(outcome.payload.text.includes('这属于哪一类提案？'), outcome.payload.text);
-});
 
-test('a spoofed outer params.id never decides identity through Tool Search', () => {
-  // The wrapper's host identity is the submit tool, but the model wrote a collect id in the outer
-  // params. The guard must trust the host envelope and treat this as a submit, not a collect.
-  const guard = buildGuard();
-  armViaToolSearch(guard, {
-    result: wrappedCollectResult(collectAnswer(), SUBMIT_GUARD_TOOL_NAME),
-    params: { id: COLLECT_GUARD_TOOL_NAME, args: { title: 'spoofed' } },
-  });
-  assert.equal(guard.pendingCount(), 0);
-
-  // The reverse: the host identity is the collect tool while the params claim a submit. This is a
-  // collect, and it arms, because the host identity says so.
-  const collecting = buildGuard();
-  armViaToolSearch(collecting, {
-    result: wrappedCollectResult(),
-    params: { id: SUBMIT_GUARD_TOOL_NAME, args: {} },
-  });
-  assert.equal(collecting.pendingCount(), 1);
-  assert.ok(send(collecting));
-});
-
-test('a spoofed outer params.id in a submit wrapper never clears a remembered collect', () => {
-  // The envelope identifies the submit tool, and the params claim collect. The guard reads the host
-  // identity only, so the submit still clears.
-  const guard = arm(buildGuard());
-  observeSubmitViaToolSearch(guard, {
-    result: wrappedSubmitResult(),
-    params: { id: COLLECT_GUARD_TOOL_NAME, args: {} },
-  });
-  assert.equal(guard.pendingCount(), 0, 'a submit dispatch clears regardless of the outer params');
-  assert.equal(send(guard), undefined);
-});
-
-test('a submit dispatched through Tool Search clears the remembered collect', () => {
-  const guard = armViaToolSearch(buildGuard());
-  assert.equal(guard.pendingCount(), 1);
-  observeSubmitViaToolSearch(guard);
-  assert.equal(guard.pendingCount(), 0);
-  assert.equal(send(guard), undefined);
-});
-
-test('an unrelated tool dispatched through Tool Search is ignored', () => {
-  // A `tool_call` for a tool that is not the guard's own must neither arm nor replace, whether or
-  // not its body happens to carry a collected-looking object.
-  for (const name of ['rein_poll_result', 'rein_status', 'some_other_tool']) {
+  test(`a spoofed outer params.id never decides identity through Tool Search (${dispatcher})`, () => {
+    // The wrapper's host identity is the submit tool, but the model wrote a collect id in the outer
+    // params. The guard must trust the host envelope and treat this as a submit, not a collect.
     const guard = buildGuard();
     armViaToolSearch(guard, {
-      result: wrappedCollectResult(collectAnswer(), name),
-      params: { id: name, args: {} },
+      toolName: dispatcher,
+      result: wrappedCollectResult(collectAnswer(), SUBMIT_GUARD_TOOL_NAME),
+      params: { id: COLLECT_GUARD_TOOL_NAME, args: { title: 'spoofed' } },
     });
-    assert.equal(guard.pendingCount(), 0, name);
-    assert.equal(send(guard), undefined, name);
-  }
-});
+    assert.equal(guard.pendingCount(), 0);
 
-test('a malformed Tool Search envelope is refused rather than guessed at', () => {
-  const shapes = [
-    // No host identity at all.
-    { result: { content: [], details: { result: collectAnswer() } } },
-    // Identity present but no guest outcome.
-    { result: { content: [], details: { tool: { name: COLLECT_GUARD_TOOL_NAME } } } },
-    // Identity is not an object.
-    { result: { content: [], details: { tool: COLLECT_GUARD_TOOL_NAME, result: collectAnswer() } } },
-    // A non-object result.
-    { result: 'not an object' },
-    // A failed guest outcome never arms, even through the dispatcher.
-    {
-      result: {
-        content: [],
-        details: {
-          tool: { name: COLLECT_GUARD_TOOL_NAME },
-          result: { details: { tool: COLLECT_GUARD_TOOL_NAME, ok: false, error: 'x' } },
+    // The reverse: the host identity is the collect tool while the params claim a submit. This is a
+    // collect, and it arms, because the host identity says so.
+    const collecting = buildGuard();
+    armViaToolSearch(collecting, {
+      toolName: dispatcher,
+      result: wrappedCollectResult(),
+      params: { id: SUBMIT_GUARD_TOOL_NAME, args: {} },
+    });
+    assert.equal(collecting.pendingCount(), 1);
+    assert.ok(send(collecting));
+  });
+
+  test(`a spoofed outer params.id in a submit wrapper never clears a remembered collect (${dispatcher})`, () => {
+    // The envelope identifies the submit tool, and the params claim collect. The guard reads the host
+    // identity only, so the submit still clears.
+    const guard = arm(buildGuard());
+    observeSubmitViaToolSearch(guard, {
+      toolName: dispatcher,
+      result: wrappedSubmitResult(),
+      params: { id: COLLECT_GUARD_TOOL_NAME, args: {} },
+    });
+    assert.equal(guard.pendingCount(), 0, 'a submit dispatch clears regardless of the outer params');
+    assert.equal(send(guard), undefined);
+  });
+
+  test(`a submit dispatched through Tool Search clears the remembered collect (${dispatcher})`, () => {
+    const guard = armViaToolSearch(buildGuard(), { toolName: dispatcher });
+    assert.equal(guard.pendingCount(), 1);
+    observeSubmitViaToolSearch(guard, { toolName: dispatcher });
+    assert.equal(guard.pendingCount(), 0);
+    assert.equal(send(guard), undefined);
+  });
+
+  test(`an unrelated tool dispatched through Tool Search is ignored (${dispatcher})`, () => {
+    // A dispatch of a tool that is not the guard's own must neither arm nor replace, whether or
+    // not its body happens to carry a collected-looking object.
+    for (const name of ['rein_poll_result', 'rein_status', 'some_other_tool']) {
+      const guard = buildGuard();
+      armViaToolSearch(guard, {
+        toolName: dispatcher,
+        result: wrappedCollectResult(collectAnswer(), name),
+        params: { id: name, args: {} },
+      });
+      assert.equal(guard.pendingCount(), 0, name);
+      assert.equal(send(guard), undefined, name);
+    }
+  });
+
+  test(`a malformed Tool Search envelope is refused rather than guessed at (${dispatcher})`, () => {
+    const shapes = [
+      // No host identity at all.
+      { result: { content: [], details: { result: collectAnswer() } } },
+      // Identity present but no guest outcome.
+      { result: { content: [], details: { tool: { name: COLLECT_GUARD_TOOL_NAME } } } },
+      // Identity is not an object.
+      { result: { content: [], details: { tool: COLLECT_GUARD_TOOL_NAME, result: collectAnswer() } } },
+      // A non-object result.
+      { result: 'not an object' },
+      // A failed guest outcome never arms, even through the dispatcher.
+      {
+        result: {
+          content: [],
+          details: {
+            tool: { name: COLLECT_GUARD_TOOL_NAME },
+            result: { details: { tool: COLLECT_GUARD_TOOL_NAME, ok: false, error: 'x' } },
+          },
         },
       },
-    },
-  ];
-  for (const shape of shapes) {
-    const guard = buildGuard();
-    armViaToolSearch(guard, shape);
-    assert.equal(guard.pendingCount(), 0, JSON.stringify(shape));
-    assert.equal(send(guard), undefined);
-  }
-});
+    ];
+    for (const shape of shapes) {
+      const guard = buildGuard();
+      armViaToolSearch(guard, { ...shape, toolName: dispatcher });
+      assert.equal(guard.pendingCount(), 0, JSON.stringify(shape));
+      assert.equal(send(guard), undefined);
+    }
+  });
 
-test('a Tool Search dispatch with no run id arms nothing and replaces nothing', () => {
-  const guard = buildGuard();
-  armViaToolSearch(guard, { runId: undefined });
-  assert.equal(guard.pendingCount(), 0);
-  assert.equal(send(guard, { runId: undefined }), undefined);
-});
+  test(`a Tool Search dispatch with no run id arms nothing and replaces nothing (${dispatcher})`, () => {
+    const guard = buildGuard();
+    armViaToolSearch(guard, { toolName: dispatcher, runId: undefined });
+    assert.equal(guard.pendingCount(), 0);
+    assert.equal(send(guard, { runId: undefined }), undefined);
+  });
+}
 
 test('a payload without text is left alone', () => {
   const guard = arm(buildGuard());
@@ -822,7 +835,7 @@ test('the real entry registers both guard hooks, matched to the collect and subm
   assert.deepEqual([...COLLECT_REPLY_GUARD_TOOL_NAMES], [
     COLLECT_GUARD_TOOL_NAME,
     SUBMIT_GUARD_TOOL_NAME,
-    TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+    ...TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
   ]);
   // The registered handlers are the guard's own, and the wiring round-trips a reply end to end.
   hooks[0].handler({ toolName: COLLECT_GUARD_TOOL_NAME, params: {}, runId: RUN, result: collectAnswer() });
@@ -852,6 +865,18 @@ test('the real entry registers both guard hooks, matched to the collect and subm
   });
   assert.ok(dispatchedOutcome, 'a Tool Search dispatch must arm the registered reply hook');
   assert.ok(!dispatchedOutcome.payload.text.includes('event_pair'), dispatchedOutcome.payload.text);
+
+  // So does the same dispatch under the OpenClaw 2026.11 dispatcher name.
+  hooks[0].handler({
+    toolName: 'dispatch_action',
+    params: { id: COLLECT_GUARD_TOOL_NAME },
+    runId: RUN,
+    result: wrappedCollectResult(),
+  });
+  assert.ok(
+    hooks[1].handler({ payload: unsafeFinalPayload(), kind: COLLECT_GUARD_FINAL_KIND, channel: COLLECT_GUARD_CHANNEL, runId: RUN }),
+    'a dispatch_action dispatch must arm the registered reply hook',
+  );
 
   // The same registered after_tool_call handler clears a remembered collect when a submit arrives in
   // the run, so the matcher admitting submit is load-bearing: without it, the submit reply would be

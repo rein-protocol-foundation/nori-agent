@@ -96,6 +96,7 @@ import type {
   PluginHookReplyPayloadSendingResult,
   PluginHookToolContext,
 } from 'openclaw/plugin-sdk/plugin-entry';
+import { DISPATCH_TOOL_NAMES, isDispatchToolName } from './tool-search-dispatch.ts';
 
 /** The ballot tool this guard observes and may rewrite the reply of. */
 export const VOTE_GUARD_TOOL_NAME = 'rein_poll_vote';
@@ -105,6 +106,11 @@ export const VOTE_GUARD_TOOL_NAME = 'rein_poll_vote';
  * `result.details.tool`, so admitting the dispatcher to the matcher arms nothing by itself.
  */
 export const TOOL_SEARCH_DISPATCHER_TOOL_NAME = 'tool_call';
+/**
+ * Both names the host reports for that dispatcher: `tool_call` through OpenClaw 2026.9 and
+ * `dispatch_action` from 2026.11. The matcher admits both and both are unwrapped the same way.
+ */
+export const TOOL_SEARCH_DISPATCHER_TOOL_NAMES = Object.freeze([...DISPATCH_TOOL_NAMES]);
 /**
  * The round-read tool a single ballot may follow in the same run. Case 6 asks a director to approve a
  * candidate by its spoken title, and the title-to-id mapping comes from a round read, so this one read
@@ -150,7 +156,7 @@ export const VOTE_REPLY_GUARD_TOOL_NAMES = Object.freeze([
   VOTE_GUARD_TOOL_NAME,
   ...VOTE_REPLY_GUARD_PREPARATORY_TOOL_NAMES,
   ...VOTE_REPLY_GUARD_OTHER_TOOL_NAMES,
-  TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+  ...TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
 ]);
 /** The one transport surface this guard rewrites on. */
 export const VOTE_GUARD_CHANNEL = 'slack';
@@ -372,7 +378,7 @@ const readAnswer = (result: unknown): Record<string, unknown> | null => {
  * from it, when the observation is a Tool Search dispatch.
  *
  * On a live Gateway the observed tools run through Tool Search: the host exposes one outer dispatcher
- * literally named `tool_call`, and the guest runs inside it. The outer event's `toolName` is therefore
+ * named `tool_call` (`dispatch_action` from OpenClaw 2026.11), and the guest runs inside it. The outer event's `toolName` is therefore
  * the dispatcher's, and the model-authored `params` may name any tool at all, so the identity of what
  * ran is taken only from the host's own body. That body is `{ ...controlResult, details: callResult }`,
  * and `callResult` is `{ tool: { id, name, source }, result }` where `tool` comes from the catalog
@@ -575,7 +581,7 @@ export function createVoteReplyGuard(options?: VoteReplyGuardOptions): VoteReply
       // guard cannot unwrap keeps the outer `tool_call` name, and because the dispatcher is in the
       // observed set that unnamed guest still disqualifies the run.
       const dispatched =
-        observedToolName === TOOL_SEARCH_DISPATCHER_TOOL_NAME
+        isDispatchToolName(observedToolName)
           ? unwrapToolSearchDispatch(event.result)
           : null;
       const toolName = dispatched ? dispatched.toolName : observedToolName;

@@ -260,24 +260,28 @@ test('Router Console publication keeps the host runBudget and its omission', () 
     'defaults stay implicit, so later default changes still apply');
 });
 
-test('a compact tool_call dispatch counts once, including dispatches that never reach a target', async () => {
-  const h = harness(config({ runBudget: { maxToolCalls: 4 } }));
-  const hook = (toolName, toolCallId, error) => h.r.beforeToolCall({ toolName, params: {}, toolCallId }, ctx())
-    .then(blocked => { if (!blocked) h.r.afterToolCall({ toolName, params: {}, runId: 'r1', toolCallId, ...(error ? { error } : {}) }, ctx()); return blocked; });
-  // Two successful dispatches: the nested target uses the dispatch's credit.
-  for (const n of [1, 2]) {
-    assert.equal(await h.r.beforeToolCall({ toolName: 'tool_call', params: {}, toolCallId: `call_${n}` }, ctx()), undefined);
-    assert.equal(await hook('rein_continuation', `tool_search_code:call${n}:rein_continuation:${n}`), undefined);
-    h.r.afterToolCall({ toolName: 'tool_call', params: {}, runId: 'r1', toolCallId: `call_${n}` }, ctx());
-  }
-  // Unknown-id dispatches fail before any target hook: each still counts.
-  assert.equal(await hook('tool_call', 'call_3', 'Unknown tool id'), undefined);
-  assert.equal(await hook('tool_call', 'call_4', 'Unknown tool id'), undefined);
-  const blocked = await hook('tool_call', 'call_5', 'Unknown tool id');
-  assert.match(blocked.blockReason, /tool-call limit/);
-  // Code-mode nested calls without a dispatch credit count individually.
-  const code = harness(config({ runBudget: { maxToolCalls: 2 } }));
-  assert.equal(await code.r.beforeToolCall({ toolName: 'exec', params: {}, toolCallId: 'tool_search_code:x:exec:1' }, ctx()), undefined);
-  assert.equal(await code.r.beforeToolCall({ toolName: 'exec', params: {}, toolCallId: 'tool_search_code:x:exec:2' }, ctx()), undefined);
-  assert.ok(await code.r.beforeToolCall({ toolName: 'exec', params: {}, toolCallId: 'tool_search_code:x:exec:3' }, ctx()));
-});
+// OpenClaw 2026.9 dispatches through `tool_call` and nests the target as `tool_search_code:<parent>:…`;
+// 2026.11 renamed the dispatcher `dispatch_action` and nests the target as `tool_call:<parent>:…`.
+for (const [dispatcher, nested] of [['tool_call', 'tool_search_code'], ['dispatch_action', 'tool_call']]) {
+  test(`a compact ${dispatcher} dispatch counts once, including dispatches that never reach a target`, async () => {
+    const h = harness(config({ runBudget: { maxToolCalls: 4 } }));
+    const hook = (toolName, toolCallId, error) => h.r.beforeToolCall({ toolName, params: {}, toolCallId }, ctx())
+      .then(blocked => { if (!blocked) h.r.afterToolCall({ toolName, params: {}, runId: 'r1', toolCallId, ...(error ? { error } : {}) }, ctx()); return blocked; });
+    // Two successful dispatches: the nested target uses the dispatch's credit.
+    for (const n of [1, 2]) {
+      assert.equal(await h.r.beforeToolCall({ toolName: dispatcher, params: {}, toolCallId: `call_${n}` }, ctx()), undefined);
+      assert.equal(await hook('rein_continuation', `${nested}:call${n}:rein_continuation:${n}`), undefined);
+      h.r.afterToolCall({ toolName: dispatcher, params: {}, runId: 'r1', toolCallId: `call_${n}` }, ctx());
+    }
+    // Unknown-id dispatches fail before any target hook: each still counts.
+    assert.equal(await hook(dispatcher, 'call_3', 'Unknown tool id'), undefined);
+    assert.equal(await hook(dispatcher, 'call_4', 'Unknown tool id'), undefined);
+    const blocked = await hook(dispatcher, 'call_5', 'Unknown tool id');
+    assert.match(blocked.blockReason, /tool-call limit/);
+    // Nested calls without a dispatch credit count individually.
+    const code = harness(config({ runBudget: { maxToolCalls: 2 } }));
+    assert.equal(await code.r.beforeToolCall({ toolName: 'exec', params: {}, toolCallId: `${nested}:x:exec:1` }, ctx()), undefined);
+    assert.equal(await code.r.beforeToolCall({ toolName: 'exec', params: {}, toolCallId: `${nested}:x:exec:2` }, ctx()), undefined);
+    assert.ok(await code.r.beforeToolCall({ toolName: 'exec', params: {}, toolCallId: `${nested}:x:exec:3` }, ctx()));
+  });
+}
