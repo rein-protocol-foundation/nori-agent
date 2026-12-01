@@ -62,10 +62,13 @@ for (const [label, text] of [
   ['fractional long Retry-After from an HTTP date', '429 Too Many Requests; Retry-After: 900.25 seconds'],
   ['unrepresentable Retry-After', '429 Too Many Requests; Retry-After: Infinity seconds'],
   ['rate limit naming an api key', '429 rate limit for api key exceeded; Retry-After: 900 seconds'],
+  // OpenClaw anchors its billing head check on the raw message, which starts with the status.
+  ['status-led billing words without a billing phrase', '429 Billing error: account suspended; Retry-After: 3600 seconds'],
   ['Gemini quota naming billing details', '429 You exceeded your current quota, please check your plan and billing details; Retry-After: 3600 seconds'],
   ['free-tier daily limit naming credits', '429 Rate limit exceeded: free-models-per-day. Add 10 credits to unlock more; Retry-After: 40000 seconds'],
 ]) test(`presents a long upstream retry window as a usage-limit window: ${label}`, () => {
-  const original = message(text, { errorCode: '429', errorType: undefined });
+  const original = message(text, { errorCode: '429', errorType: undefined,
+    ...(label.startsWith('Gemini') ? { errorBody: '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED"}}' } : {}) });
   const normalized = normalizeQuotaWindowError(original);
   assert.notEqual(normalized, original);
   assert.equal(normalized.errorMessage, longWindow);
@@ -88,11 +91,14 @@ for (const [label, text, overrides] of [
   ['long window with insufficient_quota', '429 insufficient_quota: You exceeded your current quota; Retry-After: 3600 seconds'],
   ['long window with extra usage', '429 You are out of extra usage; Retry-After: 3600 seconds'],
   ['long window with budget exhaustion', '429 out of budget; Retry-After: 86400 seconds'],
-  ['long window with a billing error head', '429 Billing error: account suspended; Retry-After: 3600 seconds'],
   ['long window with payment required', '429 payment required; Retry-After: 3600 seconds'],
   ['402 with a long Retry-After', '402 Payment Required; Retry-After: 3600 seconds', { errorCode: '402' }],
   ['server error with a long Retry-After', '503 Service Unavailable; Retry-After: 3600 seconds', { errorCode: '503' }],
   ['Retry-After text that is not the projected suffix', '429 retry-after: 3600 seconds, said the body'],
+  ['billing head in the error body', '429 Too Many Requests; Retry-After: 3600 seconds', { errorBody: '{"error":{"message":"Billing: please upgrade your plan"}}' }],
+  ['credit refusal in the error body', '429 Too Many Requests; Retry-After: 3600 seconds', { errorBody: '{"error":{"message":"Insufficient credit, please purchase more"}}' }],
+  ['billing error in a raw error body', '429 Too Many Requests; Retry-After: 3600 seconds', { errorBody: 'Billing error: your subscription has lapsed' }],
+  ['billing phrase in the error type', '429 Too Many Requests; Retry-After: 3600 seconds', { errorType: 'insufficient_quota' }],
 ]) test(`keeps native handling: ${label}`, () => {
   const original = message(text, { errorCode: '429', errorType: undefined, ...overrides });
   assert.equal(normalizeLongRetryWindowError(original), original);

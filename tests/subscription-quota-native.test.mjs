@@ -25,7 +25,7 @@ function native(fixture, args) {
     return JSON.parse(result.stdout.slice(result.stdout.indexOf('{')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-const BILLING_DIGEST = 'e4e465be0607f255ab97a4b9353208adbfd82af3e3790e9508312fef4d77165e';
+const BILLING_DIGEST = '3376b9a5204d2f93ff8133e447f412e71dd90c540988df0386cf7274d115d861';
 const run = (text, mode, fallback = '') => native('quota-retry-native.ts', [text, mode, fallback]);
 
 test('unnormalized Magpie quota rest reproduces the half-hour same-model wait', { timeout: 55000 }, () => {
@@ -75,12 +75,21 @@ for (const text of ['429 余额不足; Retry-After: 3600 seconds', '429 monthly 
   });
 }
 
-// plugins/rein-router/quota.mjs BILLING_EVIDENCE and BILLING_HEAD mirror these upstream
-// definitions. Any upstream edit changes this digest: re-sync the mirror, then update it.
+// plugins/rein-router/quota.mjs mirrors these upstream definitions: the billing list and
+// the constants it names, BILLING_ERROR_HEAD_RE, isBillingErrorMessage, the failover
+// detail extraction and the 402 markers. Any upstream edit changes this digest: re-sync the mirror, then update it.
 test('the mirrored OpenClaw billing evidence matches the pinned upstream definitions', () => {
-  const source = readFileSync(new URL('../vendor/openclaw/src/agents/failover/message-patterns.ts', import.meta.url), 'utf8');
-  const list = source.slice(source.indexOf('  billing: ['), source.indexOf('  authPermanent:'));
-  const head = /const BILLING_ERROR_HEAD_RE =[^;]+;/.exec(source)?.[0];
-  assert.ok(list.length > 100 && head, 'upstream billing definitions not found');
-  assert.equal(createHash('sha256').update(list).update(head).digest('hex'), BILLING_DIGEST);
+  const read = path => readFileSync(new URL(`../vendor/openclaw/src/agents/failover/${path}`, import.meta.url), 'utf8');
+  const source = read('message-patterns.ts');
+  const parts = [
+    source.slice(source.indexOf('  billing: ['), source.indexOf('  authPermanent:')),
+    ...['ZAI_BILLING_CODE_1311_RE', 'VOLCENGINE_INVALID_SUBSCRIPTION_RE', 'BILLING_ERROR_HARD_402_RE', 'BILLING_ERROR_HEAD_RE']
+      .map(name => new RegExp(`const ${name} =[^;]+;`).exec(source)?.[0]),
+    /export function isBillingErrorMessage[\s\S]*?\n}\n/.exec(source)?.[0],
+    read('signal-details.ts'),
+    ...['RAW_402_MARKER_RE', 'BARE_LEADING_402_RE'].map(name => new RegExp(`const ${name} =[^;]+;`).exec(read('classification-rules.ts'))?.[0]),
+  ];
+  assert.ok(parts.every(part => typeof part === 'string' && part.length > 20), 'upstream billing definitions not found');
+  const digest = parts.reduce((hash, part) => hash.update(part).update('\0'), createHash('sha256')).digest('hex');
+  assert.equal(digest, BILLING_DIGEST);
 });

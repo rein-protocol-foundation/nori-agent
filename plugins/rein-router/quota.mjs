@@ -10,15 +10,18 @@ const BILLING_OR_AUTH = /\b(?:credits?|balance|payment|billing|unauthori[sz]ed|a
 // OpenClaw's provider-error projection appends the response's Retry-After header,
 // in seconds that may be fractional (HTTP-date, retry-after-ms) or Infinity.
 const RETRY_AFTER_SUFFIX = /;\s*Retry-After:\s*(\d{1,16}(?:\.\d{1,9})?|Infinity)\s*seconds\s*$/i;
-// OpenClaw's billing evidence (src/agents/failover/message-patterns.ts: the
-// billing list and BILLING_ERROR_HEAD_RE). Bare words such as "billing" are not
-// evidence: Gemini's quota 429 says "check your plan and billing details". A billing refusal is already
-// final natively and also cools down the shared gateway key: it is never a
-// usage window. tests/subscription-quota-native.test.mjs checks this against
-// the pinned upstream billing corpus.
+// OpenClaw's billing evidence, mirrored from src/agents/failover/message-patterns.ts
+// (the billing list, BILLING_ERROR_HEAD_RE and isBillingErrorMessage's keyword gate) and
+// applied to the same candidates as src/agents/failover/signal-details.ts: the message,
+// type, code and the body's nested message/param/code/type/error/detail/body strings.
+// Where the mirror differs it is broader (no Markdown exemption, no candidate cap), so a
+// billing refusal always keeps native handling: final, with a shared-key cooldown.
+// Bare words such as "billing" are not evidence: Gemini's quota 429 says "check your plan
+// and billing details". tests/subscription-quota-native.test.mjs pins the upstream source
+// by digest and runs the upstream billing corpus in the message and the body.
 const BILLING_EVIDENCE = [
   /payment required/i, /insufficient credits/i, /available balance/i, /credit balance/i,
-  /["']?(?:status|code)["']?\s*[:=]\s*402\b|\bhttp\s*402\b|\berror(?:\s+code)?\s*[:=]?\s*402\b/i,
+  /["']?(?:status|code)["']?\s*[:=]\s*402\b|\bhttp\s*402\b|\berror(?:\s+code)?\s*[:=]?\s*402\b|^\s*402\s+payment/i,
   /\b(?:got|returned|received)\s+(?:a\s+)?402\b(?!\s+records\b)/i,
   /used\s+all\s+available\s+credits/i, /(?:monthly\s+)?spend(?:ing)?\s+limit/i, /insufficient[_ ]quota/i,
   /\b(?:go|free)usagelimiterror\b/i, /out of budget/i, /plans & billing/i, /insufficient[_ ]balance/i,
@@ -29,7 +32,38 @@ const BILLING_EVIDENCE = [
   /\bmodel\b.*\bnot\s+available\b.*\bcurrent\s+plan\b/i,
 ];
 const BILLING_HEAD = /^(?:error[:\s-]+)?billing(?:\s+error)?(?:[:\s-]+|$)|^(?:error[:\s-]+)?(?:credit balance|insufficient credits?|payment required|http\s*402\b)/i;
-const STATUS_PREFIX = /^\s*(?:error[:\s-]+)?(?:http\s*)?429\b[:\s-]*/i;
+const BILLING_HEAD_KEYWORD = /upgrade|credits|payment|purchase|subscription|plan/i;
+// OpenClaw sends any text with a 402 marker (classification-rules.ts RAW_402_MARKER_RE and
+// BARE_LEADING_402_RE) to its 402 classifier, which mostly answers billing. Treat them all
+// as billing here: a 402 marker never becomes a usage window.
+const PAYMENT_402_MARKER = /["']?(?:status|code)["']?\s*[:=]\s*402\b|\bhttp\s*402\b|\berror(?:\s+code)?\s*[:=]?\s*402\b|\b(?:got|returned|received)\s+(?:a\s+)?402\b|^\s*(?:error[:\s-]+)?(?:http\s*)?402\b/i;
+const isBillingText = text => PAYMENT_402_MARKER.test(text) || BILLING_EVIDENCE.some(pattern => pattern.test(text)) ||
+  (BILLING_HEAD.test(text) && BILLING_HEAD_KEYWORD.test(text));
+function billingCandidates(message) {
+  const candidates = [], seen = new Set();
+  const collect = (value, depth) => {
+    if (candidates.length >= 64 || depth > 8 || value === undefined || value === null) return;
+    if (typeof value === 'number' || typeof value === 'boolean') return void candidates.push(String(value));
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) return;
+      candidates.push(trimmed);
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try { collect(JSON.parse(trimmed), depth + 1); } catch {}
+      }
+      return;
+    }
+    if (typeof value !== 'object' || Array.isArray(value) || seen.has(value)) return;
+    seen.add(value);
+    for (const key of ['message', 'param', 'code', 'type', 'error', 'detail', 'body']) collect(value[key], depth + 1);
+  };
+  collect(message.errorMessage, 0);
+  collect(errorTypeOf(message), 0);
+  if (typeof message.errorCode === 'string' && message.errorCode.length <= 256) collect(message.errorCode, 0);
+  if (typeof message.errorBody === 'string' && message.errorBody.length <= 16384) collect(message.errorBody, 0);
+  else if (message.errorBody && typeof message.errorBody === 'object') collect(message.errorBody, 0);
+  return candidates;
+}
 // Magpie re-serves a resting member's refusal without asking its vendor and
 // sets Retry-After to the end of its own rest, not to the vendor's reset.
 const MAGPIE_ALLOWANCE_REST = /\(out of its allowance: not asked again before \d{1,2}:\d{2}\)/i;
@@ -81,10 +115,7 @@ export function normalizeLongRetryWindowError(message) {
       message.errorMessage === INCLUDED_QUOTA_MESSAGE) return message;
   const retryAfter = RETRY_AFTER_SUFFIX.exec(message.errorMessage);
   const long = retryAfter ? Number(retryAfter[1]) > SHORT_RETRY_WINDOW_SECONDS : MAGPIE_ALLOWANCE_REST.test(message.errorMessage);
-  const body = typeof message.errorBody === 'string' ? message.errorBody.slice(0, 16384) : '';
-  const evidence = `${errorTypeOf(message)} ${message.errorCode ?? ''} ${message.errorMessage} ${body}`;
-  if (!long || BILLING_EVIDENCE.some(pattern => pattern.test(evidence)) ||
-      [message.errorMessage, message.errorMessage.replace(STATUS_PREFIX, '')].some(text => BILLING_HEAD.test(text.trim()))) return message;
+  if (!long || billingCandidates(message).some(isBillingText)) return message;
   return { ...message, errorMessage: LONG_RETRY_WINDOW_MESSAGE, errorCode: '429', errorType: 'rate_limit_error',
     errorBody: JSON.stringify({ error: { code: 'upstream_retry_window_exceeded',
       type: 'rate_limit_error', message: LONG_RETRY_WINDOW_MESSAGE } }) };

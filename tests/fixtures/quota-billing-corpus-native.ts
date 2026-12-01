@@ -17,12 +17,17 @@ const regressions: string[] = [];
 for (const row of [...billingCases, ...legacyBillingACases, ...legacyBillingBCases] as Array<{ id: string; signal: { message?: unknown } }>) {
   const text = row.signal.message;
   if (typeof text !== 'string' || !text.trim()) continue;
-  for (const [variant, errorMessage] of [
-    ['retry-after', `429 ${text}; Retry-After: 3600 seconds`],
-    ['magpie-rest', `429 ${text} (out of its allowance: not asked again before 7:05)`],
-  ]) {
+  const generic = '429 Too Many Requests; Retry-After: 3600 seconds';
+  for (const [variant, errorMessage, errorBody] of [
+    ['retry-after', `429 ${text}; Retry-After: 3600 seconds`, undefined],
+    ['magpie-rest', `429 ${text} (out of its allowance: not asked again before 7:05)`, undefined],
+    // OpenClaw's provider projection carries the HTTP body; classification reads its fields.
+    ['body-json', generic, JSON.stringify({ error: { message: text } })],
+    ['body-raw', generic, text],
+  ] as const) {
     checked++;
     const message = { role: 'assistant', content: [], stopReason: 'error', errorMessage, errorCode: '429',
+      ...(errorBody === undefined ? {} : { errorBody }),
       api: 'openai-completions', provider: 'rein-magpie', model: 'general', usage: { input: 0, output: 0 }, timestamp: 1 };
     if (reasonOf(message) !== 'billing') continue;
     billing++;

@@ -652,11 +652,16 @@ empty `fallbackRoutes` list the turn ends within seconds and shows the normalize
 the retry decision only, not the fallback runner. Throttles of 60 seconds or less keep their
 bounded same-model retry. A 429 with a `Retry-After` of 61 seconds up to the lane budget used to
 be waited out and could succeed; it now fails at once unless a fallback is configured. 402s,
-other statuses and any message with OpenClaw's billing evidence keep their native handling.
-Billing stays final and still cools down the shared key. `tests/subscription-quota-native.test.mjs`
-runs these cases through the pinned OpenClaw classifier and retry controller. It also checks that
-every message in the pinned upstream billing corpus stays `billing` when it arrives as a
-long-window 429.
+other statuses and any error with OpenClaw's billing evidence, in its message, type, code or body
+fields, keep their native handling. Billing stays final and still cools down the shared key. The
+mirror of that evidence is deliberately broader than OpenClaw in a few places. It has no Markdown
+exemption, and it treats every 402 marker as billing. It also keeps "insufficient <word>
+balance", which OpenClaw treats as a rate limit at 429. These cases keep the native wait rather
+than risk losing billing. `tests/subscription-quota-native.test.mjs` runs the cases above through
+the pinned OpenClaw classifier and retry controller. It also places every message from the pinned
+upstream billing corpus in a long-window 429's message and body, and checks it stays `billing`. A
+digest of the mirrored upstream source makes any upstream change fail until the mirror is
+re-synced.
 
 Magpie's own failover runs inside the gateway: a request moves to the next account or key of the
 same member, and then to a provider's `fallback` list. The Router excludes every model of a
