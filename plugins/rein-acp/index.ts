@@ -59,6 +59,7 @@ export default definePluginEntry({
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
         api.on('reply_payload_sending', continuation.reviewedReplySending);
+        api.on('message_sending', continuation.reportedFollowUpSending);
         api.on('after_tool_call', continuation.afterToolCall);
         api.on('gateway_start', continuation.gatewayStart);
         api.on('gateway_stop', continuation.gatewayStop);

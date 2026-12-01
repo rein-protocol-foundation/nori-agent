@@ -425,6 +425,23 @@ the report waiting until a human chooses one of the exits above.
 A receipt that arrives while another writer changes the Flow is saved on the
 latest revision, as long as the report identity still matches.
 
+Super Agent posts the reviewed text itself, and the review turn returns
+`NO_REPLY`. A native wake can still start another model turn in the same session,
+for example the requester-settle wake after a yielded run. Its plain-text answer
+would repeat the conclusion (#298). The `message_sending` hook therefore cancels a
+Slack message in that session while a managed report owns the conclusion. It
+applies only when all of the following hold:
+
+- The report has a receipt or is still awaiting one.
+- It was created after the last human turn started.
+- It is less than 30 minutes old.
+- No human turn in the session is active, or ended after the report within the
+  last two minutes.
+- No other Flow in the session still needs a model-written report.
+
+Human replies, other sessions, other conversations and other accounts are
+unaffected.
+
 Run `node scripts/verify-acp-settlement.mjs --slack-report-restart` to exercise
 two real local Gateway processes with synthetic Slack. The first receives a
 thread rejection and loses the channel acknowledgement. The second reads the
