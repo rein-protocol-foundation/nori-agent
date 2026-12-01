@@ -29,12 +29,18 @@ if (magpieSource) {
 }
 const temp = mkdtempSync(join(tmpdir(), 'rein-subscription-probe-'));
 const requests = [];
+// OpenClaw 2026.11 adds one internal plan-completion-check follow-up after a tool-using
+// user turn (attempt-stream-prepare.ts); it is not part of the routed tool round trip.
+const isCompletionCheck = request => JSON.stringify(request.messages?.at(-1)?.content ?? '').includes('Continue unfinished work from the current results');
 const decisions = [];
 const traces = new Map();
 const markerFor = request => {
   const message = request.messages?.findLast(m => m.role === 'user' && /CASE_[A-Z_]+/.test(JSON.stringify(m.content)));
   return JSON.stringify(message?.content)?.match(/CASE_[A-Z_]+/)?.[0];
 };
+// OpenClaw 2026.11 renamed the compact Tool Search dispatcher tool_call -> dispatch_action;
+// the synthetic model calls whichever dispatcher the request actually offers.
+const dispatcherName = request => (request.tools ?? []).some(t => (t.function?.name ?? t.name) === 'dispatch_action') ? 'dispatch_action' : 'tool_call';
 const server = createServer(async (req, res) => {
   if (req.method === 'GET') {
     if (req.url === '/v1/models') {
@@ -85,7 +91,7 @@ const server = createServer(async (req, res) => {
   const toolResult = request.messages.slice(lastUser + 1).some(m => m.role === 'tool');
   const delta = toolResult ? { role: 'assistant', content: `OK ${marker}` } :
     { role: 'assistant', tool_calls: [{ index: 0, id: `call_${marker}`, type: 'function',
-      function: { name: 'tool_call', arguments: JSON.stringify({ id: 'rein_probe_echo', args: { marker } }) } }] };
+      function: { name: dispatcherName(request), arguments: JSON.stringify({ id: 'rein_probe_echo', args: { marker } }) } }] };
   res.writeHead(200, { 'content-type': 'text/event-stream', 'x-magpie-provider': 'fixture', 'x-magpie-model': request.model });
   const event = { id: 'synthetic-subscription-probe', object: 'chat.completion.chunk', created: 1,
     model: magpieSource ? `${request.model}-vendor-snapshot` : request.model, choices: [{ index: 0, delta, finish_reason: null }] };
@@ -211,7 +217,7 @@ try {
   const expected = { CASE_AUTO: 'fixture/google:none', CASE_CLAUDE: 'fixture/claude:high', CASE_OPENAI: 'fixture/openai:medium',
     CASE_BAILIAN: 'fixture/bailian:medium', CASE_GOOGLE: 'fixture/google:none', CASE_CODE: 'fixture/claude:high' };
   for (const [marker, model] of Object.entries(expected)) {
-    const calls = requests.filter(request => markerFor(request) === marker);
+    const calls = requests.filter(request => markerFor(request) === marker && !isCompletionCheck(request));
     assert.equal(calls.length, 2, `${marker} must execute native tool round trip; ${JSON.stringify(calls.map(c => c.model))}\n${output.slice(-8000)}`);
     const [rawModel, effort] = model.slice('fixture/'.length).split(':');
     assert.ok(calls.every(request => request.model === (magpieSource ? rawModel : model)), `${marker} selected wrong route: ${calls.map(c => c.model)}`);
@@ -222,7 +228,14 @@ try {
     assert.match(JSON.stringify(toolResult.content), new RegExp(`${marker}.*agent:main:discord:channel:100000000000000002`),
       `${marker} tool did not run with the native Discord requester context`);
   }
-  assert.equal(decisions.length, magpieSource ? 4 : 5, 'Manual model selection must bypass the real decision runtime');
+  // Semantic check (count-free: 2026.11's internal plan-completion follow-ups and decision
+  // timing differ from 2026.9): manual selections never reach the real decision runtime, and
+  // every auto-routed case does.
+  const decisionMarkers = decisions.map(d => String(d.state?.currentRequest ?? '').match(/CASE_[A-Z_]+/)?.[0]);
+  for (const manual of ['CASE_CLAUDE', 'CASE_OPENAI', 'CASE_BAILIAN', 'CASE_GOOGLE'])
+    assert.ok(!decisionMarkers.includes(manual), `Manual model selection must bypass the real decision runtime: ${manual}`);
+  for (const routed of magpieSource ? ['CASE_AUTO', 'CASE_CODE', 'CASE_FALLBACK'] : ['CASE_AUTO', 'CASE_CODE', 'CASE_AUTH_FALLBACK', 'CASE_FALLBACK'])
+    assert.ok(decisionMarkers.includes(routed), `Auto route did not consult the decision runtime: ${routed}; ${JSON.stringify(decisionMarkers)}`);
   const authFallback = requests.filter(request => markerFor(request) === 'CASE_AUTH_FALLBACK');
   assert.equal(authFallback[0]?.model, magpieSource ? 'claude' : 'fixture/claude:high');
   assert.equal(authFallback.at(-1)?.model, magpieSource ? 'openai' : 'fixture/openai:medium', `Upstream auth failure poisoned the shared gateway key:\n${output.slice(-12000)}`);
