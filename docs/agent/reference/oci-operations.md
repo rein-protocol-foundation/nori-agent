@@ -30,6 +30,48 @@
 4. **检查 continuation 的状态**（只读）：`runtime/openclaw/rein-acp/continuation.sqlite` 的 `flows` 表里有没有 `waiting` 的 Flow，`spawns` 表里有没有未结算的 run。终态 Flow 不会被唤醒（#282），waiting 的 Flow 最多只会被唤醒一次。
 5. **重启。** 重启后跑 `check-token-burn.sh 15` 和 `check-wake-282.sh`，并把时间（PST）、数字和做过的操作报告给主线程。
 
+## 线上配置改动：热重载会重启渠道账号（OpenClaw 2026.11.13）
+
+本节由 #264 / #369 在 2026-12-01 加入。证据来自固定版本的源码和当晚的线上日志。
+
+### 哪些改动会重启渠道账号
+
+| 配置路径 | 2026.11.13 的处理 | 渠道账号 |
+| --- | --- | --- |
+| `plugins.*`、`plugins.entries.<id>`、`plugins.load` | 热重载，执行 `reloadPlugins`、`disposeMcpRuntimes` | 通常会让 Slack 重启（`reason: plugin-reload`），因为 Slack 有 native commands。被替换的渠道插件也会重启 |
+| `channels.slack.*`：新增一个频道键（例如 `channels.slack.channels.C123`） | 热重载 | 整个 Slack 渠道重启 |
+| `channels.slack.*`：只改已有条目的叶子字段（`enabled`、`requireMention`、`users`、`allowBots`、`systemPrompt`、`tools` 等） | 不重启，下一条消息时读取新配置 | 不重启 |
+| `channels.feishu.*` | 热重载 | 只重启 Feishu/Lark |
+| `messages.queue` | 无需动作 | 不重启 |
+
+### 重启期间会发生什么
+
+- **Socket 断开再重连。** Slack 渠道重启时，会先关闭 socket-mode 连接再重新建立。替换前，网关要等已接收的工作做完（日志里会出现 `Waiting for admitted plugin cleanup…` 和 `Plugin retained references (queued)…`），每轮最多等 60 秒。
+- **已确认的事件不会丢。** 已写入持久 ingress 队列并向 Slack 确认过的事件，重启后会补处理。
+- **断开期间的事件不确定。** 没有 socket 的那段时间里 Slack 发来的事件，能不能补上要看 Slack 自己的重投。仓库代码里没有保证。
+- **当晚的实际情况：**
+  - 07:43 PST 的 `plugins.*` 写入：Slack 在约 0.5 秒内重连。
+  - 10:40 PST 写入 `channels.slack.*` 加 `plugins.entries.*`：主线程卡了 22.5 秒（`channels.slack.start-account-handoff`），一条 app_mention 晚了 67 秒才到。
+  - 用 `conversations.history` 只读检查了 Nori 所在的全部 20 个频道，覆盖 07:43、09:46、10:14–10:36、10:40、10:47 这些窗口。这些窗口里没有真实用户发消息，因此没有消息丢失。
+
+### 规则
+
+1. **会重启渠道账号的改动一律走计划内重启。** 包括 `plugins.*`、在 `channels.slack.channels` 里新增频道，以及任何会重启 Slack 的写入。不要依赖热重载。
+2. **计划内重启的步骤：**
+   - 先挑一个安静的时间段；
+   - 持更新器锁，备份到带日期的目录；
+   - `systemctl stop nori-slack` → 写入配置（属主不变，0600）→ `systemctl start nori-slack`；
+   - 网关就绪后，先在 `#rein-agent-test` 发一条基线消息，确认能收到回复；
+   - 前后都跑 `check-token-burn.sh` 和 `check-wake-282.sh`。
+3. **回滚用同样的方式：** stop → 还原备份 → start，然后再发一条基线消息。
+4. **查 Slack 入站被丢弃的原因要看文件日志，不要看 journal。** 原因写在 `runtime/openclaw/logs/openclaw-<日期>.log` 的 `slack-auto-reply` 模块里：`"Slack inbound event rejected during preparation"`，`reason` 字段说明是哪道门拦下的。journal 里只有 app_mention 的 `Inbound` 行。
+
+### 测试 harness 的消息算作 bot 消息
+
+- **为什么会被丢弃。** `scripts/slack-test-cli.mjs` 用测试账号的 user token 经测试 app 发消息，Slack 把这些消息标成 bot/app 发出。如果频道配置是 `allowBots: false`（`"*"` 通配条目就是这样），2026.11.13 会以 `bot-disabled` 把消息丢掉，不创建任何会话。
+- **对 @ 类验收的要求。** 用来做 @ 类验收的测试频道，需要一个显式条目，带 `allowBots: "mentions"`，`users` 只放测试账号。`#rein-agent-test` 和 `#rein-board-test` 已经这样配置。`#nori-test-public`（C0CNGBCMJBC）和 `#nori-test-participation`（C0CNJE4LBMF）保留下来以后用，需要时按同样方式加显式条目。
+- **参与对话无法用 harness 验收。** participation 按设计忽略 bot 消息（`SenderIsBot`，原因记为 `bot-or-self`）。要验收，需要测试账号在 Slack 客户端以真人身份发消息。按 owner 的规定，不能在 owner 的 Chrome 里切换账号，所以这一项记为跳过，由 CI 覆盖。
+
 ## 历史记录与 Memory
 
 - [运维 Memory 索引](oci-memory-index.md)：一个 Git 管理的 OCI 记忆文件，通过原生 `memory.search.extraPaths` 接入检索，与共享 skill 和私有运行记忆分离。
