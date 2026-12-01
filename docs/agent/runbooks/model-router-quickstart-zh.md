@@ -72,6 +72,12 @@ Magpie 的 **Routing** 页面保留原有用途。OpenClaw 的任务分类与回
 Provider 自身若配置了内部回退，Router 会先排除它，并在页面提示；请在 Providers 移除内部回退，
 再在 Router 中设置统一的回退顺序。
 
+路由归属：选哪个模型、失败后换哪个，都由 Router 的路由与回退顺序决定；不要在 OpenClaw 另加
+`model.fallbacks` 或 `retry.provider` 设置。某个模型额度用尽时，Magpie 会让它休息并返回带较长
+`Retry-After` 的 429。Router 会把这类响应（以及超过 60 秒的重试窗口）标为长时用量限制，
+OpenClaw 不再原地等待同一模型：有回退就立即换到回退路由，没有回退就在几秒内报错。
+详见[统一订阅接入](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion)。
+
 ## 4. 配置 Model Router，连接 OpenClaw
 
 在 **OpenClaw Router** 中：
