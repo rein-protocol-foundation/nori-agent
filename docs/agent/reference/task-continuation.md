@@ -25,7 +25,8 @@ accepted native work or delete native state. Re-enable to discover retained flow
 it while relying on automatic continuation or stop-intent reconciliation.
 
 No native channel, owner session, tool policy, memory or execution engine is replaced. State lives
-only in public `tasks.async.managedFlows.stateJson`; native Task/Flow storage, session inventory,
+only in public `tasks.async.managedFlows.stateJson`, or in the plugin-owned sqlite FlowStore when
+`continuation.storage` is `sqlite` (below); native Task/Flow storage, session inventory,
 system events/targeted `background-task` wakes and `sessions_spawn` remain authoritative. The
 upstream keyed-store trust gate is neither used nor bypassed. No vendor changes, DBOS, scheduler,
 separate history store, synthetic owner inventory or replacement sessions are introduced.
@@ -42,8 +43,80 @@ behaviour is unchanged.
 | Waker | `plugins/rein-acp/waker.mjs` | `enqueueSystemEvent` + `requestHeartbeat` | Feature-detected per call. Upstream v2026.11.5 removed `requestHeartbeat` and added `enqueueSessionEvent`, which the Waker then uses |
 | RunControl | `plugins/rein-acp/run-control.mjs` | native Tasks runs + `subagent.waitForRun` | Owner- or tool-context-bound `resolve`, `get`, `cancel`; `waitForRun` |
 
-`tests/continuation-adapters.test.mjs` holds the FlowStore contract (owner isolation,
-compare-and-set conflicts) that any later backend must also pass.
+`tests/fixtures/flow-store-contract.mjs` holds the FlowStore contract (owner isolation,
+compare-and-set conflicts, same-status terminal writes) that every backend must pass.
+
+### Plugin-owned sqlite FlowStore
+
+`continuation.storage: "sqlite"` moves Flow storage off native TaskFlow, which upstream removed
+after 2026.9.5. The default stays `"taskflow"`.
+
+- **Where:** `<stateDir>/rein-acp/continuation.sqlite`, opened through the public
+  `openclaw/plugin-sdk/sqlite-runtime` worker. The directory is `0700`, the file is `0600`, and
+  symlinks and hard links are refused. Retained summaries keep their own database.
+- **Writes:** each Flow row carries its own `revision`. `apply` checks it and updates in one
+  `BEGIN IMMEDIATE` transaction, so of several writers holding the same revision exactly one
+  applies; the others get `revision_conflict`. Field rules follow native managed TaskFlow:
+  - `setWaiting` reopens a Flow and clears `endedAt`;
+  - `finish` and `fail` set `endedAt` (default now; `updatedAt` matches it) and clear `waitJson`;
+  - an omitted field keeps its stored value.
+- **Listing:** newest first, then by `flowId`, the same order as the native async TaskFlow list.
+- **Origin:** `requesterOrigin` keeps `channel`, `to`, `accountId` and `threadId`, trimmed, with
+  the channel and account ID lowercased.
+- **Known differences from native:** new Flows start at revision 1, where native starts at 0. The
+  controller only compares revisions, so this has no effect. Pruning also skips native's check for
+  pending child tasks; that check matters only for a stopped Flow whose run is still live 7 days
+  after the Flow ended.
+- **Retention:** terminal rows expire 7 days after they end, matching native TaskFlow, and are
+  pruned at most hourly. Waiting Flows never expire.
+- **Import:** before the first operation, the store copies existing continuation Flows (controller
+  `rein/task-continuation`) from native TaskFlow for every session in the agent's inventory. It
+  keeps their `flowId`, `revision` and `stateJson`, skips rows past retention, never overwrites an
+  existing row and never writes to native TaskFlow. Malformed rows are counted and left in
+  TaskFlow. A marker row (`meta.taskflow_import_v1`, with counts) stops later runs. If the import
+  fails, the store logs a warning, serves no operation and retries on the next one. The count
+  covers only continuation Flows owned by sessions in the current inventory. Without native
+  TaskFlow (a later OpenClaw build) and without a marker, the store logs a warning and imports
+  nothing. Switch to sqlite and check the marker counts **before** bumping the OpenClaw pin.
+- **Run links:** a plugin-owned Flow has no native run projection, so `linkRun` is absent and
+  attempts keep their exact run and child references. `linked` and
+  `linkage: "terminal_reference_only"` appear only on TaskFlow-backed Flows.
+
+**Rollback:** set `storage` back to `"taskflow"`. Rolling back the plugin code to before the
+adapters has the same effect. The sqlite file keeps everything, but the controller then sees
+native TaskFlow exactly as it was at cutover:
+- Flows created after the switch are invisible.
+- An imported Flow that was waiting at cutover and finished in sqlite is waiting again in native
+  TaskFlow, possibly with an old `awaiting_slack_receipt` report. The next gateway start can wake
+  or re-settle it.
+
+Stopping or finishing a Flow in sqlite before a rollback does not help, because that is exactly
+what leaves its native copy waiting. After a rollback, stop each such Flow through
+`rein_continuation` under `taskflow` storage, or accept one recovery wake per Flow. Slack history
+lookup still prevents a second report for a reply that was already posted.
+
+To switch back to sqlite later, delete the `taskflow_import_v1` marker row first so that Flows
+created natively in the meantime are imported. The import never overwrites an existing row: for a
+Flow that was already in sqlite, any change made to it natively during the rollback is lost and
+the older sqlite copy wins.
+
+On a build without native TaskFlow and without a marker, the warning repeats on every gateway
+start. To silence it after confirming there is nothing to import, insert the marker by hand:
+`INSERT INTO meta VALUES ('taskflow_import_v1', '{"manual":true}')`.
+
+Back up `continuation.sqlite` together with its `-wal` file, or with `sqlite3 .backup`.
+
+**Verification:**
+- `tests/task-continuation-sqlite.test.mjs` runs the whole continuation suite on the sqlite store.
+  It skips only the two tests about native projection links.
+- `tests/flow-store-sqlite.test.mjs` covers the store contract, concurrency, restart, retention and
+  import.
+- `tests/flow-store-sqlite.test.mjs` also has a write that waits on a second connection holding
+  the database write lock.
+- `node scripts/verify-acp-settlement.mjs --flow-store=sqlite [--slack-report-restart]` exercises
+  the real pinned gateway. `--flow-store=import --slack-report-restart` runs the first gateway on
+  native TaskFlow and the second on sqlite. The waiting Flow is imported from real native rows and
+  must finish its Slack report on the imported revision.
 
 `rein_continuation` provides:
 

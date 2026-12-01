@@ -560,7 +560,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       // runTask creates a queued/running managed projection. Public native
       // custody refuses creating one for already-terminal canonical backing;
       // retain its exact references without claiming a projection was linked.
-      if (!attempt.linked && !wasTerminal && !terminalRun(task.status)) {
+      // Only a native TaskFlow store has a run projection to link. A plugin-owned
+      // store keeps the exact run/child references in the attempt itself.
+      if (flowStore.linkRun && !attempt.linked && !wasTerminal && !terminalRun(task.status)) {
         const linked = await flowStore.linkRun(flow.ownerKey, { flowId: flow.flowId, runtime: task.runtime,
           sourceId: task.sourceId, runId: task.runId, childSessionKey: task.childSessionKey, agentId: task.agentId,
           task: task.title, status: task.status, startedAt: task.startedAt });
@@ -577,7 +579,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
           taskId: task.id, runId: task.runId, childSessionKey: task.childSessionKey, runtime: task.runtime };
         delete state.notice;
       }
-      if (!attempt.linked && terminalRun(task.status)) attempt.linkage = 'terminal_reference_only';
+      if (flowStore.linkRun && !attempt.linked && terminalRun(task.status)) attempt.linkage = 'terminal_reference_only';
       attempt.taskId = task.id; attempt.nativeStatus = task.status;
       attempt.evidence = { progress: task.progressSummary ?? null, result: task.terminalSummary ?? null, error: task.error ?? null,
         deliveryStatus: task.deliveryStatus };
@@ -1153,11 +1155,13 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       clearInterval(recoveryTimer); recoveryTimer = undefined; reportsStopping = true;
       stopEventCapture();
       await Promise.allSettled(reportWork.values());
-      await drainLifecycle();
-      if (eventScopes.get(eventScope) === eventSlot) {
-        lifecycleEvents.clear(); eventScopes.delete(eventScope);
-      }
-      await retainedSummaries?.close();
+      try {
+        await drainLifecycle();
+        if (eventScopes.get(eventScope) === eventSlot) {
+          lifecycleEvents.clear(); eventScopes.delete(eventScope);
+        }
+        await retainedSummaries?.close();
+      } finally { await flowStore.close?.(); }
     },
     agentEnd(_event, ctx) {
       if (turns.get(ctx.runId)?.human) noteHuman(humanTurnEndAt, ctx.sessionKey, REPORT_FOLLOW_UP_WINDOW_MS);
