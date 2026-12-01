@@ -12,9 +12,11 @@ import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRout
 import { normalizeUpstreamAuthenticationError } from './upstream-errors.mjs';
 
 export const PROVIDER_ID = 'rein-magpie';
-// Gate refusals that only mean "no route for this turn"; ended silently for internal system turns.
-const SILENT_INTERNAL_BLOCKS = new Set(['rein_router_route_disallowed', 'rein_router_native_route_disallowed',
-  'rein_router_gateway_unavailable', 'rein_router_fallback_disallowed', 'rein_router_fallback_order_disallowed']);
+// Gate refusals a host continuation may end silently. Only turns that cannot reach any model qualify:
+// an unknown model id (the stream wrapper rejects it too) or an unavailable gateway (the wrapper throws).
+// A refused real route (restricted, fallback) always keeps the visible refusal, so a missed run lookup
+// in the wrapper can never send such a turn upstream (#346 review).
+const SILENT_INTERNAL_BLOCKS = new Set(['rein_router_route_disallowed', 'rein_router_gateway_unavailable']);
 // OpenClaw's silent reply token (vendor/openclaw/src/auto-reply/tokens.ts): the turn ends with no message.
 const SILENT_REPLY_TOKEN = 'NO_REPLY';
 const block = reason => ({ outcome: 'block', reason,
@@ -315,8 +317,9 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           // restricted (admin/development) route, so no turn gains authority this way.
           if (hostContinuation(ctx)) {
             const inherited = ctx.modelId !== 'auto' && nativeRouteAllowed(ctx, ctx.modelId) ? ctx.modelId : undefined;
+            // No fallback to the stored model: with no native route, nothing is requested and the gate refuses.
             run.requested = inherited ?? (nativeRouteAllowed(ctx, config.defaultRoute) ? config.defaultRoute :
-              config.routes.find(route => nativeRouteAllowed(ctx, route.id))?.id ?? ctx.modelId);
+              config.routes.find(route => nativeRouteAllowed(ctx, route.id))?.id);
             run.manual = Boolean(inherited);
           } else {
             // Cron and other native turns keep their configured model; a disallowed one is refused visibly.
@@ -694,7 +697,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
   router.beforeAgentRun = (event, ctx) => {
     const decision = router.gateAgentRun(event, ctx);
     const run = runs.get(ctx.runId);
-    if (decision?.outcome === 'block' && run?.native && hostContinuation(ctx) && SILENT_INTERNAL_BLOCKS.has(decision.reason)) {
+    if (decision?.outcome === 'block' && run?.native && hostContinuation(ctx) && SILENT_INTERNAL_BLOCKS.has(decision.reason) &&
+        (decision.reason === 'rein_router_gateway_unavailable' || !routeById(ctx.modelId))) {
       run.silentStop = decision.reason;
       observe({ event: 'internal-turn-silenced', reason: decision.reason, agentId: ctx.agentId,
         sourceTool: typeof ctx.inputProvenance.sourceTool === 'string' ? ctx.inputProvenance.sourceTool.slice(0, 40) : undefined });

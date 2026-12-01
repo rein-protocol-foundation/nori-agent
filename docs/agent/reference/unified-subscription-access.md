@@ -743,11 +743,19 @@ with no sender: ACP parent-relay follow-ups (`inputProvenance.sourceTool: "task"
 such as the continuation review (`"plugin"`). Each one runs on the session's stored runtime
 model, which can be a Magpie member name or the route a human turn was granted. For these two
 kinds only, rein-router keeps that model when native turns may use it, and otherwise uses
-`defaultRoute`, or the first route native turns may use. They never inherit a restricted
-(admin or development) route, and a turn that carries a sender never qualifies. If no route is
-usable, the turn ends silently with a local `NO_REPLY`, and no gateway or model call is made.
+`defaultRoute`, or the first route native turns may use. They never get an admin route. They
+get a development route only if an operator lists it for that agent in `nativeAgentRoutes`, the
+same grant cron turns use. A turn that carries a sender never qualifies.
+
+If the turn can't reach any model, because its model id is unknown or the gateway is
+unavailable, it ends silently with a local `NO_REPLY` and no gateway or model call is made.
 Otherwise OpenClaw would post "Your message could not be sent … (blocked by rein-router)" in the
-thread. Each such turn logs `rein_router_run_budget {"event":"internal-turn-silenced",…}` with
+thread. A refusal of a real route, such as a stored restricted route on an agent with no native
+route, stays visible.
+
+Slack interactive events (buttons, shortcuts, modals) and presence events also arrive as
+sender-less `plugin` turns, so they follow the same rule. They gain no better route than the
+user's own message would. Each such turn logs `rein_router_run_budget {"event":"internal-turn-silenced",…}` with
 the reason and source. Cron, restart and other native turns keep their configured model and get
 the visible refusal.
 

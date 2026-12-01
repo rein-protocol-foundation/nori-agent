@@ -101,3 +101,27 @@ test('only ACP relay follow-ups and plugin wakes are host continuations; cron an
   assert.notEqual(resolved?.modelOverride, 'general');
   assert.equal(router.beforeAgentRun({ prompt: 'x' }, { ...withSender, modelId: resolved?.modelOverride ?? 'premium' }).outcome, 'block');
 });
+
+// #346 review B1: with no native route, a stored restricted route must never pass the gate, and a
+// silenced turn must stay unable to reach a model even if the wrapper cannot find its run (OpenClaw
+// 2026.11 can rotate a run's session id mid-run).
+test('no native route: a stored restricted route is refused visibly; a silenced turn cannot reach a model', async () => {
+  for (const stored of ['premium', 'code']) {
+    const { router, observed } = make(config({ nativeAgentRoutes: { main: [] } }));
+    const ctx = internal(`b1-${stored}`, 'task', stored);
+    assert.equal(await router.beforeModelResolve({ prompt: 'relay' }, ctx), undefined);
+    const gate = router.beforeAgentRun({ prompt: 'relay' }, ctx);
+    assert.equal(gate.outcome, 'block', stored);
+    assert.equal(observed.filter(o => o.event === 'internal-turn-silenced').length, 0, stored);
+  }
+  const { router } = make(config({ nativeAgentRoutes: { main: [] } }));
+  const ctx = internal('b1-unknown', 'plugin', 'bailian-token-plan/deepseek-v4.1-flash:high');
+  await router.beforeModelResolve({ prompt: 'wake' }, ctx);
+  assert.deepEqual(router.beforeAgentRun({ prompt: 'wake' }, ctx), { outcome: 'pass' });
+  let calls = 0;
+  const wrapped = router.wrapStreamFn({ agentId: 'main', streamFn: async () => { calls++; throw new Error('must not call the gateway'); } });
+  // Lookup misses (rotated session id): the wrapper's own route check still refuses the unknown model.
+  await assert.rejects(async () => drain(await wrapped(model('bailian-token-plan/deepseek-v4.1-flash:high'), { messages: [] },
+    { apiKey: KEY, sessionId: 'rotated-session' })), /rein_router_transport_disallowed/);
+  assert.equal(calls, 0);
+});
