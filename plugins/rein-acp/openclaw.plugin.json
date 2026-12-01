@@ -11,6 +11,7 @@
     "properties": {
       "enabled": { "type": "boolean", "default": false },
       "taskLoop": { "type": "boolean", "default": false, "description": "Use additive native task controls without the legacy restricted controller policy. Local pilot only; preserve existing native tools and bindings." },
+      "wakeContextLimitTokens": { "type": "integer", "minimum": 16384, "maximum": 2000000, "description": "Task loop only, opt-in: block a status-only background wake (background-task event or subagent announce/settle) in the controller agent when the session's last prompt exceeded this many tokens." },
       "continuation": {
         "type": "object", "additionalProperties": false,
         "description": "Opt-in native managed-flow continuation; optional minimal terminal-summary copies are retained indefinitely when enabled.",

@@ -21,6 +21,7 @@
     "additionalProperties": false,
     "properties": {
       "enabled": { "type": "boolean", "default": false },
+      "contextTokens": { "type": "integer", "minimum": 8192, "maximum": 10000000, "description": "Host-owned effective context cap applied to every generated rein-magpie model for compaction and session budgeting." },
       "runBudget": {
         "type": "object", "additionalProperties": false,
         "description": "Per-run spend brake for Magpie routes. Enabled with the defaults when omitted. See docs/agent/reference/unified-subscription-access.md (Tool-call IDs and per-run budget).",

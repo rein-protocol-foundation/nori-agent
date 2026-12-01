@@ -14,6 +14,7 @@ import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirector
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedDevelopmentTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
+import { createWakeGuard } from './wake-guard.mjs';
 
 export default definePluginEntry({
   id: 'rein-acp', name: 'Nori task delegation',
@@ -65,8 +66,14 @@ export default definePluginEntry({
         api.on('gateway_start', continuation.gatewayStart);
         api.on('gateway_stop', continuation.gatewayStop);
       }
+      // Opt-in; only the configured Slack controller agent, never native child sessions.
+      const wakeGuard = createWakeGuard({ limit: config.wakeContextLimitTokens, logger: api.logger,
+        applies: ctx => ctx.agentId === config.channel.agentId && !isSubagentSessionKey(ctx.sessionKey) && !isAcpSessionKey(ctx.sessionKey) });
       api.on('before_agent_run', async (event, hostContext) => {
         const ctx = normalizeQueuedDevelopmentTurn(config, hostContext);
+        // Before any authority or inventory work: an oversized background wake never reaches a model.
+        const oversized = wakeGuard?.(event, ctx);
+        if (oversized) return oversized;
         const admitted = await runtime.beforeAgentRun(event, ctx);
         if (admitted?.outcome === 'block') return admitted;
         await continuation?.beforeAgentRun(event, ctx);
