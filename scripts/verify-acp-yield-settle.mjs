@@ -1,7 +1,7 @@
 // Regression for #282/#285: an ACP completion whose requester called sessions_yield in the same
 // turn as the spawn must settle exactly once and never replay after gateway restarts.
 // On OpenClaw 2026.9.5 this path never settled ("subagent completion owner changed before
-// settlement"), retried every two minutes and replayed a full requester turn on every restart.
+// settlement"), retried every 30 s then 120 s, and replayed a full requester turn on every restart.
 // Synthetic model, Slack and ACP backend only; the Gateway, spawn, yield and settlement are native.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -10,11 +10,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, exist
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 
 const root = process.cwd();
 const upstream = resolve(process.env.REIN_TEST_OPENCLAW ?? join(root, 'vendor/openclaw'));
 const original = resolve(upstream, '../..');
 const observeMs = Number(process.env.ACP_YIELD_OBSERVE_MS ?? 45000);
+// The final window outlasts 2026.9.5's 30 s then 120 s settle retry, so a late replay is still seen.
+const finalObserveMs = Math.max(observeMs, 160000);
 const temp = mkdtempSync(join(tmpdir(), 'rein-acp-yield-'));
 // OpenClaw 2026.11 refuses group/world-writable state ancestors.
 for (const dir of ['state', 'workspace', 'fixture', 'home']) mkdirSync(join(temp, dir), { mode: 0o700 });
@@ -46,7 +49,8 @@ api.registerService({id:'yield-acp',start(){registerAcpRuntimeBackend({id:'yield
 api.on('reply_dispatch',tryDispatchAcpReplyHook,{eligibleDispatchKinds:['acp']});
 api.on('before_agent_run',async(event,ctx)=>{state.runs.push({runId:ctx.runId,sessionKey:ctx.sessionKey,provenance:ctx.inputProvenance,phase:process.env.ACP_YIELD_PHASE});save();});
 api.on('after_tool_call',async(event,ctx)=>{state.tools.push({name:event.toolName,params:event.params,result:event.result,error:event.error,runId:ctx.runId});
-  if(event.toolName==='sessions_yield'||(event.toolName==='tool_call'&&event.params?.id==='sessions_yield'))state.yielded=true;save();});
+  // Only an accepted yield puts the completion into the requester-yield batch.
+  if((event.toolName==='sessions_yield'||(event.toolName==='tool_call'&&event.params?.id==='sessions_yield'))&&event.result?.details?.status==='yielded')state.yielded=true;save();});
 ${channel}
       try {
         if(process.env.ACP_YIELD_PHASE==='start'){
@@ -108,7 +112,8 @@ const config = { gateway: { mode: 'local', bind: 'loopback', port, auth: { mode:
   models: { catalogRefresh: { enabled: false }, providers: { fixture: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'synthetic', api: 'openai-completions',
     models: [{ id: 'synthetic', name: 'Synthetic', contextWindow: 65536, maxTokens: 2048, input: ['text'], reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } },
   agents: { ownership: 'explicit', defaults: { workspace: join(temp, 'workspace'), skipBootstrap: true, systemAgent: { agentId: 'main' }, model: { primary: 'fixture/synthetic', fallbacks: [] }, compaction: { memoryFlush: { enabled: false } } },
-    entries: { main: { sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, allow: ['sessions_spawn', 'sessions_yield', 'subagents', 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'] } }, codex: { workspace: join(temp, 'workspace') } } },
+    entries: { main: { sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, // OpenClaw 2026.11 admits runtime="acp" only for a requester allowed the coding tools ACP inherits.
+    allow: ['sessions_spawn', 'sessions_yield', 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'] } }, codex: { workspace: join(temp, 'workspace') } } },
   acp: { enabled: true, backend: 'yield-acp', defaultAgent: 'codex', allowedAgents: ['codex'] },
   tools: { sessions: { visibility: 'tree' }, agentToAgent: { enabled: true, allow: ['main', 'codex'] } },
   channels: { slack: { enabled: true } }, bindings: [{ agentId: 'main', match: { channel: 'slack' } }],
@@ -131,6 +136,7 @@ const stop = async () => {
   try { process.kill(-child.pid, 'SIGTERM'); } catch {}
   await Promise.race([exited, new Promise(r => setTimeout(r, 20000))]);
   try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+  await exited; // The next Gateway reuses the port.
 };
 const waitUntil = async (check, label, ms) => {
   const end = Date.now() + ms;
@@ -153,7 +159,10 @@ try {
   const first = evidence();
   const spawned = first.tools.find(t => (t.name === 'sessions_spawn' || t.params?.id === 'sessions_spawn') && t.result?.details?.status === 'accepted');
   assert.ok(spawned, `ACP spawn not accepted: ${JSON.stringify(first.tools)}`);
-  assert.equal(first.yielded, true, 'requester must yield in the spawn turn');
+  assert.equal(first.yielded, true, 'requester must yield (status yielded) in the spawn turn');
+  // Exactly the human turn and one completion turn; no spurious requester turn before restarts.
+  assert.equal(first.runs.length, 2, `requester runs before restarts: ${JSON.stringify(first.runs)}`);
+  assert.equal(first.runs[1].provenance?.sourceTool, 'subagent_settle', JSON.stringify(first.runs[1]));
   assert.equal(first.backend.filter(e => e.event === 'start').length, 1);
   assert.equal(first.backend.find(e => e.event === 'done')?.afterYield, true, 'the child must finish after the yield');
   assert.equal(model.completions, 1, 'the completion reaches the requester exactly once');
@@ -163,8 +172,20 @@ try {
   for (const phase of ['restart-1', 'restart-2']) {
     await stop(); start(phase);
     await waitUntil(() => (evidence().restarts ?? 0) >= (phase === 'restart-1' ? 1 : 2), `${phase} ready`, 90000);
-    await new Promise(r => setTimeout(r, observeMs));
+    await new Promise(r => setTimeout(r, phase === 'restart-2' ? finalObserveMs : observeMs));
   }
+  // Durable state: no completion may still wait for settlement or a scheduled retry.
+  const database = join(temp, 'state', 'state', 'openclaw.sqlite');
+  let pendingSettle = [];
+  if (existsSync(database)) {
+    const db = new DatabaseSync(database, { readOnly: true });
+    const table = db.prepare("select name from sqlite_master where type='table' and name='subagent_runs'").get();
+    if (table) pendingSettle = db.prepare('select run_id, payload_json from subagent_runs').all()
+      .filter(row => { const payload = JSON.parse(row.payload_json); return payload.requesterSettleWake || payload.requesterSettleWakeRetry; })
+      .map(row => row.run_id);
+    db.close();
+  }
+  assert.deepEqual(pendingSettle, [], 'no completion still pending settlement');
   const last = evidence();
   const replayRuns = last.runs.slice(runsBefore);
   assert.deepEqual(replayRuns, [], `no requester turn may run after a restart: ${JSON.stringify(replayRuns)}`);
@@ -172,7 +193,7 @@ try {
   assert.equal(model.completions, 1);
   assert.equal(settleFailures(), 0, 'no unsettled completion owner failures');
   console.log(JSON.stringify({ status: 'PASS', openclaw: upstream, yielded: true, completions: model.completions, replays: model.replays,
-    restarts: last.restarts, settleFailures: 0, runsAfterRestarts: replayRuns.length, temp }));
+    restarts: last.restarts, settleFailures: 0, runsAfterRestarts: replayRuns.length, pendingSettle: 0, finalObserveMs, temp }));
 } finally {
   if (child) await stop();
   server.closeAllConnections(); await new Promise(r => server.close(r));
