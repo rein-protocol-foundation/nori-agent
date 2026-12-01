@@ -3,9 +3,12 @@
 // the model call. Durable state (Flows, task records, run results) is untouched; the next
 // human turn sees it via status. Opt-in: active only when wakeContextLimitTokens is set.
 
+import { NATIVE_WAKE_SOURCES } from './waker.mjs';
+
 // Only status/notification wakes. ACP progress relays (acp-spawn), cron, restart recovery
 // of interrupted human turns, goal resumes and exec completions are never blocked.
-const BACKGROUND_SYSTEM_SOURCES = new Set(['background-task']);
+// background-task (2026.9.5 heartbeat) and plugin (enqueueSessionEvent on later OpenClaw).
+const BACKGROUND_SYSTEM_SOURCES = NATIVE_WAKE_SOURCES;
 const BACKGROUND_SESSION_SOURCES = new Set(['subagent_announce', 'subagent_settle']);
 
 export function isBackgroundWake(ctx) {

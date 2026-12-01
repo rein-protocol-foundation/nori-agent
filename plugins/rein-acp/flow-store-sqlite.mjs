@@ -117,6 +117,13 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
     // run and child references in stateJson.
     linkRun: undefined,
     importStatus: () => execute('marker', { marker: TASKFLOW_IMPORT_MARKER }),
+    // Spawn ledger for the native RunControl (run-control.mjs). It shares this database but not
+    // the Flow import gate: a failed TaskFlow import never hides run state.
+    spawns: {
+      record: entry => raw('spawn_record', entry),
+      find: async (ownerKey, token, ownerAgentId) => (await raw('spawn_find', { ownerKey, token, ownerAgentId })) ?? undefined,
+      settle: async input => (await raw('spawn_settle', input)) ?? undefined,
+    },
     async close() {
       const pending = opening;
       opening = undefined; ready = undefined;

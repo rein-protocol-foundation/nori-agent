@@ -4,6 +4,11 @@
 // - Later OpenClaw (requestHeartbeat removed upstream): enqueueSessionEvent, which
 //   admits the follow-up through the session's normal queue.
 
+// Provenance sources of an internal_system turn that a native wake starts: the 2026.9.5
+// heartbeat (background-task), and a plugin enqueueSessionEvent on later OpenClaw (plugin).
+export const NATIVE_WAKE_SOURCES = new Set(['background-task', 'plugin']);
+export const isNativeWake = provenance => provenance?.kind === 'internal_system' && NATIVE_WAKE_SOURCES.has(provenance.sourceTool);
+
 const settleQuietly = (value, onError) => {
   if (value && typeof value.then === 'function') value.then(undefined, onError);
 };

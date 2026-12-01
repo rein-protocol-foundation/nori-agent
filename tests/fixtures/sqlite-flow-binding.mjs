@@ -103,6 +103,7 @@ export function sqliteFlowBinding({ owner, origin, clock }) {
       return binding[writers[status]]({ flowId, expectedRevision, ...change }, ownerKey);
     },
     close: () => store.close(),
+    spawns: store.spawns,
   };
   return { flows, binding, flowStore, stateDir };
 }
