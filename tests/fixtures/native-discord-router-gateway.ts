@@ -116,6 +116,15 @@ export default definePluginEntry({
                 },
                 onError: () => { throw new Error('discord_probe_delivery_failed'); },
               } });
+            // OpenClaw 2026.11 keeps a run alive for its plan-completion follow-up; a message that
+            // arrives meanwhile is queued as a follow-up and settles after dispatch returns. Wait
+            // for this case's delivered reply so the next case never races the previous run.
+            const marker = /^CASE_[A-Z_]+/.exec(text)?.[0];
+            if (marker && marker !== 'CASE_GATEWAY_KEY') {
+              const until = Date.now() + 45_000;
+              while (!sent.some(entry => String(entry[1]).includes(`OK ${marker}`)) && Date.now() < until && !ctx.abortSignal.aborted)
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
           }
           writeFileSync(process.env.REIN_ROUTER_EVIDENCE_PATH, JSON.stringify({ sent, selections, sessionKey: nativeGuildKey }));
         } catch (error) {

@@ -110,6 +110,11 @@ export default definePluginEntry({
                 },
                 onError: () => { throw new Error('slack_probe_delivery_failed'); },
               } });
+            // OpenClaw 2026.11 may queue a message behind the previous run's plan-completion
+            // follow-up; wait for this case's final reply so cases never race.
+            const until = Date.now() + 45_000;
+            while (!sent.some(entry => entry.marker === item.marker) && Date.now() < until && !ctx.abortSignal.aborted)
+              await new Promise(resolve => setTimeout(resolve, 100));
           }
         } catch (error) { failure = String(error); }
         finally {
