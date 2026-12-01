@@ -29,6 +29,36 @@ test('recovery and test notices retain distinct status and labels', () => {
   assert.doesNotMatch(content, /连续失败/);
 });
 
+test('2026.10+ native failure text is formatted: first failure, repeat failures and skips', () => {
+  const first = formatCronAlert({ ...event,
+    content: 'Automation "fixture-review" failed\nCause: server_error\nThe AI service is having trouble. Wait a moment and run the automation again, or choose another provider.',
+  }, context, channelId).content;
+  assert.match(first, /定时任务失败/);
+  assert.match(first, /连续失败 1 次/);
+  assert.match(first, /失败原因/);
+  const repeated = formatCronAlert({ ...event,
+    content: 'Automation "fixture-review" failed 3 times in a row\nCheck automation history for details.',
+  }, context, channelId).content;
+  assert.match(repeated, /连续失败 3 次/);
+  assert.doesNotMatch(repeated, /in a row/);
+  const skipped = formatCronAlert({ ...event,
+    content: 'Automation "TEST-fixture" skipped 2 times in a row\nCheck automation history for details.',
+  }, context, channelId).content;
+  assert.match(skipped, /测试通知 · 已跳过/);
+  assert.match(skipped, /连续跳过 2 次/);
+  const skipCause = formatCronAlert({ ...event, content: 'Automation "fixture-review" skipped\nCause: overlap' }, context, channelId).content;
+  assert.match(skipCause, /跳过原因/);
+  assert.doesNotMatch(skipCause, /失败原因/);
+  const bare = formatCronAlert({ ...event, content: 'Automation "fixture-review" failed' }, context, channelId).content;
+  assert.match(bare, /连续失败 1 次/);
+  assert.ok(bare.split('\n').includes(historyLink));
+});
+
+test('delivery-failure notices keep native text', () => {
+  assert.equal(formatCronAlert({ ...event,
+    content: 'Automation "fixture-review" delivery failed\nCheck automation history for details.' }, context, channelId), undefined);
+});
+
 test('other destinations, transports and ordinary messages pass through unchanged', () => {
   assert.equal(formatCronAlert(event, { channelId: 'discord' }, channelId), undefined);
   assert.equal(formatCronAlert({ ...event, to: 'C_OTHER' }, context, channelId), undefined);
