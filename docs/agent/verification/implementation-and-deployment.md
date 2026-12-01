@@ -1844,3 +1844,12 @@ SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
 - **Second retest.** At 21:43 the report again posted exactly once (21:46:02) and settled after the receipt (Flow `76007384…`). The settle wake answered `NO_REPLY` by itself, so #299's cancellation log line is still unconfirmed in production. At 21:46:27 OpenClaw posted its waiting-status placeholder after the reviewing human turn's `NO_REPLY` (#305). The follow-up PR cancels text-only finals from the reviewing run.
 - **Tokens.** Both retests stayed under the alarm: 1.65M and 0.9M tokens, no prompt over 150k and no exec loop.
 - **Next.** After the #305 fix deploys, rerun the acceptance and close #275.
+
+### 2026-11-30 PST — #275 live acceptance closed
+
+SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
+- **Merge and deploy.** #306 merged at 23:01 as `21ae978` and deployed with one restart at 23:04. No wakes followed, the wake check was healthy and the token check passed.
+- **Third retest.** The request was posted at 23:08. The report posted once at 23:13:56, and Flow `e51658bd…` settled only after the Slack receipt. At 23:14:02 #306 logged the cancellation of the reviewing run's placeholder.
+- **Closure.** The #265 coordinator confirmed the contract and closed #275's acceptance.
+- **Token alert.** The run used 2.39M tokens in 15 minutes. Before starting the task, Nori explored the host with about 25 `exec`/`read` calls and copied the production state DB to `/tmp`; the main thread shredded the copy. That exploration is #310.
+- **Stop command.** An `@Nori stop` sent during the run was answered afterwards as a new question instead of aborting it. That is #309.
