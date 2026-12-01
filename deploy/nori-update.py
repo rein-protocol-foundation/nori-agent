@@ -17,6 +17,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -49,21 +50,102 @@ def documentation_path(name):
             Path(name).suffix.lower() in ('.md', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'))
 
 
-def documentation_diff(raw, preserve):
-    """Parse NUL-delimited raw Git diff; reject symlinks, executables and unknown paths."""
+def documentation_blockers(raw, preserve):
+    """Paths in a NUL-delimited raw Git diff that require a release deployment.
+
+    Symlinks, executables, submodule pointers (mode 160000), preserved paths and
+    anything outside known documentation block a source-only sync. An unparsable
+    diff is reported as the single blocker '<malformed diff>'.
+    """
     fields = raw.split('\0')
     if fields[-1] == '':
         fields.pop()
     if len(fields) % 2:
-        return False
+        return ['<malformed diff>']
+    blockers = []
     for header, name in zip(fields[::2], fields[1::2]):
         match = re.fullmatch(r':(000000|100644) (000000|100644) [0-9a-f]{40} [0-9a-f]{40} ([AMD])', header)
-        if not match or not documentation_path(name):
-            return False
-        if any(name == item or name.startswith(item.rstrip('/') + '/') or
-               item.startswith(name + '/') for item in preserve):
-            return False
-    return True
+        if not match or not documentation_path(name) or any(
+                name == item or name.startswith(item.rstrip('/') + '/') or
+                item.startswith(name + '/') for item in preserve):
+            blockers.append(name)
+    return blockers
+
+
+def documentation_diff(raw, preserve):
+    """True when the raw Git diff touches only plain documentation files."""
+    return not documentation_blockers(raw, preserve)
+
+
+def regular_file(path):
+    """lstat result for a regular, non-symlink file; None when absent; raise for anything else."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError('not_a_regular_file')
+    return info
+
+
+def read_prefix(path, limit):
+    """Read at most limit bytes without following symlinks or blocking on a swapped-in FIFO."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError('not_a_regular_file')
+        chunks, remaining = [], limit
+        while remaining > 0:
+            chunk = os.read(descriptor, min(remaining, 1 << 16))
+            if not chunk:
+                break
+            chunks.append(chunk); remaining -= len(chunk)
+        return b''.join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def controller_drift(installed, source, reporting=False):
+    """Compare installed controller files with the deployed checkout's deploy/ copies.
+
+    The controller is installed separately from the release it deploys, so merging a
+    controller change does nothing until an operator reinstalls it. Returns {} when
+    nothing is wrong or the checkout is unavailable (for example mid-rollback);
+    otherwise 'stale' (contents differ), 'missing' (required but not installed) and
+    'unreadable' (symlink, special file or read error) lists. Reads are bounded by
+    the installed file's size, so a large checkout file never enters memory.
+    """
+    deploy = Path(source) / 'deploy'
+    if not deploy.is_dir() or deploy.is_symlink():
+        return {}
+    required = {'nori-update.py', 'nori_storage.py'} | ({'nori-report.py'} if reporting else set())
+    drift = {'stale': [], 'missing': [], 'unreadable': []}
+    unsupplied = False  # A missing file the checkout cannot replace needs an operator.
+    for name in ('nori-update.py', 'nori_storage.py', 'nori-report.py', 'nori-webhook.py'):
+        current, merged = Path(installed) / name, deploy / name
+        try:
+            current_info, merged_info = regular_file(current), regular_file(merged)
+            if current_info is None:
+                if name in required:
+                    drift['missing'].append(name)
+                    unsupplied = unsupplied or merged_info is None
+                continue
+            if merged_info is None:
+                continue
+            if current_info.st_size != merged_info.st_size:
+                drift['stale'].append(name)
+                continue
+            limit = current_info.st_size + 1
+            if read_prefix(current, limit) != read_prefix(merged, limit):
+                drift['stale'].append(name)
+        except OSError:
+            drift['unreadable'].append(name)
+    drift = {key: value for key, value in drift.items() if value}
+    if drift.get('unreadable') or unsupplied:
+        drift['action'] = 'inspect_controller_files'  # Do not reinstall from a doubtful source.
+    elif drift:
+        drift['action'] = 'reinstall_controller_from_deployed_checkout'
+    return drift
 
 
 def atomic_json(path, value):
@@ -253,7 +335,8 @@ class Host:
         if self.git(root, 'submodule', 'foreach', '--quiet', 'git status --porcelain --untracked-files=normal'):
             raise UpdateError('upstream_has_local_changes')
 
-    def documentation_only(self, previous, target, fetch=True):
+    def documentation_check(self, previous, target, fetch=True):
+        """Decide whether previous..target is a source-only documentation change, and why."""
         if not all(re.fullmatch('[a-f0-9]{40}', value) for value in (previous, target)):
             raise UpdateError('invalid_source_revision')
         if fetch:
@@ -264,10 +347,19 @@ class Host:
         try:
             self.git(self.root, 'merge-base', '--is-ancestor', previous, target)
         except UpdateError:
-            return False
-        raw = self.git(self.root, 'diff', '--raw', '--no-abbrev', '-z', '--no-renames',
+            return {'documentationOnly': False, 'reason': 'ancestry_unproven', 'paths': []}
+        # --ignore-submodules=none: diff.ignoreSubmodules or submodule.*.ignore must never
+        # hide an upstream pin change from this check.
+        raw = self.git(self.root, 'diff', '--raw', '--no-abbrev', '-z', '--no-renames', '--ignore-submodules=none',
                        '--no-ext-diff', '--no-textconv', previous, target, '--')
-        return documentation_diff(raw, self.config.get('preserve', []))
+        blockers = documentation_blockers(raw, self.config.get('preserve', []))
+        if blockers:
+            return {'documentationOnly': False, 'reason': 'non_documentation_changes',
+                    'paths': blockers[:10], 'pathCount': len(blockers)}
+        return {'documentationOnly': True, 'reason': 'documentation_only', 'paths': []}
+
+    def documentation_only(self, previous, target, fetch=True):
+        return self.documentation_check(previous, target, fetch)['documentationOnly']
 
     def sync_documentation(self, previous, target):
         if self.revision(self.root) != previous:
@@ -537,6 +629,13 @@ class Updater:
             runtime = read_json(self.status, {}).get('runtimeRevision')
             if runtime:
                 values['runtimeRevision'] = runtime
+        try:
+            drift = controller_drift(Path(__file__).resolve().parent, self.host.root,
+                                     bool(self.host.config.get('reporting')))
+        except OSError:
+            drift = {}  # Diagnostics must never block a status write, rollback included.
+        if drift:
+            values['controllerDrift'] = drift
         value = {'state': state, 'at': timestamp(), **values}
         atomic_json(self.status, value)
         print(json.dumps(value), flush=True)
@@ -788,7 +887,14 @@ class Updater:
             self.host.active()  # Respect operator-paused services instead of reviving them.
             self.host.health()  # Prove probe/auth compatibility before building or stopping anything.
             previous = self.host.revision(self.host.root)
-            if self.host.documentation_only(previous, revision):
+            check = self.host.documentation_check(previous, revision)
+            # Journal the base, target and reason so a release after a docs-only merge
+            # shows which undeployed paths required it.
+            decision = {'at': timestamp(), 'mode': 'documentation_sync' if check['documentationOnly'] else 'release',
+                        'base': previous, 'target': revision,
+                        'runtimeRevision': read_json(self.status, {}).get('runtimeRevision') or previous, **check}
+            print(json.dumps({'decision': decision}), flush=True)
+            if check['documentationOnly']:
                 if self.host.latest() != revision:
                     self.record('superseded', revision=revision)
                     return
@@ -804,7 +910,8 @@ class Updater:
             raise
         candidate = self.host.releases / ('candidate-' + revision[:12] + '-' + uuid.uuid4().hex[:8])
         atomic_json(self.candidate_marker(candidate), {'phase': 'building', 'revision': revision, 'at': timestamp()})
-        self.record('building', revision=revision, candidate=str(candidate))
+        self.record('building', revision=revision, candidate=str(candidate),
+                    decision={key: decision[key] for key in ('base', 'reason', 'paths')})
         try:
             self.host.build(revision, candidate)
         except SourceFetchError as error:

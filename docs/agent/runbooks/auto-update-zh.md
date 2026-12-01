@@ -36,7 +36,27 @@ GitHub Webhook 主动推送事件，服务器常驻 `nori-webhook.service` 接�
 
 **安装边界：** 控制器在 `/opt/nori-updater/nori-update.py`，合并此源码 PR 不会自动更新
 已安装控制器。依照下方安装流程，在无活跃事务时、持更新器锁备份并安装审阅后的控制器，
-之后才启用此行为。不需要为了控制器安装重启 Nori 应用。真实线上验收尚未执行。
+之后才启用此行为。不需要为了控制器安装重启 Nori 应用。
+
+2026-12-01 的纯文档合并仍完整构建并重启，原因正是此边界：线上控制器仍是 11 月 6 日的
+安装版本，从未包含纯文档判断（#287）。现在每次写入状态时，更新器比较已安装的
+`nori-update.py`、`nori_storage.py`、`nori-report.py`、`nori-webhook.py` 与当前部署
+checkout 中 `deploy/` 下的同名文件（只比较普通文件，先比大小，读取量不超过已安装文件）。
+`status.json` 和 journal 中的 `controllerDrift` 可含 `stale`（内容不同）、`missing`（必需但未安装；
+启用报告时含 `nori-report.py`）、`unreadable`（符号链接、特殊文件或读取失败）；`action` 为
+`reinstall_controller_from_deployed_checkout` 时按下方流程重新安装；存在 `unreadable`，或必需文件在
+checkout 中也不存在时为 `inspect_controller_files`，先人工检查，不要直接从该 checkout 安装。
+读取使用 `O_NOFOLLOW | O_NONBLOCK` 并校验打开的描述符，不跟随符号链接，也不会被 FIFO 阻塞。
+回滚途中线上目录暂缺时不报告。
+
+**判定日志：** 每次发现新 main 时，journal 打印一行
+`{"decision": {"mode", "base", "target", "runtimeRevision", "reason", "paths"}}`。
+`mode` 为 `documentation_sync` 或 `release`；`base` 是线上 checkout 的 HEAD，`target` 是新 main。
+`reason` 为 `documentation_only`、`non_documentation_changes`（`paths` 列出最多 10 个需要部署的
+路径，`pathCount` 为总数）或 `ancestry_unproven`（无法证明快进，回到正常部署）。
+`building` 状态同时记录 `decision` 的 base、reason、paths。子模块指针变化以 `vendor/openclaw`
+出现在 `paths` 中；差异使用 `--ignore-submodules=none`，`diff.ignoreSubmodules` 或 `.gitmodules`
+的 `ignore` 设置不能隐藏指针变化。
 
 ## 事件和部署流程
 
@@ -91,6 +111,7 @@ id -u nori-webhook >/dev/null 2>&1 || sudo useradd --system --home-dir /var/lib/
 sudo install -d -m 755 /opt/nori-updater
 sudo install -m 755 deploy/nori-update.py deploy/nori-webhook.py /opt/nori-updater/
 sudo install -m 644 deploy/nori_storage.py /opt/nori-updater/
+# 已启用部署报告时一并安装 nori-report.py，避免 controllerDrift 持续报告它。
 # 父目录和回执必须由 root 持有，接收进程只能写 pending 中的事件。
 sudo install -d -o root -g nori-webhook -m 750 /var/lib/nori-webhook /var/lib/nori-webhook/received
 sudo install -d -o root -g nori-webhook -m 770 /var/lib/nori-webhook/pending

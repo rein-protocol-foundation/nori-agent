@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -60,7 +61,7 @@ class LocalHost(module.Host):
         raise AssertionError('documentation sync must not start services')
 
 
-class SourceSyncTests(unittest.TestCase):
+class SourceSyncFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve(); self.remote = self.base / 'remote'; self.remote.mkdir()
@@ -72,7 +73,8 @@ class SourceSyncTests(unittest.TestCase):
         self.old = git(self.remote, 'rev-parse', 'HEAD')
         self.host = LocalHost(self.base, self.remote)
         self.updater = module.Updater(self.host)
-        self.output = contextlib.redirect_stdout(io.StringIO()); self.output.__enter__()
+        self.stdout = io.StringIO()
+        self.output = contextlib.redirect_stdout(self.stdout); self.output.__enter__()
         self.addCleanup(self.output.__exit__, None, None, None)
 
     def commit(self, files):
@@ -85,6 +87,8 @@ class SourceSyncTests(unittest.TestCase):
         git(self.remote, 'add', '-A'); git(self.remote, 'commit', '-qm', 'fixture update')
         return git(self.remote, 'rev-parse', 'HEAD')
 
+
+class SourceSyncTests(SourceSyncFixture):
     def test_real_shallow_clone_syncs_docs_without_build_restart_or_report(self):
         target = self.commit({'README.md': 'new docs\n', 'docs/new guide.md': 'new\n'})
         before = (self.host.root / 'scripts/runtime.py').stat()
@@ -281,3 +285,175 @@ class SourceSyncTests(unittest.TestCase):
             with self.assertRaises(module.SourceFetchError): self.updater.run()
         self.updater.run()
         self.assertEqual(module.read_json(self.updater.status)['runtimeRevision'], self.old)
+
+
+class MergeDecisionTests(SourceSyncFixture):
+    """Issue #287: a merge commit is judged by its diff against the deployed revision."""
+
+    def merge(self, files, message='Merge pull request'):
+        git(self.remote, 'checkout', '-q', '-b', 'topic')
+        self.commit(files)
+        git(self.remote, 'checkout', '-q', 'main')
+        git(self.remote, 'merge', '-q', '--no-ff', '-m', message, 'topic')
+        git(self.remote, 'branch', '-q', '-D', 'topic')
+        return git(self.remote, 'rev-parse', 'HEAD')
+
+    def decisions(self):
+        lines = [json.loads(line) for line in self.stdout.getvalue().splitlines() if line.startswith('{"decision"')]
+        return [line['decision'] for line in lines]
+
+    def run_release(self):
+        with patch.object(self.updater, 'required_build_bytes', return_value=0), \
+                patch.object(self.updater, 'check_space'), patch.object(self.updater, 'prune_rollbacks'):
+            with self.assertRaisesRegex(module.UpdateError, 'fixture_runtime_build'):
+                self.updater.run()
+
+    def test_docs_only_merge_commit_syncs_without_build_or_restart(self):
+        target = self.merge({'docs/agent/verification/record.md': 'merged record\n', 'README.md': 'docs\n'})
+        self.updater.run()  # LocalHost.stop/start raise, so any restart fails this test.
+        self.assertEqual(self.host.revision(self.host.root), target)
+        self.assertEqual(module.read_json(self.updater.status)['state'], 'source_synced')
+        self.assertNotIn('build', self.host.events)
+        self.assertFalse((self.host.state / 'reports').exists())
+        decision, = self.decisions()
+        self.assertEqual((decision['mode'], decision['base'], decision['target'], decision['reason']),
+                         ('documentation_sync', self.old, target, 'documentation_only'))
+
+    def test_code_merge_commit_builds_and_logs_blocking_paths(self):
+        target = self.merge({'scripts/runtime.py': 'new runtime\n', 'docs/guide.md': 'new guide\n'})
+        self.run_release()
+        self.assertIn('build', self.host.events)
+        self.assertEqual(self.host.revision(self.host.root), self.old)
+        decision, = self.decisions()
+        self.assertEqual((decision['mode'], decision['base'], decision['target'], decision['reason'], decision['paths']),
+                         ('release', self.old, target, 'non_documentation_changes', ['scripts/runtime.py']))
+        building, = [json.loads(line) for line in self.stdout.getvalue().splitlines() if '"state": "building"' in line]
+        self.assertEqual(building['decision'], {'base': self.old, 'reason': 'non_documentation_changes',
+                                                'paths': ['scripts/runtime.py']})
+
+    def test_docs_merge_on_undeployed_code_merge_names_the_code_path(self):
+        self.merge({'scripts/runtime.py': 'new runtime\n'})
+        target = self.merge({'docs/guide.md': 'later docs\n'})
+        self.run_release()
+        decision, = self.decisions()
+        self.assertEqual((decision['mode'], decision['target'], decision['paths']),
+                         ('release', target, ['scripts/runtime.py']))
+
+    def gitlink(self, sha):
+        git(self.remote, 'update-index', '--add', '--cacheinfo', f'160000,{sha},vendor/openclaw')
+        git(self.remote, 'commit', '-qm', 'pin upstream')
+        return git(self.remote, 'rev-parse', 'HEAD')
+
+    def deploy_pinned_checkout(self):
+        """Live checkout at an existing upstream pin, configured to hide submodule changes."""
+        (self.remote / '.gitmodules').write_text(
+            '[submodule "vendor/openclaw"]\n\tpath = vendor/openclaw\n\turl = https://example.invalid/openclaw.git\n\tignore = all\n')
+        git(self.remote, 'add', '.gitmodules')
+        pinned = self.gitlink('1' * 40)
+        git(self.host.root, 'fetch', '-q', self.remote.as_uri(), pinned)
+        git(self.host.root, 'checkout', '-q', '--detach', pinned)
+        git(self.host.root, 'config', 'diff.ignoreSubmodules', 'all')
+        return pinned
+
+    def test_submodule_pointer_merge_builds_even_when_git_ignores_submodules(self):
+        pinned = self.deploy_pinned_checkout()
+        git(self.remote, 'checkout', '-q', '-b', 'topic')
+        self.commit({'docs/guide.md': 'upgrade notes\n'})
+        self.gitlink('2' * 40)
+        git(self.remote, 'checkout', '-q', 'main')
+        git(self.remote, 'merge', '-q', '--no-ff', '-m', 'Upgrade OpenClaw', 'topic')
+        target = git(self.remote, 'rev-parse', 'HEAD')
+        self.run_release()
+        self.assertIn('build', self.host.events)
+        self.assertEqual(self.host.revision(self.host.root), pinned)
+        decision, = self.decisions()
+        self.assertEqual((decision['mode'], decision['base'], decision['target'], decision['paths']),
+                         ('release', pinned, target, ['vendor/openclaw']))
+
+    def test_first_submodule_pin_is_not_documentation(self):
+        pinned = self.gitlink('1' * 40)
+        self.assertEqual(self.host.documentation_check(self.old, pinned)['paths'], ['vendor/openclaw'])
+
+    def test_stale_installed_controller_is_reported_in_status(self):
+        deploy = self.host.root / 'deploy'; deploy.mkdir()
+        (deploy / 'nori-update.py').write_text('# merged controller that is not installed yet\n')
+        self.updater.record('up_to_date', revision=self.old)
+        drift = module.read_json(self.updater.status)['controllerDrift']
+        self.assertEqual((drift['stale'], drift['action']), (['nori-update.py'], 'reinstall_controller_from_deployed_checkout'))
+        (deploy / 'nori-update.py').write_bytes(Path(module.__file__).read_bytes())
+        self.updater.record('up_to_date', revision=self.old)
+        self.assertNotIn('controllerDrift', module.read_json(self.updater.status))
+
+
+class ControllerDriftTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        self.installed, self.checkout = base / 'opt', base / 'live'
+        self.installed.mkdir(); (self.checkout / 'deploy').mkdir(parents=True)
+        for name in ('nori-update.py', 'nori_storage.py'):
+            for directory in (self.installed, self.checkout / 'deploy'):
+                (directory / name).write_text('same ' + name)
+
+    def test_matching_files_and_missing_checkout_report_nothing(self):
+        self.assertEqual(module.controller_drift(self.installed, self.checkout), {})
+        # Mid-rollback the live root can be absent; that is not drift.
+        self.assertEqual(module.controller_drift(self.installed, self.checkout / 'absent'), {})
+
+    def test_required_reporter_absent_everywhere_asks_for_inspection(self):
+        self.assertEqual(module.controller_drift(self.installed, self.checkout, reporting=True),
+                         {'missing': ['nori-report.py'], 'action': 'inspect_controller_files'})
+
+    def test_fifo_swapped_in_after_lstat_does_not_block(self):
+        # lstat sees the regular file; a FIFO replaces it before open. A blocking open
+        # would hang, so run in a child process that is killed if it does.
+        script = (
+            'import os, sys\n'
+            'sys.path.insert(0, sys.argv[1]); from nori_updater_tests import module\n'
+            'installed, checkout = sys.argv[2], sys.argv[3]\n'
+            'regular = os.lstat(os.path.join(installed, "nori_storage.py"))\n'
+            'target = os.path.join(checkout, "deploy", "nori_storage.py")\n'
+            'os.unlink(target); os.mkfifo(target)\n'
+            'real = module.regular_file\n'
+            'module.regular_file = lambda path: regular if str(path) == target else real(path)\n'
+            'print(module.json.dumps(module.controller_drift(installed, checkout), sort_keys=True))\n')
+        result = subprocess.run([sys.executable, '-B', '-c', script, str(Path(__file__).resolve().parent),
+                                 str(self.installed), str(self.checkout)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1]),
+                         {'action': 'inspect_controller_files', 'unreadable': ['nori_storage.py']})
+
+    def test_required_reporter_missing_only_when_reporting_is_enabled(self):
+        (self.checkout / 'deploy/nori-report.py').write_text('reporter')
+        self.assertEqual(module.controller_drift(self.installed, self.checkout), {})
+        self.assertEqual(module.controller_drift(self.installed, self.checkout, reporting=True),
+                         {'missing': ['nori-report.py'], 'action': 'reinstall_controller_from_deployed_checkout'})
+
+    def test_symlinked_or_large_checkout_file_is_never_read_whole(self):
+        (self.checkout / 'deploy/nori_storage.py').unlink()
+        (self.checkout / 'deploy/nori_storage.py').symlink_to('/dev/zero')
+        big = self.checkout / 'deploy/nori-update.py'
+        with open(big, 'wb') as stream:
+            stream.truncate(1 << 40)  # Sparse 1 TiB file: a size check, not a read.
+        with patch.object(module, 'read_prefix', side_effect=AssertionError('size mismatch must not read')):
+            drift = module.controller_drift(self.installed, self.checkout)
+        # One stale file plus an unreadable source: inspect before reinstalling anything.
+        self.assertEqual(drift, {'stale': ['nori-update.py'], 'unreadable': ['nori_storage.py'],
+                                 'action': 'inspect_controller_files'})
+
+    def test_same_size_comparison_reads_at_most_installed_size_plus_one(self):
+        (self.installed / 'nori-update.py').write_text('x' * 10)
+        (self.checkout / 'deploy/nori-update.py').write_text('y' * 10)
+        limits = []
+        real = module.read_prefix
+        with patch.object(module, 'read_prefix', side_effect=lambda path, limit: limits.append(limit) or real(path, limit)):
+            drift = module.controller_drift(self.installed, self.checkout)
+        self.assertEqual(drift['stale'], ['nori-update.py']); self.assertEqual(set(limits[:2]), {11})
+        self.assertEqual(module.read_prefix(self.checkout / 'deploy/nori-update.py', 4), b'yyyy')
+
+    def test_unreadable_matching_file_asks_for_inspection_not_reinstall(self):
+        with patch.object(module, 'read_prefix', side_effect=PermissionError()):
+            drift = module.controller_drift(self.installed, self.checkout)
+        self.assertEqual(drift['action'], 'inspect_controller_files')
+        self.assertEqual(sorted(drift['unreadable']), ['nori-update.py', 'nori_storage.py'])

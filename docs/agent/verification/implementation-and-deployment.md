@@ -1,5 +1,31 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Docs-only merges skip the build and restart
+
+#287 (tracking #265), owner Claude Opus 5.5. **PR open; installing the controller on OCI and the live docs-only acceptance are pending and go through the #265 coordinator.**
+
+Diagnosis (read-only on OCI, December 1, 02:05–02:25 PST):
+- The repo logic was correct, but the server never ran it. `/opt/nori-updater/nori-update.py` is the November 6 install (#42). It has no `documentation_only`, which came in `5dca520` on November 14. The controller lives outside the checkout, so merging that change never installed it; the runbook said so, and the install step was never done.
+- On November 30 at 18:26:31 PST the old controller built `7501adc` (diff from `f91b553`: three `docs/agent/**/*.md` files) and stopped and started `nori-slack` at 18:28:51–18:28:57 PST. The `/tmp/qr281/run.sh` started at 18:27:36 PST waited on `update.lock` and did not cause the restart.
+- `git fetch` of a later SHA into the live shallow checkout keeps the ancestry proof (`merge-base --is-ancestor`), including for `--no-ff` merge commits. Reproduced with a local shallow clone.
+- The `nori-report` failure (18:29:54 PST, then every minute; 467 attempts by 02:22 PST) is unrelated to the docs check. PR #283's summary is 2000 code points but 2001 UTF-16 units, because the reporter truncates with Python slices and the backend's zod `max(2000)` counts JavaScript length. The backend returns HTTP 400 before it stores anything, so the stuck report can be clipped safely.
+
+Change:
+- `deploy/nori-update.py`: every new main logs `{"decision": …}` with mode (`documentation_sync` / `release`), base, target, `runtimeRevision`, reason, and up to 10 blocking paths. The `building` status keeps the base, reason and paths. Every status write compares the installed controller files with the deployed checkout's `deploy/` copies and adds `controllerDrift.stale` when they differ.
+- `deploy/nori-report.py`: titles, summaries and commit subjects are clipped by UTF-16 units. A queued payload over a limit is clipped once before sending.
+- Runbooks `auto-update-zh.md` and `updater-recovery-zh.md` describe the decision log, the drift field and the clipping.
+
+Checks (December 1, 02:25 PST): `python3 -B -m unittest discover -s tests/fixtures -p 'nori_*tests.py'` ran 90 tests, all passing. The new tests run against real Git with a shallow live clone: a docs-only `--no-ff` merge syncs with no build, stop/start or report; a merge that changes code builds and names `scripts/runtime.py`; a docs merge after an undeployed code merge still builds; a `vendor/openclaw` pointer change builds; drift is reported and clears. The reporter clip ran read-only on the stuck OCI payload `a60b6551`: the summary drops to 2000 units and the title is unchanged.
+
+Independent review (Codex GPT-6.2 Astra High, December 1, 02:36 PST) found three issues; all fixed by 02:40 PST:
+- `diff.ignoreSubmodules=all` or a `.gitmodules` `ignore` setting could hide a `vendor/openclaw` pointer change. The diff now passes `--ignore-submodules=none`. The new test starts the live checkout at the old pin with `ignore = all` set, merges a new pin with `--no-ff`, and requires a build; it fails without the flag. The live checkout on OCI has no ignore setting (checked read-only).
+- The drift check now reads only regular, non-symlink files, compares sizes first, and bounds reads to the installed file's size. A status write never fails because of it, including during rollback.
+- The drift check separates `stale`, `missing` (the reporter is required when reporting is enabled) and `unreadable`. Its `action` is either a reinstall or an inspection. An absent checkout is not reported.
+- A re-check review at 02:39 PST found two more gaps, fixed at 02:40 PST (`d5a9139`). A third review (Claude Opus 5.5 High, 02:47 PST) confirmed both fixes; its test-strength notes were addressed: the FIFO race now runs through `controller_drift` in a child process with a timeout, and the read bound is asserted directly. A file swapped for a FIFO between `lstat` and `open` could block; reads now use `O_NOFOLLOW | O_NONBLOCK` and check the opened descriptor. A required reporter missing from both locations, or any unreadable source, now asks for inspection instead of a reinstall.
+- After the fixes, the fixture suite ran 97 tests, all passing, and `node scripts/check.mjs` passed.
+
+Next: after review and merge, with the coordinator's go-ahead and no active transaction, back up `/opt/nori-updater` and install `nori-update.py`, `nori_storage.py` and `nori-report.py` from the deployed checkout under `update.lock`. Then confirm that `status.json` has no `controllerDrift` and the pending report `a60b6551` delivers. Do one live docs-only merge and check the journal for `"mode": "documentation_sync"` and no `nori-slack` stop. Keep main frozen until #282's fix is deployed.
+
 ## December 1, 2026 (PST) · Queued Slack follow-ups on OpenClaw 2026.11.13 (#319 item 1, #296 production block)
 
 #319 item 1 and the #296 production follow-up refusal, owner Claude Opus 5.5. **PR open; not merged or deployed.** #319 item 2 (Slack task-loop verifier) follows in a separate PR. Item 3 (Bailian probe) is not part of this work.

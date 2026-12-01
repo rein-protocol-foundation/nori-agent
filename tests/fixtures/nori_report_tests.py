@@ -68,3 +68,25 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(prs[0]['number'], 22)
         self.assertEqual(prs[0]['summary'], 'Adds Slack notifications')
         self.assertEqual(len(prs), 1)
+
+    def test_limits_count_utf16_units_like_the_backend(self):
+        self.assertEqual(report.clip('a' * 1999 + '\U0001F600', 2000), 'a' * 1999)
+        self.assertEqual(report.clip('a' * 1998 + '\U0001F600', 2000), 'a' * 1998 + '\U0001F600')
+        self.assertEqual(report.clip('界' * 600, 512), '界' * 512)
+
+    def test_stored_payload_over_the_limit_is_clipped_once_and_resent(self):
+        # Issue #287: a 2000-character summary with one emoji is 2001 UTF-16 units; the
+        # backend refused it with HTTP 400 on every retry.
+        summary = 'a' * 1999 + '\U0001F600'
+        self.payload['pullRequests'][0]['summary'] = summary
+        report.save(self.path, {'payload': self.payload})
+        with patch.object(report, 'request', side_effect=[{'ok': True, 'slackTs': '1.2'}, {'ok': True}]) as request:
+            report.deliver(self.path, self.config, self.credentials)
+        sent = request.call_args_list[0].args[2]
+        self.assertEqual(sent['pullRequests'][0]['summary'], 'a' * 1999)
+        self.assertEqual(request.call_args_list[1].args[2]['pullRequests'], sent['pullRequests'])
+
+    def test_payload_within_limits_is_sent_unchanged(self):
+        with patch.object(report, 'request', side_effect=[{'ok': True, 'slackTs': '1.2'}, {'ok': True}]) as request:
+            report.deliver(self.path, self.config, self.credentials)
+        self.assertEqual(request.call_args_list[0].args[2], self.payload)
