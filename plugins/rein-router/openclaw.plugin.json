@@ -21,6 +21,29 @@
     "additionalProperties": false,
     "properties": {
       "enabled": { "type": "boolean", "default": false },
+      "runBudget": {
+        "type": "object", "additionalProperties": false,
+        "description": "Per-run spend brake for Magpie routes. Enabled with the defaults when omitted. See docs/agent/reference/unified-subscription-access.md (Tool-call IDs and per-run budget).",
+        "properties": {
+          "enabled": { "type": "boolean", "default": true },
+          "maxToolCalls": { "type": "integer", "minimum": 1, "maximum": 10000, "default": 80, "description": "Tool calls one run may make." },
+          "maxPromptTokens": { "type": "integer", "minimum": 10000, "maximum": 1000000000, "default": 4000000, "description": "Prompt tokens (input + cache read + cache write) summed over one run's model calls." },
+          "toolCallsAfterToolFrameworkError": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 6, "description": "Further tool calls allowed after a tool-schema error in the run." },
+          "finalModelCalls": { "type": "integer", "minimum": 0, "maximum": 3, "default": 1, "description": "Model calls still allowed after a limit trips, so the model can answer the user." },
+          "agents": {
+            "type": "object", "description": "Per-agent overrides of the limits above.",
+            "additionalProperties": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "maxToolCalls": { "type": "integer", "minimum": 1, "maximum": 10000 },
+                "maxPromptTokens": { "type": "integer", "minimum": 10000, "maximum": 1000000000 },
+                "toolCallsAfterToolFrameworkError": { "type": "integer", "minimum": 0, "maximum": 10000 },
+                "finalModelCalls": { "type": "integer", "minimum": 0, "maximum": 3 }
+              }
+            }
+          }
+        }
+      },
       "larkDevelopmentGroup": { "type": "string", "pattern": "^oc_[0-9a-f]{32}$", "description": "One mention-only internal Lark group with access to the configured development sandbox. Configure native groups and sender restrictions together." },
       "scheduleInPublicChannels": { "type": "boolean", "default": false, "description": "Allow verified workspace members to schedule in listed internal public Slack channels. Requires sandboxed scheduling agents." },
       "trustedSlackChannels": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/slackScheduleChannel" }, "description": "Approved Slack scheduling agents and channels. With scheduleInPublicChannels, a channelId of * matches member channels in the specified workspace." },

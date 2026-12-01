@@ -107,7 +107,7 @@ export function compileCatalog({ catalog, settings, gateway, pluginPath }) {
 }
 
 export const ROUTER_HOST_POLICIES = ['trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes',
-  'participation', 'participationPolicySource', 'larkDevelopmentGroup'];
+  'participation', 'participationPolicySource', 'larkDevelopmentGroup', 'runBudget'];
 
 /** Merge only router-owned entries; preserve agents, tools, channels and unrelated models. */
 export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, previousModels = [], targetAgent = 'defaults' } = {}) {

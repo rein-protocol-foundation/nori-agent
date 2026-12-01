@@ -298,6 +298,7 @@ provider billing service.
 | `channels` | Supported automatic-routing channels, `discord` and/or `slack`. |
 | `adminSenders` | Trusted `(channel, accountId, senderId)` tuples from native OpenClaw ingress. `accountId` is the OpenClaw channel account, not a model account. Never derive administrator status from message text or display name. |
 | `decision` | `timeoutMs: 3000`, `minProbability: 0.8`, `maxPromptChars: 4000`, `allowPaidJev: false` by default. Hosted Jev requires its own explicit opt-in. |
+| `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`. `agents.<agentId>` overrides any limit; `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
 
 The selected label must name a declared, verified route and meet the configured probability
 threshold. Low confidence, unavailable decisions and attachments use the capable default rather
@@ -677,6 +678,63 @@ both of these hold: the Token Plan quota has reset (2026-12-11 08:00 PST) or a r
 allowance is confirmed, and one live Bailian reply has succeeded. This fix makes an exhausted route
 fail fast, but it still does not answer the turn. Moving production routes back to an exhausted
 plan would return an error for every message, unless the owner first approves a fallback for them.
+
+### Tool-call IDs and per-run budget
+
+**Long tool-call IDs (#292).** Gemini 3 signs function calls with a thought signature and rejects
+the next request if the signature is missing. Gemini's OpenAI-compatible API returns the
+signature outside the call ID. Chat clients, OpenClaw's included, drop that field. So Magpie
+appends the signature to the call ID it returns, as `<id>__ts<n>__<signature>`, and removes it
+again from the next request
+([`gemini_signature.go`](https://github.com/yetone/magpie/blob/95e7c6bcc07629897f6703c31eaef477fcee4a13/internal/gateway/gemini_signature.go)).
+Those IDs are 3,000–8,000 characters long. OpenClaw passes a call's ID on as the
+`parentToolCallId` of any tool run through the compact `tool_call`, and its nested-activity
+record caps that field at 1,024 characters. The nested tool runs first, and recording its result
+then fails with `too_big … parentToolCallId`. The model sees a failed call even when the tool
+succeeded, so retrying a tool that has side effects can repeat its action.
+
+The Router's provider wrapper therefore replaces every tool-call ID longer than 64 characters
+with a short alias, `callr` plus 32 hex digits from SHA-256 (37 characters). The alias uses only
+letters and digits because, for `openai-completions`, OpenClaw strips every other character from
+replayed IDs and cuts them to 40 characters before building the request. A longer or punctuated ID
+never reached Magpie intact, so before this change Gemini signatures were never returned. This applies to every stream event
+and the final message, so OpenClaw, the transcript and later context only ever hold the alias.
+When OpenClaw sends a later request, the wrapper puts the original ID back into
+`tool_calls[].id` and `tool_call_id`, so Magpie gets the signature it issued. The alias table is
+held in memory, capped at 4,096 entries and 8 MiB. After a gateway restart or an eviction, an
+alias that is no longer remembered is sent unchanged. Magpie treats it as an unsigned call and
+sends Gemini the documented `skip_thought_signature_validator`, so the request still succeeds;
+only that older call loses its thought context. Short IDs, such as OpenAI's, pass through
+unchanged.
+
+**Per-run budget.** OpenClaw's `tools.loopDetection` blocks repeated identical or no-progress
+calls. It does not stop a model that keeps making different calls. On November 30 (PST) one
+Slack turn made 58 different `exec` calls to debug the error above and used 7.95M tokens. The
+Router therefore counts each run's tool calls in `before_tool_call` (a compact `tool_call` counts once,
+whether or not it reaches its target) and its prompt tokens
+(input, cache read and cache write) from each model reply. A run is one inbound message or task
+step; a new message starts with fresh counters.
+
+| Limit | Default | When it trips |
+| --- | --- | --- |
+| `maxToolCalls` | 80 | The 81st tool call in the run is blocked. |
+| `maxPromptTokens` | 4,000,000 | The run's summed prompt tokens reach the limit. |
+| `toolCallsAfterToolFrameworkError` | 6 | A tool call failed OpenClaw's schema validation (zod or TypeBox, such as `too_big` or `invalid_type`), and 6 more tool calls have run since. An ordinary tool error does not count. |
+| `finalModelCalls` | 1 | Model calls still allowed once a limit has tripped. |
+
+Once a limit trips, every further tool call is blocked. The block message tells the model to
+stop investigating the host and to tell the user what it finished, what is left and, for a tool
+failure, the error. The model gets `finalModelCalls` more calls to write that reply. Any call
+after that never reaches Magpie. The wrapper returns a local reply instead, which tells the user
+the request was stopped and that they can ask Nori to continue. Compaction, titles and other
+auxiliary completions are never counted or stopped. Each trip logs `rein_router_run_budget` with
+the reason and counts, but not prompts or tool arguments.
+
+The defaults come from 21 days of production transcripts before November 30. Per turn, the 99th
+percentile was 39 tool calls and 1.8M prompt tokens. The largest runs that look legitimate were
+3.8M tokens on `main` and 114 calls on `nori-development`. Production sets a higher limit for
+`nori-development`. Codex and other ACP harnesses make their model calls outside this wrapper,
+so these limits do not apply to them.
 
 ## Acceptance record
 
