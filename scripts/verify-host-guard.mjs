@@ -17,7 +17,15 @@ try {
         'rein-host-guard': {
           // The deletion guard needs no conversation-access or prompt-injection grant.
           enabled: true,
-          config: { defaultCwd: temp, protectedPaths: [join(temp, 'core')] },
+          config: {
+            defaultCwd: temp,
+            protectedPaths: [join(temp, 'core')],
+            // Optional channel read boundary; its schema must load through the native validator.
+            readProtection: {
+              paths: [join(temp, 'state')], globs: [join(temp, 'runtime/**/*.env')], names: ['.env'],
+              exemptSessionKeys: ['agent:main:main'],
+            },
+          },
         },
       },
     },

@@ -10,6 +10,14 @@ native tools and authenticated host context. Missing tools or authority are conc
 Keep task records and outputs in native private state and their authorized conversation, outside
 shared workspace references. Never copy transcripts, member data or credentials into this skill.
 
+Start on the requested work. Learn task tools from their descriptions and results, and learn
+about earlier tasks or threads from `rein_continuation`/`rein_task` status and native `sessions_*`
+tools. Do not search the host, read Nori's plugin source, tests or logs, or list, query or copy
+runtime state or session databases to understand this skill, its tools or another thread. Those
+records bypass native owner/audience checks; host diagnostics need an explicit operator request.
+When a task tool or authorization check refuses a call, report its stated reason to the user and
+stop there; do not inspect code, logs or configuration to work out why.
+
 ## Optional durable continuation
 
 When the host exposes `rein_continuation`, use it for new background requests instead of the
