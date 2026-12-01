@@ -40,14 +40,20 @@ test('channel task turns stay on the requested work instead of exploring the hos
   assert.match(skill, /Start on the requested work/);
   assert.match(skill, /Do not search the host, read Nori's plugin source/);
   const agents = readFileSync(new URL('../workspace/AGENTS.md', import.meta.url), 'utf8');
-  assert.match(agents, /In every channel task, do the task asked/);
+  assert.match(agents, /In every channel task, do the task\s+asked/);
+});
+
+test('workspace AGENTS.md fits the bootstrap limit, so its trusted Slack section is not truncated', () => {
+  // OpenClaw truncates a workspace bootstrap file above 20,000 characters in the injected context.
+  const agents = readFileSync(new URL('../workspace/AGENTS.md', import.meta.url), 'utf8');
+  assert.ok(agents.length <= 20_000, `${agents.length} characters; OpenClaw injects at most 20,000`);
 });
 
 test('a refused authorization or tool call is reported, not investigated', () => {
   assert.match(template, /When an authorization check or a tool refuses a call, tell the user the stated reason/);
   assert.match(template, /Do not use exec, read or other tools to inspect code, logs or configuration to\nfind out why/);
   const agents = readFileSync(new URL('../workspace/AGENTS.md', import.meta.url), 'utf8');
-  assert.match(agents, /refuses a call, tell the user the stated reason directly;\ndo not use exec or read to inspect code or logs/);
+  assert.match(agents, /refuses a\ncall, tell the user the stated reason directly; do not use exec or read to find out why/);
   const skill = readFileSync(new URL('../workspace/skills/nori-task-loop/SKILL.md', import.meta.url), 'utf8');
   assert.match(skill, /refuses a call, report its stated reason to the user and\nstop there/);
 });
