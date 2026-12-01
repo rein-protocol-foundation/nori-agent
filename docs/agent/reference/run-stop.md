@@ -52,6 +52,8 @@ Limits compared with native stop:
   native control-command gate before dispatch; plain stop words work.
 - Bots admitted through `allowBots` and any admitted participant can stop the thread's run. That is
   the intent: anyone who may talk to Nori in the thread can apply the brake.
+- Task cancellation also runs when nothing is active, so a participant can cancel a detached
+  `subagent`/`acp` task that someone else started earlier in the same thread.
 
 ## Configuration
 
