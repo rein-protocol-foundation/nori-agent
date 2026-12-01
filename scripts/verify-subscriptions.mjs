@@ -236,11 +236,11 @@ try {
     assert.ok(!decisionMarkers.includes(manual), `Manual model selection must bypass the real decision runtime: ${manual}`);
   for (const routed of magpieSource ? ['CASE_AUTO', 'CASE_CODE', 'CASE_FALLBACK'] : ['CASE_AUTO', 'CASE_CODE', 'CASE_AUTH_FALLBACK', 'CASE_FALLBACK'])
     assert.ok(decisionMarkers.includes(routed), `Auto route did not consult the decision runtime: ${routed}; ${JSON.stringify(decisionMarkers)}`);
-  const authFallback = requests.filter(request => markerFor(request) === 'CASE_AUTH_FALLBACK');
+  const authFallback = requests.filter(request => markerFor(request) === 'CASE_AUTH_FALLBACK' && !isCompletionCheck(request));
   assert.equal(authFallback[0]?.model, magpieSource ? 'claude' : 'fixture/claude:high');
   assert.equal(authFallback.at(-1)?.model, magpieSource ? 'openai' : 'fixture/openai:medium', `Upstream auth failure poisoned the shared gateway key:\n${output.slice(-12000)}`);
   assert.ok(evidence.sent.some(entry => entry[1] === 'OK CASE_AUTH_FALLBACK'), 'Upstream authentication fallback did not finish tools');
-  const fallback = requests.filter(request => markerFor(request) === 'CASE_FALLBACK');
+  const fallback = requests.filter(request => markerFor(request) === 'CASE_FALLBACK' && !isCompletionCheck(request));
   assert.ok(fallback.some(request => request.model === (magpieSource ? 'google' : 'fixture/google:none')), 'Quota failure route not attempted');
   assert.equal(fallback.at(-1).model, magpieSource ? 'openai' : 'fixture/openai:medium', `Only explicit fallback may answer; calls=${fallback.map(c => c.model)}\n${output.slice(-15000)}`);
   assert.ok(requests.every(request => (magpieSource ? /^(openai|claude|google|bailian)$/ : /^fixture\/(openai|claude|google|bailian):(none|medium|high)$/).test(request.model)), 'Unknown model or sentinel escaped');
@@ -270,7 +270,7 @@ try {
     await denied.body?.cancel();
     assert.ok(!requests.some(request => request.model === 'payg'), 'Revoked-key request escaped to a paid fallback');
   } else {
-    assert.equal(requests.filter(request => markerFor(request) === 'CASE_GATEWAY_KEY').length, 1,
+    assert.equal(requests.filter(request => markerFor(request) === 'CASE_GATEWAY_KEY' && !isCompletionCheck(request)).length, 1,
       'A genuine gateway credential failure must stop every route behind that key');
     assert.ok(!evidence.sent.some(entry => entry[1] === 'OK CASE_GATEWAY_KEY'));
   }
