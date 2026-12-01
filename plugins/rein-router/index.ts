@@ -37,7 +37,7 @@ export default definePluginEntry({
     if (config.enabled) {
       // Also refuses an unsafe trusted Slack configuration, read from rein-slack-scheduling since #264.
       const { schedulingRefused } = assertRuntimeConfig(config, api.config);
-      if (schedulingRefused) api.logger.warn(`rein_router_scheduling_refused ${schedulingRefused}; rein-slack-scheduling cannot start with this configuration, so rein-router refuses Slack schedule creation and unverified wildcard Slack turns.`);
+      if (schedulingRefused) api.logger.warn(`rein_router_scheduling_refused ${schedulingRefused}; rein-slack-scheduling refuses this configuration when it registers (an instance carried over from an earlier reload stops using the channels that fail), and rein-router refuses Slack schedule creation and unverified wildcard Slack turns that scheduling does not decide.`);
       const deprecated = DEPRECATED_FIELDS.filter(field => Object.hasOwn(config, field));
       if (deprecated.length) api.logger.warn(`rein_router_deprecated_config ${JSON.stringify(deprecated)} moved to rein-slack-participation and rein-slack-scheduling; rein-router keeps them only for a rollback and for its fail-closed fallbacks`);
     }
@@ -63,10 +63,15 @@ export default definePluginEntry({
       host => workspaceScopeAccounts(configuredSchedulingChannels(host), config.trustedSlackChannels),
       () => api.runtime?.config?.current?.() ?? api.config, { warn }), { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     // Scopes are re-read on every message: the deprecated router copy plus the participation entry's own policy.
-    api.on('reply_dispatch', createParticipationFallback(() => participationScopes(config.participation,
-      { enabled: true, channels: configuredParticipationScopes(api.runtime?.config?.current?.() ?? api.config) }), { warn,
-      isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) }),
-    { priority: 199, eligibleDispatchKinds: ['agent', 'acp'] });
+    // Registered only on a host that can have Slack participation (Slack configured, or a participation scope
+    // configured): any reply_dispatch hook moves every agent dispatch onto OpenClaw's claiming-hook path,
+    // which a pre-split router without participation never did.
+    const participationScopesNow = () => participationScopes(config.participation,
+      { enabled: true, channels: configuredParticipationScopes(api.runtime?.config?.current?.() ?? api.config) });
+    if (api.config.channels?.slack || participationScopesNow().length)
+      api.on('reply_dispatch', createParticipationFallback(participationScopesNow, { warn,
+        isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) }),
+      { priority: 199, eligibleDispatchKinds: ['agent', 'acp'] });
     bindRouterLifecycle(router, { events: api.runtime.events, lifecycle: api.lifecycle });
     if (usage) {
       if (api.lifecycle.onDispose) api.lifecycle.onDispose(() => usage.close());

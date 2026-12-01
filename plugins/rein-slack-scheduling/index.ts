@@ -26,14 +26,22 @@ export default definePluginEntry({
       const now = host();
       if (cached.host !== now) {
         let next: typeof config;
-        // Development channels that no longer validate, or fail the same host safety checks as at
-        // registration, grant nothing (fail closed).
+        // A configuration that no longer validates or fails the same host safety checks as at registration
+        // grants nothing it cannot prove: first drop the development channels, then, if this plugin's own
+        // trusted channels fail too, trust no channel at all (fail closed).
         try {
           next = validateSchedulingConfig(api.pluginConfig, enabledDevelopmentChannels(now));
           assertTrustedSlackRuntime(next, now, 'rein_slack_scheduling_runtime_invalid');
-        } catch {
-          api.logger.warn('rein_slack_scheduling_development_channels_refused the current development channels failed validation or the trusted Slack host checks; scheduling uses none of them.');
-          next = validateSchedulingConfig(api.pluginConfig, []);
+        } catch (error) {
+          const reason = (failure: unknown) => failure instanceof Error ? failure.message : 'rein_slack_scheduling_runtime_invalid';
+          try {
+            next = validateSchedulingConfig(api.pluginConfig, []);
+            assertTrustedSlackRuntime(next, now, 'rein_slack_scheduling_runtime_invalid');
+            api.logger.warn(`rein_slack_scheduling_channels_refused ${reason(error)}; scheduling stops using rein-router's development channels.`);
+          } catch (ownError) {
+            api.logger.warn(`rein_slack_scheduling_channels_refused ${reason(ownError)}; scheduling trusts no channel until the configuration passes again.`);
+            next = Object.freeze({ ...config, developmentChannels: [], trustedSlackChannels: [], scheduleInPublicChannels: false });
+          }
         }
         cached = { host: now, config: next };
       }

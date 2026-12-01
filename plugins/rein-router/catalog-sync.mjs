@@ -138,7 +138,8 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   else if (host.plugins?.entries?.['rein-router']?.config?.decision?.allowPaidJev && target.decisionModel === 'typesafe/jev-latest')
     delete target.decisionModel;
   out.plugins ??= {}; out.plugins.entries ??= {}; out.plugins.load ??= {};
-  if (out.plugins.allow !== undefined) out.plugins.allow = [...new Set([...out.plugins.allow, ...fragment.plugins.allow])];
+  if (out.plugins.allow !== undefined) out.plugins.allow = [...new Set([...out.plugins.allow,
+    ...fragment.plugins.allow.filter(id => !out.plugins.deny?.includes(id))])];
   out.plugins.load.paths = [...new Set([...(out.plugins.load.paths ?? []), pluginPath,
     ...(fragment.plugins.entries.typesafe ? [typesafePath] : [])])];
   // Host Dashboard/config is the only authority for these policies. Compiler defaults

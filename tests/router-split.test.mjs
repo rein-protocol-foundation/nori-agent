@@ -256,3 +256,12 @@ test('migration refuses a router entry with a per-plugin llm policy instead of s
   host.plugins.entries['rein-router'].llm = { allowedCompletionModels: ['x/y'] };
   assert.throws(() => migrateRouterSplit(host, '/unused'), /router_split_llm_policy_unhandled/);
 });
+
+test('a console publish leaves a denied split plugin denied, unlisted and without an entry', () => {
+  const host = liveHost();
+  host.plugins.deny = [SCHEDULING_PLUGIN_ID];
+  const published = consolePublish(host, false);
+  assert.ok(!published.plugins.allow.includes(SCHEDULING_PLUGIN_ID));
+  assert.equal(published.plugins.entries[SCHEDULING_PLUGIN_ID], undefined);
+  assert.ok(published.plugins.entries[PARTICIPATION_PLUGIN_ID], 'the other split plugin is still derived');
+});

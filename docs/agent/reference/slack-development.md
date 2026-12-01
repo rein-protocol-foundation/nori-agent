@@ -34,9 +34,12 @@ Since #264 the configuration has two owners. rein-router keeps `developmentChann
 development route, written by the Console) and `nativeAgentRoutes`; the `rein-slack-scheduling` plugin
 owns `trustedSlackChannels` and `scheduleInPublicChannels` and reads `developmentChannels` through
 `@rein-protocol/slack-trust/host-config`. Both plugins parse the lists with the same
-`@rein-protocol/slack-trust/trusted-channels` parser, and both refuse to start on an unsafe trusted Slack
-configuration. `trustedSlackChannels` and `scheduleInPublicChannels` in the rein-router entry are
-deprecated: accepted and kept for a rollback, ignored by the current release.
+`@rein-protocol/slack-trust/trusted-channels` parser and run the same host checks. rein-router refuses to
+start on its own unsafe development channels; a failure that comes only from the scheduling
+configuration stops rein-slack-scheduling, while rein-router stays up and its fail-closed fallbacks refuse
+schedule creation and unverified wildcard turns. `trustedSlackChannels` and `scheduleInPublicChannels` in
+the rein-router entry are deprecated: accepted and kept for a rollback, and still read by those fallbacks
+(a `*` scope there keeps wildcard turns refused unless rein-slack-scheduling checked them).
 
 Example rein-router fragment (synthetic identifiers):
 

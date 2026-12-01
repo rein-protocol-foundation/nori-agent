@@ -23,7 +23,7 @@ test('the three split plugins compose with the pre-split hook priorities, timeou
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
     for (const line of ['three plugins register the pre-split hook table', 'hold 300, scheduling 110 and routing 100 run in the same order',
       'without the scheduling gate in the dispatch', 'across hot-reload generations and with blocked conversation hooks',
-      'forged pass fields and failing or hanging owner gates leave the router refusing', 'cross-plugin values follow the current host config', 'with a deprecated workspace scope and no scheduling check', 'without the participation gate in the dispatch', 'router split composition'])
+      'forged pass fields and failing or hanging owner gates leave the router refusing', 'cross-plugin values follow the current host config', 'with a deprecated workspace scope and no scheduling check', 'a host without Slack or participation scopes gets no reply_dispatch fallback', 'without the participation gate in the dispatch', 'router split composition'])
       assert.ok(result.stdout.includes(`PASS: ${line}`), line);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });

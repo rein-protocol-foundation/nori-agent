@@ -251,9 +251,22 @@ console.log('PASS: forged pass fields and failing or hanging owner gates leave t
   hostNow = variant(config => { config.plugins.entries['rein-router'].config.developmentChannels = [developer]; });
   const before = warnings.length;
   await scheduling.runner.runBeforeAgentRun({}, wildcardTurn() as never);
-  assert.ok(warnings.slice(before).some(message => message.startsWith('rein_slack_scheduling_development_channels_refused')),
+  assert.ok(warnings.slice(before).some(message => message.startsWith('rein_slack_scheduling_channels_refused')),
     'an unsandboxed development agent is refused at the live re-read');
 }
+  // If this plugin's own trusted channels fail the live host checks too, it trusts none of them:
+  // an explicitly listed public channel whose agent lost its sandbox stops admitting anything.
+  const ops = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'COPS00001', agentId: 'ops', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' };
+  const sandboxed = (config: Record<string, any>, safe: boolean) => {
+    config.plugins.entries[SCHEDULING_PLUGIN_ID].config.trustedSlackChannels.push(ops);
+    config.agents = { list: [{ id: 'ops', sandbox: { mode: 'all', backend: 'docker' }, tools: { elevated: { enabled: !safe } } }] };
+  };
+  let opsHost = variant(config => sandboxed(config, true));
+  const opsGeneration = register(['rein-router', SCHEDULING_PLUGIN_ID], opsHost, { current: () => opsHost });
+  assert.deepEqual(opsGeneration.failed, []);
+  assert.equal((await opsGeneration.runner.runBeforeAgentRun({}, wildcardTurn() as never))?.pluginId, SCHEDULING_PLUGIN_ID, 'scheduling gates while its channels are safe');
+  opsHost = variant(config => sandboxed(config, false));
+  await refusesWildcard(opsGeneration, 'own trusted channel lost its sandbox');
 console.log('PASS: cross-plugin values follow the current host config without re-registration, with the host checks.');
 
 // The deprecated router copy of the workspace scope also counts (a host not yet migrated).
@@ -278,6 +291,14 @@ console.log('PASS: cross-plugin values follow the current host config without re
   await refusesWildcard(register(['rein-router', SCHEDULING_PLUGIN_ID], unscoped), 'scheduling without the workspace scope');
 }
 console.log('PASS: with a deprecated workspace scope and no scheduling check the router refuses unverified wildcard turns.');
+
+// A host that cannot have Slack participation registers no reply_dispatch fallback: any such hook moves
+// every agent dispatch onto OpenClaw's claiming-hook path.
+{
+  const noSlack = register(['rein-router'], variant(config => { delete config.channels; delete config.plugins.entries[PARTICIPATION_PLUGIN_ID]; }));
+  assert.ok(!noSlack.hooks.some(hook => hook.hookName === 'reply_dispatch'));
+}
+console.log('PASS: a host without Slack or participation scopes gets no reply_dispatch fallback.');
 
 // 4. Participation fails closed too: deprecated router participation without the participation gate in
 //    the dispatch keeps unmentioned messages silent; mentions and other channels keep native handling.

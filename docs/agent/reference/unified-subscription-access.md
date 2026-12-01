@@ -372,6 +372,15 @@ the router fallback's workspace scopes. A Console change takes effect without a 
 | `before_agent_run` 109 | An account has a configured workspace (`*`) scope (rein-slack-scheduling's own list, enabled or not, or the deprecated router copy) and rein-slack-scheduling did not check this turn under its own workspace scope (for example its `hooks.allowConversationAccess` is missing) | Unverified wildcard Slack turns for that account are refused with `rein_scheduler_membership_required`. Stricter than before the split: the live membership check is unavailable, so the turn is refused instead of checked. Explicit channels keep native admission. |
 | `reply_dispatch` 199 | The message is in an enabled participation scope (the deprecated router copy or rein-slack-participation's own policy, enabled or not) and rein-slack-participation did not decide it in its own scope | Unmentioned ordinary messages there are silenced, as the policy does when its Jev decision is unavailable. Mentions, replies to the bot and commands keep native handling. |
 
+rein-router refuses to start on its own unsafe development channels. A failure that comes only from the
+scheduling configuration is logged as `rein_router_scheduling_refused`: the router stays up and its
+fallbacks refuse; rein-slack-scheduling refuses that configuration at registration, and an instance
+carried over from an earlier reload re-checks the current host on each call and stops trusting the
+channels that fail (`rein_slack_scheduling_channels_refused`). The router registers the 199 fallback only
+on a host with Slack or a participation scope, because any `reply_dispatch` hook moves agent dispatch
+onto OpenClaw's claiming-hook path. A participation hook that times out or throws leaves passive messages
+silenced, where before the split they reached native handling (fail closed).
+
 The router logs `rein_router_scheduling_absent` (scheduling not enabled at registration, or a fallback
 refusal) and `rein_router_participation_absent`. A Console publish on a host without the new entries
 derives them from the router's fields (`split-entries.mjs`, shared with the migration script), so it keeps
