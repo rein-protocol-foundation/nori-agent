@@ -203,10 +203,16 @@ The decoder now handles all four; `tests/slack-task-loop.test.mjs` covers them. 
   ACP cleanup, and a cleanup that never finishes blocks that tool call. The old run's completion then
   usually arrives inside that same human turn, not as a standalone wake. The verifier accepts either a
   standalone cancelled report or that injected completion with a cancelled/no-result status.
-- **Failing ACP cancel.** On 11.13 the backend refuses, and its cleanup then ends. The native cancel
-  reports `Subagent execution settlement failed`, and the run ends cancelled. A replacement is allowed
-  only on observed settlement, and the verifier checks that it launches after the old backend turn
-  settled. On 2026.9.5 the plugin's own cancel fails, and the change still ends `cancellation_failed`.
+- **Failing ACP cancel.** On 11.13 the backend refuses, and its cleanup then ends. The verifier pins
+  the observed outcome:
+  - the model's native cancel returns only after the backend turn settled, reporting
+    `Subagent execution settlement failed`;
+  - the run ends cancelled;
+  - the confirming change is `cancelled`, settled, and allows one replacement;
+  - the replacement starts after the old backend turn settled. Event order and timestamps are both
+    checked, and the fixture waits for the replacement's native start before finalizing evidence.
+
+  On 2026.9.5 the plugin's own cancel fails, and the change still ends `cancellation_failed`.
 - **Partial evidence.** A running native run has no progress summary on 11.13, so partial evidence is
   asserted on the settled change instead of the pending one.
 - **Message timing.** Each fixture message now waits for its own turn. A message that arrives during

@@ -32,7 +32,7 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
       async setConfigOption() {}, async setMode() {},
       async getStatus() { return { summary: 'synthetic native-auth stand-in; no real credentials' }; },
       async *runTurn(input) {
-        state.backend.push({ event: 'start', session: input.handle.sessionKey, text: input.text }); save();
+        state.backend.push({ event: 'start', session: input.handle.sessionKey, text: input.text, at: Date.now() }); save();
         const fail = input.text.includes('TASK_LOOP_ACP_FAIL'), slow = input.text.includes('TASK_LOOP_ACP_SLOW');
         let release; const finished = new Promise(resolve => { release = resolve; });
         holds.set(input.handle.sessionKey, { release, fail, slow });
@@ -43,10 +43,10 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
           await finished;
           yield { type: 'text_delta', text: 'TASK_LOOP_ACP_RESULT: synthetic coding result, validation passed; no real file edits.' };
           yield { type: 'done', stopReason: 'end_turn' };
-        } finally { state.backend.push({ event: 'settled', session: input.handle.sessionKey }); holds.delete(input.handle.sessionKey); save(); }
+        } finally { state.backend.push({ event: 'settled', session: input.handle.sessionKey, at: Date.now() }); holds.delete(input.handle.sessionKey); save(); }
       },
       async cancel({ handle }) {
-        const hold = holds.get(handle.sessionKey); state.backend.push({ event: 'cancel', session: handle.sessionKey }); save();
+        const hold = holds.get(handle.sessionKey); state.backend.push({ event: 'cancel', session: handle.sessionKey, at: Date.now() }); save();
         // 2026.11.13: the model's native subagents cancel waits for this cleanup (a cleanup that never
         // finishes blocks that tool call), so here it completes shortly after the acknowledgement instead
         // of on a later fixture step. The failing backend still throws first.
@@ -55,7 +55,7 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         // Intentionally acknowledge cancellation while runTurn still holds cleanup custody.
         if (!hold?.slow) hold?.release();
       },
-      async close({ handle }) { state.backend.push({ event: 'close', session: handle.sessionKey }); save(); },
+      async close({ handle }) { state.backend.push({ event: 'close', session: handle.sessionKey, at: Date.now() }); save(); },
     } });
   }, stop() { for (const hold of holds.values()) hold.release(); releaseResearch(); unregisterAcpRuntimeBackend('task-loop-acp-fixture'); globalThis.fetch = originalFetch; } });
   api.on('reply_dispatch', tryDispatchAcpReplyHook, { eligibleDispatchKinds: ['acp'] });
@@ -86,7 +86,7 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
     }
     state.runs.push({ runId: ctx.runId, sessionKey: ctx.sessionKey, modelProvider: ctx.modelProviderId, modelId: ctx.modelId, senderId: ctx.senderId, trigger: ctx.trigger, provenance: ctx.inputProvenance }); save();
   });
-  api.on('after_tool_call', (event, ctx) => { state.tools.push({ name: event.toolName, params: event.params, result: event.result, error: event.error, runId: ctx.runId, sessionKey: ctx.sessionKey }); save(); });
+  api.on('after_tool_call', (event, ctx) => { state.tools.push({ name: event.toolName, params: event.params, result: event.result, error: event.error, runId: ctx.runId, sessionKey: ctx.sessionKey, at: Date.now() }); save(); });
   api.on('before_prompt_build', (_event, ctx) => { (state.capabilities ??= []).push({ runId: ctx.runId, sessionKey: ctx.sessionKey, tools: ['read', 'exec', 'sessions_spawn', 'rein_task'].filter(name => ctx.toolAuthority?.allows(name)) }); save(); }, { requiresToolAuthority: true });
   api.on('subagent_progress', event => { (state.progress ??= []).push(event); save(); });
   api.on('before_tool_call', (event, ctx) => { if (state.revokeOnTaskRead && (event.toolName === 'tool_call' ? event.params?.id : event.toolName)?.match(/sessions_(history|list)$/)) { state.membership = false; state.revokeOnTaskRead = false; } (state.contexts ??= []).push({ name: event.toolName, runId: ctx.runId, toolCallId: ctx.toolCallId, sessionKey: ctx.sessionKey, requester: ctx.requester }); save(); }, { priority: 300 });
@@ -195,6 +195,10 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         await dispatch('TASK_LOOP_ACP_FAIL_START');
         await waitFor(() => state.backend.some(s => s.event === 'start' && s.text.includes('TASK_LOOP_ACP_FAIL')), 'failing ACP start');
         await dispatch('TASK_LOOP_ACP_CHANGE_FAILED');
+        // 2026.11.13: a replacement accepted in that turn reaches the backend shortly after its receipt.
+        // Record its native start before the evidence is final, so ordering is checked on complete data.
+        const failReplacement = state.tools.find(t => t.name === 'sessions_spawn' && t.params?.label === 'task-loop-acp-fail-replacement' && t.result?.details?.status === 'accepted')?.result.details;
+        if (failReplacement) await waitFor(() => state.backend.some(s => s.event === 'start' && s.session === failReplacement.childSessionKey), 'failing-cancel replacement native admission');
         for (const hold of holds.values()) hold.release();
         state.done = true; save();
       } catch (error) { state.error = String(error); save(); }

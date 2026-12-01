@@ -1,5 +1,28 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Failing-cancel ordering check in the Slack task-loop verifier (#328 CI)
+
+#328 CI follow-up for #296/#319, owner Claude Opus 5.5. **Fix pushed to the PR; not merged or deployed.**
+
+CI run 46640716642 failed at the check that the failing-cancel replacement starts only after the old backend turn settled. Cause: a verifier race, not a plugin bug. The fixture marked the evidence final right after the turn that accepted the replacement. The replacement's native backend start can land a few hundred ms later, so `findIndex` returned -1 and the comparison failed.
+
+Local reproduction: 1 of 6 runs (04:07–04:10 PST). Timestamped evidence and a temporary log of `waitForRun` at confirmation showed the order, in ms from the failing run's start:
+- backend cancel at 1414;
+- backend settled at 2419;
+- model's native cancel returned at 2531, so it waits for cleanup;
+- confirming `rein_task change` at 2741, with `agent.wait`: `status: error`, `stopReason: rpc`;
+- replacement accepted at 3178, backend start at 3390.
+
+No replacement started before settlement.
+
+Change: the fixture now waits for the replacement's native start before it finalizes evidence, and backend and tool events carry timestamps. The verifier pins the observed 11.13 outcome and drops the branch that accepted either result:
+- the native cancel reports the settlement failure;
+- the confirmation is `cancelled`, settled, with a replacement allowed;
+- the replacement exists;
+- the old turn's settlement precedes the cancel result, the confirmation and the replacement start, by both index and timestamp.
+
+It also prints the outcome. No plugin code changed.
+
 ## December 1, 2026 (PST) · Slack task-loop verifier on OpenClaw 2026.11.13 (#319 item 2) and restart-resume context cap
 
 #319 item 2, plus a #296 addition, owner Claude Opus 5.5. **PR open, stacked on the item 1 PR; not merged or deployed.**

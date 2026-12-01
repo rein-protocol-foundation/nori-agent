@@ -211,22 +211,30 @@ try {
       assert.equal(cancel.length, 1, label);
       assert.deepEqual(Object.keys(cancel[0].params).sort(), ['action', 'runId'], 'the model cancels by runId only');
       assert.equal(cancel[0].result?.details?.killed, true, JSON.stringify(cancel[0].result?.details));
-      if (label !== 'task-loop-acp-fail') assert.equal(calls.at(-1)?.settled, true, label);
+      assert.equal(calls.at(-1)?.settled, true, label);
     }
-    // A failing ACP cancel: the backend refuses, then its cleanup ends. The model's native cancel waits for
-    // that cleanup and reports the failure; the run then ends cancelled. A replacement is allowed only
-    // because settlement was observed, and its launch comes after the old backend turn settled.
+    // A failing ACP cancel: the backend refuses, then its cleanup ends. Observed and pinned on 2026.11.13:
+    // the model's native cancel returns only after the backend turn settled (reporting the backend
+    // failure), the run ends cancelled, the confirming change is settled and allows one replacement, and
+    // that replacement starts only after the old backend turn settled.
     const failKey = spawned('task-loop-acp-fail').childSessionKey;
-    const failCancel = modelCancels.find(t => t.params.runId === failing)?.result?.details;
+    const failCancelCall = modelCancels.find(t => t.params.runId === failing), failCancel = failCancelCall?.result?.details;
     assert.match(failCancel?.error ?? '', /settlement failed: Slack task loop synthetic cancellation failure/, JSON.stringify(failCancel));
     assert.equal(failChanges[0]?.reason, 'model_cancel_required', JSON.stringify(failChanges));
+    const failConfirm = controlled().findLast(t => t.params?.action === 'change' && t.params.task === failing);
+    assert.deepEqual([failConfirm?.result?.details?.status, failConfirm?.result?.details?.settled, failConfirm?.result?.details?.replacementAllowed],
+      ['cancelled', true, true], JSON.stringify(failChanges));
     const failSettled = e.backend.findIndex(b => b.event === 'settled' && b.session === failKey);
-    assert.ok(failSettled >= 0, 'the failing backend turn settled');
-    if (failChanges.at(-1)?.replacementAllowed) {
-      assert.equal(failChanges.at(-1).settled, true);
-      const replacement = spawned('task-loop-acp-fail-replacement');
-      assert.ok(!replacement || failSettled < e.backend.findIndex(b => b.event === 'start' && b.session === replacement.childSessionKey));
-    } else assert.ok(!spawned('task-loop-acp-fail-replacement'), JSON.stringify(failChanges));
+    const failReplacement = spawned('task-loop-acp-fail-replacement');
+    assert.ok(failReplacement, 'the settled failing-cancel change launches exactly its replacement');
+    const failReplacementStart = e.backend.findIndex(b => b.event === 'start' && b.session === failReplacement.childSessionKey);
+    assert.ok(failSettled >= 0 && failReplacementStart >= 0, JSON.stringify(e.backend));
+    assert.ok(failSettled < failReplacementStart, 'no replacement starts before the old backend turn settled');
+    const settledAt = e.backend[failSettled].at;
+    assert.ok(failCancelCall.at >= settledAt && failConfirm.at >= settledAt && e.backend[failReplacementStart].at >= settledAt,
+      JSON.stringify({ settledAt, cancel: failCancelCall.at, confirm: failConfirm.at, start: e.backend[failReplacementStart].at }));
+    console.log(`Failing ACP cancel on 11.13: native cancel reported "${failCancel.error}" after the backend settled; ` +
+      `confirmation ${failConfirm.result.details.status}/settled; replacement started ${e.backend[failReplacementStart].at - settledAt} ms after settlement.`);
     // The pending change issued no cancel, and its replacement attempt was refused.
     assert.equal(e.cancelsBeforeSettledChange, 0);
     assert.ok(requests.some(r => currentInput(r.messages).tag === 'TASK_LOOP_ACP_CHANGE_PENDING' &&
