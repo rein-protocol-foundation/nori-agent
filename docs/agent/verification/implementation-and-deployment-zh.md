@@ -1,5 +1,32 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 频道成员可停止所在 thread 的运行
+
+#309（跟踪 #265，第三次 #275 复测中发现），负责人 Claude Opus 5.5。**PR 已开，未部署，线上验收待做。** PR #313 新增可选插件 `rein-run-stop`。上游报告：openclaw/openclaw#209882。详见 [run stop](../reference/run-stop.md)。
+
+原因：11-30 23:10:56 PST，测试账号在 `#rein-agent-test` 运行中的 thread 里发送 "@Nori stop"。OpenClaw 会去掉 mention 并识别出停止词，但原生快速中止只对 `commands.allowFrom` 中的发送者生效。线上该列表只有所有者，于是这条消息被当作普通消息处理，排在运行之后：运行又调用了约 25 次工具，并触发 token 消耗 ALERT；23:14:19 PST 才得到答复。Rein Router participation 和受信频道处理都不涉及。v2026.11.13 保留了同样的限制。放宽 `commands.allowFrom` 会同时授予 `/model`、`/export-session`、`/subagents` 等命令，因此没有采用。
+
+改动：`before_dispatch` hook 处理群组和频道 thread 中已准入成员发出的原生停止词，全程不发起模型调用：
+- 取消该会话未结束的 `subagent`/`acp` 任务；
+- 回复“⚙️ Stopping the current run.”；
+- 在这条确认发出后（或 1 秒兜底后），通过 `abortAgentHarnessRun` 中止该会话正在进行的运行。运行进行中时，原生派发会把停止消息自身的回复绑定到那次运行的中止信号上，所以要等确认发出。
+
+所有者仍走原生快速中止；私信不在处理范围内。
+
+验证：
+- `tests/run-stop.test.mjs` 及其原生 fixture，基于 OpenClaw 真实的 `dispatchReplyFromConfig`：
+  - 不启用插件时复现 #309。
+  - 所有者原生中止耗时 3–9 ms。
+  - 成员发送 `stop`、`停止`、`Stop!`、`please stop` 均在约 1 秒内中止，没有 worker 调用，确认消息送达；任务读取耗时 600 ms 时也是如此。
+  - 私信中的停止词和非停止词文本仍交给原生流程。
+- 本地完整测试基于已构建的上游 `4a11f89e`：1746 项，1740 通过，0 失败。`scripts/check.mjs` 通过。
+- 真实加载器注册了 `before_dispatch`（优先级 1000）和 `message_sent`。
+- 独立 Opus 5.5 High 评审提出 2 个高、3 个中等级问题，均已在 PR #313 合并前修复。
+
+剩余事项：
+- 经 #265 队列合并部署。线上配置需在 `plugins.allow`、`plugins.load.paths`、`plugins.entries` 中加入 `rein-run-stop`。
+- 在 `#rein-agent-test` 做线上验收，前后各运行一次 `check-token-burn.sh 15`。fixture 只覆盖回复操作，没有覆盖嵌入式模型循环。
+- 原生 fixture 已可在 2026.9.5 和 v2026.11.13 上运行；分支已 rebase 到 11.13 版本（#317，01:59 PST 部署）。11.13 没有 `api.runtime.tasks`，插件只能中止运行，无法取消该 thread 的子 agent。
 ## 2026-12-01（PST）· 无原生 Tasks 时的原生 RunControl
 
 #296 PR-3（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开；部署和 OpenClaw 版本升级（#295）待完成。** 基于 PR-1 的适配层和 PR-2 的 sqlite FlowStore。在 2026.9.5（有原生 Tasks）上行为不变。
