@@ -2,7 +2,7 @@
 
 ## 2026-11-30（PST）· 额度用尽不再把一轮对话卡在同一模型上
 
-#281（跟踪 #265），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #286 经独立评审、CI 全绿后，于 19:24:38 PST squash 合并为 `0c1507e`，是 #284 解冻后的第一个合并。更新器在 19:27:06 PST 重启 nori-slack 一次完成部署；详见[验收证据](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026)。
+#281（跟踪 #265），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #286 经独立评审、CI 全绿后，于 19:24:36 PST squash 合并为 `0c1507e`，是 #284 解冻后的第一个合并。更新器在 19:27:06 PST 重启 nori-slack 一次完成部署；详见[验收证据](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026)。
 
 原因：某个成员额度用尽后，Magpie 返回 429，`Retry-After` 设为它自己休息结束的时间。百炼的报错是 "token-plan 1-month quota has been exhausted"，rein-router 的包含额度规则和 OpenClaw 的长窗口规则都没匹配上。没有配置模型回退时，OpenClaw 会原地等这个时长再重试同一模型（11-30 下午 PST 是 28–49 分钟），直到 630 秒的 lane 超时。之后的对话都没有回复：网关日志里第一次 `command_lane_task_timeout` 出现在 14:31:52 PST，#281 把故障记为约 14:42 PST 开始。
 

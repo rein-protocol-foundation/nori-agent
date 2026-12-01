@@ -2,7 +2,7 @@
 
 ## November 30, 2026 (PST) · Quota exhaustion no longer holds a turn on the same model
 
-#281 (tracking #265), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #286 was squash-merged as `0c1507e` at 19:24:38 PST after independent reviews and green CI. It was the first merge after the #284 freeze lifted. The updater deployed it with one nori-slack restart at 19:27:06 PST; [acceptance evidence](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026).
+#281 (tracking #265), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #286 was squash-merged as `0c1507e` at 19:24:36 PST after independent reviews and green CI. It was the first merge after the #284 freeze lifted. The updater deployed it with one nori-slack restart at 19:27:06 PST; [acceptance evidence](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026).
 
 Cause: when a member is out of its allowance, Magpie answers 429 with a `Retry-After` set to the end of its rest. Neither rein-router's included-quota rule nor OpenClaw's long-window rule matched Bailian's "token-plan 1-month quota has been exhausted". With no model fallback configured, OpenClaw waited out that floor on the same model, 28–49 minutes that afternoon (PST), until the 630-second lane timed out. Turns then ended with no reply: the first `command_lane_task_timeout` in the gateway log is at 14:31:52 PST; #281 dates the outage from about 14:42 PST.
 
