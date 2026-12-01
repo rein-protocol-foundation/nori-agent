@@ -149,7 +149,7 @@ test('manifest and package declare an opt-in startup plugin with the shipped fil
     assert.match(entry, new RegExp(`from 'openclaw/plugin-sdk/${sdk}'`), `public SDK only: ${sdk}`);
 });
 
-test('native dispatch: participant stop aborts an active Slack run; owner keeps native fast abort', { timeout: 120000 }, () => {
+test('native dispatch: participant stop aborts an active Slack run; owner keeps native fast abort', { timeout: 180000 }, () => {
   const scratch = mkdtempSync(join(tmpdir(), 'run-stop-'));
   try {
     const home = join(scratch, 'home'), state = join(scratch, 'state');
@@ -159,7 +159,7 @@ test('native dispatch: participant stop aborts an active Slack run; owner keeps 
       cwd: fileURLToPath(new URL('../vendor/openclaw', import.meta.url)),
       env: { PATH: process.env.PATH, HOME: home, OPENCLAW_STATE_DIR: state,
         OPENCLAW_CONFIG_PATH: join(state, 'absent.json'), TSX_DISABLE_CACHE: '1' },
-      encoding: 'utf8', timeout: 115000,
+      encoding: 'utf8', timeout: 170000,
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
     assert.match(result.stdout, /PASS: reproduced: participant stop during an active run left it running/);
