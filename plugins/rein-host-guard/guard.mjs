@@ -18,7 +18,18 @@ export function createHostGuard({ protectedPaths, defaultCwd }) {
   };
   const blocked = () => ({ block: true, blockReason:
     'Nori host guard: deletion of system files, Nori runtime or core plugins is prohibited. Edit in place; do not bypass this guard. Ordinary project files remain writable.' });
-  return event => {
+  // OpenClaw's compact Tool Search dispatcher (`tool_call` on 2026.9, `dispatch_action` on
+  // 2026.11+) carries the real tool as { id, args }. Guard the inner call as well, so the
+  // check does not depend on whether the host also hooks the nested invocation.
+  const DISPATCH_TOOL_NAMES = new Set(['tool_call', 'dispatch_action']);
+  const unwrap = event => {
+    if (!DISPATCH_TOOL_NAMES.has(event.toolName)) return event;
+    const p = event.params ?? {};
+    const id = typeof p.id === 'string' ? p.id.replace(/^openclaw:core:/, '') : '';
+    return { toolName: id, params: p.args && typeof p.args === 'object' ? p.args : {} };
+  };
+  return outer => {
+    const event = unwrap(outer);
     const args = event.params ?? {};
     const cwd = path.resolve(args.workdir ?? args.cwd ?? defaultCwd);
     if (event.toolName === 'apply_patch') {
