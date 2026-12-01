@@ -1,5 +1,18 @@
 # Nori-Agent development, verification and deployment record
 
+## November 30, 2026 (PST) · Continuation adapters for FlowStore, Waker and RunControl
+
+#296 PR-1 (tracking #265; sequencing from #295 §9), owner Claude Opus 5.5. **PR open; no deployment yet.** Upstream OpenClaw removed the plugin Tasks/TaskFlow runtime after our 2026.9.5 pin, so continuation has to leave it before the pin bump. This first step changes no behavior.
+
+Change: `rein_continuation` and `rein_task` now reach the host only through three adapters in `plugins/rein-acp`: `flow-store.mjs` (owner-scoped Flow create/get/list, compare-and-set `apply`, `linkRun`), `waker.mjs` (owner wakes) and `run-control.mjs` (native run resolve/get/cancel and `waitForRun`). The only backends are the native ones in use today. The Waker picks its host path on every call: `enqueueSystemEvent` + `requestHeartbeat` while `requestHeartbeat` exists (2026.9.5), otherwise `enqueueSessionEvent`. Details are in [task continuation](../reference/task-continuation.md#storage-wake-and-run-control-adapters).
+
+Checks (21:33 PST, against built upstream `4a11f89e`):
+- Full local suite: 1726 passed, 0 failed, 6 skipped (rebased on #299). `pnpm check` passed. No existing test assertion was changed.
+- `tests/continuation-adapters.test.mjs` (new): the FlowStore contract (owner isolation, revision conflicts, unsupported status), exact native call forwarding, Waker detection in both directions with logged session-event refusals, RunControl owner binding, and restart recovery (#282) driven only through the adapters with a session-event-only host.
+- `pnpm verify:plugin`, `pnpm verify:slack-task-loop`, `pnpm verify:director-acp` and `node scripts/verify-acp-settlement.mjs` passed on the real pinned gateway.
+
+Remaining: PR-2 adds the plugin-owned sqlite FlowStore with a one-time import of native `flow_runs`, then live cutover and acceptance on 2026.9.5. The cancellation downgrade agreed by the owner (stop intent recorded, the model calls native `subagents cancel <runId>`) comes with the native RunControl backend.
+
 ## November 30, 2026 (PST) · Long Gemini tool-call IDs and a per-run budget
 
 #292 (tracking #265, found in #275 acceptance), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #294 was squash-merged as `4a15a78` at 20:39:53 PST after green CI and an independent review. That review found three defects; each was fixed with a test before merge. The updater deployed it with one nori-slack restart at 20:42:19 PST. Upstream report: openclaw/openclaw#209776. See the [acceptance evidence](acceptance-evidence.md#gemini-tool-call-ids-and-per-run-budget--november-30-2026).

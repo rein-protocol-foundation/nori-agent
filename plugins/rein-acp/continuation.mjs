@@ -3,8 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { terminalSummary } from './retained-summaries.mjs';
 import { developmentChannelFor } from '../rein-router/slack-development.mjs';
+import { createTaskFlowStore, FLOW_CONTROLLER } from './flow-store.mjs';
+import { createWaker } from './waker.mjs';
+import { createTaskRunControl } from './run-control.mjs';
 
-const CONTROLLER = 'rein/task-continuation';
+const CONTROLLER = FLOW_CONTROLLER;
 const observerConflict = Symbol('continuationObserverConflict');
 const terminalRun = status => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(status);
 const terminalFlow = flow => ['succeeded', 'failed', 'cancelled', 'lost'].includes(flow.status) || flow.endedAt != null;
@@ -43,8 +46,14 @@ const publishedTerminalReceipt = (task, run) => {
       (receipt.terminalDisposition === 'not-visible' && ['silent', 'empty'].includes(reply?.disposition)));
 };
 
-/** Native managed Flow controller. The Flow revision fences work and Slack report updates. */
-export function createTaskContinuation({ config, tasks, subagent, system, session, authorize, isNativeChild, confirmedReplacement = () => undefined, clock = Date.now, logger, reportTransport, retainedSummaries, events, writeFileWithinRoot, readFileWithinRoot }) {
+// Persist modes used by callers, mapped onto FlowStore statuses.
+const MODE_STATUS = { setWaiting: 'waiting', finish: 'succeeded', fail: 'failed' };
+
+/** Managed Flow controller. The Flow revision fences work and Slack report updates.
+ * Storage, wakes and native run control go through the FlowStore, Waker and RunControl
+ * adapters; without explicit adapters they use the native TaskFlow runtime (`tasks`). */
+export function createTaskContinuation({ config, tasks, subagent, system, session, authorize, isNativeChild, confirmedReplacement = () => undefined, clock = Date.now, logger, reportTransport, retainedSummaries, events, writeFileWithinRoot, readFileWithinRoot,
+  flowStore = createTaskFlowStore(tasks), waker = createWaker(system, { logger }), runControl = createTaskRunControl({ tasks, subagent }) }) {
   const turns = new Map(), invocations = new Map(), admissions = new Map(), humanActivityAt = new Map(), humanTurnEndAt = new Map();
   // A delivered or pending managed report owns the conclusion for this long. Any human
   // message after its Flow began, or another Flow that still needs a model-written
@@ -60,8 +69,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   };
   const activityKeepMs = (config.continuation?.maxRuntimeMs ?? 3_600_000) + REPORT_FOLLOW_UP_WINDOW_MS;
   const selected = ctx => ctx.agentId === config.channel.agentId && !isNativeChild(ctx);
-  const flowsFor = sessionKey => tasks.async.managedFlows.bindSession({ sessionKey });
-  const runsFor = sessionKey => tasks.async.runs.bindSession({ sessionKey, agentId: config.channel.agentId });
+  const flowsFor = owner => ({ get: flowId => flowStore.get(owner, flowId), list: () => flowStore.list(owner) });
+  const writeFlow = (owner, mode, { flowId, expectedRevision, ...change }) =>
+    flowStore.apply(owner, flowId, expectedRevision, { status: MODE_STATUS[mode], ...change });
+  const runsFor = sessionKey => runControl.forOwner(sessionKey, config.channel.agentId);
   const originAllowed = (origin, chatId) => origin?.channel === 'slack' && origin.accountId === config.channel.accountId &&
     taskChannels(config).some(channel => channel.channelId === chatId && origin.to?.toLowerCase() === `channel:${chatId}`.toLowerCase());
   const owned = (flow, owner) => flow?.syncMode === 'managed' && flow.controllerId === CONTROLLER && flow.ownerKey === owner &&
@@ -99,7 +110,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         evidence: review?.evidence ?? last(state)?.evidence ?? null,
         gaps: review?.gaps ?? state.criteria, effects: review?.effects ?? 'unknown', at: clock(), delivery: 'pending_or_uncertain' };
     }
-    const changed = await flowsFor(flow.ownerKey)[mode]({ flowId: flow.flowId, expectedRevision: flow.revision,
+    const changed = await writeFlow(flow.ownerKey, mode, { flowId: flow.flowId, expectedRevision: flow.revision,
       stateJson: state, ...(mode === 'setWaiting' ? { waitJson: { reason: state.phase }, currentStep: state.phase } : {}) });
     if (!changed.applied) {
       const error = Error(`rein_continuation_${changed.code}`);
@@ -115,7 +126,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     if (flow.status !== 'waiting') return;
     const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { at: now } };
     try {
-      const changed = await flowsFor(flow.ownerKey).setWaiting({ flowId: flow.flowId, expectedRevision: flow.revision, stateJson,
+      const changed = await writeFlow(flow.ownerKey, 'setWaiting', { flowId: flow.flowId, expectedRevision: flow.revision, stateJson,
         currentStep: flow.currentStep, waitJson: flow.waitJson });
       if (!changed.applied) logger?.warn?.(`Continuation ${flow.flowId} recovery wake marker not saved: ${changed.code}.`);
     } catch (error) {
@@ -321,11 +332,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     }
     return true;
   };
-  const wakeOwner = (sessionKey, origin, contextKey, message) => {
-    system.enqueueSystemEvent(message, { sessionKey, agentId: config.channel.agentId, contextKey, deliveryContext: origin });
-    system.requestHeartbeat({ source: 'background-task', intent: 'immediate', reason: contextKey,
-      agentId: config.channel.agentId, sessionKey });
-  };
+  const wakeOwner = (sessionKey, origin, contextKey, message) =>
+    waker.wake({ agentId: config.channel.agentId, sessionKey, contextKey, deliveryContext: origin, message });
   const saveLifecycleFact = async (owner, flowId, fact) => {
     const binding = flowsFor(owner);
     for (let retry = 0; retry < 3; retry++) {
@@ -350,7 +358,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         runId: task.runId, taskId: task.id, childSessionKey: task.childSessionKey, nativeStatus: task.status,
         // A clean harness exit can carry a blocked native deliverable verdict.
         phase: fact.phase, outcome, endedAt: fact.endedAt, at: clock() };
-      const changed = await binding[mode]({ flowId, expectedRevision: flow.revision, stateJson: state,
+      const changed = await writeFlow(owner, mode, { flowId, expectedRevision: flow.revision, stateJson: state,
         ...(mode === 'setWaiting' ? { currentStep: flow.currentStep, waitJson: flow.waitJson } : { endedAt: flow.endedAt }) });
       if (changed.applied) {
         // ACP's user-facing announcement can be tool-less. Ask the owning
@@ -463,7 +471,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   };
   const requestCancellation = async (flow, task, attempt, cfg) => {
     try {
-      const receipt = await tasks.runs.bindSession({ sessionKey: flow.ownerKey, agentId: config.channel.agentId }).cancel({ taskId: task.id, cfg });
+      const receipt = await runsFor(flow.ownerKey).cancel({ taskId: task.id, cfg });
       attempt.cancellation = { status: receipt?.cancelled === true || receipt?.reason === 'Subagent completion is still being finalized.' ? 'pending' : 'failed', at: clock(),
         reason: receipt?.cancelled === true ? 'Native request accepted; execution settlement still requires evidence.' :
           (receipt?.reason || 'Native cancellation was not confirmed.') };
@@ -486,7 +494,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       return true;
     }
     try {
-      const run = await subagent.waitForRun({ runId: task.runId, timeoutMs: 1000 });
+      const run = await runControl.waitForRun({ runId: task.runId, timeoutMs: 1000 });
       const receiptConfirmed = publishedTerminalReceipt(task, run);
       if (['ok', 'error'].includes(run?.status) && Number.isFinite(run.endedAt) && !run.yielded && !run.pendingError &&
           (run.runId == null || run.runId === task.runId) &&
@@ -553,7 +561,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       // custody refuses creating one for already-terminal canonical backing;
       // retain its exact references without claiming a projection was linked.
       if (!attempt.linked && !wasTerminal && !terminalRun(task.status)) {
-        const linked = await flowsFor(flow.ownerKey).runTask({ flowId: flow.flowId, runtime: task.runtime,
+        const linked = await flowStore.linkRun(flow.ownerKey, { flowId: flow.flowId, runtime: task.runtime,
           sourceId: task.sourceId, runId: task.runId, childSessionKey: task.childSessionKey, agentId: task.agentId,
           task: task.title, status: task.status, startedAt: task.startedAt });
         if (!linked.created) throw Error(`rein_continuation_link_${linked.reason}`);
@@ -942,8 +950,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
             const active = (await ownList(ctx.sessionKey)).filter(flow => !terminalFlow(flow));
             if (active.length >= config.continuation.maxActiveFlows) throw Error('rein_continuation_capacity');
             await assert();
-            const now = clock(), flow = await tasks.async.managedFlows.fromToolContext(ctx).createManaged({ controllerId: CONTROLLER,
-              goal: args.goal.trim(), status: 'waiting', stateJson: { version: 1, source: turn.source, goal: args.goal.trim(), criteria: args.criteria.trim(),
+            const now = clock(), flow = await flowStore.create(ctx, {
+              goal: args.goal.trim(), stateJson: { version: 1, source: turn.source, goal: args.goal.trim(), criteria: args.criteria.trim(),
                 runtime: args.runtime, ...(retainedSummaries ? { retainedSummaryOptIn: true } : {}), scopeRevision: 1, phase: 'ready', createdAt: now, deadlineAt: now + config.continuation.maxRuntimeMs,
                 maxAttempts: config.continuation.maxAttempts, maxNoProgress: config.continuation.maxNoProgress,
                 noProgress: 0, attempts: [], stopRequested: null, pendingChange: null, report: null } });
