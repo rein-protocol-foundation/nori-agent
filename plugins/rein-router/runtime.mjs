@@ -13,7 +13,8 @@ import { normalizeUpstreamAuthenticationError } from './upstream-errors.mjs';
 
 export const PROVIDER_ID = 'rein-magpie';
 // Gate refusals a host continuation may end silently. Only turns that cannot reach any model qualify:
-// an unknown model id (the stream wrapper rejects it too) or an unavailable gateway (the wrapper throws).
+// an unknown model id (the stream wrapper rejects it too) or an unavailable gateway, and only while the
+// turn's model is unknown or a route native turns may use.
 // A refused real route (restricted, fallback) always keeps the visible refusal, so a missed run lookup
 // in the wrapper can never send such a turn upstream (#346 review).
 const SILENT_INTERNAL_BLOCKS = new Set(['rein_router_route_disallowed', 'rein_router_gateway_unavailable']);
@@ -697,8 +698,10 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
   router.beforeAgentRun = (event, ctx) => {
     const decision = router.gateAgentRun(event, ctx);
     const run = runs.get(ctx.runId);
+    // Even if the wrapper later misses this run, the turn's model is then either rejected by the wrapper
+    // (unknown id) or a route native turns may use anyway; never a restricted one (console mode included).
     if (decision?.outcome === 'block' && run?.native && hostContinuation(ctx) && SILENT_INTERNAL_BLOCKS.has(decision.reason) &&
-        (decision.reason === 'rein_router_gateway_unavailable' || !routeById(ctx.modelId))) {
+        (!routeById(ctx.modelId) || nativeRouteAllowed(ctx, ctx.modelId))) {
       run.silentStop = decision.reason;
       observe({ event: 'internal-turn-silenced', reason: decision.reason, agentId: ctx.agentId,
         sourceTool: typeof ctx.inputProvenance.sourceTool === 'string' ? ctx.inputProvenance.sourceTool.slice(0, 40) : undefined });

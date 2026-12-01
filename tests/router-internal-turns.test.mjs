@@ -125,3 +125,19 @@ test('no native route: a stored restricted route is refused visibly; a silenced 
     { apiKey: KEY, sessionId: 'rotated-session' })), /rein_router_transport_disallowed/);
   assert.equal(calls, 0);
 });
+
+test('an unavailable console gateway never silences a continuation whose stored model is a restricted route', async () => {
+  // Console mode: the native branch returns before choosing a route, and the wrapper does not throw,
+  // so only an unknown or natively allowed model may be silenced (#346 re-check).
+  const c = config({ gateway: { baseUrl: 'http://127.0.0.1:3425/v1', apiKeyEnvVar: 'REIN_TEST_GATEWAY_KEY', subscriptionOnly: false,
+    managed: { binaryPath: '/opt/fixture/magpie', homeDir: '/var/lib/fixture', mode: 'console' } } });
+  const down = async () => ({ ok: false, status: 503, body: { cancel: async () => {} } });
+  for (const [stored, silenced] of [['code', false], ['premium', false], ['general', true], ['bailian-token-plan/deepseek-v4.1-flash:high', true]]) {
+    const { router, observed } = make(c, { fetchImpl: down });
+    const ctx = internal(`gw-${stored}`, 'task', stored);
+    assert.equal(await router.beforeModelResolve({ prompt: 'relay' }, ctx), undefined, stored);
+    const gate = router.beforeAgentRun({ prompt: 'relay' }, ctx);
+    assert.equal(observed.some(o => o.event === 'internal-turn-silenced'), silenced, stored);
+    assert.equal(gate.outcome, silenced ? 'pass' : 'block', stored);
+  }
+});
