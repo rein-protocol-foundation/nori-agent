@@ -553,7 +553,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
           !Number.isFinite(observed.endedAt) || settlementKey(receipt.task) !== settlementKey(observed)) return false;
       attempt.nativeStatus = observed.status;
       attempt.evidence = { progress: observed.progressSummary ?? null, result: observed.terminalSummary ?? null,
-        error: observed.error ?? null, deliveryStatus: observed.deliveryStatus };
+        error: observed.error ?? observed.evidenceError ?? null, deliveryStatus: observed.deliveryStatus };
       attempt.settlement = { key: settlementKey(observed), source: 'native_cancel', endedAt: observed.endedAt, at: clock() };
       attempt.cancellation = { status: 'confirmed', at: clock(), reason: 'Owner-bound native cancellation and settlement confirmed.' };
       return true;
@@ -608,7 +608,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       }
       if (flowStore.linkRun && !attempt.linked && terminalRun(task.status)) attempt.linkage = 'terminal_reference_only';
       attempt.taskId = task.id; attempt.nativeStatus = task.status;
-      attempt.evidence = { progress: task.progressSummary ?? null, result: task.terminalSummary ?? null, error: task.error ?? null,
+      attempt.evidence = { progress: task.progressSummary ?? null, result: task.terminalSummary ?? null, error: task.error ?? task.evidenceError ?? null,
         deliveryStatus: task.deliveryStatus };
       if (state.stopRequested || clock() >= state.deadlineAt) {
         state.stopRequested ||= { at: clock(), reason: 'deadline' };
@@ -623,7 +623,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         if (confirmed && observed && attempt.settlement?.key === settlementKey(observed)) {
           attempt.nativeStatus = observed.status;
           attempt.evidence = { progress: observed.progressSummary ?? null, result: observed.terminalSummary ?? null,
-            error: observed.error ?? null, deliveryStatus: observed.deliveryStatus };
+            error: observed.error ?? observed.evidenceError ?? null, deliveryStatus: observed.deliveryStatus };
           attempt.cancellation = { status: observed.status === 'cancelled' ? 'confirmed' : 'not_needed', at: clock(),
             reason: observed.status === 'cancelled' ? 'Native cancellation settlement confirmed.' : 'Execution settled independently; cancellation is not claimed.' };
           state.notice = attempt.cancellation.reason;

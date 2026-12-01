@@ -126,6 +126,7 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
       // Unscoped read by run id, only to check a lifecycle fact's identities against its row.
       get: async runId => (await raw('spawn_get', { runId })) ?? undefined,
       settle: async input => (await raw('spawn_settle', input)) ?? undefined,
+      evidence: async input => (await raw('spawn_evidence', input)) ?? undefined,
     },
     async close() {
       const pending = opening;

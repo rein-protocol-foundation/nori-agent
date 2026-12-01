@@ -15,6 +15,8 @@ const result = details => {
   const observation = { ok: !['unavailable', 'cancellation_failed', 'change_already_requested'].includes(details.status), ...details };
   return { content: [{ type: 'text', text: JSON.stringify(observation) }], details: observation };
 };
+// Native RunControl may hold backfilled error text separately; 2026.9.5 records are unchanged.
+const taskError = task => task.error == null && task.evidenceError !== undefined ? task.evidenceError : task.error;
 const text = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
 
 // Every configured task channel: the primary one and the additional (development) ones. OpenClaw
@@ -319,11 +321,11 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
             return result({ status: 'unavailable', message: 'Task is unavailable in this authorized session.' });
           await current();
           const identity = { taskId: task.id, runId: task.runId, childSessionKey: task.childSessionKey, runtime: task.runtime,
-            partialEvidence: { progress: task.progressSummary, result: task.terminalSummary, taskError: task.error },
+            partialEvidence: { progress: task.progressSummary, result: task.terminalSummary, taskError: taskError(task) },
             externalActionNotice: 'Cancellation does not roll back performed actions. Missing evidence leaves external outcomes uncertain; inspect before retrying.' };
           if (args.action === 'status') return result({ ...identity, status: task.status, goal: task.title, goalIsSummary: true,
             progress: task.progressSummary || 'No further native progress summary is available.', result: task.terminalSummary,
-            taskError: task.error, deliveryStatus: task.deliveryStatus });
+            taskError: taskError(task), deliveryStatus: task.deliveryStatus });
           if (args.action === 'change') {
             // A change waiting on the model's native cancel of this same run may be confirmed again.
             if (call.turn.change && !(runControl.backend === 'native' && call.turn.change.modelCancelRunId &&
@@ -362,7 +364,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
           const final = await binding.get(task.id); await current();
           if (!terminal(final?.status) || final.status !== 'cancelled') return result({ ...identity, status: 'cancellation_failed', replacementAllowed: false, nativeStatus: final?.status });
           if (args.action === 'stop') return result({ ...identity, status: 'cancelled', settled: true, replacementAllowed: false,
-            partialEvidence: { progress: final.progressSummary, result: final.terminalSummary, taskError: final.error } });
+            partialEvidence: { progress: final.progressSummary, result: final.terminalSummary, taskError: taskError(final) } });
           const replacementTask = `Goal: ${args.goal.trim()}\nCompletion criteria: ${args.criteria.trim()}\nUser-directed replacement of native task ${task.id}, run ${task.runId}, child ${task.childSessionKey}. Its cancellation and run settlement were observed. This is a new scope: an older result cannot satisfy these criteria. Return the result to the original authorized parent conversation. No outreach is authorized.`;
           call.turn.change.replacementTask = replacementTask;
           call.turn.change.predecessor = { taskId: task.id, runId: task.runId, childSessionKey: task.childSessionKey };

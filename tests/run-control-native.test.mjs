@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createNativeRunControl, terminalFromWait, MODEL_CANCEL_REQUIRED } from '../plugins/rein-acp/run-control.mjs';
+import { createNativeRunControl, terminalFromWait, MODEL_CANCEL_REQUIRED, EVIDENCE_WINDOW_MS } from '../plugins/rein-acp/run-control.mjs';
 import { createSqliteWorkerBackend } from '../plugins/rein-acp/flow-store-backend.mjs';
 import { createSqliteFlowStore } from '../plugins/rein-acp/flow-store-sqlite.mjs';
 import { createTaskContinuation } from '../plugins/rein-acp/continuation.mjs';
@@ -143,6 +143,53 @@ test('settled lifecycle facts settle a ledgered run, including one that arrives 
   await observe(fact('run-2', 'blocked', 'agent:codex:acp:two'));
   const blocked = await runControl.forOwner(ownerA, 'main').resolve('agent:codex:acp:two');
   assert.deepEqual([blocked.status, blocked.terminalOutcome, blocked.runtime, blocked.agentId], ['succeeded', 'blocked', 'acp', 'codex']);
+});
+
+test('a run settled by a lifecycle fact backfills its reply and error from agent.wait once, keeping the verdict', async t => {
+  const store = openStore(t, await stateDir(t));
+  let wait = { status: 'timeout' }, now = 800;
+  const { runControl, calls } = controls(store, () => wait, () => now);
+  const matches = () => async () => true;
+  const owner = () => runControl.forOwner(ownerA, 'main');
+  await runControl.recordSpawn(spawned('run-1', 'agent:codex:acp:one', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-1', outcome: 'succeeded', endedAt: 700, identities: [] }, matches());
+  // No final wait snapshot yet: the verdict stands without evidence and the lookup tries again later.
+  let task = await owner().resolve('run-1');
+  assert.deepEqual([task.status, task.terminalSummary], ['succeeded', undefined]);
+  // The snapshot arrives: its reply is saved, the verdict and end time are unchanged.
+  wait = { status: 'ok', endedAt: 705, stopReason: 'end_turn', terminalReply: { disposition: 'visible', text: 'Actual deliverable' } };
+  task = await owner().resolve('run-1');
+  assert.deepEqual([task.status, task.endedAt, task.terminalSummary], ['succeeded', 700, 'Actual deliverable']);
+  assert.equal(task.evidenceChecked, undefined, 'bookkeeping stays out of the task record');
+  const before = calls.length;
+  await owner().resolve('run-1');
+  assert.equal(calls.length, before, 'evidence is read once');
+  // A disagreeing snapshot never changes the verdict and contributes no evidence.
+  await runControl.recordSpawn(spawned('run-2', 'agent:codex:acp:two', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-2', outcome: 'failed', endedAt: 700, identities: [] }, matches());
+  wait = { status: 'ok', endedAt: 705, stopReason: 'end_turn', terminalReply: { disposition: 'visible', text: 'Other text' } };
+  task = await owner().resolve('run-2');
+  assert.deepEqual([task.status, task.terminalSummary], ['failed', undefined]);
+  // An error snapshot backfills the error; a missing record ends the attempt without evidence.
+  await runControl.recordSpawn(spawned('run-3', 'agent:codex:acp:three', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-3', outcome: 'failed', endedAt: 700, identities: [] }, matches());
+  wait = { status: 'error', endedAt: 705, error: 'Harness exited 1' };
+  const errored = await owner().resolve('run-3');
+  // Backfilled error text stays out of task.error, which continuation's settlement key hashes.
+  assert.deepEqual([errored.error, errored.evidenceError], [undefined, 'Harness exited 1']);
+  // 11.13 answers an expired run like a running one; reading stops after the evidence window,
+  // and a thrown wait is retried rather than ending the attempt.
+  await runControl.recordSpawn(spawned('run-4', 'agent:codex:acp:four', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-4', outcome: 'succeeded', endedAt: 700, identities: [] }, matches());
+  wait = () => { throw Error('gateway busy'); };
+  const throwing = createNativeRunControl({ ledger: store.spawns, clock: () => now, subagent: { waitForRun: async () => wait() } });
+  now = 700 + EVIDENCE_WINDOW_MS + 1;
+  await throwing.forOwner(ownerA, 'main').resolve('run-4');
+  wait = { status: 'timeout' };
+  await owner().resolve('run-4');
+  const after = calls.length;
+  await owner().resolve('run-4');
+  assert.equal(calls.length, after, 'a run past the evidence window is not polled again');
 });
 
 test('cancel never throws and asks the model to cancel the exact run', async t => {
