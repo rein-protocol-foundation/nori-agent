@@ -51,11 +51,14 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   // report, ends it early. Activity is in memory, so a restarted controller only
   // suppresses for reports it created itself.
   const REPORT_FOLLOW_UP_WINDOW_MS = 10 * 60_000, controllerStartedAt = clock();
-  const noteHuman = (map, sessionKey) => {
+  // Human activity must outlive the longest Flow, so "no human message since the Flow
+  // began" holds for the whole task; turn-end times only matter for a short grace.
+  const noteHuman = (map, sessionKey, keepMs) => {
     const now = clock();
-    for (const [key, at] of map) if (now - at > REPORT_FOLLOW_UP_WINDOW_MS) map.delete(key);
+    for (const [key, at] of map) if (now - at > keepMs) map.delete(key);
     map.set(sessionKey, now);
   };
+  const activityKeepMs = (config.continuation?.maxRuntimeMs ?? 3_600_000) + REPORT_FOLLOW_UP_WINDOW_MS;
   const selected = ctx => ctx.agentId === config.channel.agentId && !isNativeChild(ctx);
   const flowsFor = sessionKey => tasks.async.managedFlows.bindSession({ sessionKey });
   const runsFor = sessionKey => tasks.async.runs.bindSession({ sessionKey, agentId: config.channel.agentId });
@@ -675,7 +678,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     // which start no run of their own and never reach before_agent_run.
     messageReceived(_event, ctx) {
       if (ctx.channelId === 'slack' && ctx.sessionKey && ctx.accountId === config.channel.accountId)
-        noteHuman(humanActivityAt, ctx.sessionKey);
+        noteHuman(humanActivityAt, ctx.sessionKey, activityKeepMs);
     },
     async reportedFollowUpSending(event, ctx) {
       if (!reportTransport || ctx.channelId !== 'slack' || !ctx.sessionKey || ctx.accountId !== config.channel.accountId) return;
@@ -718,7 +721,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         (ctx.inputProvenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(ctx.inputProvenance.sourceTool));
       if (!human && !native) return;
       if (human && !await authorize(ctx)) return;
-      if (human) noteHuman(humanActivityAt, ctx.sessionKey);
+      if (human) noteHuman(humanActivityAt, ctx.sessionKey, activityKeepMs);
       for (const [runId, turn] of turns) if (clock() - turn.at > 3_600_000) turns.delete(runId);
       turns.set(ctx.runId, { human, source: { runId: ctx.runId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,
         agentId: ctx.agentId, channel: ctx.channel, accountId: ctx.accountId, senderId: ctx.senderId,
@@ -1132,7 +1135,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       await retainedSummaries?.close();
     },
     agentEnd(_event, ctx) {
-      if (turns.get(ctx.runId)?.human) noteHuman(humanTurnEndAt, ctx.sessionKey);
+      if (turns.get(ctx.runId)?.human) noteHuman(humanTurnEndAt, ctx.sessionKey, REPORT_FOLLOW_UP_WINDOW_MS);
       turns.delete(ctx.runId);
       for (const [key, value] of invocations) if (value.runId === ctx.runId) invocations.delete(key);
       // Only Slack or reconciled Slack history can acknowledge a managed report.

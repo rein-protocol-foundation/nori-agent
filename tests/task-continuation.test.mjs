@@ -1730,3 +1730,14 @@ test('the continuation plugin registers the follow-up hooks', async () => {
   assert.match(source, /api\.on\('message_sending', continuation\.reportedFollowUpSending\)/);
   assert.match(source, /api\.on\('message_received', continuation\.messageReceived\)/);
 });
+
+test('an early human message in a long task is remembered after activity elsewhere', async () => {
+  const { f, time, send } = await reportedSession();
+  time.now = 2500;
+  f.runtime.messageReceived({}, { channelId: 'slack', accountId: origin.accountId, sessionKey: src.sessionKey });
+  // Twenty minutes of activity in another session would have pruned a 10-minute map.
+  time.now = 2500 + 20 * 60_000;
+  f.runtime.messageReceived({}, { channelId: 'slack', accountId: origin.accountId, sessionKey: 'agent:main:slack:channel:other' });
+  time.now = 2600;
+  assert.equal(await send('Sending X as requested'), undefined);
+});
