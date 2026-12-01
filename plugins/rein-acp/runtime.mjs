@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
+import { normalizeQueuedSlackChat } from '../rein-router/slack-queued-turn.mjs';
 
 export const ACP_TOOLS = ['sessions_spawn', 'subagents'];
 // Native ACP admission requires these capabilities in the inherited tool surface.
@@ -19,22 +20,12 @@ const ENVELOPE_KEYS = ['id', 'args'];
 const strictEnvelope = envelope => envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) &&
   Object.keys(envelope).every(key => ENVELOPE_KEYS.includes(key));
 
-// A Slack message queued behind an active turn in the same session runs as a follow-up whose host
-// template omits NativeChannelId (OpenClaw 2026.11.13: behind an ACP progress relay turn, or after
-// steering is refused with model-fallback-changed). Its hook context keeps trigger "user", no input
-// provenance and the sender, but reports the lowercased session-key peer, with any ":thread:<ts>"
-// suffix, as chatId, and channelContext without chat. Accept only that exact SDK representation for
-// one of the given configured channels: the session key must be exactly that channel's Slack session.
-// This only names the channel; callers still check current membership through authorize().
+// A Slack message queued behind an active turn runs as a follow-up with a lowercased chatId and no
+// NativeChannelId (#324); the exact accepted representation lives in rein-router/slack-queued-turn.mjs,
+// shared with the router's authorizers (#339). This adds the configured agent and account.
 export function normalizeQueuedSlackTurn(config, ctx, channelIds = []) {
-  if (!human(ctx) || ctx.channel !== 'slack' || ctx.messageProvider !== 'slack' ||
-      ctx.agentId !== config.channel.agentId || ctx.accountId !== config.channel.accountId ||
-      typeof ctx.chatId !== 'string') return ctx;
-  const match = /^([cg][a-z0-9]{5,31})(?::thread:\d+\.\d+)?$/.exec(ctx.chatId);
-  const channelId = match && channelIds?.find(id => id.toLowerCase() === match[1]);
-  if (!channelId || ctx.sessionKey !== `agent:${ctx.agentId}:slack:channel:${ctx.chatId}` ||
-      (ctx.channelContext?.chat?.id !== undefined && ctx.channelContext.chat.id !== channelId)) return ctx;
-  return { ...ctx, chatId: channelId };
+  if (ctx.agentId !== config.channel.agentId || ctx.accountId !== config.channel.accountId) return ctx;
+  return normalizeQueuedSlackChat(ctx, channelIds);
 }
 
 export function taskChannels(config) {

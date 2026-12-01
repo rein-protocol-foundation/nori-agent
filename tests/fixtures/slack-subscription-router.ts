@@ -2,6 +2,7 @@
 import { writeFileSync } from 'node:fs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { applyModelOverrideToSessionEntry } from 'openclaw/plugin-sdk/model-session-runtime';
+import { resolveActiveEmbeddedRunSessionId } from 'openclaw/plugin-sdk/agent-harness-runtime';
 
 const alice = 'U0000000001';
 const bob = 'U0000000002';
@@ -110,10 +111,12 @@ export default definePluginEntry({
                 },
                 onError: () => { throw new Error('slack_probe_delivery_failed'); },
               } });
-            // OpenClaw 2026.11 may queue a message behind the previous run's plan-completion
-            // follow-up; wait for this case's final reply so cases never race.
+            // OpenClaw 2026.11 keeps a run alive after its final reply for the plan-completion
+            // follow-up; a message arriving then runs as a queued follow-up without NativeChannelId
+            // (#324, #339). Wait for this case's reply and for its run to end so cases never race.
             const until = Date.now() + 45_000;
-            while (!sent.some(entry => entry.marker === item.marker) && Date.now() < until && !ctx.abortSignal.aborted)
+            while ((!sent.some(entry => entry.marker === item.marker) || resolveActiveEmbeddedRunSessionId(sessionKey)) &&
+                Date.now() < until && !ctx.abortSignal.aborted)
               await new Promise(resolve => setTimeout(resolve, 100));
           }
         } catch (error) { failure = String(error); }
