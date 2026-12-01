@@ -612,10 +612,10 @@ the working OpenClaw profile unchanged. Its safe report records served-model/too
 reconcile the provider subscription ledger before accepting billing. Uncertain process cleanup
 retains private evidence for inspection instead of asserting success.
 
-The transport recognizes explicit included/subscription/coding-plan allowance exhaustion in
-HTTP 402/429 terminal errors and presents it to OpenClaw as a subscription rate-limit window.
-This prevents one exhausted upstream allowance from disabling the shared gateway credential.
-Upstream authentication normalization is also conditional: a matching response identity or
+The transport recognizes explicit included/subscription/coding-plan/Token Plan allowance
+exhaustion in HTTP 402/429 terminal errors and presents it to OpenClaw as a subscription
+rate-limit window. This prevents one exhausted upstream allowance from disabling the shared
+gateway credential. Upstream authentication normalization is also conditional: a matching response identity or
 completed request trace must establish that HTTP 401/403 came from the exact requested gateway
 member. Only then can the failure request reauthentication for that upstream account while an
 explicitly configured eligible fallback remains available. A 403 additionally needs clear token
@@ -623,6 +623,48 @@ or authentication evidence. An actual gateway-key failure, unmatched identity, u
 error or credit/payment failure keeps its native failure behavior and can stop every alias behind
 the shared credential. Recognition is intentionally narrow; new gateway error formats require
 validation before expanding it.
+
+### Route ownership and quota exhaustion
+
+Nori's routing is owned by the Router, not by OpenClaw's model-fallback settings. The Router's
+declared routes and its ordered `fallbackRoutes` (the **OpenClaw Router** page of the Magpie
+console) decide which model serves a turn and what runs after a failure. Magpie owns provider
+accounts, member keys and their rests. OpenClaw only executes that plan: do not add
+`agents.defaults.model.fallbacks`, per-agent ladders or `retry.provider` settings of its own.
+
+When an upstream member is out of its allowance, Magpie rests it and answers later requests
+itself with HTTP 429, the vendor's refusal plus `(out of its allowance: not asked again before
+HH:MM)`, and a `Retry-After` set to the end of its rest. The rest ends at its own interval or at
+a reset the vendor names. On November 30 the Bailian rest ended at 23:21 UTC. On December 1 a
+fresh refusal named December 11 16:00 UTC (`Retry-After: 912416 seconds`). OpenClaw honors any
+429 retry floor when no model fallback is configured. Without normalization, a turn on November
+30 waited 28–49 minutes on the same model, and its 630-second lane timed out first (#281). The
+transport therefore also presents any other 429 whose `Retry-After` is longer than
+60 seconds, or which carries Magpie's out-of-allowance annotation without one, as
+`429 upstream usage limit window`. 60 seconds is OpenClaw's own short rate-limit window and its
+default `retry.provider.maxRetryDelayMs`.
+
+OpenClaw treats both normalized forms as long usage-limit windows. It does not wait for the same
+model, and a rate limit does not cool down the shared gateway key. The configured
+`fallbackRoutes` run next. With an empty list the turn fails within seconds and shows OpenClaw's
+rate-limit notice. Throttles of 60 seconds or less keep their bounded same-model retry. 402s,
+other statuses, and billing, credit or gateway-key failures keep their native handling.
+`tests/subscription-quota-native.test.mjs` runs these cases through the pinned OpenClaw
+classifier and retry controller.
+
+Magpie's own failover runs inside the gateway: a request moves to the next account or key of the
+same member, and then to a provider's `fallback` list. The Router excludes every model of a
+provider that has a `fallback` list from its catalog, because that list can leave the approved
+routes and billing. Bailian has none, so an exhausted Bailian route has no Magpie path to another
+model. Adding one, for example Bailian to paid Gemini, changes paid usage and the Router catalog
+rule. It needs the owner's explicit approval and a separate change.
+
+The #280 stopgap moved `general` and `research` off Bailian while its Token Plan was exhausted.
+`quick` stays on Gemini 3.8 Flash by the owner's choice. Revert `general` and `research` only when
+both of these hold: the Token Plan quota has reset (2026-12-11 16:00 UTC) or a replacement
+allowance is confirmed, and one live Bailian reply has succeeded. This fix makes an exhausted route
+fail fast, but it still does not answer the turn. Moving production routes back to an exhausted
+plan would return an error for every message, unless the owner first approves a fallback for them.
 
 ## Acceptance record
 

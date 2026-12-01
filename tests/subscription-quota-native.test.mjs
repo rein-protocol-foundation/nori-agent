@@ -1,0 +1,57 @@
+// The Router's quota normalization against the pinned OpenClaw failover
+// classifier and same-model retry controller (tests/fixtures/quota-retry-native.ts).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const bailianTokenPlan = '429 Bailian Token Plan: Your token-plan 1-month quota has been exhausted. ' +
+  'The quota will reset at 12-11 16:00:00 UTC. (out of its allowance: not asked again before 23:21); Retry-After: 2969 seconds';
+const restedThrottle = '429: {"error":{"message":"Resource has been exhausted"}}; Retry-After: 900 seconds';
+
+function run(text, mode, fallback = '') {
+  const dir = mkdtempSync(join(tmpdir(), 'quota-retry-native-'));
+  try {
+    const cwd = fileURLToPath(new URL('../vendor/openclaw', import.meta.url));
+    const script = fileURLToPath(new URL('./fixtures/quota-retry-native.ts', import.meta.url));
+    const result = spawnSync(process.execPath, ['--import', './scripts/tsx.mjs', script, text, mode, fallback], {
+      cwd, env: { PATH: process.env.PATH, HOME: dir, OPENCLAW_STATE_DIR: dir, TSX_DISABLE_CACHE: '1' },
+      encoding: 'utf8', timeout: 50000 });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
+    return JSON.parse(result.stdout.slice(result.stdout.indexOf('{')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('unnormalized Magpie quota rest reproduces the half-hour same-model wait', { timeout: 55000 }, () => {
+  const outcome = run(bailianTokenPlan, 'raw');
+  assert.equal(outcome.reason, 'rate_limit');
+  assert.deepEqual(outcome.offered, [2969000]);
+  assert.equal(outcome.retried, 'interrupted');
+});
+
+for (const [label, text, expected] of [
+  ['exhausted Bailian Token Plan', bailianTokenPlan, /subscription quota limit reached/],
+  ['Magpie-rested throttle with a 15-minute Retry-After', restedThrottle, /usage limit window/],
+]) test(`Router normalization declines the same-model wait at once: ${label}`, { timeout: 55000 }, () => {
+  for (const fallback of ['', 'fallback']) {
+    const outcome = run(text, 'router', fallback);
+    // Rate limit, not billing or auth: no shared gateway-key cooldown, and any
+    // configured Router fallback route remains eligible.
+    assert.equal(outcome.reason, 'rate_limit');
+    assert.equal(outcome.retried, false);
+    assert.deepEqual(outcome.offered, []);
+    assert.ok(outcome.elapsedMs < 1000, `declined in ${outcome.elapsedMs}ms`);
+    assert.match(outcome.userText, expected);
+  }
+});
+
+test('a short provider throttle keeps its bounded same-model retry', { timeout: 55000 }, () => {
+  const outcome = run('429 Too Many Requests; Retry-After: 2 seconds', 'router');
+  assert.equal(outcome.reason, 'rate_limit');
+  assert.equal(outcome.retried, true);
+  assert.deepEqual(outcome.offered, [2000]);
+  assert.equal(outcome.errorMessage, '429 Too Many Requests; Retry-After: 2 seconds');
+});

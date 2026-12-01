@@ -1,5 +1,20 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 · Quota exhaustion no longer holds a turn on the same model
+
+#281 (tracking #265), owner Claude Opus 5.5. **Fix verified locally and against the live quota. Not deployed:** main is frozen until #284 lands, and nori-slack restarts wait for #282.
+
+Cause: when a member is out of its allowance, Magpie answers 429 with a `Retry-After` set to the end of its rest. Neither rein-router's included-quota rule nor OpenClaw's long-window rule matched Bailian's "token-plan 1-month quota has been exhausted". With no model fallback configured, OpenClaw waited out that floor on the same model, 28–49 minutes on November 30, until the 630-second lane timed out. Every Slack and Lark turn from about 22:31 UTC ended with no reply.
+
+Change: `plugins/rein-router/quota.mjs` recognizes Token Plan allowance exhaustion. It also presents any other 429 with a `Retry-After` above 60 seconds, or Magpie's out-of-allowance annotation without one, as a usage-limit window. OpenClaw then skips the same-model wait and runs the Router's `fallbackRoutes`. With none configured, the turn fails within seconds with the rate-limit notice. Short throttles, 402s and billing, credit or gateway-key failures are unchanged. Routing ownership and the #280 revert condition are in [unified subscription access](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion).
+
+Checks:
+- Full local suite: 1655 passed, 0 failed, against built upstream `4a11f89e`. `scripts/check.mjs` passed.
+- `tests/subscription-quota-native.test.mjs` runs the pinned OpenClaw classifier and retry controller. The live November 30 error reproduces `delayMs=2969000` unpatched. With the fix, the retry is declined in under 1 second, with or without a configured fallback. A 2-second throttle still retries after 2000 ms.
+- Live probe on OCI, 02:33 UTC: run under the updater lock, with a temporary Magpie key scoped to `bailian-token-plan/deepseek-v4.1-flash` (removed afterwards; key set matched the backup). OpenClaw's own transport got a 429 from live Magpie in 653 ms: `Retry-After: 912416 seconds`, until December 11. Unpatched, the controller would wait 912416000 ms. With the fix it declined in 0 ms, as `rate_limit`.
+
+Remaining acceptance: merge after the freeze lifts, deploy in #282's single restart, then send one `[验收测试 #281]` turn on a Bailian route and capture gateway logs showing no `transient same-model retry` and no `command_lane_task_timeout`. Revert #280's stopgap only after the Token Plan resets (2026-12-11 16:00 UTC) and a live Bailian reply succeeds, or once the owner approves a `fallbackRoutes` entry.
+
 ## December 1, 2026 · Model catalog refresh: Gemini 3.8 Flash quick, GPT 6.2 code
 
 Issue #280 (tracking #265), owner Claude Opus 5.5. The repository owner decided on December 1 at 01:33 UTC that Magpie owns routing, so this task adds no OpenClaw fallbacks. Quota-exhaustion handling, Magpie failover and the stopgap revert moved to #281. This entry records only the catalog refresh. The earlier stopgap (01:36–01:54 UTC: `general`, `research` and `quick` to Gemini 3.8 Flash, temporary paid usage for `nori-community`, `director-control` to `rein-magpie/general`) and its Slack and Lark checks are recorded in the [#280 stopgap comment](https://github.com/rein-protocol-foundation/nori-agent/issues/280).
