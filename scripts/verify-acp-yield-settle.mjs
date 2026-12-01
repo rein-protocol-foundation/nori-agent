@@ -132,6 +132,7 @@ const start = phase => {
   child.stdout.on('data', capture); child.stderr.on('data', capture);
 };
 const stop = async () => {
+  if (child.exitCode !== null || child.signalCode !== null) return; // Already exited: never wait forever.
   const exited = new Promise(r => child.once('exit', r));
   try { process.kill(-child.pid, 'SIGTERM'); } catch {}
   await Promise.race([exited, new Promise(r => setTimeout(r, 20000))]);
@@ -176,15 +177,16 @@ try {
   }
   // Durable state: no completion may still wait for settlement or a scheduled retry.
   const database = join(temp, 'state', 'state', 'openclaw.sqlite');
-  let pendingSettle = [];
-  if (existsSync(database)) {
-    const db = new DatabaseSync(database, { readOnly: true });
-    const table = db.prepare("select name from sqlite_master where type='table' and name='subagent_runs'").get();
-    if (table) pendingSettle = db.prepare('select run_id, payload_json from subagent_runs').all()
-      .filter(row => { const payload = JSON.parse(row.payload_json); return payload.requesterSettleWake || payload.requesterSettleWakeRetry; })
-      .map(row => row.run_id);
-    db.close();
-  }
+  // A missing database or table must fail, not silently pass.
+  assert.ok(existsSync(database), `state database missing: ${database}`);
+  const db = new DatabaseSync(database, { readOnly: true });
+  assert.ok(db.prepare("select name from sqlite_master where type='table' and name='subagent_runs'").get(), 'subagent_runs table missing');
+  const rows = db.prepare('select run_id, payload_json from subagent_runs').all();
+  db.close();
+  assert.ok(rows.length >= 1, 'the ACP run must be recorded in subagent_runs');
+  // A pending settle is either the wake itself or a scheduled delivery retry.
+  const pendingSettle = rows.filter(row => { const payload = JSON.parse(row.payload_json); return payload.requesterSettleWake || payload.delivery?.nextAttemptAt; })
+    .map(row => row.run_id);
   assert.deepEqual(pendingSettle, [], 'no completion still pending settlement');
   const last = evidence();
   const replayRuns = last.runs.slice(runsBefore);
