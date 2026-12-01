@@ -1,5 +1,38 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Slack task-loop verifier on OpenClaw 2026.11.13 (#319 item 2) and restart-resume context cap
+
+#319 item 2, plus a #296 addition, owner Claude Opus 5.5. **PR open, stacked on the item 1 PR; not merged or deployed.**
+
+Finding: no plugin bug caused the "original research delivery" deadline. The verifier's scripted model did not understand 11.13's model input:
+- host context comes as separate `OpenClaw runtime context:` user messages;
+- refused channel messages are stored as they arrive and merge into the current user message;
+- completions are paired with an untagged `[Inter-session message]` stub;
+- after a user turn with tool work, 11.13 asks once whether anything can still advance (`openclaw.plan-completion-check`), and the reply to that check replaces the turn's earlier answer.
+
+The decoder handles all four now, and the scripted model restates its answer for the check. RunControl, continuation and task-loop are unchanged.
+
+Scenario ports to the 11.13 model-cancel flow:
+- **Research stop/change and the ACP change.** `rein_task` first answers `cancellation_pending`/`model_cancel_required`. The scripted model calls `subagents` with `action: "cancel"` and only that `runId`, then calls the same `rein_task` action again. The verifier checks the real native result (`killed: true`), the settled confirmation and the single replacement. Foreign sessions' cancels remain `forbidden`.
+- **Pending ACP change.** This scenario stops before the cancel, so it still proves that a pending cancellation starts no replacement. The settled change issues the cancel. The native cancel waits for ACP cleanup; a cleanup that never finishes blocks that tool call. The old run's completion then usually arrives inside that human turn. The verifier accepts either a standalone cancelled report or that injected completion with a cancelled/no-result status.
+- **Failing ACP cancel.** The backend refuses, and its cleanup then ends. Native reports `Subagent execution settlement failed`, and the run ends cancelled. A replacement is allowed only on observed settlement, and the verifier checks that it launches after the old backend turn settled. On 2026.9.5 the scenario still ends `cancellation_failed`.
+- **Partial evidence.** A running native run has no progress summary, so partial evidence is asserted on the settled change.
+- **Timing.** Each fixture message waits for an idle session and for its own turn. Replies sent through outbound delivery keep their request. One redelivery is allowed when 11.13 refuses a message because steering authority changed during preparation, in which case nothing was admitted.
+- **Refused messages** stay visible as history in that session, next to the host's refusal notice. The existing current-request assertion is unchanged, and a new assertion checks that the refusal notice accompanies every such history.
+- `continue-on-error` is removed for the step.
+
+Wake guard (#296 addition, decision under the owner rule that started at 01:22 PST): 11.13 resumes a run interrupted by a gateway restart as an `internal_system` session event from `restart` (`src/gateway/session-restart-resume.ts`). `wake-guard.mjs` now applies the #291 context cap to it, because a resumed runaway turn should still hit the cap. This adds the block only: the turn is not a background wake and gets no admission or continuation authority. 2026.9.5's `main-session-restart` keeps passing.
+
+Follow-up for #296, not fixed here: 11.13 can steer a human message into an active completion announce or relay run instead of starting a new run. The task-loop verifier reproduced this once in about 8 runs. Task control in that run is refused, because it runs under the announce's non-human admission. This fails closed, but the request goes unserved. A fix needs the steered message's requester at tool time.
+
+Checks (03:02–03:16 PST, pinned v2026.11.13 build, Node 24.16.0):
+- `pnpm check` passed.
+- `pnpm test`: 1984 tests, 1952 passed, 0 failed, 32 skipped.
+- New: three decoder tests and a restart-resume wake-guard test.
+- `pnpm verify:slack-task-loop` passed four of four times with the final fixture (03:14–03:15). Earlier fixture versions passed three times (03:02, and 03:03 twice) and failed twice (03:07, 03:11) on the steering race above, which the fixture now waits out.
+- `pnpm verify:plugin` and `pnpm verify:director-acp` passed.
+- `verify-acp-settlement.mjs --flow-store=sqlite` and `--flow-store=sqlite --slack-report-restart` passed.
+- `--reject-completion-thread` still fails with the documented channel-level delivery gap.
 ## December 1, 2026 (PST) · Docs-only merges skip the build and restart
 
 #287 (tracking #265), owner Claude Opus 5.5. **PR open; installing the controller on OCI and the live docs-only acceptance are pending and go through the #265 coordinator.**

@@ -48,6 +48,9 @@ export function selectTaskLoopModelInput(messages) {
     const text = parts.filter(p => !internalContext(p)).join('\n');
     const tag = lastTag(text);
     if (tag) return { at, tag };
+    // 2026.11.13 pairs a completion with an untagged "[Inter-session message] ... Continue the OpenClaw
+    // runtime event." stub, before or after its runtime context. The stub itself is not a request.
+    if (/^\[Inter-session message\][^\n]*sourceTool=subagent_(announce|settle)/.test(text.trimStart()) && text.includes('Continue the OpenClaw runtime event.')) continue;
     // Never replay a historic human command for an untagged current native/background turn.
     if (text.trim() && messages.at(-1)?.role !== 'tool') return { at, tag: 'TASK_LOOP_OTHER' };
   }

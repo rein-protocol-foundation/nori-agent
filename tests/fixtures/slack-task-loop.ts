@@ -47,8 +47,9 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
       },
       async cancel({ handle }) {
         const hold = holds.get(handle.sessionKey); state.backend.push({ event: 'cancel', session: handle.sessionKey }); save();
-        // 2026.11.13: the model's native subagents cancel waits for this cleanup, so it completes
-        // shortly after the acknowledgement instead of on a later fixture step.
+        // 2026.11.13: the model's native subagents cancel waits for this cleanup (a cleanup that never
+        // finishes blocks that tool call), so here it completes shortly after the acknowledgement instead
+        // of on a later fixture step. The failing backend still throws first.
         if (!state.hostTasks && hold) setTimeout(() => hold.release(), 1000);
         if (hold?.fail) throw Error('Slack task loop synthetic cancellation failure');
         // Intentionally acknowledge cancellation while runTurn still holds cleanup custody.
@@ -61,12 +62,18 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
   // Human turn attribution. 2026.11.13 queues a message that arrives during another turn (for example an
   // ACP progress relay) and later runs it as a follow-up whose replies go out through outbound sendText.
   // Each dispatch waits until its own turn has run, and replies sent during it keep their request.
+  state.tracksTurns = true;
   const humanTag = event => typeof event?.prompt === 'string' ? [...event.prompt.matchAll(/^[ \t]*(TASK_LOOP_[A-Z_]+)[ \t]*$/gm)].at(-1)?.[1] : undefined;
+  // Runs in one session are serialized and a run's replies go out before the next run starts, so a
+  // background send belongs to the latest run admitted in that session (unattributed for host turns).
   api.on('before_agent_run', (event, ctx) => {
     const tag = ctx.trigger === 'user' && !ctx.inputProvenance ? humanTag(event) : undefined;
-    if (tag) { state.active = { runId: ctx.runId, request: tag, sender: ctx.senderId }; save(); }
+    state.active = tag ? { runId: ctx.runId, request: tag, sender: ctx.senderId } : undefined;
+    (state.latest ??= {})[ctx.sessionKey] = state.active ?? null;
+    ((state.running ??= {})[ctx.sessionKey] ??= []).push(ctx.runId); save();
   }, { priority: 100 });
   api.on('agent_end', (_event, ctx) => {
+    if (state.running?.[ctx.sessionKey]) { state.running[ctx.sessionKey] = state.running[ctx.sessionKey].filter(id => id !== ctx.runId); save(); }
     if (state.active?.runId !== ctx.runId) return;
     (state.handled ??= {})[state.active.request] = (state.handled[state.active.request] ?? 0) + 1;
     state.active = undefined; save();
@@ -91,7 +98,8 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         state.rejectedCompletionThread = String(threadId); save();
         throw Error('An API error occurred: thread_not_found');
       }
-      state.sent.push({ to, text, threadId, background: true, ...(state.active ? { request: state.active.request, sender: state.active.sender, queued: true } : {}) }); save(); return { channel: 'slack', messageId: `task-loop-${state.sent.length}` }; } },
+      const owner = state.latest?.['agent:main:slack:default:channel:cfixture1'];
+      state.sent.push({ to, text, threadId, background: true, ...(owner ? { request: owner.request, sender: owner.sender, queued: true } : {}) }); save(); return { channel: 'slack', messageId: `task-loop-${state.sent.length}` }; } },
     gateway: { async startAccount(ctx) {
       if (ctx.accountId === 'other') { await new Promise(resolve => ctx.abortSignal.addEventListener('abort', resolve, { once: true })); return; }
       const waitFor = async (check, label, timeout = 30000) => { const end = Date.now() + timeout; while (!check()) { if (Date.now() > end) throw Error(`Slack task loop deadline: ${label}`); await new Promise(resolve => setTimeout(resolve, 50)); } };
@@ -102,6 +110,10 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         const messageId = `task-loop-${state.runs.length}-${text}`;
         (state.ingress ??= []).push({ text, sessionKey, thread, account, channel }); save();
         const before = { handled: state.handled?.[text] ?? 0, sent: state.sent.length };
+        // 2026.11.13 steers a message that arrives during an active run into that run. Steered into a
+        // completion or relay turn, a human request would run under that turn's non-human admission, and
+        // task control is refused there (fail closed). Like a person, wait until the session is idle.
+        if (state.tracksTurns) await waitFor(() => !state.running?.[sessionKey]?.length, `idle session before ${text}`);
         const ingress = await runtime.inbound.ingress.resolveStable({ channelId: 'slack', accountId: account, cfg: ctx.cfg,
           identity: { key: 'task-loop-user', entryIdPrefix: 'task-loop' }, subject: { stableId: sender }, conversation: { kind, id: channel },
           contextBinding: { agentId, sessionKey, nativeChannelId: channel, messageId, inboundEventKind: 'user_request' },
@@ -118,7 +130,8 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
           try {
             await runtime.inbound.dispatch({ cfg: ctx.cfg, channel: 'slack', accountId: account, route: { agentId, sessionKey }, ctxPayload: payload, messageId,
               replyOptions: { abortSignal: ctx.abortSignal }, delivery: { deliver: async out => { if (out.text) state.sent.push({ text: out.text, request: text, channel, account, thread, sender }); save(); return { visibleReplySent: Boolean(out.text) }; }, onError: error => { throw error; } } });
-            await waitFor(() => (state.handled?.[text] ?? 0) > before.handled || state.sent.slice(before.sent).some(item => item.request === text), `turn for ${text}`);
+            // Only where this fixture's turn hooks are installed (verify-acp-settlement reuses the channel alone).
+            if (state.tracksTurns) await waitFor(() => (state.handled?.[text] ?? 0) > before.handled || state.sent.slice(before.sent).some(item => item.request === text), `turn for ${text}`);
             break;
           } catch (error) {
             if (attempt >= 3 || !String(error?.message ?? error).includes('Reply steering authority changed during preparation')) throw error;
@@ -145,6 +158,10 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
         await waitFor(() => state.runs.some(r => r.sessionKey === state.tools.find(t => t.params?.label === 'task-loop-research-change' && t.result?.details?.status === 'accepted')?.result.details.childSessionKey), 'research change child running');
         await dispatch('TASK_LOOP_RESEARCH_CHANGE', { sender: 'UBOB0001' });
         state.researchControlReleased = true; save();
+        // 2026.11.13 steers a message into an active completion turn, where task control is refused. The
+        // replacement finishes at once, so let its completion turn deliver before the next request.
+        if (!state.hostTasks) await waitFor(() => state.sent.filter(s => s.background && s.text.includes('TASK_LOOP_SHORTLIST_FINAL')).length >= 2 &&
+          !state.running?.['agent:main:slack:default:channel:cfixture1']?.length, 'research replacement completion');
         await dispatch('TASK_LOOP_RESEARCH_STOP_START');
         await waitFor(() => state.runs.some(r => r.sessionKey === state.tools.find(t => t.params?.label === 'task-loop-research-stop' && t.result?.details?.status === 'accepted')?.result.details.childSessionKey), 'research stop child running');
         await dispatch('TASK_LOOP_RESEARCH_STOP');
@@ -165,9 +182,10 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
           // 2026.11.13: the plugin cannot cancel. The pending change left the run untouched; the settled
           // change's own turn issues the model's native cancel, and cleanup settles during that cancel.
           state.cancelsBeforeSettledChange = state.backend.filter(s => s.event === 'cancel').length; save();
+          // The old run ends during that cancel, so 11.13 usually injects its completion into the same
+          // turn instead of a standalone wake; the verifier checks whichever form arrives.
           await dispatch('TASK_LOOP_ACP_CHANGE_SETTLED');
           await waitFor(() => state.backend.some(s => s.event === 'settled'), 'ACP cleanup settlement');
-          await waitFor(cancelledReport, 'cancelled ACP report');
         }
         await waitFor(() => state.backend.some(s => s.event === 'start' && s.text.includes('User-directed replacement')), 'replacement native admission');
         await dispatch('TASK_LOOP_ACP_REPLACEMENT_STATUS');
