@@ -177,11 +177,17 @@ present nothing changes.
   "internal_system", sourceTool: "plugin" }`, including Slack block actions and modal submits. Such a
   turn therefore counts as a native wake only when it is one of ours. The Waker records each
   session-event wake it issues (session key, time) for 5 minutes. A `plugin` turn consumes one
-  pending record for its session; the verdict is kept per run id, so every hook of that turn agrees
-  and a wake admits exactly one turn. Continuation admission, the task-loop review prompt, the
-  development assignment check and the #291 wake guard all use it. `background-task` (2026.9.5)
-  is unchanged. If the host merges two of our wakes into one turn, the unused record expires
-  after 5 minutes; until then it could admit another `plugin` turn in the same session.
+  pending record for its session. The verdict is kept per run id for the whole run and dropped at
+  `agent_end`, so every hook of that turn agrees and a wake admits exactly one turn.
+  Continuation admission, the task-loop review prompt, the development assignment check and the
+  #291 wake guard all use it. `background-task` (2026.9.5) is unchanged.
+
+  A wake the host refuses (`accepted.ok === false`), or one that settles without starting a turn,
+  is released straight away. Records are matched first in, first out per session, not to their own
+  turn. Two cases can therefore admit the wrong `plugin` turn in the same session until the record
+  expires after 5 minutes:
+  - the host merges two of our wakes into one turn, leaving one record unused;
+  - a `plugin` turn queued before a wake runs after it and takes the wake.
 - **Tool Search envelope.** 11.13 renamed the dispatch tool `tool_call` to `dispatch_action`, with the
   same `{ id: "openclaw:core:<tool>", args }` shape and the same canonical inner hook.
   `plugins/rein-acp/tool-envelope.mjs` (`DISPATCH_TOOL_NAMES`, `isDispatchEnvelope`, `unwrapToolEvent`)
