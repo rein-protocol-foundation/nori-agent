@@ -1,5 +1,28 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· #296 收尾：continuation 迁出 Tasks/TaskFlow，已在 OpenClaw 2026.11.13 上线
+
+#296（跟踪 #265），负责人 Claude Opus 5.5。**已完成。** continuation 不再依赖插件 Tasks/TaskFlow 运行时，已在生产 OpenClaw v2026.11.13 上运行。验收见[验收证据](acceptance-evidence.md#continuation-on-openclaw-20261113--december-1-2026)。
+
+已合并（PST）：
+- #300 适配层（11-30 23:50）。
+- #307 sqlite FlowStore（00:01）。00:09 在线上切换为 `continuation.storage: "sqlite"`，导入了 13 个原生 Flow。
+- #314 原生 RunControl、模型执行取消和 `plugin` 唤醒，经 #317（11.13 升级，01:50）合入。
+- #318 证据补全（04:06）。
+- #324 排队 follow-up 的授权（03:52）。
+- #328 11.13 上的 Slack 任务循环 verifier，以及续跑轮次的上下文上限（05:08）。
+- #351 过期审阅唤醒保持静默（07:45）。
+- 文档：#315、#323（失控与续跑应急手册）。
+
+**能力变化**（owner 已同意）：没有 Tasks 之后，插件无法直接取消 run。改为先记录停止意图，再由模型调用原生 `subagents cancel <runId>`，`before_tool_call` 只放行这一个 run。上游请求：openclaw/openclaw#209813。
+
+**后续事项：**
+- #329：steer 进运行中轮次的请求被拒，没有回应。
+- #330：被拒的输入留在历史里；stop 之后排队的 follow-up 仍可能执行；另需在工具调用时校验 `deliveryContext.to`。
+- #318 的 ACP 证据检查放到下一次 ACP 验收时做。
+- 下次升级 OpenClaw 时，重新确认并 pin failing-cancel 的 verifier 结果。
+- Gemini `provider-error` 如果再次出现，单独开 issue。
+
 ## 2026-12-01（PST）· 过期的续跑复核唤醒保持静默（#350）
 
 #350（关联 #344、#296），负责人 Claude Opus 5.5。**PR 已开；未合并、未部署。真实环境复验待完成。**
