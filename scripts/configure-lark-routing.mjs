@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
-import { larkDevelopmentGroupIds, projectLarkDevelopmentGroups } from '../plugins/rein-router/lark-development.mjs';
+import { larkDevelopmentGroupIds, MAX_LARK_DEVELOPMENT_GROUPS, projectLarkDevelopmentGroups } from '../plugins/rein-router/lark-development.mjs';
 import { assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
 import { isLarkChatId, isLarkSenderId } from '../plugins/rein-router/scoped-policy.mjs';
 
@@ -99,8 +99,10 @@ export function configureLarkDevelopment(original, groups) {
   const config = structuredClone(original);
   const router = config.plugins?.entries?.['rein-router']?.config;
   const groupIds = Array.isArray(groups) ? [...groups] : [groups];
+  if (!groupIds.length || groupIds.length > MAX_LARK_DEVELOPMENT_GROUPS || !groupIds.every(isLarkChatId))
+    fail('development_groups_invalid');
   const existing = larkDevelopmentGroupIds(router);
-  if (!router?.enabled || !groupIds.length || new Set(groupIds).size !== groupIds.length ||
+  if (!router?.enabled || new Set(groupIds).size !== groupIds.length ||
       existing.some(id => !groupIds.includes(id)))
     fail('development_router_conflict');
   const added = groupIds.filter(id => !existing.includes(id));
@@ -129,7 +131,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     if (!groupId || !input || !output || extra.length) fail('expected_group_id_input_and_new_output');
     // One chat ID, or a comma-separated list of every development group.
-    const config = configureLarkDevelopment(JSON.parse(await readFile(input, 'utf8')), groupId.includes(',') ? groupId.split(',') : groupId);
+    const config = configureLarkDevelopment(JSON.parse(await readFile(input, 'utf8')), groupId.includes(',') ? groupId.split(',').map(id => id.trim()) : groupId.trim());
     await writeFile(output, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   } catch (error) {
     const message = /^(lark_(routing|development)_[a-z_]+)$/.test(error?.message) ? error.message : 'lark_routing_candidate_failed';

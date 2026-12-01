@@ -2,6 +2,7 @@ import { isLarkChatId, validateScopedPolicies } from './scoped-policy.mjs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { parseTrustedSlackChannels } from '@rein-protocol/slack-trust/trusted-channels';
 import { validateRunBudget } from './run-budget.mjs';
+import { MAX_LARK_DEVELOPMENT_GROUPS } from './lark-development.mjs';
 
 const PROVIDER_ID = 'rein-magpie';
 import { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from './split-entries.mjs';
@@ -199,7 +200,7 @@ export function validateRouterConfig(raw = {}) {
   // The list form; `larkDevelopmentGroup` stays accepted as the single-group alias, but not together with it.
   const larkDevelopmentGroups = raw.larkDevelopmentGroups;
   if (larkDevelopmentGroups !== undefined && (larkDevelopmentGroup !== undefined || !Array.isArray(larkDevelopmentGroups) ||
-      !larkDevelopmentGroups.length || larkDevelopmentGroups.length > 4 || !larkDevelopmentGroups.every(isLarkChatId) ||
+      !larkDevelopmentGroups.length || larkDevelopmentGroups.length > MAX_LARK_DEVELOPMENT_GROUPS || !larkDevelopmentGroups.every(isLarkChatId) ||
       new Set(larkDevelopmentGroups).size !== larkDevelopmentGroups.length)) invalid('larkDevelopmentGroups');
   const decisionRaw = raw.decision === undefined ? {} : raw.decision;
   object(decisionRaw, 'decision', ['timeoutMs', 'minProbability', 'maxPromptChars', 'allowPaidJev']);

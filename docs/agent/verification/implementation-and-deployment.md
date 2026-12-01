@@ -21,7 +21,10 @@ Checks (09:40–09:51 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 26.13.1):
   - router config validation.
 - `node scripts/check.mjs`, plugin boundaries and `pnpm verify:router-split` passed. `pnpm test`: 2177 tests, 2145 passed, 0 failed, 32 skipped.
 
-Remaining: independent review, CI, merge and deploy. Then the second config write adds nori-development (internal#2), in a slot the coordinator schedules.
+Independent review (Claude Opus 5.5, effort high): approve with nits; findings 1–4 fixed. The runbook now covers code rollback below #366 while the list is set. `configureLarkDevelopment` reports a bad list as `development_groups_invalid` and the CLI trims items. The policy reuses `MAX_LARK_DEVELOPMENT_GROUPS`. New tests cover per-group sender lists, a chat ID naming the other development group, and drift in a non-development group.
+
+Remaining: CI, merge and deploy. Then the second config write adds nori-development (internal#2), in a slot the coordinator schedules.
+
 ## December 1, 2026 (PST) · Steered human requests on OpenClaw 2026.11.13 (#329)
 
 #329 (refs #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live acceptance pending.**

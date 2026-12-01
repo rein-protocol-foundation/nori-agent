@@ -83,7 +83,11 @@ One group is stored in the Router's `larkDevelopmentGroup`; two to four are stor
 `larkDevelopmentGroups`. The two fields are never set together. To add a group to an existing
 opt-in, pass the complete list, existing groups first: the candidate adds the development tools
 to the new group only and leaves the opted-in groups as they are. Removing a group is not a
-candidate; restore the config from before that group was added. Each development group's runs
+candidate; restore the config from before that group was added. Code from before the list field
+(#366) refuses `larkDevelopmentGroups`, so `rein-router` would not load while the groups keep the
+development tools: before rolling the code back below #366, restore the config from before the
+second group was added. A one-group config keeps the singular field and is safe to roll back.
+Each development group's runs
 are bound to their own sender and topic session, so one group's mention never authorizes tools in
 another.
 

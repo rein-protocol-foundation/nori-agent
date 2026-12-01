@@ -472,6 +472,8 @@ test('two development groups: each gains the development tools, every other grou
   assert.throws(() => configureLarkDevelopment(existing, [developmentGroup, developmentGroup]), /development_router_conflict/);
   assert.throws(() => configureLarkDevelopment(existing, [developmentGroup, communityGroup]), /trusted_internal_group_required/);
   assert.throws(() => configureLarkDevelopment(existing, [developmentGroup, 'oc_' + '9'.repeat(32)]), /trusted_internal_group_required/);
+  for (const groups of [[], ['oc_bad'], [developmentGroup, ' ' + secondGroup], ['5', '6', '7', '8', '9'].map(n => 'oc_' + n.repeat(32))])
+    assert.throws(() => configureLarkDevelopment(existing, groups), /development_groups_invalid/, JSON.stringify(groups));
 
   const routerRuntime = createRouter({ config: router, hostConfig: () => both, usage: {}, decisions: { evaluate: () => complex } });
   const turns = {};
@@ -494,6 +496,19 @@ test('two development groups: each gains the development tools, every other grou
   assert.equal((await routerRuntime.beforeToolCall(request, crossedSession)).block, true);
   assert.equal(larkDevelopmentSource([developmentGroup, secondGroup], both, source(otherGroup)), false);
   assert.equal(larkDevelopmentSource(developmentGroup, both, source(secondGroup)), false);
+  // A turn whose session names one development group and whose chat names the other is refused.
+  for (const extra of [{ chatId: secondGroup }, { channelContext: { chat: { id: secondGroup } } }])
+    assert.equal(larkDevelopmentSource([developmentGroup, secondGroup], both, source(developmentGroup, sender, extra)), false);
+  // Each group's own sender list applies to its own turns only.
+  const [senderA, senderB] = ['c', 'd'].map(n => 'ou_' + n.repeat(32));
+  const perSender = structuredClone(both);
+  const internalAccount = perSender.channels.feishu.accounts['lark-internal'];
+  internalAccount.groupSenderAllowFrom = [senderA, senderB];
+  internalAccount.groups[developmentGroup].allowFrom = [senderA];
+  internalAccount.groups[secondGroup].allowFrom = [senderB];
+  for (const [group, actor, expected] of [[developmentGroup, senderA, true], [developmentGroup, senderB, false],
+    [secondGroup, senderA, false], [secondGroup, senderB, true]])
+    assert.equal(larkDevelopmentSource([developmentGroup, secondGroup], perSender, source(group, actor)), expected, `${group} ${actor}`);
   const other = toolContext({ ...source(otherGroup), runId: 'other-run' });
   assert.equal((await routerRuntime.beforeToolCall(request, other)).block, true);
   assert.equal(await routerRuntime.beforeToolCall({ toolName: 'feishu_doc', params: {} }, other), undefined);
@@ -504,6 +519,8 @@ test('two development groups: each gains the development tools, every other grou
     cfg => { cfg.plugins.entries['rein-router'].config.larkDevelopmentGroup = developmentGroup; },
     cfg => { cfg.channels.feishu.accounts['lark-community'].groups[secondGroup].enabled = true; },
     cfg => { cfg.channels.feishu.accounts['lark-internal'].groups[secondGroup].requireMention = false; },
+    cfg => { cfg.channels.feishu.groups[otherGroup].tools.allow.push('exec'); },
+    cfg => { cfg.channels.feishu.groups[communityGroup].tools.allow.push('sessions_spawn'); },
   ]) {
     const drift = structuredClone(both);
     mutate(drift);
@@ -523,7 +540,7 @@ test('two development groups: each gains the development tools, every other grou
     const input = join(dir, 'input.json'), path = join(dir, 'candidate.json');
     writeFileSync(input, JSON.stringify(single), { mode: 0o600 });
     const command = fileURLToPath(new URL('../scripts/configure-lark-routing.mjs', import.meta.url));
-    const created = spawnSync(process.execPath, [command, `${developmentGroup},${secondGroup}`, input, path], { encoding: 'utf8' });
+    const created = spawnSync(process.execPath, [command, `${developmentGroup}, ${secondGroup}`, input, path], { encoding: 'utf8' });
     assert.equal(created.status, 0, created.stderr);
     assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), both);
     const cwd = fileURLToPath(new URL('../vendor/openclaw', import.meta.url));

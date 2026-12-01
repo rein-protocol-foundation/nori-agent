@@ -21,7 +21,10 @@
   - router 配置校验。
 - `node scripts/check.mjs`、插件边界检查和 `pnpm verify:router-split` 通过。`pnpm test`：2177 项，2145 通过，0 失败，32 跳过。
 
-待办：独立评审、CI、合并和部署。之后在协调者安排的时间段进行第二次配置写入，加上 nori-development（internal#2）。
+独立评审（Claude Opus 5.5，effort high）：approve with nits，第 1–4 项已修复。runbook 补充了列表字段生效时回滚到 #366 之前代码的处理；`configureLarkDevelopment` 对无效列表报 `development_groups_invalid`，CLI 会去掉空白；policy 复用 `MAX_LARK_DEVELOPMENT_GROUPS`。新增测试覆盖各群的发送者名单、chat ID 指向另一个开发群，以及非开发群的漂移。
+
+待办：CI、合并和部署。之后在协调者安排的时间段进行第二次配置写入，加上 nori-development（internal#2）。
+
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上被转入的人工请求（#329）
 
 #329（关联 #296），负责人 Claude Opus 5.5。**PR 已开；未合并、未部署。真实环境验收待完成。**
