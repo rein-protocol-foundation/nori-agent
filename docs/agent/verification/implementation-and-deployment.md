@@ -1,5 +1,29 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · #282 closed: yielded ACP completions settle once
+
+#282 and #285 (tracking #265), owner Claude Opus 5.5. **Closed: all acceptance items pass.**
+
+**Item 2.** An ACP Codex completion now settles exactly once, including when the requester calls `sessions_yield` in the spawn turn.
+- **Fix:** the OpenClaw v2026.11.13 upgrade, #317, which includes openclaw#159179.
+- **Regression test:** PR #340, `pnpm verify:acp-yield-settle`, which runs in CI before the known-failing Director step. #340 was squash-merged as `04f97da` at 05:17 through the owner's GitHub web UI; the `gh` token lacks the `workflow` scope that a workflow-file change needs. The test:
+  - runs ACP spawn, then `sessions_yield` (status `yielded`), then two Gateway restarts;
+  - asserts one completion turn, one delivery, no replay, 0 settle failures and no pending `subagent_runs` settle;
+  - **fails on 2026.9.5** (an extra `:yield-1` settle retry, `owner changed before settlement`) and passes on 11.13;
+  - was approved by an independent review after three rounds.
+- **Live acceptance:** at 05:02, a real Codex delegation in `#rein-agent-test`, sent as the owner through the Chrome bridge, had Nori spawn Codex and then call `sessions_yield`, which returned `yielded`. The result was delivered once at 05:04:40. Run `ee458593` settled with nothing pending. Cost: about 0.92M tokens. The first send at 05:00 was aborted by the browser agent on Slack's "not in channel" mention label, with nothing posted.
+- **Restarts after the live run:**
+  - the `5562866` deploy at 05:10:38;
+  - the `04f97da` deploy at 05:20:07.
+
+  Both were HEALTHY and OK on token burn, with no re-delivery and 0 `settle wake failed` / `owner changed`.
+
+**Items 1 and 3** were done earlier: #284 and #291.
+
+**New issue:** #344. On 11.13, rein-router refuses ACP parent-relay follow-ups and continuation review wakes, and posts about six "could not be sent" notices per run, at 0 tokens.
+
+Token usage for this task: input 304,655,645 / cache 302,177,664 (subset of input) / output 504,911 / total 305,160,556, as of 05:25 PST, excluding the final reply. This is the session total since the #282 start on 11-30 18:22 PST, from the local Claude Code transcript, main thread plus subagents; it includes the 210.66M already reported in #308.
+
 ## December 1, 2026 (PST) · Failing-cancel ordering check in the Slack task-loop verifier (#328 CI)
 
 #328 CI follow-up for #296/#319, owner Claude Opus 5.5. **Fix pushed to the PR; not merged or deployed.**

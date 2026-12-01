@@ -1,5 +1,29 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· #282 关闭：yield 后的 ACP 完成通知只结算一次
+
+#282 与 #285（跟踪 #265），负责人 Claude Opus 5.5。**已关闭，所有验收项通过。**
+
+**第 2 项**：ACP Codex 完成通知现在只结算一次，包括 requester 在 spawn 那一轮里调用了 `sessions_yield` 的情况。
+- **修复**：OpenClaw 升级到 v2026.11.13（#317，含 openclaw#159179）。
+- **回归测试**：PR #340，`pnpm verify:acp-yield-settle`，已加入 CI，排在已知会失败的 Director 步骤之前。#340 于 05:17 通过 owner 的 GitHub 网页 squash 合并为 `04f97da`；gh token 没有修改 workflow 文件所需的 `workflow` scope。该测试：
+  - 流程：ACP spawn，然后 `sessions_yield`（状态为 `yielded`），再重启 Gateway 两次；
+  - 断言：只有一次完成轮次、只送达一次、没有重放、settle 失败 0 次、`subagent_runs` 里没有待结算项；
+  - **在 2026.9.5 上失败**（多出 `:yield-1` 的 settle 重试，报 `owner changed before settlement`），在 11.13 上通过；
+  - 独立评审三轮后通过。
+- **线上验收**：05:02 在 `#rein-agent-test` 做了一次真实 Codex 委派，经 Chrome bridge 以 owner 身份发出。Nori 派发 Codex 后调用 `sessions_yield`，返回 `yielded`。05:04:40 结果只送达一次。run `ee458593` 已结算，没有待处理项。耗费约 0.92M token。05:00 那次首发被浏览器 agent 中止，原因是 Slack 提及选择器显示「not in channel」，没有发出任何消息。
+- **线上验收之后的两次重启**：
+  - `5562866` 部署，05:10:38；
+  - `04f97da` 部署，05:20:07。
+
+  两次都 HEALTHY，token 检查 OK，没有重复送达，`settle wake failed` 和 `owner changed` 都是 0。
+
+**第 1、3 项**此前已完成：#284 和 #291。
+
+**新问题**：#344。在 11.13 上，rein-router 会拒绝 ACP 父会话转发的后续回合和 continuation 审阅唤醒，每次运行在线程里贴出约 6 条「could not be sent」报错，不花 token。
+
+Token 用量（本任务）：输入 304,655,645 / 缓存 302,177,664（输入子集）/ 输出 504,911 / 总计 305,160,556；截至 05:25 PST，不含最终回复。会话累计，从 11-30 18:22 PST #282 开始算起；统计范围为主线程加子 agent，来源是本地 Claude Code transcript；已包含 #308 中报告过的 210.66M。
+
 ## 2026-12-01（PST）· Slack task-loop 验证脚本中的失败取消顺序检查（#328 CI）
 
 #328 的 CI 跟进（#296/#319），负责人 Claude Opus 5.5。**修复已推送到该 PR；未合并、未部署。**
