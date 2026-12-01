@@ -201,7 +201,23 @@ test('native terminal errors stay distinct from delivery text and usage sums onl
         await delivery.deliver({ text: `Native private error ${key}` }, { kind: 'final' });
       } } } });
   const evidence = JSON.parse(readFileSync(f.evidencePath, 'utf8'));
-  assert.equal(evidence.finalReply, true); assert.deepEqual(evidence.terminal, { success: true, stopReason: 'error' });
+  assert.equal(evidence.finalReply, true); assert.deepEqual(evidence.terminal, { success: true, stopReason: 'error', completionCheck: false, errorKind: 'other' });
   assert.deepEqual(evidence.usage, { input: 30, output: 5, total: 35 }); assert.equal(evidence.usageEvents, 2);
+  assert.ok(!readFileSync(f.evidencePath, 'utf8').includes(key));
+});
+
+test('an OpenClaw 2026.11 plan-completion follow-up is recorded without any error text', async t => {
+  const f = registeredFixture(t); await f.service.start({});
+  const ctx = { sessionKey: 'agent:main:slack:channel:rein-bailian-owner-probe' };
+  f.hooks.get('agent_end')({ success: true, messages: [
+    { role: 'assistant', stopReason: 'stop', content: 'OK' },
+    { role: 'user', customType: 'openclaw.plan-completion-check', content: 'Continue unfinished work from the current results.' },
+    { role: 'assistant', stopReason: 'error', errorMessage: `429 rate limit ${key}` } ] }, ctx);
+  const signal = AbortSignal.abort();
+  await f.channel.gateway.startAccount({ accountId: 'default', cfg: {}, abortSignal: signal,
+    channelRuntime: { inbound: { ingress: { resolveStable: async () => ({ ingress: { admission: 'dispatch' } }) },
+      buildContext: () => ({}), dispatch: async () => {} } } });
+  const evidence = JSON.parse(readFileSync(f.evidencePath, 'utf8'));
+  assert.deepEqual(evidence.terminal, { success: true, stopReason: 'error', completionCheck: true, errorKind: 'rate_limit' });
   assert.ok(!readFileSync(f.evidencePath, 'utf8').includes(key));
 });

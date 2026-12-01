@@ -15,6 +15,12 @@ import { stopOwnedProcessTree } from '../plugins/rein-router/process-tree.mjs';
 import { buildOpenClawFragment, validateRouterConfig } from '../plugins/rein-router/policy.mjs';
 import { readGatewayRouteEvidence } from '../plugins/rein-router/provenance.mjs';
 import { profileDigest } from '../tests/fixtures/bailian-owner-runtime.mjs';
+// The routed round trip must end with stop. On OpenClaw 2026.11 an internal plan-completion
+// follow-up may run after the delivered reply; only that follow-up may end non-stop, and only
+// after the single tool call and the final reply were both recorded.
+const terminalStopAccepted = evidence => evidence.terminal?.stopReason === 'stop' ||
+  (evidence.terminal?.completionCheck === true && evidence.finalReply === true && evidence.toolCalls === 1);
+
 
 const PROVIDER = 'bailian-token-plan', MODEL = 'qwen3.8-flash', MEMBER = `${PROVIDER}/${MODEL}`;
 const HOST = 'token-plan.cn-beijing.maas.aliyuncs.com';
@@ -204,10 +210,11 @@ export async function runNativeBailianOwnerProbe(profile, prepaidAddons, { synth
     if (!existsSync(evidencePath) || !nativeReady) refuse('native_turn_incomplete');
     const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
     if (evidence.error || evidence.toolCalls !== 1 || !evidence.finalReply || evidence.calls?.length !== 2 || (!synthetic && !upstreamConnections) ||
-        evidence.terminal?.success !== true || evidence.terminal.stopReason !== 'stop' || evidence.usageEvents < 1 ||
+        evidence.terminal?.success !== true || !terminalStopAccepted(evidence) || evidence.usageEvents < 1 ||
         !Number.isSafeInteger(evidence.usage?.input) || !Number.isSafeInteger(evidence.usage?.output)) {
       // Field-level diagnostics only (no content): which roundtrip condition failed.
       console.error(JSON.stringify({ roundtripCheck: { error: Boolean(evidence.error), toolCalls: evidence.toolCalls,
+        completionCheck: evidence.terminal?.completionCheck, errorKind: evidence.terminal?.errorKind,
         finalReply: Boolean(evidence.finalReply), calls: evidence.calls?.length, upstreamConnections: synthetic ? 'synthetic' : upstreamConnections,
         terminalSuccess: evidence.terminal?.success, stopReason: evidence.terminal?.stopReason, usageEvents: evidence.usageEvents,
         usageInput: Number.isSafeInteger(evidence.usage?.input), usageOutput: Number.isSafeInteger(evidence.usage?.output) } }));
