@@ -16,8 +16,10 @@ export function createAcpFinalReplies({ events, harnesses, maxChars = ACP_FINAL_
   const replies = new Map(), pending = new Map();
   let unsubscribe;
   const acpSession = key => typeof key === 'string' && harnesses.some(id => key.startsWith(`agent:${id}:acp:`));
+  // Recency order: an update moves the run to the end, so long active runs are evicted last.
   const bounded = (map, key, value, max) => {
-    if (!map.has(key) && map.size >= max) map.delete(map.keys().next().value);
+    map.delete(key);
+    if (map.size >= max) map.delete(map.keys().next().value);
     map.set(key, value);
   };
   const stream = (runId, data) => {
@@ -42,7 +44,10 @@ export function createAcpFinalReplies({ events, harnesses, maxChars = ACP_FINAL_
     }
     text = text.trim();
     if (!text) return;
-    bounded(replies, event.runId, { childSessionKey: event.sessionKey, length, truncated: length > maxChars, text, at: clock() }, limit);
+    // A cancelled or timed-out run ends with partial output; mark it so it is never reported as the answer.
+    const incomplete = data.aborted === true || data.stopReason === 'timeout';
+    bounded(replies, event.runId, { childSessionKey: event.sessionKey, length, truncated: length > maxChars, text,
+      ...(incomplete ? { incomplete: true, stopReason: data.stopReason ?? 'aborted' } : {}), at: clock() }, limit);
   };
   const accept = event => {
     if (typeof event?.runId !== 'string' || !event.runId) return;

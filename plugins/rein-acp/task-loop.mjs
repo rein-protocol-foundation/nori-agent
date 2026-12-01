@@ -324,7 +324,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, finalReplie
           // ACP runs carry no completion message on this pin (#285); expose the captured final reply tail.
           const finalReply = task.runtime === 'acp' ? finalReplies?.get(task.runId, task.childSessionKey) : undefined;
           if (args.action === 'status') return result({ ...identity, status: task.status, goal: task.title, goalIsSummary: true,
-            ...(finalReply ? { finalReply: { text: finalReply.text, truncatedFromStart: finalReply.truncated, totalChars: finalReply.length } } : {}),
+            ...(finalReply ? { finalReply: { text: finalReply.text, truncatedFromStart: finalReply.truncated, totalChars: finalReply.length,
+              ...(finalReply.incomplete ? { incomplete: true, stopReason: finalReply.stopReason } : {}) } } : {}),
             progress: task.progressSummary || 'No further native progress summary is available.', result: task.terminalSummary,
             taskError: task.error, deliveryStatus: task.deliveryStatus });
           if (args.action === 'change') {

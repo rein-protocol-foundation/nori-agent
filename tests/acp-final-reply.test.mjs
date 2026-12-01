@@ -69,3 +69,20 @@ test('memory stays bounded and one subscription survives a plugin reload', () =>
   reloaded.stop(); first.stop();
   assert.equal(listeners.size, 0);
 });
+
+test('a cancelled or timed-out run is marked incomplete, and active runs survive eviction', () => {
+  const replies = createAcpFinalReplies({ harnesses: ['codex'], pendingLimit: 2 });
+  replies.accept(assistant('cut', { text: 'partial work' }));
+  replies.accept({ runId: 'cut', sessionKey: acp, stream: 'lifecycle', data: { phase: 'end', aborted: true, stopReason: 'stop' } });
+  assert.deepEqual([replies.get('cut', acp).incomplete, replies.get('cut', acp).stopReason], [true, 'stop']);
+  replies.accept(assistant('slow', { text: 'timing out' }));
+  replies.accept({ runId: 'slow', sessionKey: acp, stream: 'lifecycle', data: { phase: 'end', stopReason: 'timeout' } });
+  assert.equal(replies.get('slow', acp).stopReason, 'timeout');
+  replies.accept(assistant('long', { text: 'step 1' }));
+  replies.accept(assistant('other', { text: 'x' }));
+  replies.accept(assistant('long', { text: 'step 1 step 2' }));
+  replies.accept(assistant('third', { text: 'y' }));
+  replies.accept(end('long', acp));
+  assert.equal(replies.get('long', acp).text, 'step 1 step 2', 'the recently active run was not evicted');
+  assert.equal(replies.get('long', acp).incomplete, undefined);
+});
