@@ -2,7 +2,7 @@
 
 ## November 30, 2026 (PST) · Long Gemini tool-call IDs and a per-run budget
 
-#292 (tracking #265, found in #275 acceptance), owner Claude Opus 5.5. **PR open; deployment and live acceptance pending.**
+#292 (tracking #265, found in #275 acceptance), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #294 was squash-merged as `4a15a78` at 20:39:53 PST after green CI and an independent review. That review found three defects; each was fixed with a test before merge. The updater deployed it with one nori-slack restart at 20:42:19 PST. Upstream report: openclaw/openclaw#209776. See the [acceptance evidence](acceptance-evidence.md#gemini-tool-call-ids-and-per-run-budget--november-30-2026).
 
 Cause: Magpie carries Gemini 3's thought signature inside each tool-call ID (`<id>__ts<n>__<signature>`), 3,230–8,238 characters on November 30. OpenClaw passes a call's ID on as `parentToolCallId` for tools run through the compact `tool_call`, and nested tool activity caps that field at 1,024 characters. The nested tool runs, then recording its result fails with `too_big`, so the model sees a failure. In the 19:47 PST acceptance turn, the model then made 58 different `exec` calls to debug it. That turn used 7.95M tokens, which OpenClaw's loop detection does not catch.
 
@@ -13,7 +13,9 @@ Checks:
 - `tests/router-tool-call-id-native.test.mjs` runs the pinned OpenAI-completions transport against a loopback fake Magpie. With an 8,200-character signature, the unaliased ID reproduces the production `too_big … parentToolCallId` error in OpenClaw's own nested-activity schema; the alias passes, and the replayed request carries the signed ID.
 - `tests/router-tool-call-guard.test.mjs` replays the November 30 pattern: one schema error, then repeated `exec`. The guard admits 6 more tool calls and one final model call, then stops the run with a local reply. It also covers the tool-call and token limits, per-agent overrides, auxiliary completions and Router Console preservation of `runBudget`.
 
-Remaining: after merge and deploy, set `tools.loopDetection.enabled: true` and a `nori-development` `runBudget` override (160 calls, 8M tokens) in the live config, under the updater lock. Then run one live `tool_call` → `rein_continuation status` turn on Gemini in `#rein-agent-test`, with `check-token-burn.sh 15` before and after. #275 acceptance resumes after that.
+Live configuration, 20:59:40 PST, under the updater lock: `tools.loopDetection.enabled: true` and a `nori-development` `runBudget` override (160 calls, 8M tokens). Both passed native `config validate` and hot-reloaded at 20:59:55 PST without a restart. The plugin reload force-retired one in-flight `rein-partnership` call after 5 seconds.
+
+Remaining: #275 Super Agent acceptance can resume on the Gemini route.
 
 ## November 30, 2026 (PST) · Quota exhaustion no longer holds a turn on the same model
 
