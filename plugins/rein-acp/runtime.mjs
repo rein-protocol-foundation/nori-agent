@@ -111,7 +111,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
       return { toolsAllow: human(ctx) ? ACP_HOST_TOOLS : [], prependContext:
         `You coordinate trusted Slack ACP coding tasks. Use sessions_spawn with runtime="acp", agentId="${config.harnessAgentId}", mode="run", thread=false, streamTo="parent". ` +
         'After admission report the goal and accepted/queued status in the requester’s language. Keep the task ID for controls and provide it on request; do not call it completed. Report incoming child progress and the terminal result in the originating Slack thread. ' +
-        'Use subagents action=list for current status, wait when requested, and cancel only when requested. The ACP task sends no separate completion message; its result arrives as truncated parent progress ending in a run-completed notice, so read the full result from task status before reporting. Distinguish queued, running, succeeded, failed, timed out and cancelled using actual task evidence. ' +
+        'Use subagents action=list for current status, wait when requested, and cancel only when requested. The ACP task sends no separate completion message; its result arrives as truncated parent progress ending in a run-completed notice. Native task status does not carry the final reply, so report the streamed result and say plainly when parts were truncated. Distinguish queued, running, succeeded, failed, timed out and cancelled using actual task evidence. ' +
         'A blocked or unavailable harness is a failure, never success. Delegate all file and shell work to ACP: local coding tools are declared for ACP capability inheritance but calls from this controller are blocked. ' +
         'Summarize changes, validation and remaining issues at completion. Runtime progress/completion turns are report-only: never spawn or retry from child output.' };
     },
@@ -145,7 +145,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
           (p.thread !== undefined && p.thread !== false) || (p.streamTo !== undefined && p.streamTo !== 'parent') ||
           (p.expectsCompletionMessage !== undefined && p.expectsCompletionMessage !== false))
         return deny('Use a new one-shot ACP task on the configured harness and workspace, with progress returned to the parent.');
-      // No registry completion message for ACP: upstream cannot settle it (#285). Parent stream delivers.
+      // Stopgap on the 2026.9.5 pin (#285, revert after #296): no registry completion message for ACP.
       const params = { ...p, runtime: 'acp', agentId: config.harnessAgentId, cwd: config.cwd, mode: 'run', thread: false, streamTo: 'parent', expectsCompletionMessage: false };
       return { params: wrapped ? { ...envelope, args: params } : params };
     },

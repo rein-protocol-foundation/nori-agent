@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTaskLoop, assertTaskLoopRuntimeConfig } from '../plugins/rein-acp/task-loop.mjs';
+import { createAcpFinalReplies } from '../plugins/rein-acp/acp-final-reply.mjs';
 import { selectTaskLoopModelInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice } from './fixtures/slack-task-loop-model-input.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -16,7 +17,7 @@ function fixture(options = {}) {
   const binding = { resolve: async token => token === native.id || token === native.runId ? { ...native } : undefined,
     get: async () => ({ ...native }), cancel: async () => { cancellations++; if (options.cancel) return options.cancel(native); native.status = 'cancelled'; return { cancelled: true }; } };
   const runtime = createTaskLoop({ config, authorize: async () => member, tasks: { async: { runs: { fromToolContext: () => binding, bindSession: () => ({ ...binding, resolve: async token => token === native.childSessionKey ? { ...native } : undefined }) } }, runs: { fromToolContext: () => binding } },
-    subagent: { waitForRun: async () => typeof wait === 'function' ? wait() : wait }, timeoutMs: 10 });
+    subagent: { waitForRun: async () => typeof wait === 'function' ? wait() : wait }, finalReplies: options.finalReplies, timeoutMs: 10 });
   const factoryCtx = { agentId: src.agentId, sessionKey: src.sessionKey, requesterSenderId: src.senderId,
     config: {}, assertInvocationCurrent() { if (!current) throw Error('invocation closed'); } };
   const tool = runtime.toolFactory.create(factoryCtx);
@@ -37,6 +38,20 @@ test('shared private audience: a second current member controls the same native 
   assert.equal(status.taskId, 'native-task'); assert.equal(status.runId, 'native-run');
   assert.equal(status.progress, 'Examining candidate sources'); assert.match(status.goal, /eligibility/);
   assert.equal((await f.call({ action: 'stop', task: 'native-task' })).status, 'cancelled');
+});
+test('rein_task status returns the captured final reply tail only for the owner ACP run (#285 stopgap)', async () => {
+  const finalReplies = createAcpFinalReplies({ harnesses: ['codex'], maxChars: 12 });
+  const f = fixture({ finalReplies, task: { runtime: 'acp', childSessionKey: 'agent:codex:acp:child' } });
+  await f.runtime.beforeAgentRun({}, f.src);
+  assert.equal((await f.call({ action: 'status', task: 'native-run' })).finalReply, undefined);
+  finalReplies.accept({ runId: 'native-run', sessionKey: 'agent:codex:acp:child', stream: 'lifecycle',
+    data: { phase: 'end', terminalReply: { disposition: 'visible', text: 'Working on it... FINAL: done' } } });
+  const status = await f.call({ action: 'status', task: 'native-run' });
+  assert.deepEqual(status.finalReply, { text: ' FINAL: done', truncatedFromStart: true, totalChars: 28 });
+  // A reply captured for another child session never attaches to this task.
+  finalReplies.accept({ runId: 'native-run', sessionKey: 'agent:codex:acp:other', stream: 'lifecycle',
+    data: { phase: 'end', terminalReply: { disposition: 'visible', text: 'foreign' } } });
+  assert.equal((await f.call({ action: 'status', task: 'native-run' })).finalReply, undefined);
 });
 test('nonmember and revoked member cannot read, change or stop, including compact envelopes', async () => {
   const f = fixture(); f.setMember(false);
@@ -148,7 +163,7 @@ test('fixed ACP parameters are filled on both compact/canonical calls; forbidden
   const compact = params => ({ toolName: 'tool_call', params: { id: 'openclaw:core:sessions_spawn', args: params } });
   const outer = await f.runtime.beforeToolCall(compact(args), toolContext(f.src));
   const inner = await f.runtime.beforeToolCall({ ...canonical, params: outer.params.args }, toolContext(f.src));
-  // ACP never requests a registry completion message: upstream cannot settle it (#285).
+  // Stopgap on the 2026.9.5 pin (#285): no registry completion message for ACP until the pin bump (#296).
   assert.deepEqual(inner.params, { ...args, agentId: 'codex', cwd: config.cwd, mode: 'run', thread: false, streamTo: 'parent', expectsCompletionMessage: false });
   for (const delta of [{ agentId: 'other' }, { cwd: '/private' }, { mode: 'session' }, { thread: true }, { streamTo: 'other' }, { model: 'other' }, { resumeSessionId: 'old' }, { completionTarget: 'other' }, { attachments: [] }, { expectsCompletionMessage: true }]) {
     for (const event of [{ ...canonical, params: { ...args, ...delta } }, compact({ ...args, ...delta })])
@@ -218,7 +233,7 @@ test('instructed research receipt preserves default parent review delivery inste
   const f = fixture(); const guidance = (await f.runtime.beforePromptBuild({}, f.src)).prependContext;
   assert.match(guidance, /completionTarget omitted/);
   // Without a completion message (#282/#285) the final Codex reply comes from the child transcript.
-  assert.match(guidance, /no separate completion message/); assert.match(guidance, /sessions_history on the childSessionKey/);
+  assert.match(guidance, /no separate completion message/); assert.match(guidance, /rein_task status on the run: its finalReply/); assert.match(guidance, /sessions_history on the childSessionKey/);
 });
 
 

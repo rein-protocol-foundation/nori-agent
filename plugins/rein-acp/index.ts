@@ -14,6 +14,7 @@ import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirector
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedDevelopmentTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
+import { createAcpFinalReplies } from './acp-final-reply.mjs';
 
 export default definePluginEntry({
   id: 'rein-acp', name: 'Nori task delegation',
@@ -36,7 +37,10 @@ export default definePluginEntry({
       const readJobs = async () => (await loadCronStore(resolveCronStorePath(api.config.cron?.store))).jobs;
       const scheduling = devChannels.length && scopes.length ? createCronIngress({ channels: scopes,
         developmentChannels: devChannels, requireWorkspaceSource: true, authorize, readJobs }) : undefined;
-      const runtime = createTaskLoop({ config, authorize, tasks: api.runtime.tasks, subagent: api.runtime.subagent,
+      const finalReplies = createAcpFinalReplies({ events: api.runtime.events,
+        harnesses: [config.harnessAgentId, config.alternateHarness, config.developmentCodex && 'codex-development'].filter(Boolean) });
+      finalReplies.start();
+      const runtime = createTaskLoop({ config, authorize, tasks: api.runtime.tasks, subagent: api.runtime.subagent, finalReplies,
         agentCreation: config.agentCreationChannelId ? nativeAgentCreation({ stateDir: api.runtime.state.resolveStateDir(), runtimeSource: api.runtimeSource }) : undefined,
         liveConfig: () => api.runtime.config.current(),
         inspectCron: names => inspectCronJobs({ database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
@@ -56,6 +60,8 @@ export default definePluginEntry({
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
         confirmedReplacement: runtime.confirmedReplacement, logger: api.logger, retainedSummaries }) : undefined;
       api.registerTool(runtime.toolFactory, { names: ['rein_task'], optional: true });
+      api.on('gateway_start', () => finalReplies.start());
+      api.on('gateway_stop', () => finalReplies.stop());
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
         api.on('reply_payload_sending', continuation.reviewedReplySending);
