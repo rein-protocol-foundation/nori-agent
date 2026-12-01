@@ -193,6 +193,8 @@ importers:
         specifier: link:../../vendor/openclaw
         version: link:../../vendor/openclaw
 
+  plugins/rein-lark-workspace: {}
+
   plugins/rein-member-introductions:
     dependencies:
       '@openclaw/discord':
