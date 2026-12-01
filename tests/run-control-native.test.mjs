@@ -399,6 +399,47 @@ test('a plugin session event is a native wake only when it consumes a wake this 
   assert.equal(timed.admits({ ...click, runId: 'late-run' }), false);
 });
 
+test('#350 the Waker withdraws a pending wake by context and Flow, and reports what a turn consumed', () => {
+  const receipts = [];
+  const waker = createWaker({ enqueueSessionEvent: () => { const receipt = { started: false, cancel: () => !receipt.started }; receipts.push(receipt); return receipt; } });
+  const plugin = runId => ({ sessionKey: ownerA, runId, inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } });
+  waker.wake({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowIds: ['flow-1'], message: 'review flow-1' });
+  waker.wake({ sessionKey: ownerA, contextKey: 'rein-continuation-recovery', flowIds: ['flow-1'], message: 'recover' });
+  waker.wake({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowIds: ['flow-2'], message: 'review flow-2' });
+  // Only the matching context and Flow are withdrawn: Flow A's review wake goes, while the recovery
+  // wake and Flow B's review wake in the same session stay pending (their receipts are untouched).
+  receipts.forEach((receipt, i) => { receipt.cancelCalls = 0; const cancel = receipt.cancel; receipt.cancel = () => { receipt.cancelCalls++; return cancel(); }; });
+  assert.equal(waker.cancelWakes({ sessionKey: ownerB, contextKey: 'rein-continuation-review', flowId: 'flow-1' }), 0);
+  assert.equal(waker.cancelWakes({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowId: 'flow-1' }), 1);
+  assert.deepEqual(receipts.map(receipt => receipt.cancelCalls), [1, 0, 0]);
+  assert.equal(waker.cancelWakes({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowId: 'flow-1' }), 0);
+  // The remaining wakes are consumed in order, and each turn reports what it consumed.
+  assert.equal(waker.admits(plugin('turn-1')), true);
+  assert.deepEqual(waker.wakeOf('turn-1'), { contextKey: 'rein-continuation-recovery', flowIds: ['flow-1'] });
+  // A wake whose turn already started cannot be withdrawn and stays claimable.
+  receipts[2].started = true;
+  assert.equal(waker.cancelWakes({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowId: 'flow-2' }), 0);
+  assert.equal(waker.admits(plugin('turn-2')), true);
+  assert.deepEqual(waker.wakeOf('turn-2'), { contextKey: 'rein-continuation-review', flowIds: ['flow-2'] });
+  assert.equal(waker.admits(plugin('turn-3')), false); assert.equal(waker.wakeOf('turn-3'), undefined);
+});
+
+test('#350 a wake withdrawn by cancelWakes settles as cancelled without a failure warning', async () => {
+  const warnings = [];
+  let settle;
+  const waker = createWaker({ enqueueSessionEvent: () => ({ cancel: () => true, accepted: Promise.resolve({ ok: true }),
+    settled: new Promise(resolve => { settle = resolve; }) }) }, { logger: { warn: message => warnings.push(message) } });
+  const failing = createWaker({ enqueueSessionEvent: () => ({ accepted: Promise.resolve({ ok: true }),
+    settled: Promise.resolve({ status: 'cancelled', executionStarted: false }) }) }, { logger: { warn: message => warnings.push(`other: ${message}`) } });
+  waker.wake({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowIds: ['flow-1'], message: 'review' });
+  assert.equal(waker.cancelWakes({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowId: 'flow-1' }), 1);
+  settle({ status: 'cancelled', executionStarted: false });
+  failing.wake({ sessionKey: ownerA, contextKey: 'rein-continuation-review', flowIds: ['flow-1'], message: 'review' });
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  // Only the wake that was not withdrawn by us reports that it did not complete.
+  assert.equal(warnings.length, 1); assert.match(warnings[0], /^other: .*did not complete/);
+});
+
 test('a turn keeps its wake verdict for the whole run, and a refused or unstarted wake is released', async () => {
   const plugin = { kind: 'internal_system', sourceTool: 'plugin' };
   let now = 0, receipt;

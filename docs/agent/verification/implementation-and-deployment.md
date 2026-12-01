@@ -1,5 +1,53 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Silent stale continuation review wakes (#350)
+
+#350 (refs #344, #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live re-acceptance pending.**
+
+Cause: on 11.13 the `rein-continuation-review` wake, queued by `saveLifecycleFact` when the ACP run settled, ran at 06:47:18. That was after the completion turn had already reviewed the Flow and delivered its report at 06:45:33. Nothing rechecked the Flow, so the model restated the result, and it was posted again at 06:47:26.
+
+The #299 guard (`reviewedReplySending`) cannot match that turn by design: it only cancels further output of the run that recorded the review, and the wake is a different run. On 11.13 the direct session-event dispatch runs `reply_payload_sending` with the wake's runId. A wake queued behind an active run is delivered through `routeReply` without one, so per-run cancellation cannot reach it there.
+
+Why #306 (`reportedFollowUpSending`) also let it through is not established without production logs. From the source:
+- 11.13 sends session-event replies through `message_sending` with `conversationId` = `channel:<id>`;
+- it does not emit `message_received` for them, because `internalEventExecution` turns that off.
+
+That points at the guard's own preconditions: another open Flow in the session without a report, or recent human activity or a human turn ending near the report. Both layers below cover this case without relying on #306.
+
+Change:
+- **Before dispatch.** The Waker keeps each wake's `SessionEventReceipt`, `contextKey` and Flow ids, and gains `cancelWakes({ sessionKey, contextKey, flowId })`. A continuation Flow write that settles the Flow withdraws that Flow's pending review wakes through `receipt.cancel()`. Settled means the Flow has its Slack report, or its latest attempt has a review whose phase is not `ready`/`prepared`. On 11.13 this aborts an occurrence the host has not started, and the admission record is released. A wake whose turn already started cannot be withdrawn and stays claimable.
+- **At run time.** `wakeOf(runId)` reports the wake a `plugin` turn consumed. A review wake is marked stale only if all of these hold: every line of its prompt is one of our review-wake lines; the prompt names the record's Flows; and every Flow named in the prompt or the record is settled. A stale wake gets:
+  - the prompt asks for exactly `NO_REPLY` with `toolsAllow: []`;
+  - every tool call is blocked;
+  - `reply_payload_sending` cancels that run's payloads where 11.13 passes its run id (direct dispatch only, not the queued `routeReply` path). The `message_sending` run-id check is future-proofing.
+
+  There is no `before_agent_run` block, which would post "could not be sent". `index.ts` passes the stale turn's `toolsAllow` through.
+- **Unchanged.** A review wake for a Flow that is not yet reviewed runs as before. The #282 rules (a completed Flow never wakes; a waiting Flow wakes at most once) and the #314/#317 admission rule (a `plugin` turn counts only by consuming our record) are unchanged.
+
+Checks (06:55–06:58 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0):
+- `pnpm check` passed. `pnpm test`: 2127 tests, 2095 passed, 0 failed, 32 skipped.
+- New tests, each run against the taskflow, sqlite and native RunControl continuation suites:
+  - the review in the completion turn withdraws the queued wake: exactly one delivery, and the wake is no longer admitted;
+  - a wake that already started stays silent: `NO_REPLY` with no tools, every tool blocked, `reply_payload_sending` and `message_sending` cancelled, exactly one delivery, other runs unaffected;
+  - a wake before any review still reviews and reports once.
+- One Waker test covers `cancelWakes` and `wakeOf`.
+- `pnpm verify:plugin`, `pnpm verify:slack-task-loop`, and `verify-acp-settlement.mjs --flow-store=sqlite` with and without `--slack-report-restart` passed.
+
+Remaining: live re-acceptance (one real Codex delegation delivered exactly once, 0 router notices), and production logs to confirm which #306 precondition was missed.
+
+Review fixes (07:00–07:11 PST, independent review of `88a93a8`). Checks: `pnpm check` passed; `pnpm test` 2137 tests, 2105 passed, 0 failed, 32 skipped; `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13.
+- **Docs no longer overclaim the run-time layer.** On 11.13 `reply_payload_sending` carries the wake's run id only on the direct session-event dispatch, and `message_sending` carries it only inside a group-thread dispatch. A wake queued behind an active run is delivered through `routeReply` without a run id. On that path only the `NO_REPLY` prompt and the blocked tools apply, so withdrawal before dispatch is the main layer. The `message_sending` run-id check is kept and labelled as future-proofing.
+- **Merged wakes.** A wake turn is silenced only if every Flow its prompt names, and every Flow in the consumed record, is settled. Without prompt text the turn fails open.
+- **Settled is narrower.** A Flow counts as settled when it has a Slack report, or its latest attempt has a review whose phase is not `ready`/`prepared`. A `continue` review keeps its wake. A Flow the host ended without a review of its latest attempt is not silenced.
+- **Logging.** A wake withdrawn by `cancelWakes` no longer logs "did not complete".
+- **Tests added.** A merged wake naming an unreviewed Flow; the fail-open case; the `continue` case; two Flows in one session, where only Flow A's wake is withdrawn; withdrawn-wake logging. Each guard was mutation-checked: removing it makes a test fail.
+
+Second review fixes (07:14–07:22 PST, re-review of `c906c96`). Checks: `pnpm check` passed; `pnpm test` 2146 tests, 2114 passed, 0 failed, 32 skipped; `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13.
+- **Blocking: a terminal Flow with an older report is no longer settled.** `state.report` survives `delegate`. After a `continue` review, a later deadline stop would have counted as settled because of that older report, and its wake would have been withdrawn or silenced. The clause is removed. The new test (deadline stop after a `continue` review) fails with the old clause.
+- **Two real Flows in one session.** Reviewing A withdraws only A's wake, and B's own wake runs normally. A host-merged turn naming reviewed A and unreviewed B is not silenced; that test fails if the guard is removed.
+- **Strict prompt check.** A wake turn is silenced only if every non-blank prompt line is one of our review-wake lines. Any other text makes it run normally; that test fails if the check is relaxed.
+- The entry above was corrected in place to the current settled definition.
+
 ## December 1, 2026 (PST) · #263 shared Slack trust and Foundation backend packages
 
 #263 (tracking #265), owner Claude Opus 5.5. **Merged, deployed and accepted. #263 closed.**

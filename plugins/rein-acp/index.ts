@@ -112,7 +112,9 @@ export default definePluginEntry({
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 3 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
       api.on('before_prompt_build', async (event, ctx) => {
         const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, ctx);
-        return extra ? { ...base, prependContext: [base?.prependContext, extra.prependContext].filter(Boolean).join('\n') } : base;
+        // A stale continuation review wake (#350) also narrows the tool surface to none.
+        return extra ? { ...base, ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
+          prependContext: [base?.prependContext, extra.prependContext].filter(Boolean).join('\n') } : base;
       });
       api.on('before_tool_call', async (event, ctx) => {
         const base = await runtime.beforeToolCall(event, ctx);

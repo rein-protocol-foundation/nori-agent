@@ -1026,14 +1026,16 @@ test('recovered backing cannot clear unrelated uncertainty or override expiry an
 });
 
 
-async function acpEventFixture(t, { accepted = true, development = false } = {}) {
+async function acpEventFixture(t, { accepted = true, development = false, system, reportTransport, clock } = {}) {
   const f = fixture(), listeners = new Set();
   if (development) f.dependencies.config = { ...config, channel: { ...config.channel, channelId: 'CTEST001' }, additionalChannelIds: [src.chatId] };
   f.dependencies.events = { onAgentEvent(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
-  f.dependencies.system = { enqueueSystemEvent() {}, requestHeartbeat() {} };
+  f.dependencies.system = system ?? { enqueueSystemEvent() {}, requestHeartbeat() {} };
+  if (reportTransport) f.dependencies.reportTransport = reportTransport;
+  if (clock) f.dependencies.clock = clock;
   f.dependencies.subagent.waitForRun = async () => ({ status: 'timeout' });
   f.dependencies.session.listSessionEntries = ({ agentId }) => agentId === 'codex'
-    ? [{ sessionKey: 'agent:codex:acp:event-child', entry: { sessionId: 'event-child-uuid' } }]
+    ? ['event-child', 'event-child-2'].map(name => ({ sessionKey: `agent:codex:acp:${name}`, entry: { sessionId: `${name}-uuid` } }))
     : [{ sessionKey: src.sessionKey, entry: { sessionId: src.sessionId } }];
   await f.restart();
   const begun = await f.call({ action: 'begin', goal: 'ACP lifecycle evidence', criteria: 'Verified settled coding result', runtime: 'acp' });
@@ -1052,6 +1054,168 @@ async function acpEventFixture(t, { accepted = true, development = false } = {})
     settle(status = 'succeeded') { Object.assign(task, { status, endedAt: 100 }); },
   };
 }
+
+// Launch and settle one more ACP run on the probe's session: `flowId` names an existing Flow (a
+// supplement after a continue review) or is omitted to begin a second Flow.
+async function settleAnotherAcpRun(probe, { flowId } = {}) {
+  const { f } = probe;
+  const flow = flowId ?? (await f.call({ action: 'begin', goal: 'Second ACP goal', criteria: 'Second verified result', runtime: 'acp' })).flowId;
+  const prepared = await f.call({ action: 'delegate', flow, instruction: 'Perform the second synthetic bounded work' });
+  const spawn = await f.spawn(prepared, { runtime: 'acp' });
+  const task = { id: 'event-task-2', runId: 'event-run-2', ownerKey: src.sessionKey, scope: 'session', runtime: 'acp',
+    agentId: 'codex', childSessionKey: 'agent:codex:acp:event-child-2', status: 'running', startedAt: 10 };
+  f.native.set(task.id, task);
+  await f.runtime.afterToolCall({ ...spawn.event, result: { details: { status: 'accepted', runId: task.runId, childSessionKey: task.childSessionKey } } }, spawn.ctx);
+  Object.assign(task, { status: 'succeeded', endedAt: 100 });
+  probe.emit({ ...probe.event, runId: task.runId, sessionKey: task.childSessionKey, sessionId: 'event-child-2-uuid' });
+  return { flowId: flow, task };
+}
+const untilWakes = async (wakes, count) => { for (let i = 0; i < 200 && wakes.length < count; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+// #350 (OpenClaw 2026.11.13): the completion turn reviewed and reported the Flow; the settled-run review
+// wake it had already queued ran two minutes later behind ACP relay follow-ups and posted the result again.
+async function lateReviewWake(t, { cancellable, clock }) {
+  const wakes = [], sends = [];
+  const system = { enqueueSessionEvent(text, options) {
+    const receipt = { cancelled: 0, cancel() { receipt.cancelled++; return cancellable; }, accepted: Promise.resolve({ ok: true }), settled: new Promise(() => {}) };
+    wakes.push({ text, options, receipt }); return receipt;
+  } };
+  const probe = await acpEventFixture(t, { system, clock, reportTransport: { post: async args => { sends.push(args); return { ts: '20.001' }; } } });
+  probe.settle(); probe.emit();
+  for (let i = 0; i < 200 && !wakes.length; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(wakes.length, 1); assert.equal(wakes[0].options.contextKey, 'rein-continuation-review');
+  const wakeTurn = { ...src, runId: 'late-review-wake', trigger: 'event', senderId: undefined,
+    inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } };
+  const review = { action: 'review', flow: probe.begun.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Synthetic current-scope result verified', finalReply: 'ACP result for the thread.', effects: 'none' };
+  return { ...probe, wakes, sends, wakeTurn, review };
+}
+
+test('#350 a review recorded in the completion turn withdraws the queued review wake before it runs', async t => {
+  const { f, wakes, sends, wakeTurn, review } = await lateReviewWake(t, { cancellable: true });
+  assert.equal((await f.call(review)).phase, 'complete');
+  assert.equal(sends.length, 1); assert.equal(wakes[0].receipt.cancelled, 1);
+  // The withdrawn wake is no longer claimable: a later plugin turn is not admitted as a wake.
+  await f.runtime.beforeAgentRun({ prompt: wakes[0].text }, wakeTurn);
+  assert.equal(f.runtime.beforePromptBuild({}, wakeTurn), undefined);
+  assert.equal((await f.runtime.beforeToolCall({ toolName: 'rein_continuation', params: { action: 'status' } }, { ...wakeTurn, toolCallId: 'w1' })).block, true);
+  assert.equal(sends.length, 1);
+});
+
+test('#350 a review wake that already started after the review stays silent: NO_REPLY, no tools, no post', async t => {
+  const { f, wakes, sends, wakeTurn, review } = await lateReviewWake(t, { cancellable: false });
+  assert.equal((await f.call(review)).phase, 'complete');
+  // Each settled write tries to withdraw it; the host had already started the turn, so it stays.
+  assert.ok(wakes[0].receipt.cancelled >= 1);
+  await f.runtime.beforeAgentRun({ prompt: wakes[0].text }, wakeTurn);
+  const prompt = f.runtime.beforePromptBuild({}, wakeTurn);
+  assert.deepEqual(prompt.toolsAllow, []); assert.match(prompt.prependContext, /Reply with exactly NO_REPLY/);
+  for (const toolName of ['rein_continuation', 'sessions_spawn', 'exec', 'message'])
+    assert.equal((await f.runtime.beforeToolCall({ toolName, params: {} }, { ...wakeTurn, toolCallId: `w-${toolName}` })).block, true, toolName);
+  const slack = { channelId: 'slack', sessionKey: src.sessionKey, accountId: 'default', conversationId: 'channel:CFIXTURE1' };
+  // Direct session-event dispatch on 11.13 passes the wake's runId to reply_payload_sending.
+  for (const kind of ['final', 'block'])
+    assert.equal((await f.runtime.reviewedReplySending({ kind, runId: wakeTurn.runId, payload: { text: 'ACP result for the thread, restated.' } }, slack)).cancel, true);
+  // A wake queued behind an active run is delivered through routeReply without a runId: no per-run
+  // cancel is possible there, so only the NO_REPLY prompt and the blocked tools apply.
+  assert.equal(await f.runtime.reviewedReplySending({ kind: 'final', payload: { text: 'No runId on the queued path.' } }, slack), undefined);
+  // message_sending carries a runId on 11.13 only inside a group-thread dispatch (future-proofing).
+  assert.equal((await f.runtime.reportedFollowUpSending({ content: 'ACP result for the thread, restated.' }, { ...slack, runId: wakeTurn.runId })).cancel, true);
+  // Exactly one delivery: the reviewed report.
+  assert.equal(sends.length, 1);
+  // Another run in the session is unaffected.
+  assert.equal(await f.runtime.reviewedReplySending({ kind: 'final', runId: 'other-run', payload: { text: 'Unrelated answer.' } }, slack), undefined);
+});
+
+test('#350 two Flows in one session: reviewing A withdraws only A\'s wake; a wake naming unreviewed B is never silenced', async t => {
+  const probe = await lateReviewWake(t, { cancellable: true });
+  const { f, wakes, sends, wakeTurn, review } = probe;
+  const second = await settleAnotherAcpRun(probe);
+  await untilWakes(wakes, 2);
+  assert.equal(wakes.length, 2); assert.ok(wakes[1].text.includes(second.flowId));
+  assert.equal((await f.call(review)).phase, 'complete');
+  assert.deepEqual(wakes.map(wake => wake.receipt.cancelled), [1, 0], 'only Flow A\'s wake is withdrawn');
+  assert.equal(sends.length, 1);
+  // B's own wake still runs normally and can review B.
+  await f.runtime.beforeAgentRun({ prompt: wakes[1].text }, wakeTurn);
+  assert.equal(f.runtime.beforePromptBuild({}, wakeTurn).toolsAllow, undefined);
+  assert.equal(await f.runtime.beforeToolCall({ toolName: 'rein_continuation', params: { action: 'status', flow: second.flowId } },
+    { ...f.context, ...wakeTurn, toolCallId: 'b-status' }), undefined);
+});
+
+test('#350 a host-merged wake turn naming reviewed A and unreviewed B is not silenced', async t => {
+  const probe = await lateReviewWake(t, { cancellable: false });
+  const { f, wakes, wakeTurn, review } = probe;
+  await settleAnotherAcpRun(probe);
+  await untilWakes(wakes, 2);
+  assert.equal((await f.call(review)).phase, 'complete');
+  // The host merged both wakes into one turn, which consumes A's record (first in, first out).
+  await f.runtime.beforeAgentRun({ prompt: `${wakes[0].text}\n${wakes[1].text}` }, wakeTurn);
+  assert.equal(f.runtime.beforePromptBuild({}, wakeTurn).toolsAllow, undefined);
+  assert.equal(await f.runtime.reviewedReplySending({ kind: 'final', runId: wakeTurn.runId, payload: { text: 'Review of B.' } },
+    { channelId: 'slack', sessionKey: src.sessionKey, accountId: 'default' }), undefined);
+});
+
+test('#350 a wake turn whose prompt carries anything besides our review-wake lines runs normally', async t => {
+  const { f, wakes, wakeTurn, review } = await lateReviewWake(t, { cancellable: false });
+  assert.equal((await f.call(review)).phase, 'complete');
+  await f.runtime.beforeAgentRun({ prompt: `${wakes[0].text}\nPlease also tell me the weather.` }, wakeTurn);
+  assert.doesNotMatch(f.runtime.beforePromptBuild({}, wakeTurn).prependContext, /stale/);
+});
+
+test('#350 a deadline stop after an earlier continue review is not settled: its wake still reports the stop', async t => {
+  let now = 1000;
+  const probe = await lateReviewWake(t, { cancellable: true, clock: () => now });
+  const { f, wakes, begun, wakeTurn } = probe;
+  assert.equal((await f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome: 'continue',
+    evidence: 'Partial result', gaps: 'Add the missing validation', effects: 'none', progress: true })).phase, 'ready');
+  await settleAnotherAcpRun(probe, { flowId: begun.flowId });
+  await untilWakes(wakes, 2);
+  assert.equal(wakes.length, 2);
+  // The deadline passes and another turn's status reconciles the Flow to a stop.
+  now = 1000 + 3_600_001;
+  await f.runtime.beforeAgentRun({}, f.context);
+  const stopped = await f.call({ action: 'status', flow: begun.flowId });
+  assert.ok(f.flows.get(begun.flowId).stateJson.report, 'the earlier continue review is still the Flow report');
+  assert.equal(stopped.attempts.at(-1).review, undefined);
+  assert.equal(wakes[1].receipt.cancelled, 0, 'the stop is not a review: the wake is kept');
+  await f.runtime.beforeAgentRun({ prompt: wakes[1].text }, { ...wakeTurn, runId: 'deadline-wake' });
+  assert.doesNotMatch(f.runtime.beforePromptBuild({}, { ...wakeTurn, runId: 'deadline-wake' }).prependContext, /stale/);
+});
+
+test('#350 without prompt text the wake turn fails open and runs normally', async t => {
+  const { f, wakeTurn, review } = await lateReviewWake(t, { cancellable: false });
+  assert.equal((await f.call(review)).phase, 'complete');
+  await f.runtime.beforeAgentRun({}, wakeTurn);
+  assert.doesNotMatch(f.runtime.beforePromptBuild({}, wakeTurn)?.prependContext ?? '', /stale/);
+});
+
+test('#350 a continue review leaves the review wake in place: the supplement still needs the owner turn', async t => {
+  const { f, wakes, sends, wakeTurn, begun } = await lateReviewWake(t, { cancellable: true });
+  const continued = await f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome: 'continue',
+    evidence: 'Partial result', gaps: 'Add the missing validation', effects: 'none', progress: true });
+  assert.equal(continued.phase, 'ready');
+  assert.equal(wakes[0].receipt.cancelled, 0, 'a continue review does not withdraw the wake');
+  await f.runtime.beforeAgentRun({ prompt: wakes[0].text }, wakeTurn);
+  assert.doesNotMatch(f.runtime.beforePromptBuild({}, wakeTurn).prependContext, /stale/);
+  const ctx = { ...f.context, ...wakeTurn, toolCallId: 'wake-delegate' };
+  const delegate = { action: 'delegate', flow: begun.flowId, instruction: 'Add the missing validation' };
+  assert.equal(await f.runtime.beforeToolCall({ toolName: 'rein_continuation', params: delegate }, ctx), undefined);
+  assert.equal(sends.length, 0);
+});
+
+test('#350 a review wake that runs before any review still reviews and reports normally', async t => {
+  const { f, wakes, sends, wakeTurn, review } = await lateReviewWake(t, { cancellable: true });
+  await f.runtime.beforeAgentRun({ prompt: wakes[0].text }, wakeTurn);
+  const prompt = f.runtime.beforePromptBuild({}, wakeTurn);
+  assert.equal(prompt.toolsAllow, undefined); assert.doesNotMatch(prompt.prependContext, /stale/);
+  const ctx = { ...f.context, ...wakeTurn, toolCallId: 'wake-review' };
+  assert.equal(await f.runtime.beforeToolCall({ toolName: 'rein_continuation', params: review }, ctx), undefined);
+  assert.equal((await f.runtime.toolFactory.create(ctx).execute('wake-review', review)).details.phase, 'complete');
+  assert.equal(sends.length, 1);
+  // The wake was already running, so nothing pending was withdrawn.
+  assert.equal(wakes[0].receipt.cancelled, 0);
+});
 
 test('ACP settled lifecycle persists without parent review and survives restart with native wait unavailable', async t => {
   const { f, begun, task, emit, settle } = await acpEventFixture(t);
