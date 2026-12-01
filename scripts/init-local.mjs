@@ -10,10 +10,14 @@ if (existsSync(env.OPENCLAW_CONFIG_PATH)) {
 } else {
   const config = {
     gateway: { mode: 'local', bind: 'loopback', port: 18791, auth: { mode: 'token', token: randomBytes(32).toString('hex') } },
-    agents: { defaults: { workspace: resolve(root, 'workspace'), heartbeat: { target: 'owner' } } },
+    // OpenClaw 2026.11 retired agents.defaults.heartbeat; automation delivery defaults to the owner.
+    agents: { defaults: { workspace: resolve(root, 'workspace') } },
     // Weekly Skill Workshop curator turns are off for Nori (owner decision 2026-11-30 PST, #295).
-    skills: { workshop: { autonomous: { mode: 'off' } } },
-    plugins: { allow: ['rein-operations'], load: { paths: [resolve(root, 'plugins/rein-operations')] }, entries: { 'rein-operations': { enabled: true } } },
+    // 2026.11 moved skills.workshop to the skill-workshop plugin entry; enabled:false (beyond what
+    // Doctor writes) keeps it off even if a later doctor --fix adds it to plugins.allow.
+    plugins: { allow: ['rein-operations'], load: { paths: [resolve(root, 'plugins/rein-operations')] },
+      entries: { 'rein-operations': { enabled: true }, 'skill-workshop': { enabled: false, config: { autonomous: { mode: 'off' } } } } },
+    meta: { migrations: { skillWorkshopPlugin: true } },
   };
   writeFileSync(env.OPENCLAW_CONFIG_PATH, JSON.stringify(config, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   console.log('Created isolated local config; channels and models remain unconfigured.');

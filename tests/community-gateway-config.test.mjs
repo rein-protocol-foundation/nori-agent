@@ -41,7 +41,7 @@ test('shared candidate preserves internal capability settings and isolates crede
   const before = structuredClone(input);
   const result = configureCommunityGateway(input), cfg = result.config;
   assert.deepEqual(input, before);
-  assert.equal(cfg.agents.defaults.heartbeat.target, 'owner');
+  assert.equal(cfg.agents.defaults.heartbeat, undefined, '2026.11 retired heartbeat config; owner delivery is the default');
   assert.deepEqual(cfg.channels.slack, input.internal.channels.slack);
   assert.deepEqual(cfg.bindings.slice(0, 2), input.internal.bindings);
   for (const id of ['main', 'development']) assert.deepEqual(cfg.agents.entries[id].tools, input.internal.agents.entries[id].tools);

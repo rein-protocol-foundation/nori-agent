@@ -35,7 +35,7 @@ Install `plugins/rein-host-guard` in a private preserved runtime directory, add 
 `defaultCwd` and absolute `protectedPaths` (system directories, deployed OpenClaw,
 core plugins and the guard itself). The plugin registers only a `before_tool_call`
 accident guard (deletions, plus the optional channel read boundary below); its entry needs no `hooks` grants (`allowConversationAccess` and
-`allowPromptInjection` are not required).
+`allowPromptModification`, formerly `allowPromptInjection`, are not required).
 
 ### Operating guidance (native Slack channel prompt)
 
@@ -215,9 +215,9 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   that release on; name keys need `dangerouslyAllowNameMatching`.
 
 Deploy. First check where the gateway loads the guard: the `rein-host-guard` entry in the private
-config's `plugins.load.paths`. On 2026-12-01 it was the preserved `runtime/host-guard` copy. The
-v2026.11.13 rollout (merged 2026-12-01 01:50 PST) switches it to the checkout's
-`plugins/rein-host-guard`; read the live value before deploying rather than assuming either.
+config's `plugins.load.paths`. Since 2026-12-01 02:21 PST production loads the checkout's
+`plugins/rein-host-guard` (before that, the preserved `runtime/host-guard` copy). Still read the
+live value before deploying, especially on another host.
 - **Loaded from `runtime/host-guard`:** under the updater lock, back up that directory and the
   private config, copy the reviewed `plugins/rein-host-guard` files into it, add `readProtection` to
   the entry, run native `openclaw config validate`, install the config with the original owner and
@@ -244,9 +244,9 @@ Unrestricted sudo plus writable core cannot provide a hard non-deletion guarante
 Package manager installation is allowed with the service user's existing sudo authority.
 
 The 2026-11-06 host change preserved a private rollback copy of the Slack configuration
-and controller AGENTS file under `runtime/host-permission-backups/`. The guard is deployed
-under `runtime/host-guard/`, preserved across normal application updates (as of 2026-12-01; see
-the deploy paragraph above for the planned switch to the checkout). No private
+and controller AGENTS file under `runtime/host-permission-backups/`. Since 2026-12-01 02:21 PST
+the gateway loads the guard from the checkout's `plugins/rein-host-guard`; the older
+`runtime/host-guard/` copy is no longer loaded. No private
 configuration or conversation data belongs in Git. Local regression verification:
 `node --test tests/host-guard.test.mjs tests/host-guard-read.test.mjs`.
 
@@ -301,9 +301,9 @@ the guard directory. This is not a complete system-file inventory. Complex comma
 also be falsely blocked. The 14 focused tests cover common literal cases, not arbitrary-code
 resistance or delegated ACP processes.
 
-While the gateway loads the runtime/host-guard copy, it is preserved across application updates,
-and merging source does NOT refresh it. Back it up, copy reviewed plugin files, validate config, restart
-Slack and recheck health when updating it. Do not copy runtime probe logs into source.
+The guard now deploys with the checkout, so a merge followed by the updater's restart updates it. If a
+host is ever pointed back at a `runtime/host-guard` copy, merging source does NOT refresh that copy:
+back it up, copy reviewed plugin files, validate config, restart Slack and recheck health. Do not copy runtime probe logs into source.
 
 Guidance rollback: under the updater lock, restore the backed-up `channels.slack.channels`
 prompts and the previous runtime guard copy (which contains the old prompt hook) together with

@@ -83,6 +83,11 @@ existing installation with an unset target, the corresponding configuration delt
 is `agents.defaults.heartbeat.target = "owner"`. Preserve explicit channel and agent
 overrides. Reverting this delta restores the implicit first-alert behavior.
 
+_Update 2026-12-01 (OpenClaw 2026.11.13):_ heartbeat configuration is retired. An unset or
+`"owner"` target is the default owner delivery route for the migrated automation
+(`vendor/openclaw/src/commands/doctor-heartbeat-session-target.ts`), so the builders no longer
+write `agents.defaults.heartbeat`; `openclaw doctor --fix` migrates any existing block.
+
 The pinned task registry formats a parent-review event in
 `src/tasks/task-executor-policy.ts`. In `src/tasks/task-registry-delivery.ts` a
 threaded ACP success can go straight to sendMessage, independently of a model turn.
