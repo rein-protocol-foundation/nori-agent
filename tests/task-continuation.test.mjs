@@ -1624,3 +1624,25 @@ test('a Slack receipt survives a concurrent write to the same Flow', async () =>
   assert.equal(f.flows.get(review.flow).stateJson.lifecycleNote, 'concurrent');
   assert.deepEqual(done.delivery, { channel: src.chatId, thread: origin.threadId, ts: '18.123' });
 });
+
+test('gateway start wakes only the ordinary waiting Flow when the same owner also has a pending report', async () => {
+  const events = [];
+  let lookups = 0;
+  const { f, review } = await reviewedSlackFlow({
+    post: async () => { throw Error('lost ack'); },
+    lookup: async () => { lookups++; return {}; },
+  });
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.call(review);
+  const ordinary = await f.call({ action: 'begin', goal: 'Draft a volunteer schedule', criteria: 'One week, two shifts', runtime: 'subagent' });
+  for (let start = 0; start < 2; start++) {
+    await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  }
+  assert.equal(events.length, 1);
+  assert.ok(events[0].text.includes(ordinary.flowId));
+  assert.ok(!events[0].text.includes(review.flow));
+  assert.ok(f.flows.get(ordinary.flowId).stateJson.recoveryWake);
+  assert.equal(f.flows.get(review.flow).stateJson.recoveryWake, undefined);
+  assert.equal(lookups, 2);
+  await f.runtime.gatewayStop();
+});
