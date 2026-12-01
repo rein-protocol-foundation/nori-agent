@@ -222,16 +222,32 @@ pending verdict, never another sender's. When a collected prompt reuses a verdic
 queued records it drained.
 
 Stalled-turn recovery (`stalled-turn-recovery.ts`). A cancelled turn can stall before any output. 11.13
-then answers it from the transcript in one of two ways:
+then answers it from the transcript in one of two ways, at most once per stalled turn
+(`agent-runner-execute.ts`).
+
+A cancelled turn is a recovery source only when all of these hold:
+- it is the session's most recently started run (the recovery is queued at the front);
+- it delivered no notice. A payload that rein-acp itself cancelled doesn't count as delivered;
+- it has not been used yet;
+- its sender matches. 11.13 keeps the source's sender on the recovery
+  (`transcript-followup-run.ts` spreads the source run);
+- the recovery comes within 60 minutes after the turn ended. A stall abort takes 5 minutes or more, and
+  the recovery's own preflight compaction up to 30.
+
+The two ways:
 - **A dedicated recovery run.** The run is `internal_system`, with `sourceTool: "stalled-turn-recovery"`
-  and native tools. Within 30 minutes of a cancelled turn that delivered nothing, that run is cancelled
-  too: no tools, and it carries the cancelled turn's reply (the notice, or silence).
-- **A handoff.** The host appends `STALLED_TURN_GUIDANCE` as a runtime instruction to the next queued
-  request. That request is real and keeps its tools. No public hook can strip the instruction, so
-  rein-acp adds a counter-instruction at prompt build: do not continue the cancelled request.
-  - This applies when the prompt carries the guidance text, or when the same sender's cancelled turn
-    ended without output.
-  - It is a prompt-level mitigation only; see the fail-open limits.
+  and native tools. It is cancelled too: no tools, and it carries the cancelled turn's reply (the notice,
+  or silence), including on `routeReply`. Another sender's stalled turn, or the same sender's later
+  uncancelled one, gets its normal recovery.
+- **A handoff.** The host appends `STALLED_TURN_GUIDANCE` to the next queued request's inbound context,
+  which plugin hooks do not see. That request is real and keeps its tools. No public hook can strip the
+  instruction, so rein-acp adds a counter-instruction at prompt build to the sender's first turn after
+  the stalled cancelled one: do not continue the cancelled request. This is a prompt-level mitigation
+  only; see the fail-open limits.
+
+A direct cancelled turn can also stall between its user-turn write and its prompt build, before any
+verdict. Its Slack ID then first appears in the recovery's history. If a verified cutoff in scope covers
+it, the recovery is cancelled too.
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
@@ -264,7 +280,7 @@ Fail closed:
 
 Fail-open limits:
 - Records and cutoffs live in memory only, so a gateway restart drops them, and pre-stop queued turns
-  then run.
+  then run. 11.13's restart recovery also reruns an in-flight cancelled turn, with tools.
 - A queued turn that has not started within 6 h (the memory cap) runs.
 - Each session keeps its last 64 records and 16 cutoffs. With more traffic or more stops in one busy
   period, the oldest are dropped, which can end a cutoff early.
@@ -277,6 +293,8 @@ Fail-open limits:
 - A cancelled verdict pending re-adoption is kept for 5 minutes.
 - A stalled cancelled turn's guidance, handed to the sender's next real request, is countered only in
   the prompt. That turn keeps its tools.
+- A queued cancelled turn that stalls between its user-turn write and prompt build has no verdict, and its
+  history entry is the host's hash, so its recovery runs with tools.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 

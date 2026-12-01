@@ -122,6 +122,24 @@ Fourth review (`40298f6` approved; non-blocking fixes, 11:50–11:52 PST):
 
 Checks: 11:50–11:52 PST, before the rebase. `pnpm check` passed. `pnpm test`: 2230 tests, 2198 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop`, including the ordering assertion, and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 25 tests. All four were re-run with the same results on the head rebased onto `main` `3078449` (#372), 11:53–11:54 PST.
 
+Fifth review (`1e7b008`, changes requested; fixes in a separate commit, finished 14:18 PST):
+- **B1, fixed: a recovery now matches only its own stalled cancelled turn.** A stalled-turn recovery is matched only to a cancelled turn that meets all of these:
+  - it is the session's most recently started run (recovery is queued at the front);
+  - it delivered no notice and hasn't been used;
+  - it has the recovery's sender (11.13 keeps the source's sender).
+
+  The source is used once, by its recovery or by a neutralised handoff. Tested, in both notice and silent mode: Alice's stalled cancelled turn is recovered and cancelled once, and Bob's later uncancelled stall gets its normal recovery. Also tested: a silent-cancelled turn that finished normally isn't the source of Alice's later real stall.
+- **N1, fixed.** Only a returned notice counts as delivered. A payload rein-acp cancels doesn't. Tested.
+- **N2, fixed.** The recovery window (60 min) is measured from when the cancelled turn ended. Tested with a 40-minute stall abort plus 15 minutes of compaction.
+- **N3, fixed.** The guidance-marker check is removed, because 11.13 puts the guidance into the inbound context, which hooks don't see. The counter-instruction now goes to the sender's first turn after the stalled cancel, once. Docs are corrected.
+- **N4, fixed.** The cancelled recovery's `routeReply` is enforced too. Tested.
+- **N5, fixed for direct turns.**
+  - A direct cancelled turn that stalls between its user-turn write and prompt build is cancelled at recovery: its Slack ID first appears in history, covered by a verified in-scope cutoff. Tested.
+  - The queued variant is documented as a fail-open limit, because its history entry is the host's hash.
+  - The restart limit now says 11.13's restart recovery reruns an in-flight cancelled turn with tools.
+
+Checks: 14:16–14:18 PST. `pnpm check` passed. `pnpm test`: 2235 tests, 2203 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 30 tests.
+
 **Owner decision on [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) (2026-12-01 PST): keep the current configuration.** Production keeps 11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`) as an accepted known risk.
 - The original text of a refused message, and any non-member text in the channel or thread, can still reach later prompts through native room history. It arrives without the refusal notice.
 - #368 closes only the transcript path.
