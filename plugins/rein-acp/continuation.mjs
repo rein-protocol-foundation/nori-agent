@@ -677,7 +677,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       // "still working" placeholder after NO_REPLY, would contradict or repeat it.
       if (flows.some(flow => {
         const report = flow.stateJson.slackReport;
+        // A human message after the report may have been injected into this run; its
+        // answer is not the report's and must stay visible.
         return report?.reviewRun === event.runId && !report.abandoned && !report.rejected &&
+          (humanActivityAt.get(ctx.sessionKey) ?? 0) <= report.createdAt &&
           (report.receipt || flow.stateJson.phase === 'awaiting_slack_receipt') &&
           flow.requesterOrigin.to?.toLowerCase() === ctx.conversationId?.toLowerCase();
       })) {

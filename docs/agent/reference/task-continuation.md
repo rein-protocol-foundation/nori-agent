@@ -434,8 +434,10 @@ consequences:
 
 - While a report is still awaiting its receipt, the thread may show nothing from
   that run until recovery confirms the post or a human asks.
-- If the same human turn also asked something unrelated, that text is cancelled
-  too, so the answer belongs in `finalReply`.
+- If the same human turn also asked something unrelated before the review, that
+  text is cancelled too, so the answer belongs in `finalReply`. A human message
+  that arrives after the report, including one injected into the running turn,
+  turns cancellation off for that run.
 
 A rejected or closed report lets the run's reply through. Payloads count as text
 only when every other field is empty, because OpenClaw rebuilds final payloads

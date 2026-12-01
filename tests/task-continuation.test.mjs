@@ -1773,3 +1773,22 @@ test('the reviewing human turn cannot post a native waiting placeholder after th
   await rejected.f.call(rejected.review);
   assert.equal(await rejected.f.runtime.reviewedReplySending(final(rejected.f.context.runId), ctx), undefined);
 });
+
+test('a human follow-up injected into the reviewing run after the report keeps its answer', async () => {
+  let now = 1000;
+  const f = fixture();
+  f.dependencies.clock = () => now;
+  f.dependencies.reportTransport = { post: async () => ({ ts: '23.123' }), lookup: async () => ({}) };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
+  now = 2000;
+  await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' });
+  const ctx = { sessionKey: src.sessionKey, accountId: origin.accountId, conversationId: origin.to, channelId: 'slack' };
+  const reply = text => f.runtime.reviewedReplySending({ kind: 'final', runId: f.context.runId, payload: { text } }, ctx);
+  assert.equal((await reply('I’m continuing this work and will send the result when it is ready.')).cancel, true);
+  now = 2500; // OpenClaw injects "can you also check X?" into the same run
+  f.runtime.messageReceived({}, { channelId: 'slack', accountId: origin.accountId, sessionKey: src.sessionKey });
+  assert.equal(await reply('Here is X.'), undefined);
+});
