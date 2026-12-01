@@ -1,0 +1,168 @@
+// #264: rein-router split into model routing, Slack participation and Slack scheduling.
+// Config migration, the read-only resolvers the new plugins use, and the deprecated router fields.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readMagpieCatalog, compileCatalog, mergeRouterFragment, ROUTER_HOST_POLICIES } from '../plugins/rein-router/catalog-sync.mjs';
+import { validateRouterConfig, DEPRECATED_FIELDS } from '../plugins/rein-router/policy.mjs';
+import { routerAllowsPaidJev, ROUTER_CONFIG_PLUGIN_ID } from '../packages/router-config/host-config.mjs';
+import participationEntry from '../plugins/rein-slack-participation/index.ts';
+import { addSplitPlugin, migrateRouterSplit, splitEntries, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from '../scripts/router-split-config.mjs';
+
+const scope = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' };
+const policy = { enabled: true, version: 'development-v2', duties: 'Help with development.', channels: [scope],
+  timeoutMs: 5000, minProbability: 0.8, maxMessageChars: 4000, recordEvidence: true };
+const trusted = [{ ...scope, agentId: 'nori-development', botTokenEnvVar: 'SLACK_BOT_TOKEN' },
+  { ...scope, channelId: '*', botTokenEnvVar: 'SLACK_BOT_TOKEN' }];
+// The live 2026-12-01 shape: Magpie stopgap routes (#280), run budget (#294), context cap (#291).
+const liveRouter = () => ({ enabled: true, hooks: { allowConversationAccess: true }, config: {
+  contextTokens: 200000, participation: policy, enabled: true,
+  gateway: { baseUrl: 'http://127.0.0.1:3425/v1', apiKeyEnvVar: 'REIN_MAGPIE_GATEWAY_KEY', subscriptionOnly: false },
+  routes: [['general', 'google/models/gemini-3.8-flash'], ['quick', 'google/models/gemini-3.8-flash'],
+    ['research', 'google/models/gemini-3.8-flash'], ['code', 'openai/gpt-6.2-astra']].map(([id, gatewayModel]) => ({ id,
+    provider: 'fixture', gatewayModel, billingSource: 'fixture', billingMode: 'pay-as-you-go', billingVerified: true,
+    purpose: id, effort: 'medium', contextWindow: 200000, maxTokens: 8192 })),
+  defaultRoute: 'general', fallbackRoutes: [], allowPaidUsage: true, channels: ['discord', 'slack'],
+  adminSenders: [{ channel: 'slack', accountId: 'default', senderId: 'UADMIN001' }],
+  developmentChannels: [trusted[0]], trustedSlackChannels: trusted, scheduleInPublicChannels: true,
+  decision: { timeoutMs: 3000, minProbability: 0.8, maxPromptChars: 4000, allowPaidJev: true },
+  runBudget: { enabled: true, maxToolCalls: 30, maxPromptTokens: 1500000, toolCallsAfterToolFrameworkError: 6, finalModelCalls: 1,
+    maxConsecutiveExecRead: 20, agents: { 'nori-development': { maxToolCalls: 80, maxPromptTokens: 4000000, maxConsecutiveExecRead: 0 } } } } });
+const liveHost = () => ({ plugins: {
+  allow: ['rein-operations', 'slack', 'rein-router', 'typesafe', 'rein-acp'],
+  load: { paths: ['/srv/nori/plugins/rein-operations', '/srv/nori/plugins/rein-router', '/srv/nori/vendor/openclaw/extensions/typesafe', '/srv/nori/plugins/rein-acp'] },
+  entries: { 'rein-router': liveRouter(), 'rein-acp': { enabled: true } } } });
+
+test('migration adds the two plugins after rein-router and leaves every router field in place', () => {
+  const host = liveHost();
+  const migrated = migrateRouterSplit(host, '/unused');
+  assert.deepEqual(migrated.plugins.entries['rein-router'], host.plugins.entries['rein-router'], 'router entry byte-for-byte unchanged');
+  assert.deepEqual(migrated.plugins.allow, ['rein-operations', 'slack', 'rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, 'typesafe', 'rein-acp']);
+  assert.deepEqual(migrated.plugins.load.paths, ['/srv/nori/plugins/rein-operations', '/srv/nori/plugins/rein-router',
+    `/srv/nori/plugins/${PARTICIPATION_PLUGIN_ID}`, `/srv/nori/plugins/${SCHEDULING_PLUGIN_ID}`,
+    '/srv/nori/vendor/openclaw/extensions/typesafe', '/srv/nori/plugins/rein-acp']);
+  assert.deepEqual(migrated.plugins.entries[PARTICIPATION_PLUGIN_ID],
+    { enabled: true, hooks: { allowConversationAccess: true }, config: { policy } });
+  assert.deepEqual(migrated.plugins.entries[SCHEDULING_PLUGIN_ID],
+    { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true, trustedSlackChannels: trusted, scheduleInPublicChannels: true } });
+  // Magpie stopgap routes (#280) and the live run budget (#294) are not touched.
+  const routes = migrated.plugins.entries['rein-router'].config.routes;
+  assert.deepEqual(routes.map(route => [route.id, route.gatewayModel]), [['general', 'google/models/gemini-3.8-flash'],
+    ['quick', 'google/models/gemini-3.8-flash'], ['research', 'google/models/gemini-3.8-flash'], ['code', 'openai/gpt-6.2-astra']]);
+  assert.equal(migrated.plugins.entries['rein-router'].config.runBudget.agents['nori-development'].maxPromptTokens, 4000000);
+  // Nothing else in the host changes.
+  const { plugins: _a, ...restMigrated } = migrated; const { plugins: _b, ...restHost } = host;
+  assert.deepEqual(restMigrated, restHost);
+  assert.equal(host.plugins.entries[PARTICIPATION_PLUGIN_ID], undefined, 'the input is not mutated');
+});
+
+test('migration is idempotent and refuses to overwrite a different new entry', () => {
+  const once = migrateRouterSplit(liveHost(), '/unused');
+  assert.deepEqual(migrateRouterSplit(once, '/unused'), once);
+  const edited = structuredClone(once);
+  edited.plugins.entries[SCHEDULING_PLUGIN_ID].config.scheduleInPublicChannels = false;
+  assert.throws(() => migrateRouterSplit(edited, '/unused'), /router_split_entry_conflict: rein-slack-scheduling/);
+  assert.throws(() => migrateRouterSplit({ plugins: { entries: {} } }, '/unused'), /router_split_no_router_entry/);
+});
+
+test('migration copies only fields that exist and adds scheduling only for an enabled router', () => {
+  const bare = liveRouter();
+  for (const field of ['participation', 'trustedSlackChannels', 'scheduleInPublicChannels']) delete bare.config[field];
+  assert.deepEqual(splitEntries(bare), { [SCHEDULING_PLUGIN_ID]: { enabled: true } });
+  assert.deepEqual(splitEntries({ ...bare, enabled: false }), {});
+  const sourced = liveRouter(); sourced.config.participationPolicySource = 'review-store';
+  assert.deepEqual(splitEntries(sourced)[PARTICIPATION_PLUGIN_ID], { policy, policySource: 'review-store' });
+});
+
+test('a host without an allow list or load paths still gets loadable entries', () => {
+  const config = addSplitPlugin({}, SCHEDULING_PLUGIN_ID, '/x/rein-slack-scheduling', { enabled: true });
+  assert.equal(config.plugins.allow, undefined, 'an absent allow list stays absent (it would otherwise deny every other plugin)');
+  assert.deepEqual(config.plugins.load.paths, ['/x/rein-slack-scheduling']);
+});
+
+test('rein-router accepts the moved fields unchanged and the console preserves them for a rollback', () => {
+  assert.deepEqual(DEPRECATED_FIELDS, ['participation', 'participationPolicySource', 'trustedSlackChannels', 'scheduleInPublicChannels']);
+  for (const field of DEPRECATED_FIELDS) assert.ok(ROUTER_HOST_POLICIES.includes(field), field);
+  const config = validateRouterConfig(liveRouter().config);
+  assert.deepEqual(config.participation, policy);
+  assert.deepEqual(config.trustedSlackChannels, trusted);
+  assert.equal(config.scheduleInPublicChannels, true);
+  // Malformed deprecated values are still refused rather than silently persisted.
+  assert.throws(() => validateRouterConfig({ trustedSlackChannels: [() => 1] }), /trustedSlackChannels/);
+  const manifest = JSON.parse(readFileSync(new URL('../plugins/rein-router/openclaw.plugin.json', import.meta.url), 'utf8'));
+  for (const field of DEPRECATED_FIELDS) assert.equal(manifest.configSchema.properties[field].deprecated, true, field);
+});
+
+// The console's "dynamic" switch is rein-router decision.allowPaidJev. Participation reads it through the
+// router-config resolver, so one switch still governs paid Jev for routing and participation.
+const metadata = () => ({ providers: [{ id: 'test', name: 'Test subscription', ready: true, models: [
+  { id: 'pro', name: 'Pro', on: true, efforts: ['low', 'medium', 'high'], context: 131072, output: 16384 }] }] });
+const gateway = { baseUrl: 'http://127.0.0.1:3425/v1', apiKeyEnvVar: 'REIN_MAGPIE_GATEWAY_KEY', subscriptionOnly: true };
+const consolePublish = (host, dynamic) => {
+  const fragment = compileCatalog({ catalog: readMagpieCatalog(metadata()), gateway, pluginPath: '/synthetic/plugins/rein-router',
+    settings: { enabled: true, dynamic, allowPaidUsage: false, funding: { test: { mode: 'subscription', confirmed: true } }, policy: {}, fallbacks: [] } }).fragment;
+  return mergeRouterFragment(host, fragment, { pluginPath: '/synthetic/plugins/rein-router', typesafePath: '/synthetic/typesafe' });
+};
+function participationJev(host) {
+  let allowPaidJev;
+  const api = { config: host, pluginConfig: host.plugins.entries[PARTICIPATION_PLUGIN_ID].config,
+    runtime: { state: { resolveStateDir: () => '/nonexistent-participation-state' }, decisions: { evaluate: async () => ({ status: 'unavailable' }) } },
+    logger: { info() {}, warn() {} }, lifecycle: { onDispose() {} }, on() {} };
+  // Observe the flag the entry passes to the participation core: with it off, a passive message is never classified.
+  const decisions = [];
+  api.runtime.decisions.evaluate = async (...args) => { decisions.push(args); return { status: 'unavailable' }; };
+  let dispatch;
+  api.on = (name, handler) => { if (name === 'reply_dispatch') dispatch = handler; };
+  participationEntry.register(api);
+  allowPaidJev = routerAllowsPaidJev(host);
+  return { allowPaidJev, dispatch, decisions };
+}
+
+test('the router console dynamic switch governs paid Jev for Slack participation', async () => {
+  assert.equal(ROUTER_CONFIG_PLUGIN_ID, 'rein-router');
+  let host = { plugins: { entries: {} } };
+  addSplitPlugin(host, PARTICIPATION_PLUGIN_ID, '/synthetic/plugins/rein-slack-participation', { policy: { ...policy, recordEvidence: false } });
+  const passive = { ctx: { Provider: 'slack', Surface: 'slack', ChatType: 'channel', AccountId: 'default', GroupSpace: 'TFIXTURE1',
+    NativeChannelId: 'CFIXTURE1', ChatId: 'CFIXTURE1', AgentId: 'main', SenderId: 'UALICE01', MessageSid: '1000.001',
+    WasMentioned: false, InboundAccessAuthorized: true, CommandBody: 'can someone help with the deployment?',
+    BodyForAgent: 'can someone help with the deployment?', SessionKey: 'agent:main:slack:channel:cfixture1' }, sendPolicy: 'allow' };
+  const hostCtx = { cfg: {}, dispatcher: { getQueuedCounts: () => ({}) }, recordProcessed() {}, markIdle() {} };
+  const evaluated = async current => {
+    const run = participationJev(current);
+    await run.dispatch?.(structuredClone(passive), hostCtx);
+    return { flag: run.allowPaidJev, classified: run.decisions.length > 0 };
+  };
+  host = consolePublish(host, true);
+  assert.equal(host.plugins.entries['rein-router'].config.decision.allowPaidJev, true);
+  assert.deepEqual(await evaluated(host), { flag: true, classified: true });
+  host = consolePublish(host, false);
+  assert.equal(host.plugins.entries['rein-router'].config.decision.allowPaidJev, false);
+  assert.deepEqual(await evaluated(host), { flag: false, classified: false });
+  host = consolePublish(host, true);
+  assert.deepEqual(await evaluated(host), { flag: true, classified: true });
+  // The console publish keeps the participation entry as it was.
+  assert.deepEqual(host.plugins.entries[PARTICIPATION_PLUGIN_ID].config.policy, { ...policy, recordEvidence: false });
+  // A disabled router (entry or config) allows no paid Jev.
+  const off = structuredClone(host); off.plugins.entries['rein-router'].enabled = false;
+  assert.equal(routerAllowsPaidJev(off), false);
+  const configOff = structuredClone(host); configOff.plugins.entries['rein-router'].config.enabled = false;
+  assert.equal(routerAllowsPaidJev(configOff), false);
+  assert.equal(routerAllowsPaidJev(undefined), false);
+});
+
+test('generated configs keep the cron creation gate; a console publish keeps the host scheduling entry', () => {
+  // A fresh host: the console adds the scheduling plugin right after the router.
+  const fresh = consolePublish({ plugins: { allow: ['slack'], load: { paths: ['/synthetic/plugins/rein-operations'] }, entries: {} } }, false);
+  assert.deepEqual(fresh.plugins.load.paths, ['/synthetic/plugins/rein-operations', '/synthetic/plugins/rein-router', `/synthetic/plugins/${SCHEDULING_PLUGIN_ID}`]);
+  assert.ok(fresh.plugins.allow.includes(SCHEDULING_PLUGIN_ID));
+  assert.deepEqual(fresh.plugins.entries[SCHEDULING_PLUGIN_ID], { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true } });
+  // A migrated host: its scheduling entry (channels) and load order survive every publish.
+  const migrated = migrateRouterSplit(liveHost(), '/unused');
+  const published = consolePublish(structuredClone(migrated), true);
+  assert.deepEqual(published.plugins.entries[SCHEDULING_PLUGIN_ID], migrated.plugins.entries[SCHEDULING_PLUGIN_ID]);
+  assert.deepEqual(published.plugins.entries[PARTICIPATION_PLUGIN_ID], migrated.plugins.entries[PARTICIPATION_PLUGIN_ID]);
+  assert.equal(published.plugins.load.paths.filter(path => path.endsWith(`/${SCHEDULING_PLUGIN_ID}`)).length, 1);
+  // A deliberate disable is the host's choice, not repaired by the console.
+  const disabled = structuredClone(migrated); disabled.plugins.entries[SCHEDULING_PLUGIN_ID] = { enabled: false };
+  assert.deepEqual(consolePublish(disabled, false).plugins.entries[SCHEDULING_PLUGIN_ID], { enabled: false });
+});

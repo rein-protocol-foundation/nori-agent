@@ -298,6 +298,7 @@ provider billing service.
 | `channels` | Supported automatic-routing channels, `discord` and/or `slack`. |
 | `adminSenders` | Trusted `(channel, accountId, senderId)` tuples from native OpenClaw ingress. `accountId` is the OpenClaw channel account, not a model account. Never derive administrator status from message text or display name. |
 | `decision` | `timeoutMs: 3000`, `minProbability: 0.8`, `maxPromptChars: 4000`, `allowPaidJev: false` by default. Hosted Jev requires its own explicit opt-in. |
+| `participation`, `participationPolicySource`, `trustedSlackChannels`, `scheduleInPublicChannels` | Deprecated (#264). Moved to the `rein-slack-participation` and `rein-slack-scheduling` plugins. Still accepted unchanged and kept by Console publishes so the previous release keeps working after a rollback; the current router ignores them and logs `rein_router_deprecated_config`. |
 | `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`, `maxConsecutiveExecRead: 20`. `agents.<agentId>` overrides any limit; `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
 
 The selected label must name a declared, verified route and meet the configured probability
@@ -335,6 +336,30 @@ and medium effort directly. Keep Chat passthrough for the imported Token Plan pr
 combine `reasoning_effort` with `thinking_budget` or add contradictory `enable_thinking`
 overrides. Actual plan-specific tool and effort behavior still needs live verification.
 [Alibaba Chat API reasoning controls](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/).
+
+### Router split (#264)
+
+rein-router owns model routing only. Two plugins carry the rest, with the same hooks:
+
+| Plugin | Hooks (priority) | Config |
+| --- | --- | --- |
+| `rein-router` | `before_agent_run` restart-resume hold (300) and routing gate (100); `before_model_resolve` (100); `before_tool_call` (100); `after_tool_call`; `llm_output`; provider `rein-magpie`; tool `rein_route_status` | This table, including `developmentChannels` and `decision.allowPaidJev` |
+| `rein-slack-participation` | `reply_dispatch` (200, agent and ACP dispatch); evidence on `reply_payload_sending`, `llm_output`, `message_sent` | `{ policy, policySource? }`; paid Jev follows `decision.allowPaidJev` above |
+| `rein-slack-scheduling` | `before_agent_run` wildcard membership gate and cron observation (110); `before_tool_call` cron creation gate (110); `agent_end` | `{ enabled, trustedSlackChannels?, scheduleInPublicChannels? }`; development channels from rein-router |
+
+All three entries need `hooks.allowConversationAccess: true`; none registers a prompt-modification
+hook, so none needs `allowPromptModification` (formerly `allowPromptInjection`). Hooks run by priority,
+so plugin load order does not change their order; same-priority hooks follow `plugins.load.paths`, and
+`scripts/router-split-config.mjs` inserts the two plugins directly after rein-router.
+
+`node scripts/router-split-config.mjs <openclaw.json> <repository root>` prints the migrated config. It
+adds the two allow ids, load paths and entries derived from the router's existing fields and leaves the
+rein-router entry byte-for-byte unchanged. Because OpenClaw 2026.11.13 treats an unavailable load path or
+unknown plugin entry as a warning, the migrated config can be installed before the new release: the
+previous release keeps running participation and scheduling from the router's fields. Installing it
+hot-reloads plugins (`reloadPlugins`, `disposeMcpRuntimes`) without restarting the process. Roll back by
+reverting the code first and then restoring the config backup; restoring the pre-migration config under
+the new release turns participation and scheduling off.
 
 ## Prepare and review a local profile
 

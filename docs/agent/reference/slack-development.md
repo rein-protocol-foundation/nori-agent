@@ -30,7 +30,15 @@ selection from current Slack members. Advanced settings list channels as
 administrator check. Native channel, tools, agent collaboration and Cron settings remain in the
 OpenClaw Dashboard/configuration.
 
-Example Router plugin fragment (synthetic identifiers):
+Since #264 the configuration has two owners. rein-router keeps `developmentChannels` (the
+development route, written by the Console) and `nativeAgentRoutes`; the `rein-slack-scheduling` plugin
+owns `trustedSlackChannels` and `scheduleInPublicChannels` and reads `developmentChannels` through
+`@rein-protocol/slack-trust/host-config`. Both plugins parse the lists with the same
+`@rein-protocol/slack-trust/trusted-channels` parser, and both refuse to start on an unsafe trusted Slack
+configuration. `trustedSlackChannels` and `scheduleInPublicChannels` in the rein-router entry are
+deprecated: accepted and kept for a rollback, ignored by the current release.
+
+Example rein-router fragment (synthetic identifiers):
 
 ```json
 {
@@ -38,11 +46,19 @@ Example Router plugin fragment (synthetic identifiers):
     "accountId": "default", "workspaceId": "TWORK001", "channelId": "CDEVEL01",
     "agentId": "nori-development", "botTokenEnvVar": "SLACK_BOT_TOKEN"
   }],
+  "nativeAgentRoutes": { "nori-development": ["openai-general"] }
+}
+```
+
+Example rein-slack-scheduling entry config:
+
+```json
+{
+  "enabled": true,
   "trustedSlackChannels": [{
     "accountId": "default", "workspaceId": "TWORK001", "channelId": "CDEVEL01",
     "agentId": "nori-development", "botTokenEnvVar": "SLACK_BOT_TOKEN"
-  }],
-  "nativeAgentRoutes": { "nori-development": ["openai-general"] }
+  }]
 }
 ```
 
@@ -56,9 +72,9 @@ routing: they do not acquire this Slack creation permission.
 
 ### Console refresh and host policy ownership
 
-Keep `trustedSlackChannels` and `nativeAgentRoutes` in the host's
-`plugins.entries.rein-router.config`, managed through native Dashboard/configuration. Console
-settings do not duplicate either policy. Polling, other UI saves and a fresh Console init preserve
+Keep `nativeAgentRoutes` in the host's `plugins.entries.rein-router.config` and
+`trustedSlackChannels` in `plugins.entries.rein-slack-scheduling.config`, managed through native
+Dashboard/configuration. Console settings do not duplicate either policy. Polling, other UI saves and a fresh Console init preserve
 explicit host values and validate them against the new compiled routes before publication.
 
 Omitting `trustedSlackChannels` continues to inherit the current `developmentChannels`; saving a

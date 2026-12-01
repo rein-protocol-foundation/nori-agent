@@ -181,6 +181,8 @@ importers:
         specifier: 1.3.30
         version: 1.3.30
 
+  packages/router-config: {}
+
   packages/slack-trust:
     devDependencies:
       openclaw:
@@ -244,9 +246,6 @@ importers:
 
   plugins/rein-router:
     dependencies:
-      '@openclaw/slack':
-        specifier: link:../../vendor/openclaw/dist/extensions/slack
-        version: link:../../vendor/openclaw/dist/extensions/slack
       '@rein-protocol/foundation-backend':
         specifier: workspace:*
         version: link:../../packages/foundation-backend
@@ -265,6 +264,29 @@ importers:
         version: link:../../vendor/openclaw
 
   plugins/rein-slack-acknowledgements: {}
+
+  plugins/rein-slack-participation:
+    dependencies:
+      '@openclaw/slack':
+        specifier: link:../../vendor/openclaw/dist/extensions/slack
+        version: link:../../vendor/openclaw/dist/extensions/slack
+      '@rein-protocol/router-config':
+        specifier: workspace:*
+        version: link:../../packages/router-config
+    devDependencies:
+      openclaw:
+        specifier: link:../../vendor/openclaw
+        version: link:../../vendor/openclaw
+
+  plugins/rein-slack-scheduling:
+    dependencies:
+      '@rein-protocol/slack-trust':
+        specifier: workspace:*
+        version: link:../../packages/slack-trust
+    devDependencies:
+      openclaw:
+        specifier: link:../../vendor/openclaw
+        version: link:../../vendor/openclaw
 
 packages:
 

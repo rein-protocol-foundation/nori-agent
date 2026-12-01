@@ -1,0 +1,78 @@
+{
+  "id": "rein-slack-scheduling",
+  "name": "Nori Slack scheduling",
+  "description": "Trusted Slack schedule creation: cron creation ingress, scheduled development delegation and the live membership gate for channels admitted by the Slack wildcard. Development channels come from rein-router.",
+  "categories": [
+    "scheduling",
+    "security"
+  ],
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "uiHints": {
+    "enabled": {
+      "label": "Enable trusted Slack scheduling",
+      "help": "Registers the cron creation ingress and the wildcard channel membership gate. Every schedule still needs a live Slack membership check."
+    }
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false
+      },
+      "trustedSlackChannels": {
+        "type": "array",
+        "maxItems": 512,
+        "items": {
+          "$ref": "#/$defs/slackScheduleChannel"
+        },
+        "description": "Approved Slack scheduling agents and channels. With scheduleInPublicChannels, a channelId of * matches member channels in the specified workspace."
+      },
+      "scheduleInPublicChannels": {
+        "type": "boolean",
+        "default": false,
+        "description": "Allow verified workspace members to schedule in listed internal public Slack channels. Requires sandboxed scheduling agents."
+      }
+    },
+    "$defs": {
+      "slackScheduleChannel": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accountId",
+          "workspaceId",
+          "channelId",
+          "agentId"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "workspaceId": {
+            "type": "string",
+            "pattern": "^T[A-Z0-9]{5,31}$"
+          },
+          "channelId": {
+            "type": "string",
+            "pattern": "^(?:[CG][A-Z0-9]{5,31}|[*])$"
+          },
+          "agentId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$",
+            "maxLength": 128
+          },
+          "botTokenEnvVar": {
+            "type": "string",
+            "default": "SLACK_BOT_TOKEN"
+          }
+        }
+      }
+    }
+  }
+}

@@ -8,8 +8,8 @@ import { stripSlackMentionsForCommandDetection } from '../vendor/openclaw/extens
 // 11.13 exposes only the V2 prepared provider (vendor/openclaw/extensions/typesafe/src/decisions.ts:108).
 import { createPreparedDecisionProvider } from '../vendor/openclaw/extensions/typesafe/src/decisions.js';
 import typesafeManifest from '../vendor/openclaw/extensions/typesafe/openclaw.plugin.json' with { type: 'json' };
-import { createSlackParticipation, validateParticipationPolicy } from '../plugins/rein-router/slack-participation.mjs';
-import { isSlackMessageId, isSlackReviewerId } from '../plugins/rein-router/slack-participation-evidence.mjs';
+import { createSlackParticipation, validateParticipationPolicy } from '../plugins/rein-slack-participation/slack-participation.mjs';
+import { isSlackMessageId, isSlackReviewerId } from '../plugins/rein-slack-participation/slack-participation-evidence.mjs';
 import { readPrivateJson, writePrivateJson } from './slack-participation-review.mjs';
 
 const fail = () => { throw new Error('router_participation_shadow_invalid'); };

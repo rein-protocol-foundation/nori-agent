@@ -62,10 +62,17 @@ place, verify that the plugin registered its hook, then change only the verified
 gate before turning off the participation policy. The test must establish visible behavior, commands,
 model selection, actual Slack delivery, and any native reactions or other status indicators.
 
-Use `plugins.entries.rein-router.hooks.allowConversationAccess: true` as in the Console-generated
-configuration. Jev needs the existing separately authorized `decision.allowPaidJev: true` and TypeSafe
-provider setup. The host owns participation settings and the Console preserves explicit settings and
-omission. Example with synthetic channel IDs and activation disabled:
+Participation is its own plugin, `rein-slack-participation` (split from rein-router in #264). Its entry
+needs `plugins.entries.rein-slack-participation.hooks.allowConversationAccess: true`, and the policy below
+goes in `plugins.entries.rein-slack-participation.config.policy` (`policySource` for the review store).
+Load it right after rein-router (`scripts/router-split-config.mjs` does). Jev needs the existing
+separately authorized rein-router `decision.allowPaidJev: true` (the router console's dynamic switch, read
+through `@rein-protocol/router-config`) and TypeSafe provider setup; the participation entry has no paid
+Jev setting of its own. The host owns participation settings. `participation` and
+`participationPolicySource` in the rein-router entry are deprecated: still accepted and kept by the
+Console for a rollback, ignored by the current release. For compatibility the state directory, the
+`rein_router_participation*` log lines and the decision purpose keep their router names. Example policy
+with synthetic channel IDs and activation disabled:
 
 ```json
 {
@@ -235,9 +242,8 @@ feedback makes a previous stage stale. `rollback-policy` checks that the selecte
 active and atomically restores its earlier policy. Use `status-policy` to recover the authoritative
 policy and transition history after an interrupted command or output failure.
 
-For an authorized controlled rollout, set `participationPolicySource: "review-store"` alongside
-`participation` in `plugins.entries.rein-router.config`. Keep the original one-scope policy in
-`participation`. It anchors the store to the configured baseline and is used if the private store
+For an authorized controlled rollout, set `policySource: "review-store"` alongside `policy` in
+`plugins.entries.rein-slack-participation.config`. Keep the original one-scope policy in `policy`. It anchors the store to the configured baseline and is used if the private store
 is unavailable or fails its baseline, journal or policy checks. The rollout can change the policy
 version and probability threshold for that exact tuple. The source setting is inert when
 participation is disabled or omitted.

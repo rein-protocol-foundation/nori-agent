@@ -1,25 +1,21 @@
-import { readParticipationRelease } from './slack-participation-review-store.mjs';
 import { createRestartResumeHolds, RESTART_HOLD_MESSAGE } from './restart-resume-holds.mjs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createRouter, assertRuntimeConfig, bindRouterLifecycle, PROVIDER_ID } from './runtime.mjs';
 import { createUsageLedger } from './usage-limits.mjs';
-import { validateRouterConfig } from './policy.mjs';
+import { validateRouterConfig, DEPRECATED_FIELDS } from './policy.mjs';
 import { createManagedGateway } from './managed-gateway.mjs';
 import { bindManagedService, managedServiceScope, managedServiceRegistry } from './service-bridge.mjs';
 import { createProfileAdminAuthorizer, FOUNDATION_ADMIN_TIMEOUT_MS } from './foundation-admin.ts';
 import { enabledFoundationBackendConfig } from '@rein-protocol/foundation-backend/host-config';
-import { createCronIngress, assertTrustedSlackBoundaries } from '@rein-protocol/slack-trust/cron-ingress';
-import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-store-runtime';
-import { createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
-import { acknowledgeSlackParticipation } from './slack-participation-ack.ts';
-import { createSlackParticipation } from './slack-participation.mjs';
-import { openParticipationEvidence, participationPolicyDigest } from './slack-participation-evidence.mjs';
-import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
-import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
+import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
+import { enabledSlackScheduling } from '@rein-protocol/slack-trust/host-config';
 
 export default definePluginEntry({
   id: 'rein-router', name: 'Nori Router',
   description: 'Opt-in Magpie subscription routes and bounded Jev decisions.',
+  // Slack participation and Slack scheduling are separate plugins since #264:
+  // rein-slack-participation (reply_dispatch 200) and rein-slack-scheduling (before_agent_run and
+  // before_tool_call 110). This plugin keeps routing at 100 and the restart-resume hold at 300.
   register(api) {
     const config = validateRouterConfig(api.pluginConfig);
     const gateway = config.enabled && config.gateway.managed && config.gateway.managed.mode !== 'console' ? bindManagedService({
@@ -33,8 +29,14 @@ export default definePluginEntry({
       operationsConfig: enabledFoundationBackendConfig(api.config),
     });
     const authorizeDevelopment = createSlackDevelopmentAuthorizer({ config });
-    const authorizeCreator = createSlackScheduleAuthorizer({ config: { developmentChannels: config.trustedSlackChannels, scheduleInPublicChannels: config.scheduleInPublicChannels } });
-    if (config.enabled) { assertRuntimeConfig(config, api.config); assertTrustedSlackBoundaries(config.trustedSlackChannels, api.config); }
+    if (config.enabled) {
+      // Also refuses an unsafe trusted Slack configuration, read from rein-slack-scheduling since #264.
+      assertRuntimeConfig(config, api.config);
+      if (!enabledSlackScheduling(api.config))
+        api.logger.warn('rein_router_scheduling_absent rein-slack-scheduling is not enabled, so Slack schedule creation and channels admitted by the Slack wildcard are not gated. Enable it (scripts/router-split-config.mjs).');
+      const deprecated = DEPRECATED_FIELDS.filter(field => Object.hasOwn(config, field));
+      if (deprecated.length) api.logger.warn(`rein_router_deprecated_config ${JSON.stringify(deprecated)} moved to rein-slack-participation and rein-slack-scheduling; rein-router ignores them`);
+    }
     const usage = config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)
       ? createUsageLedger({ stateDir: api.runtime.state.resolveStateDir() }) : undefined;
     // #326: OpenClaw 2026.11 restart-resume must not revive sessions stopped by the run budget
@@ -45,57 +47,6 @@ export default definePluginEntry({
       observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`),
       onBudgetExhausted: ({ sessionKey }: { sessionKey?: string }) => restartHolds.hold(sessionKey, 'run-budget') });
     if (!router.config.enabled) return;
-    const configuredParticipation = config.participation;
-    if (configuredParticipation?.enabled) {
-      let release: ReturnType<typeof readParticipationRelease> | undefined;
-      if (config.participationPolicySource === 'review-store') {
-        try {
-          release = readParticipationRelease({ stateDir: api.runtime.state.resolveStateDir(), baseline: configuredParticipation });
-        } catch {
-          api.logger.warn('rein_router_participation_review_store_unavailable Using configured baseline. Check status-policy, store ownership and permissions, and the configured baseline digest.');
-        }
-      }
-      const participationPolicy = release?.policy ?? configuredParticipation;
-      let reportedEvidenceFailure = false;
-      const evidenceUnavailable = () => {
-        if (reportedEvidenceFailure) return;
-        reportedEvidenceFailure = true;
-        api.logger.warn('rein_router_participation_evidence_unavailable');
-      };
-      let evidence: ReturnType<typeof openParticipationEvidence> | undefined;
-      if (participationPolicy.recordEvidence) {
-        try {
-          evidence = openParticipationEvidence({ stateDir: api.runtime.state.resolveStateDir() });
-        } catch { evidenceUnavailable(); }
-      }
-      if (evidence) {
-        const policyHash = participationPolicyDigest(participationPolicy);
-        api.on('reply_payload_sending', (event, ctx) => {
-          try { evidence?.observeFinalPayload(event, ctx, participationPolicy, policyHash); } catch { evidenceUnavailable(); }
-        });
-        api.on('llm_output', (event, ctx) => {
-          try { evidence?.observeWorker(event, ctx, policyHash); } catch { evidenceUnavailable(); }
-        });
-        api.on('message_sent', (event, ctx) => {
-          try { evidence?.observeSent(event, ctx, policyHash); } catch { evidenceUnavailable(); }
-        });
-      }
-      const participation = createSlackParticipation({ policy: participationPolicy,
-        decisions: api.runtime.decisions, allowPaidJev: config.decision.allowPaidJev,
-        acknowledge: receipt => acknowledgeSlackParticipation(receipt, api.logger),
-        isNativeCommand: (text, cfg) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg),
-        observe: observation => api.logger.info(`rein_router_participation ${JSON.stringify(observation)}`),
-        writeEvidence: record => evidence?.record(record, participationPolicy), evidenceUnavailable });
-      api.on('reply_dispatch', participation.replyDispatch,
-        { priority: 200, timeoutMs: participationPolicy.timeoutMs + 1000, eligibleDispatchKinds: ['agent', 'acp'] });
-      if (config.participationPolicySource === 'review-store') {
-        api.logger.info(`rein_router_participation_policy ${JSON.stringify({ source: release ? 'review-store' : 'config',
-          generation: release?.generation ?? null, version: participationPolicy.version, digest: participationPolicyDigest(participationPolicy) })}`);
-      }
-      const dispose = () => { participation.close(); evidence?.close(); };
-      if (api.lifecycle.onDispose) api.lifecycle.onDispose(dispose);
-      else api.lifecycle.registerRuntimeLifecycle({ id: 'rein-router-participation', dispose });
-    }
     bindRouterLifecycle(router, { events: api.runtime.events, lifecycle: api.lifecycle });
     if (usage) {
       if (api.lifecycle.onDispose) api.lifecycle.onDispose(() => usage.close());
@@ -111,26 +62,6 @@ export default definePluginEntry({
       wrapSimpleCompletionStreamFn: ctx => router.wrapStreamFn({ ...ctx, simpleCompletion: true }) });
     api.on('before_model_resolve', router.beforeModelResolve,
       { priority: 100, timeoutMs: router.config.decision.timeoutMs + FOUNDATION_ADMIN_TIMEOUT_MS + DEVELOPMENT_AUTH_TIMEOUT_MS + (config.gateway.managed?.mode === 'console' ? 2000 : 1000) });
-    const cronIngress = createCronIngress({ channels: config.trustedSlackChannels, developmentChannels: config.developmentChannels, authorize: authorizeCreator,
-      hasExistingNativeControls: source => Object.hasOwn(api.config.channels?.slack?.channels ?? {}, source.chatId),
-      readJobs: async source => (await loadCronStore(resolveCronStorePath(api.config.cron?.store))).jobs.filter(job =>
-        job.owner?.agentId === source.agentId && job.owner?.accountId === source.accountId &&
-        job.owner?.sessionKey === source.sessionKey) });
-    // An explicit channel keeps its existing native admission. For a new channel
-    // selected by the Slack wildcard, verify workspace membership before inference.
-    api.on('before_agent_run', async (event, ctx) => {
-      const channelId = ctx.channelContext?.chat?.id ?? ctx.chatId;
-      const slack = api.config.channels?.slack;
-      if (ctx.channel === 'slack' && ctx.trigger === 'user' && /^[CG][A-Z0-9]+$/.test(channelId) &&
-          slack?.channels?.['*'] && !Object.hasOwn(slack.channels, channelId) &&
-          config.trustedSlackChannels.some(entry => entry.channelId === '*' && entry.accountId === ctx.accountId)) {
-        if (!await authorizeCreator(ctx)) return { outcome: 'block', reason: 'rein_scheduler_membership_required',
-          message: 'Nori could not verify current membership in this Slack workspace channel.' };
-      }
-      return cronIngress.observe(event, ctx);
-    }, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-    api.on('agent_end', cronIngress.end);
-    api.on('before_tool_call', cronIngress.beforeToolCall, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('before_agent_run', (_event: unknown, ctx: Record<string, unknown>) => {
       const hold = restartHolds.take(ctx);
       if (!hold) return undefined;

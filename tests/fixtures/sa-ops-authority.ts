@@ -7,22 +7,23 @@ import { buildAgentHookContext } from '../../vendor/openclaw/src/agents/harness/
 import { createRouter } from '../../plugins/rein-router/runtime.mjs';
 import routerPlugin from '../../plugins/rein-router/index.js';
 import { createCronIngress } from '../../packages/slack-trust/cron-ingress.mjs';
-import { validateRouterConfig } from '../../plugins/rein-router/policy.mjs';
+import { validateSchedulingConfig } from '../../plugins/rein-slack-scheduling/config.mjs';
+import schedulingPlugin from '../../plugins/rein-slack-scheduling/index.js';
 // Exercise the actual native manifest-default pass, before Rein's validator sees
-// the object. A default on the referenced development list must not manufacture
-// an explicit empty trusted list and silently revoke omitted-list inheritance.
-const manifest = JSON.parse(readFileSync(new URL('../../plugins/rein-router/openclaw.plugin.json', import.meta.url), 'utf8'));
+// the object. A default must not manufacture an explicit empty trusted list and
+// silently revoke omitted-list inheritance of rein-router's development channels (#264).
+const manifest = JSON.parse(readFileSync(new URL('../../plugins/rein-slack-scheduling/openclaw.plugin.json', import.meta.url), 'utf8'));
 const development = { agentId: 'developer', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'SLACK_BOT_TOKEN' };
-for (const [name, raw, expected] of [
-  ['omitted inherits', { developmentChannels: [development] }, [development]],
-  ['explicit empty revokes', { developmentChannels: [development], trustedSlackChannels: [] }, []],
-  ['explicit list retained', { trustedSlackChannels: [development] }, [development]],
-  ['both omitted deny', {}, []],
+for (const [name, raw, developmentChannels, expected] of [
+  ['omitted inherits', {}, [development], [development]],
+  ['explicit empty revokes', { trustedSlackChannels: [] }, [development], []],
+  ['explicit list retained', { trustedSlackChannels: [development] }, [], [development]],
+  ['both omitted deny', {}, [], []],
 ] as const) {
   const input = JSON.parse(JSON.stringify(raw));
   const loaded = applyJsonSchemaDefaults(manifest.configSchema, input);
   if (!Object.hasOwn(raw, 'trustedSlackChannels')) assert.equal(Object.hasOwn(loaded, 'trustedSlackChannels'), false, name);
-  assert.deepEqual(validateRouterConfig(loaded).trustedSlackChannels, expected, name);
+  assert.deepEqual(validateSchedulingConfig(loaded, developmentChannels).trustedSlackChannels, expected, name);
   console.log(`PASS: native manifest defaults: ${name}`);
 }
 const channel={agentId:'main',accountId:'default',workspaceId:'TFIXTURE1',channelId:'CFIXTURE1'};
@@ -46,5 +47,7 @@ for(const [name,ctx,creator] of cases){
 console.log('SA-OPS: 7 native projection/creation boundary cases passed. No scheduler, network or external inference.');
 
 // Real entry point: disabled configuration registers no hooks/provider/tools or lifecycle.
-await routerPlugin.register({pluginConfig:{enabled:false},config:{},runtime:{}} as never);
-console.log('PASS: disabled Router entry registers no capabilities (enabled native loader exercised by Cron fixture).');
+// The restart-resume hold store (#334) resolves its path at registration, before the enabled check.
+await routerPlugin.register({pluginConfig:{enabled:false},config:{},runtime:{state:{resolveStateDir:()=>'/nonexistent-sa-ops-state'}}} as never);
+await schedulingPlugin.register({pluginConfig:{enabled:false},config:{}} as never);
+console.log('PASS: disabled Router and Slack scheduling entries register no capabilities (enabled native loader exercised by Cron fixture).');

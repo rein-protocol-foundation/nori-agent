@@ -1,4 +1,4 @@
-import { isSlackMessageId, isSlackReviewerId, participationPolicyDigest, participationScopeKey } from '../plugins/rein-router/slack-participation-evidence.mjs';
+import { isSlackMessageId, isSlackReviewerId, participationPolicyDigest, participationScopeKey } from '../plugins/rein-slack-participation/slack-participation-evidence.mjs';
 import { oneScopePolicy } from './slack-participation-review-store.mjs';
 
 const origin = 'https://slack.com/api/';

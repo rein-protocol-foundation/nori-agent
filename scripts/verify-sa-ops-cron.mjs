@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { root, upstream } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
+import { addSplitPlugin, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
 
 const temp = mkdtempSync(join(tmpdir(), 'sa-ops-cron-'));
 console.log(`SA-OPS run11 local evidence/logs: ${temp}`);
@@ -54,11 +55,13 @@ const socket = socketServer(); await new Promise(resolve => socket.listen(0, '12
 const gatewayPort = socket.address().port; await new Promise(resolve => socket.close(resolve));
 const route = id => ({ id, provider: 'fixture', gatewayModel: `fixture/${id}`, effort: 'high', billingSource: 'synthetic',
   billingMode: 'subscription', billingVerified: true, purpose: 'Local fixture', contextWindow: 32768, maxTokens: 1024 });
-const router = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'SA_OPS_KEY' },
+// #264: the trusted scheduling channels belong to rein-slack-scheduling.
+const { trustedSlackChannels, ...router } = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnvVar: 'SA_OPS_KEY' },
   routes: [route('standard'), route('override'), {...route('development'),access:'development-complex-coding'}], defaultRoute: 'standard',
   nativeAgentRoutes: {main:['standard','override','development']},
   trustedSlackChannels: [{ agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'SA_OPS_SLACK' }] };
 const config = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
+addSplitPlugin(config, SCHEDULING_PLUGIN_ID, join(root, 'plugins/rein-slack-scheduling'), { enabled: true, trustedSlackChannels });
 Object.assign(config, { gateway: { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'sa-ops-synthetic-local-token' } },
   cron: { enabled: true }, commands: { ownerAllowFrom: ['slack:UALICE01', 'slack:UBOB0001'] }, channels: { slack: { enabled: true }, discord: { enabled: true } },
   tools: { sessions: { visibility: 'tree' }, agentToAgent: { enabled: true, allow: ['main', 'worker'] } }, memory: { search: { enabled: false } },

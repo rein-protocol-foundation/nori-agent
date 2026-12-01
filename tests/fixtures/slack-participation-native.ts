@@ -17,14 +17,14 @@ import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command
 import { buildInboundReplyPayloadSendingBeforeDeliver } from '../../vendor/openclaw/src/infra/outbound/deliver-hooks.js';
 import { recordReplyUsageState } from '../../vendor/openclaw/src/auto-reply/reply/reply-usage-state.js';
 import { emitSlackMessageSentHooks } from '../../vendor/openclaw/extensions/slack/src/message-sent-hook.js';
-import { createSlackParticipation } from '../../plugins/rein-router/slack-participation.mjs';
+import { createSlackParticipation } from '../../plugins/rein-slack-participation/slack-participation.mjs';
 import { registerSessionBindingAdapter, unregisterSessionBindingAdapter } from '../../vendor/openclaw/src/infra/outbound/session-binding-service.js';
 import { resolveRuntimeConversationBindingRouteAsync } from '../../vendor/openclaw/src/channels/plugins/binding-routing.js';
 
 const state = await createOpenClawTestState({ label: 'slack-participation', env: { OPENCLAW_TEST_FAST: '0' } });
 const registry = createPluginRegistry({ logger: { info() {}, warn() {}, error() {}, debug() {} },
   runtime: createPluginRuntimeMock(), activateGlobalSideEffects: false });
-const receiptPlugin = new PluginInstance('rein-router');
+const receiptPlugin = new PluginInstance('rein-slack-participation');
 let adapter;
 try {
   const cfg = withFullRuntimeReplyConfig({ channels: { slack: { botToken: 'xoxb-synthetic-ack' } }, agents: { defaults: { workspace: state.workspaceDir,
@@ -39,7 +39,7 @@ try {
   let claims = 0, hooks = 0, workers = 0, starts = 0, sends = 0;
   let helpful = 0;
   const classifierText: string[] = [];
-  const pluginRoot = new URL('../../plugins/rein-router/', import.meta.url);
+  const pluginRoot = new URL('../../plugins/rein-slack-participation/', import.meta.url);
   const ackModule = fileURLToPath(new URL('slack-participation-ack.ts', pluginRoot));
   bindPluginInstanceModuleLoader({ instance: receiptPlugin, origin: 'config', rootDir: fileURLToPath(pluginRoot),
     source: fileURLToPath(new URL('index.ts', pluginRoot)), pluginSdkResolution: 'dist' });

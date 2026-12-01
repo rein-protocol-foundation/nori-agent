@@ -7,14 +7,15 @@ import { createOpenClawTestState } from '../../vendor/openclaw/src/test-utils/op
 import { finalizeInboundContext } from '../../vendor/openclaw/src/auto-reply/reply/inbound-context.js';
 import { createReplyDispatcher } from '../../vendor/openclaw/src/auto-reply/reply/reply-dispatcher.js';
 import type { PluginHookHandlerMap } from '../../vendor/openclaw/src/plugins/hook-types.js';
-import entry from '../../plugins/rein-router/index.ts';
+import entry from '../../plugins/rein-slack-participation/index.ts';
 import { buildOpenClawFragment } from '../../plugins/rein-router/policy.mjs';
-import { openParticipationEvidence, participationPolicyDigest } from '../../plugins/rein-router/slack-participation-evidence.mjs';
-import { openParticipationReviewStore } from '../../plugins/rein-router/slack-participation-review-store.mjs';
+import { openParticipationEvidence, participationPolicyDigest } from '../../plugins/rein-slack-participation/slack-participation-evidence.mjs';
+import { openParticipationReviewStore } from '../../plugins/rein-slack-participation/slack-participation-review-store.mjs';
 import { runParticipationReview, writePrivateJson } from '../../scripts/slack-participation-review.mjs';
 
 const state = await createOpenClawTestState({ label: 'slack-participation-rollout', env: { OPENCLAW_TEST_FAST: '0' } });
 const pluginRoot = fileURLToPath(new URL('../../plugins/rein-router/', import.meta.url));
+const participationRoot = fileURLToPath(new URL('../../plugins/rein-slack-participation/', import.meta.url));
 type RouterApi = Parameters<typeof entry.register>[0];
 type ReplyDispatch = PluginHookHandlerMap['reply_dispatch'];
 const scope = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' };
@@ -30,7 +31,14 @@ let nextMessage = 0;
 
 try {
   const register = (options = routerConfig) => {
-    const fragment = buildOpenClawFragment(options, pluginRoot);
+    // #264: the policy lives in rein-slack-participation; paid Jev still follows rein-router's decision.allowPaidJev.
+    const { participation, participationPolicySource, ...router } = options;
+    const fragment = buildOpenClawFragment(router, pluginRoot);
+    const participationConfig = { ...(participation ? { policy: participation } : {}),
+      ...(participationPolicySource ? { policySource: participationPolicySource } : {}) };
+    fragment.plugins.allow.push('rein-slack-participation');
+    fragment.plugins.load.paths.push(participationRoot);
+    fragment.plugins.entries['rein-slack-participation'] = { enabled: true, hooks: { allowConversationAccess: true }, config: participationConfig };
     const cfg = { ...fragment, messages: { ackReactionScope: 'off' } } as RouterApi['config'];
     const info: string[] = [], warnings: string[] = [];
     const dispose: Array<() => void | Promise<void>> = [];
@@ -53,7 +61,7 @@ try {
       assert.equal(replyDispatch, undefined);
       replyDispatch = handler as ReplyDispatch;
     };
-    entry.register({ config: cfg, pluginConfig: cfg.plugins?.entries?.['rein-router']?.config,
+    entry.register({ config: cfg, pluginConfig: cfg.plugins?.entries?.['rein-slack-participation']?.config,
       runtime: { state: { resolveStateDir: () => state.stateDir }, decisions, events: { onAgentEvent: () => () => {} } },
       logger: { info: (message: string) => info.push(message), warn: (message: string) => warnings.push(message) },
       lifecycle: { onDispose: (cleanup: () => void | Promise<void>) => dispose.push(cleanup) },
@@ -169,7 +177,7 @@ try {
       assert.ok(read.read({ policy: candidate, scope }).some(row => row.messageId === admitted.messageId && row.reason === 'participate'));
     } finally { read.close(); }
     assert.deepEqual(JSON.parse(readFileSync(policyFile, 'utf8')), baseline);
-    console.log('PASS: registered Router changes Slack reply hook disposition on apply and restores it after rollback.');
+    console.log('PASS: registered Slack participation plugin changes Slack reply hook disposition on apply and restores it after rollback.');
   } finally { await gateway?.close(); }
 } finally {
   await state.cleanup();

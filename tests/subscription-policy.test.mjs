@@ -302,9 +302,11 @@ test('generated OpenClaw fragment exposes automatic/manual models and only expli
   assert.deepEqual(fragment.agents.defaults.model, { primary: 'rein-magpie/auto', fallbacks: ['rein-magpie/claude', 'rein-magpie/bailian'] });
   assert.deepEqual(Object.keys(fragment.agents.defaults.models), ['rein-magpie/auto', 'rein-magpie/flash', 'rein-magpie/capable', 'rein-magpie/claude', 'rein-magpie/bailian']);
   assert.deepEqual(fragment.agents.defaults.modelPolicy, { allow: ['rein-magpie/auto', 'rein-magpie/flash', 'rein-magpie/capable', 'rein-magpie/claude', 'rein-magpie/bailian'] });
-  assert.deepEqual(fragment.plugins.allow, ['rein-router']);
-  assert.deepEqual(fragment.plugins.load.paths, ['/tmp/rein-router']);
-  assert.deepEqual(Object.keys(fragment.plugins.entries), ['rein-router']);
+  // #264: rein-slack-scheduling keeps the pre-split cron creation gate of an enabled router.
+  assert.deepEqual(fragment.plugins.allow, ['rein-router', 'rein-slack-scheduling']);
+  assert.deepEqual(fragment.plugins.load.paths, ['/tmp/rein-router', '/tmp/rein-slack-scheduling']);
+  assert.deepEqual(Object.keys(fragment.plugins.entries), ['rein-router', 'rein-slack-scheduling']);
+  assert.deepEqual(fragment.plugins.entries['rein-slack-scheduling'], { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true } });
   assert.deepEqual(fragment.plugins.entries['rein-router'].hooks, { allowConversationAccess: true });
   assert.ok(!Object.hasOwn(fragment.agents.defaults, 'thinkingDefault'));
   assert.equal(fragment.plugins.entries['rein-router'].config.decision.allowPaidJev, false);

@@ -1,0 +1,11 @@
+{
+  "name": "@rein-protocol/router-config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only resolvers for the rein-router plugin's operator configuration that other Nori plugins need, such as the router console's separately billed Jev decision setting.",
+  "exports": {
+    "./host-config": "./host-config.mjs"
+  },
+  "files": ["host-config.mjs"]
+}

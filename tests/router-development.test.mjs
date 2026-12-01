@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, developmentChannelFor } from '../packages/slack-trust/slack-development.mjs';
 import { createRouter, assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
 import { buildOpenClawFragment, validateRouterConfig } from '../plugins/rein-router/policy.mjs';
+import { validateSchedulingConfig } from '../plugins/rein-slack-scheduling/config.mjs';
 const entry = { accountId:'default',workspaceId:'TFIXTURE1',channelId:'CFIXTURE1',agentId:'nori-development',botTokenEnvVar:'SLACK_TEST_TOKEN' };
 const context = { runId:'r1',agentId:entry.agentId,sessionKey:'agent:nori-development:slack:fixture',sessionId:'s1',channel:'slack',accountId:'default',senderId:'UMEMBER1',chatId:entry.channelId,trigger:'user',modelProviderId:'rein-magpie',modelId:'auto' };
 const route = (id, access='all') => ({ id,effort:'high',provider:'fixture',gatewayModel:`fixture/${id}`,billingSource:'fixture',billingMode:'subscription',billingVerified:true,purpose:'Coding',contextWindow:32768,maxTokens:1024,access });
@@ -117,8 +118,10 @@ test('workspace scheduling resolves the observed channel and rechecks Slack memb
   assert.equal(await createSlackDevelopmentAuthorizer(options)(source), false);
   for (const delta of [{ agentId: 'other' }, { accountId: 'other' }, { chatId: 'DFIXTURE1' }])
     assert.equal(await createSlackScheduleAuthorizer(options)({ ...source, ...delta }), false);
-  assert.throws(() => validateRouterConfig({ ...config, trustedSlackChannels: [wildcard] }));
-  const enabled = { ...config, scheduleInPublicChannels: true, trustedSlackChannels: [wildcard] };
-  assert.doesNotThrow(() => validateRouterConfig(enabled));
-  assert.throws(() => validateRouterConfig({ ...enabled, developmentChannels: [wildcard] }));
+  // The scheduling fields live in rein-slack-scheduling since #264; development channels stay in the router.
+  assert.throws(() => validateSchedulingConfig({ enabled: true, trustedSlackChannels: [wildcard] }, config.developmentChannels));
+  const enabled = { enabled: true, scheduleInPublicChannels: true, trustedSlackChannels: [wildcard] };
+  assert.doesNotThrow(() => validateSchedulingConfig(enabled, config.developmentChannels));
+  assert.throws(() => validateSchedulingConfig(enabled, [wildcard]));
+  assert.throws(() => validateRouterConfig({ ...config, developmentChannels: [wildcard] }));
 });

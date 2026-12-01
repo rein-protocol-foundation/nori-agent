@@ -1,6 +1,6 @@
 import { assertLarkDevelopmentRuntime } from './lark-development.mjs';
 import { createHash } from 'node:crypto';
-import { buildOpenClawFragment, capContextTokens, isRestrictedRoute, validateRouterConfig } from './policy.mjs';
+import { buildOpenClawFragment, capContextTokens, isRestrictedRoute, validateRouterConfig, SCHEDULING_PLUGIN_ID } from './policy.mjs';
 
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/;
 const efforts = ['off', 'low', 'medium', 'high'];
@@ -136,6 +136,10 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   if (out.plugins.allow !== undefined) out.plugins.allow = [...new Set([...out.plugins.allow, ...fragment.plugins.allow])];
   out.plugins.load.paths = [...new Set([...(out.plugins.load.paths ?? []), pluginPath,
     ...(fragment.plugins.entries.typesafe ? [typesafePath] : [])])];
+  // The generated scheduling plugin loads directly after the router unless the host already loads it.
+  const schedulingPath = fragment.plugins.load.paths.find(path => path !== pluginPath && path.endsWith(`/${SCHEDULING_PLUGIN_ID}`));
+  if (schedulingPath && !out.plugins.load.paths.some(path => path.replace(/\/+$/, '').endsWith(`/${SCHEDULING_PLUGIN_ID}`)))
+    out.plugins.load.paths.splice(out.plugins.load.paths.indexOf(pluginPath) + 1, 0, schedulingPath);
   // Host Dashboard/config is the only authority for these policies. Compiler defaults
   // must not turn omission/inheritance into an explicit grant or resurrect a revocation.
   const authority = host.plugins?.entries?.['rein-router']?.config ?? {};
@@ -149,9 +153,13 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   catch { throw new Error('router_host_policy_invalid'); }
   // Validation computes defaults for runtime use; retain omission in persisted config.
   for (const field of ROUTER_HOST_POLICIES) if (!Object.hasOwn(authority, field)) delete validated[field];
-  Object.assign(out.plugins.entries, fragment.plugins.entries, {
+  // The host owns an existing scheduling entry (its channels, or a deliberate disable); add the
+  // generated default only when the host has none.
+  const { [SCHEDULING_PLUGIN_ID]: scheduling, ...generated } = fragment.plugins.entries;
+  Object.assign(out.plugins.entries, generated, {
     'rein-router': { ...fragment.plugins.entries['rein-router'], config: validated },
   });
+  if (scheduling && !Object.hasOwn(out.plugins.entries, SCHEDULING_PLUGIN_ID)) out.plugins.entries[SCHEDULING_PLUGIN_ID] = scheduling;
   // The catalog compiler never sees host authority, so apply the host context cap here.
   const provider = out.models.providers['rein-magpie'];
   if (provider?.models) provider.models = provider.models.map(model => capContextTokens(model, validated.contextTokens));

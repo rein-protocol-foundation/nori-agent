@@ -57,6 +57,7 @@ jobs:
       - name: Validate runtime plugin loading and tool registration
         run: |
           pnpm verify:plugin
+          pnpm verify:router-split
           pnpm verify:proposal-tools
           node scripts/verify-host-guard.mjs
           node scripts/verify-workspace-skills.mjs

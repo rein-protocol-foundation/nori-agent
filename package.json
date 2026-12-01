@@ -41,6 +41,7 @@
     "setup:local": "node scripts/init-local.mjs",
     "upstream:update": "node scripts/update-openclaw.mjs",
     "verify:plugin": "node scripts/verify-plugin.mjs",
+    "verify:router-split": "node scripts/verify-router-split.mjs",
     "verify:acp-yield-settle": "node scripts/verify-acp-yield-settle.mjs",
     "verify:director-acp": "node scripts/verify-director-acp.mjs",
     "verify:slack-task-loop": "node scripts/verify-slack-task-loop.mjs",
