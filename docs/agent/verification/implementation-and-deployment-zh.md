@@ -1,5 +1,17 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30（PST）· continuation 的 FlowStore、Waker、RunControl 适配层
+
+#296 PR-1（跟踪 #265，排序依据 #295 第 9 节），负责人 Claude Opus 5.5。**PR 已开，尚未部署。** 上游 OpenClaw 在我们的 2026.9.5 pin 之后删除了插件 Tasks/TaskFlow 运行时，所以升级 pin 之前 continuation 必须先迁出。这是第一步，行为不变。
+
+改动：`rein_continuation` 和 `rein_task` 改为只通过 `plugins/rein-acp` 里的三个适配层访问宿主：`flow-store.mjs`（按 owner 限定范围的 Flow 创建、读取、列出，带 compare-and-set 的 `apply`，以及 `linkRun`）、`waker.mjs`（唤醒 owner）、`run-control.mjs`（原生 run 的 resolve/get/cancel 和 `waitForRun`）。目前的后端就是现在在用的原生实现。Waker 每次调用时检测宿主能力：存在 `requestHeartbeat`（2026.9.5）时用 `enqueueSystemEvent` + `requestHeartbeat`，否则用 `enqueueSessionEvent`。详见[任务续跑](../reference/task-continuation.md#storage-wake-and-run-control-adapters)。
+
+验证（21:33 PST，基于已构建的上游 `4a11f89e`）：
+- 本地完整测试：1720 通过，0 失败，6 跳过。`pnpm check` 通过。现有测试断言一处未改。
+- 新增 `tests/continuation-adapters.test.mjs`：FlowStore 契约（owner 隔离、revision 冲突、不支持的状态）、原生调用逐字转发、Waker 双向功能检测及 session event 被拒时记日志、RunControl 的 owner 绑定，以及在只有 session event 的宿主上、完全经由适配层的重启恢复（#282）。
+- `pnpm verify:plugin`、`pnpm verify:slack-task-loop`、`pnpm verify:director-acp` 和 `node scripts/verify-acp-settlement.mjs` 在真实固定版本 gateway 上通过。
+
+剩余事项：PR-2 增加插件自有的 sqlite FlowStore，并一次性导入原生 `flow_runs`，然后在 2026.9.5 上做线上切换和验收。owner 已同意的取消能力降级（记录停止意图，由模型调用原生 `subagents cancel <runId>`）随原生 RunControl 后端一起实现。
 ## 2026-11-30（PST）· 重启唤醒烧 token
 
 #282（跟踪 #265），负责人 Claude Opus 5.5。**重启唤醒烧 token 已修复并验证；一项验收转到 #296。** 每次网关重启都会重新叫醒陈旧的 Slack 会话，每轮约 39 万提示 token：11-30（UTC）唤醒共用 41.15M token。根因有两个：
