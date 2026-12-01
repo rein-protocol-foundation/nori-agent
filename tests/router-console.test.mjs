@@ -87,6 +87,23 @@ test('merging preserves unrelated provider, agents, tools, channels, secrets and
   assert.equal(out.agents.defaults.model.primary,'rein-magpie/auto');
 });
 
+test('a host context cap bounds every generated model, survives re-syncs and is optional (#282)', () => {
+  const plain = mergeRouterFragment({}, compile().fragment, { pluginPath: '/test', typesafePath: '/typesafe' });
+  assert.ok(plain.models.providers['rein-magpie'].models.every(model => model.contextTokens === undefined));
+  const host = { plugins: { entries: { 'rein-router': { config: { contextTokens: 100000 } } } } };
+  const first = mergeRouterFragment(host, compile().fragment, { pluginPath: '/test', typesafePath: '/typesafe' });
+  const models = first.models.providers['rein-magpie'].models;
+  assert.ok(models.length > 0);
+  for (const model of models) assert.equal(model.contextTokens, Math.min(100000, model.contextWindow));
+  assert.ok(models.some(model => model.contextTokens === 65536), 'a smaller native window is never raised');
+  assert.equal(first.plugins.entries['rein-router'].config.contextTokens, 100000);
+  const second = mergeRouterFragment(first, compile().fragment, { pluginPath: '/test', typesafePath: '/typesafe' });
+  assert.deepEqual(second.models.providers['rein-magpie'].models, models);
+  for (const bad of [100, 1.5, '200000', 20_000_000])
+    assert.throws(() => validateRouterConfig({ contextTokens: bad }), /contextTokens/);
+  assert.equal(validateRouterConfig({ contextTokens: 200000 }).contextTokens, 200000);
+});
+
 async function fixture(t) {
   const root=realpathSync(await mkdtemp(join(tmpdir(),'rein-console-test-')));t.after(()=>rm(root,{recursive:true,force:true}));
   await mkdir(join(root,'runtime/openclaw'),{recursive:true});

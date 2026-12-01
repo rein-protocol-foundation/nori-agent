@@ -1,6 +1,6 @@
 import { assertLarkDevelopmentRuntime } from './lark-development.mjs';
 import { createHash } from 'node:crypto';
-import { buildOpenClawFragment, isRestrictedRoute, validateRouterConfig } from './policy.mjs';
+import { buildOpenClawFragment, capContextTokens, isRestrictedRoute, validateRouterConfig } from './policy.mjs';
 
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/;
 const efforts = ['off', 'low', 'medium', 'high'];
@@ -107,7 +107,7 @@ export function compileCatalog({ catalog, settings, gateway, pluginPath }) {
 }
 
 export const ROUTER_HOST_POLICIES = ['trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes',
-  'participation', 'participationPolicySource', 'larkDevelopmentGroup', 'runBudget'];
+  'participation', 'participationPolicySource', 'larkDevelopmentGroup', 'runBudget', 'contextTokens'];
 
 /** Merge only router-owned entries; preserve agents, tools, channels and unrelated models. */
 export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, previousModels = [], targetAgent = 'defaults' } = {}) {
@@ -152,6 +152,9 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   Object.assign(out.plugins.entries, fragment.plugins.entries, {
     'rein-router': { ...fragment.plugins.entries['rein-router'], config: validated },
   });
+  // The catalog compiler never sees host authority, so apply the host context cap here.
+  const provider = out.models.providers['rein-magpie'];
+  if (provider?.models) provider.models = provider.models.map(model => capContextTokens(model, validated.contextTokens));
   if (validated.larkDevelopmentGroup) {
     try { assertLarkDevelopmentRuntime(out, validated.larkDevelopmentGroup); }
     catch { throw new Error('router_host_policy_invalid'); }

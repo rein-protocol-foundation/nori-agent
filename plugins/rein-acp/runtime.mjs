@@ -41,6 +41,9 @@ export function validateAcpConfig(raw = {}) {
       developmentCodex.cwd === raw.cwd || !Array.isArray(developmentCodex.names) || !developmentCodex.names.length ||
       !developmentCodex.names.every(name => typeof name === 'string' && /^NORI_[A-Z0-9_]+$/.test(name))))
     throw Error('rein_development_codex_invalid');
+  const wakeContextLimitTokens = raw.wakeContextLimitTokens;
+  if (wakeContextLimitTokens !== undefined && (raw.taskLoop !== true || !Number.isSafeInteger(wakeContextLimitTokens) ||
+      wakeContextLimitTokens < 16_384 || wakeContextLimitTokens > 2_000_000)) throw Error('rein_wake_context_limit_invalid');
   let continuation;
   if (raw.continuation?.enabled === true) {
     if (raw.taskLoop !== true) throw Error('rein_continuation_requires_task_loop');
@@ -52,7 +55,7 @@ export function validateAcpConfig(raw = {}) {
     for (const [key, max] of Object.entries({ maxAttempts: 12, maxNoProgress: 12, maxRuntimeMs: 86_400_000, maxActiveFlows: 64 }))
       if (!Number.isSafeInteger(continuation[key]) || continuation[key] < 1 || continuation[key] > max) throw Error('rein_continuation_bounds_invalid');
   }
-  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(continuation ? { continuation } : {}) };
+  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(continuation ? { continuation } : {}) };
 }
 
 /** An explicit controller avoids relaxing the sandbox on the existing development agent. */

@@ -126,8 +126,11 @@ function freeze(value) {
 /** Validate operator configuration without resolving secrets or contacting services. */
 export function validateRouterConfig(raw = {}) {
   object(raw, 'config', ['enabled', 'gateway', 'routes', 'defaultRoute', 'fallbackRoutes',
-    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes', 'participation', 'participationPolicySource', 'runBudget']);
+    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes', 'participation', 'participationPolicySource', 'runBudget', 'contextTokens']);
   const enabled = boolean(raw.enabled, 'enabled', false);
+  // Host-owned effective context cap for every generated model (#282): compaction and session
+  // budgeting use it instead of the provider's full window, bounding every turn's prompt.
+  const contextTokens = raw.contextTokens === undefined ? undefined : integer(raw.contextTokens, 'contextTokens', 8192, 10_000_000);
   const allowPaidUsage = boolean(raw.allowPaidUsage, 'allowPaidUsage', false);
   const normalizedGateway = raw.gateway === undefined ? null : gateway(raw.gateway);
   const routes = array(raw.routes, 'routes', 64, []).map(route);
@@ -223,7 +226,7 @@ export function validateRouterConfig(raw = {}) {
   if (participationPolicySource !== undefined && (participationPolicySource !== 'review-store' ||
       (participation?.enabled && (!participation.recordEvidence || participation.channels.length !== 1))))
     invalid('participationPolicySource');
-  return freeze({ ...(participation ? { participation } : {}), ...(participationPolicySource ? { participationPolicySource } : {}),
+  return freeze({ ...(contextTokens ? { contextTokens } : {}), ...(participation ? { participation } : {}), ...(participationPolicySource ? { participationPolicySource } : {}),
     ...(larkDevelopmentGroup ? { larkDevelopmentGroup } : {}),
     ...(scopedPolicies ? { scopedPolicies } : {}), enabled, gateway: normalizedGateway ?? undefined, routes, defaultRoute: defaultRoute ?? undefined, fallbackRoutes,
     allowPaidUsage, channels, adminSenders, developmentChannels, trustedSlackChannels, scheduleInPublicChannels: boolean(raw.scheduleInPublicChannels, 'scheduleInPublicChannels', false), ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,
@@ -235,6 +238,11 @@ function enabledConfig(config) {
   const normalized = validateRouterConfig(config);
   if (!normalized.enabled) invalid('enabled', 'router_disabled');
   return normalized;
+}
+
+/** Apply the optional host context cap without exceeding the model's own window. */
+export function capContextTokens(model, cap) {
+  return cap ? { ...model, contextTokens: Math.min(cap, model.contextWindow) } : model;
 }
 
 /** Create a reviewable merge fragment; this function never reads or writes live config. */
@@ -249,7 +257,7 @@ export function buildOpenClawFragment(raw, pluginPath) {
     ...config.routes.map(candidate => ({ id: candidate.id, name: `${candidate.provider}: ${candidate.gatewayModel}`,
       reasoning: candidate.effort !== 'off', input: ['text'],
       contextWindow: candidate.contextWindow, maxTokens: candidate.maxTokens })),
-  ];
+  ].map(model => capContextTokens(model, config.contextTokens));
   return {
     models: { mode: 'merge', providers: { [PROVIDER_ID]: {
       baseUrl: config.gateway.baseUrl, api: 'openai-completions',
