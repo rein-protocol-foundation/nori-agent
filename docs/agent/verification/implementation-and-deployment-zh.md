@@ -1,5 +1,26 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01 · 模型目录刷新：quick 用 Gemini 3.8 Flash，code 用 GPT 6.2
+
+Issue #280（跟踪 #265），负责人 Claude Opus 5.5。owner 于 12 月 1 日 01:33 UTC 决定路由由 Magpie 负责，所以本任务不加 OpenClaw fallback。额度用尽的处理、Magpie 切换和临时切换的回退都移到了 #281。本条只记录模型目录刷新。
+
+**线上改动，热加载生效，没有重启。** updater 锁从 02:20:33 持有到 02:22:58 UTC。备份在 `/var/lib/nori-updater/config-backups/model-refresh-280-20261201T022033Z/`。
+- Magpie 重新拉取了 OpenAI 目录（原为 10-29，现 59 个模型）和 Google 目录（原为 10-27，现 34 个模型）。
+- OpenAI 现在开放 `gpt-6.2-astra` 和 `gpt-6.2-sol`，替换 `gpt-6-astra` 和 `gpt-6.1-sol`。
+- `code` → `openai/gpt-6.2-astra` high；OpenAI 的使用范围仍是 `development-complex-coding`。
+- `quick` 保持临时切换时设的 `google/models/gemini-3.8-flash` high。
+- `general` 和 `research` 没有改动，仍是临时切换的 Gemini 3.8 Flash。
+- 网关在 02:21:16 和 02:22:18 UTC 两次热加载；`NRestarts=0`。
+
+**验证。**
+- 用 router key 查 `/v1/models`，列出的正好是百炼 `deepseek-v4.1-flash`、`qwen3.8-flash`，`google/models/gemini-3.8-flash`，`openai/gpt-6.2-astra` 和 `openai/gpt-6.2-sol`。
+- `gpt-6.2-astra`、`gpt-6.2-sol`、Gemini 3.8 Flash 各发一次小请求，都返回 200，`X-Magpie-Model` 与请求的模型一致。
+- Slack `#rein-agent-test`：02:23:02 的 `[验收测试 #280]` 提及在 02:23:20 收到回复。网关日志依次是 `model overridden to general` 和 `google/models/gemini-3.8-flash:high status=200`。
+- 会话存储里没有引用已删除目录路由的记录。
+- 没有发 Lark 提及：Lark 用的是同一份 router 配置，而且它的 Gemini 路径在 01:54 已验证通过。
+
+**本条未覆盖。** fallback 验收（百炼返回 429 时仍能回复）由 #281 负责。2026-12-11 16:00 UTC 额度重置后，把 `general` 和 `research` 改回百炼，也由 #281 负责。示例配置 `config/subscription-router.example.json` 是合成样例，没有改动；它的 `fallbackRoutes: []` 与线上策略一致。Magpie 里遗留的 caller key「Nori restricted-model validation」仍列着已删除的模型，现在不对应任何可用模型。[线上路由与刷新步骤](../reference/unified-subscription-access.md#live-oci-route-layout-and-model-refresh)
+
 ## 2026-11-30 · Lark 内部开发群合并（未开启 opt-in）
 
 PR #255（跟踪 #265），由 Claude Opus 5.5 rebase 并合并。分支 rebase 到 `5a4f8be`，合成一个提交（`0811a6b`）。#266、#268、#270 删除的内容没有恢复。独立 Claude 评审通过，没有阻塞问题；它提出的 6 条加固建议只在开启 opt-in 后才有影响，记在 #278。合并前在 OCI 上用 PR 的 router 代码只读加载线上网关配置：校验通过，`assertRuntimeConfig` 通过，router 可以正常创建。`larkDevelopmentGroup` 未设置时，Lark 工具钩子不起作用，也不读取 host 配置。线上配置不需要修改。`node scripts/check.mjs` 和全部 7 项 CI 都通过。PR #255 于 22:04 UTC 合并为 `a7b586b`（用 `--admin`，依单维护者例外）。22:07:49 UTC 部署完成；网关 ready，`rein-router` 已加载，两个 Lark 账号和 Slack 都重连了。

@@ -787,3 +787,41 @@ Fallbacks cannot expand this authorization. Each grant belongs to the current ru
 and requester, and auxiliary simple completions are denied. This is model-spending
 control, not Shell, repository or GitHub authorization. API promotional credits
 remain `pay-as-you-go`; these declarations do not enforce the provider's balance.
+
+### Live OCI route layout and model refresh
+
+Magpie owns the model catalog and routing. The Router Console compiles its policy into
+`openclaw.json`, and the gateway hot-reloads the result without a restart. OpenClaw model
+fallbacks stay empty (`fallbackRoutes: []` and every agent `model.fallbacks: []`). Handling for
+provider quota exhaustion and Magpie-side failover is tracked in #281.
+
+Role routes on December 1, 2026 (UTC):
+
+| Route | Magpie model | Effort | Notes |
+| --- | --- | --- | --- |
+| `general` | `google/models/gemini-3.8-flash` | high | Temporary #280 stopgap while the Bailian Token Plan quota is exhausted. Normally `bailian-token-plan/deepseek-v4.1-flash`. |
+| `research` | `google/models/gemini-3.8-flash` | high | Same stopgap. |
+| `quick` | `google/models/gemini-3.8-flash` | high | Owner choice: the newest text Flash. `gemini-omni-*` is multimodal and excluded. |
+| `code` | `openai/gpt-6.2-astra` | high | OpenAI Usage scope stays `development-complex-coding`. |
+
+Magpie exposes exactly these OpenAI models: `gpt-6.2-astra` and `gpt-6.2-sol`. They replace
+`gpt-6-astra` and `gpt-6.1-sol`. Both are restricted catalog routes.
+
+To refresh the catalog, hold the updater lock (`/var/lib/nori-updater/update.lock`) and back up
+`openclaw.json`, `router-console.json` and the Magpie config directory under
+`/var/lib/nori-updater/config-backups/`. Run the Magpie CLI with the same `HOME` and `XDG_*`
+directories as the running gateway, under `runtime/magpie/{home,config,cache,state,data,run}`.
+Setting `HOME` alone writes a stray config tree.
+
+1. `magpie provider refresh <provider>` fetches the vendor's current list.
+2. `magpie provider models <provider> +<new-model>` exposes a replacement. Magpie serves it
+   immediately.
+3. Point the Console policy at the new model and save. Then run
+   `magpie provider models <provider> -<old-model>`, refresh the Console and save again. The
+   catalog routes then drop the removed model.
+4. Check `/v1/models` with the router key, make one small request to each new model, and send
+   one test mention.
+
+Do not set a Magpie `provider fallback` on a routed provider. The Console catalog
+(`readMagpieCatalog`) marks every model of such a provider `hasFallback`, and `compileCatalog`
+excludes them from routing.
