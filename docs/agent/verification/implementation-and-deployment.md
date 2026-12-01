@@ -99,8 +99,8 @@ Third review (`3210fd9` approved; non-blocking fixes, 11:24–11:34 PST):
 1. **Fixed: the floor advances before the verdict.** The busy-period floor now advances at the verdict, before the turn starts, not only at `runStarted`.
    - A busy period ends after 5 min idle, up from 30 s. A queued turn slow to reach prompt build stays cancelled, as N4 requires, while a dropped record no longer cancels a much later direct turn, as F1 requires.
    - Tested: a dropped `.030`, a stop, 10 minutes idle, then a direct `.060` that runs.
-2. **Fixed: re-runs under a new runId.** A cancelled verdict that never started stays pending for its (session, sender) for 5 minutes. A re-run under a new runId reuses it instead of consuming a post-stop record. `before_agent_run` refusals settle it. Tested.
-   - The re-adoption itself was not probed on the gateway, because forcing a pre-execution retry isn't cheap with the fixture.
+2. **Fixed as defense in depth: re-runs under a new runId.** A cancelled verdict that never started stays pending for its (session, sender) for 5 minutes. A re-run under a new runId reuses it instead of consuming a post-stop record, and `before_agent_run` refusals settle it. Tested.
+   - The fourth review established that on 11.13 re-adoption under a new runId never happens after prompt build. Every retry-before-execution path fires earlier (`followup-turn-execution.ts`, `queue/drain.ts:323-356`), and after `followup-runner.ts:293` sets `executionEntered` a failure is final (`:478-486`).
 3. **Fixed: dropped records.** Records below the current floor no longer keep a cutoff alive. Tested within finding 1.
 4. **Documented: per-session caps.** The 64-record and 16-cutoff caps per session are now listed as fail-open limits.
 5. **Fixed: fallback cap.** The `routeReply` fallback is capped at 10 minutes even without `agent_end`. Tested.
@@ -108,6 +108,19 @@ Third review (`3210fd9` approved; non-blocking fixes, 11:24–11:34 PST):
 7. **Fixed:** a stale "active embedded run" comment.
 
 Checks: 11:33–11:34 PST. `pnpm check` passed. `pnpm test`: 2227 tests, 2195 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop`, with the new write-shape assertion, and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 22 tests.
+
+Fourth review (`40298f6` approved; non-blocking fixes, 11:50–11:52 PST):
+1. **Fixed: the busy period ends after 30 min idle (was 5 min).** 11.13's preflight compaction runs before a queued turn's prompt build and can take up to 30 min (`compaction-safety-timeout.ts`). Only turns without an exact Slack ID are affected, and the cost is at most one extra cancel notice. Tested: a 25-minute compaction is still cancelled, and past 30 minutes the turn runs (fail-open limit).
+2. **Fixed: stalled-turn recovery.**
+   - A dedicated recovery run (`internal_system`, `sourceTool: "stalled-turn-recovery"`) of a cancelled turn that delivered nothing is cancelled too: no tools, with the cancelled turn's reply mode.
+   - When the host hands the recovery guidance to the next queued request instead, that request keeps its tools and gets a counter-instruction at prompt build. No public hook can strip the guidance, so this is documented as a prompt-level, fail-open limit.
+   - Tests cover both paths, and the cases left untouched: a recovery for a turn that wasn't cancelled, a cancelled turn whose notice was delivered, and another sender.
+3. **Fixed: collected turns and pending verdicts.** A collected turn reuses only a collected (no-sender) pending verdict, never another sender's. When a same-sender collected prompt reuses a verdict, it also consumes the records it drained. Tested, including the `scope: "session"` same-sender case.
+4. **Docs.** Re-adoption is described as defense in depth, with the evidence above, and the stalled-recovery note is added.
+5. **Docs.** The slow-preparation case for the first turn after idle (`BUSY_START_SLACK_MS`) is listed as a fail-open limit.
+6. **Fixed: verifier ordering.** The verifier also asserts that the direct turn's write comes before that run's prompt build, by comparing it with the fixture's first `before_prompt_build` entry for the session.
+
+Checks: 11:50–11:52 PST, before the rebase. `pnpm check` passed. `pnpm test`: 2230 tests, 2198 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop`, including the ordering assertion, and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 25 tests. All four were re-run with the same results on the head rebased onto `main` `3078449` (#372), 11:53–11:54 PST.
 
 **Owner decision on [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) (2026-12-01 PST): keep the current configuration.** Production keeps 11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`) as an accepted known risk.
 - The original text of a refused message, and any non-member text in the channel or thread, can still reach later prompts through native room history. It arrives without the refusal notice.

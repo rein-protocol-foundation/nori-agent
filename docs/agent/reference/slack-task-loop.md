@@ -191,14 +191,17 @@ So when a turn starts:
   - for a collected turn without a sender, everyone's. Such a turn is cancelled if any of them is in
     scope (fail closed). With the `requester` scope that means it may also carry another member's
     queued message.
-- Only records from the current busy period count, from the first turn after 5 min of idle, allowing for
+- Only records from the current busy period count, from the first turn after 30 min of idle, allowing for
   the trigger message's dispatch-to-run delay. The floor is advanced when that turn's verdict is made,
   before the turn starts.
   - Older records drop out. That covers records truncated or compacted out of history, and messages the
     host refused or dropped after `reply_dispatch` (`acquireDispatchTurn`).
   - Within a busy period, such a record still counts until the cutoff ends.
-  - The 5-minute idle bound separates a queued turn that is slow to reach prompt build (still cancelled,
-    fail closed) from a much later new turn (not cancelled by a stale record).
+  - The 30-minute idle bound separates a queued turn that is slow to reach prompt build (still cancelled,
+    fail closed) from a much later new turn (not cancelled by a stale record). 11.13's preflight compaction
+    runs before a queued turn's prompt build and can take up to 30 minutes (`compaction-safety-timeout.ts`).
+    The longer bound only affects turns without an exact Slack ID (direct turns carry one), and costs at
+    most one extra cancel notice.
 - A cutoff ends once every record it covers has been consumed, or has dropped below the current floor:
   each queued turn has started, or a new busy period has begun. A 6 h cap exists for memory only.
 
@@ -207,12 +210,28 @@ When the verdict is made. On 11.13, `before_prompt_build` runs before `before_ag
 verdict is made in `before_prompt_build`, once per run ID. An attempt retry under the same run ID gets the
 same verdict. `before_agent_run` decides only if no prompt build did.
 
-11.13 can also re-adopt a queued turn under a new run ID (`queue/drain.ts` retries before execution;
-`source-turn-id.ts` notes that a queued turn's run ID can change). So a cancelled verdict stays pending for
-its session and sender until that run starts, is refused at admission, ends, or 5 minutes pass. The
-sender's next turn without an exact Slack ID reuses it, failing closed, instead of consuming another
-record. This was not probed on the gateway, because forcing a pre-execution retry is not cheap with the
-verifier fixture.
+Defense in depth: on 11.13 a queued turn is not re-adopted under a new run ID after its prompt build.
+- Every retry-before-execution path fires earlier (`followup-turn-execution.ts`, `queue/drain.ts`
+  lines 323–356).
+- After `followup-runner.ts` sets `executionEntered` (line 293), a failure is final (lines 478–486).
+
+Still, a cancelled verdict stays pending for its session and sender until that run starts, is refused at
+admission, ends, or 5 minutes pass. If that sender's next turn has no exact Slack ID, it reuses the pending
+verdict instead of consuming another record (fail closed). A collected turn reuses only a collected
+pending verdict, never another sender's. When a collected prompt reuses a verdict, it also consumes the
+queued records it drained.
+
+Stalled-turn recovery (`stalled-turn-recovery.ts`). A cancelled turn can stall before any output. 11.13
+then answers it from the transcript in one of two ways:
+- **A dedicated recovery run.** The run is `internal_system`, with `sourceTool: "stalled-turn-recovery"`
+  and native tools. Within 30 minutes of a cancelled turn that delivered nothing, that run is cancelled
+  too: no tools, and it carries the cancelled turn's reply (the notice, or silence).
+- **A handoff.** The host appends `STALLED_TURN_GUIDANCE` as a runtime instruction to the next queued
+  request. That request is real and keeps its tools. No public hook can strip the instruction, so
+  rein-acp adds a counter-instruction at prompt build: do not continue the cancelled request.
+  - This applies when the prompt carries the guidance text, or when the same sender's cancelled turn
+    ended without output.
+  - It is a prompt-level mitigation only; see the fail-open limits.
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
@@ -249,9 +268,15 @@ Fail-open limits:
 - A queued turn that has not started within 6 h (the memory cap) runs.
 - Each session keeps its last 64 records and 16 cutoffs. With more traffic or more stops in one busy
   period, the oldest are dropped, which can end a cutoff early.
-- A queued turn that reaches prompt build more than 5 minutes after the session went idle starts a new
+- A queued turn that reaches prompt build more than 30 minutes after the session went idle starts a new
   busy period, so its pre-stop record no longer counts.
+- Slow preparation of the first turn after idle. Records dispatched more than `BUSY_START_SLACK_MS` (the
+  8 s membership timeout plus 5 s) before that first turn's verdict fall below the new floor. If that
+  turn's preparation is that slow, a message queued meanwhile and stopped during that turn is not
+  cancelled.
 - A cancelled verdict pending re-adoption is kept for 5 minutes.
+- A stalled cancelled turn's guidance, handed to the sender's next real request, is countered only in
+  the prompt. That turn keeps its tools.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 
@@ -275,7 +300,7 @@ Limits:
 - If 11.13 stores a steered message without its Slack ID, the steering sender's next message after the
   stop is cancelled with the notice once (fail closed).
 - A record whose message 11.13 dropped from the queue can cancel that sender's next turn without an exact
-  Slack ID, but only within the same busy period: once 5 minutes of idle start a new period, it drops out
+  Slack ID, but only within the same busy period: once 30 minutes of idle start a new period, it drops out
   and no longer keeps the cutoff alive.
 
 **Delivery target check.** `rein_task` checks the invocation's `deliveryContext`, not only the session

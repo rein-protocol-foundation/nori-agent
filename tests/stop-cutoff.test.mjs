@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createStopCutoff, STOP_CUTOFF_NOTICE, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY, STOP_CUTOFF_IDLE_MS, STOP_CUTOFF_MAX_MS,
-  STOP_CUTOFF_REPLY_GRACE_MS, STOP_CUTOFF_REPLY_MAX_MS, STOP_CUTOFF_PENDING_MS, COLLECTED_PROMPT_TITLE } from '../plugins/rein-acp/stop-cutoff.mjs';
+  STOP_CUTOFF_REPLY_GRACE_MS, STOP_CUTOFF_REPLY_MAX_MS, STOP_CUTOFF_PENDING_MS, COLLECTED_PROMPT_TITLE, STALLED_TURN_GUIDANCE_MARKER } from '../plugins/rein-acp/stop-cutoff.mjs';
 import { validateAcpConfig, validateStopCutoff, STOP_CUTOFF_DEFAULTS } from '../plugins/rein-acp/runtime.mjs';
 
 // #330 item 2: human turns queued before "@Nori stop" are cancelled by rein-acp itself. Shapes follow the
@@ -41,8 +41,8 @@ function harness({ options, authorize = async source => members.has(source.sende
      * A turn in the host's order. `ran` lists message IDs already stored in history; `promptBuild: false`
      * skips before_prompt_build (the before_agent_run fallback). Returns whether the turn was cancelled.
      */
-    async turn(runId, senderId, { ran = stored, collected = false, promptBuild = true, trigger = 'user', prompt = 'p', written, start = true } = {}) {
-      const ctx = { runId, sessionKey, agentId: 'main', trigger, ...(collected ? {} : { senderId }) };
+    async turn(runId, senderId, { ran = stored, collected = false, promptBuild = true, trigger = 'user', prompt = 'p', written, start = true, provenance } = {}) {
+      const ctx = { runId, sessionKey, agentId: 'main', trigger, ...(collected ? {} : { senderId }), ...(provenance ? { inputProvenance: provenance } : {}) };
       const event = { prompt, messages: ran.map(id => ({ role: 'user', content: 'x', __openclaw: { transport: { channel: 'slack', messageId: id } } })) };
       // 11.13 writes the turn's user message (before_message_write) just before its prompt build.
       if (written !== undefined) cutoff.messageWritten({ message: { role: 'user', __openclaw: { transport: written ? { messageId: written } : undefined } } },
@@ -367,14 +367,14 @@ test('#330 every human turn consumes its record even without a cutoff (queued tu
   assert.equal(await h.turn('run-b3', 'UBOB0001'), false, 'and Bob\'s resend runs');
 });
 
-test('#330 F1: the busy-period floor advances at the verdict, so a dropped record does not cancel a direct turn after a long idle', async () => {
+test('#330 F1: the busy-period floor advances at the verdict, so a dropped record does not cancel a direct turn after 30+ min idle', async () => {
   const h = harness();
   h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
   // Alice's 1000.030 is dropped by the host (recorded, never run); she stops Carol's run.
   h.dispatched('UALICE01', '1000.030');
   h.stop('UALICE01', '1000.040'); h.end('run-c');
-  // Ten minutes idle, then her direct 1000.060 arrives; the host wrote no Slack ID this time.
-  h.advance(10 * 60_000);
+  // More than the 30-minute idle bound, then her direct 1000.060 arrives; the host wrote no Slack ID this time.
+  h.advance(31 * 60_000);
   h.dispatched('UALICE01', '1000.060');
   assert.equal(await h.turn('run-a', 'UALICE01'), false, 'not cancelled by the dropped 1000.030');
   // F3: the dropped record is below the new floor, so it no longer keeps the cutoff alive.
@@ -418,6 +418,84 @@ test('#330 F5: without agent_end the routeReply fallback still ends after its ca
   assert.equal(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'much later' }, sessionKey }, { sessionKey, senderId: 'UALICE01' }), undefined);
 });
 
+test('#330 item 1: a queued pre-stop turn behind a long preflight compaction (under 30 min) is still cancelled', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  // 11.13 compacts for 25 minutes before Alice's queued turn reaches prompt build.
+  h.advance(25 * 60_000);
+  assert.equal(await h.turn('run-a', 'UALICE01'), true);
+  // Past the 30-minute idle bound the same turn would run (documented fail-open limit).
+  const late = harness();
+  await late.busy();
+  late.stop('UALICE01', '1000.040'); late.end('run-c');
+  late.advance(31 * 60_000);
+  assert.equal(await late.turn('run-a', 'UALICE01'), false);
+});
+
+test('#330 item 2: stalled-turn recovery of a cancelled turn is cancelled too; a handed-off guidance is neutralised', async () => {
+  const recovery = { kind: 'internal_system', sourceTool: 'stalled-turn-recovery' };
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  assert.equal(await h.turn('run-a', 'UALICE01'), true);
+  // Alice's cancelled turn stalls before any output; 11.13 queues a transcript-only recovery run.
+  h.end('run-a');
+  assert.equal(await h.turn('run-r', undefined, { collected: true, provenance: recovery, prompt: 'Your previous turn was interrupted. ...' }), true);
+  assert.deepEqual(h.builds.get('run-r').toolsAllow, []);
+  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }).block, true);
+  // The cancelled turn's notice never went out, so the recovery's reply carries it once.
+  assert.deepEqual(h.cutoff.replyPayloadSending({ runId: 'run-r', kind: 'final', payload: { text: 'Continuing the change…' }, sessionKey }, {}),
+    { payload: { text: STOP_CUTOFF_NOTICE } });
+  // A recovery for a turn that was not cancelled, or whose cancelled notice was delivered, runs normally.
+  const plain = harness();
+  plain.dispatched('UALICE01', '1000.010'); await plain.turn('run-a', 'UALICE01', { ran: [] }); plain.end('run-a');
+  assert.equal(await plain.turn('run-r', undefined, { collected: true, provenance: recovery }), false);
+  const delivered = harness();
+  await delivered.busy();
+  delivered.stop('UALICE01', '1000.040'); delivered.end('run-c');
+  assert.equal(await delivered.turn('run-a', 'UALICE01'), true);
+  delivered.cutoff.replyPayloadSending({ runId: 'run-a', kind: 'final', payload: { text: 'x' }, sessionKey }, {});
+  delivered.end('run-a');
+  assert.equal(await delivered.turn('run-r', undefined, { collected: true, provenance: recovery }), false);
+  // Handoff: 11.13 attaches the guidance to Alice's next queued request (her post-stop message) instead.
+  const handoff = harness();
+  await handoff.busy();
+  handoff.stop('UALICE01', '1000.040'); handoff.dispatched('UALICE01', '1000.050'); handoff.end('run-c');
+  assert.equal(await handoff.turn('run-a', 'UALICE01'), true);
+  handoff.end('run-a');
+  assert.equal(await handoff.turn('run-a2', 'UALICE01', { prompt: `new request\n${STALLED_TURN_GUIDANCE_MARKER} and any newer message.` }), false,
+    'her new request is real and keeps its tools');
+  assert.equal(handoff.builds.get('run-a2').toolsAllow, undefined);
+  assert.match(handoff.builds.get('run-a2').prependContext, /cancelled by a stop.*do not continue, retry or investigate it/s);
+  assert.equal(handoff.cutoff.beforeToolCall({ runId: 'run-a2' }), undefined);
+  // Bob's unrelated turn is not touched.
+  handoff.dispatched('UBOB0001', '1000.060');
+  await handoff.turn('run-b2', 'UBOB0001', { ran: ['1000.010'] });
+  assert.equal(handoff.builds.get('run-b2'), undefined);
+});
+
+test('#330 item 3: a collected turn never reuses another sender\'s pending verdict; a same-sender collected prompt reuses its own', async () => {
+  const h = harness();
+  h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
+  h.dispatched('UALICE01', '1000.020'); h.dispatched('UBOB0001', '1000.030');
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  // Alice's queued turn is cancelled but has not started (pending).
+  assert.equal(await h.turn('run-a', 'UALICE01', { start: false }), true);
+  // A mixed collected turn carrying Bob's message: requester scope, Bob did not stop. Not cancelled.
+  assert.equal(await h.turn('run-x', undefined, { collected: true }), false);
+  // scope "session": Alice's own same-sender collected prompt reuses her pending verdict.
+  const s2 = harness({ options: { scope: 'session' } });
+  s2.dispatched('UCAROL01', '1000.010'); await s2.turn('run-c', 'UCAROL01', { ran: [] }); s2.stored.push('1000.010');
+  s2.dispatched('UALICE01', '1000.020'); s2.dispatched('UALICE01', '1000.030');
+  s2.stop('UCAROL01', '1000.040'); s2.end('run-c');
+  assert.equal(await s2.turn('run-a', 'UALICE01', { start: false }), true);
+  assert.equal(await s2.turn('run-a-collected', 'UALICE01', { prompt: `${COLLECTED_PROMPT_TITLE}\n---\nQueued #1\nx` }), true);
+  // Her post-stop message is still hers to run.
+  s2.dispatched('UALICE01', '1000.050');
+  assert.equal(await s2.turn('run-a2', 'UALICE01'), false);
+});
+
 test('#330 index.ts wires the stop cutoff ahead of rein-run-stop, in prompt build first, with one reply hook', () => {
   const source = readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8');
   const runStop = readFileSync(new URL('../plugins/rein-run-stop/index.ts', import.meta.url), 'utf8');
@@ -429,7 +507,7 @@ test('#330 index.ts wires the stop cutoff ahead of rein-run-stop, in prompt buil
     /api\.on\('reply_dispatch', event => \{ stopCutoff\.stopReachedDispatch\(event\); \}, \{ priority: STOP_SEEN_PRIORITY, eligibleDispatchKinds: \['agent'\] \}\)/,
     /stopCutoff\.reachedDispatch\(event\); \}, \{ priority: -1001, eligibleDispatchKinds: \['agent'\] \}\)/,
     // before_prompt_build decides first, before any other prompt work.
-    /api\.on\('before_prompt_build', async \(event, ctx\) => \{\n(\s+\/\/.*\n)+\s+const cancelled = ctx\.agentId === config\.channel\.agentId \? await stopCutoff\.beforePromptBuild\(event, ctx\) : undefined;\n\s+if \(cancelled\) return cancelled;/,
+    /api\.on\('before_prompt_build', async \(event, ctx\) => \{\n(\s+\/\/.*\n)+\s+const stopped = ctx\.agentId === config\.channel\.agentId \? await stopCutoff\.beforePromptBuild\(event, ctx\) : undefined;\n\s+if \(stopped\?\.toolsAllow\) return stopped;/,
     /await stopCutoff\.beforeAgentRun\(event, ctx\);\n\s+const admitted = await runtime\.beforeAgentRun\(event, ctx\);/,
     /const stopped = stopCutoff\.beforeToolCall\(ctx\);\n\s+if \(stopped\) return stopped;/,
     /isAbortRequestText: text => isAbortRequestText\(text\)/, /stopCutoff\.runEnded\(ctx\); \}\);/])

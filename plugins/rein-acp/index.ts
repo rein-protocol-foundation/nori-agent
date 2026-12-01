@@ -163,12 +163,14 @@ export default definePluginEntry({
       api.on('before_prompt_build', async (event, ctx) => {
         // #330: on 11.13 this runs before before_agent_run, so the stop-cutoff verdict is made here, once per run.
         // A turn queued before a stop gets only its cancellation instruction and no tools.
-        const cancelled = ctx.agentId === config.channel.agentId ? await stopCutoff.beforePromptBuild(event, ctx) : undefined;
-        if (cancelled) return cancelled;
+        const stopped = ctx.agentId === config.channel.agentId ? await stopCutoff.beforePromptBuild(event, ctx) : undefined;
+        if (stopped?.toolsAllow) return stopped;
         const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, ctx);
         // A stale continuation review wake (#350) also narrows the tool surface to none.
-        return extra ? { ...base, ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
+        const merged = extra ? { ...base, ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
           prependContext: [base?.prependContext, extra.prependContext].filter(Boolean).join('\n') } : base;
+        // A real request handed a cancelled turn's stalled-recovery guidance keeps its tools, with a counter-instruction.
+        return stopped ? { ...merged, prependContext: [stopped.prependContext, merged?.prependContext].filter(Boolean).join('\n') } : merged;
       });
       // #330: the user turn 11.13 writes just before a turn's prompt build carries its Slack ID (direct turns);
       // the stop cutoff only notes it and never changes or blocks the write.

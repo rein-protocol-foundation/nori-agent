@@ -24,7 +24,7 @@
 //   the turn's Slack ID (a direct turn; 11.13 writes a queued follow-up under the host's source-turn hash
 //   instead), otherwise the sender's oldest (follow-ups drain in order). A same-sender collected prompt takes
 //   all of that sender's records; a collected turn without a sender (queue/drain.ts) takes everyone's;
-// - only records dispatched in the stopped run's busy period (since the session was last idle for 5 min,
+// - only records dispatched in the stopped run's busy period (since the session was last idle for 30 min,
 //   allowing the first message's dispatch-to-run latency) count, so older records lost to history
 //   truncation, or refused by the host after reply_dispatch, cannot match;
 // - a turn is cancelled if a record it took is covered by a verified cutoff in scope (fail closed for a
@@ -51,21 +51,32 @@
 // check removes that cutoff alone); an ambiguous turn is cancelled. Identity comes only from host fields.
 // Fail-open limits: a restart drops every record and cutoff (memory only); the 6 h cap ends a cutoff whose
 // queued turns have not started by then; each session keeps its last 64 records and 16 cutoffs; a queued turn
-// reaching prompt build more than 5 min after the session went idle starts a new busy period.
+// reaching prompt build more than 30 min after the session went idle starts a new busy period; slow preparation of
+// the first turn after idle (over BUSY_START_SLACK_MS) drops records dispatched meanwhile below the floor; a stalled
+// cancelled turn's guidance handed to the sender's next real request is countered only in the prompt.
 import { DEVELOPMENT_AUTH_TIMEOUT_MS, developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { taskChannels, STOP_CUTOFF_DEFAULTS } from './runtime.mjs';
 
 export const STOP_CUTOFF_PRIORITY = 1001;
 export const STOP_SEEN_PRIORITY = 10_000;
 // A busy period ends after this much idle. Long enough that a queued turn slow to reach prompt build stays in
-// the stopped period (fail closed), short enough that a dropped record does not cancel a much later turn.
-export const STOP_CUTOFF_IDLE_MS = 5 * 60_000;
+// the stopped period (fail closed): 11.13's preflight compaction runs before a queued turn's prompt build and may
+// take up to 30 min (compaction-safety-timeout.ts). Only turns without an exact Slack ID pay for it, and at
+// most with one extra cancel notice.
+export const STOP_CUTOFF_IDLE_MS = 30 * 60_000;
+// 11.13's stalled-turn recovery (stalled-turn-recovery.ts): a dedicated rerun of a stalled turn, or guidance
+// attached to the next queued request. Within this window after a cancelled turn that delivered nothing, a
+// recovery run is cancelled too, and a handed-off guidance is neutralised.
+export const STALLED_RECOVERY_SOURCE = 'stalled-turn-recovery';
+export const STALLED_TURN_GUIDANCE_MARKER = "Your previous turn was interrupted. Continue the user's request from the transcript";
+export const STOP_CUTOFF_RECOVERY_MS = 30 * 60_000;
 // Hard cap for memory only: a cutoff otherwise ends once every record it covers has been consumed.
 export const STOP_CUTOFF_MAX_MS = 6 * 3_600_000;
 export const STOP_CUTOFF_REPLY_GRACE_MS = 30_000;
 // The routeReply fallback never outlives this, even when agent_end is missed.
 export const STOP_CUTOFF_REPLY_MAX_MS = 10 * 60_000;
-// A cancelled verdict whose run never started (e.g. re-adopted under a new runId) is reused this long.
+// A cancelled verdict whose run never started is reused this long (defense in depth: on 11.13 re-adoption under a
+// new runId happens only before prompt build, followup-runner.ts executionEntered / drain.ts retries).
 export const STOP_CUTOFF_PENDING_MS = 5 * 60_000;
 export const COLLECTED_PROMPT_TITLE = '[Queued messages while agent was busy]';
 export const STOP_CUTOFF_NOTICE = '已被 stop 取消，如仍需要请重发';
@@ -76,6 +87,9 @@ const PROMPTS = {
   notice: `${CANCELLED} Reply with exactly this one line and nothing else: "${STOP_CUTOFF_NOTICE}"`,
   silent: `${CANCELLED} Reply with exactly NO_REPLY.`,
 };
+const NEUTRALISE_RECOVERY = 'An earlier request in this thread was cancelled by a stop and was interrupted before it answered. ' +
+  'If you are told to continue an interrupted turn or the user\'s request from the transcript, that refers to the cancelled ' +
+  'request: do not continue, retry or investigate it. Answer only this newest message.';
 const SLACK_MENTION = /<[@!][^>]*>/g;
 const nativeId = value => typeof value === 'string' && /^[A-Z][A-Z0-9]{5,31}$/.test(value);
 const stopText = content => typeof content === 'string' ? content.replace(SLACK_MENTION, ' ').replace(/\s+/g, ' ').trim() : '';
@@ -103,9 +117,9 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
   const channels = taskChannels(config), channelIds = channels.map(channel => channel.channelId);
   // records: sessionKey -> dispatched human messages; cutoffs: sessionKey -> every live stop (never replaced).
   const records = new Map(), cutoffs = new Map(), verdicts = new Map(), cancelled = new Map(), byMessage = new Map(), awaitingReply = new Map();
-  const active = new Map(), idle = new Map(), floors = new Map(), lastWrite = new Map(), pendingCancel = new Map();
+  const active = new Map(), idle = new Map(), floors = new Map(), lastWrite = new Map(), pendingCancel = new Map(), neutralise = new Set();
   const senderKey = (sessionKey, senderId) => JSON.stringify([sessionKey, senderId ?? null]);
-  // A new busy period starts at the first turn after 5 min idle: records dispatched before it (allowing the
+  // A new busy period starts at the first turn after 30 min idle: records dispatched before it (allowing the
   // trigger message's dispatch-to-run latency) are never candidates, even if history no longer shows them.
   // Advanced at the verdict, which runs before the turn starts, and again at runStarted.
   const advanceFloor = (sessionKey, now) => {
@@ -172,8 +186,26 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     lastWrite.delete(sessionKey);
     // A new turn in the session: an earlier cancelled turn's reply (routeReply, no runId) is no longer awaited.
     if (awaitingReply.get(sessionKey)?.runId !== ctx.runId) awaitingReply.delete(sessionKey);
+    // Stalled-turn recovery of a cancelled turn that delivered nothing: an internal_system rerun from the
+    // transcript, with native tools. It is cancelled too, with the cancelled turn's reply mode (that turn's
+    // notice never went out).
+    const undelivered = [...cancelled.values()].filter(run => run.sessionKey === sessionKey && run.runId !== ctx.runId &&
+      !run.delivered && !run.recovery && now - run.at < STOP_CUTOFF_RECOVERY_MS);
+    if (ctx.inputProvenance?.kind === 'internal_system' && ctx.inputProvenance?.sourceTool === STALLED_RECOVERY_SOURCE) {
+      const source = undelivered.at(-1);
+      if (!source) return false;
+      cancelled.set(ctx.runId, { runId: ctx.runId, sessionKey, at: now, mode: source.mode, replied: false, recovery: true,
+        senderIds: new Set(source.senderIds), messageIds: [], taken: [] });
+      log('recovery_cancelled', { sessionKey, runId: ctx.runId, source: source.runId });
+      return true;
+    }
     const human = humanShaped(ctx), collected = collectedTurn(ctx);
     if (!human && !collected) return false;
+    // 11.13 may hand the recovery guidance to the next queued request instead: that turn is a real request and
+    // keeps its tools, but is told not to continue the cancelled one.
+    // Either the prompt carries the host's guidance, or the same sender's cancelled turn ended without output.
+    if (undelivered.length && ((typeof event?.prompt === 'string' && event.prompt.includes(STALLED_TURN_GUIDANCE_MARKER)) ||
+        undelivered.some(run => run.ended && run.senderIds.has(ctx.senderId)))) neutralise.add(ctx.runId);
     advanceFloor(sessionKey, now);
     // Every human turn consumes its own record, cutoff or not: the exact one when the host wrote its Slack ID,
     // otherwise the sender's oldest (follow-ups drain in order). A same-sender collected prompt
@@ -185,11 +217,14 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     // Fail closed: the same queued turn re-run under a new runId (queue/drain.ts retries, source-turn-id.ts)
     // must not consume another record. A cancelled verdict that never started is reused instead.
     for (const [key, run] of pendingCancel) if (now - run.at >= STOP_CUTOFF_PENDING_MS) pendingCancel.delete(key);
-    const pending = exact ? undefined : collected ? [...pendingCancel.values()].find(run => run.sessionKey === sessionKey)
-      : pendingCancel.get(senderKey(sessionKey, ctx.senderId));
+    // A collected turn reuses only a collected (no-sender) pending verdict, never another sender's.
+    const pending = exact ? undefined : pendingCancel.get(senderKey(sessionKey, collected ? undefined : ctx.senderId));
     if (pending) {
       pendingCancel.delete(senderKey(sessionKey, pending.pendingSender));
-      return markCancelled(ctx, pending.taken, now, collected, 'reused');
+      // A collected prompt also carries the other queued messages it drained: consume them with it.
+      const drained = collected ? open : sameSenderCollected ? own : [];
+      for (const item of drained) item.consumed = true;
+      return markCancelled(ctx, [...new Set([...pending.taken, ...drained])], now, collected, 'reused');
     }
     const taken = collected ? open : exact ? [exact] : sameSenderCollected ? own : own.slice(0, 1);
     for (const item of taken) item.consumed = true;
@@ -230,6 +265,7 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     return entry.result;
   };
   const enforce = (run, event) => {
+    run.delivered = true;
     if (run.mode === 'silent') return { cancel: true, reason: 'Turn cancelled by a stop (silent).' };
     if (event?.kind !== 'final' || run.replied || !textOnly(event.payload)) return { cancel: true, reason: 'Turn cancelled by a stop; one notice only.' };
     run.replied = true;
@@ -282,7 +318,9 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     },
     /** before_prompt_build of the controller agent (runs first on 11.13): no tools and only the cancellation prompt. */
     async beforePromptBuild(event, ctx) {
-      return await decide(event, ctx) ? { toolsAllow: [], prependContext: PROMPTS[cancelled.get(ctx.runId).mode] } : undefined;
+      if (await decide(event, ctx)) return { toolsAllow: [], prependContext: PROMPTS[cancelled.get(ctx.runId).mode] };
+      // Not cancelled, but handed a cancelled turn's recovery guidance: a counter-instruction (prompt-level only).
+      if (neutralise.has(ctx?.runId)) return { prependContext: NEUTRALISE_RECOVERY };
     },
     /** before_agent_run of the controller agent: the fallback when no prompt build decided this run. */
     beforeAgentRun: (event, ctx) => decide(event, ctx),
@@ -330,6 +368,9 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     runRefused: ctx => settle(ctx),
     runEnded(ctx) {
       settle(ctx);
+      neutralise.delete(ctx?.runId);
+      const ended = cancelled.get(ctx?.runId);
+      if (ended) ended.ended = true;
       // The cancelled turn's routeReply may still be delivered briefly after it ends; then it is no longer awaited.
       const waiting = awaitingReply.get(ctx?.sessionKey);
       if (waiting?.runId === ctx?.runId) waiting.until = clock() + STOP_CUTOFF_REPLY_GRACE_MS;
