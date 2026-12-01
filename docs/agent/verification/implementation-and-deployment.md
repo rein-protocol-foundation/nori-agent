@@ -34,7 +34,7 @@ Cutover:
 Recurring process: [Updating OpenClaw → Recurring updates](../runbooks/upstream.md#recurring-updates-295). Monthly bumps to the extended-stable line, with a per-bump diff report, a deploy checklist and a cost table.
 
 Follow-ups:
-- #319 item 1: the `verify-director-acp` progress turn still runs with `continue-on-error`.
+- #319 item 1: the code was fixed by #324; #340 brought back a stale `continue-on-error` on `verify-director-acp`, which #355 removes.
 - #329 and #330 (#296 area).
 - #343: rein-lark-workspace passthrough and dispatcher aliases.
 - Automating the upstream watch and `update-openclaw.mjs --extended-stable/--report` (#357).

@@ -60,7 +60,7 @@
 定期流程：见 [Updating OpenClaw → Recurring updates](../runbooks/upstream.md#recurring-updates-295)。每月跟进 extended-stable 线，每次升级附差异报告、部署检查清单和成本表。
 
 后续事项：
-- #319 第 1 项：`verify-director-acp` 的进度轮次仍以 `continue-on-error` 运行。
+- #319 第 1 项：代码已由 #324 修复；#340 合并时误把 `verify-director-acp` 的 `continue-on-error` 带回，#355 将其删除。
 - #329、#330（#296 范围）。
 - #343：rein-lark-workspace 透传与 dispatcher 别名。
 - 上游观察和 `update-openclaw.mjs --extended-stable/--report` 的自动化（#357）。
