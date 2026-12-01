@@ -24,7 +24,12 @@
 - 复查评审（02:39 PST）又发现两处，02:40 PST 修复（`d5a9139`）；第三次评审（Claude Opus 5.5 High，02:47 PST）确认两处修复正确，并按其测试建议改为在带超时的子进程中经 `controller_drift` 测试 FIFO 竞态，并直接断言读取上限：`lstat` 与 `open` 之间文件被换成 FIFO 可能阻塞，现以 `O_NOFOLLOW | O_NONBLOCK` 打开并校验描述符；必需的 reporter 两处都缺失，或存在不可读来源时，建议人工检查而非重新安装。
 - 修复后 fixture 测试共 97 项通过，`node scripts/check.mjs` 通过。
 
-下一步：评审合并后，经协调线程同意且无活跃事务时，持 `update.lock` 备份 `/opt/nori-updater`，并从部署 checkout 安装 `nori-update.py`、`nori_storage.py`、`nori-report.py`；确认 `status.json` 无 `controllerDrift`，待发报告 `a60b6551` 送达。再做一次线上纯文档合并，确认 journal 出现 `"mode": "documentation_sync"` 且 `nori-slack` 未停止。#282 修复部署前保持 main 冻结。
+合并后（12 月 1 日，PST）：#321 以 `2479f44` 合并，与 #334、#336 一起以 `bcd2fdf` 部署。这是旧控制器的最后一次完整部署，04:38:05 结束。
+- **步骤 1（04:38:53）：** 持 `update.lock` 的 `flock` 安装 `nori-update.py`（`72e05a76…`）与 `nori-report.py`（`83c9df5d…`）到 `/opt/nori-updater`。安装前检查：无事务、status 为 `bcd2fdf` 的 `updated`、checkout 干净且位于 `bcd2fdf`、文件哈希与 git 一致。`nori_storage.py`、`nori-webhook.py` 本已一致。备份位于 `/opt/nori-updater/before-287-20261201/`；回滚在同一锁内重新安装这两个文件，无需重启。全程无重启（`nori-slack` PID 1838104 不变），`check-token-burn.sh 15` OK，0 token。首次尝试在做任何改动前停止：线上 checkout 是浅克隆，无法证明 `2479f44` 为祖先；脚本已改为校验精确 SHA 与文件哈希。
+- **步骤 2：** 已安装控制器对线上 checkout 的 `controller_drift` 返回 `{}`（只读）。报告 `a60b6551` 于 04:39:53 送达；`bcd2fdf` 的报告 `af7b90b2` 同样因摘要 2001 码元（PR #334）卡住，于 04:39:55 送达。两份均在安装后报告器第一次运行时送达。
+- **步骤 3：** 本记录本身就是线上纯文档合并验收。验收标准：journal 出现 `"decision": {"mode": "documentation_sync"}` 且状态为 `source_synced`，`nori-slack` 的 PID 与 `ActiveEnterTimestamp` 不变。结果记录在 #287 的后续说明中。
+
+原计划：评审合并后，经协调线程同意且无活跃事务时，持 `update.lock` 备份 `/opt/nori-updater`，并从部署 checkout 安装 `nori-update.py`、`nori_storage.py`、`nori-report.py`；确认 `status.json` 无 `controllerDrift`，待发报告 `a60b6551` 送达。再做一次线上纯文档合并，确认 journal 出现 `"mode": "documentation_sync"` 且 `nori-slack` 未停止。#282 修复部署前保持 main 冻结。
 
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上排队的 Slack 后续消息（#319 第 1 项，#296 生产拦截）
 
