@@ -2,7 +2,7 @@
 
 ## November 30, 2026 (PST) · Quota exhaustion no longer holds a turn on the same model
 
-#281 (tracking #265), owner Claude Opus 5.5. **Fix verified locally and against the live quota. Not deployed:** main is frozen until #284 lands, and nori-slack restarts wait for #282.
+#281 (tracking #265), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #286 was squash-merged as `0c1507e` at 19:24:36 PST after independent reviews and green CI. It was the first merge after the #284 freeze lifted. The updater deployed it with one nori-slack restart at 19:27:06 PST; [acceptance evidence](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026).
 
 Cause: when a member is out of its allowance, Magpie answers 429 with a `Retry-After` set to the end of its rest. Neither rein-router's included-quota rule nor OpenClaw's long-window rule matched Bailian's "token-plan 1-month quota has been exhausted". With no model fallback configured, OpenClaw waited out that floor on the same model, 28–49 minutes that afternoon (PST), until the 630-second lane timed out. Turns then ended with no reply: the first `command_lane_task_timeout` in the gateway log is at 14:31:52 PST; #281 dates the outage from about 14:42 PST.
 
@@ -13,7 +13,7 @@ Checks:
 - `tests/subscription-quota-native.test.mjs` runs the pinned OpenClaw classifier and retry controller. The live November 30 error reproduces `delayMs=2969000` unpatched. With the fix, the retry is declined in under 1 second, with or without a configured fallback. A 2-second throttle still retries after 2000 ms.
 - Live probe on OCI, 18:33 PST: run under the updater lock, with a temporary Magpie key scoped to `bailian-token-plan/deepseek-v4.1-flash` (removed afterwards; key set matched the backup). OpenClaw's own transport got a 429 from live Magpie in 653 ms: `Retry-After: 912416 seconds`, until December 11 08:00 PST. Unpatched, the controller would wait 912416000 ms. With the fix it declined in 0 ms, as `rate_limit`.
 
-Remaining acceptance: merge after the freeze lifts, deploy in #282's single restart, then send one `[验收测试 #281]` turn on a Bailian route and capture gateway logs showing no `transient same-model retry` and no `command_lane_task_timeout`. Revert #280's stopgap only after the Token Plan resets (2026-12-11 08:00 PST) and a live Bailian reply succeeds, or once the owner approves a `fallbackRoutes` entry.
+Remaining: revert #280's `general` and `research` stopgap only after the Token Plan resets (2026-12-11 08:00 PST) and a live Bailian reply succeeds, or once the owner approves a `fallbackRoutes` entry. #281 owns that revert.
 
 ## December 1, 2026 · Model catalog refresh: Gemini 3.8 Flash quick, GPT 6.2 code
 
