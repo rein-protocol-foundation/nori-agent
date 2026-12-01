@@ -6,6 +6,12 @@ const keys = (value, allowed) => { if (!object(value) || Object.keys(value).some
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value);
 const list = value => Array.isArray(value) && value.length > 0 && value.length <= 64 &&
   value.every(id) && new Set(value).size === value.length;
+export function photonDirectPeer(ctx) {
+  if (ctx.channel !== 'photon' || !/^\+[1-9]\d{6,14}$/.test(ctx.senderId ?? '') ||
+      ctx.sessionKey !== `agent:${ctx.agentId}:photon:${ctx.accountId}:direct:${ctx.senderId}`) return null;
+  return ctx.senderId;
+}
+
 const platformsSupported = ['slack', 'discord', 'feishu'];
 export const isLarkChatId = value => typeof value === 'string' && /^oc_[0-9a-f]{32}$/.test(value);
 export const isLarkSenderId = value => typeof value === 'string' && /^ou_[0-9a-f]{32}$/.test(value);
@@ -75,6 +81,11 @@ export function validateScopedPolicies(raw, routes, globalPaid) {
     if (!Array.isArray(policy.origins) || !policy.origins.length || policy.origins.length > 32) fail();
     const origins = policy.origins.map(origin => {
       keys(origin, ['platform', 'accountId', 'workspaceId', 'channelIds', 'directMessages']);
+      if (origin.platform === 'photon') {
+        if (origin.accountId !== 'default' || !id(origin.workspaceId) || origin.directMessages !== true ||
+            !Array.isArray(origin.channelIds) || origin.channelIds.length !== 0) fail();
+        return { ...origin, channelIds: [] };
+      }
       if (!platformsSupported.includes(origin.platform) || !id(origin.accountId) || !id(origin.workspaceId) || !list(origin.channelIds)) fail();
       if (origin.platform === 'feishu' && !origin.channelIds.every(isLarkChatId)) fail();
       if (origin.directMessages !== undefined &&
@@ -126,11 +137,13 @@ export function resolveScopedPolicy(policies, ctx, { hasAttachments = false, nat
   if (!policy || !ctx.runId || !ctx.sessionId || !ctx.sessionKey || !ctx.senderId ||
       ctx.trigger !== 'user' || (ctx.inputProvenance !== undefined && ctx.inputProvenance.kind !== 'external_user') ||
       (ctx.messageProvider !== undefined && ctx.messageProvider !== ctx.channel) || hasAttachments) return null;
-  const channelId = ctx.channel === 'feishu' ? resolveLarkGroupTurn(ctx) : ctx.channelContext?.chat?.id ?? ctx.chatId;
-  if (!channelId || (ctx.channel !== 'feishu' && ctx.chatId !== undefined && ctx.chatId !== channelId) ||
+  const photonPeer = photonDirectPeer(ctx);
+  if (ctx.channel === 'photon' && !photonPeer) return null;
+  const channelId = photonPeer ?? (ctx.channel === 'feishu' ? resolveLarkGroupTurn(ctx) : ctx.channelContext?.chat?.id ?? ctx.chatId);
+  if (!channelId || (!photonPeer && ctx.channel !== 'feishu' && ctx.chatId !== undefined && ctx.chatId !== channelId) ||
       (ctx.channelContext?.sender?.id !== undefined && ctx.channelContext.sender.id !== ctx.senderId)) return null;
   const origin = policy.origins.find(origin => origin.platform === ctx.channel && origin.accountId === ctx.accountId &&
-    (origin.channelIds.includes(channelId) || (origin.directMessages === true && ctx.channel === 'discord' &&
+    ((photonPeer && origin.directMessages === true) || origin.channelIds.includes(channelId) || (origin.directMessages === true && ctx.channel === 'discord' &&
       /^\d{17,20}$/.test(ctx.senderId) && /^\d{17,20}$/.test(channelId) &&
       ctx.sessionKey === `agent:${ctx.agentId}:discord:${ctx.accountId}:direct:${ctx.senderId}`)));
   if (!origin) return null;

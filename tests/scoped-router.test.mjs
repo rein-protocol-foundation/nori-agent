@@ -373,3 +373,18 @@ test('the Discord community route forwards prompts and messages unchanged', asyn
   assert.equal(forwarded[0].messages, messages);
   assert.deepEqual(messages, original);
 });
+
+test('Photon DMs require an enrolled account and the exact native sender session', () => {
+  const raw = config();
+  raw.scopedPolicies['nori-community'].origins.push({ platform: 'photon', accountId: 'default',
+    workspaceId: 'fixture-project', channelIds: [], directMessages: true });
+  const policies = validateRouterConfig(raw).scopedPolicies;
+  const senderId = '+15550001001';
+  const dm = ctx({ senderId, channel: 'photon', chatId: 'photon:shared',
+    sessionKey: `agent:nori-community:photon:default:direct:${senderId}` });
+  assert.equal(resolveScopedPolicy(policies, dm).primary, 'a');
+  for (const change of [{ senderId: '+15550001002' }, { channel: 'discord' }, { trigger: 'cron' },
+    { accountId: 'another' }, { sessionKey: 'agent:nori-community:main' }])
+    assert.equal(resolveScopedPolicy(policies, { ...dm, ...change }), null);
+  assert.equal(resolveScopedPolicy(validateRouterConfig(config()).scopedPolicies, dm), null);
+});

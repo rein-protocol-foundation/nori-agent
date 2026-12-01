@@ -293,7 +293,8 @@
                     "enum": [
                       "slack",
                       "discord",
-                      "feishu"
+                      "feishu",
+                      "photon"
                     ]
                   },
                   "accountId": {
@@ -306,7 +307,7 @@
                   },
                   "channelIds": {
                     "type": "array",
-                    "minItems": 1,
+                    "minItems": 0,
                     "maxItems": 64,
                     "uniqueItems": true,
                     "items": {
@@ -316,7 +317,7 @@
                   },
                   "directMessages": {
                     "type": "boolean",
-                    "description": "Opt in to Discord DMs whose host session key is scoped to this account and exact authenticated sender. Does not grant Foundation backend membership or channel authority."
+                    "description": "Opt in to Discord or Photon DMs whose host session key is scoped to this account and exact authenticated sender. Does not grant Foundation backend membership or channel authority."
                   }
                 }
               }

@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Photon iMessage routing · December 1, 2026. Owner Codex. Sender-scoped community DMs passed synthetic admission checks. Live reply verification is pending.
+
 SA2 · November 29, 2026. Owner Codex. [PR #255](https://github.com/rein-protocol-foundation/nori-agent/pull/255) adds opt-in, explicit-mention-only Lark development delegation. Synthetic verification passed; rollout and manual acceptance remain pending. This configuration repair does not advance the product milestone. [Evidence](acceptance-evidence.md#lark-internal-development--november-29-2026)
 
 SA2 · November 27, 2026. Owner Codex. Persistent OpenClaw agent creation from the private development channel passed local verification. Production acceptance remains open. [Evidence](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)

@@ -1,4 +1,4 @@
-import { resolveLarkGroupTurn, resolveScopedPolicy, describeScopedPolicies } from './scoped-policy.mjs';
+import { photonDirectPeer, resolveLarkGroupTurn, resolveScopedPolicy, describeScopedPolicies } from './scoped-policy.mjs';
 import { createScopedFallbackStream, createLocalReplyStream } from './scoped-stream.mjs';
 import { aliasToolCallStream, createToolCallIdAliases, restoreToolCallIdsInPayload } from './tool-call-ids.mjs';
 import { createRunBudget, stoppedRunText } from './run-budget.mjs';
@@ -113,7 +113,16 @@ export function assertRuntimeConfig(config, host) {
     }
     for (const origin of config.scopedPolicies[agentId].origins.filter(origin => origin.directMessages)) {
       const bindings = (host.bindings ?? []).filter(binding => binding.agentId === agentId &&
-        binding.match?.channel === 'discord' && binding.match.accountId === origin.accountId);
+        binding.match?.channel === origin.platform && binding.match.accountId === origin.accountId);
+      if (origin.platform === 'photon') {
+        const photon = host.channels?.photon;
+        if (photon?.enabled !== true || photon.projectId !== origin.workspaceId ||
+            photon.dmPolicy !== 'allowlist' || !Array.isArray(photon.allowFrom) || !photon.allowFrom.length ||
+            !photon.allowFrom.every(value => typeof value === 'string' && /^\+[1-9]\d{6,14}$/.test(value)) ||
+            (host.bindings ?? []).filter(b => b.match?.channel === 'photon').length !== 1 ||
+            bindings.length !== 1 || Object.keys(bindings[0].match).length !== 2)
+          throw new Error('rein_router_runtime_invalid: Photon requires an allowlisted project with an exact account binding');
+      }
       if (!bindings.length || bindings.some(binding => binding.session?.dmScope !== 'per-account-channel-peer') ||
           Object.keys(host.session?.identityLinks ?? {}).length)
         throw new Error('rein_router_runtime_invalid: direct messages require sender-scoped native bindings without session aliases');
@@ -456,7 +465,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
         if (limits) {
           try {
             run.usageIdentity = run.native ? nativeUsageIdentity(ctx) :
-              usageIdentity(ctx, run.scopedPlan.workspaceId, resolveLarkGroupTurn(ctx));
+              usageIdentity(ctx, run.scopedPlan.workspaceId, photonDirectPeer(ctx) ?? resolveLarkGroupTurn(ctx));
             usage.admit(run.usageIdentity, limits);
           } catch {
             return { outcome: 'block', reason: 'rein_router_usage_limit',

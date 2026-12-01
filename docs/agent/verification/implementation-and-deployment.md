@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 · Photon direct-message routing
+
+Owner Codex. The community routing policy had no Photon origin. Enroll the allowlisted project in the gateway and router console after the code deploys. Verify a real sender receives a model response. Restore both configuration backups to withdraw the origin.
+
 ## December 1, 2026 (PST) · #264 test-channel follow-up and #369 diagnosis
 
 #264 and #369 (tracking #265), owner Claude Opus 5.5. The owner asked for the skipped acceptance items to be redone in test-only channels.

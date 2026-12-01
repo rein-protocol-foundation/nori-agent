@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## Photon iMessage routing · December 1, 2026
+
+The scoped-router suite passed all 18 tests against the deployed dependency versions in a separate directory. The new case checks exact account and sender session matching, origin enrollment and trigger restrictions. Live delivery is a separate check.
+
 ## rein-router split, test-channel follow-up · December 1, 2026
 
 #264 (tracking #265) and #369, owner Claude Opus 5.5.
