@@ -48,6 +48,7 @@
         }
       },
       "larkDevelopmentGroup": { "type": "string", "pattern": "^oc_[0-9a-f]{32}$", "description": "One mention-only internal Lark group with access to the configured development sandbox. Configure native groups and sender restrictions together." },
+      "larkDevelopmentGroups": { "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "pattern": "^oc_[0-9a-f]{32}$" }, "description": "Mention-only internal Lark groups with access to the configured development sandbox. Use instead of larkDevelopmentGroup, not with it. Configure native groups and sender restrictions together." },
       "scheduleInPublicChannels": { "type": "boolean", "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-scheduling scheduleInPublicChannels. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
       "trustedSlackChannels": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/slackScheduleChannel" }, "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-scheduling trustedSlackChannels. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
       "participationPolicySource": { "type": "string", "enum": ["review-store"], "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-participation policySource. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },

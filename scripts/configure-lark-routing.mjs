@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
-import { projectLarkDevelopmentGroups } from '../plugins/rein-router/lark-development.mjs';
+import { larkDevelopmentGroupIds, projectLarkDevelopmentGroups } from '../plugins/rein-router/lark-development.mjs';
 import { assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
 import { isLarkChatId, isLarkSenderId } from '../plugins/rein-router/scoped-policy.mjs';
 
@@ -90,23 +90,37 @@ export function configureLarkRouting({ original, consoleSettings, workspaceId, c
     consoleSettings: settings };
 }
 
-/** Prepare an opt-in upgrade for an existing dual-account Gateway. */
-export function configureLarkDevelopment(original, groupId) {
+/**
+ * Prepare an opt-in upgrade for an existing dual-account Gateway. `groups` is the complete
+ * list of development groups (or one chat ID). It may add groups to an existing opt-in;
+ * removing one means restoring the previous config.
+ */
+export function configureLarkDevelopment(original, groups) {
   const config = structuredClone(original);
   const router = config.plugins?.entries?.['rein-router']?.config;
-  if (!router?.enabled || (router.larkDevelopmentGroup !== undefined && router.larkDevelopmentGroup !== groupId))
+  const groupIds = Array.isArray(groups) ? [...groups] : [groups];
+  const existing = larkDevelopmentGroupIds(router);
+  if (!router?.enabled || !groupIds.length || new Set(groupIds).size !== groupIds.length ||
+      existing.some(id => !groupIds.includes(id)))
     fail('development_router_conflict');
-  if (!router.larkDevelopmentGroup) {
-    projectLarkDevelopmentGroups(config, groupId);
-    router.larkDevelopmentGroup = groupId;
+  const added = groupIds.filter(id => !existing.includes(id));
+  if (added.length) {
+    projectLarkDevelopmentGroups(config, added, existing);
+    // One group keeps the original single-group field; more use the list.
+    delete router.larkDevelopmentGroup;
+    delete router.larkDevelopmentGroups;
+    if (groupIds.length === 1) router.larkDevelopmentGroup = groupIds[0];
+    else router.larkDevelopmentGroups = [...existing, ...added];
   }
   // A candidate config must also pass the trusted Slack scheduling checks (rein-slack-scheduling, #264).
   { const { schedulingRefused } = assertRuntimeConfig(validateRouterConfig(router), config); if (schedulingRefused) throw new Error(schedulingRefused); }
-  const group = config.channels.feishu.accounts[accountId('internal')].groups[groupId];
-  const existingPrompt = group.systemPrompt;
-  if (existingPrompt !== undefined && typeof existingPrompt !== 'string') fail('development_prompt_invalid');
-  if (!existingPrompt?.includes(developmentGuidance))
-    group.systemPrompt = [existingPrompt, developmentGuidance].filter(Boolean).join('\n\n');
+  for (const groupId of groupIds) {
+    const group = config.channels.feishu.accounts[accountId('internal')].groups[groupId];
+    const existingPrompt = group.systemPrompt;
+    if (existingPrompt !== undefined && typeof existingPrompt !== 'string') fail('development_prompt_invalid');
+    if (!existingPrompt?.includes(developmentGuidance))
+      group.systemPrompt = [existingPrompt, developmentGuidance].filter(Boolean).join('\n\n');
+  }
   return config;
 }
 
@@ -114,7 +128,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [groupId, input, output, ...extra] = process.argv.slice(2);
   try {
     if (!groupId || !input || !output || extra.length) fail('expected_group_id_input_and_new_output');
-    const config = configureLarkDevelopment(JSON.parse(await readFile(input, 'utf8')), groupId);
+    // One chat ID, or a comma-separated list of every development group.
+    const config = configureLarkDevelopment(JSON.parse(await readFile(input, 'utf8')), groupId.includes(',') ? groupId.split(',') : groupId);
     await writeFile(output, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   } catch (error) {
     const message = /^(lark_(routing|development)_[a-z_]+)$/.test(error?.message) ? error.message : 'lark_routing_candidate_failed';

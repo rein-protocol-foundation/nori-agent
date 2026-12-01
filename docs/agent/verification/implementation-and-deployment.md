@@ -1,5 +1,27 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Several Lark development groups (#278 follow-up)
+
+#278 follow-up (tracking #265), owner Claude Opus 5.5. **PR open; not merged or deployed.** The owner decided to open the opt-in for two internal groups, rein-agent-test and nori-development. The coordinator chose to open rein-agent-test first with the single-group field, and to add nori-development with this change.
+
+Change:
+- `larkDevelopmentGroups` (1–4 chat IDs) is the list form. `larkDevelopmentGroup` stays accepted for one group; setting both is refused. `larkDevelopmentGroupIds(config)` reads either field. Router Console refresh preserves both fields (`ROUTER_HOST_POLICIES`).
+- Projection, runtime assertion, source check and tool hook take the list. Each development group needs the whole development tool set and its own mention, scope and community refusal. Every other group must hold none of the development tools.
+- `configureLarkDevelopment(config, groups)` takes the complete list (the CLI takes a comma-separated list). It adds the development tools only to new groups and leaves already opted-in groups unchanged. One group keeps the singular field; two or more use the list. Removing a group is refused (`development_router_conflict`); restore the previous config instead.
+- The source check now uses the turn's own group and that group's sender list. A source recorded in one group never authorizes a tool call in another, because the tool hook also compares the session key and id.
+
+Checks (09:40–09:51 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 26.13.1):
+- `tests/lark-development.test.mjs`: 13 passed, 2 of them new. The new tests cover:
+  - two groups at once, and adding a second group to a single-group opt-in, which gives the same config;
+  - refusing removal, duplicates, a community group or a group that is not admitted;
+  - spawns in each group, with no crossing between the groups' runs or sessions;
+  - the other internal and community groups keeping their caps;
+  - drift, Console refresh and the comma-list CLI;
+  - the pinned native resolver for each of the two groups;
+  - router config validation.
+- `node scripts/check.mjs`, plugin boundaries and `pnpm verify:router-split` passed. `pnpm test`: 2177 tests, 2145 passed, 0 failed, 32 skipped.
+
+Remaining: independent review, CI, merge and deploy. Then the second config write adds nori-development (internal#2), in a slot the coordinator schedules.
 ## December 1, 2026 (PST) · Steered human requests on OpenClaw 2026.11.13 (#329)
 
 #329 (refs #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live acceptance pending.**

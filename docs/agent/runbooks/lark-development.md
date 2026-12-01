@@ -1,6 +1,6 @@
 # Internal Lark development
 
-The shared gateway can opt one existing internal Lark chat into repository development. It keeps
+The shared gateway can opt up to four existing internal Lark chats into repository development. It keeps
 its Main agent binding and sender/topic sessions. An approved sender must explicitly @mention
 Nori in every group message, including replies in a topic. Main can delegate one-shot work to
 the existing `nori-development` sandbox and report the outcome in the originating conversation.
@@ -71,13 +71,21 @@ discovery from the installed private runtime. For the People skill, run
 `openclaw skills info rein-people --agent nori-development`.
 
 Generate a separate file from the current private gateway JSON. Use the native Lark chat ID from
-the internal account's allowlist. This command creates a new file with mode `0600` and refuses to
-overwrite an existing file.
+the internal account's allowlist, or a comma-separated list of every development group. This
+command creates a new file with mode `0600` and refuses to overwrite an existing file.
 
 ```sh
-node scripts/configure-lark-routing.mjs "$LARK_DEVELOPMENT_CHAT_ID" \
+node scripts/configure-lark-routing.mjs "$LARK_DEVELOPMENT_CHAT_IDS" \
   "$CURRENT_OPENCLAW_CONFIG" "$PRIVATE_CANDIDATE_CONFIG"
 ```
+
+One group is stored in the Router's `larkDevelopmentGroup`; two to four are stored in
+`larkDevelopmentGroups`. The two fields are never set together. To add a group to an existing
+opt-in, pass the complete list, existing groups first: the candidate adds the development tools
+to the new group only and leaves the opted-in groups as they are. Removing a group is not a
+candidate; restore the config from before that group was added. Each development group's runs
+are bound to their own sender and topic session, so one group's mention never authorizes tools in
+another.
 
 Review the candidate and validate it with the pinned OpenClaw CLI using the usual private
 runtime environment. Install it only during an authorized rollout. Keep the previous private

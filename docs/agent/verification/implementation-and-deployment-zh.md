@@ -1,5 +1,27 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 多个 Lark 开发群（#278 后续）
+
+#278 后续（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开，未合并、未部署。** owner 决定为两个内部群开启 opt-in：rein-agent-test 和 nori-development。协调者决定先用单群字段开 rein-agent-test，再通过本次改动加上 nori-development。
+
+改动：
+- 新增列表字段 `larkDevelopmentGroups`（1–4 个群 ID）。单群时仍可用 `larkDevelopmentGroup`，两个字段同时设置会被拒绝。`larkDevelopmentGroupIds(config)` 读取两者之一。Router Console 刷新会保留这两个字段（`ROUTER_HOST_POLICIES`）。
+- 投影、运行时断言、来源检查和工具 hook 都改为接受列表。每个开发群都必须持有全部开发工具，并各自设置 mention、会话范围和社区账号拒绝；其他群不能持有任何开发工具。
+- `configureLarkDevelopment(config, groups)` 接受完整列表（CLI 用逗号分隔）。只给新加入的群追加开发工具，已开启的群保持不变。一个群时仍写单数字段，两个及以上写列表。移除群会被拒绝（`development_router_conflict`），应恢复之前的配置。
+- 来源检查改为使用本回合所在的群及该群的发送者名单。工具 hook 还会比对会话 key 和 id，所以一个群里记录的来源不会授权另一个群里的工具调用。
+
+检查（09:40–09:51 PST，OpenClaw v2026.11.13，pin `4325eea`，Node 26.13.1）：
+- `tests/lark-development.test.mjs`：13 项通过，其中 2 项新增。新测试覆盖：
+  - 同时开启两个群，以及在单群 opt-in 上再加一个群，两者得到相同配置；
+  - 拒绝移除、重复、社区群和未准入的群；
+  - 两个群各自委派，运行和会话不串；
+  - 其他内部群和社区群上限不变；
+  - 漂移、Console 刷新和逗号列表 CLI；
+  - 两个群分别用固定版本原生解析器验证；
+  - router 配置校验。
+- `node scripts/check.mjs`、插件边界检查和 `pnpm verify:router-split` 通过。`pnpm test`：2177 项，2145 通过，0 失败，32 跳过。
+
+待办：独立评审、CI、合并和部署。之后在协调者安排的时间段进行第二次配置写入，加上 nori-development（internal#2）。
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上被转入的人工请求（#329）
 
 #329（关联 #296），负责人 Claude Opus 5.5。**PR 已开；未合并、未部署。真实环境验收待完成。**

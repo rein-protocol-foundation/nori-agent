@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { configureLarkDevelopment, configureLarkRouting } from '../scripts/configure-lark-routing.mjs';
 import { mergeRouterFragment } from '../plugins/rein-router/catalog-sync.mjs';
 import { createRouter } from '../plugins/rein-router/runtime.mjs';
-import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
-import { assertLarkDevelopmentRuntime, larkDevelopmentSource, larkDevelopmentTool, larkSourceSnapshot } from '../plugins/rein-router/lark-development.mjs';
+import { buildOpenClawFragment, validateRouterConfig } from '../plugins/rein-router/policy.mjs';
+import { assertLarkDevelopmentRuntime, larkDevelopmentGroupIds, larkDevelopmentSource, larkDevelopmentTool, larkSourceSnapshot } from '../plugins/rein-router/lark-development.mjs';
 
 const [communityGroup, developmentGroup, otherGroup] = ['1', '2', '3'].map(n => 'oc_' + n.repeat(32));
 const [sender, outsider] = ['a', 'b'].map(n => 'ou_' + n.repeat(32));
@@ -429,4 +429,128 @@ test('Router Console refresh keeps the opt-in with router-owned fallback routes'
   const foreign = structuredClone(merged);
   foreign.agents.defaults.model.fallbacks.push('openai/gpt-fixture');
   assert.throws(() => assertLarkDevelopmentRuntime(foreign, developmentGroup), /sandboxed_worker_required/);
+});
+
+// Several development groups (#278 follow-up): a list, with `larkDevelopmentGroup` kept as the single-group alias.
+const secondGroup = 'oc_' + '4'.repeat(32);
+function twoGroupFixture() {
+  const existing = perGroupFixture();
+  const channel = existing.channels.feishu;
+  channel.accounts['lark-internal'].groupAllowFrom.push(secondGroup);
+  channel.groups[secondGroup] = { tools: { allow: [...workspaceTools] } };
+  channel.accounts['lark-internal'].groups[secondGroup] = { tools: { allow: [...workspaceTools] } };
+  return existing;
+}
+
+test('two development groups: each gains the development tools, every other group keeps its cap', async () => {
+  const existing = twoGroupFixture();
+  const both = configureLarkDevelopment(existing, [developmentGroup, secondGroup]);
+  const router = both.plugins.entries['rein-router'].config;
+  assert.deepEqual(router.larkDevelopmentGroups, [developmentGroup, secondGroup]);
+  assert.equal(router.larkDevelopmentGroup, undefined);
+  assert.deepEqual(configureLarkDevelopment(both, [developmentGroup, secondGroup]), both);
+  assertLarkDevelopmentRuntime(both, [developmentGroup, secondGroup]);
+  const before = existing.channels.feishu, after = both.channels.feishu;
+  for (const id of [developmentGroup, secondGroup]) {
+    assert.deepEqual(after.groups[id].tools.allow, [...workspaceTools, ...developmentAdditions], id);
+    assert.equal(after.accounts['lark-internal'].groups[id].requireMention, true);
+    assert.match(after.accounts['lark-internal'].groups[id].systemPrompt, /sessions_spawn/);
+    assert.deepEqual(after.accounts['lark-community'].groups[id], { enabled: false });
+  }
+  for (const id of ['*', communityGroup, otherGroup]) assert.deepEqual(after.groups[id], before.groups[id], id);
+  assert.deepEqual(after.accounts['lark-internal'].groups[otherGroup], before.accounts['lark-internal'].groups[otherGroup]);
+
+  // Adding a group to a single-group opt-in gives the same config as opting both in at once.
+  const single = configureLarkDevelopment(existing, developmentGroup);
+  assert.equal(single.plugins.entries['rein-router'].config.larkDevelopmentGroup, developmentGroup);
+  assert.equal(single.plugins.entries['rein-router'].config.larkDevelopmentGroups, undefined);
+  assert.deepEqual(single.channels.feishu.groups[secondGroup], before.groups[secondGroup]);
+  assert.deepEqual(configureLarkDevelopment(single, [developmentGroup, secondGroup]), both);
+  // Removing a group is a config restore, not a candidate.
+  assert.throws(() => configureLarkDevelopment(both, developmentGroup), /development_router_conflict/);
+  assert.throws(() => configureLarkDevelopment(single, secondGroup), /development_router_conflict/);
+  assert.throws(() => configureLarkDevelopment(existing, [developmentGroup, developmentGroup]), /development_router_conflict/);
+  assert.throws(() => configureLarkDevelopment(existing, [developmentGroup, communityGroup]), /trusted_internal_group_required/);
+  assert.throws(() => configureLarkDevelopment(existing, [developmentGroup, 'oc_' + '9'.repeat(32)]), /trusted_internal_group_required/);
+
+  const routerRuntime = createRouter({ config: router, hostConfig: () => both, usage: {}, decisions: { evaluate: () => complex } });
+  const turns = {};
+  for (const [index, group] of [developmentGroup, secondGroup].entries()) {
+    const turn = { ...source(group), runId: `run-${index}`, sessionId: `session-${index}` };
+    assert.equal(larkDevelopmentSource([developmentGroup, secondGroup], both, turn), true);
+    await routerRuntime.beforeModelResolve({ prompt: 'Implement and verify a large change' }, turn);
+    assert.equal(routerRuntime.beforeAgentRun({}, { ...turn, modelId: 'coding' }).outcome, 'pass');
+    turns[group] = toolContext(turn);
+    assert.deepEqual(await routerRuntime.beforeToolCall(request, turns[group]),
+      { params: { ...request.params, mode: 'run', sandbox: 'require' } }, group);
+    for (const name of ['feishu_doc', 'nori_lark_sheets'])
+      assert.equal(await routerRuntime.beforeToolCall({ toolName: name, params: {} }, turns[group]), undefined);
+    assert.equal((await routerRuntime.beforeToolCall({ toolName: 'exec', params: {} }, turns[group])).block, true);
+  }
+  // One group's authorized run never authorizes a session in the other group.
+  const crossed = { ...turns[secondGroup], runId: turns[developmentGroup].runId, sessionId: turns[developmentGroup].sessionId };
+  assert.equal((await routerRuntime.beforeToolCall(request, crossed)).block, true);
+  const crossedSession = { ...turns[developmentGroup], sessionKey: turns[secondGroup].sessionKey };
+  assert.equal((await routerRuntime.beforeToolCall(request, crossedSession)).block, true);
+  assert.equal(larkDevelopmentSource([developmentGroup, secondGroup], both, source(otherGroup)), false);
+  assert.equal(larkDevelopmentSource(developmentGroup, both, source(secondGroup)), false);
+  const other = toolContext({ ...source(otherGroup), runId: 'other-run' });
+  assert.equal((await routerRuntime.beforeToolCall(request, other)).block, true);
+  assert.equal(await routerRuntime.beforeToolCall({ toolName: 'feishu_doc', params: {} }, other), undefined);
+
+  for (const mutate of [
+    cfg => { cfg.channels.feishu.groups[secondGroup].tools.allow = workspaceTools; },
+    cfg => { cfg.plugins.entries['rein-router'].config.larkDevelopmentGroups = [developmentGroup]; },
+    cfg => { cfg.plugins.entries['rein-router'].config.larkDevelopmentGroup = developmentGroup; },
+    cfg => { cfg.channels.feishu.accounts['lark-community'].groups[secondGroup].enabled = true; },
+    cfg => { cfg.channels.feishu.accounts['lark-internal'].groups[secondGroup].requireMention = false; },
+  ]) {
+    const drift = structuredClone(both);
+    mutate(drift);
+    assert.equal(larkDevelopmentSource([developmentGroup, secondGroup], drift, source()), false, String(mutate));
+    assert.throws(() => assertLarkDevelopmentRuntime(drift, larkDevelopmentGroupIds(drift.plugins.entries['rein-router'].config)),
+      /lark_development_|router_config/, String(mutate));
+  }
+
+  const { raw } = fixture();
+  const merged = mergeRouterFragment(both, buildOpenClawFragment(raw, '/fixture/router'), { pluginPath: '/fixture/router' });
+  assert.deepEqual(merged.plugins.entries['rein-router'].config.larkDevelopmentGroups, [developmentGroup, secondGroup]);
+  assert.equal(merged.plugins.entries['rein-router'].config.larkDevelopmentGroup, undefined);
+  assert.deepEqual(merged.channels, both.channels);
+
+  const dir = mkdtempSync(join(tmpdir(), 'lark-native-two-groups-'));
+  try {
+    const input = join(dir, 'input.json'), path = join(dir, 'candidate.json');
+    writeFileSync(input, JSON.stringify(single), { mode: 0o600 });
+    const command = fileURLToPath(new URL('../scripts/configure-lark-routing.mjs', import.meta.url));
+    const created = spawnSync(process.execPath, [command, `${developmentGroup},${secondGroup}`, input, path], { encoding: 'utf8' });
+    assert.equal(created.status, 0, created.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), both);
+    const cwd = fileURLToPath(new URL('../vendor/openclaw', import.meta.url));
+    const script = fileURLToPath(new URL('./fixtures/lark-development-native.ts', import.meta.url));
+    for (const group of [developmentGroup, secondGroup]) {
+      const result = spawnSync(process.execPath, ['--import', './scripts/tsx.mjs', script, path, group,
+        communityGroup, otherGroup, sender, outsider, JSON.stringify({ developmentBase: workspaceTools, other: workspaceTools,
+          community: statusTools })], {
+        cwd, env: { PATH: process.env.PATH, HOME: dir, OPENCLAW_STATE_DIR: dir, TSX_DISABLE_CACHE: '1' },
+        encoding: 'utf8', timeout: 50000,
+      });
+      assert.equal(result.status, 0, `${group}\n${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('router config accepts the development group list or its single-group alias, not both', () => {
+  const { raw } = fixture();
+  const ids = [developmentGroup, secondGroup];
+  assert.deepEqual(validateRouterConfig({ ...raw, larkDevelopmentGroups: ids }).larkDevelopmentGroups, ids);
+  assert.equal(validateRouterConfig({ ...raw, larkDevelopmentGroup: developmentGroup }).larkDevelopmentGroup, developmentGroup);
+  for (const bad of [{ larkDevelopmentGroups: ids, larkDevelopmentGroup: developmentGroup }, { larkDevelopmentGroups: [] },
+    { larkDevelopmentGroups: [developmentGroup, developmentGroup] }, { larkDevelopmentGroups: developmentGroup },
+    { larkDevelopmentGroups: ['oc_1', 'oc_2', 'oc_3', 'oc_4', 'oc_5'].map(id => id.padEnd(35, 'a')) },
+    { larkDevelopmentGroups: ['oc_bad'] }])
+    assert.throws(() => validateRouterConfig({ ...raw, ...bad }), /larkDevelopmentGroups/, JSON.stringify(Object.keys(bad)));
+  assert.deepEqual(larkDevelopmentGroupIds({ larkDevelopmentGroups: ids }), ids);
+  assert.deepEqual(larkDevelopmentGroupIds({ larkDevelopmentGroup: developmentGroup }), [developmentGroup]);
+  assert.deepEqual(larkDevelopmentGroupIds({}), []);
 });

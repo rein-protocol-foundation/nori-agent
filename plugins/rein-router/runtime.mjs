@@ -8,7 +8,7 @@ import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protoc
 import { assertTrustedSlackRuntime, parseSlackScheduling } from '@rein-protocol/slack-trust/trusted-channels';
 import { enabledSlackScheduling } from '@rein-protocol/slack-trust/host-config';
 import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
-import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentSource, larkDevelopmentTool, larkSourceSnapshot } from './lark-development.mjs';
+import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentGroupIds, larkDevelopmentSource, larkDevelopmentTool, larkSourceSnapshot } from './lark-development.mjs';
 import { wrapQuotaErrors, normalizeQuotaWindowError } from './quota.mjs';
 import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRouteEvidence, readGatewayMemberIdentity, readGatewayAuthenticationScope } from './provenance.mjs';
 import { normalizeUpstreamAuthenticationError } from './upstream-errors.mjs';
@@ -51,7 +51,8 @@ export function bindRouterLifecycle(router, { events, lifecycle }) {
 // Deliberately reject inherited fallback ladders which could escape to another
 // credential/provider after a quota or authentication failure. No config mutation.
 export function assertRuntimeConfig(config, host) {
-  if (config.larkDevelopmentGroup) assertLarkDevelopmentRuntime(host, config.larkDevelopmentGroup);
+  const larkGroups = larkDevelopmentGroupIds(config);
+  if (larkGroups.length) assertLarkDevelopmentRuntime(host, larkGroups);
   const provider = host.models?.providers?.[PROVIDER_ID];
   if (!provider || provider.baseUrl !== config.gateway.baseUrl || provider.api !== 'openai-completions')
     throw new Error('rein_router_runtime_invalid: models.providers.rein-magpie');
@@ -158,8 +159,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
   };
   const gatewayObservations = new Map();
   const routeById = id => config.routes.find(route => route.id === id);
-  const larkGroup = config.larkDevelopmentGroup;
-  const larkDeveloper = ctx => larkGroup && larkDevelopmentSource(larkGroup, hostConfig(), ctx);
+  const larkGroups = larkDevelopmentGroupIds(config);
+  const larkDeveloper = ctx => larkGroups.length > 0 && larkDevelopmentSource(larkGroups, hostConfig(), ctx);
   const restricted = isRestrictedRoute;
   const developmentAgent = ctx => config.developmentChannels.some(entry => entry.agentId === ctx?.agentId);
   const accessAllowed = (route, { admin = false, developer = false } = {}) =>
@@ -433,7 +434,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     },
     gateAgentRun(_event, ctx) {
       let run = runs.get(ctx.runId);
-      const developmentSession = isLarkDevelopmentSession(larkGroup, ctx);
+      const developmentSession = isLarkDevelopmentSession(larkGroups, ctx);
       // Native Feishu ingress checked the explicit mention before this user
       // run was made. System/completion turns may report, with no tool grant.
       const larkSource = developmentSession && larkDeveloper(ctx);
@@ -499,8 +500,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     async beforeToolCall(event, ctx) {
       const budgetBlock = runBudget.beforeToolCall(runs.get(ctx.runId), event);
       if (budgetBlock) return budgetBlock;
-      if (larkGroup) {
-        const policy = larkDevelopmentTool(larkGroup, hostConfig(), event, ctx, runs.get(ctx.runId)?.larkSource);
+      if (larkGroups.length) {
+        const policy = larkDevelopmentTool(larkGroups, hostConfig(), event, ctx, runs.get(ctx.runId)?.larkSource);
         if (policy) return policy;
       }
       // Authenticated Gateway health probes do not start a model run. This one

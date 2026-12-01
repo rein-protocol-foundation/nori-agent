@@ -22,14 +22,23 @@ const exactCap = tools => tools !== null && typeof tools === 'object' && !Array.
   sameList(Object.keys(tools), ['allow']) && exactList(tools.allow, name => typeof name === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(name));
 const peerPattern = /^agent:[^:]+:feishu:group:/;
 const workerPattern = new RegExp(`^agent:${LARK_DEVELOPMENT_AGENT}:subagent:`);
+export const MAX_LARK_DEVELOPMENT_GROUPS = 4;
+// One or more development groups: a chat ID or a list of them.
+const groupList = groups => (Array.isArray(groups) ? [...groups] : groups ? [groups] : []);
+/** The configured development groups: `larkDevelopmentGroups`, or the single-group alias `larkDevelopmentGroup`. */
+export function larkDevelopmentGroupIds(config) {
+  return groupList(config?.larkDevelopmentGroups ?? config?.larkDevelopmentGroup);
+}
 const routerModel = id => typeof id === 'string' && id.startsWith('rein-magpie/') && id !== 'rein-magpie/auto';
 
-function nativeLayout(host, groupId) {
+function nativeLayout(host, groups) {
+  const developmentIds = groupList(groups);
   const channel = host.channels?.feishu;
-  if (!isLarkChatId(groupId) || channel?.enabled !== true || channel?.appId || channel?.appSecret ||
+  if (!exactList(developmentIds, isLarkChatId) || developmentIds.length > MAX_LARK_DEVELOPMENT_GROUPS ||
+      channel?.enabled !== true || channel?.appId || channel?.appSecret ||
       !Object.hasOwn(accounts, channel?.defaultAccount ?? 'lark-community') ||
       !sameList(Object.keys(channel?.accounts ?? {}), Object.keys(accounts)) ||
-      host.broadcast?.[groupId] || channel?.dynamicAgentCreation?.enabled)
+      developmentIds.some(id => host.broadcast?.[id]) || channel?.dynamicAgentCreation?.enabled)
     fail('dual_account_layout_required');
   const bindings = (host.bindings ?? []).filter(binding => binding.match?.channel === 'feishu');
   for (const [accountId, agentId] of Object.entries(accounts)) {
@@ -47,7 +56,7 @@ function nativeLayout(host, groupId) {
   }
   const internal = channel.accounts['lark-internal'], community = channel.accounts['lark-community'];
   if (bindings.length !== 2 || !internal.appId || !community.appId || internal.appId === community.appId ||
-      !internal.groupAllowFrom.includes(groupId) ||
+      developmentIds.some(id => !internal.groupAllowFrom.includes(id)) ||
       internal.groupAllowFrom.some(id => community.groupAllowFrom.includes(id)) ||
       !exactList(internal.groupSenderAllowFrom, isLarkSenderId))
     fail('trusted_internal_group_required');
@@ -65,26 +74,28 @@ function nativeLayout(host, groupId) {
       worker.sandbox.scope !== 'session' || worker.tools?.exec?.host !== 'sandbox' || worker.tools?.elevated?.enabled !== false)
     fail('sandboxed_worker_required');
 
-  return { channel, internal, community, worker, groupIds: [...internal.groupAllowFrom, ...community.groupAllowFrom] };
+  return { channel, internal, community, worker, developmentIds, groupIds: [...internal.groupAllowFrom, ...community.groupAllowFrom] };
 }
 
-export function assertLarkDevelopmentRuntime(host, groupId) {
-  const { channel, internal, community, worker, groupIds } = nativeLayout(host, groupId);
-  const development = internal.groups?.[groupId];
+export function assertLarkDevelopmentRuntime(host, developmentGroups) {
+  const { channel, internal, community, worker, developmentIds, groupIds } = nativeLayout(host, developmentGroups);
   const groups = channel.groups ?? {};
-  // Every admitted group keeps its own exact native cap. Only the development group
-  // holds the development tools; the tool hook gates those in every Lark session.
+  const developmentGroup = id => {
+    const development = internal.groups?.[id];
+    return community.groups?.[id]?.enabled === false && development && development.enabled !== false &&
+      development.requireMention === true && (development.groupSessionScope ?? 'group_topic_sender') === 'group_topic_sender' &&
+      (!development.allowFrom?.length || exactList(development.allowFrom, sender => internal.groupSenderAllowFrom.includes(sender)));
+  };
+  // Every admitted group keeps its own exact native cap. Only the development groups
+  // hold the development tools; the tool hook gates those in every Lark session.
   if (groups['*']?.tools !== undefined ||
       Object.keys(groups).some(id => id !== '*' && !groupIds.includes(id)) ||
-      groupIds.some(id => !exactCap(groups[id]?.tools) || (id === groupId
+      groupIds.some(id => !exactCap(groups[id]?.tools) || (developmentIds.includes(id)
         ? developmentTools.some(tool => !groups[id].tools.allow.includes(tool))
         : groups[id].tools.allow.some(tool => additions.includes(tool)))) ||
-      community.groups?.[groupId]?.enabled !== false ||
-      Object.keys(community.groups ?? {}).some(id => id !== '*' && id !== groupId && !community.groupAllowFrom.includes(id)) ||
-      Object.keys(internal.groups ?? {}).some(id => id !== '*' && !internal.groupAllowFrom.includes(id)) ||
-      development?.enabled === false || development?.requireMention !== true ||
-      (development.groupSessionScope ?? 'group_topic_sender') !== 'group_topic_sender' ||
-      (development.allowFrom?.length && !exactList(development.allowFrom, id => internal.groupSenderAllowFrom.includes(id))))
+      !developmentIds.every(developmentGroup) ||
+      Object.keys(community.groups ?? {}).some(id => id !== '*' && !developmentIds.includes(id) && !community.groupAllowFrom.includes(id)) ||
+      Object.keys(internal.groups ?? {}).some(id => id !== '*' && !internal.groupAllowFrom.includes(id)))
     fail('native_group_policy_invalid');
   // The worker is a leaf. An empty allowAgents refuses every explicit target, and
   // requireAgentId refuses the implicit self-spawn that OpenClaw otherwise approves
@@ -95,21 +106,25 @@ export function assertLarkDevelopmentRuntime(host, groupId) {
       worker.subagents.requireAgentId !== true)
     fail('worker_delegation_unbounded');
   const router = host.plugins?.entries?.['rein-router'];
-  if (router?.enabled !== true || router.config?.enabled !== true || router.config.larkDevelopmentGroup !== groupId || router.hooks?.allowConversationAccess !== true ||
+  if (router?.enabled !== true || router.config?.enabled !== true || router.hooks?.allowConversationAccess !== true ||
+      (router.config.larkDevelopmentGroup !== undefined && router.config.larkDevelopmentGroups !== undefined) ||
+      !sameList(larkDevelopmentGroupIds(router.config), developmentIds) ||
       router.config?.scopedPolicies?.main)
     fail('router_required');
 }
 
 /**
- * Add the development tools to one group's exact native cap. Every other admitted
- * group keeps its cap unchanged. Accepts the per-group exact layout (each admitted
+ * Add the development tools to new development groups' exact native caps. Every other
+ * admitted group, including a group already opted in (`existing`), keeps its cap unchanged. Accepts the per-group exact layout (each admitted
  * group has its own `tools.allow`) and the original wildcard-only layout, which is
  * first projected onto each admitted group with the same status-only cap.
  */
-export function projectLarkDevelopmentGroups(host, groupId) {
-  const { channel, internal, community, worker, groupIds } = nativeLayout(host, groupId);
+export function projectLarkDevelopmentGroups(host, added, existing = []) {
+  const addedIds = groupList(added), existingIds = groupList(existing);
+  if (!addedIds.length || addedIds.some(id => existingIds.includes(id))) fail('development_groups_invalid');
+  const { channel, internal, community, worker, groupIds } = nativeLayout(host, [...existingIds, ...addedIds]);
   const wildcard = channel.groups?.['*'];
-  if (sameList(Object.keys(channel.groups ?? {}), ['*']) && wildcard?.tools !== undefined) {
+  if (!existingIds.length && sameList(Object.keys(channel.groups ?? {}), ['*']) && wildcard?.tools !== undefined) {
     if (!exactCap(wildcard.tools) || !sameList(wildcard.tools.allow, statusTools))
       fail('legacy_group_policy_required');
     // Feishu checks scoped sender/topic keys first. A wildcard tools policy
@@ -128,20 +143,25 @@ export function projectLarkDevelopmentGroups(host, groupId) {
   if (groups['*']?.tools !== undefined || Object.keys(groups).some(id => id !== '*' && !groupIds.includes(id)) ||
       groupIds.some(id => !exactCap(groups[id]?.tools)))
     fail('exact_group_tool_caps_required');
-  if (groupIds.some(id => groups[id].tools.allow.some(tool => additions.includes(tool))))
+  // Groups already opted in hold all development tools; no other group holds any.
+  if (groupIds.some(id => existingIds.includes(id)
+    ? developmentTools.some(tool => !groups[id].tools.allow.includes(tool))
+    : groups[id].tools.allow.some(tool => additions.includes(tool))))
     fail('development_tools_already_granted');
   if ((worker.subagents?.allowAgents !== undefined &&
       (!Array.isArray(worker.subagents.allowAgents) || worker.subagents.allowAgents.length !== 0)) ||
       worker.subagents?.requireAgentId === false)
     fail('worker_delegation_unbounded');
 
-  const allow = groups[groupId].tools.allow;
-  groups[groupId] = { ...groups[groupId], tools: { allow: [...allow, ...developmentTools.filter(tool => !allow.includes(tool))] } };
   worker.subagents = { ...worker.subagents, allowAgents: [], requireAgentId: true };
   internal.groups ??= {};
   community.groups ??= {};
-  internal.groups[groupId] = { ...(internal.groups[groupId] ?? internal.groups['*']), requireMention: true };
-  community.groups[groupId] = { enabled: false };
+  for (const groupId of addedIds) {
+    const allow = groups[groupId].tools.allow;
+    groups[groupId] = { ...groups[groupId], tools: { allow: [...allow, ...developmentTools.filter(tool => !allow.includes(tool))] } };
+    internal.groups[groupId] = { ...(internal.groups[groupId] ?? internal.groups['*']), requireMention: true };
+    community.groups[groupId] = { enabled: false };
+  }
 }
 
 /** The host-provided turn fields larkDevelopmentSource and larkDevelopmentTool read, and nothing else. */
@@ -152,13 +172,14 @@ export function larkSourceSnapshot(ctx) {
     channelContext: { chat: { id: ctx.channelContext?.chat?.id }, sender: { id: ctx.channelContext?.sender?.id } } };
 }
 
-export function larkDevelopmentSource(groupId, host, ctx) {
-  if (!groupId || ctx?.agentId !== 'main' || ctx.accountId !== 'lark-internal' || !ctx.runId || !ctx.sessionId ||
+export function larkDevelopmentSource(developmentGroups, host, ctx) {
+  const developmentIds = groupList(developmentGroups);
+  const groupId = ctx && resolveLarkGroupTurn(ctx);
+  if (!developmentIds.includes(groupId) || ctx?.agentId !== 'main' || ctx.accountId !== 'lark-internal' || !ctx.runId || !ctx.sessionId ||
       (ctx.messageProvider !== undefined && ctx.messageProvider !== 'feishu') ||
-      (ctx.channelContext?.sender?.id !== undefined && ctx.channelContext.sender.id !== ctx.senderId) ||
-      resolveLarkGroupTurn(ctx) !== groupId)
+      (ctx.channelContext?.sender?.id !== undefined && ctx.channelContext.sender.id !== ctx.senderId))
     return false;
-  try { assertLarkDevelopmentRuntime(host, groupId); } catch { return false; }
+  try { assertLarkDevelopmentRuntime(host, developmentIds); } catch { return false; }
   const account = host.channels.feishu.accounts['lark-internal'];
   const senders = account.groups[groupId].allowFrom;
   return (senders?.length ? senders : account.groupSenderAllowFrom).includes(ctx.senderId);
@@ -179,10 +200,10 @@ const exactEnvelope = params => params !== null && typeof params === 'object' &&
 // tools (for example the Lark workspace tools). It keeps only its own.
 const workerOwnTools = [...statusTools, ...workerTools, 'sessions_yield'];
 
-export function larkDevelopmentTool(groupId, host, event, ctx, source) {
+export function larkDevelopmentTool(developmentGroups, host, event, ctx, source) {
   const sessionKey = ctx.sessionKey ?? '';
   const peer = peerPattern.test(sessionKey);
-  if (!groupId || (!peer && ctx.requester?.channel !== 'feishu')) return;
+  if (!groupList(developmentGroups).length || (!peer && ctx.requester?.channel !== 'feishu')) return;
   // `tool_call` (an alias in 2026.11) and `dispatch_action` carry the same envelope.
   const compact = isDispatchEnvelope(event);
   if (compact && !exactEnvelope(event.params)) return envelopeBlock;
@@ -195,7 +216,7 @@ export function larkDevelopmentTool(groupId, host, event, ctx, source) {
   if (!source || ctx.sessionKey !== source.sessionKey || ctx.sessionId !== source.sessionId ||
       ctx.agentId !== source.agentId || ctx.requester?.channel !== source.channel ||
       ctx.requester?.accountId !== source.accountId || ctx.requester?.senderId !== source.senderId ||
-      !larkDevelopmentSource(groupId, host, source) || !parentTools.includes(name))
+      !larkDevelopmentSource(developmentGroups, host, source) || !parentTools.includes(name))
     return block;
   if (name !== 'sessions_spawn') return;
   const args = compact ? event.params.args : event.params;
@@ -209,8 +230,8 @@ export function larkDevelopmentTool(groupId, host, event, ctx, source) {
   return { params: compact ? { id: event.params.id, args: params } : params };
 }
 
-export function isLarkDevelopmentSession(groupId, ctx) {
+export function isLarkDevelopmentSession(developmentGroups, ctx) {
   // Never authorize with a session key alone. This only identifies a turn
   // that must be denied when its full host-provided source does not match.
-  return groupId && ctx.sessionKey?.startsWith(`agent:main:feishu:group:${groupId}:`);
+  return groupList(developmentGroups).some(groupId => ctx.sessionKey?.startsWith(`agent:main:feishu:group:${groupId}:`));
 }

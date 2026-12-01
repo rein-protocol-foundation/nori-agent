@@ -147,7 +147,7 @@ function freeze(value) {
 /** Validate operator configuration without resolving secrets or contacting services. */
 export function validateRouterConfig(raw = {}) {
   object(raw, 'config', ['enabled', 'gateway', 'routes', 'defaultRoute', 'fallbackRoutes',
-    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes', 'participation', 'participationPolicySource', 'runBudget', 'contextTokens']);
+    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'larkDevelopmentGroups', 'decision', 'scopedPolicies', 'trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes', 'participation', 'participationPolicySource', 'runBudget', 'contextTokens']);
   const enabled = boolean(raw.enabled, 'enabled', false);
   // Host-owned effective context cap for every generated model (#282): compaction and session
   // budgeting use it instead of the provider's full window, bounding every turn's prompt.
@@ -196,6 +196,11 @@ export function validateRouterConfig(raw = {}) {
     invalid('developmentChannels');
   const larkDevelopmentGroup = raw.larkDevelopmentGroup;
   if (larkDevelopmentGroup !== undefined && !isLarkChatId(larkDevelopmentGroup)) invalid('larkDevelopmentGroup');
+  // The list form; `larkDevelopmentGroup` stays accepted as the single-group alias, but not together with it.
+  const larkDevelopmentGroups = raw.larkDevelopmentGroups;
+  if (larkDevelopmentGroups !== undefined && (larkDevelopmentGroup !== undefined || !Array.isArray(larkDevelopmentGroups) ||
+      !larkDevelopmentGroups.length || larkDevelopmentGroups.length > 4 || !larkDevelopmentGroups.every(isLarkChatId) ||
+      new Set(larkDevelopmentGroups).size !== larkDevelopmentGroups.length)) invalid('larkDevelopmentGroups');
   const decisionRaw = raw.decision === undefined ? {} : raw.decision;
   object(decisionRaw, 'decision', ['timeoutMs', 'minProbability', 'maxPromptChars', 'allowPaidJev']);
   const minProbability = decisionRaw.minProbability === undefined ? 0.8 : decisionRaw.minProbability;
@@ -233,6 +238,7 @@ export function validateRouterConfig(raw = {}) {
   for (const field of DEPRECATED_FIELDS) if (raw[field] !== undefined) deprecated[field] = plainJson(raw[field], field);
   return freeze({ ...deprecated, ...(contextTokens ? { contextTokens } : {}),
     ...(larkDevelopmentGroup ? { larkDevelopmentGroup } : {}),
+    ...(larkDevelopmentGroups ? { larkDevelopmentGroups: [...larkDevelopmentGroups] } : {}),
     ...(scopedPolicies ? { scopedPolicies } : {}), enabled, gateway: normalizedGateway ?? undefined, routes, defaultRoute: defaultRoute ?? undefined, fallbackRoutes,
     allowPaidUsage, channels, adminSenders, developmentChannels, ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,
     runBudget: validateRunBudget(raw.runBudget) });
