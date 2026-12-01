@@ -60,7 +60,13 @@ jobs:
           pnpm verify:proposal-tools
           node scripts/verify-host-guard.mjs
           node scripts/verify-workspace-skills.mjs
+      - name: Verify a yielded ACP completion settles once and never replays across restarts (#282)
+        env:
+          ACP_YIELD_OBSERVE_MS: '30000'
+        run: pnpm verify:acp-yield-settle
       - name: Verify Director ACP delegation and task status with local fixtures
+        # Known on OpenClaw 2026.11.13: tracked in #319 (#295); remove when fixed.
+        continue-on-error: true
         run: pnpm verify:director-acp
       - name: Verify Slack task loop with local native fixtures
         run: pnpm verify:slack-task-loop
