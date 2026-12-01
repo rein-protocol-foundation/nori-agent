@@ -2,6 +2,7 @@ import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
 import { promptHooksDenied, taskChannels } from './runtime.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
+import { createTaskRunControl } from './run-control.mjs';
 
 const TASK_TOOLS = new Set(['sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'rein_task']);
 const ACP_PARAMS = new Set(['task', 'label', 'runtime', 'agentId', 'cwd', 'mode', 'thread', 'streamTo']);
@@ -62,8 +63,9 @@ export function assertTaskLoopRuntimeConfig(config, host) {
     throw Error('rein_task_runtime_invalid: configured parent requires native host ACP, an explicit backend and the allowed fixed harness');
 }
 
-/** Native records remain authoritative. This module retains only current tool-invocation custody. */
-export function createTaskLoop({ config, authorize, tasks, subagent, bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
+/** Native records remain authoritative. This module retains only current tool-invocation custody.
+ * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
+export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
   const turns = new Map(), calls = new Map(), reports = new Map();
   const selected = ctx => ctx.agentId === config.channel.agentId;
   const membership = async source => {
@@ -91,7 +93,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, bindCredent
       const provenance = ctx.inputProvenance;
       if (provenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(provenance.sourceTool) &&
           provenance.sourceSessionKey && ctx.sessionKey) {
-        const task = await tasks.async.runs.bindSession({ sessionKey: ctx.sessionKey, agentId: ctx.agentId }).resolve(provenance.sourceSessionKey);
+        const task = await runControl.forOwner(ctx.sessionKey, ctx.agentId).resolve(provenance.sourceSessionKey);
         if (task?.ownerKey === ctx.sessionKey && task.status === 'cancelled' && !await continuationCurrent(task, ctx)) reports.set(ctx.runId, task);
       }
       if (isNativeChild(ctx) || (!human(ctx) && (ctx.trigger || provenance))) {
@@ -116,7 +118,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, bindCredent
       let managedAcpAnnouncement = false;
       if (provenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(provenance.sourceTool) &&
           provenance.sourceSessionKey && ctx.sessionKey) {
-        const task = await tasks.async.runs.bindSession({ sessionKey: ctx.sessionKey, agentId: ctx.agentId }).resolve(provenance.sourceSessionKey);
+        const task = await runControl.forOwner(ctx.sessionKey, ctx.agentId).resolve(provenance.sourceSessionKey);
         if (task?.ownerKey === ctx.sessionKey) {
           if (task.status === 'cancelled' && !await continuationCurrent(task, ctx)) reports.set(ctx.runId, task);
           else if (config.continuation && developmentSession(config, ctx) && task.runtime === 'acp' &&
@@ -308,7 +310,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, bindCredent
           }
           if (!['status', 'stop', 'change'].includes(args.action) || !text(args.task, 512)) throw Error('rein_task_invalid_input');
           if (args.action === 'change' && (!text(args.goal, 8000) || !text(args.criteria, 8000))) throw Error('rein_task_goal_and_criteria_required');
-          const binding = tasks.async.runs.fromToolContext(ctx);
+          const binding = runControl.fromToolContext(ctx);
           const task = await binding.resolve(args.task);
           // Never bind to caller-supplied owner/session keys or disclose another session's record.
           if (!task || task.scope !== 'session' || task.ownerKey !== ctx.sessionKey || !['subagent', 'acp'].includes(task.runtime))
@@ -327,7 +329,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, bindCredent
           if (!task.runId || !task.childSessionKey) return result({ ...identity, status: 'cancellation_failed', replacementAllowed: false, message: 'Native run identity is unavailable.' });
           let cancellation;
           try {
-            cancellation = task.status === 'cancelled' ? { cancelled: true } : await tasks.runs.fromToolContext(ctx).cancel({ taskId: task.id, cfg: ctx.getRuntimeConfig?.() ?? ctx.runtimeConfig ?? ctx.config });
+            cancellation = task.status === 'cancelled' ? { cancelled: true } : await binding.cancel({ taskId: task.id, cfg: ctx.getRuntimeConfig?.() ?? ctx.runtimeConfig ?? ctx.config });
           } catch { return result({ ...identity, status: 'cancellation_failed', replacementAllowed: false }); }
           await current();
           const observed = await binding.get(task.id);
@@ -335,7 +337,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, bindCredent
             replacementAllowed: false, nativeStatus: observed?.status, reason: cancellation.reason || 'Native cancellation was not confirmed.' });
           // A terminal task projection alone is insufficient: ACP cancellation may finish before its turn unwinds.
           let settled;
-          try { settled = await subagent.waitForRun({ runId: task.runId, timeoutMs: 1000 }); } catch { /* unavailable is pending, never settled */ }
+          try { settled = await runControl.waitForRun({ runId: task.runId, timeoutMs: 1000 }); } catch { /* unavailable is pending, never settled */ }
           await current();
           if (!settled || !['ok', 'error'].includes(settled.status) || !Number.isFinite(settled.endedAt) || settled.yielded ||
               (settled.livenessState && settled.livenessState !== 'finished'))

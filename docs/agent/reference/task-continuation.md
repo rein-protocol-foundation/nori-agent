@@ -30,6 +30,21 @@ system events/targeted `background-task` wakes and `sessions_spawn` remain autho
 upstream keyed-store trust gate is neither used nor bypassed. No vendor changes, DBOS, scheduler,
 separate history store, synthetic owner inventory or replacement sessions are introduced.
 
+### Storage, wake and run-control adapters
+
+Continuation and `rein_task` reach the host through three adapters, so the storage backend can change
+without touching controller logic (#296). The current pin uses the native backends only, and
+behaviour is unchanged.
+
+| Adapter | File | Backend today | Contract |
+| --- | --- | --- | --- |
+| FlowStore | `plugins/rein-acp/flow-store.mjs` | native managed TaskFlow | Owner-scoped `create`, `get`, `list`; `apply(owner, flowId, expectedRevision, patch)` compare-and-set write returning `{ applied: true, flow }` or `{ applied: false, code }` (`revision_conflict`, `not_found`); `linkRun` |
+| Waker | `plugins/rein-acp/waker.mjs` | `enqueueSystemEvent` + `requestHeartbeat` | Feature-detected per call. Upstream v2026.11.5 removed `requestHeartbeat` and added `enqueueSessionEvent`, which the Waker then uses |
+| RunControl | `plugins/rein-acp/run-control.mjs` | native Tasks runs + `subagent.waitForRun` | Owner- or tool-context-bound `resolve`, `get`, `cancel`; `waitForRun` |
+
+`tests/continuation-adapters.test.mjs` holds the FlowStore contract (owner isolation,
+compare-and-set conflicts) that any later backend must also pass.
+
 `rein_continuation` provides:
 
 - `begin`: current trusted human intake records full goal/criteria, source session UUID and native
