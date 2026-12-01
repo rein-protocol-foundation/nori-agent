@@ -13,7 +13,8 @@ if (existsSync(env.OPENCLAW_CONFIG_PATH)) {
     // OpenClaw 2026.11 retired agents.defaults.heartbeat; automation delivery defaults to the owner.
     agents: { defaults: { workspace: resolve(root, 'workspace') } },
     // Weekly Skill Workshop curator turns are off for Nori (owner decision 2026-11-30 PST, #295).
-    // 2026.11 moved skills.workshop to the skill-workshop plugin entry (Doctor's canonical shape).
+    // 2026.11 moved skills.workshop to the skill-workshop plugin entry; enabled:false (beyond what
+    // Doctor writes) keeps it off even if a later doctor --fix adds it to plugins.allow.
     plugins: { allow: ['rein-operations'], load: { paths: [resolve(root, 'plugins/rein-operations')] },
       entries: { 'rein-operations': { enabled: true }, 'skill-workshop': { enabled: false, config: { autonomous: { mode: 'off' } } } } },
     meta: { migrations: { skillWorkshopPlugin: true } },

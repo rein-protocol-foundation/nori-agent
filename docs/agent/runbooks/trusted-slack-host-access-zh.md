@@ -190,9 +190,9 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   对内层工具同样执行删除和读取检查。自该版本起，Slack 频道工具策略必须以频道 ID 为键，名称键需
   `dangerouslyAllowNameMatching`。
 
-部署：先确认网关从哪里加载护栏，即私有配置 `plugins.load.paths` 中 `rein-host-guard` 的路径。2026-12-01 时为保留的
-`runtime/host-guard` 副本；v2026.11.13 升级（2026-12-01 01:50 PST 合并）将其改为从检出中的 `plugins/rein-host-guard` 加载；部署前读取线上
-实际值，不要预设任一情况。
+部署：先确认网关从哪里加载护栏，即私有配置 `plugins.load.paths` 中 `rein-host-guard` 的路径。自 2026-12-01 02:21 PST 起，
+生产环境从检出中的 `plugins/rein-host-guard` 加载（此前为保留的 `runtime/host-guard` 副本）。部署前仍应读取线上
+实际值，尤其是其他主机。
 - **从 `runtime/host-guard` 加载**：持更新器锁，备份该目录和私有配置；把审核过的 `plugins/rein-host-guard` 文件复制
   进去，在 entry 中加入 `readProtection`，运行原生 `openclaw config validate`，以原属主和权限安装配置，重启共享网关
   一次。旧副本的 schema 不接受 `readProtection`，因此必须先复制文件再改配置。回滚：恢复两份备份并重启。

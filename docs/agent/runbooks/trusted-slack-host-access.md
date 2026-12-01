@@ -215,9 +215,9 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   that release on; name keys need `dangerouslyAllowNameMatching`.
 
 Deploy. First check where the gateway loads the guard: the `rein-host-guard` entry in the private
-config's `plugins.load.paths`. On 2026-12-01 it was the preserved `runtime/host-guard` copy. The
-v2026.11.13 rollout (merged 2026-12-01 01:50 PST) switches it to the checkout's
-`plugins/rein-host-guard`; read the live value before deploying rather than assuming either.
+config's `plugins.load.paths`. Since 2026-12-01 02:21 PST production loads the checkout's
+`plugins/rein-host-guard` (before that, the preserved `runtime/host-guard` copy). Still read the
+live value before deploying, especially on another host.
 - **Loaded from `runtime/host-guard`:** under the updater lock, back up that directory and the
   private config, copy the reviewed `plugins/rein-host-guard` files into it, add `readProtection` to
   the entry, run native `openclaw config validate`, install the config with the original owner and
