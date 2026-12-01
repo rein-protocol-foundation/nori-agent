@@ -1751,6 +1751,13 @@ test('the reviewing human turn cannot post a native waiting placeholder after th
   assert.equal((await delivered.f.call(delivered.review)).nativeStatus, 'succeeded');
   const reviewRun = delivered.f.context.runId;
   assert.equal((await delivered.f.runtime.reviewedReplySending(final(reviewRun), ctx)).cancel, true);
+  // The shape OpenClaw actually delivers (reply-delivery.ts rebuilds empty media fields).
+  const realistic = { text: placeholder, mediaUrls: undefined, mediaUrl: undefined, replyToId: undefined,
+    replyToTag: undefined, replyToCurrent: undefined, audioAsVoice: false };
+  assert.equal((await delivered.f.runtime.reviewedReplySending(final(reviewRun, structuredClone(realistic)), ctx)).cancel, true);
+  assert.equal((await delivered.f.runtime.reviewedReplySending(final(reviewRun, { ...realistic, mediaUrls: [] }), ctx)).cancel, true);
+  assert.equal(await delivered.f.runtime.reviewedReplySending(final(reviewRun, { ...realistic, mediaUrls: ['asset'] }), ctx), undefined);
+  assert.equal(await delivered.f.runtime.reviewedReplySending(final(reviewRun, { ...realistic, audioAsVoice: true }), ctx), undefined);
   // Other runs, media payloads, other conversations and other channels are untouched.
   assert.equal(await delivered.f.runtime.reviewedReplySending(final('another-run'), ctx), undefined);
   assert.equal(await delivered.f.runtime.reviewedReplySending(final(reviewRun, { text: placeholder, mediaUrl: 'asset' }), ctx), undefined);

@@ -232,6 +232,11 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       return (await flowsFor(flow.ownerKey).get(flow.flowId)) ?? flow;
     }
   }
+  // OpenClaw rebuilds final payloads with empty media fields (undefined, false, []).
+  // Judge text-only by content: any real media or rich field keeps the payload.
+  const textOnlyPayload = payload => !!payload && typeof payload.text === 'string' &&
+    Object.entries(payload).every(([key, value]) => ['text', 'replyToId', 'replyToCurrent', 'replyToTag'].includes(key) ||
+      value === undefined || value === null || value === false || (Array.isArray(value) && value.length === 0));
   const ownList = async owner => (await flowsFor(owner).list()).filter(flow => owned(flow, owner));
   const boundReason = state => clock() >= state.deadlineAt ? 'deadline' : state.attempts.length >= state.maxAttempts ? 'attempt_limit' :
     state.noProgress >= state.maxNoProgress ? 'no_progress_limit' : undefined;
@@ -665,7 +670,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     async reviewedReplySending(event, ctx) {
       if (!reportTransport || event.kind !== 'final' || ctx.channelId !== 'slack' || !ctx.sessionKey || !event.runId ||
           ctx.accountId !== config.channel.accountId ||
-          Object.keys(event.payload ?? {}).some(key => !['text', 'replyToId', 'replyToCurrent'].includes(key))) return;
+          !textOnlyPayload(event.payload)) return;
       const flows = await ownList(ctx.sessionKey);
       // The run that submitted the review handed its user-facing answer to the report
       // sender. Any later text-only final from that run, including OpenClaw's native
@@ -675,7 +680,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         return report?.reviewRun === event.runId && !report.abandoned && !report.rejected &&
           (report.receipt || flow.stateJson.phase === 'awaiting_slack_receipt') &&
           flow.requesterOrigin.to?.toLowerCase() === ctx.conversationId?.toLowerCase();
-      })) return { cancel: true, reason: 'The reviewing run handed its answer to the Slack report sender.' };
+      })) {
+        logger?.info?.(`Continuation run ${event.runId} reply cancelled; its managed Slack report owns the answer.`);
+        return { cancel: true, reason: 'The reviewing run handed its answer to the Slack report sender.' };
+      }
     },
     // Native wakes (requester settle, heartbeat, restart sentinel) can run another model
     // turn after the review turn returned NO_REPLY. Their text is not the reviewed report,

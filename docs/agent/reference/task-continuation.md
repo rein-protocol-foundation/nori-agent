@@ -429,8 +429,17 @@ The run that submits the review hands its user-facing answer to Super Agent.
 `reply_payload_sending` cancels every later text-only final payload from that run
 while its report is delivered or still awaiting a receipt. This includes OpenClaw's
 native "I’m continuing this work…" placeholder, which OpenClaw adds after
-`NO_REPLY` because it cannot see the report Super Agent posted (#305). A rejected
-report lets the run's reply through.
+`NO_REPLY` because it cannot see the report Super Agent posted (#305). Two
+consequences:
+
+- While a report is still awaiting its receipt, the thread may show nothing from
+  that run until recovery confirms the post or a human asks.
+- If the same human turn also asked something unrelated, that text is cancelled
+  too, so the answer belongs in `finalReply`.
+
+A rejected or closed report lets the run's reply through. Payloads count as text
+only when every other field is empty, because OpenClaw rebuilds final payloads
+with empty media fields. Each cancellation is logged.
 
 Super Agent posts the reviewed text itself, and the review turn returns
 `NO_REPLY`. A native wake can still start another model turn in the same session,
