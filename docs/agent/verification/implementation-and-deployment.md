@@ -1,5 +1,37 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Lark development opt-in: live attempt in rein-agent-test rolled back (#278, #367)
+
+#278 / #367 (tracking #265), owner Claude Opus 5.5. **The live acceptance failed, and the change was rolled back. The owner has put #367 on hold.** The opt-in stays off in production. #278 itself is done: the #360 code is live with the opt-in off.
+
+The owner asked for the opt-in in two internal groups: rein-agent-test (internal#3) and nori-development (internal#2). The current code supports one group, so the coordinator chose to open rein-agent-test first (plan A) and to add several-group support in #366. A read-only member check through the internal app found that both groups have only the one allowlisted admin, plus the bot. The owner later confirmed that "nori-development" is internal#2.
+
+Plan A, in the coordinator's 10:15–10:35 PST slot:
+- **10:15:10, pre-checks.** Token and wake checks passed, Magpie was idle, the live config sha was `ee87c4a5`, and production was at `c76afd4`.
+- **10:15:20, write.**
+  - The updater lock was held.
+  - Backup (root-only): `/var/lib/nori-updater/config-backups/lark-dev-opt-in-278-20261201T181520Z`, holding `openclaw.json`, `candidate.json` and `rollback.sh`.
+  - The deployed CLI generated the candidate. Native `config validate` passed, and the diff was exactly the six agreed changes.
+  - The candidate was installed (sha `4efae36c`), followed by a restart. At startup the gateway rewrote the file; only the formatting changed.
+- **Post-checks.**
+  - All 14 plugins loaded, and both Lark accounts connected.
+  - `assertLarkDevelopmentRuntime` and `assertRuntimeConfig` passed on the live config.
+  - The digest of the other 26 groups stayed `71e4dfa5caa5408f`.
+  - Native resolution: 52 of 54 sessions were unchanged.
+- **10:17:29, acceptance (a) failed.** An @mention through the owner's Chrome asked Nori to delegate `uname -s && pwd` to the sandbox. The Router accepted `sessions_spawn` to `nori-development`, but OpenClaw 2026.11.13 refused it natively: "This sender may only start hidden helpers of the same agent." In `requester-tool-policy.ts:432`, any group tool allow list marks the requester as sender-restricted. `spawn-requester-policy.ts:9-12` then allows only hidden helpers of the same agent. Every other attempt was refused as designed (`exec`, `read`, `process`, an ACP spawn, and spawns with wrong parameters). Nothing ran on the host.
+- **10:20:45, acceptance (b) passed.** An unmentioned message got no reply.
+- **10:23:56, rollback.** `rollback.sh` restored the live config byte-for-byte (sha `ee87c4a5`). After the restart, all 14 plugins loaded, `larkDevelopmentGroup` was absent, and the other groups' digest was unchanged.
+- **10:24, token and wake checks.** The token check passed: 953,589 tokens in 14 calls over 15 minutes, mostly the acceptance turn, with 0 prompts over 150k. The wake check was HEALTHY.
+
+Follow-up:
+- #367 tracks the fix. The recommended option 1 binds each development group directly to `nori-development` (a Feishu `match.peer` binding with `replyInThread`). A read-only check found that only `rein-router`'s Lark development code assumes Main.
+- The owner put #367 on hold.
+- #366 (several development groups) passed review and CI at `e092c4a` and is now a draft on hold.
+
+Evidence: [acceptance evidence](acceptance-evidence.md#lark-development-opt-in-live-attempt--december-1-2026), #278 and #367.
+
+Token usage (#278 thread, session cumulative, not this task's increment): input 62,935,123 / cache 62,934,593 (subset of input) / output 222,158 / total 63,157,281; as of 2026-12-01 10:58:14 PST, excluding the two reviewer child sessions and the final reply.
+
 ## December 1, 2026 (PST) · Counting #361 resend notices for the #363 observation week
 
 #363 (refs #329, #296), owner Claude Opus 5.5. **PR open on `main` after #361 merged; not merged or deployed.** Collaborative steering was turned off in production at 09:46:53 PST, so #361's notice now covers only a requester steered into their own run.

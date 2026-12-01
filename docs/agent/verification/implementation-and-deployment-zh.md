@@ -1,5 +1,37 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· Lark 开发 opt-in：rein-agent-test 线上开启验收失败已回滚（#278、#367）
+
+#278 / #367（跟踪 #265），负责人 Claude Opus 5.5。**线上验收失败，已回滚；owner 决定暂缓 #367。** 线上 opt-in 仍然关闭。#278 本身已完成：#360 的代码已在线上，opt-in 关闭。
+
+owner 要求在两个内部群开启 opt-in：rein-agent-test（internal#3）和 nori-development（internal#2）。当前代码只支持一个群，协调者决定先开 rein-agent-test（方案 A），多群支持放在 #366。通过内部 app 只读核对成员，两个群都只有那一位在发送者名单里的管理员，外加机器人。owner 之后确认「nori-development」就是 internal#2。
+
+方案 A，在协调者安排的 10:15–10:35 PST 时间段执行：
+- **10:15:10 写入前检查。** token 和 wake 检查通过，Magpie 空闲，线上配置 sha `ee87c4a5`，线上版本 `c76afd4`。
+- **10:15:20 写入。**
+  - 持有更新器锁。
+  - 备份（仅 root 可读）：`/var/lib/nori-updater/config-backups/lark-dev-opt-in-278-20261201T181520Z`，包含 `openclaw.json`、`candidate.json` 和 `rollback.sh`。
+  - 用线上 CLI 生成 candidate，原生 `config validate` 通过，diff 恰好是约定的 6 项。
+  - 安装 candidate（sha `4efae36c`）后重启。网关启动时重写了文件，只有格式变化。
+- **写入后检查。**
+  - 14 个插件全部加载，两个 Lark 账号都已连接。
+  - 线上配置通过 `assertLarkDevelopmentRuntime` 和 `assertRuntimeConfig`。
+  - 其他 26 个群的摘要保持 `71e4dfa5caa5408f`。
+  - 原生解析：54 个会话中 52 个不变。
+- **10:17:29 验收 (a) 失败。** 通过 owner 的 Chrome @Nori，请它把 `uname -s && pwd` 委派给沙箱运行。Router 放行了委派给 `nori-development` 的 `sessions_spawn`，但 OpenClaw 2026.11.13 原生拒绝了：「This sender may only start hidden helpers of the same agent.」原因是 `requester-tool-policy.ts:432` 只要群有工具 allow 列表，就把请求方视为受发送者限制；`spawn-requester-policy.ts:9-12` 随后只允许派生同一 agent 的隐藏 helper。其他尝试都按设计被拦截（`exec`、`read`、`process`、一次 ACP 派生和参数错误的派生），主机上没有执行任何命令。
+- **10:20:45 验收 (b) 通过。** 不带 @ 的消息没有回复。
+- **10:23:56 回滚。** `rollback.sh` 把线上配置逐字节恢复（sha `ee87c4a5`）。重启后 14 个插件全部加载，`larkDevelopmentGroup` 已不存在，其他群摘要不变。
+- **10:24 token 和 wake 检查。** token 检查通过：15 分钟内 14 次调用共 953,589 token，主要来自这次验收回合，超过 150k 的 prompt 为 0。wake 检查 HEALTHY。
+
+后续：
+- #367 跟踪修复。推荐的选项 1 是把每个开发群直接绑定到 `nori-development`（Feishu `match.peer` 绑定加上 `replyInThread`）。只读核对发现只有 `rein-router` 的 Lark 开发代码假设走 Main。
+- owner 决定暂缓 #367。
+- #366（多个开发群）已在 `e092c4a` 通过评审和 CI，现转为 draft 暂缓。
+
+证据：[验收证据](acceptance-evidence.md#lark-development-opt-in-live-attempt--december-1-2026)、#278 和 #367。
+
+Token 用量（#278 线程，会话累计，非本任务用量）：输入 62,935,123 / 缓存 62,934,593（输入子集）/ 输出 222,158 / 总计 63,157,281；截至 2026-12-01 10:58:14 PST，不含两个评审子线程及最终回复。
+
 ## 2026-12-01（PST）· 为 #363 观察周统计 #361 的重发提示
 
 #363（关联 #329、#296），负责人 Claude Opus 5.5。**#361 合并后 PR 已改为基于 `main`；未合并、未部署。** 生产环境已于 09:46:53 PST 关闭协作转入，因此 #361 的提示现在只覆盖请求人被转入自己 run 的情况。
