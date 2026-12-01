@@ -26,6 +26,46 @@
 
 待办：CI；合并部署后只读确认插件正常加载、Lark 各群工具集与合并前一致，并重跑一次 candidate 生成。开启 opt-in 及真实用户验收等 owner 决定。
 
+## 2026-12-01（PST）· #295 OpenClaw 2026.9.5 → v2026.11.13 与定期更新流程
+
+#295（追踪 #265），负责人 Claude Opus 5.5。**已完成。** 生产自 02:02 PST 起运行 OpenClaw v2026.11.13（`4325eea`）。评估报告和切换记录都在 #295 的评论里。owner 决定立即升级、跳过离线演练（01:22 PST 规定）。验收见[验收证据](acceptance-evidence.md#openclaw-v20261113-upgrade-295--december-1-2026)。
+
+已合并（PST）：
+- **升级前（11-30）：** #301（成员介绍改走 Discord 插件 API，23:39）；#302（两种 cron 告警文案）、#303（rein-acp 守卫、ACP 子任务识别、`user` 参数）、#304（关闭 Skill Workshop），23:34。
+- **升级：** #317，01:50（`6c9a7d4`），包含 #314、#316、host-guard 的 `dispatch_action` 解包和 fixture。
+- **升级后：**
+  - #320 verifier 排除 completion-check 请求（02:51）；
+  - #322 Bailian 探针（03:25）；
+  - #325 exec/read 连续调用预算（03:26）；
+  - #327 路由探针逐个用例等待（03:25）；
+  - #333 completion follow-up 不触发 Jev 决策（03:52）；
+  - #334 restart-resume 暂停（04:32）；
+  - #336 连续计数包含 `ls`，进程轮询不计入（04:33）；
+  - #342 排队的 Slack follow-up 保留 router 授权（05:07）；
+  - #337 配置生成器写 11.13 格式（05:08）；
+  - #338 `/opt/nori-lark-workspace` 导入为 `plugins/rein-lark-workspace`（05:08）；
+  - #346 ACP relay follow-up 和 plugin 唤醒正常路由，无法路由时静默结束（06:37）。
+- **相关、由他人负责：** #296 continuation 迁出 TaskFlow，#321 更新器部署决策与过期 controller 报告（#287），#323 失控应急 runbook，#345 共享包（#263）。
+
+切换：
+- **切换前（00:37）：** 持更新器锁做 P3：Slack、Discord `allowBots=false`，Discord streaming 关闭；`healthTimeout` 从 150 秒调到 900 秒。
+- **启动（01:59–02:02）：** state 迁移耗时 139.8 秒；`cron_jobs` 从 19 个变为 13 个，删除了 6 个 `skill-collection-review` 任务。HTTP 于 02:02:04 就绪，18 个插件，加载失败 0 个。
+- **启动后（02:21）：** P4 把 host-guard 和 cron-alert-format 的加载路径改到检出目录。配置由 11.13 自动迁移（删除 heartbeat、改用 `allowPromptModification`、skill-workshop 插件 mode off）。
+- **线上主机改动（均已备份）：**
+  - `/opt/nori-lark-workspace/index.mjs:156` 增加识别 `dispatch_action`；
+  - 02:41 失控后下调运行预算（`main` 30 次调用 / 1.5M token；`nori-development` 80 / 4M，关闭 exec/read 连续计数）；
+  - 新 controller 首次 release 部署健康后，05:15:29 PST 把 `healthTimeout` 改回 300 秒。
+- **保留的回滚资料：** `previous-candidate-*`、01:33 快照、`openclaw.json.pre-2026.11.13`。注意：2026.9.5 无法在迁移后的 state 上启动。
+
+定期流程：见 [Updating OpenClaw → Recurring updates](../runbooks/upstream.md#recurring-updates-295)。每月跟进 extended-stable 线，每次升级附差异报告、部署检查清单和成本表。
+
+后续事项：
+- #319 第 1 项：代码已由 #324 修复；#340 合并时误把 `verify-director-acp` 的 `continue-on-error` 带回，#355 将其删除。
+- #329、#330（#296 范围）。
+- #343：rein-lark-workspace 透传与 dispatcher 别名。
+- 上游观察和 `update-openclaw.mjs --extended-stable/--report` 的自动化（#357）。
+- 24 小时 token 对比在 12-02 02:02 PST 之后进行。
+
 ## 2026-12-01（PST）· #296 收尾：continuation 迁出 Tasks/TaskFlow，已在 OpenClaw 2026.11.13 上线
 
 #296（跟踪 #265），负责人 Claude Opus 5.5。**已完成。** continuation 不再依赖插件 Tasks/TaskFlow 运行时，已在生产 OpenClaw v2026.11.13 上运行。验收见[验收证据](acceptance-evidence.md#continuation-on-openclaw-20261113--december-1-2026)。

@@ -1,5 +1,45 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · #295 OpenClaw 2026.9.5 → v2026.11.13 and the recurring update process
+
+#295 (tracking #265), owner Claude Opus 5.5. **Done.** Production has run OpenClaw v2026.11.13 (`4325eea`) since 02:02 PST. The evaluation report and the cutover record are comments on #295. The owner chose to upgrade immediately and skip the offline rehearsal (01:22 PST rule). Acceptance is in [acceptance evidence](acceptance-evidence.md#openclaw-v20261113-upgrade-295--december-1-2026).
+
+Merged (PST):
+- **Before the upgrade (Nov 30):** #301 (member introductions via the Discord plugin API, 23:39); #302 (both cron alert formats), #303 (rein-acp guards, ACP child detection, `user` parameter) and #304 (Skill Workshop off), 23:34.
+- **Upgrade:** #317, 01:50 (`6c9a7d4`). It includes #314 and #316, the host-guard `dispatch_action` unwrap, and fixtures.
+- **After the upgrade:**
+  - #320 completion-check requests excluded from the verifier (02:51);
+  - #322 Bailian probe (03:25);
+  - #325 exec/read streak budget (03:26);
+  - #327 routing probes wait per case (03:25);
+  - #333 no Jev decision for completion follow-ups (03:52);
+  - #334 restart-resume holds (04:32);
+  - #336 streak counts `ls`; process polls are neutral (04:33);
+  - #342 queued Slack follow-ups keep router authority (05:07);
+  - #337 config generators write the 11.13 shape (05:08);
+  - #338 `/opt/nori-lark-workspace` imported as `plugins/rein-lark-workspace` (05:08);
+  - #346 ACP relay follow-ups and plugin wakes routed, unroutable ones silent (06:37).
+- **Related, other owners:** #296 continuation off TaskFlow, #321 updater decisions and stale-controller report (#287), #323 runaway runbook, #345 shared packages (#263).
+
+Cutover:
+- **Before (00:37):** P3 under the updater lock: Slack and Discord `allowBots=false`, Discord streaming off. `healthTimeout` raised from 150 to 900 s.
+- **Start-up (01:59–02:02):** state migration took 139.8 s; `cron_jobs` went from 19 to 13, removing the six `skill-collection-review` jobs. HTTP was ready at 02:02:04 with 18 plugins and 0 load failures.
+- **After start-up (02:21):** P4 moved the host-guard and cron-alert-format load paths to the checkout. The config was migrated by 11.13 itself (heartbeat removed, `allowPromptModification`, skill-workshop plugin with mode off).
+- **Live host changes (all backed up):**
+  - `/opt/nori-lark-workspace/index.mjs:156` now accepts `dispatch_action`;
+  - run budgets lowered after the 02:41 runaway (`main` 30 calls / 1.5M tokens; `nori-development` 80 / 4M, exec/read streak off);
+  - `healthTimeout` set back to 300 s at 05:15:29 PST, after the new controller's first healthy release deploy.
+- **Rollback material kept:** `previous-candidate-*`, the 01:33 snapshot, and `openclaw.json.pre-2026.11.13`. Note: 2026.9.5 will not start on the migrated state.
+
+Recurring process: [Updating OpenClaw → Recurring updates](../runbooks/upstream.md#recurring-updates-295). Monthly bumps to the extended-stable line, with a per-bump diff report, a deploy checklist and a cost table.
+
+Follow-ups:
+- #319 item 1: the code was fixed by #324; #340 brought back a stale `continue-on-error` on `verify-director-acp`, which #355 removes.
+- #329 and #330 (#296 area).
+- #343: rein-lark-workspace passthrough and dispatcher aliases.
+- Automating the upstream watch and `update-openclaw.mjs --extended-stable/--report` (#357).
+- The 24-hour token comparison is due after 02:02 PST on December 2.
+
 ## December 1, 2026 (PST) · #296 close-out: continuation off Tasks/TaskFlow, live on OpenClaw 2026.11.13
 
 #296 (tracking #265), owner Claude Opus 5.5. **Done.** Continuation no longer depends on the plugin Tasks/TaskFlow runtime and runs in production on OpenClaw v2026.11.13. Acceptance is in [acceptance evidence](acceptance-evidence.md#continuation-on-openclaw-20261113--december-1-2026).
