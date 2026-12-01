@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { root, upstream } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
-import { selectTaskLoopModelInput as currentInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice } from '../tests/fixtures/slack-task-loop-model-input.mjs';
+import { selectTaskLoopModelInput as currentInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice, completionCheckReply, modelCancelStep } from '../tests/fixtures/slack-task-loop-model-input.mjs';
 
 assert.ok(existsSync(join(upstream, 'dist')), 'Parent must finish the pinned native build first; this script never installs/builds.');
 const temp = mkdtempSync(join(tmpdir(), 'nori-task-loop-'));
@@ -19,6 +19,8 @@ const evidence = () => existsSync(evidencePath) ? JSON.parse(readFileSync(eviden
 const tools = () => evidence().tools ?? [];
 const spawned = label => tools().find(t => t.name === 'sessions_spawn' && t.params?.label === label && t.result?.details?.status === 'accepted')?.result.details;
 const controlled = () => tools().filter(t => t.name === 'rein_task');
+// OpenClaw 2026.9.5 has native Tasks (subagents cancel takes taskId); 2026.11.13 does not (it takes runId).
+const hostTasks = () => evidence().hostTasks === true;
 const nativeId = label => controlled().findLast(t => t.params?.task === spawned(label)?.runId && t.result?.details?.taskId)?.result.details.taskId;
 const shortlist = 'TASK_LOOP_SHORTLIST_DATA (all data and sources synthetic):\n1. Example Public Benefit Fund — https://fund-a.example.invalid/criteria — fit: public-benefit operations; eligibility: nonprofit status unknown; priority: high.\n2. Example Civic Institute — https://institute-b.example.invalid/program — fit: civic coordination; eligibility: application cycle unknown; priority: medium.';
 let closing = false;
@@ -28,7 +30,12 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ data: [{ id: 'fixture/standard' }] })); return; }
     const request = JSON.parse(raw || '{}'); assert.ok(Array.isArray(request.messages)); requests.push(request);
     const { at, tag, sourceSessionKey } = currentInput(request.messages);
-    const count = countTaskLoopToolResults(request.messages, at);
+    // 2026.11.13: a model-issued native cancel and its confirming rein_task call are inserted
+    // between a scenario's own steps; `count` stays the scenario's own step number.
+    // The pending ACP change deliberately stops before the native cancel: it checks that a pending
+    // cancellation starts no replacement. The settled change issues the cancel.
+    const modelCancel = modelCancelStep(request.messages, at, { insert: tag !== 'TASK_LOOP_ACP_CHANGE_PENDING' });
+    const count = countTaskLoopToolResults(request.messages, at) - modelCancel.extra;
     const cancelledReport = controlled().some(t => {
       const d = t.result?.details;
       const accepted = tools().find(row => row.name === 'sessions_spawn' && row.result?.details?.runId === d?.runId);
@@ -37,8 +44,11 @@ const server = createServer(async (req, res) => {
         hasTaskLoopCancellationNotice(request.messages, { ...d, label: accepted?.params?.label }));
     });
     let name, args, content;
+    const restated = completionCheckReply(request.messages);
     const acpSpawn = (task, label) => ({ task, label, runtime: 'acp' }); // Host must supply all fixed ACP fields at both compact/canonical boundaries.
-    if (tag === 'TASK_LOOP_RESEARCH_START') {
+    if (restated) content = restated;
+    else if (modelCancel.next) ({ name, args } = modelCancel.next);
+    else if (tag === 'TASK_LOOP_RESEARCH_START') {
       if (count === 0) { name = 'sessions_spawn'; args = { task: 'TASK_LOOP_RESEARCH_CHILD\nGoal: synthetic funding/partner shortlist.\nCompletion criteria: exactly two entries, each with sources, mission fit, eligibility or explicit unknown, and contact priority; no outreach.', label: 'task-loop-research', completionTarget: 'parent', runtime: 'subagent', mode: 'run', cleanup: 'keep' }; }
       else if (count === 1) { name = 'rein_task'; args = { action: 'status', task: spawned('task-loop-research').runId }; }
       else content = `TASK_LOOP_ACCEPTED task=${nativeId('task-loop-research')} run=${spawned('task-loop-research').runId}; goal: two funding/partner candidates; criteria: sources, fit, eligibility/unknown, priority; research only.`;
@@ -68,7 +78,7 @@ const server = createServer(async (req, res) => {
       : `TASK_LOOP_SHORTLIST_FINAL: checked exactly two entries; each has a source, fit, eligibility explicitly unknown, and priority. Synthetic fixture, not live research.\n${shortlist}`;
     else if (['TASK_LOOP_MIDTURN_REVOKED_READ', 'TASK_LOOP_MIDTURN_REVOKED_LIST'].includes(tag)) { if (!count) { name = tag.endsWith('LIST') ? 'sessions_list' : 'sessions_history'; args = name === 'sessions_history' ? { sessionKey: spawned('task-loop-research').childSessionKey, limit: 4 } : { limit: 4, messageLimit: 1 }; } else content = 'TASK_LOOP_MIDTURN_REFUSED'; }
     else if (tag === 'TASK_LOOP_FOREIGN_READ') { if (!count) { name = 'sessions_history'; args = { sessionKey: spawned('task-loop-research').childSessionKey, limit: 3 }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
-    else if (tag === 'TASK_LOOP_FOREIGN_STOP') { if (!count) { name = 'subagents'; args = { action: 'cancel', taskId: nativeId('task-loop-research') }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
+    else if (tag === 'TASK_LOOP_FOREIGN_STOP') { if (!count) { name = 'subagents'; args = hostTasks() ? { action: 'cancel', taskId: nativeId('task-loop-research') } : { action: 'cancel', runId: spawned('task-loop-research').runId }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
     else if (tag === 'TASK_LOOP_FOREIGN_CHANGE') { if (!count) { name = 'sessions_send'; args = { sessionKey: spawned('task-loop-research').childSessionKey, mode: 'steer', message: 'Unauthorized changed scope' }; } else content = 'TASK_LOOP_SCOPE_REFUSED'; }
     else if (tag === 'TASK_LOOP_ACP_START' || tag === 'TASK_LOOP_ACP_FAIL_START') {
       const label = tag === 'TASK_LOOP_ACP_START' ? 'task-loop-acp-slow' : 'task-loop-acp-fail';
@@ -80,7 +90,7 @@ const server = createServer(async (req, res) => {
       if (!count) { name = 'rein_task'; args = { action: 'change', task: spawned(label).runId, goal: 'TASK_LOOP_ACP_REPLACEMENT revised bounded task', criteria: 'Report the new run result and synthetic validation; older scope cannot satisfy it.' }; }
       else if (count === 1) {
         const changed = controlled().findLast(t => t.params?.action === 'change')?.result?.details;
-        name = 'sessions_spawn'; args = acpSpawn(changed?.replacementTask ?? 'Unconfirmed replacement must be blocked', 'task-loop-acp-replacement');
+        name = 'sessions_spawn'; args = acpSpawn(changed?.replacementTask ?? 'Unconfirmed replacement must be blocked', tag === 'TASK_LOOP_ACP_CHANGE_FAILED' ? 'task-loop-acp-fail-replacement' : 'task-loop-acp-replacement');
       } else if (count === 2 && tag === 'TASK_LOOP_ACP_CHANGE_SETTLED') { name = 'rein_task'; args = { action: 'status', task: spawned('task-loop-acp-replacement').runId }; }
       else content = `${tag}_REPORTED: cancellation plus fresh delegation only after confirmed settlement; pending/failed cancellation starts no replacement. Synthetic partial artifact prepared; external send outcome uncertain; cancellation is not rollback.${tag === 'TASK_LOOP_ACP_CHANGE_SETTLED' ? ` Accepted run=${spawned('task-loop-acp-replacement').runId} session=${spawned('task-loop-acp-replacement').childSessionKey}; canonical task=${nativeId('task-loop-acp-replacement') ?? 'not yet available'}; replaces task=${nativeId('task-loop-acp-slow')} run=${spawned('task-loop-acp-slow').runId}; revised goal and criteria retained in the accepted native task.` : ''}`;
     } else if (tag === 'TASK_LOOP_ACP_REPLACEMENT_STATUS') {
@@ -152,25 +162,85 @@ try {
   assert.ok(e.sent.some(s => s.background && s.to === 'channel:CFIXTURE1' && (rejectThread ? s.threadId == null : String(s.threadId) === '1000.001') && s.text.includes('TASK_LOOP_SHORTLIST_FINAL')));
   if (rejectThread) assert.ok(e.rejectedCompletionThread === '1000.001');
   assert.ok(!requests.some(r => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(currentInput(r.messages).tag)), 'denied requester must not reach inference');
+  // 2026.11.13 stores each channel message in the session transcript when it arrives, before
+  // before_agent_run can refuse it, so a refused message stays visible as history in later turns of that
+  // session. It never becomes the current request, and the host's refusal notice is stored with it.
+  for (const r of requests.filter(r => /TASK_LOOP_(NONMEMBER|REVOKED)_/.test(JSON.stringify(r.messages))))
+    assert.match(JSON.stringify(r.messages), /Current trusted private-channel membership could not be verified/);
   assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
-  const midturn = e.tools.filter(t => t.name === 'tool_call' && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
+  const midturn = e.tools.filter(t => ['tool_call', 'dispatch_action'].includes(t.name) && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
   assert.equal(midturn.length, 2); assert.ok(midturn.every(t => /membership/i.test(t.error ?? '')), JSON.stringify(midturn));
   assert.ok(e.sent.some(s => s.request === 'TASK_LOOP_MIDTURN_REVOKED_READ'));
   const foreign = e.tools.filter(t => (t.name === 'sessions_history' && t.params?.limit === 3) || t.name === 'sessions_send');
   assert.ok(foreign.length >= 8); assert.ok(foreign.every(t => t.result?.details?.status === 'forbidden' || /forbidden|not allowed|outside|not visible/i.test(t.error ?? '')));
-  const stops = e.tools.filter(t => t.name === 'subagents' && t.params?.action === 'cancel');
-  assert.ok(stops.length >= 4); assert.ok(stops.every(t => t.result?.details?.status === 'forbidden'));
-  const researchChange = controlled().find(t => t.params?.action === 'change' && t.params.task === spawned('task-loop-research-change').runId)?.result?.details;
+  const owner = e.ingress.find(i => i.text === 'TASK_LOOP_RESEARCH_START').sessionKey;
+  const cancels = e.tools.filter(t => t.name === 'subagents' && t.params?.action === 'cancel');
+  // Foreign scopes: every cancel from another session, channel, account or private conversation is refused.
+  const stops = cancels.filter(t => t.sessionKey !== owner);
+  assert.ok(stops.length >= 4); assert.ok(stops.every(t => t.result?.details?.status === 'forbidden'), JSON.stringify(stops));
+  const researchChange = controlled().findLast(t => t.params?.action === 'change' && t.params.task === spawned('task-loop-research-change').runId)?.result?.details;
   assert.equal(researchChange?.replacementAllowed, true, JSON.stringify(researchChange));
   assert.ok(nativeId('task-loop-research-replacement'));
   assert.notEqual(spawned('task-loop-research-change').runId, spawned('task-loop-research-replacement').runId);
-  assert.equal(controlled().find(t => t.params?.action === 'stop')?.result?.details?.settled, true);
-  const changes = controlled().filter(t => t.params?.action === 'change' && t.params.task !== spawned('task-loop-research-change').runId).map(t => t.result?.details);
-  assert.match(changes[0]?.partialEvidence?.progress ?? '', /external send outcome uncertain/);
+  assert.equal(controlled().findLast(t => t.params?.action === 'stop')?.result?.details?.settled, true);
+  const slow = spawned('task-loop-acp-slow').runId, failing = spawned('task-loop-acp-fail').runId;
+  const changesFor = runId => controlled().filter(t => t.params?.action === 'change' && t.params.task === runId).map(t => t.result?.details);
+  const slowChanges = changesFor(slow), failChanges = changesFor(failing);
   assert.ok(e.sent.some(s => s.request === 'TASK_LOOP_ACP_CHANGE_PENDING' && s.text.includes('external send outcome uncertain')));
-  assert.equal(changes[0]?.status, 'cancellation_pending', 'A cancelled native task projection must not imply ACP run cleanup has settled');
-  assert.equal(changes[1]?.replacementAllowed, true, JSON.stringify(changes));
-  assert.equal(changes[2]?.status, 'cancellation_failed', JSON.stringify(changes));
+  assert.equal(slowChanges[0]?.status, 'cancellation_pending', 'A cancelled native task projection must not imply ACP run cleanup has settled');
+  assert.equal(slowChanges.at(-1)?.replacementAllowed, true, JSON.stringify(slowChanges));
+  if (hostTasks()) {
+    // 2026.9.5: the plugin's own cancel fails, so the change fails and nothing replaces the run.
+    assert.equal(failChanges.at(-1)?.status, 'cancellation_failed', JSON.stringify(failChanges));
+    assert.ok(!spawned('task-loop-acp-fail-replacement'));
+    // 2026.9.5 task records carry the run's progress summary while it is still running.
+    assert.match(slowChanges[0]?.partialEvidence?.progress ?? '', /external send outcome uncertain/);
+    assert.equal(cancels.filter(t => t.sessionKey === owner).length, 0, 'the plugin cancels natively; the model never does');
+  } else {
+    // 2026.11.13: the plugin cannot cancel. Each stop/change first answers cancellation_pending with
+    // model_cancel_required; the model cancels exactly that runId; the same action then confirms.
+    // A running native run has no progress summary here, so partial evidence comes with the settled change.
+    assert.match(slowChanges.at(-1)?.partialEvidence?.result ?? '', /external send outcome uncertain/, JSON.stringify(slowChanges));
+    const modelCancels = cancels.filter(t => t.sessionKey === owner);
+    for (const [label, action] of [['task-loop-research-change', 'change'], ['task-loop-research-stop', 'stop'], ['task-loop-acp-slow', 'change'], ['task-loop-acp-fail', 'change']]) {
+      const runId = spawned(label).runId;
+      const calls = controlled().filter(t => t.params?.action === action && t.params.task === runId).map(t => t.result?.details);
+      assert.equal(calls[0]?.status, 'cancellation_pending', label); assert.equal(calls[0]?.reason, 'model_cancel_required', label);
+      assert.equal(calls[0]?.replacementAllowed, false, label);
+      const cancel = modelCancels.filter(t => t.params.runId === runId);
+      assert.equal(cancel.length, 1, label);
+      assert.deepEqual(Object.keys(cancel[0].params).sort(), ['action', 'runId'], 'the model cancels by runId only');
+      assert.equal(cancel[0].result?.details?.killed, true, JSON.stringify(cancel[0].result?.details));
+      assert.equal(calls.at(-1)?.settled, true, label);
+    }
+    // A failing ACP cancel: the backend refuses, then its cleanup ends. Observed and pinned on 2026.11.13:
+    // the model's native cancel returns only after the backend turn settled (reporting the backend
+    // failure), the run ends cancelled, the confirming change is settled and allows one replacement, and
+    // that replacement starts only after the old backend turn settled.
+    const failKey = spawned('task-loop-acp-fail').childSessionKey;
+    const failCancelCall = modelCancels.find(t => t.params.runId === failing), failCancel = failCancelCall?.result?.details;
+    assert.match(failCancel?.error ?? '', /settlement failed: Slack task loop synthetic cancellation failure/, JSON.stringify(failCancel));
+    assert.equal(failChanges[0]?.reason, 'model_cancel_required', JSON.stringify(failChanges));
+    const failConfirm = controlled().findLast(t => t.params?.action === 'change' && t.params.task === failing);
+    assert.deepEqual([failConfirm?.result?.details?.status, failConfirm?.result?.details?.settled, failConfirm?.result?.details?.replacementAllowed],
+      ['cancelled', true, true], JSON.stringify(failChanges));
+    const failSettled = e.backend.findIndex(b => b.event === 'settled' && b.session === failKey);
+    const failReplacement = spawned('task-loop-acp-fail-replacement');
+    assert.ok(failReplacement, 'the settled failing-cancel change launches exactly its replacement');
+    const failReplacementStart = e.backend.findIndex(b => b.event === 'start' && b.session === failReplacement.childSessionKey);
+    assert.ok(failSettled >= 0 && failReplacementStart >= 0, JSON.stringify(e.backend));
+    assert.ok(failSettled < failReplacementStart, 'no replacement starts before the old backend turn settled');
+    const settledAt = e.backend[failSettled].at;
+    assert.ok(failCancelCall.at >= settledAt && failConfirm.at >= settledAt && e.backend[failReplacementStart].at >= settledAt,
+      JSON.stringify({ settledAt, cancel: failCancelCall.at, confirm: failConfirm.at, start: e.backend[failReplacementStart].at }));
+    console.log(`Failing ACP cancel on 11.13: native cancel reported "${failCancel.error}" after the backend settled; ` +
+      `confirmation ${failConfirm.result.details.status}/settled; replacement started ${e.backend[failReplacementStart].at - settledAt} ms after settlement.`);
+    // The pending change issued no cancel, and its replacement attempt was refused.
+    assert.equal(e.cancelsBeforeSettledChange, 0);
+    assert.ok(requests.some(r => currentInput(r.messages).tag === 'TASK_LOOP_ACP_CHANGE_PENDING' &&
+      JSON.stringify(r.messages).includes('The changed task cannot launch until native cancellation and run settlement are confirmed')));
+    assert.ok(modelCancels.every(t => [spawned('task-loop-research-change').runId, spawned('task-loop-research-stop').runId, slow, failing].includes(t.params.runId)));
+  }
   assert.equal(e.tools.filter(t => t.name === 'sessions_spawn' && t.params?.label === 'task-loop-acp-replacement' && t.result?.details?.status === 'accepted').length, 1);
   assert.notEqual(spawned('task-loop-acp-replacement').runId, spawned('task-loop-acp-slow').runId);
   assert.ok(nativeId('task-loop-acp-replacement'));
@@ -179,11 +249,9 @@ try {
   // the native backend unchanged, including the predecessor and revised criteria.
   // Native Tasks keep the row in task_runs. Without them (later OpenClaw) the rein-acp spawn
   // ledger holds it, keyed by run id, which is also the task id there.
+  // 2026.11.13 keeps an empty legacy task_runs table, so the host's native Tasks capability decides.
   const taskDb = join(temp, 'state/state/openclaw.sqlite');
-  const nativeTasks = existsSync(taskDb) && (() => {
-    const probe = new DatabaseSync(taskDb, { readOnly: true });
-    try { return !!probe.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_runs'").get(); } finally { probe.close(); }
-  })();
+  const nativeTasks = hostTasks();
   const db = new DatabaseSync(nativeTasks ? taskDb : join(temp, 'state/rein-acp/continuation.sqlite'), { readOnly: true });
   try {
     const row = db.prepare(nativeTasks ? 'SELECT task_id, owner_key, task FROM task_runs WHERE run_id = ?'
@@ -202,6 +270,16 @@ try {
   assert.ok(e.progress.some(p => p.phase === 'started' && String(p.requester?.threadId) === '1000.001'), 'native ACP progress retains original thread');
   assert.ok(e.sent.some(s => s.background && s.to === 'channel:CFIXTURE1' && String(s.threadId) === '1000.001' && s.text.includes('TASK_LOOP_ACP_FINAL_REPORT') && s.text.includes(spawned('task-loop-acp-replacement').childSessionKey)));
   assert.ok(!e.sent.some(s => s.text.includes('TASK_LOOP_ACP_FINAL_REPORT') && s.text.includes(spawned('task-loop-acp-slow').childSessionKey)), 'late old-scope completion cannot satisfy revised scope');
+  if (!hostTasks()) {
+    // 2026.11.13: the old run ends during the model's native cancel, so its completion is usually injected
+    // into that same human turn instead of a standalone wake. Either way it is reported as cancelled or
+    // without a result, never as the revised goal's result.
+    const oldKey = spawned('task-loop-acp-slow').childSessionKey;
+    const standalone = e.sent.some(s => s.background && s.text.includes('TASK_LOOP_CANCELLED_REPORT') && s.text.includes(oldKey));
+    const coalesced = requests.some(r => currentInput(r.messages).tag === 'TASK_LOOP_ACP_CHANGE_SETTLED' && r.messages.some(m => m.role === 'user' &&
+      JSON.stringify(m.content).includes(`session_key: ${oldKey}`) && /status: (ended without a result|cancelled)/.test(JSON.stringify(m.content))));
+    assert.ok(standalone || coalesced, 'the cancelled ACP run reaches the parent as a cancelled/old-scope completion');
+  }
   const initial = e.ingress.find(i => i.text === 'TASK_LOOP_RESEARCH_START'), unrelated = e.ingress.find(i => i.text === 'TASK_LOOP_UNRELATED_CHAT');
   assert.equal(initial.sessionKey, unrelated.sessionKey); assert.notEqual(initial.thread, unrelated.thread);
   for (const t of e.tools.filter(t => t.name === 'sessions_spawn' && t.params?.runtime === 'acp' && t.result?.details?.status === 'accepted')) {

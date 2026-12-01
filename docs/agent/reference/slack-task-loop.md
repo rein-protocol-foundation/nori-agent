@@ -180,6 +180,52 @@ existing bindings. Production enablement remains a separate operator action.
 
 ## Verification and pending work
 
+### On OpenClaw 2026.11.13 (December 1, 2026)
+
+`verify-slack-task-loop` passes on the pinned 11.13 build. The plugin did not need a change for the
+"original research delivery" deadline. The scripted model failed on 11.13 for four reasons:
+- 11.13 sends host context as separate `OpenClaw runtime context:` user messages.
+- It merges stored refused messages into the current user message.
+- It pairs completions with an untagged `[Inter-session message]` stub.
+- It asks once, after a user turn with tool work, whether anything can still advance
+  (`openclaw.plan-completion-check`). The reply to that check replaces the turn's earlier answer.
+
+The decoder now handles all four; `tests/slack-task-loop.test.mjs` covers them. Scenario ports:
+- **Model-issued cancel.** Stop and change answer `cancellation_pending` with `model_cancel_required`.
+  The scripted model then calls `subagents` with `action: "cancel"` and exactly that `runId`, and calls
+  the same `rein_task` action again to confirm. The verifier checks four things on the real gateway:
+  - the cancel carries only `action` and `runId`;
+  - native reports the run killed;
+  - the confirmation is settled;
+  - foreign sessions' cancels are still forbidden.
+- **Pending ACP change.** This scenario stops before the cancel, so it still proves that a pending
+  cancellation starts no replacement. The settled change issues the cancel. The native cancel waits for
+  ACP cleanup, and a cleanup that never finishes blocks that tool call. The old run's completion then
+  usually arrives inside that same human turn, not as a standalone wake. The verifier accepts either a
+  standalone cancelled report or that injected completion with a cancelled/no-result status.
+- **Failing ACP cancel.** On 11.13 the backend refuses, and its cleanup then ends. The verifier pins
+  the observed outcome:
+  - the model's native cancel returns only after the backend turn settled, reporting
+    `Subagent execution settlement failed`;
+  - the run ends cancelled;
+  - the confirming change is `cancelled`, settled, and allows one replacement;
+  - the replacement starts after the old backend turn settled. Event order and timestamps are both
+    checked, and the fixture waits for the replacement's native start before finalizing evidence.
+
+  On 2026.9.5 the plugin's own cancel fails, and the change still ends `cancellation_failed`.
+- **Partial evidence.** A running native run has no progress summary on 11.13, so partial evidence is
+  asserted on the settled change instead of the pending one.
+- **Message timing.** Each fixture message now waits for its own turn. A message that arrives during
+  another turn is queued, and its reply goes out through outbound delivery.
+- **Refused messages.** 11.13 stores channel messages as they arrive, so a refused message stays in that
+  session's history, next to the host's refusal notice. It never becomes the current request; see the
+  verifier comment.
+
+`--reject-completion-thread` still reproduces the documented delivery gap below. On 11.13 the failed
+thread delivery is not retried at channel level.
+
+### Earlier results
+
 Run with the supported local toolchain; parent owns dependency installation and native build:
 
 ```sh

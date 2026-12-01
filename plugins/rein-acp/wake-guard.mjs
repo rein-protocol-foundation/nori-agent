@@ -3,8 +3,8 @@
 // the model call. Durable state (Flows, task records, run results) is untouched; the next
 // human turn sees it via status. Opt-in: active only when wakeContextLimitTokens is set.
 
-// Only status/notification wakes. ACP progress relays (acp-spawn), cron, restart recovery
-// of interrupted human turns, goal resumes and exec completions are never blocked.
+// Only status/notification wakes, plus the 2026.11.13 restart resume (below). ACP progress relays,
+// cron, 2026.9.5 main-session restart recovery, goal resumes and exec completions are never blocked.
 // A plugin session-event wake (later OpenClaw) counts only when admitsWake confirms it is ours.
 const BACKGROUND_SYSTEM_SOURCES = new Set(['background-task']);
 const BACKGROUND_SESSION_SOURCES = new Set(['subagent_announce', 'subagent_settle']);
@@ -16,6 +16,13 @@ export function isBackgroundWake(ctx, admitsWake) {
     (provenance.kind === 'internal_system' && provenance.sourceTool === 'plugin' && admitsWake?.(ctx) === true) ||
     (provenance.kind === 'inter_session' && BACKGROUND_SESSION_SOURCES.has(provenance.sourceTool));
 }
+
+// OpenClaw 2026.11.13 resumes a run interrupted by a gateway restart once, as a session event from the
+// host's "restart" source (src/gateway/session-restart-resume.ts). A runaway turn resumed after a restart
+// must still hit the context cap. This only adds the block: such a turn is not a background wake, gets no
+// admission or continuation authority, and passes untouched when its context is within the limit.
+// (2026.9.5's main-session-restart recovery of interrupted human turns keeps passing.)
+export const isRestartResume = ctx => ctx?.inputProvenance?.kind === 'internal_system' && ctx.inputProvenance.sourceTool === 'restart';
 
 /** Prompt size of the latest assistant call in the loaded history, from its recorded usage. */
 export function lastPromptTokens(messages) {
@@ -34,11 +41,14 @@ export function lastPromptTokens(messages) {
 export function createWakeGuard({ limit, applies, logger, admitsWake } = {}) {
   if (!limit) return undefined;
   return (event, ctx) => {
-    if (!applies(ctx) || !isBackgroundWake(ctx, admitsWake)) return undefined;
+    if (!applies(ctx)) return undefined;
+    const restart = isRestartResume(ctx);
+    if (!restart && !isBackgroundWake(ctx, admitsWake)) return undefined;
     const tokens = lastPromptTokens(event?.messages);
     if (tokens <= limit) return undefined;
-    logger?.warn?.(`Background wake skipped: session context ${tokens} tokens exceeds ${limit}.`);
-    return { outcome: 'block', reason: 'rein_wake_context_limit',
-      message: 'A background update was not processed automatically because this conversation is very long. Ask me for the status here and I will check it.' };
+    logger?.warn?.(`${restart ? 'Restart resume' : 'Background wake'} skipped: session context ${tokens} tokens exceeds ${limit}.`);
+    return { outcome: 'block', reason: 'rein_wake_context_limit', message: restart
+      ? 'An interrupted run was not resumed automatically after a restart because this conversation is very long. Ask me here to continue and I will check where it stopped.'
+      : 'A background update was not processed automatically because this conversation is very long. Ask me for the status here and I will check it.' };
   };
 }

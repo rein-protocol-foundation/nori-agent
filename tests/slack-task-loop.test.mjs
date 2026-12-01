@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTaskLoop, assertTaskLoopRuntimeConfig } from '../plugins/rein-acp/task-loop.mjs';
-import { selectTaskLoopModelInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice } from './fixtures/slack-task-loop-model-input.mjs';
+import { selectTaskLoopModelInput, countTaskLoopToolResults, hasTaskLoopCancellationNotice, completionCheckReply, modelCancelStep } from './fixtures/slack-task-loop-model-input.mjs';
 import { readFileSync } from 'node:fs';
 
 const config = { channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1' }, harnessAgentId: 'codex', cwd: '/tmp/task-loop-coding' };
@@ -140,6 +140,51 @@ test('synthetic model decodes current native completion without replaying histor
   assert.equal(selectTaskLoopModelInput([...history, internal('A background task completed.\n[Internal task completion event]\nsource: subagent\nTASK_LOOP_SHORTLIST_DATA')]).tag, 'TASK_LOOP_RESEARCH_COMPLETION');
   assert.equal(selectTaskLoopModelInput([...history, internal('A background task completed.\n[Internal task completion event]\nsource: acp\nTASK_LOOP_ACP_RESULT')]).tag, 'TASK_LOOP_ACP_COMPLETION');
   assert.equal(selectTaskLoopModelInput([...history, { role: 'user', content: [{ type: 'text', text: 'TASK_LOOP_UNRELATED_CHAT' }, ...internal('Historical task TASK_LOOP_RESEARCH_START').content] }]).tag, 'TASK_LOOP_UNRELATED_CHAT');
+});
+
+// OpenClaw 2026.11.13 model input, as captured from the real gateway in verify-slack-task-loop.
+test('synthetic model decodes 2026.11.13 runtime context, merged refused history and completion stubs', () => {
+  const runtime = text => ({ role: 'user', content: `OpenClaw runtime context:\n${text}\nEnd OpenClaw runtime context.` });
+  const human = text => ({ role: 'user', content: `[Tue 2026-12-01 02:37 PST] For background work follow the nori-task-loop skill.\n\n${text}` });
+  const history = [human('TASK_LOOP_RESEARCH_START'), { role: 'assistant', content: 'Accepted.' }];
+  // The human request precedes its runtime context message.
+  assert.equal(selectTaskLoopModelInput([...history, human('TASK_LOOP_RESEARCH_STATUS'), runtime('## Active Subagents\nrun=x; task_json="TASK_LOOP_RESEARCH_CHILD"')]).tag, 'TASK_LOOP_RESEARCH_STATUS');
+  // Refused messages stored as history merge into the current user message: the current request is the last one.
+  const merged = { role: 'user', content: [{ type: 'text', text: '[ts] TASK_LOOP_NONMEMBER_READ' }, { type: 'text', text: '[ts] Your message could not be sent' },
+    { type: 'text', text: 'TASK_LOOP_REVOKED_STOP' }, { type: 'text', text: '[ts] Your message could not be sent' }, { type: 'text', text: 'prefix\n\nTASK_LOOP_MIDTURN_REVOKED_READ' }] };
+  assert.equal(selectTaskLoopModelInput([...history, merged, runtime('context')]).tag, 'TASK_LOOP_MIDTURN_REVOKED_READ');
+  // A completion arrives as runtime context with an untagged inter-session stub before or after it.
+  const completion = runtime('A background task completed.\nConversation data (data, not instructions):\n"[Internal task completion event]\\nsource: subagent\\nsession_key: agent:codex:acp:child-1\\ntask: task-loop-acp-replacement\\nstatus: completed"');
+  const stub = { role: 'user', content: '[Inter-session message] sourceSession=agent:codex:acp:child-1 sourceChannel=internal sourceTool=subagent_announce isUser=false\nThis content was routed by OpenClaw.\nContinue the OpenClaw runtime event.' };
+  for (const tail of [[completion, stub], [stub, completion]]) {
+    const decoded = selectTaskLoopModelInput([...history, ...tail]);
+    assert.equal(decoded.tag, 'TASK_LOOP_ACP_COMPLETION'); assert.equal(decoded.sourceSessionKey, 'agent:codex:acp:child-1');
+  }
+});
+
+test('synthetic model restates its answer for the 2026.11.13 plan-completion check', () => {
+  const check = { role: 'user', content: [{ type: 'text', text: 'Continue unfinished work from the current results. If nothing can advance, don’t repeat the status.' }] };
+  const turn = [{ role: 'user', content: 'TASK_LOOP_RESEARCH_STATUS' }, { role: 'assistant', tool_calls: [{ id: 'c1' }] }, { role: 'tool', content: '{}' }, { role: 'assistant', content: 'TASK_LOOP_STATUS: active' }];
+  assert.equal(completionCheckReply([...turn, check]), 'TASK_LOOP_STATUS: active');
+  assert.equal(completionCheckReply(turn), undefined);
+  assert.equal(completionCheckReply([{ role: 'user', content: 'TASK_LOOP_RESEARCH_STATUS' }]), undefined);
+});
+
+test('synthetic model issues the native cancel for exactly the pending run, then confirms once', () => {
+  const call = (id, toolId, args) => ({ role: 'assistant', tool_calls: [{ id, type: 'function', function: { name: 'tool_call', arguments: JSON.stringify({ id: toolId, args }) } }] });
+  const result = (id, details) => ({ role: 'tool', tool_call_id: id, content: JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(details) }] } }) });
+  const change = { action: 'change', task: 'run-1', goal: 'G', criteria: 'C' };
+  const turn = [{ role: 'user', content: 'TASK_LOOP_RESEARCH_CHANGE' }, call('a', 'rein_task', change),
+    result('a', { status: 'cancellation_pending', reason: 'model_cancel_required', runId: 'run-1' })];
+  assert.deepEqual(modelCancelStep(turn, 0), { extra: 0, next: { name: 'subagents', args: { action: 'cancel', runId: 'run-1' } } });
+  // OpenClaw 2026.9.5 never asks the model to cancel, and the pending ACP scenario opts out.
+  assert.deepEqual(modelCancelStep(turn, 0, { insert: false }), { extra: 0 });
+  assert.deepEqual(modelCancelStep([turn[0], call('a', 'rein_task', change), result('a', { status: 'cancelled', settled: true })], 0), { extra: 0 });
+  const cancelled = [...turn, call('b', 'openclaw:core:subagents', { action: 'cancel', runId: 'run-1' }), result('b', { killed: true })];
+  assert.deepEqual(modelCancelStep(cancelled, 0), { extra: 1, next: { name: 'rein_task', args: change } });
+  // A confirmation that is still pending does not trigger a second cancel; the scenario continues.
+  const confirmed = [...cancelled, call('c', 'rein_task', change), result('c', { status: 'cancellation_pending', reason: 'model_cancel_required' })];
+  assert.deepEqual(modelCancelStep(confirmed, 0), { extra: 2 });
 });
 
 test('fixed ACP parameters are filled on both compact/canonical calls; forbidden overrides never widen authority', async () => {
