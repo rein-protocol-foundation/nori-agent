@@ -31,7 +31,7 @@
           "maxPromptTokens": { "type": "integer", "minimum": 10000, "maximum": 1000000000, "default": 4000000, "description": "Prompt tokens (input + cache read + cache write) summed over one run's model calls." },
           "toolCallsAfterToolFrameworkError": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 6, "description": "Further tool calls allowed after a tool-schema error in the run." },
           "finalModelCalls": { "type": "integer", "minimum": 0, "maximum": 3, "default": 1, "description": "Model calls still allowed after a limit trips, so the model can answer the user." },
-          "maxConsecutiveExecRead": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 20, "description": "Consecutive exec/read/process calls one run may make before it must answer; 0 disables." },
+          "maxConsecutiveExecRead": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 20, "description": "Consecutive exec/read/ls/process calls one run may make before it must answer (process poll/log is neutral); 0 disables." },
           "agents": {
             "type": "object", "description": "Per-agent overrides of the limits above.",
             "additionalProperties": {
