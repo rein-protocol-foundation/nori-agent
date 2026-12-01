@@ -364,11 +364,13 @@ test('a turn keeps its wake verdict for the whole run, and a refused or unstarte
   waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
   assert.equal(waker.admits(turn('click-run')), false, 'the old verdict holds past the pending-wake TTL');
   assert.equal(waker.admits(turn('wake-run')), true, 'the real wake turn still gets its wake');
-  // A long-running wake turn keeps its verdict until agent_end.
+  // A long-running or retried wake run (same runId; agent_end fires per attempt) keeps its verdict,
+  // and a refused run stays refused across attempts even when a new wake is pending.
   now += 30 * 60_000;
   assert.equal(waker.admits(turn('wake-run')), true);
-  waker.endRun(turn('wake-run'));
-  assert.equal(waker.admits(turn('wake-run')), false, 'after agent_end the run has no verdict and no pending wake');
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  assert.equal(waker.admits(turn('click-run')), false, 'a retried attempt of the refused click run cannot take the new wake');
+  assert.equal(waker.admits(turn('second-wake-run')), true);
   // A wake the host refuses after enqueueing is released.
   receipt = { accepted: Promise.resolve({ ok: false, error: 'busy' }), settled: new Promise(() => {}) };
   waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });

@@ -9,7 +9,9 @@ export const isHeartbeatWake = ctx => ctx?.inputProvenance?.kind === 'internal_s
 // Later OpenClaw marks every plugin session event (including Slack button clicks and modals)
 // as source plugin. Such a turn is this Waker's wake only if it consumes a wake issued here.
 export const WAKE_TTL_MS = 5 * 60_000;
-// A turn's verdict lives for the whole run (dropped at agent_end); this cap only bounds memory.
+// A run's verdict outlives the pending-wake TTL so every hook and every retried attempt of that
+// run (same runId; agent_end fires per attempt) gets the same answer. Run ids are unique, so
+// this only bounds memory.
 export const VERDICT_TTL_MS = 3_600_000;
 
 const settleQuietly = (value, onError) => {
@@ -51,8 +53,6 @@ export function createWaker(system, { logger, clock = Date.now } = {}) {
       verdicts.set(ctx.runId, { sessionKey: ctx.sessionKey, admitted, at: now });
       return admitted;
     },
-    /** Forget a finished run's verdict (agent_end). */
-    endRun(ctx) { if (typeof ctx?.runId === 'string') verdicts.delete(ctx.runId); },
     /** Which host path the next wake() would use. */
     mode: () => typeof system?.requestHeartbeat === 'function' ? 'heartbeat'
       : typeof system?.enqueueSessionEvent === 'function' ? 'session_event' : 'none',

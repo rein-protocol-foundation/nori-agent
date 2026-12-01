@@ -177,8 +177,10 @@ present nothing changes.
   "internal_system", sourceTool: "plugin" }`, including Slack block actions and modal submits. Such a
   turn therefore counts as a native wake only when it is one of ours. The Waker records each
   session-event wake it issues (session key, time) for 5 minutes. A `plugin` turn consumes one
-  pending record for its session. The verdict is kept per run id for the whole run and dropped at
-  `agent_end`, so every hook of that turn agrees and a wake admits exactly one turn.
+  pending record for its session. The verdict is kept per run id for an hour. OpenClaw fires
+  `agent_end` once per attempt, and a retried attempt keeps the same run id, so the verdict is
+  never dropped at `agent_end`. Every hook and every retried attempt of that run agrees, and a wake
+  admits exactly one run.
   Continuation admission, the task-loop review prompt, the development assignment check and the
   #291 wake guard all use it. `background-task` (2026.9.5) is unchanged.
 
