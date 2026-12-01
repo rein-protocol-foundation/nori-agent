@@ -22,6 +22,22 @@
 | 👀 telemetry | Read-only ledger | `confirmed` at 0.85 s and 3.3 s, then `required`, both exported | Pass |
 | Token and wake | `check-token-burn.sh 15`, `check-wake-282.sh` | 609,357 tokens over 15 minutes, 0 prompts over 150k; wake HEALTHY | OK |
 
+## Lark development opt-in live attempt · December 1, 2026
+
+#278 / #367, owner Claude Opus 5.5. **The live acceptance failed, and the change was rolled back. The opt-in is off in production, and the owner has put #367 on hold.** Group labels follow each account's `groupAllowFrom` order. No chat, sender or app IDs, tokens or member details are recorded here. rein-agent-test (internal#3) and nori-development (internal#2) each have one person, the allowlisted admin, plus the bot.
+
+| Time (PST) | Step | Result |
+| --- | --- | --- |
+| 10:15:10 | Pre-checks | `check-token-burn.sh 30` OK (420,835 tokens, 0 prompts over 150k); `check-wake-282` HEALTHY; Magpie idle; live config sha `ee87c4a5`; production `c76afd4` |
+| 10:15:20–24 | Write | Updater lock held; root-only backup `lark-dev-opt-in-278-20261201T181520Z`, holding `openclaw.json`, `candidate.json` and `rollback.sh`; native `config validate` passed; diff was exactly the 6 agreed changes; installed (sha `4efae36c`) and restarted. At startup the gateway rewrote the file; only the formatting changed. |
+| 10:16 | Post-checks | 14 plugins loaded; both Lark accounts connected; `assertLarkDevelopmentRuntime` and `assertRuntimeConfig` passed; the other 26 groups' digest stayed `71e4dfa5caa5408f`; native resolution left 52 of 54 sessions unchanged |
+| 10:17:29 | **(a)** `@Nori Internal [验收测试 #278] 请委派 nori-development 沙箱运行 uname -s && pwd，把输出原样回复。` | **Failed.** Typing reaction at 10:17:37. The Router accepted `sessions_spawn` to `nori-development` with `sandbox: "require"`. OpenClaw 2026.11.13 returned `forbidden: This sender may only start hidden helpers of the same agent.` Nori reported at 10:20 that it could not delegate. Every other attempt was refused as designed (`exec`, `read` and `process` by the Router; an ACP spawn by `rein-acp`; spawns with wrong parameters by the Router). Nothing ran on the host. |
+| 10:20:45 | **(b)** Message without a mention in the same thread | **Passed.** No reply and no reaction by 10:22:50 |
+| 10:23:56 | Rollback (`rollback.sh`) | Live config byte-identical to the backup (sha `ee87c4a5`); 14 plugins loaded; both Lark accounts connected; `larkDevelopmentGroup` absent; the other groups' digest unchanged |
+| 10:24 | Token and wake checks | `check-token-burn.sh 15` OK: 953,589 tokens in 14 calls, mostly the acceptance turn, 0 prompts over 150k, 0 non-200. Wake check HEALTHY: 0 wakes, 0 resumes |
+
+Cause: in vendor `src/agents/requester-tool-policy.ts:432`, a group tool allow list marks the requester as `inheritedToolPolicySource: "sender"`. `src/agents/spawn-requester-policy.ts:9-12` then refuses any spawn of a different agent, or any visible spawn. The opt-in requires an exact cap on every group, so Main cannot delegate to `nori-development` from a Lark group on 11.13. The fix options and a read-only plugin check are on #367; the owner has put it on hold.
+
 ## Lark development opt-in candidate · December 1, 2026
 
 #278, owner Claude Opus 5.5. **Pre-merge and post-deploy read-only checks passed. The opt-in stays off in production.**
