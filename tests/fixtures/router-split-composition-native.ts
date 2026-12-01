@@ -142,6 +142,7 @@ const refusesCreation = async (generation: ReturnType<typeof register>, name: st
     assert.equal((await generation.runner.runBeforeToolCall(cronCreate() as never, cronCtx(extra) as never))?.block, true, `${name}: add refused`);
     assert.equal((await generation.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'u', params: { action: 'update', jobId: 'j1', job: { schedule: 'x' } } } as never, cronCtx(extra) as never))?.block, true, `${name}: update refused`);
     assert.equal((await generation.runner.runBeforeToolCall(wrapped('w') as never, cronCtx(extra) as never))?.block, true, `${name}: dispatcher-wrapped add refused`);
+    assert.equal((await generation.runner.runBeforeToolCall({ ...wrapped('a'), toolName: 'dispatch_action' } as never, cronCtx(extra) as never))?.block, true, `${name}: dispatch_action-wrapped add refused`);
     assert.notEqual((await generation.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'l', params: { action: 'list' } } as never, cronCtx(extra) as never))?.block, true, `${name}: reads pass`);
     assert.notEqual((await generation.runner.runBeforeToolCall({ toolName: 'cron', toolCallId: 'd', params: { action: 'update', jobId: 'j1', job: { enabled: false } } } as never, cronCtx(extra) as never))?.block, true, `${name}: disable-only update passes`);
     assert.notEqual((await generation.runner.runBeforeToolCall({ toolName: 'read', toolCallId: 'r', params: { path: 'x' } } as never, cronCtx(extra) as never))?.block, true, `${name}: other tools pass`);

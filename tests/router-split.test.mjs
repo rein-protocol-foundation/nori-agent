@@ -197,3 +197,56 @@ test('a gate pass is per dispatch object and decision, and is consumed once', as
   recordGatePass('cron', undefined, 'x');
   assert.equal(takeGatePass('cron', undefined, 'x'), false);
 });
+
+test('a generated fragment from an old-style router config carries its participation and workspace scope', async () => {
+  const { buildOpenClawFragment } = await import('../plugins/rein-router/policy.mjs');
+  const router = liveRouter().config;
+  const fragment = buildOpenClawFragment(router, '/srv/nori/plugins/rein-router');
+  const migrated = migrateRouterSplit({ plugins: { allow: ['rein-router'], load: { paths: ['/srv/nori/plugins/rein-router'] },
+    entries: { 'rein-router': { enabled: true, hooks: { allowConversationAccess: true }, config: router } } } }, '/unused');
+  for (const id of [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID])
+    assert.deepEqual(fragment.plugins.entries[id], migrated.plugins.entries[id], id);
+  assert.deepEqual(fragment.plugins.load.paths, ['/srv/nori/plugins/rein-router', `/srv/nori/plugins/${PARTICIPATION_PLUGIN_ID}`, `/srv/nori/plugins/${SCHEDULING_PLUGIN_ID}`]);
+  assert.deepEqual(fragment.plugins.allow, ['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]);
+});
+
+test('participation reads the console switch from the current host config on every decision (no re-registration)', async () => {
+  let current = { plugins: { entries: {} } };
+  addSplitPlugin(current, PARTICIPATION_PLUGIN_ID, '/synthetic/plugins/rein-slack-participation', { policy: { ...policy, recordEvidence: false } });
+  current = consolePublish(current, true);
+  const decisions = [];
+  let dispatch;
+  participationEntry.register({ config: current, pluginConfig: current.plugins.entries[PARTICIPATION_PLUGIN_ID].config,
+    runtime: { state: { resolveStateDir: () => '/nonexistent-participation-state' }, config: { current: () => current },
+      decisions: { evaluate: async (...args) => { decisions.push(args); return { status: 'unavailable' }; } } },
+    logger: { info() {}, warn() {} }, lifecycle: { onDispose() {} }, on: (name, handler) => { if (name === 'reply_dispatch') dispatch = handler; } });
+  const message = id => ({ ctx: { Provider: 'slack', Surface: 'slack', ChatType: 'channel', AccountId: 'default', GroupSpace: 'TFIXTURE1',
+    NativeChannelId: 'CFIXTURE1', ChatId: 'CFIXTURE1', AgentId: 'main', SenderId: 'UALICE01', MessageSid: id, WasMentioned: false,
+    InboundAccessAuthorized: true, CommandBody: 'can someone help with the deployment?', SessionKey: 'agent:main:slack:channel:cfixture1' }, sendPolicy: 'allow' });
+  const hostCtx = { cfg: {}, dispatcher: { getQueuedCounts: () => ({}) }, recordProcessed() {}, markIdle() {} };
+  await dispatch(message('1000.001'), hostCtx);
+  assert.equal(decisions.length, 1, 'dynamic on: classified');
+  current = consolePublish(current, false); // A hot reload re-registers only rein-router.
+  await dispatch(message('1000.002'), hostCtx);
+  assert.equal(decisions.length, 1, 'dynamic off: not classified, without re-registering participation');
+  current = consolePublish(current, true);
+  await dispatch(message('1000.003'), hostCtx);
+  assert.equal(decisions.length, 2, 'dynamic on again: classified');
+});
+
+test('cron ingress reads trusted and development channels on every call when given functions', async () => {
+  const { createCronIngress } = await import('../packages/slack-trust/cron-ingress.mjs');
+  const channel = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main', botTokenEnvVar: 'SLACK_BOT_TOKEN' };
+  let channels = [channel];
+  const ingress = createCronIngress({ channels: () => channels, developmentChannels: () => [], authorize: async () => true, readJobs: async () => [] });
+  const ctx = { runId: 'r1', agentId: 'main', sessionId: 's', sessionKey: 'agent:main:slack:channel:cfixture1', channel: 'slack', trigger: 'user',
+    accountId: 'default', senderId: 'UALICE01', chatId: 'CFIXTURE1' };
+  const tool = { runId: 'r1', agentId: 'main', sessionId: 's', sessionKey: ctx.sessionKey, channelId: 'channel:CFIXTURE1',
+    requester: { channel: 'slack', accountId: 'default', senderId: 'UALICE01' } };
+  const add = { toolName: 'cron', params: { action: 'add', job: { name: 'fixture' } } };
+  ingress.observe({}, ctx);
+  assert.notEqual((await ingress.beforeToolCall(add, tool))?.block, true, 'trusted channel may create');
+  channels = []; // revoked in the current host config, no re-registration
+  ingress.observe({}, { ...ctx, runId: 'r2' });
+  assert.equal((await ingress.beforeToolCall(add, { ...tool, runId: 'r2' }))?.block, true, 'revoked channel is refused');
+});

@@ -54,7 +54,9 @@ export default definePluginEntry({
     }
     // The router console's "dynamic" switch (rein-router decision.allowPaidJev) governs paid Jev here too.
     const participation = createSlackParticipation({ policy: participationPolicy,
-      decisions: api.runtime.decisions, allowPaidJev: routerAllowsPaidJev(api.config),
+      decisions: api.runtime.decisions,
+      // Read on every decision: a hot reload that flips the console switch re-registers only rein-router.
+      allowPaidJev: () => routerAllowsPaidJev(api.runtime?.config?.current?.() ?? api.config),
       acknowledge: receipt => acknowledgeSlackParticipation(receipt, api.logger),
       isNativeCommand: (text, cfg) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg),
       observe: observation => api.logger.info(`rein_router_participation ${JSON.stringify(observation)}`),

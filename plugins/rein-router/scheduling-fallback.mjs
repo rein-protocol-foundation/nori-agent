@@ -18,7 +18,7 @@ export const MEMBERSHIP_REQUIRED = Object.freeze({ outcome: 'block', reason: 're
 const once = log => { let done = false; return () => { if (!done) { done = true; log(); } }; };
 
 /**
- * Cron/automation creation (before_tool_call, priority 110). Unless the scheduling cron gate decided this call, it
+ * Cron/automation creation (before_tool_call, priority 109). Unless the scheduling cron gate decided this call, it
  * is the pre-split ingress with no trusted channel and no authorizer: every `add` or `update` (except a
  * disable-only update) is refused, for every agent and through the Tool Search dispatcher too. Reads and
  * other actions pass, as before.
@@ -43,19 +43,20 @@ export function workspaceScopeAccounts(...lists) {
 }
 
 /**
- * Wildcard Slack admission (before_agent_run, priority 110) for accounts with a configured workspace
+ * Wildcard Slack admission (before_agent_run, priority 109) for accounts with a configured workspace
  * scope (rein-slack-scheduling's own list, enabled or not, and the deprecated router copy). The
  * pre-split gate verified live membership there; while the scheduling plugin has not checked a
- * wildcard gate for this turn, that check is unavailable, so the turn is refused. `null` when no
- * account has such a scope.
+ * wildcard gate for this turn, that check is unavailable, so the turn is refused. `accountsFor(host)` is
+ * evaluated on every turn against the current host config, because a hot reload re-registers only the
+ * plugins whose own entry changed.
  */
-export function createWildcardAdmissionFallback(accounts, hostConfig, { warn = () => {} } = {}) {
-  if (!accounts.size) return null;
-  const report = once(() => warn('rein_router_scheduling_absent rein-slack-scheduling has not registered its wildcard membership gate; rein-router refuses unverified wildcard Slack turns until it does.'));
+export function createWildcardAdmissionFallback(accountsFor, hostConfig, { warn = () => {} } = {}) {
+  const report = once(() => warn('rein_router_scheduling_absent rein-slack-scheduling did not check this wildcard Slack turn; rein-router refuses unverified wildcard Slack turns until it does.'));
   return (_event, ctx) => {
-    if (!accounts.has(ctx?.accountId)) return undefined;
+    const host = hostConfig();
+    if (!accountsFor(host).has(ctx?.accountId)) return undefined;
     const channelId = ctx.channelContext?.chat?.id ?? ctx.chatId;
-    const slack = hostConfig()?.channels?.slack;
+    const slack = host?.channels?.slack;
     if (ctx.channel !== 'slack' || ctx.trigger !== 'user' || typeof channelId !== 'string' || !/^[CG][A-Z0-9]+$/.test(channelId) ||
         !slack?.channels?.['*'] || Object.hasOwn(slack.channels, channelId)) return undefined;
     if (takeGatePass('wildcard', ctx, gateKeys.wildcard(ctx))) return undefined;
@@ -73,7 +74,7 @@ export function deprecatedParticipationScopes(raw) {
 const sameScope = (a, b) => a.accountId === b.accountId && a.workspaceId === b.workspaceId && a.channelId === b.channelId && a.agentId === b.agentId;
 
 /**
- * Slack participation (reply_dispatch, priority 200, agent and ACP dispatch). Before the split the
+ * Slack participation (reply_dispatch, priority 199, agent and ACP dispatch). Before the split the
  * router's participation policy governed unmentioned messages in its channels, which run with native
  * `requireMention: false`. Unless rein-slack-participation decided this message itself, an unmentioned
  * ordinary message there is silenced exactly as the policy does when its Jev decision is unavailable;

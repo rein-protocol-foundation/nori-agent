@@ -14,25 +14,42 @@ export default definePluginEntry({
   id: 'rein-slack-scheduling', name: 'Nori Slack scheduling',
   description: 'Trusted Slack schedule creation and the live membership gate for channels admitted by the Slack wildcard.',
   register(api) {
-    // Development channels belong to rein-router and are read through the shared resolver.
+    // Development channels belong to rein-router and are read through the shared resolver. A hot reload
+    // re-registers only plugins whose own entry changed, so they are re-read from the current host
+    // config on every call: revoking one in rein-router takes effect here without a restart (#264).
     const config = validateSchedulingConfig(api.pluginConfig, enabledDevelopmentChannels(api.config));
     if (!config.enabled) return;
     assertTrustedSlackRuntime(config, api.config, 'rein_slack_scheduling_runtime_invalid');
-    const authorizeCreator = createSlackScheduleAuthorizer({ config: { developmentChannels: config.trustedSlackChannels,
+    const host = () => api.runtime?.config?.current?.() ?? api.config;
+    let cached: { host: unknown; config: typeof config } = { host: api.config, config };
+    const current = () => {
+      const now = host();
+      if (cached.host !== now) {
+        let next: typeof config;
+        // Development channels that no longer validate grant nothing (fail closed).
+        try { next = validateSchedulingConfig(api.pluginConfig, enabledDevelopmentChannels(now)); }
+        catch { next = validateSchedulingConfig(api.pluginConfig, []); }
+        cached = { host: now, config: next };
+      }
+      return cached.config;
+    };
+    const authorizeCreator = createSlackScheduleAuthorizer({ config: {
+      get developmentChannels() { return current().trustedSlackChannels; },
       scheduleInPublicChannels: config.scheduleInPublicChannels } });
-    const cronIngress = createCronIngress({ channels: config.trustedSlackChannels, developmentChannels: config.developmentChannels, authorize: authorizeCreator,
-      hasExistingNativeControls: source => Object.hasOwn(api.config.channels?.slack?.channels ?? {}, source.chatId),
-      readJobs: async source => (await loadCronStore(resolveCronStorePath(api.config.cron?.store))).jobs.filter(job =>
+    const cronIngress = createCronIngress({ channels: () => current().trustedSlackChannels,
+      developmentChannels: () => current().developmentChannels, authorize: authorizeCreator,
+      hasExistingNativeControls: source => Object.hasOwn(host().channels?.slack?.channels ?? {}, source.chatId),
+      readJobs: async source => (await loadCronStore(resolveCronStorePath(host().cron?.store))).jobs.filter(job =>
         job.owner?.agentId === source.agentId && job.owner?.accountId === source.accountId &&
         job.owner?.sessionKey === source.sessionKey) });
-    const workspaceScoped = (accountId: unknown) => config.trustedSlackChannels.some(entry => entry.channelId === '*' && entry.accountId === accountId);
+    const workspaceScoped = (accountId: unknown) => current().trustedSlackChannels.some(entry => entry.channelId === '*' && entry.accountId === accountId);
     // An explicit channel keeps its existing native admission. For a new channel
     // selected by the Slack wildcard, verify workspace membership before inference.
     // Each gate records a pass for its dispatch only after it finished, so rein-router's fallback one step
     // below stands down for exactly the decisions this plugin made (@rein-protocol/router-config/split-presence).
     api.on('before_agent_run', async (event, ctx) => {
       const channelId = ctx.channelContext?.chat?.id ?? ctx.chatId;
-      const slack = api.config.channels?.slack;
+      const slack = host().channels?.slack;
       if (ctx.channel === 'slack' && ctx.trigger === 'user' && /^[CG][A-Z0-9]+$/.test(channelId) &&
           slack?.channels?.['*'] && !Object.hasOwn(slack.channels, channelId) && workspaceScoped(ctx.accountId)) {
         if (!await authorizeCreator(ctx)) return { outcome: 'block', reason: 'rein_scheduler_membership_required',

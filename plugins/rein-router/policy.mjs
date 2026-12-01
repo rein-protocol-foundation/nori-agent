@@ -4,7 +4,7 @@ import { parseTrustedSlackChannels } from '@rein-protocol/slack-trust/trusted-ch
 import { validateRunBudget } from './run-budget.mjs';
 
 const PROVIDER_ID = 'rein-magpie';
-import { SCHEDULING_PLUGIN_ID } from './split-entries.mjs';
+import { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from './split-entries.mjs';
 export { SCHEDULING_PLUGIN_ID };
 const ROUTE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
@@ -263,6 +263,8 @@ export function buildOpenClawFragment(raw, pluginPath) {
       reasoning: candidate.effort !== 'off', input: ['text'],
       contextWindow: candidate.contextWindow, maxTokens: candidate.maxTokens })),
   ].map(model => capContextTokens(model, config.contextTokens));
+  const derived = splitEntries({ enabled: true, config });
+  const splitIds = [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID].filter(id => derived[id]);
   return {
     models: { mode: 'merge', providers: { [PROVIDER_ID]: {
       baseUrl: config.gateway.baseUrl, api: 'openai-completions',
@@ -275,12 +277,13 @@ export function buildOpenClawFragment(raw, pluginPath) {
       models: Object.fromEntries(['auto', ...config.routes.map(candidate => candidate.id)]
         .map(id => [`${PROVIDER_ID}/${id}`, { alias: id === 'auto' ? 'rein-auto' : `rein-${id}` }])),
     } },
-    // Before #264 an enabled router always gated cron creation; that gate is now rein-slack-scheduling.
-    // Generate it with the router (a sibling plugin directory, loaded right after it) so a generated
-    // config keeps the gate. Its default config schedules from the development channels only.
-    plugins: { allow: ['rein-router', SCHEDULING_PLUGIN_ID], load: { paths: [pluginPath, join(dirname(pluginPath), SCHEDULING_PLUGIN_ID)] },
+    // Before #264 an enabled router always ran Slack scheduling (and participation when configured).
+    // Generate those plugins with the router (sibling directories, loaded right after it), derived from
+    // the router's fields exactly as scripts/router-split-config.mjs migrates them, so an old-style
+    // router config keeps its workspace scope and participation policy.
+    plugins: { allow: ['rein-router', ...splitIds], load: { paths: [pluginPath, ...splitIds.map(id => join(dirname(pluginPath), id))] },
       entries: { 'rein-router': { enabled: true, hooks: { allowConversationAccess: true }, config },
-        [SCHEDULING_PLUGIN_ID]: { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true } } } },
+        ...Object.fromEntries(splitIds.map(id => [id, splitEntry(derived[id])])) } },
   };
 }
 

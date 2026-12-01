@@ -33,12 +33,15 @@ const sameRun = (source, ctx) => source && source.agentId === ctx.agentId && sou
   source.accountId === ctx.requester?.accountId && ctx.requester?.channel === 'slack' &&
   sameConversation(source, ctx.channelId);
 
-export function createCronIngress({ channels, authorize, readJobs, developmentChannels = [], requireWorkspaceSource = false, hasExistingNativeControls = () => false, clock = Date.now, deadlineMs = 8500 }) {
+export function createCronIngress({ channels: channelsInput, authorize, readJobs, developmentChannels: developmentInput = [], requireWorkspaceSource = false, hasExistingNativeControls = () => false, clock = Date.now, deadlineMs = 8500 }) {
+  // Either list may be a function, read on every call, so it follows the host's current config.
+  const channelList = () => (typeof channelsInput === 'function' ? channelsInput() : channelsInput) ?? [];
+  const developmentList = () => (typeof developmentInput === 'function' ? developmentInput() : developmentInput) ?? [];
   const sources = new Map();
   return {
     observe(_event, ctx) {
       sources.delete(ctx.runId);
-      if (!scheduleChannelFor(channels, ctx)) return;
+      if (!scheduleChannelFor(channelList(), ctx)) return;
       for (const [id, value] of sources) if (clock() - value.at > 3_600_000) sources.delete(id);
       if (sources.size >= 4096) return; // Refuse new creation, never block native execution.
       sources.set(ctx.runId, { ...ctx, at: clock(), chatId: ctx.channelContext?.chat?.id ?? ctx.chatId });
@@ -66,9 +69,9 @@ export function createCronIngress({ channels, authorize, readJobs, developmentCh
       if (!record(params)) return deny();
       const action = typeof params.action === 'string' ? params.action.trim() : params.action;
       const source = sources.get(ctx.runId);
-      const selected = source && scheduleChannelFor(channels, source);
+      const selected = source && scheduleChannelFor(channelList(), source);
       if (requireWorkspaceSource && !selected?.workspaceSchedule) return deny();
-      const worker = selected?.workspaceSchedule && developmentChannels.find(entry => entry.channelId === source.chatId &&
+      const worker = selected?.workspaceSchedule && developmentList().find(entry => entry.channelId === source.chatId &&
         entry.accountId === source.accountId && entry.workspaceId === selected.workspaceId && entry.agentId !== source.agentId)?.agentId;
       const scoped = selected?.workspaceSchedule === true;
       const nativeControls = !requireWorkspaceSource && !worker && source && hasExistingNativeControls(source);

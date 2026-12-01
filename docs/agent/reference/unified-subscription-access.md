@@ -360,6 +360,12 @@ trusted for this. Plugins share one realm: OpenClaw loads them in-process with j
 (`src/plugins/plugin-instance-module-loader.ts`) and registers them on the gateway thread
 (`src/plugins/loader-module-runtime.ts`).
 
+A hot reload re-registers only the plugins whose own `plugins.entries.<id>` changed
+(`src/gateway/server-plugin-reload-recovery.ts`, `src/plugins/loader-runtime-core.ts`); the others keep
+their registration. So every value a split plugin reads from another plugin's entry is re-read from the
+current host config on each call: participation's paid Jev switch, scheduling's development channels, and
+the router fallback's workspace scopes. A Console change takes effect without a restart, as before.
+
 | Fallback | Acts when | Behaviour |
 | --- | --- | --- |
 | `before_tool_call` 109 | rein-slack-scheduling's cron gate (110) did not run for this call | The pre-split ingress with no trusted channel: every cron/automation `add` or `update` (except disable-only) is refused, for every agent and through the Tool Search dispatcher. Reads and other actions pass. |

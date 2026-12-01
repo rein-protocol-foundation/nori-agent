@@ -55,9 +55,11 @@ export default definePluginEntry({
     if (!enabledSlackScheduling(api.config))
       warn('rein_router_scheduling_absent rein-slack-scheduling is not enabled; rein-router refuses Slack schedule creation and unverified wildcard Slack turns (scripts/router-split-config.mjs).');
     api.on('before_tool_call', createCronCreationFallback({ warn }), { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-    const wildcard = createWildcardAdmissionFallback(workspaceScopeAccounts(configuredSchedulingChannels(api.config), config.trustedSlackChannels),
-      () => api.config, { warn });
-    if (wildcard) api.on('before_agent_run', wildcard, { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    // Workspace scopes are re-read from the current host config on every turn: a hot reload re-registers
+    // only the plugins whose own entry changed, so rein-slack-scheduling's list can change under the router.
+    api.on('before_agent_run', createWildcardAdmissionFallback(
+      host => workspaceScopeAccounts(configuredSchedulingChannels(host), config.trustedSlackChannels),
+      () => api.runtime?.config?.current?.() ?? api.config, { warn }), { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     const participation = createParticipationFallback(deprecatedParticipationScopes(config.participation), { warn,
       isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) });
     if (participation) api.on('reply_dispatch', participation, { priority: 199, eligibleDispatchKinds: ['agent', 'acp'] });
