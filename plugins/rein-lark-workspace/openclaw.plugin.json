@@ -1,0 +1,20 @@
+{
+  "id": "rein-lark-workspace",
+  "name": "Internal Lark workspace tools",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "contracts": {
+    "tools": [
+      "nori_lark_sheets",
+      "nori_lark_calendar",
+      "nori_lark_tasks",
+      "nori_lark_base"
+    ]
+  }
+}
