@@ -14,8 +14,9 @@ const RETRY_AFTER_SUFFIX = /;\s*Retry-After:\s*(\d{1,16}(?:\.\d{1,9})?|Infinity)
 // (the billing list, BILLING_ERROR_HEAD_RE and isBillingErrorMessage's keyword gate) and
 // applied to the same candidates as src/agents/failover/signal-details.ts: the message,
 // type, code and the body's nested message/param/code/type/error/detail/body strings.
-// Where the mirror differs it is broader (no Markdown exemption, no candidate cap), so a
-// billing refusal always keeps native handling: final, with a shared-key cooldown.
+// Where the mirror differs it is broader (no Markdown exemption; any 402 marker), so a
+// billing refusal always keeps native handling: final, with a shared-key cooldown. Input
+// past its bounds (a 16 KiB body, 8 levels, 64 candidates) also keeps native handling.
 // Bare words such as "billing" are not evidence: Gemini's quota 429 says "check your plan
 // and billing details". tests/subscription-quota-native.test.mjs pins the upstream source
 // by digest and runs the upstream billing corpus in the message and the body.
@@ -39,30 +40,36 @@ const BILLING_HEAD_KEYWORD = /upgrade|credits|payment|purchase|subscription|plan
 const PAYMENT_402_MARKER = /["']?(?:status|code)["']?\s*[:=]\s*402\b|\bhttp\s*402\b|\berror(?:\s+code)?\s*[:=]?\s*402\b|\b(?:got|returned|received)\s+(?:a\s+)?402\b|^\s*(?:error[:\s-]+)?(?:http\s*)?402\b/i;
 const isBillingText = text => PAYMENT_402_MARKER.test(text) || BILLING_EVIDENCE.some(pattern => pattern.test(text)) ||
   (BILLING_HEAD.test(text) && BILLING_HEAD_KEYWORD.test(text));
+/** OpenClaw's failover detail candidates, or undefined when the input exceeds the bounds. */
 function billingCandidates(message) {
   const candidates = [], seen = new Set();
-  const collect = (value, depth) => {
-    if (candidates.length >= 64 || depth > 8 || value === undefined || value === null) return;
+  let bounded = true;
+  const collect = (value, depth, detail) => {
+    if (!bounded || value === undefined || value === null) return;
+    if (candidates.length >= 64 || depth > 8) { bounded = false; return; }
     if (typeof value === 'number' || typeof value === 'boolean') return void candidates.push(String(value));
     if (typeof value === 'string') {
       const trimmed = value.trim();
       if (!trimmed) return;
-      candidates.push(trimmed);
+      // signal-details.ts truncates each detail candidate to 1000 characters.
+      candidates.push(detail ? trimmed.slice(0, 1000) : trimmed);
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-        try { collect(JSON.parse(trimmed), depth + 1); } catch {}
+        try { collect(JSON.parse(trimmed), depth + 1, true); } catch {}
       }
       return;
     }
     if (typeof value !== 'object' || Array.isArray(value) || seen.has(value)) return;
     seen.add(value);
-    for (const key of ['message', 'param', 'code', 'type', 'error', 'detail', 'body']) collect(value[key], depth + 1);
+    for (const key of ['message', 'param', 'code', 'type', 'error', 'detail', 'body']) collect(value[key], depth + 1, true);
   };
-  collect(message.errorMessage, 0);
-  collect(errorTypeOf(message), 0);
-  if (typeof message.errorCode === 'string' && message.errorCode.length <= 256) collect(message.errorCode, 0);
-  if (typeof message.errorBody === 'string' && message.errorBody.length <= 16384) collect(message.errorBody, 0);
-  else if (message.errorBody && typeof message.errorBody === 'object') collect(message.errorBody, 0);
-  return candidates;
+  collect(message.errorMessage, 0, false);
+  collect(errorTypeOf(message), 0, false);
+  if (typeof message.errorCode === 'string' && message.errorCode.length <= 256) collect(message.errorCode, 0, false);
+  if (typeof message.errorBody === 'string') {
+    if (message.errorBody.length > 16384) return undefined;
+    collect(message.errorBody, 0, true);
+  } else if (message.errorBody && typeof message.errorBody === 'object') collect(message.errorBody, 0, true);
+  return bounded ? candidates : undefined;
 }
 // Magpie re-serves a resting member's refusal without asking its vendor and
 // sets Retry-After to the end of its own rest, not to the vendor's reset.
@@ -115,7 +122,9 @@ export function normalizeLongRetryWindowError(message) {
       message.errorMessage === INCLUDED_QUOTA_MESSAGE) return message;
   const retryAfter = RETRY_AFTER_SUFFIX.exec(message.errorMessage);
   const long = retryAfter ? Number(retryAfter[1]) > SHORT_RETRY_WINDOW_SECONDS : MAGPIE_ALLOWANCE_REST.test(message.errorMessage);
-  if (!long || billingCandidates(message).some(isBillingText)) return message;
+  if (!long) return message;
+  const candidates = billingCandidates(message);
+  if (!candidates || candidates.some(isBillingText)) return message;
   return { ...message, errorMessage: LONG_RETRY_WINDOW_MESSAGE, errorCode: '429', errorType: 'rate_limit_error',
     errorBody: JSON.stringify({ error: { code: 'upstream_retry_window_exceeded',
       type: 'rate_limit_error', message: LONG_RETRY_WINDOW_MESSAGE } }) };

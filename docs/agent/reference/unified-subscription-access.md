@@ -656,8 +656,9 @@ other statuses and any error with OpenClaw's billing evidence, in its message, t
 fields, keep their native handling. Billing stays final and still cools down the shared key. The
 mirror of that evidence is deliberately broader than OpenClaw in a few places. It has no Markdown
 exemption, and it treats every 402 marker as billing. It also keeps "insufficient <word>
-balance", which OpenClaw treats as a rate limit at 429. These cases keep the native wait rather
-than risk losing billing. `tests/subscription-quota-native.test.mjs` runs the cases above through
+balance", which OpenClaw treats as a rate limit at 429. An error body over 16 KiB or nested
+more than 8 levels also keeps native handling. These cases keep the native wait rather than risk
+losing billing. `tests/subscription-quota-native.test.mjs` runs the cases above through
 the pinned OpenClaw classifier and retry controller. It also places every message from the pinned
 upstream billing corpus in a long-window 429's message and body, and checks it stays `billing`. A
 digest of the mirrored upstream source makes any upstream change fail until the mirror is

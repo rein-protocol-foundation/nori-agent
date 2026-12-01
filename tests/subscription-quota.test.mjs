@@ -99,6 +99,9 @@ for (const [label, text, overrides] of [
   ['credit refusal in the error body', '429 Too Many Requests; Retry-After: 3600 seconds', { errorBody: '{"error":{"message":"Insufficient credit, please purchase more"}}' }],
   ['billing error in a raw error body', '429 Too Many Requests; Retry-After: 3600 seconds', { errorBody: 'Billing error: your subscription has lapsed' }],
   ['billing phrase in the error type', '429 Too Many Requests; Retry-After: 3600 seconds', { errorType: 'insufficient_quota' }],
+  ['oversized error body', '429 Too Many Requests; Retry-After: 3600 seconds', { errorBody: `out of budget ${'x'.repeat(20000)}` }],
+  ['deeply nested error body', '429 Too Many Requests; Retry-After: 3600 seconds',
+    { errorBody: JSON.stringify(Array.from({ length: 10 }).reduce(inner => ({ error: inner }), { message: 'out of budget' })) }],
 ]) test(`keeps native handling: ${label}`, () => {
   const original = message(text, { errorCode: '429', errorType: undefined, ...overrides });
   assert.equal(normalizeLongRetryWindowError(original), original);

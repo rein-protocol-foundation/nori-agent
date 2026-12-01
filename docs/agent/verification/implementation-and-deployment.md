@@ -9,7 +9,7 @@ Cause: when a member is out of its allowance, Magpie answers 429 with a `Retry-A
 Change: `plugins/rein-router/quota.mjs` recognizes Token Plan allowance exhaustion. It also presents any other 429 with a `Retry-After` above 60 seconds, or Magpie's out-of-allowance annotation without one, as a usage-limit window. OpenClaw then skips the same-model wait and runs the Router's `fallbackRoutes`. With none configured, the turn fails within seconds with the normalized notice. Short throttles, 402s and any message with OpenClaw's billing evidence keep native handling; an upstream-corpus guard checks the billing case. Routing ownership and the #280 revert condition are in [unified subscription access](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion).
 
 Checks:
-- Full local suite: 1677 passed, 0 failed, against built upstream `4a11f89e`. `scripts/check.mjs` passed.
+- Full local suite: 1679 passed, 0 failed, against built upstream `4a11f89e`. `scripts/check.mjs` passed.
 - `tests/subscription-quota-native.test.mjs` runs the pinned OpenClaw classifier and retry controller. The live November 30 error reproduces `delayMs=2969000` unpatched. With the fix, the retry is declined in under 1 second, with or without a configured fallback. A 2-second throttle still retries after 2000 ms.
 - Live probe on OCI, 18:33 PST: run under the updater lock, with a temporary Magpie key scoped to `bailian-token-plan/deepseek-v4.1-flash` (removed afterwards; key set matched the backup). OpenClaw's own transport got a 429 from live Magpie in 653 ms: `Retry-After: 912416 seconds`, until December 11 08:00 PST. Unpatched, the controller would wait 912416000 ms. With the fix it declined in 0 ms, as `rate_limit`.
 

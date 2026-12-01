@@ -9,7 +9,7 @@
 改动：`plugins/rein-router/quota.mjs` 识别 Token Plan 额度用尽。其他 429 只要 `Retry-After` 超过 60 秒，或者带有 Magpie 的额度休息标注但没有 `Retry-After`，也标为用量限制窗口。这样 OpenClaw 不再原地等待，直接走 Router 的 `fallbackRoutes`；没有配置回退时，几秒内给出归一化后的提示。短时限流、402，以及带有 OpenClaw 计费特征的报错都保持原生处理；计费这一类另有上游计费语料测试兜底。路由归属以及 #280 何时回滚，见[统一订阅接入](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion)。
 
 验证：
-- 本地完整测试：1677 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
+- 本地完整测试：1679 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
 - `tests/subscription-quota-native.test.mjs` 用锁定版本的 OpenClaw 分类器和重试控制器来跑。把 11-30 的线上报错原样输入，未修复时复现 `delayMs=2969000`；修复后不到 1 秒就拒绝重试，配不配回退都一样。2 秒的短时限流仍在 2000 ms 后重试。
 - OCI 线上探测（18:33 PST）：在更新器锁内进行，临时 Magpie key 只开放 `bailian-token-plan/deepseek-v4.1-flash`，用完已删除，key 列表与备份一致。OpenClaw 自带的传输层从线上 Magpie 拿到 429，用时 653 ms，`Retry-After: 912416 seconds`（到 12-11 08:00 PST）。未修复时控制器会等 912416000 ms；修复后 0 ms 拒绝重试，原因为 `rate_limit`。
 
