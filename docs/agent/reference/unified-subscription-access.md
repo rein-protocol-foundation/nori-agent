@@ -738,6 +738,19 @@ node scripts/restart-resume-hold.mjs list
 node scripts/restart-resume-hold.mjs clear --all
 ```
 
+**Host continuations (#344).** OpenClaw 2026.11 runs two kinds of turn as internal session events
+with no sender: ACP parent-relay follow-ups (`inputProvenance.sourceTool: "task"`) and plugin wakes
+such as the continuation review (`"plugin"`). Each one runs on the session's stored runtime
+model, which can be a Magpie member name or the route a human turn was granted. For these two
+kinds only, rein-router keeps that model when native turns may use it, and otherwise uses
+`defaultRoute`, or the first route native turns may use. They never inherit a restricted
+(admin or development) route, and a turn that carries a sender never qualifies. If no route is
+usable, the turn ends silently with a local `NO_REPLY`, and no gateway or model call is made.
+Otherwise OpenClaw would post "Your message could not be sent … (blocked by rein-router)" in the
+thread. Each such turn logs `rein_router_run_budget {"event":"internal-turn-silenced",…}` with
+the reason and source. Cron, restart and other native turns keep their configured model and get
+the visible refusal.
+
 Once a limit trips, every further tool call is blocked. The block message tells the model to
 stop investigating the host and to tell the user what it finished, what is left and, for a tool
 failure, the error. The model gets `finalModelCalls` more calls to write that reply. Any call

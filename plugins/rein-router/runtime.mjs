@@ -12,6 +12,11 @@ import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRout
 import { normalizeUpstreamAuthenticationError } from './upstream-errors.mjs';
 
 export const PROVIDER_ID = 'rein-magpie';
+// Gate refusals that only mean "no route for this turn"; ended silently for internal system turns.
+const SILENT_INTERNAL_BLOCKS = new Set(['rein_router_route_disallowed', 'rein_router_native_route_disallowed',
+  'rein_router_gateway_unavailable', 'rein_router_fallback_disallowed', 'rein_router_fallback_order_disallowed']);
+// OpenClaw's silent reply token (vendor/openclaw/src/auto-reply/tokens.ts): the turn ends with no message.
+const SILENT_REPLY_TOKEN = 'NO_REPLY';
 const block = reason => ({ outcome: 'block', reason,
   message: 'The selected subscription route is unavailable or outside the configured billing policy. Ask the operator to check the route configuration.' });
 const scopeKey = ctx => ctx.agentId && ctx.sessionKey ? JSON.stringify([ctx.agentId, ctx.sessionKey]) : undefined;
@@ -163,6 +168,11 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     return JSON.stringify([ctx.agentId, ctx.sessionKey, ctx.sessionId, ctx.channel ?? ctx.messageProvider,
       ctx.accountId, ctx.senderId, ...identity, ctx.trigger]);
   };
+  // Host-generated continuations of a session with no model choice of their own (#344): OpenClaw 2026.11
+  // ACP parent-relay follow-ups (sourceTool "task") and plugin wakes such as continuation review
+  // ("plugin"). They carry no sender, so they are always native turns.
+  const hostContinuation = ctx => ctx?.inputProvenance?.kind === 'internal_system' && !ctx.senderId &&
+    ['task', 'plugin'].includes(ctx.inputProvenance.sourceTool);
   const nativeTurn = ctx => !ctx.senderId || Boolean(ctx.trigger && ctx.trigger !== 'user') ||
     Boolean(ctx.inputProvenance && ctx.inputProvenance.kind !== 'external_user');
   const nativeRouteAllowed = (ctx, id) => {
@@ -275,7 +285,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     }
     return { ...selected, codingEligible, restrictedEligible };
   }
-  return {
+  const router = {
     config,
     async beforeModelResolve(event, ctx) {
       if (ctx.modelProviderId !== PROVIDER_ID) return;
@@ -298,9 +308,23 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           if (!run.scopedPlan) return;
           run.requested = run.scopedPlan.primary;
         } else {
-          run.requested ??= ctx.modelId === 'auto' ? config.defaultRoute : ctx.modelId;
+          // OpenClaw 2026.11 runs ACP parent-relay follow-ups and plugin wakes as internal session
+          // events on the session's stored runtime model, which can be a Magpie member name or the
+          // route a human turn was granted (#344). A native turn keeps that model only when it is a
+          // route native turns may use; otherwise it takes the default (or first native) route. It never inherits a
+          // restricted (admin/development) route, so no turn gains authority this way.
+          if (hostContinuation(ctx)) {
+            const inherited = ctx.modelId !== 'auto' && nativeRouteAllowed(ctx, ctx.modelId) ? ctx.modelId : undefined;
+            run.requested = inherited ?? (nativeRouteAllowed(ctx, config.defaultRoute) ? config.defaultRoute :
+              config.routes.find(route => nativeRouteAllowed(ctx, route.id))?.id ?? ctx.modelId);
+            run.manual = Boolean(inherited);
+          } else {
+            // Cron and other native turns keep their configured model; a disallowed one is refused visibly.
+            run.requested ??= ctx.modelId === 'auto' ? config.defaultRoute : ctx.modelId;
+          }
         }
         // Native already admitted execution. This is only the configured Provider/billing boundary.
+        if (hostContinuation(ctx) && !routeById(run.requested)) return; // nothing routable: the gate ends it silently
         return { providerOverride: PROVIDER_ID, modelOverride: run.requested };
       }
       if (config.scopedPolicies?.[ctx.agentId]) {
@@ -401,7 +425,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       remember(ctx, { selection: reason ?? selected.reason, configured: describeRoute(config, selected.route.id) });
       return { providerOverride: PROVIDER_ID, modelOverride: selected.route.id };
     },
-    beforeAgentRun(_event, ctx) {
+    gateAgentRun(_event, ctx) {
       let run = runs.get(ctx.runId);
       const developmentSession = isLarkDevelopmentSession(larkGroup, ctx);
       // Native Feishu ingress checked the explicit mention before this user
@@ -538,6 +562,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     wrapStreamFn({ streamFn, agentId, simpleCompletion = false }) {
       if (typeof streamFn !== 'function') throw new Error('rein_router_transport_unavailable');
       const send = (model, context, options, scoped = false) => {
+        const silenced = simpleCompletion ? undefined : sessionRun(agentId, options?.sessionId)?.silentStop;
+        if (silenced) return createLocalReplyStream(model, SILENT_REPLY_TOKEN);
         if (config.gateway.managed && config.gateway.managed.mode !== 'console' && !gatewayReady?.()) throw new Error('rein_router_gateway_unavailable');
         const route = routeById(model.id);
         if (!route || model.provider !== PROVIDER_ID || model.baseUrl !== config.gateway.baseUrl || model.api !== 'openai-completions')
@@ -661,4 +687,20 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       };
     },
   };
+  // OpenClaw 2026.11 posts every before_agent_run block to the conversation ("Your message could not
+  // be sent"). A host continuation (ACP relay follow-up, plugin wake) that cannot be routed ends
+  // silently instead: it passes here and its first model call becomes a local NO_REPLY, so no model
+  // or gateway request is made (#344). Human turns keep the visible refusal.
+  router.beforeAgentRun = (event, ctx) => {
+    const decision = router.gateAgentRun(event, ctx);
+    const run = runs.get(ctx.runId);
+    if (decision?.outcome === 'block' && run?.native && hostContinuation(ctx) && SILENT_INTERNAL_BLOCKS.has(decision.reason)) {
+      run.silentStop = decision.reason;
+      observe({ event: 'internal-turn-silenced', reason: decision.reason, agentId: ctx.agentId,
+        sourceTool: typeof ctx.inputProvenance.sourceTool === 'string' ? ctx.inputProvenance.sourceTool.slice(0, 40) : undefined });
+      return { outcome: 'pass' };
+    }
+    return decision;
+  };
+  return router;
 }
