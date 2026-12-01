@@ -376,6 +376,8 @@ test('token freshness allows unknown expiry but refuses the safety window', () =
 test('channel allowlist and case-key validation are strict', () => {
   assert.equal(assertAllowedChannel(CHANNEL).id, CHANNEL);
   assert.equal(assertAllowedChannel(BOARD).label, 'board');
+  assert.equal(assertAllowedChannel('C0CNGBCMJBC').label, 'public');
+  assert.equal(assertAllowedChannel('C0CNJE4LBMF').label, 'participation');
   assert.equal(assertAllowedChannel(CHANNEL.toLowerCase()).id, CHANNEL, 'ids are case-insensitive');
   for (const bad of ['C0PRODUCTION', 'general', '', 'D0123456789']) {
     assert.throws(() => assertAllowedChannel(bad), error => error.code === 'channel-not-allowed');

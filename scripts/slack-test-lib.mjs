@@ -94,6 +94,9 @@ export function activeIdentities({ env = process.env, meta = {} } = {}) {
 export const SLACK_TEST_CHANNELS = [
   { id: 'C0C4L0YN814', label: 'proposal' },
   { id: 'C0C5KGG01A4', label: 'board' },
+  // Test-only channels created for #264 acceptance: members are the five test accounts and Nori only.
+  { id: 'C0CNGBCMJBC', label: 'public' },
+  { id: 'C0CNJE4LBMF', label: 'participation' },
 ];
 
 /** The account every test message must mention. */

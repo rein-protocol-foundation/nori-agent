@@ -216,12 +216,15 @@ User ids and channel ids are non-secret Slack identifiers; the harness source
 
 ### Approved test channels
 
-Test messages may go to these two channels only; the harness refuses any other channel id.
+Test messages may go to these channels only; the harness refuses any other channel id. Every member of
+these channels is a test account or Nori; no real member is invited.
 
 | Channel | Id | Harness label |
 | --- | --- | --- |
 | `#rein-agent-test` | `C0C4L0YN814` | `proposal` |
 | `#rein-board-test` | `C0C5KGG01A4` | `board` |
+| `#nori-test-public` | `C0CNGBCMJBC` | `public` (public channel admitted by the Slack wildcard, not configured explicitly) |
+| `#nori-test-participation` | `C0CNJE4LBMF` | `participation` (unmentioned-message participation scope) |
 
 ### Safe CLI commands
 
@@ -246,7 +249,8 @@ set -a; . ./.env; set +a                             # load .env for this shell 
 
 Quote the case key and body (`'...'`, never bare `<...>`, which the shell reads as redirection) and
 always pass an explicit `--channel`. `--channel` defaults to the proposal channel `C0C4L0YN814`; pass
-`C0C5KGG01A4` for `#rein-board-test`. Those two ids are the only channels the harness accepts, and it
+`C0C5KGG01A4` for `#rein-board-test`, `C0CNGBCMJBC` for `#nori-test-public` or `C0CNJE4LBMF` for
+`#nori-test-participation`. Those are the only channels the harness accepts, and it
 appends the required mention to the body itself. Drop `--dry-run` only when a real test message is
 intended; the harness records each `--case` in `runtime/slack-test-runs.json` and skips a repeat.
 
