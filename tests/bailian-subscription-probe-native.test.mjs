@@ -21,7 +21,9 @@ test('native production router, actual managed Magpie and local integration echo
       const request = JSON.parse(text); requests.push(request);
       const toolResult = request.messages.some(message => message.role === 'tool');
       const delta = toolResult ? { role: 'assistant', content: 'OK' } : { role: 'assistant', tool_calls: [
-        { index: 0, id: 'call_bailian_owner', type: 'function', function: { name: 'tool_call',
+        { index: 0, id: 'call_bailian_owner', type: 'function', function: {
+          // OpenClaw 2026.11 renamed the compact dispatcher tool_call -> dispatch_action.
+          name: (request.tools ?? []).some(t => (t.function?.name ?? t.name) === 'dispatch_action') ? 'dispatch_action' : 'tool_call',
           arguments: JSON.stringify({ id: 'rein_probe_echo', args: { marker: 'REIN_BAILIAN_OWNER_CHECK' } }) } },
       ] };
       res.writeHead(200, { 'content-type': 'text/event-stream' });
