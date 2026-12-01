@@ -73,12 +73,22 @@ Disabling the entry restores native behavior exactly.
 
 ## OpenClaw upgrade (v2026.11.13)
 
-v2026.11.13 keeps the same authorization gate, so the gap remains after the upgrade. It still exports
-`abortAgentHarnessRun` and `resolveActiveEmbeddedRunSessionId` from
-`openclaw/plugin-sdk/agent-harness-runtime`, now backed by the session controller, and keeps
-`before_dispatch` and `message_sent`. `api.runtime.tasks` is no longer present; the plugin then skips task cancellation and
-still aborts the run. Rerun `tests/run-stop.test.mjs` against the new pin. Its native fixture imports
-dispatch internals and must be ported with the upgrade.
+v2026.11.13 keeps the same authorization gate, so the gap remains after the upgrade. Checked on a local
+v2026.11.13 build on December 1, 2026:
+- The real loader loads the plugin with both hooks registered.
+- The native fixture passes unchanged apart from the moved reply-operation factory. The fixture
+  imports whichever exists, so it runs on both pins.
+- The bug reproduces, the owner still uses native fast abort, and participant stop words abort the
+  run in about 1 s with the acknowledgement delivered.
+
+`abortAgentHarnessRun` and `resolveActiveEmbeddedRunSessionId` are still exported from
+`openclaw/plugin-sdk/agent-harness-runtime`, now backed by the session controller.
+
+One capability is lost: v2026.11.13 removes `api.runtime.tasks` with no replacement that can cancel
+another owner's child agents. Its native subagent API only lists children the calling plugin spawned.
+The plugin then skips task cancellation and still aborts the thread's run. Child agents started from
+that thread keep running until they finish or an owner sends stop. Native abort-only authorization
+(openclaw/openclaw#209882) would close this.
 
 ## Verification
 

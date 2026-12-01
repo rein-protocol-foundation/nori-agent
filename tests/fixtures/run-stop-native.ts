@@ -9,10 +9,16 @@ import { createOpenClawTestState } from '../../vendor/openclaw/src/test-utils/op
 import { dispatchReplyFromConfig } from '../../vendor/openclaw/src/auto-reply/reply/dispatch-from-config.js';
 import { withFullRuntimeReplyConfig } from '../../vendor/openclaw/src/auto-reply/reply/get-reply-fast-path.js';
 import { createReplyDispatcher } from '../../vendor/openclaw/src/auto-reply/reply/reply-dispatcher.js';
-import { createReplyOperation } from '../../vendor/openclaw/src/auto-reply/reply/reply-run-registry.js';
 import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command-primitives-runtime.js';
 import { abortAgentHarnessRun, resolveActiveEmbeddedRunSessionId } from '../../vendor/openclaw/src/plugin-sdk/agent-harness-runtime.js';
 import { createRunStop } from '../../plugins/rein-run-stop/run-stop.mjs';
+import { existsSync } from 'node:fs';
+
+// The reply-operation factory moved to the session controller in OpenClaw v2026.11; support both pins.
+const legacyRegistry = new URL('../../vendor/openclaw/src/auto-reply/reply/reply-run-registry.ts', import.meta.url);
+const { createReplyOperation } = existsSync(legacyRegistry)
+  ? await import('../../vendor/openclaw/src/auto-reply/reply/reply-run-registry.js')
+  : await import('../../vendor/openclaw/src/sessions/session-controller.js');
 
 const OWNER = 'UOWNER01', MEMBER = 'UMEMBER01', BOT = 'UBOTFIX01';
 const state = await createOpenClawTestState({ label: 'run-stop', env: { OPENCLAW_TEST_FAST: '0' } });
