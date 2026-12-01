@@ -1,5 +1,32 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Channel participants can stop their thread's run
+
+#309 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **PR open; not deployed; live acceptance pending.** PR #313 adds the opt-in `rein-run-stop` plugin. Upstream report: openclaw/openclaw#209882. See [run stop](../reference/run-stop.md).
+
+Cause: in `#rein-agent-test` on November 30 at 23:10:56 PST, the test account sent "@Nori stop" during a run. OpenClaw strips the mention and matches the stop word, but native fast abort only acts for senders in `commands.allowFrom`. Production lists only the owner, so the message was handled as an ordinary turn, waited behind the run (about 25 more tool calls, token-burn ALERT) and was answered at 23:14:19 PST. Rein Router participation and trusted-channel handling are not involved. v2026.11.13 keeps the same gate. Widening `commands.allowFrom` would also grant `/model`, `/export-session`, `/subagents` and other commands, so it was not used.
+
+Change: a `before_dispatch` hook handles native stop words from admitted participants in group and channel threads. It does three things without a model turn:
+- cancels the session's open `subagent`/`acp` tasks;
+- answers "⚙️ Stopping the current run.";
+- aborts the session's active run through `abortAgentHarnessRun` once that acknowledgement is sent, or after a 1 s fallback. While a run is active, native dispatch ties the stop message's own reply to that run's abort signal.
+
+Owners keep native fast abort. DMs are excluded.
+
+Checks:
+- `tests/run-stop.test.mjs` with its native fixture, on OpenClaw's real `dispatchReplyFromConfig`:
+  - Reproduces #309 without the plugin.
+  - The owner aborts natively in 3–9 ms.
+  - A participant's `stop`, `停止`, `Stop!` and `please stop` each abort in about 1 s, with no worker call and the acknowledgement delivered, including after a 600 ms task read.
+  - A DM stop and non-trigger text are left to native dispatch.
+- Full local suite against built upstream `4a11f89e`: 1746 tests, 1740 passed, 0 failed. `scripts/check.mjs` passed.
+- The real loader registers `before_dispatch` (priority 1000) and `message_sent`.
+- An independent Opus 5.5 High review raised 2 high and 3 medium findings. All were fixed in PR #313 before merge.
+
+Remaining:
+- Merge and deploy through the #265 queue. The live config needs `rein-run-stop` in `plugins.allow`, `plugins.load.paths` and `plugins.entries`.
+- Live acceptance in `#rein-agent-test` with `check-token-burn.sh 15` before and after. The fixture covers a reply operation, not an embedded model loop.
+- After the v2026.11.13 upgrade, port the native fixture. `api.runtime.tasks` is gone there, and the plugin then only aborts the run.
 ## December 1, 2026 (PST) · Native RunControl for OpenClaw without native Tasks
 
 #296 PR-3 (tracking #265), owner Claude Opus 5.5. **PR open; deployment and the OpenClaw pin bump (#295) pending.** Builds on PR-1's adapters and PR-2's sqlite FlowStore. On 2026.9.5 (native Tasks present) behaviour is unchanged.
