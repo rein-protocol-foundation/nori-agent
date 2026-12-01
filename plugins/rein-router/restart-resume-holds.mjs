@@ -11,11 +11,20 @@ const ALL = '*';
 
 export function holdsPath(stateDir) { return join(stateDir, 'rein-router', 'restart-resume-holds.json'); }
 
-export function readHolds(path) {
+/** A missing file is no holds. An unreadable or corrupt file is reported through `onError`
+ * (the gateway logs it and fails open; the operator CLI refuses to continue). */
+export function readHolds(path, { onError } = {}) {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch (error) {
+    if (error?.code !== 'ENOENT') onError?.(error?.code ?? 'read_failed');
+    return {};
+  }
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch { return {}; }
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* reported below */ }
+  onError?.('corrupt');
+  return {};
 }
 
 export function writeHolds(path, holds) {
@@ -31,6 +40,9 @@ export const isRestartResume = ctx =>
 /** Durable per-session holds. `clock` is injectable for tests. */
 export function createRestartResumeHolds({ stateDir, clock = Date.now, logger } = {}) {
   const path = holdsPath(stateDir);
+  const read = () => readHolds(path, {
+    onError: code => logger?.warn?.(`rein_router_restart_holds_unreadable code=${code}; restart-resume brake inactive`),
+  });
   const live = holds => Object.fromEntries(Object.entries(holds).filter(([, hold]) =>
     hold && Number.isFinite(hold.until) && hold.until > clock()));
   return {
@@ -38,7 +50,7 @@ export function createRestartResumeHolds({ stateDir, clock = Date.now, logger } 
     hold(sessionKey, reason, ttlMs = HOLD_TTL_MS) {
       if (typeof sessionKey !== 'string' || !sessionKey) return;
       try {
-        const holds = live(readHolds(path));
+        const holds = live(read());
         holds[sessionKey] = { reason: String(reason).slice(0, 64), at: clock(), until: clock() + ttlMs };
         writeHolds(path, holds);
       } catch { logger?.warn?.('rein_router_restart_hold_write_failed'); }
@@ -46,7 +58,7 @@ export function createRestartResumeHolds({ stateDir, clock = Date.now, logger } 
     /** The matching hold for a restart-resume turn, or undefined. A session hold is consumed. */
     take(ctx) {
       if (!isRestartResume(ctx) || !ctx.sessionKey) return undefined;
-      const holds = live(readHolds(path));
+      const holds = live(read());
       const hold = holds[ctx.sessionKey] ?? holds[ALL];
       if (!hold) return undefined;
       if (holds[ctx.sessionKey]) {
@@ -58,5 +70,7 @@ export function createRestartResumeHolds({ stateDir, clock = Date.now, logger } 
   };
 }
 
-export const RESTART_HOLD_MESSAGE = 'Work in this conversation was interrupted by a gateway restart and was not resumed automatically. ' +
+// OpenClaw prefixes a before_agent_run block with "Your message could not be sent:", so the text
+// says what happened to the earlier work rather than to a message the user did not send.
+export const RESTART_HOLD_MESSAGE = 'the earlier work in this conversation was stopped and was not resumed after a gateway restart. ' +
   'Reply "continue" if you still need it.';

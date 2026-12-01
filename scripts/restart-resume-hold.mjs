@@ -5,6 +5,7 @@
 //   node scripts/restart-resume-hold.mjs list
 //   node scripts/restart-resume-hold.mjs clear <sessionKey|*|--all>
 // State dir: --state-dir <dir>, else OPENCLAW_STATE_DIR, else this checkout's runtime/openclaw.
+// On the host, run it as the gateway's user (not sudo) so the file stays readable to the gateway.
 import { resolve } from 'node:path';
 import { holdsPath, readHolds, writeHolds } from '../plugins/rein-router/restart-resume-holds.mjs';
 import { environment } from './runtime-env.mjs';
@@ -17,7 +18,10 @@ const reason = flag('--reason') ?? 'operator';
 const [command, key] = args;
 const path = holdsPath(stateDir);
 const now = Date.now();
-const holds = Object.fromEntries(Object.entries(readHolds(path)).filter(([, h]) => h?.until > now));
+const holds = Object.fromEntries(Object.entries(readHolds(path, {
+  onError: code => { throw new Error(`cannot read ${path} (${code}); fix its owner or content first (the gateway runs without the brake meanwhile)`); },
+})).filter(([, h]) => h?.until > now));
+console.error(`holds file: ${path}`);
 const fmt = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', timeZoneName: 'short' });
 
 if (command === 'add') {

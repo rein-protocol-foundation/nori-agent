@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -52,4 +52,15 @@ test('a run budget exhaustion reports the session to the hold, without logging i
   assert.equal(budget.beforeToolCall(run, { toolName: 'read' })?.block, true);
   assert.deepEqual(exhausted, [{ sessionKey: 'agent:main:slack:channel:c1', agentId: 'main', reason: 'tool-calls' }]);
   assert.ok(!JSON.stringify(observed).includes('channel:c1'), 'the log observation carries no session key');
+});
+
+test('a corrupt holds file is logged by the gateway and refused by the operator CLI', t => {
+  const dir = temp(t); const warnings = [];
+  const holds = createRestartResumeHolds({ stateDir: dir, logger: { warn: m => warnings.push(m) } });
+  holds.hold('s1', 'run-budget');
+  writeFileSync(holdsPath(dir), '{not json');
+  assert.equal(holds.take(restart('s1')), undefined, 'fails open');
+  assert.match(warnings.join('\n'), /rein_router_restart_holds_unreadable code=corrupt/);
+  assert.throws(() => execFileSync(process.execPath, ['scripts/restart-resume-hold.mjs', 'list', '--state-dir', dir], { stdio: 'pipe' }),
+    error => /cannot read .*\(corrupt\)/.test(String(error.stderr)));
 });
