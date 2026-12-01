@@ -399,7 +399,7 @@ test('direct and compact Slack spawns clear a parent-only target at admission', 
 
 test('ineligible Slack spawns keep their parent-only target for native validation', async () => {
   const f = fixture(); await f.runtime.beforeAgentRun({}, f.src);
-  for (const extra of [{ thread: true }, { mode: 'session' }, { visible: true }, { collect: true }, { expectsCompletionMessage: false }]) {
+  for (const extra of [{ thread: true }, { thread: true, mode: 'run' }, { mode: 'session' }, { visible: true }, { collect: true }, { expectsCompletionMessage: false }]) {
     const params = { task: 'check configuration', completionTarget: 'parent', ...extra };
     const gate = await f.runtime.beforeToolCall({ toolName: 'sessions_spawn', params }, toolContext(f.src));
     assert.equal({ ...params, ...gate?.params }.completionTarget, 'parent', JSON.stringify(extra));

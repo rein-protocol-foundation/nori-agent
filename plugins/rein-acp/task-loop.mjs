@@ -196,7 +196,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, bindCredent
       // Only an eligible one-shot native spawn: the host defaults a thread-bound spawn to
       // session mode, and visible, collected or silent parent-only spawns are invalid and must stay rejected.
       if (tool.name === 'sessions_spawn' && (tool.params?.runtime ?? 'subagent') === 'subagent' &&
-          (tool.params?.mode ?? (tool.params?.thread ? 'session' : 'run')) === 'run' && tool.params?.visible !== true &&
+          (tool.params?.mode ?? 'run') === 'run' && tool.params?.thread !== true && tool.params?.visible !== true &&
           tool.params?.collect !== true && tool.params?.expectsCompletionMessage !== false &&
           tool.params?.completionTarget === 'parent') {
         params = { ...tool.params, completionTarget: undefined };
