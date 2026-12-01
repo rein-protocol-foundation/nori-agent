@@ -145,6 +145,45 @@ test('settled lifecycle facts settle a ledgered run, including one that arrives 
   assert.deepEqual([blocked.status, blocked.terminalOutcome, blocked.runtime, blocked.agentId], ['succeeded', 'blocked', 'acp', 'codex']);
 });
 
+test('a run settled by a lifecycle fact backfills its reply and error from agent.wait once, keeping the verdict', async t => {
+  const store = openStore(t, await stateDir(t));
+  let wait = { status: 'timeout' };
+  const { runControl, calls } = controls(store, () => wait, () => 800);
+  const matches = () => async () => true;
+  const owner = () => runControl.forOwner(ownerA, 'main');
+  await runControl.recordSpawn(spawned('run-1', 'agent:codex:acp:one', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-1', outcome: 'succeeded', endedAt: 700, identities: [] }, matches());
+  // No final wait snapshot yet: the verdict stands without evidence and the lookup tries again later.
+  let task = await owner().resolve('run-1');
+  assert.deepEqual([task.status, task.terminalSummary], ['succeeded', undefined]);
+  // The snapshot arrives: its reply is saved, the verdict and end time are unchanged.
+  wait = { status: 'ok', endedAt: 705, stopReason: 'end_turn', terminalReply: { disposition: 'visible', text: 'Actual deliverable' } };
+  task = await owner().resolve('run-1');
+  assert.deepEqual([task.status, task.endedAt, task.terminalSummary], ['succeeded', 700, 'Actual deliverable']);
+  assert.equal(task.evidenceChecked, undefined, 'bookkeeping stays out of the task record');
+  const before = calls.length;
+  await owner().resolve('run-1');
+  assert.equal(calls.length, before, 'evidence is read once');
+  // A disagreeing snapshot never changes the verdict and contributes no evidence.
+  await runControl.recordSpawn(spawned('run-2', 'agent:codex:acp:two', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-2', outcome: 'failed', endedAt: 700, identities: [] }, matches());
+  wait = { status: 'ok', endedAt: 705, stopReason: 'end_turn', terminalReply: { disposition: 'visible', text: 'Other text' } };
+  task = await owner().resolve('run-2');
+  assert.deepEqual([task.status, task.terminalSummary], ['failed', undefined]);
+  // An error snapshot backfills the error; a missing record ends the attempt without evidence.
+  await runControl.recordSpawn(spawned('run-3', 'agent:codex:acp:three', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-3', outcome: 'failed', endedAt: 700, identities: [] }, matches());
+  wait = { status: 'error', endedAt: 705, error: 'Harness exited 1' };
+  assert.equal((await owner().resolve('run-3')).error, 'Harness exited 1');
+  await runControl.recordSpawn(spawned('run-4', 'agent:codex:acp:four', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
+  await runControl.observeLifecycle({ runId: 'run-4', outcome: 'succeeded', endedAt: 700, identities: [] }, matches());
+  wait = undefined;
+  await owner().resolve('run-4');
+  const after = calls.length;
+  await owner().resolve('run-4');
+  assert.equal(calls.length, after, 'an expired wait record is not polled forever');
+});
+
 test('cancel never throws and asks the model to cancel the exact run', async t => {
   const store = openStore(t, await stateDir(t)), { runControl } = controls(store, { status: 'timeout' });
   const expected = { found: true, cancelled: false, reason: MODEL_CANCEL_REQUIRED, runId: 'run-1',

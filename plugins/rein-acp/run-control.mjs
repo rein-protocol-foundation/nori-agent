@@ -87,6 +87,7 @@ export function createNativeRunControl({ ledger, subagent, clock = Date.now, log
     // that, so the time is not reported as a start once it postdates the end.
     startedAt: Number.isFinite(row.endedAt) && row.startedAt > row.endedAt ? undefined : row.startedAt,
     endedAt: row.endedAt, terminalOutcome: row.terminalOutcome, terminalSummary: row.terminalSummary, error: row.error,
+    // evidenceChecked is ledger bookkeeping, not part of the task record.
   }).filter(([, value]) => value !== undefined));
   const waitForRun = args => subagent.waitForRun(args);
   async function lookup(ownerKey, ownerAgentId, token) {
@@ -102,6 +103,20 @@ export function createNativeRunControl({ ledger, subagent, clock = Date.now, log
       waitMissing = !wait || typeof wait !== 'object';
       const terminal = terminalFromWait(wait, row.runId);
       if (terminal) row = (await ledger.settle({ runId: row.runId, ownerKey, ...terminal })) ?? row;
+    } else if (!row.evidenceChecked && row.terminalSummary === undefined && row.error === undefined && ledger.evidence) {
+      // Settled from a lifecycle fact, which carries no reply or error text. Read agent.wait once
+      // for that evidence; the saved verdict stays as it is. Evidence is taken only from a wait
+      // that agrees with the verdict, and a wait with no record (expired) ends the attempt.
+      let wait;
+      try { wait = await waitForRun({ runId: row.runId, timeoutMs: statusWaitMs }); } catch { /* retry on a later lookup */ }
+      const terminal = terminalFromWait(wait, row.runId);
+      if (terminal || wait == null) {
+        const agrees = terminal && terminal.status === row.status;
+        try {
+          row = (await ledger.evidence({ runId: row.runId, ownerKey,
+            terminalSummary: agrees ? terminal.terminalSummary : undefined, error: agrees ? terminal.error : undefined })) ?? row;
+        } catch (error) { logger?.warn?.(`Spawn ledger did not save evidence for run ${row.runId}: ${error.message}`); }
+      }
     }
     const result = record(row);
     if (waitMissing && !row.status) result.waitMissing = true;

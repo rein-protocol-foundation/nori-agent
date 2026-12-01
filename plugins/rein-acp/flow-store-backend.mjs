@@ -140,6 +140,17 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
           .run(...args, input.status, input.endedAt, JSON.stringify(terminal));
         return toSpawn(db.prepare(`SELECT * FROM spawns WHERE ${scope}`).get(...args)) ?? null;
       }
+      if (type === 'spawn_evidence') {
+        // Backfill reply/error evidence on a settled run. The terminal verdict (status, endedAt,
+        // terminalOutcome) never changes, and evidence already saved is never overwritten.
+        const row = db.prepare('SELECT * FROM spawns WHERE run_id=? AND owner_key=? AND status IS NOT NULL').get(input.runId, input.ownerKey);
+        if (!row) return null;
+        const terminal = parse(row.terminal_json) ?? {};
+        for (const key of ['terminalSummary', 'error']) if (terminal[key] === undefined && typeof input[key] === 'string') terminal[key] = input[key];
+        terminal.evidenceChecked = true;
+        db.prepare('UPDATE spawns SET terminal_json=? WHERE run_id=? AND owner_key=?').run(JSON.stringify(terminal), input.runId, input.ownerKey);
+        return toSpawn(db.prepare('SELECT * FROM spawns WHERE run_id=? AND owner_key=?').get(input.runId, input.ownerKey)) ?? null;
+      }
       throw Error('rein_flow_store_operation_invalid');
     },
     close() { db.close(); },
