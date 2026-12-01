@@ -1,5 +1,27 @@
 # Acceptance evidence
 
+## rein-router split, test-channel follow-up · December 1, 2026
+
+#264 (tracking #265) and #369, owner Claude Opus 5.5.
+- **Request:** the owner asked for the earlier skipped items to be redone in test-only channels.
+- **Channels:** `#nori-test-public` (C0CNGBCMJBC) and `#nori-test-participation` (C0CNJE4LBMF), both public. They were created in the owner's Slack; the only members are the five test accounts and Nori, and the owner account left afterwards. PR #364 added them to the harness allowlist.
+- **Config writes:** every write held the updater lock and was backed up to a dated directory: `test-channels-20261201T184012Z`, `test-channels-20261201T190518Z`, `diag-public-20261201T193005Z`.
+
+| Attempt (PST) | How the config was applied | Result |
+| --- | --- | --- |
+| 10:40–10:47 | Hot reload adding the participation channel | No reply. The gateway stalled for 22.5 s in the Slack start-account handoff during the reload. Rolled back (hot reload). |
+| 11:05–11:12 | stop → write → start | Baselines were normal. Both new channels still got no reply. Rolled back with stop → restore → start. |
+| 11:30–11:36 (diagnostic) | Temporary explicit `#nori-test-public` entry with `allowBots: "mentions"` | Baseline normal. Lead's @Nori got a **reply at 11:34:51**. Rolled back and confirmed healthy. |
+
+**Root cause (#369, closed).** The file log recorded `reason: "bot-disabled"`. Test-harness messages count as bot messages, and the wildcard and participation entries used `allowBots: false`. This is not an 11.13 regression and does not affect real users.
+
+| Item | Result |
+| --- | --- |
+| Public-channel @mention (explicit entry with `allowBots: "mentions"`) | Pass (diagnostic) |
+| Non-member blocked in a public channel | **Skipped.** A non-member cannot post in a public Slack channel without joining. Covered by CI: `tests/router-split-native.test.mjs`, `tests/router-development.test.mjs`, `tests/sa-ops-cron-ingress.test.mjs`. |
+| Participation reply and evidence | **Skipped.** Participation ignores bot messages by design, and harness messages count as bot messages. A real-person post would need a test-account browser session, which the owner's rule forbids. Covered by CI: `tests/slack-participation*.test.mjs`, `tests/router-split*.test.mjs`. |
+| Token and wake | OK and HEALTHY before and after each attempt. |
+
 ## rein-router split · December 1, 2026
 
 #264 (tracking #265), owner Claude Opus 5.5.

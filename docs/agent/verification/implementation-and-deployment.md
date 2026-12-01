@@ -1,5 +1,15 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · #264 test-channel follow-up and #369 diagnosis
+
+#264 and #369 (tracking #265), owner Claude Opus 5.5. The owner asked for the skipped acceptance items to be redone in test-only channels.
+- **Channels:** created `#nori-test-public` and `#nori-test-participation`, test accounts and Nori only. PR #364 (`cf75e51`) added them to the harness allowlist and accepts unmentioned probes in the participation channel.
+- **Attempts:** both the hot-reload attempt (10:40) and the stop/write/start attempt (11:05) got no reply in the new channels, and both were rolled back.
+- **Root cause (#369, closed):** `bot-disabled`, found in the gateway file log. Messages posted with the harness's user tokens count as bot messages, and those entries used `allowBots: false`. A diagnostic at 11:30 (explicit `allowBots: "mentions"`) confirmed the @mention path, then was rolled back.
+- **Not a regression:** not caused by 11.13 and no real user was affected. All 20 channels showed no real-user messages in the reload windows.
+- **Acceptance:** participation acceptance and the non-member case are recorded as skipped.
+- **Runbook:** `oci-operations.md` now has a section on which config writes restart channel accounts, the planned-restart rule, the file-log drop reasons and the harness bot-message caveat.
+
 ## December 1, 2026 (PST) · Lark development opt-in: live attempt in rein-agent-test rolled back (#278, #367)
 
 #278 / #367 (tracking #265), owner Claude Opus 5.5. **The live acceptance failed, and the change was rolled back. The owner has put #367 on hold.** The opt-in stays off in production. #278 itself is done: the #360 code is live with the opt-in off.
