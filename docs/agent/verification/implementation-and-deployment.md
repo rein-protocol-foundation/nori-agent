@@ -2,7 +2,7 @@
 
 ## December 1, 2026 (PST) · Channel participants can stop their thread's run
 
-#309 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **PR open; not deployed; live acceptance pending.** PR #313 adds the opt-in `rein-run-stop` plugin. Upstream report: openclaw/openclaw#209882. See [run stop](../reference/run-stop.md).
+#309 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **Deployed; live acceptance passed.** PR #313 adds the opt-in `rein-run-stop` plugin. The coordinator merged it as `3113604` at 03:06:38 PST, and the updater deployed it at 03:09 PST on v2026.11.13. I enabled it in live config at 03:12:27 PST under `update.lock` (hot reload, no restart). In the live test the test account's `@Nori stop` aborted the run 2.1 s after it was posted, with no model call afterwards. See the [acceptance evidence](acceptance-evidence.md#participant-stop-on-rein-run-stop--december-1-2026). Upstream report: openclaw/openclaw#209882. See [run stop](../reference/run-stop.md).
 
 Cause: in `#rein-agent-test` on November 30 at 23:10:56 PST, the test account sent "@Nori stop" during a run. OpenClaw strips the mention and matches the stop word, but native fast abort only acts for senders in `commands.allowFrom`. Production lists only the owner, so the message was handled as an ordinary turn, waited behind the run (about 25 more tool calls, token-burn ALERT) and was answered at 23:14:19 PST. Rein Router participation and trusted-channel handling are not involved. v2026.11.13 keeps the same gate. Widening `commands.allowFrom` would also grant `/model`, `/export-session`, `/subagents` and other commands, so it was not used.
 
@@ -24,9 +24,9 @@ Checks:
 - An independent Opus 5.5 High review raised 2 high and 3 medium findings. All were fixed in PR #313 before merge.
 
 Remaining:
-- Merge and deploy through the #265 queue. The live config needs `rein-run-stop` in `plugins.allow`, `plugins.load.paths` and `plugins.entries`.
-- Live acceptance in `#rein-agent-test` with `check-token-burn.sh 15` before and after. The fixture covers a reply operation, not an embedded model loop.
-- The native fixture runs on both 2026.9.5 and v2026.11.13; the branch was rebased onto the 11.13 pin (#317, deployed 01:59 PST). On 11.13 `api.runtime.tasks` is gone, so the plugin aborts the run but cannot cancel the thread's child agents.
+- On 11.13 the plugin cannot cancel child agents started from the thread (`api.runtime.tasks` was removed). The owner's native stop still covers them. Upstream openclaw/openclaw#209882 would let participants do this natively.
+- The native fixture runs on both 2026.9.5 and v2026.11.13.
+
 ## December 1, 2026 (PST) · Native RunControl for OpenClaw without native Tasks
 
 #296 PR-3 (tracking #265), owner Claude Opus 5.5. **PR open; deployment and the OpenClaw pin bump (#295) pending.** Builds on PR-1's adapters and PR-2's sqlite FlowStore. On 2026.9.5 (native Tasks present) behaviour is unchanged.

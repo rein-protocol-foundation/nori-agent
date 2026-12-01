@@ -2,7 +2,7 @@
 
 ## 2026-12-01（PST）· 频道成员可停止所在 thread 的运行
 
-#309（跟踪 #265，第三次 #275 复测中发现），负责人 Claude Opus 5.5。**PR 已开，未部署，线上验收待做。** PR #313 新增可选插件 `rein-run-stop`。上游报告：openclaw/openclaw#209882。详见 [run stop](../reference/run-stop.md)。
+#309（跟踪 #265，第三次 #275 复测中发现），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #313 新增可选插件 `rein-run-stop`，由协调者于 03:06:38 PST 合并为 `3113604`，更新器于 03:09 PST 在 v2026.11.13 上部署。03:12:27 PST 在 `update.lock` 内写入线上配置启用（热加载，未重启）。线上验收中，测试账号发出 `@Nori stop` 后 2.1 秒运行被中止，之后没有任何模型调用。详见[验收证据](acceptance-evidence.md#participant-stop-on-rein-run-stop--december-1-2026)。上游报告：openclaw/openclaw#209882。详见 [run stop](../reference/run-stop.md)。
 
 原因：11-30 23:10:56 PST，测试账号在 `#rein-agent-test` 运行中的 thread 里发送 "@Nori stop"。OpenClaw 会去掉 mention 并识别出停止词，但原生快速中止只对 `commands.allowFrom` 中的发送者生效。线上该列表只有所有者，于是这条消息被当作普通消息处理，排在运行之后：运行又调用了约 25 次工具，并触发 token 消耗 ALERT；23:14:19 PST 才得到答复。Rein Router participation 和受信频道处理都不涉及。v2026.11.13 保留了同样的限制。放宽 `commands.allowFrom` 会同时授予 `/model`、`/export-session`、`/subagents` 等命令，因此没有采用。
 
@@ -24,9 +24,9 @@
 - 独立 Opus 5.5 High 评审提出 2 个高、3 个中等级问题，均已在 PR #313 合并前修复。
 
 剩余事项：
-- 经 #265 队列合并部署。线上配置需在 `plugins.allow`、`plugins.load.paths`、`plugins.entries` 中加入 `rein-run-stop`。
-- 在 `#rein-agent-test` 做线上验收，前后各运行一次 `check-token-burn.sh 15`。fixture 只覆盖回复操作，没有覆盖嵌入式模型循环。
-- 原生 fixture 已可在 2026.9.5 和 v2026.11.13 上运行；分支已 rebase 到 11.13 版本（#317，01:59 PST 部署）。11.13 没有 `api.runtime.tasks`，插件只能中止运行，无法取消该 thread 的子 agent。
+- 11.13 上插件无法取消从该 thread 启动的子 agent（`api.runtime.tasks` 已移除），仍可由所有者的原生停止覆盖。上游 openclaw/openclaw#209882 可让成员以原生方式停止。
+- 原生 fixture 已可在 2026.9.5 和 v2026.11.13 上运行。
+
 ## 2026-12-01（PST）· 无原生 Tasks 时的原生 RunControl
 
 #296 PR-3（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开；部署和 OpenClaw 版本升级（#295）待完成。** 基于 PR-1 的适配层和 PR-2 的 sqlite FlowStore。在 2026.9.5（有原生 Tasks）上行为不变。
