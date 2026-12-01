@@ -1,5 +1,7 @@
 import { resolveLarkGroupTurn, resolveScopedPolicy, describeScopedPolicies } from './scoped-policy.mjs';
-import { createScopedFallbackStream } from './scoped-stream.mjs';
+import { createScopedFallbackStream, createLocalReplyStream } from './scoped-stream.mjs';
+import { aliasToolCallStream, createToolCallIdAliases, restoreToolCallIdsInPayload } from './tool-call-ids.mjs';
+import { createRunBudget, stoppedRunText } from './run-budget.mjs';
 import { usageIdentity, nativeUsageIdentity } from './usage-limits.mjs';
 import { validateRouterConfig, selectRoute, describeRoute, isRestrictedRoute } from './policy.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from './slack-development.mjs';
@@ -126,12 +128,23 @@ export function assertRuntimeConfig(config, host) {
 }
 
 export function createRouter({ config: raw, decisions, clock = () => Date.now(), environment = process.env,
-  fetchImpl = globalThis.fetch, gatewayReady, authorizeAdmin, authorizeDevelopment, usage, hostConfig = () => ({}) }) {
+  fetchImpl = globalThis.fetch, gatewayReady, authorizeAdmin, authorizeDevelopment, usage, hostConfig = () => ({}),
+  observe = () => {} }) {
   const config = validateRouterConfig(raw);
   if (config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits) && !usage)
     throw new Error('rein_router_usage_required');
   const runs = new Map();
   const recent = new Map();
+  const toolCallIds = createToolCallIdAliases();
+  const runBudget = createRunBudget(config.runBudget ?? { enabled: false }, { observe });
+  // Provider calls carry the agent and session, not the run: use that session's latest live run.
+  const sessionRun = (agentId, sessionId) => {
+    let latest;
+    if (!agentId || !sessionId) return undefined;
+    for (const run of runs.values())
+      if (run.agentId === agentId && run.sessionId === sessionId && (!latest || run.at >= latest.at)) latest = run;
+    return latest;
+  };
   const gatewayObservations = new Map();
   const routeById = id => config.routes.find(route => route.id === id);
   const larkGroup = config.larkDevelopmentGroup;
@@ -197,6 +210,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     if (runs.size >= 4096 && !runs.has(ctx.runId)) throw new Error('rein_router_overloaded');
     const previous = runs.get(ctx.runId);
     runs.set(ctx.runId, { ...previous, at: clock(), agentId: previous?.agentId ?? ctx.agentId,
+      // One counter object per run, shared by every later copy of this record.
+      budget: previous?.budget ?? runBudget.createState(),
       sessionKey: previous?.sessionKey ?? ctx.sessionKey,
       sessionId: previous?.sessionId ?? ctx.sessionId,
       // Automatic resolution also returns a named route; retain the original choice mode.
@@ -450,6 +465,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       return { outcome: 'pass' };
     },
     async beforeToolCall(event, ctx) {
+      const budgetBlock = runBudget.beforeToolCall(runs.get(ctx.runId));
+      if (budgetBlock) return budgetBlock;
       if (larkGroup) {
         const policy = larkDevelopmentTool(larkGroup, hostConfig(), event, ctx, runs.get(ctx.runId)?.larkSource);
         if (policy) return policy;
@@ -465,6 +482,9 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           usage.assertCurrent(run.usageIdentity);
         } catch { return { block: true, blockReason: 'This request is no longer active or its usage ledger is unavailable.' }; }
       }
+    },
+    afterToolCall(event, ctx) {
+      runBudget.afterToolCall(runs.get(ctx?.runId ?? event?.runId), event);
     },
     async llmOutput(event, ctx) {
       if (event.provider !== PROVIDER_ID || !routeById(event.model)) return;
@@ -541,6 +561,10 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
         delete requestHeaders.headers['x-goog-api-key'];
         requestHeaders.headers.authorization = `Bearer ${gatewayKey}`;
         const forwarded = { ...model, id: gatewayModel, headers: undefined };
+        // Auxiliary completions (compaction, titles) never count against or stop a run.
+        const run = simpleCompletion ? undefined : sessionRun(agentId, options?.sessionId);
+        const stopReason = runBudget.admitModelCall(run);
+        if (stopReason) return createLocalReplyStream(model, stoppedRunText(stopReason));
         let lookup;
         const snapshot = { routeId: route.id, headers: null, ready: false,
           read: () => lookup ??= readGatewayRouteEvidence({ baseUrl: config.gateway.baseUrl,
@@ -552,7 +576,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           gatewayObservations.set(key, snapshot);
           if (gatewayObservations.size > 256) gatewayObservations.delete(gatewayObservations.keys().next().value);
         }
-        return wrapQuotaErrors(streamFn(forwarded, context, { ...options, apiKey: gatewayKey, headers: requestHeaders.headers,
+        return aliasToolCallStream(wrapQuotaErrors(streamFn(forwarded, context, { ...options, apiKey: gatewayKey, headers: requestHeaders.headers,
           onResponse: async (response, suppliedModel) => {
             snapshot.headers = readGatewayHeaderEvidence(response);
             snapshot.ready = Number.isInteger(response?.status) && response.status >= 200 && response.status < 300;
@@ -565,6 +589,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
             if (!finalPayload || typeof finalPayload !== 'object' || Array.isArray(finalPayload))
               throw new Error('rein_router_payload_invalid');
             finalPayload.model = gatewayModel;
+            restoreToolCallIdsInPayload(finalPayload, toolCallIds);
             if (scoped) {
               const maximum = Math.min(route.maxTokens, config.scopedPolicies[agentId].maxOutputTokens);
               for (const key of ['max_tokens', 'max_completion_tokens']) if (finalPayload[key] !== undefined)
@@ -586,7 +611,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
               snapshot.failure = { kind: 'upstream-authentication', provider: authScope.provider,
                 gatewayMember: authScope.gatewayMember, reauthenticationRequired: true };
             return normalized;
-          });
+          }), toolCallIds, message => runBudget.recordModelResult(run, message));
       };
       if (!config.scopedPolicies) return send;
       return (model, context, options) => {

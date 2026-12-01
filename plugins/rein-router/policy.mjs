@@ -1,6 +1,7 @@
 import { isLarkChatId, validateScopedPolicies } from './scoped-policy.mjs';
 import { isAbsolute } from 'node:path';
 import { validateParticipationPolicy } from './slack-participation.mjs';
+import { validateRunBudget } from './run-budget.mjs';
 
 const PROVIDER_ID = 'rein-magpie';
 const ROUTE_ID = /^[a-z][a-z0-9-]{0,63}$/;
@@ -125,7 +126,7 @@ function freeze(value) {
 /** Validate operator configuration without resolving secrets or contacting services. */
 export function validateRouterConfig(raw = {}) {
   object(raw, 'config', ['enabled', 'gateway', 'routes', 'defaultRoute', 'fallbackRoutes',
-    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes', 'participation', 'participationPolicySource']);
+    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes', 'participation', 'participationPolicySource', 'runBudget']);
   const enabled = boolean(raw.enabled, 'enabled', false);
   const allowPaidUsage = boolean(raw.allowPaidUsage, 'allowPaidUsage', false);
   const normalizedGateway = raw.gateway === undefined ? null : gateway(raw.gateway);
@@ -225,7 +226,8 @@ export function validateRouterConfig(raw = {}) {
   return freeze({ ...(participation ? { participation } : {}), ...(participationPolicySource ? { participationPolicySource } : {}),
     ...(larkDevelopmentGroup ? { larkDevelopmentGroup } : {}),
     ...(scopedPolicies ? { scopedPolicies } : {}), enabled, gateway: normalizedGateway ?? undefined, routes, defaultRoute: defaultRoute ?? undefined, fallbackRoutes,
-    allowPaidUsage, channels, adminSenders, developmentChannels, trustedSlackChannels, scheduleInPublicChannels: boolean(raw.scheduleInPublicChannels, 'scheduleInPublicChannels', false), ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision });
+    allowPaidUsage, channels, adminSenders, developmentChannels, trustedSlackChannels, scheduleInPublicChannels: boolean(raw.scheduleInPublicChannels, 'scheduleInPublicChannels', false), ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,
+    runBudget: validateRunBudget(raw.runBudget) });
 }
 
 function enabledConfig(config) {

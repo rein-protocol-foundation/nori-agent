@@ -37,7 +37,8 @@ export default definePluginEntry({
     const usage = config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)
       ? createUsageLedger({ stateDir: api.runtime.state.resolveStateDir() }) : undefined;
     const router = createRouter({ config, decisions: api.runtime.decisions, gatewayReady: gateway?.isReady,
-      authorizeAdmin, authorizeDevelopment, usage, hostConfig: () => api.runtime.config.current() });
+      authorizeAdmin, authorizeDevelopment, usage, hostConfig: () => api.runtime.config.current(),
+      observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`) });
     if (!router.config.enabled) return;
     const configuredParticipation = config.participation;
     if (configuredParticipation?.enabled) {
@@ -127,6 +128,7 @@ export default definePluginEntry({
     api.on('before_tool_call', cronIngress.beforeToolCall, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('before_agent_run', router.beforeAgentRun, { priority: 100 });
     api.on('before_tool_call', router.beforeToolCall, { priority: 100, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    api.on('after_tool_call', router.afterToolCall);
     api.on('llm_output', router.llmOutput);
     api.registerTool({ contextVersion: 2, create(ctx) {
       return { name: 'rein_route_status', label: 'Subscription route status',

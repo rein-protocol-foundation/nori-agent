@@ -1,0 +1,261 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRouter } from '../plugins/rein-router/runtime.mjs';
+import { validateRouterConfig, buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
+import { mergeRouterFragment } from '../plugins/rein-router/catalog-sync.mjs';
+import { createToolCallIdAliases, aliasAssistantMessage, restoreToolCallIdsInPayload,
+  TOOL_CALL_ID_PASSTHROUGH_MAX } from '../plugins/rein-router/tool-call-ids.mjs';
+import { RUN_BUDGET_DEFAULTS, isToolFrameworkError, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
+
+// OpenClaw caps nested tool activity correlation ids (parentToolCallId) at 1,024 chars.
+const OPENCLAW_CORRELATION_ID_MAX = 1024;
+const KEY = 'sk-magpie-key-synthetic-local-probe-00000000';
+// Shape Magpie gives a Gemini call: <id>__ts<n>__<thought signature, base64url>.
+const signedId = (chars, seed = 'a') => {
+  const signature = seed.repeat(chars);
+  return `call_${seed}${seed}${seed}__ts${signature.length}__${signature}`;
+};
+const route = id => ({ id, effort: 'medium', provider: 'Synthetic provider', gatewayModel: `fixture/${id}`,
+  billingSource: 'Synthetic included allowance', billingMode: 'subscription', billingVerified: true,
+  purpose: 'Synthetic', contextWindow: 1_000_000, maxTokens: 1024 });
+const config = extra => ({ enabled: true, gateway: { baseUrl: 'http://127.0.0.1:3425/v1', apiKeyEnvVar: 'REIN_TEST_GATEWAY_KEY' },
+  routes: [route('general')], defaultRoute: 'general', fallbackRoutes: [], ...extra });
+const ctx = extra => ({ runId: 'r1', agentId: 'main', sessionKey: 'agent:main:slack:alice', sessionId: 's1',
+  modelProviderId: 'rein-magpie', modelId: 'general', channel: 'slack', accountId: 'default', senderId: 'alice', ...extra });
+const model = { provider: 'rein-magpie', id: 'general', api: 'openai-completions', baseUrl: 'http://127.0.0.1:3425/v1' };
+const makeRouter = (c = config(), observed = []) => createRouter({ config: c, decisions: { evaluate: async () => assert.fail('no Jev') },
+  environment: { REIN_TEST_GATEWAY_KEY: KEY }, observe: entry => observed.push(entry) });
+const assistant = (content, usage = { input: 1000, output: 10, cacheRead: 0, cacheWrite: 0 }) =>
+  ({ role: 'assistant', content, usage, stopReason: content.some(block => block.type === 'toolCall') ? 'toolUse' : 'stop' });
+const streamOf = (events, final) => ({ async *[Symbol.asyncIterator]() { yield* events; }, result: async () => final });
+const drain = async stream => { const events = []; for await (const event of stream) events.push(event); return { events, final: await stream.result() }; };
+
+test('long Magpie tool-call ids get short deterministic aliases and come back intact', () => {
+  const aliases = createToolCallIdAliases();
+  const short = 'call_abc123';
+  assert.equal(aliases.alias(short), short);
+  for (const length of [3230, 6076, 8238]) {
+    const original = signedId(length, String(length).at(-1));
+    const alias = aliases.alias(original);
+    assert.match(alias, /^call_r[0-9a-f]{32}$/);
+    assert.ok(alias.length <= 40, 'fits clients that cap ids at 40 chars');
+    assert.ok(alias.length <= OPENCLAW_CORRELATION_ID_MAX);
+    assert.equal(aliases.alias(original), alias, 'deterministic across stream events');
+    assert.equal(aliases.restore(alias), original);
+  }
+  assert.equal(aliases.restore('call_r' + '0'.repeat(32)), 'call_r' + '0'.repeat(32), 'unknown alias passes through');
+  assert.equal(aliases.restore(short), short);
+  assert.equal(aliases.alias('x'.repeat(TOOL_CALL_ID_PASSTHROUGH_MAX)), 'x'.repeat(TOOL_CALL_ID_PASSTHROUGH_MAX));
+});
+
+test('alias memory stays bounded by entries and characters', () => {
+  const aliases = createToolCallIdAliases({ maxEntries: 3, maxChars: 10_000 });
+  const ids = [1, 2, 3, 4].map(n => signedId(1000, String(n)));
+  const made = ids.map(id => aliases.alias(id));
+  assert.equal(aliases.size, 3);
+  assert.equal(aliases.restore(made[0]), made[0], 'oldest alias evicted');
+  assert.equal(aliases.restore(made[3]), ids[3]);
+  const big = createToolCallIdAliases({ maxEntries: 100, maxChars: 5000 });
+  const kept = [1, 2, 3].map(n => big.alias(signedId(2000, String(n))));
+  assert.equal(big.size, 2);
+  assert.equal(big.restore(kept[0]), kept[0]);
+});
+
+test('message aliasing is copy-on-write and leaves other blocks untouched', () => {
+  const aliases = createToolCallIdAliases();
+  const plain = assistant([{ type: 'text', text: 'hi' }, { type: 'toolCall', id: 'call_1', name: 'exec', arguments: {} }]);
+  assert.equal(aliasAssistantMessage(plain, aliases), plain);
+  const long = signedId(4000);
+  const text = { type: 'text', text: 'checking' };
+  const message = assistant([text, { type: 'toolCall', id: long, name: 'tool_call', arguments: { id: 'rein_continuation' } }]);
+  const next = aliasAssistantMessage(message, aliases);
+  assert.notEqual(next, message);
+  assert.equal(message.content[1].id, long, 'source message is not mutated');
+  assert.equal(next.content[0], text);
+  assert.equal(next.content[1].name, 'tool_call');
+  assert.equal(next.content[1].id, aliases.alias(long));
+});
+
+test('router gives OpenClaw short ids and Magpie the signed originals (#292)', async () => {
+  const r = makeRouter();
+  const long = signedId(8238);
+  const call = { type: 'toolCall', id: long, name: 'tool_call', arguments: { id: 'rein_continuation', args: { action: 'status' } } };
+  const first = assistant([call]);
+  const partial = assistant([{ ...call, arguments: {} }]);
+  const requests = [];
+  const wrapped = r.wrapStreamFn({ agentId: 'main', streamFn: async (_model, context, options) => {
+    requests.push(await options.onPayload(structuredClone(context.payload), _model));
+    return requests.length === 1
+      ? streamOf([{ type: 'start', partial }, { type: 'toolcall_start', contentIndex: 0, partial },
+          { type: 'toolcall_end', contentIndex: 0, toolCall: call, partial: first }, { type: 'done', reason: 'toolUse', message: first }], first)
+      : streamOf([{ type: 'done', reason: 'stop', message: assistant([{ type: 'text', text: 'ok' }]) }], assistant([{ type: 'text', text: 'ok' }]));
+  } });
+  const { events, final } = await drain(await wrapped(model, { payload: { messages: [{ role: 'user', content: 'status?' }] } },
+    { apiKey: KEY, sessionId: 's1' }));
+  const ids = [...events.flatMap(event => [event.partial, event.message].filter(Boolean).flatMap(message =>
+    message.content.filter(block => block.type === 'toolCall').map(block => block.id))),
+    ...events.filter(event => event.toolCall).map(event => event.toolCall.id),
+    ...final.content.filter(block => block.type === 'toolCall').map(block => block.id)];
+  assert.ok(ids.length >= 4);
+  const alias = ids[0];
+  for (const id of ids) {
+    assert.equal(id, alias, 'every event and the final message share one alias');
+    assert.ok(id.length <= OPENCLAW_CORRELATION_ID_MAX, 'fits parentToolCallId');
+  }
+  assert.ok(!JSON.stringify(final).includes('__ts'), 'the transcript never stores the signature-bearing id');
+
+  // The next request replays the alias; Magpie must receive the signed id it issued.
+  const history = { payload: { messages: [
+    { role: 'user', content: 'status?' },
+    { role: 'assistant', content: null, tool_calls: [{ id: alias, type: 'function', function: { name: 'tool_call', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: alias, content: '{"status":"idle"}' },
+    { role: 'tool', tool_call_id: 'call_short', content: 'unrelated' },
+  ] } };
+  await drain(await wrapped(model, history, { apiKey: KEY, sessionId: 's1' }));
+  const sent = requests[1].messages;
+  assert.equal(sent[1].tool_calls[0].id, long);
+  assert.equal(sent[2].tool_call_id, long);
+  assert.equal(sent[3].tool_call_id, 'call_short');
+  assert.equal(history.payload.messages[1].tool_calls[0].id, alias, 'caller history is not rewritten');
+});
+
+test('payload restore ignores malformed entries', () => {
+  const aliases = createToolCallIdAliases();
+  const payload = { messages: [null, 'x', { role: 'tool' }, { tool_calls: [null, { id: 7 }] }] };
+  assert.equal(restoreToolCallIdsInPayload(payload, aliases), payload);
+  assert.equal(restoreToolCallIdsInPayload(undefined, aliases), undefined);
+});
+
+test('run budget config: defaults, per-agent overrides and strict validation', () => {
+  assert.deepEqual(validateRouterConfig(config()).runBudget, { ...RUN_BUDGET_DEFAULTS, agents: {} });
+  const custom = validateRunBudget({ maxToolCalls: 40, agents: { 'nori-development': { maxToolCalls: 200, maxPromptTokens: 8_000_000 } } });
+  assert.equal(custom.maxToolCalls, 40);
+  assert.deepEqual(custom.agents['nori-development'], { maxToolCalls: 200, maxPromptTokens: 8_000_000 });
+  assert.equal(validateRunBudget({ enabled: false }).enabled, false);
+  for (const bad of [{ maxToolCalls: 0 }, { maxPromptTokens: 5 }, { finalModelCalls: 9 }, { unknown: 1 },
+    { agents: { 'Bad Agent': {} } }, { agents: { main: { enabled: false } } }, { enabled: 'yes' }, []])
+    assert.throws(() => validateRunBudget(bad), /router_config_invalid/);
+  assert.throws(() => validateRouterConfig(config({ runBudget: { maxToolCalls: -1 } })), /runBudget/);
+});
+
+test('tool-framework errors are schema rejections, not ordinary tool failures', () => {
+  const incident = '[{"code":"too_big","maximum":1024,"path":["details","parentToolCallId"],"message":"Too big: expected string to have <=1024 characters"}]';
+  assert.equal(isToolFrameworkError({ toolName: 'tool_call', error: incident }), true);
+  assert.equal(isToolFrameworkError({ toolName: 'exec', error: 'grep: no such file' }), false);
+  assert.equal(isToolFrameworkError({ toolName: 'tool_call', error: 'rein_task: permission denied' }), false);
+  assert.equal(isToolFrameworkError({ toolName: 'tool_call' }), false);
+});
+
+// Drive the router hooks the way OpenClaw does for one run: model call -> tool calls -> model call ...
+function harness(c = config(), runId = 'r1') {
+  const observed = [];
+  const r = makeRouter(c, observed);
+  assert.equal(r.beforeAgentRun({}, ctx({ runId })).outcome, 'pass');
+  let modelCalls = 0;
+  const wrapped = r.wrapStreamFn({ agentId: 'main', streamFn: async () => {
+    modelCalls++;
+    const message = assistant([{ type: 'toolCall', id: `call_${modelCalls}`, name: 'exec', arguments: { command: `grep -r x ${modelCalls}` } }],
+      { input: 20_000 + modelCalls * 3000, output: 200, cacheRead: 0, cacheWrite: 0 });
+    return streamOf([{ type: 'done', reason: 'toolUse', message }], message);
+  } });
+  const callModel = async () => drain(await wrapped(model, { payload: { messages: [] } }, { apiKey: KEY, sessionId: 's1' }));
+  const callTool = async (toolName = 'exec', error) => {
+    const blocked = await r.beforeToolCall({ toolName, params: {} }, ctx({ runId }));
+    if (!blocked) r.afterToolCall({ toolName, params: {}, runId, ...(error ? { error } : {}) }, ctx({ runId }));
+    return blocked;
+  };
+  return { r, observed, callModel, callTool, modelCalls: () => modelCalls };
+}
+
+test('synthetic #292 loop: after a schema error the run stops instead of exec-debugging', async () => {
+  const h = harness();
+  const incident = '[{"code":"too_big","maximum":1024,"path":["details","parentToolCallId"],"message":"Too big: expected string to have <=1024 characters"}]';
+  await h.callModel();
+  assert.equal(await h.callTool('tool_call', incident), undefined);
+  let allowed = 0, blocked, replies = [];
+  // The model keeps choosing exec, as on 2026-11-30 (58 exec calls).
+  for (let step = 0; step < 58; step++) {
+    const { final } = await h.callModel();
+    replies.push(final);
+    if (final.stopReason === 'stop') break;
+    blocked = await h.callTool('exec');
+    if (!blocked) allowed++;
+  }
+  assert.equal(allowed, RUN_BUDGET_DEFAULTS.toolCallsAfterToolFrameworkError);
+  assert.match(blocked.blockReason, /Nori run guard/);
+  assert.match(blocked.blockReason, /Do not investigate the host/);
+  const last = replies.at(-1);
+  assert.equal(last.stopReason, 'stop');
+  assert.match(last.content[0].text, /stopped working on this request/);
+  assert.equal(last.usage.input, 0, 'the stop reply costs no model call');
+  // 1 initial call + 6 admitted exec rounds + the blocked round + 1 final call, then the local stop.
+  assert.equal(h.modelCalls(), 1 + allowed + 1 + RUN_BUDGET_DEFAULTS.finalModelCalls);
+  assert.ok(h.observed.some(entry => entry.event === 'tool-framework-error'));
+  assert.ok(h.observed.some(entry => entry.event === 'stopped' && entry.reason === 'tool-framework-error'));
+  assert.ok(!JSON.stringify(h.observed).includes('grep'), 'observations carry counts, not tool arguments');
+  // Stays stopped: no more provider calls for this run.
+  await h.callModel();
+  assert.equal(h.modelCalls(), 1 + allowed + 1 + RUN_BUDGET_DEFAULTS.finalModelCalls);
+});
+
+test('tool-call cap blocks distinct calls that native loop detection would allow', async () => {
+  const h = harness(config({ runBudget: { maxToolCalls: 5, finalModelCalls: 1 } }));
+  let allowed = 0;
+  for (let step = 0; step < 20; step++) {
+    const { final } = await h.callModel();
+    if (final.stopReason === 'stop') break;
+    if (!await h.callTool('exec')) allowed++;
+  }
+  assert.equal(allowed, 5);
+  assert.equal(h.modelCalls(), 7);
+});
+
+test('prompt-token cap stops a run whose context keeps growing', async () => {
+  const h = harness(config({ runBudget: { maxPromptTokens: 100_000, maxToolCalls: 1000 } }));
+  for (let step = 0; step < 50; step++) {
+    const { final } = await h.callModel();
+    if (final.stopReason === 'stop') break;
+    await h.callTool('exec');
+  }
+  // 23k + 26k + 29k + 32k = 110k >= 100k after 4 calls, then one final call.
+  assert.equal(h.modelCalls(), 5);
+  assert.ok(h.observed.some(entry => entry.event === 'stopped' && entry.reason === 'prompt-tokens'));
+});
+
+test('limits are per run and per agent; disabled budget and auxiliary completions are never stopped', async () => {
+  const a = harness(config({ runBudget: { maxToolCalls: 2, agents: { main: { maxToolCalls: 4 } } } }));
+  let allowed = 0;
+  for (let step = 0; step < 10; step++) { await a.callModel(); if (!await a.callTool()) allowed++; }
+  assert.equal(allowed, 4, 'agent override wins');
+  // A new run in the same session starts with fresh counters.
+  assert.equal(a.r.beforeAgentRun({}, ctx({ runId: 'r2' })).outcome, 'pass');
+  assert.equal(await a.r.beforeToolCall({ toolName: 'exec', params: {} }, ctx({ runId: 'r2' })), undefined);
+
+  const off = harness(config({ runBudget: { enabled: false, maxToolCalls: 1 } }));
+  for (let step = 0; step < 5; step++) { await off.callModel(); assert.equal(await off.callTool(), undefined); }
+  assert.equal(off.modelCalls(), 5);
+
+  const aux = harness(config({ runBudget: { maxToolCalls: 1, finalModelCalls: 0 } }));
+  await aux.callModel(); await aux.callTool(); await aux.callTool();
+  let auxCalls = 0;
+  const simple = aux.r.wrapStreamFn({ agentId: 'main', simpleCompletion: true, streamFn: async () => {
+    auxCalls++; return streamOf([], assistant([{ type: 'text', text: 'summary' }]));
+  } });
+  await drain(await simple(model, { payload: { messages: [] } }, { apiKey: KEY, sessionId: 's1' }));
+  assert.equal(auxCalls, 1, 'compaction and other auxiliary completions still run');
+});
+
+test('Router Console publication keeps the host runBudget and its omission', () => {
+  const fragment = () => buildOpenClawFragment(config(), '/fixture/router');
+  const host = buildOpenClawFragment(config(), '/fixture/router');
+  host.plugins.entries['rein-router'].config = { ...config(),
+    runBudget: { agents: { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } } } };
+  const merged = mergeRouterFragment(host, fragment(), { pluginPath: '/fixture/router' });
+  assert.deepEqual(merged.plugins.entries['rein-router'].config.runBudget.agents,
+    { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } });
+  const bare = buildOpenClawFragment(config(), '/fixture/router');
+  bare.plugins.entries['rein-router'].config = config();
+  const omitted = mergeRouterFragment(bare, fragment(), { pluginPath: '/fixture/router' });
+  assert.equal(Object.hasOwn(omitted.plugins.entries['rein-router'].config, 'runBudget'), false,
+    'defaults stay implicit, so later default changes still apply');
+});

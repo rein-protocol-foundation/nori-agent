@@ -1,5 +1,20 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30（PST）· Gemini 超长工具调用 ID 与单轮预算
+
+#292（跟踪 #265，在 #275 验收中发现），负责人 Claude Opus 5.5。**PR 已开，部署和线上验收待完成。**
+
+原因：Magpie 把 Gemini 3 的 thought signature 放进每个工具调用 ID（`<id>__ts<n>__<signature>`），11-30 当天长 3,230–8,238 字符。经紧凑 `tool_call` 调用工具时，OpenClaw 把调用 ID 作为 `parentToolCallId` 传下去，而嵌套工具活动记录限制该字段最长 1,024 字符。嵌套工具已经执行，记录结果时却报 `too_big`，模型因此看到失败。19:47 PST 那轮验收里，模型接着用 58 次不同的 `exec` 去“排查”，这一轮用掉 7.95M token。OpenClaw 自带的循环检测拦不住这种情况。
+
+改动：rein-router 的 provider 包装层把超过 64 字符的工具调用 ID 替换为 38 字符的别名再交给 OpenClaw，下一次请求时换回原 ID，所以 Magpie 仍能拿到签名。同时新增单轮预算，默认上限：80 次工具调用、4M prompt token、工具 schema 报错后再允许 6 次工具调用。触发后模型还有一次调用用来答复用户，之后的调用由本地直接回复，不再发给 Magpie。细节和默认值依据见[统一订阅接入](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget)。
+
+验证：
+- 本地完整测试：1713 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
+- `tests/router-tool-call-id-native.test.mjs` 用锁定版本的 OpenAI-completions 传输层连本地回环假 Magpie。签名长 8,200 字符时，未加别名的 ID 在 OpenClaw 自己的嵌套活动 schema 中复现线上的 `too_big … parentToolCallId` 报错；别名可以通过，下一次请求带回的是带签名的原 ID。
+- `tests/router-tool-call-guard.test.mjs` 重放 11-30 的模式：一次 schema 报错后反复 `exec`。预算再放行 6 次工具调用和 1 次模型调用，随后用本地回复结束这一轮。测试同时覆盖工具调用上限、token 上限、按 agent 覆盖、辅助补全，以及 Router Console 发布时保留 `runBudget`。
+
+剩余事项：合并部署后，在更新器锁内修改线上配置：开启 `tools.loopDetection.enabled: true`，并为 `nori-development` 设置 `runBudget` 覆盖（160 次调用、8M token）。然后在 `#rein-agent-test` 用 Gemini 跑一轮 `tool_call` → `rein_continuation status`，前后各跑一次 `check-token-burn.sh 15`。完成后 #275 验收可以继续。
+
 ## 2026-11-30（PST）· 额度用尽不再把一轮对话卡在同一模型上
 
 #281（跟踪 #265），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #286 经独立评审、CI 全绿后，于 19:24:36 PST squash 合并为 `0c1507e`，是 #284 解冻后的第一个合并。更新器在 19:27:06 PST 重启 nori-slack 一次完成部署；详见[验收证据](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026)。

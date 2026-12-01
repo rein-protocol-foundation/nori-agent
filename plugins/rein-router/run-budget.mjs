@@ -1,0 +1,162 @@
+// Per-run spend brake for Magpie routes. OpenClaw's native tools.loopDetection
+// only catches repeated identical or no-progress calls; a model that "debugs" a
+// tool failure with dozens of distinct exec calls passes it while the prompt
+// grows each step. On 2026-11-30 one Slack turn made 67 calls and used 7.95M
+// tokens that way. These limits are per run (one inbound message / task turn),
+// never per session, and every limit can be raised per agent.
+export const RUN_BUDGET_DEFAULTS = Object.freeze({
+  enabled: true,
+  // A tool call is admitted only while the run has made fewer than this many.
+  maxToolCalls: 80,
+  // Prompt tokens (input + cache read + cache write) summed over the run's model calls.
+  maxPromptTokens: 4_000_000,
+  // After a compact-catalog or tool-schema failure, this many more tool calls are
+  // allowed (enough to retry or pick another tool), then the run must answer.
+  toolCallsAfterToolFrameworkError: 6,
+  // Model calls still allowed after a limit trips, so the model can tell the user.
+  finalModelCalls: 1,
+});
+
+const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls'];
+const LIMIT_RANGES = { maxToolCalls: [1, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
+  toolCallsAfterToolFrameworkError: [0, 10_000], finalModelCalls: [0, 3] };
+const AGENT_ID = /^[a-z][a-z0-9_-]*$/;
+
+// Argument/result schema rejections from OpenClaw's tool framework (zod or TypeBox).
+const SCHEMA_ERROR = /"code"\s*:\s*"(?:too_big|too_small|invalid_type|invalid_union|unrecognized_keys|invalid_format)"|\bToo (?:big|small): expected\b|\bValidation failed for tool\b|\bInvalid tool (?:arguments|parameters)\b/;
+
+function invalid(field) {
+  const error = new Error(`router_config_invalid: ${field}`);
+  error.code = 'router_config_invalid';
+  error.field = field;
+  throw error;
+}
+
+function plainObject(value, field, allowed) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(value))) invalid(field);
+  if (Object.keys(value).some(key => !allowed.includes(key))) invalid(field);
+  return value;
+}
+
+function limits(raw, field, base) {
+  const result = { ...base };
+  for (const key of LIMIT_FIELDS) {
+    if (raw[key] === undefined) continue;
+    const [minimum, maximum] = LIMIT_RANGES[key];
+    if (!Number.isSafeInteger(raw[key]) || raw[key] < minimum || raw[key] > maximum) invalid(`${field}.${key}`);
+    result[key] = raw[key];
+  }
+  return result;
+}
+
+/** Normalize `runBudget`; absent means enabled with the defaults above. */
+export function validateRunBudget(raw) {
+  if (raw === undefined) return { ...RUN_BUDGET_DEFAULTS, agents: {} };
+  plainObject(raw, 'runBudget', ['enabled', ...LIMIT_FIELDS, 'agents']);
+  if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') invalid('runBudget.enabled');
+  const base = limits(raw, 'runBudget', RUN_BUDGET_DEFAULTS);
+  const agents = {};
+  if (raw.agents !== undefined) {
+    if (!raw.agents || typeof raw.agents !== 'object' || Array.isArray(raw.agents)) invalid('runBudget.agents');
+    for (const [agentId, entry] of Object.entries(raw.agents)) {
+      if (!AGENT_ID.test(agentId)) invalid('runBudget.agents');
+      plainObject(entry, `runBudget.agents.${agentId}`, LIMIT_FIELDS);
+      agents[agentId] = limits(entry, `runBudget.agents.${agentId}`, {});
+    }
+  }
+  return { ...base, enabled: raw.enabled ?? true, agents };
+}
+
+/** A thrown tool error that OpenClaw's schema validation produced, not the tool's own failure. */
+export function isToolFrameworkError(event) {
+  return typeof event?.error === 'string' && SCHEMA_ERROR.test(event.error.slice(0, 16_384));
+}
+
+const STOP_TEXT = {
+  'tool-calls': 'it reached the per-request tool-call limit',
+  'prompt-tokens': 'it reached the per-request token limit',
+  'tool-framework-error': 'a tool failed inside the tool framework and further attempts were not making progress',
+};
+
+export function budgetBlockReason(reason, budget) {
+  const why = STOP_TEXT[reason] ?? 'it reached a per-request safety limit';
+  const guidance = reason === 'tool-framework-error'
+    ? 'Do not investigate the host, source code or configuration with exec to debug it. '
+    : '';
+  return `Nori run guard: no more tool calls in this request, because ${why}` +
+    ` (${budget.toolCalls} tool calls, ${budget.promptTokens} prompt tokens so far). ${guidance}` +
+    'Reply to the user now: say what you completed, what is unfinished and, for a tool failure, quote its error in one line.';
+}
+
+/** Per-run counters live on the router's run record and are dropped with it. */
+export function createRunBudget(config, { observe = () => {} } = {}) {
+  const limitsFor = agentId => ({ ...config, ...(config.agents?.[agentId] ?? {}) });
+  const createState = () => ({ toolCalls: 0, promptTokens: 0, modelCalls: 0,
+    frameworkErrorAt: undefined, exhausted: undefined, finalCallsUsed: 0, stopped: false });
+  const state = run => run.budget ??= createState();
+  const exhaust = (run, reason) => {
+    const budget = state(run);
+    if (budget.exhausted) return;
+    budget.exhausted = reason;
+    observe({ event: 'exhausted', reason, agentId: run.agentId, toolCalls: budget.toolCalls,
+      promptTokens: budget.promptTokens, modelCalls: budget.modelCalls });
+  };
+  return {
+    enabled: config.enabled,
+    createState,
+    /** before_tool_call: returns a block result once a limit has tripped. */
+    beforeToolCall(run) {
+      if (!config.enabled || !run) return undefined;
+      const budget = state(run), limit = limitsFor(run.agentId);
+      if (!budget.exhausted) {
+        if (budget.toolCalls >= limit.maxToolCalls) exhaust(run, 'tool-calls');
+        else if (budget.frameworkErrorAt !== undefined &&
+          budget.toolCalls - budget.frameworkErrorAt >= limit.toolCallsAfterToolFrameworkError) exhaust(run, 'tool-framework-error');
+      }
+      if (budget.exhausted) return { block: true, blockReason: budgetBlockReason(budget.exhausted, budget) };
+      budget.toolCalls++;
+      return undefined;
+    },
+    /** after_tool_call: remember the first tool-framework failure of the run. */
+    afterToolCall(run, event) {
+      if (!config.enabled || !run) return;
+      const budget = state(run);
+      if (budget.frameworkErrorAt === undefined && isToolFrameworkError(event)) {
+        budget.frameworkErrorAt = budget.toolCalls;
+        observe({ event: 'tool-framework-error', agentId: run.agentId, toolName: event.toolName, toolCalls: budget.toolCalls });
+      }
+    },
+    /** Final message of each model call. */
+    recordModelResult(run, message) {
+      if (!config.enabled || !run) return;
+      const budget = state(run), usage = message?.usage;
+      const tokens = ['input', 'cacheRead', 'cacheWrite'].reduce((sum, key) =>
+        sum + (Number.isSafeInteger(usage?.[key]) && usage[key] > 0 ? usage[key] : 0), 0);
+      budget.promptTokens += tokens;
+      if (budget.promptTokens >= limitsFor(run.agentId).maxPromptTokens) exhaust(run, 'prompt-tokens');
+    },
+    /** Before each model call: `undefined` admits it, a string is the reason to stop instead. */
+    admitModelCall(run) {
+      if (!config.enabled || !run) return undefined;
+      const budget = state(run);
+      if (budget.exhausted && (budget.stopped || budget.finalCallsUsed >= limitsFor(run.agentId).finalModelCalls)) {
+        if (!budget.stopped) observe({ event: 'stopped', reason: budget.exhausted, agentId: run.agentId,
+          toolCalls: budget.toolCalls, promptTokens: budget.promptTokens, modelCalls: budget.modelCalls });
+        budget.stopped = true;
+        return budget.exhausted;
+      }
+      if (budget.exhausted) budget.finalCallsUsed++;
+      budget.modelCalls++;
+      return undefined;
+    },
+  };
+}
+
+/** User-facing text for a run the guard stopped. */
+export function stoppedRunText(reason) {
+  const why = STOP_TEXT[reason] ?? 'it reached a per-request safety limit';
+  return `I stopped working on this request because ${why}. ` +
+    'Nothing more will run for this message. Ask me to continue if you still need it; ' +
+    'if a tool keeps failing, please tell an operator.';
+}

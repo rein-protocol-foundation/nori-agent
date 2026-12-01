@@ -51,3 +51,20 @@ export function createScopedFallbackStream({ routes, invoke, signal, assertCurre
   })();
   return output;
 }
+
+/** A terminal assistant reply produced without a model call (run guard stop). */
+export function createLocalReplyStream(model, text) {
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const message = { role: 'assistant', content: [{ type: 'text', text }], api: model.api,
+    provider: model.provider, model: model.id, usage: zero, stopReason: 'stop', timestamp: Date.now() };
+  const stream = createAssistantMessageEventStream();
+  const empty = { ...message, content: [] };
+  stream.push({ type: 'start', partial: empty });
+  stream.push({ type: 'text_start', contentIndex: 0, partial: { ...message, content: [{ type: 'text', text: '' }] } });
+  stream.push({ type: 'text_delta', contentIndex: 0, delta: text, partial: message });
+  stream.push({ type: 'text_end', contentIndex: 0, content: text, partial: message });
+  stream.push({ type: 'done', reason: 'stop', message });
+  stream.end(message);
+  return stream;
+}
