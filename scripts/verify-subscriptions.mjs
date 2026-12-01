@@ -231,6 +231,9 @@ try {
   // Semantic check (count-free: 2026.11's internal plan-completion follow-ups and decision
   // timing differ from 2026.9): manual selections never reach the real decision runtime, and
   // every auto-routed case does.
+  // #332: OpenClaw 2026.11 plan-completion follow-ups reuse the run's route; no paid Jev decision.
+  assert.equal(decisions.filter(d => String(d.state?.currentRequest ?? '').includes('Continue unfinished work from the current results')).length, 0,
+    'Plan-completion follow-ups must not consult Jev');
   const decisionMarkers = decisions.map(d => String(d.state?.currentRequest ?? '').match(/CASE_[A-Z_]+/)?.[0]);
   for (const manual of ['CASE_CLAUDE', 'CASE_OPENAI', 'CASE_BAILIAN', 'CASE_GOOGLE'])
     assert.ok(!decisionMarkers.includes(manual), `Manual model selection must bypass the real decision runtime: ${manual}`);
