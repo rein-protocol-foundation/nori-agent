@@ -24,7 +24,21 @@ Real v2026.11.13 (scratch checkout of tag `v2026.11.13`, commit `4325eea`, pnpm 
 - The real `rein-acp` entry, loaded by 11.13 `plugins inspect --runtime`: imported, both tools and all ten hooks registered, no diagnostics.
 - Known 11.13 difference: an ACP reply such as "Permission denied" now ends as a clean `ok`. 9.5 classified it as blocked on its task record. Only the reviewer's verdict remains, and the verifier asserts this per backend.
 
-Not verified on 11.13: the model-performed cancel against a real gateway (covered only by unit tests), `verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` (blocked by #295's config and `plugin-sdk/discord` items). `verify-slack-task-loop.mjs` reads the spawn ledger when `task_runs` is absent. Its scripted model still expects plugin-side cancellation, so the stop/change steps need a `subagents` cancel step on 11.13.
+Review fixes (December 1, 00:14–00:25 PST, rebased on main after #307 merged):
+- **Plugin wakes are bound to our own wakes.** 11.13 marks every plugin session event `plugin`, including Slack button clicks and modals. The Waker records each wake it issues for 5 minutes, and a `plugin` turn counts as a native wake only by consuming one such record. Continuation, task-loop (both places) and the wake guard use it. `background-task` is unchanged.
+- **Runs started under 9.5.** On the native backend, an ACP attempt pinned to an old Task id resolves by run id, and the attempt's own receipt is adopted into the ledger when no row exists. The reference adds a cutover step: drain or stop non-terminal Flows before the bump.
+- **`rein_task` on an ended run.** Stop/change no longer loop on a run that already ended. A second `change` stays refused on 9.5.
+- **Deadline exit.** A stop whose run has no `agent.wait` record ends as `outcome_unknown` 15 minutes after the deadline.
+- **Status mapping and lifecycle.** `ok` with abandoned liveness maps to `failed`; a `restart` stop maps to `cancelled`. A lifecycle fact is held before the ledger write.
+- **Dispatch envelope.** 11.13 renamed the Tool Search dispatch tool `tool_call` to `dispatch_action`. The new dependency-free `plugins/rein-acp/tool-envelope.mjs` handles both names in continuation and task-loop.
+- **Tests.**
+  - The native suite now reads status from the suite's task records and settles through each test's wait: 63 passed, 24 skipped, with 8 un-skipped (including both `read_review_file` authority tests).
+  - `tests/run-control-native.test.mjs`: 16 tests. `tests/tool-envelope.test.mjs`: 3 tests.
+- **Checks after the fixes.**
+  - 9.5: `pnpm check` passed; `pnpm test` 1919 passed, 0 failed, 32 skipped; `verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` passed; `verify-acp-settlement` passed in the same seven modes.
+  - 11.13: the settlement verifier passed again in sqlite, sqlite+restart and sqlite+blocked, and the real entry loads with no diagnostics.
+
+Not verified on 11.13: the model-performed cancel and a real Slack interaction turn against a real gateway (covered only by unit tests), `verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` (blocked by #295's config and `plugin-sdk/discord` items). `verify-slack-task-loop.mjs` reads the spawn ledger when `task_runs` is absent. Its scripted model still expects plugin-side cancellation, so the stop/change steps need a `subagents` cancel step on 11.13.
 
 Remaining: after #295 bumps the pin, run live acceptance, including one real stop that the model cancels. Port the slack-task-loop scenario's stop/change steps to the model-cancel flow.
 

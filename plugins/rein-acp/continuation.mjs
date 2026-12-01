@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { terminalSummary } from './retained-summaries.mjs';
 import { developmentChannelFor } from '../rein-router/slack-development.mjs';
 import { createTaskFlowStore, FLOW_CONTROLLER } from './flow-store.mjs';
-import { createWaker, isNativeWake } from './waker.mjs';
+import { createWaker, isHeartbeatWake } from './waker.mjs';
+import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED } from './run-control.mjs';
 
 const CONTROLLER = FLOW_CONTROLLER;
@@ -12,9 +13,7 @@ const observerConflict = Symbol('continuationObserverConflict');
 const terminalRun = status => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(status);
 const terminalFlow = flow => ['succeeded', 'failed', 'cancelled', 'lost'].includes(flow.status) || flow.endedAt != null;
 const string = (value, max = 8000) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
-const unwrap = event => event.toolName === 'tool_call'
-  ? { name: event.params?.id?.replace(/^openclaw:core:/, ''), params: event.params?.args }
-  : { name: event.toolName, params: event.params };
+const unwrap = unwrapToolEvent;
 const output = details => ({ content: [{ type: 'text', text: JSON.stringify(details) }], details });
 // The reference only selects an immutable prepared assignment inside the admitted
 // owner's flows. Native launch always receives the complete server-stored text.
@@ -26,6 +25,8 @@ const last = state => state.attempts.at(-1);
 // none once its deadline is older than this window. Status and the prompt
 // inventory still list every Flow, so the next owner turn reconciles the rest.
 const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
+// Native RunControl: how long after the deadline a stop waits for a run that has no wait record.
+const MODEL_CANCEL_GRACE_MS = 15 * 60_000;
 const recoveryWakeDue = (flow, now) => flow.status === 'waiting' && !terminalFlow(flow) && !flow.stateJson.recoveryWake &&
   !(Number.isFinite(flow.stateJson.deadlineAt) && now - flow.stateJson.deadlineAt > RECOVERY_WAKE_WINDOW_MS);
 const missingBackingNotice = 'Accepted run has no current owner-bound native task backing; no retry.';
@@ -261,8 +262,15 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     // Run lookup can switch to that projection at settlement. Keep the exact
     // backing already bound to this attempt, including on recovered flows.
     const pinnedId = flow.stateJson.runtime === 'acp' ? attempt.taskId : undefined;
-    const task = await runsFor(flow.ownerKey).resolve(pinnedId ?? attempt.runId);
-    if (pinnedId && task?.id !== pinnedId) return undefined;
+    // Native RunControl: the record id is the run id. An attempt from 2026.9.5 may pin a Task id,
+    // and its run may predate the spawn ledger; the attempt's own accepted receipt is ledgered then.
+    let task = await runsFor(flow.ownerKey).resolve(nativeRuns ? attempt.runId : pinnedId ?? attempt.runId);
+    if (!task && nativeRuns && attempt.childSessionKey) {
+      await runControl.adoptAttempt?.({ runId: attempt.runId, childSessionKey: attempt.childSessionKey, ownerKey: flow.ownerKey,
+        ownerAgentId: config.channel.agentId, runtime: flow.stateJson.runtime, title: attempt.task, startedAt: attempt.acceptedAt });
+      task = await runsFor(flow.ownerKey).resolve(attempt.runId);
+    }
+    if (pinnedId && task?.id !== pinnedId && !(nativeRuns && task?.id === attempt.runId)) return undefined;
     return task?.ownerKey === flow.ownerKey && task.scope === 'session' && task.runId === attempt.runId &&
       task.childSessionKey === attempt.childSessionKey && task.runtime === flow.stateJson.runtime ? task : undefined;
   };
@@ -617,6 +625,13 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
             state.goal = state.pendingChange.goal; state.criteria = state.pendingChange.criteria;
             state.pendingChange = null; state.stopRequested = null; state.phase = 'ready'; attempt.reviewed = true;
           }
+        } else if (nativeRuns && observed?.waitMissing && !terminalRun(observed.status) && clock() >= state.deadlineAt + MODEL_CANCEL_GRACE_MS) {
+          // Native RunControl: no run record remains to settle against, long after the deadline.
+          // End the stop as unknown instead of waiting forever; nothing proves execution stopped.
+          attempt.nativeStatus = 'lost';
+          attempt.cancellation = { status: 'unconfirmed', at: clock(), reason: 'No run record remains after the deadline; cancellation and execution outcome are unknown.' };
+          state.phase = 'outcome_unknown'; state.notice = attempt.cancellation.reason;
+          return persist(flow, state, 'fail', task);
         } else {
           state.phase = 'cancellation_pending';
           attempt.cancellation ||= { status: 'pending', at: clock(), reason: 'Execution settlement is not established.' };
@@ -775,7 +790,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     async beforeAgentRun(_event, ctx) {
       if (!selected(ctx) || !ctx.runId || !ctx.sessionKey) return;
       const human = !!developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx);
-      const native = isNativeWake(ctx.inputProvenance) ||
+      // A plugin session event is a native wake only when it consumes a wake the Waker issued.
+      const native = (waker.admits ? waker.admits(ctx) : isHeartbeatWake(ctx)) ||
         (ctx.inputProvenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(ctx.inputProvenance.sourceTool));
       if (!human && !native) return;
       if (human && !await authorize(ctx)) return;
@@ -853,7 +869,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       if (taskName && (!/^[a-z][a-z0-9_-]{0,63}$/.test(taskName) || ['all', 'last'].includes(taskName)))
         return { block: true, blockReason: 'Invalid taskName. Use 1-64 lowercase characters matching [a-z][a-z0-9_-]*, excluding all and last, or omit it. The assignment remains prepared; correct the handle and spawn once.' };
       // Compact dispatch is checked again at the canonical hook, where custody is reserved.
-      if (event.toolName === 'tool_call') return;
+      if (isDispatchEnvelope(event)) return;
       if (!ctx.toolCallId) return { block: true, blockReason: 'Native launch invocation identity unavailable.' };
       attempt.phase = 'launching'; attempt.admittedAt = clock(); state.phase = 'launching';
       flow = await persist(flow, state);

@@ -54,6 +54,8 @@ export default definePluginEntry({
         importFrom: nativeTasks?.async?.managedFlows ? { store: createTaskFlowStore(nativeTasks),
           owners: () => api.runtime.agent.session.listSessionEntries({ agentId: config.channel.agentId, readOnly: true })
             .map(row => row.sessionKey) } : { unavailable: true } }) : undefined;
+      // One Waker: it records the session-event wakes it issues, so only those count as native wakes.
+      const waker = createWaker(api.runtime.system, { logger: api.logger });
       // Without native Tasks, run records come from a spawn ledger in the plugin sqlite database.
       const runControl = nativeTasks ? createTaskRunControl({ tasks: nativeTasks, subagent: api.runtime.subagent })
         : createNativeRunControl({ ledger: sqliteStore.spawns, subagent: api.runtime.subagent, logger: api.logger });
@@ -67,13 +69,13 @@ export default definePluginEntry({
           async id => (await readJobs()).find(job => job.id === id))),
         permitsDevelopmentAssignment: (ctx, task) => continuation?.permitsDevelopmentAssignment(ctx, task) ?? false,
         isCurrentContinuation: (task, ctx) => continuation?.isCurrentAttempt(task, ctx) ?? false,
-        permitsModelCancel: (ctx, runId) => continuation?.permitsModelCancel(ctx, runId) ?? false,
+        permitsModelCancel: (ctx, runId) => continuation?.permitsModelCancel(ctx, runId) ?? false, admitsNativeWake: waker.admits,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey) });
       const retainedSummaries = config.continuation?.retainedSummaries?.enabled === true
         ? createRetainedSummaries({ stateDir: api.runtime.state.resolveStateDir(), openSqliteWorkerStore,
           backendModuleUrl: retainedSummaryBackendUrlForRuntime(api.runtimeSource) }) : undefined;
       continuation = config.continuation ? createTaskContinuation({ config: { ...config, hostConfig: api.config }, authorize,
-        flowStore: useSqlite ? sqliteStore : createTaskFlowStore(nativeTasks), runControl, waker: createWaker(api.runtime.system, { logger: api.logger }),
+        flowStore: useSqlite ? sqliteStore : createTaskFlowStore(nativeTasks), runControl, waker,
         session: api.runtime.agent.session,
         reportTransport: createSlackReportTransport(config.channel), events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
@@ -94,7 +96,7 @@ export default definePluginEntry({
         await continuation?.afterToolCall(event, ctx);
       });
       // Opt-in; only the configured Slack controller agent, never native child sessions.
-      const wakeGuard = createWakeGuard({ limit: config.wakeContextLimitTokens, logger: api.logger,
+      const wakeGuard = createWakeGuard({ limit: config.wakeContextLimitTokens, logger: api.logger, admitsWake: waker.admits,
         applies: ctx => ctx.agentId === config.channel.agentId && !isSubagentSessionKey(ctx.sessionKey) && !isAcpSessionKey(ctx.sessionKey) });
       api.on('before_agent_run', async (event, hostContext) => {
         const ctx = normalizeQueuedDevelopmentTurn(config, hostContext);

@@ -24,7 +24,21 @@
 - 真实的 `rein-acp` 入口由 11.13 的 `plugins inspect --runtime` 加载：已导入，两个工具和全部十个 hook 都已注册，无诊断信息。
 - 已知的 11.13 差异：像 "Permission denied" 这样的 ACP 回复现在以正常的 `ok` 结束。9.5 会在任务记录上把它归为 blocked。现在只剩审阅者的判断，验证脚本按后端分别断言。
 
-未在 11.13 上验证：在真实 gateway 上由模型执行的取消（只有单元测试覆盖），以及 `verify:plugin`、`verify:slack-task-loop`、`verify:director-acp`（受 #295 的配置项和 `plugin-sdk/discord` 问题阻塞）。`task_runs` 不存在时，`verify-slack-task-loop.mjs` 改读 spawn 台账。它的脚本化模型仍假定由插件取消，因此在 11.13 上 stop/change 步骤需要增加一步 `subagents` 取消。
+评审修复（12 月 1 日 00:14–00:25 PST，#307 合并后已 rebase 到 main）：
+- **插件唤醒只认我们自己发出的唤醒。** 11.13 把所有插件会话事件都标为 `plugin`，包括 Slack 按钮点击和弹窗。Waker 会把它发出的每次唤醒记录 5 分钟，`plugin` 轮次只有消耗掉一条这样的记录，才算原生唤醒。continuation、task-loop（两处）和唤醒保护都按此判断，`background-task` 不变。
+- **9.5 下启动的运行。** 在原生后端上，钉住旧 Task id 的 ACP attempt 改按 run id 解析；台账中没有对应行时，用该 attempt 自己保存的回执补录台账。参考文档增加了切换步骤：升级固定版本前，先让未结束的 Flow 完成或将其停止。
+- **对已结束运行调用 `rein_task`。** stop/change 不再对已结束的运行反复要求取消。在 9.5 上，同一轮第二次 `change` 仍被拒绝。
+- **截止后的退出。** 若停止请求对应的运行没有 `agent.wait` 记录，Flow 会在截止时间 15 分钟后以 `outcome_unknown` 结束。
+- **状态映射与 lifecycle。** `ok` 且 liveness 为 abandoned 映射为 `failed`；stop reason 为 `restart` 映射为 `cancelled`。lifecycle 事件先暂存，再写入台账。
+- **分发外层。** 11.13 把 Tool Search 的分发工具从 `tool_call` 改名为 `dispatch_action`。新增的无依赖模块 `plugins/rein-acp/tool-envelope.mjs` 让 continuation 和 task-loop 同时支持这两个名称。
+- **测试。**
+  - 原生模式测试现在从测试套件的任务记录读取状态，结算则使用各测试自己的 wait：63 通过、24 跳过，另有 8 项不再跳过（包括两项 `read_review_file` 权限测试）。
+  - `tests/run-control-native.test.mjs`：16 项；`tests/tool-envelope.test.mjs`：3 项。
+- **修复后的验证。**
+  - 9.5：`pnpm check` 通过；`pnpm test` 1919 通过、0 失败、32 跳过；`verify:plugin`、`verify:slack-task-loop`、`verify:director-acp` 通过；`verify-acp-settlement` 在同样的七种模式下通过。
+  - 11.13：settlement 验证在 sqlite、sqlite+重启、sqlite+blocked 三种模式下再次通过，真实入口加载无诊断信息。
+
+未在 11.13 上验证：在真实 gateway 上由模型执行的取消和真实的 Slack 交互轮次（只有单元测试覆盖），以及 `verify:plugin`、`verify:slack-task-loop`、`verify:director-acp`（受 #295 的配置项和 `plugin-sdk/discord` 问题阻塞）。`task_runs` 不存在时，`verify-slack-task-loop.mjs` 改读 spawn 台账。它的脚本化模型仍假定由插件取消，因此在 11.13 上 stop/change 步骤需要增加一步 `subagents` 取消。
 
 剩余事项：#295 升级固定版本后做线上验收，其中包括一次由模型完成取消的真实停止。把 slack-task-loop 场景的 stop/change 步骤移植到模型取消流程。
 

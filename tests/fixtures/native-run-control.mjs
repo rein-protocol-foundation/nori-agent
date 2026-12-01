@@ -22,10 +22,14 @@ const waitFromTask = task => {
 };
 
 export function nativeRunControlFixture({ ledger, native, clock, waitForRun }) {
-  const runControl = createNativeRunControl({ ledger, subagent: { waitForRun }, clock });
+  const waitFromTasks = async ({ runId }) => waitFromTask([...native.values()].find(task => task.runId === runId));
+  // Status lookups (timeoutMs 0) read the synthetic task records as the host's run state;
+  // settlement waits use the test's own waitForRun, as with native Tasks.
+  const runControl = createNativeRunControl({ ledger, clock,
+    subagent: { waitForRun: args => args.timeoutMs === 0 ? waitFromTasks(args) : waitForRun(args) } });
   return {
     runControl,
-    waitFromTasks: async ({ runId }) => waitFromTask([...native.values()].find(task => task.runId === runId)),
+    waitFromTasks,
     wrap(runtime) {
       const afterToolCall = runtime.afterToolCall;
       runtime.afterToolCall = async (event, ctx) => { await runControl.recordSpawn(event, ctx); return afterToolCall(event, ctx); };
@@ -38,27 +42,19 @@ export function nativeRunControlFixture({ ledger, native, clock, waitForRun }) {
 // (tests/task-continuation.test.mjs and -sqlite). tests/run-control-native.test.mjs covers the
 // native counterparts: ledger identity, first terminal observation, model cancellation.
 const identity = 'a native run record is identified by its run id; there is no separate task id or task record to diverge from it';
-const durable = 'run state comes only from agent.wait and lifecycle facts; there is no task record that is terminal on its own';
+const durable = 'the test makes a task record terminal or removes it while agent.wait disagrees; natively the ledger and agent.wait are the only run state';
 const modelCancel = 'the plugin cannot cancel; the stop stays cancellation_pending until the model cancels the exact run';
 const lifecycle = 'a settled lifecycle fact is the run state itself, so it cannot contradict a separate task record';
 const binding = 'the test injects its race into the native Tasks run binding';
 const SKIPS = {
   'restart provisional cancellation needs native cancel confirmation, then durable review permits a bounded supplement': modelCancel,
-  'failed, incomplete and mismatched cancellation cannot establish durable settlement': modelCancel,
   'persisted native cancellation closes the crash gap before Flow settlement receipt is written': modelCancel,
   'stop records failed and pending cancellation across restart, then confirms actual settlement': modelCancel,
-  'changed scope rejects old late success, retains budgets, and permits only the new assignment': modelCancel,
   'stop between native admission and receipt retains intent and cancels the accepted work': modelCancel,
   'stopping a supplement does not inherit the previous attempts known external effects': modelCancel,
   'stop reports the promoted native cancellation evidence rather than the provisional kill snapshot': modelCancel,
-  'working liveness still blocks mismatched, partial, yielded and unpublished terminal receipts': durable,
-  'native success committed during drain survives restart before review or wait proof is saved': durable,
-  'durable native success can complete directly without relaunch while retaining scope and effects guards': durable,
   'durable success never overrides contradictory wait evidence or unbound native task backing': durable,
-  'terminal task status and yielded, pending or unavailable wait results never suffice alone': durable,
   'prepared deadlines and unknown external effects survive restart without a new attempt': durable,
-  'development parent reads only its assigned settled ACP text and rechecks authority after I/O': durable,
-  'pinned SDK confines the native owner wake to one bounded regular review file': durable,
   'terminal reference-only path rejects foreign owner/scope/run/child/runtime and unavailable ACP settlement': identity,
   'exact recovered backing supersedes only its missing-backing notice and completion preserves the recovery receipt': identity,
   'foreign backing and insufficient ACP settlement never authorize a completion or a historical complete notice': identity,
