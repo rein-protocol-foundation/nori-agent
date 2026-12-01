@@ -251,7 +251,8 @@ Quote the case key and body (`'...'`, never bare `<...>`, which the shell reads 
 always pass an explicit `--channel`. `--channel` defaults to the proposal channel `C0C4L0YN814`; pass
 `C0C5KGG01A4` for `#rein-board-test`, `C0CNGBCMJBC` for `#nori-test-public` or `C0CNJE4LBMF` for
 `#nori-test-participation`. Those are the only channels the harness accepts, and it
-appends the required mention to the body itself. Drop `--dry-run` only when a real test message is
+appends the required mention to the body itself. `--no-mention` (an unmentioned passive probe) is accepted
+only in `#rein-agent-test` and `#nori-test-participation`. Drop `--dry-run` only when a real test message is
 intended; the harness records each `--case` in `runtime/slack-test-runs.json` and skips a repeat.
 
 Prefer a sourced `.env` or `--file .env` over `export` on the command line, and never `cat`, `echo`,
