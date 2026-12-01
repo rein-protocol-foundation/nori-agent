@@ -14,7 +14,47 @@ git ls-tree HEAD vendor/openclaw               # pointer recorded by the last co
 node -p "require('./vendor/openclaw/package.json').version"
 ```
 
-Upstream requires Node `>=24.16.0 <25` or `>=26.1.0`, and pins its own pnpm `12.4.2`.
+Check `engines` and `packageManager` in `vendor/openclaw/package.json` for the current requirements. At pin `4325eea` (v2026.11.13) they are Node `>=24.16.0 <25` or `>=26.1.0`, and pnpm `12.15.0`.
+
+## Recurring updates (#295)
+
+Decided after the 2026.9.5 → 2026.11.13 upgrade. That bump closed 32,081 upstream commits at once, needed a one-way state migration and about a day of fixes. Small, regular bumps avoid that.
+
+- **Cadence.** Monthly, to the latest extended-stable line (`YYYY.M.33` and later patches), in the third week after `.33` ships. Take maintenance patches (`.34`, `.35`, …) only when a watched fix is in them. A security fix, or a fix we are waiting for, may jump the queue. Never fall more than two finished months behind.
+- **Owner.** The #265 coordinator, or a scheduled task, starts one implementation agent per bump. The agent follows the repository model-routing policy. One independent review is required before merge, and the coordinator schedules merge and deploy.
+- **Per bump, the agent:**
+  1. Creates the branch `chore/openclaw-<version>` and runs `pnpm upstream:update <tag>`.
+  2. Writes a short diff report:
+     - commit count and release notes;
+     - plugin SDK export changes;
+     - deprecations and removed surfaces (`docs/plugins/sdk-migration/removed-surfaces.md`);
+     - schema-version changes (`openclaw-schema-versions.ts`). A change here means a **one-way** state migration: OpenClaw 2026.9.5 exits 0 on migrated state.
+  3. Updates `packageManager`, plugin `peerDependencies`, and Node in CI and in `deploy/nori-updater.example.json`, then fixes fixtures until `pnpm check` and `pnpm test` pass.
+  4. Opens the PR with the report. CI must be green, and any `continue-on-error` must cite a tracking issue.
+- **Deploy checklist** (lessons from 2026-12-01):
+  - Run `~/.nori-hygiene/check-token-burn.sh 15` before the deploy and after it.
+  - Run `check-wake-282.sh` after every restart. On an ALERT, follow the [token runaway runbook](../reference/oci-operations.md) ("Token 失控应急").
+  - **Schema change.** Take an independent backup first (native `openclaw backup sqlite create`). The 11.13 migration took 139.8 s, so check that `/etc/nori-updater.json` `healthTimeout` covers it. It is 300 s since 2026-12-01; raise it under the updater lock for that deploy only.
+  - **Emergency brake.** Before an emergency restart, hold the runaway sessions with `node scripts/restart-resume-hold.mjs` (#334).
+  - **Acceptance.** Run the per-channel checks: Slack, Discord, both Lark accounts, routing, cron, ACP delegation. Schedule only one live acceptance per 15-minute window; the coordinator schedules them.
+- **Rollback.** Within about 2 h, use the updater's `previous-candidate-*` (old code plus pre-migration state; see [updater recovery](updater-recovery-zh.md)). Anything written after the cutover is lost. Later than that, fix forward.
+- **Upstream watch** (no model calls). Weekly, check:
+  - the issues and PRs we depend on;
+  - `src/plugins/compat/plugin-sdk-subpath-records.ts`, `removed-surfaces.md`, `src/cron/service/failure-alerts.ts`, `openclaw-schema-versions.ts` and `extensions/{slack,discord,feishu,acpx}`;
+  - the keywords `BREAKING`, `deprecat`, `plugin-sdk`, `heartbeat`, `tool_call`.
+
+  Automating this, together with `--extended-stable` and `--report` for `scripts/update-openclaw.mjs`, is tracked in #357.
+
+**Cost** (estimated from the 2026-12-01 upgrade and its CI runs):
+
+| | Monthly line bump | Maintenance patch | The 9.5 → 11.13 jump |
+| --- | --- | --- | --- |
+| Agent time | 6–12 h | 1–2 h | 65–100 h |
+| Agent tokens | 5–12M | 1–2M | 55–100M |
+| CI | 3–6 runs, 60–150 min | 1–2 runs, 20–40 min | 15–30 runs, 300–700 min |
+| Live acceptance (model tokens) | 0.5–1M | ~0.2M | 1–3M |
+
+A year of monthly bumps is about 72–144 h. Two half-yearly jumps would be about 200–300 h, each with a one-way-migration risk. Staying frozen also has a cost: on 2026-11-30 alone, wake bugs already fixed upstream burned about 41M tokens (#282).
 
 ## Ground rules
 

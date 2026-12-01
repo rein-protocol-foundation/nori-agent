@@ -24,6 +24,26 @@ Every other difference between the copy and the candidate:
 | `channels.feishu.accounts.lark-internal.groups.internal#1.systemPrompt` | absent | the repository's 326-character delegation guidance |
 | `channels.feishu.accounts.lark-community.groups.internal#1` | absent | `{ enabled: false }` |
 
+## OpenClaw v2026.11.13 upgrade (#295) · December 1, 2026
+
+#295 (tracking #265), owner Claude Opus 5.5. #317 (`6c9a7d4`) merged at 01:50 and was serving by 02:02:04 PST. All times are PST. Test messages carried `[验收测试 #295]`. Raw evidence is on #295 and the linked PRs.
+
+| Check | Time | Result |
+| --- | --- | --- |
+| Gateway start-up and state migration | 01:59–02:02 | **Pass.** 139.8 s migration; `cron_jobs` 19 → 13 (only the six `skill-collection-review` jobs removed); 18 plugins loaded, 0 failures; no re-embedding. |
+| Slack, `rein-test-lead`, `#rein-agent-test` | 02:26:40 → 02:27:02 | **Pass.** Reply delivered on `rein-magpie/general`. |
+| Discord, `rein_protocol_admin`, `#ask-nori` | 02:32 → 02:33 | **Pass.** 👀 then reply; routed to `general`. |
+| Lark `Ask Nori(Community)` | 02:34 | **Pass.** Typing shown, then a reply. |
+| Lark `rein-agent-test` (Nori Internal) | 02:35 | **Pass.** Typing shown, then a reply. |
+| Token and wake checks after each restart | 02:21, 02:31, 04:11, 05:14 | **Pass**, with two explained ALERTs. 02:41: a runaway turn led to the run budgets (#325) and restart-resume holds (#334). 04:11: #296's #324 acceptance, already finished. Wake and resume counts 0; stuck 0. |
+| `rein_task` / continuation, cron create and delete, Discord `rein_my_introduction`, `rein_route_status` | 05:52–06:07 | **Pass** in the #263 slot on 11.13 (see "Shared Slack trust and Foundation backend packages"). |
+| Managed task and stop on 11.13 | 02:36–07:58 | Covered by #296 (see "Continuation on OpenClaw 2026.11.13"). |
+| ACP delegation without router noise (#344/#346) | after 06:37 | **Pass** on re-acceptance; #344 and #350 closed by the #265 coordinator (08:16). |
+| Admin routing on queued Slack follow-ups (#339/#342) | 05:07 | Fixed and deployed; deterministic test plus stress run of 30/30 (previously 3 of 18 failed). |
+| `Unknown channel` from the message tool | 02:00–04:12 | **No change needed.** It occurred once (02:40:15) and the model corrected itself within 5 s. |
+
+**Not verified live:** a simulated quota exhaustion failing fast (CI only), the Dashboard and memory retrieval (no dedicated check), and the 24-hour token comparison, which is due after 02:02 PST on December 2.
+
 ## Continuation on OpenClaw 2026.11.13 · December 1, 2026
 
 #296 (tracking #265), owner Claude Opus 5.5. Production has run OpenClaw v2026.11.13 since 02:02 PST, with continuation on the plugin sqlite FlowStore and the native RunControl (#314 via #317). All times are PST. Raw evidence stays on the private host.
