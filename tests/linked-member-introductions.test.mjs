@@ -34,7 +34,7 @@ function fixture({ identities = [identity()], responses = {}, read, context = ct
   const factory = createLinkedIntroductionReader({ config, profile: currentProfile, runtime,
     workspaceForContext: context => context.nativeChannelId === (currentProfile.platform === 'slack' ? 'CSELF' : destination)
       ? { platform: currentProfile.platform, workspaceId: currentProfile.platform === 'slack' ? 'TSELF' : guild } : null,
-    tokenForContext: () => 'discord-bot-secret', fallbackForContext,
+    tokenForContext: async () => 'discord-bot-secret', fallbackForContext,
     read: p => { reads.push(p); return read ? read(p) : [{ guildId: guild, userId: user, channelId: source, messageId: message, content: 'stale' }]; },
     fetchImpl: async (url, options) => { const path = url.replace('https://discord.com/api/v10', ''); calls.push(path);
       assert.equal(options.redirect, 'error'); assert.equal(options.headers.Authorization, 'Bot discord-bot-secret');
