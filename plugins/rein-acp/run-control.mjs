@@ -75,7 +75,7 @@ const terminalFromLifecycle = fact => {
  * Backend for OpenClaw without `api.runtime.tasks`. Run records come from a durable spawn ledger
  * (accepted sessions_spawn receipts) plus run state from agent.wait and settled lifecycle facts.
  * A terminal observation is saved once, so it survives restart and later observations cannot change it.
- * @param ledger { record(entry), find(ownerKey, token, ownerAgentId), settle({ runId, ownerKey?, childSessionKey?, ...terminal }) }
+ * @param ledger { record(entry), find(ownerKey, token, ownerAgentId), get(runId), settle({ runId, ownerKey?, childSessionKey?, ...terminal }) }
  */
 export function createNativeRunControl({ ledger, subagent, clock = Date.now, logger, statusWaitMs = 0 }) {
   // A lifecycle fact can arrive before after_tool_call ledgers its receipt.
@@ -134,20 +134,26 @@ export function createNativeRunControl({ ledger, subagent, clock = Date.now, log
         const entry = { runId: receipt.runId, ownerKey: ctx.sessionKey, ownerAgentId: ctx.agentId, childSessionKey: receipt.childSessionKey,
           agentId: /^agent:([^:]+):/.exec(receipt.childSessionKey)?.[1] ?? params.agentId, runtime: params.runtime ?? 'subagent',
           title: typeof params.task === 'string' ? params.task.slice(0, 8000) : undefined, startedAt: clock() };
-        await ledger.record(entry);
-        const fact = early.get(entry.runId);
-        if (fact) { early.delete(entry.runId); await ledger.settle({ runId: entry.runId, ownerKey: entry.ownerKey, ...fact }); }
+        const row = await ledger.record(entry);
+        const held = early.get(entry.runId);
+        if (held && row) {
+          early.delete(entry.runId);
+          if (!row.status && await held.matches(record(row))) await ledger.settle({ runId: row.runId, ownerKey: row.ownerKey, childSessionKey: row.childSessionKey, ...held.terminal });
+        }
       } catch (error) { logger?.warn?.(`Spawn ledger did not record run ${receipt.runId}: ${error.message}`); }
     },
-    async observeLifecycle(fact) {
+    /** matches(record) must confirm every identity the fact carries before it can settle the run. */
+    async observeLifecycle(fact, matches = () => false) {
       const terminal = terminalFromLifecycle(fact);
       if (!terminal || !text(fact.runId, 512)) return;
-      const child = fact.identities?.map(identity => identity.childSessionKey ?? identity.sessionKey).find(Boolean);
-      // Hold the fact first: a receipt ledgered concurrently either sees this row settle or takes the fact.
+      // Hold the fact first: a receipt ledgered concurrently either sees this row or takes the fact.
       if (early.size >= 256) early.delete(early.keys().next().value);
-      early.set(fact.runId, { ...terminal, ...(child ? { childSessionKey: child } : {}) });
+      early.set(fact.runId, { terminal, matches });
       try {
-        if (await ledger.settle({ runId: fact.runId, childSessionKey: child, ...terminal })) early.delete(fact.runId);
+        const row = await ledger.get(fact.runId);
+        if (!row || early.get(fact.runId)?.matches !== matches) return;
+        early.delete(fact.runId);
+        if (!row.status && await matches(record(row))) await ledger.settle({ runId: row.runId, ownerKey: row.ownerKey, childSessionKey: row.childSessionKey, ...terminal });
       } catch (error) { logger?.warn?.(`Spawn ledger did not record lifecycle for run ${fact.runId}: ${error.message}`); }
     },
   };

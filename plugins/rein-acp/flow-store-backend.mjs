@@ -129,6 +129,7 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
       if (type === 'spawn_find') return toSpawn(db.prepare(`SELECT * FROM spawns WHERE owner_key=?1
           AND (?2 IS NULL OR owner_agent_id IS NULL OR owner_agent_id=?2) AND (run_id=?3 OR child_session_key=?3)
           ORDER BY run_id=?3 DESC, started_at DESC, run_id LIMIT 1`).get(input.ownerKey, input.ownerAgentId ?? null, input.token)) ?? null;
+      if (type === 'spawn_get') return toSpawn(db.prepare('SELECT * FROM spawns WHERE run_id=?').get(input.runId)) ?? null;
       if (type === 'spawn_settle') {
         // The first terminal observation is kept; a later one never changes it.
         const terminal = Object.fromEntries(['terminalOutcome', 'terminalSummary', 'error']

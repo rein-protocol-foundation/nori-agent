@@ -327,6 +327,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     if (task.terminalOutcome === 'blocked' && task.status !== 'succeeded') return false;
     if (fact.outcome === 'blocked' ? !(task.status === 'succeeded' && task.terminalOutcome === 'blocked') :
         fact.outcome !== task.status) return false;
+    return identitiesMatch(fact, task);
+  };
+  // Every identity a lifecycle fact carries must name this exact run, child, owner and child session.
+  const identitiesMatch = (fact, task) => {
     const childAgent = task.agentId ?? /^agent:([^:]+):/.exec(task.childSessionKey)?.[1];
     for (const identity of fact.identities) {
       if ((identity.runId !== undefined && identity.runId !== task.runId) ||
@@ -386,7 +390,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   };
   const captureLifecycleFact = async fact => {
     // Native RunControl derives run status from these settled facts too.
-    await runControl.observeLifecycle?.(fact);
+    // Only a fact whose every identity names the ledgered run may settle it.
+    await runControl.observeLifecycle?.(fact, task => identitiesMatch(fact, task));
     let saved = false;
     for (const { sessionKey } of inventory()) {
       if (isNativeChild({ sessionKey })) continue;
@@ -514,7 +519,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     try {
       const run = await runControl.waitForRun({ runId: task.runId, timeoutMs: 1000 });
       const receiptConfirmed = publishedTerminalReceipt(task, run);
-      if (['ok', 'error'].includes(run?.status) && Number.isFinite(run.endedAt) && !run.yielded && !run.pendingError &&
+      // Native RunControl: a run timeout with an end time is terminal too; a wait deadline has none.
+      if ((['ok', 'error'].includes(run?.status) || (nativeRuns && run?.status === 'timeout')) &&
+          Number.isFinite(run.endedAt) && !run.yielded && !run.pendingError &&
           (run.runId == null || run.runId === task.runId) &&
           (run.terminalReceipt?.runId == null || run.terminalReceipt.runId === task.runId) &&
           (!run.livenessState || run.livenessState === 'finished' || receiptConfirmed ||

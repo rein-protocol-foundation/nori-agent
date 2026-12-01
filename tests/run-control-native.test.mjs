@@ -120,15 +120,27 @@ test('agent.wait maps conservatively: terminal only with an end time, cancellati
 test('settled lifecycle facts settle a ledgered run, including one that arrives before its receipt', async t => {
   // The receipt is ledgered at 800, after the run already ended at 700.
   const store = openStore(t, await stateDir(t)), { runControl } = controls(store, { status: 'timeout' }, () => 800);
-  const fact = (runId, outcome, sessionKey = child) => ({ runId, outcome, endedAt: 700, identities: [{ runId, sessionKey }, {}] });
-  await runControl.observeLifecycle(fact('run-1', 'failed'));
+  const fact = (runId, outcome, sessionKey = child, extra = {}) => ({ runId, outcome, endedAt: 700, identities: [{ runId, sessionKey }, extra] });
+  // As continuation checks it: every identity must name this run, child and owner.
+  const matches = f => task => f.identities.every(identity => (identity.runId ?? task.runId) === task.runId &&
+    (identity.sessionKey ?? task.childSessionKey) === task.childSessionKey && (identity.ownerKey ?? task.ownerKey) === task.ownerKey);
+  const observe = f => runControl.observeLifecycle(f, matches(f));
+  // A held fact is checked against the receipt when it arrives.
+  await observe(fact('run-1', 'failed'));
   await runControl.recordSpawn(spawned(), { sessionKey: ownerA, agentId: 'main' });
   assert.deepEqual((({ status, endedAt, startedAt }) => ({ status, endedAt, startedAt }))(await runControl.forOwner(ownerA, 'main').resolve('run-1')),
     { status: 'failed', endedAt: 700, startedAt: undefined }, 'the receipt was recorded after the run ended');
   await runControl.recordSpawn(spawned('run-2', 'agent:codex:acp:two', { runtime: 'acp' }), { sessionKey: ownerA, agentId: 'main' });
-  await runControl.observeLifecycle(fact('run-2', 'cancelled', 'agent:codex:acp:foreign'));
+  await observe(fact('run-2', 'cancelled', 'agent:codex:acp:foreign'));
   assert.equal((await runControl.forOwner(ownerA, 'main').resolve('run-2')).status, 'running', 'a fact for another child is ignored');
-  await runControl.observeLifecycle(fact('run-2', 'blocked', 'agent:codex:acp:two'));
+  await observe(fact('run-2', 'succeeded', 'agent:codex:acp:two', { ownerKey: ownerB }));
+  assert.equal((await runControl.forOwner(ownerA, 'main').resolve('run-2')).status, 'running', 'a fact naming another owner is ignored');
+  await runControl.observeLifecycle(fact('run-2', 'succeeded', 'agent:codex:acp:two'));
+  assert.equal((await runControl.forOwner(ownerA, 'main').resolve('run-2')).status, 'running', 'without a matcher nothing settles');
+  await observe(fact('run-4', 'succeeded', 'agent:codex:acp:four', { ownerKey: ownerB }));
+  await runControl.recordSpawn(spawned('run-4', 'agent:codex:acp:four'), { sessionKey: ownerA, agentId: 'main' });
+  assert.equal((await runControl.forOwner(ownerA, 'main').resolve('run-4')).status, 'running', 'a held foreign fact is refused at receipt');
+  await observe(fact('run-2', 'blocked', 'agent:codex:acp:two'));
   const blocked = await runControl.forOwner(ownerA, 'main').resolve('agent:codex:acp:two');
   assert.deepEqual([blocked.status, blocked.terminalOutcome, blocked.runtime, blocked.agentId], ['succeeded', 'blocked', 'acp', 'codex']);
 });
@@ -229,6 +241,18 @@ test('a managed run completes and is reviewed with native wait settlement', asyn
   const reviewed = await f.call({ action: 'review', flow: flowId, scopeRevision: 1, outcome: 'complete',
     evidence: 'Three sourced tools verified', effects: 'none', progress: true });
   assert.equal(reviewed.phase, 'complete'); assert.equal(reviewed.attempts[0].settlement.source, 'native_wait');
+});
+
+test('a run timeout with an end time settles; a wait deadline without one does not', async t => {
+  const f = continuation(t);
+  await f.runtime.beforeAgentRun({}, human);
+  const flowId = await f.launch();
+  f.setWait({ status: 'timeout' });
+  assert.equal((await f.call({ action: 'status', flow: flowId })).phase, 'running');
+  f.setWait({ status: 'timeout', endedAt: 1500, timeoutPhase: 'provider' });
+  assert.equal((await f.call({ action: 'status', flow: flowId })).phase, 'review');
+  const blocked = await f.call({ action: 'review', flow: flowId, scopeRevision: 1, outcome: 'blocked', evidence: 'Timed out', gaps: 'All', effects: 'none' });
+  assert.equal(blocked.phase, 'limited'); assert.equal(blocked.attempts[0].settlement.source, 'native_wait');
 });
 
 test('a blocked run settles on later OpenClaw but can only be reported as blocked', async t => {

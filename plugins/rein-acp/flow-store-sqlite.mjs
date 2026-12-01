@@ -123,6 +123,8 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
     spawns: {
       record: entry => raw('spawn_record', entry),
       find: async (ownerKey, token, ownerAgentId) => (await raw('spawn_find', { ownerKey, token, ownerAgentId })) ?? undefined,
+      // Unscoped read by run id, only to check a lifecycle fact's identities against its row.
+      get: async runId => (await raw('spawn_get', { runId })) ?? undefined,
       settle: async input => (await raw('spawn_settle', input)) ?? undefined,
     },
     async close() {
