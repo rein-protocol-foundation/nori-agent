@@ -84,6 +84,17 @@ reports remain `pending_or_uncertain` and are included in restart recovery while
 keeps them. This offers at-least-once replay and can repeat reports; exactly-once parent delivery
 is not established by the public evidence available here.
 
+Restart recovery is bounded (#282). Before waking an owner, startup saves `stateJson.recoveryWake`
+with a digest of the Flow's recovery-relevant state, using the same-status native mutation. Later
+starts skip any Flow whose saved digest still matches, so repeated restarts wake each state once.
+Startup also skips Flows whose report or deadline, whichever is earlier, is more than 24 hours old.
+A late reconciliation can rewrite `report.at` long after a bounded run ended, which is why the
+earlier timestamp counts. Status and the prompt inventory still list every visible Flow, so the
+next human turn sees these. If the marker cannot be saved, the wake still happens; the window
+bounds the repeats. Before this change, a stale waiting Flow or an old terminal report woke its
+owner on every gateway start. On 2026-12-01, five stale owner sessions cost about 4.9M tokens on a
+single restart.
+
 ## Remaining native limitations
 
 - **SA-M2-06 now has an opt-in retained-copy implementation:** the owner selected indefinite server

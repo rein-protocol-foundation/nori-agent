@@ -18,6 +18,22 @@ const output = details => ({ content: [{ type: 'text', text: JSON.stringify(deta
 const assignmentRef = (flow, attempt) => `assignment:${flow.flowId}:${attempt.scopeRevision}:${attempt.number}`;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const last = state => state.attempts.at(-1);
+// Restart recovery is a bounded hint, not a delivery ledger. A Flow is woken at
+// most once per durable state, and never once its report or deadline is older
+// than this window; status and the prompt inventory still list every Flow.
+const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
+const recoveryWakeKey = flow => {
+  const state = flow.stateJson, attempt = state.attempts?.at(-1);
+  return digest([flow.status, state.phase, state.scopeRevision, state.report?.at ?? null, state.report?.outcome ?? null,
+    state.stopRequested?.at ?? null, attempt?.runId ?? null, attempt?.phase ?? null, attempt?.settlement?.key ?? null]);
+};
+const recoveryWakeDue = (flow, now) => {
+  const state = flow.stateJson;
+  if (state.recoveryWake?.key === recoveryWakeKey(flow)) return false;
+  // A late reconciliation can rewrite report.at long after the bounded run ended.
+  const since = Math.min(state.report?.at ?? Infinity, state.deadlineAt ?? Infinity);
+  return !(Number.isFinite(since) && now - since > RECOVERY_WAKE_WINDOW_MS);
+};
 const missingBackingNotice = 'Accepted run has no current owner-bound native task backing; no retry.';
 const launchUnknownNotice = 'Launch admission has no durable accepted receipt. Inspect native evidence; no retry is allowed.';
 // Native task cancellation uses this exact marker for a provisional kill. The
@@ -89,7 +105,20 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     }
     return retainTerminal(changed.flow);
   };
-  const ownList = async owner => (await flowsFor(owner).list()).filter(flow => owned(flow, owner));
+  // Same-status public mutation only; an unpersisted marker still wakes, bounded by the window.
+  const markRecoveryWake = async flow => {
+    const mode = flow.status === 'waiting' ? 'setWaiting' : flow.status === 'succeeded' ? 'finish' : flow.status === 'failed' ? 'fail' : undefined;
+    if (!mode) return;
+    const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { key: recoveryWakeKey(flow), at: clock() } };
+    try {
+      const changed = await flowsFor(flow.ownerKey)[mode]({ flowId: flow.flowId, expectedRevision: flow.revision, stateJson,
+        ...(mode === 'setWaiting' ? { currentStep: flow.currentStep, waitJson: flow.waitJson } : { endedAt: flow.endedAt }) });
+      if (!changed.applied) logger?.warn?.(`Continuation ${flow.flowId} recovery wake marker not saved: ${changed.code}.`);
+    } catch (error) {
+      logger?.warn?.(`Continuation ${flow.flowId} recovery wake marker not saved: ${error.message}`);
+    }
+  };
+  const ownList = async owner =>(await flowsFor(owner).list()).filter(flow => owned(flow, owner));
   const boundReason = state => clock() >= state.deadlineAt ? 'deadline' : state.attempts.length >= state.maxAttempts ? 'attempt_limit' :
     state.noProgress >= state.maxNoProgress ? 'no_progress_limit' : undefined;
   const reviewFileFor = (flow, number) => `acp-review-${digest([flow.ownerKey, flow.flowId, flow.stateJson.scopeRevision, number])}.md`;
@@ -855,9 +884,11 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         const visible = (await Promise.all(flows.map(async flow => {
           try { await sourceCurrent(flow, { sessionKey }, { checks, entry }); return await retainTerminal(flow); }
           catch (error) { logger?.warn?.(`Continuation recovery ${flow.flowId} unavailable: ${error.message}`); return null; }
-        }))).filter(Boolean);
+        }))).filter(flow => flow && recoveryWakeDue(flow, clock()));
         if (!visible.length) return;
         ctx.abortSignal?.throwIfAborted();
+        // Persist the marker first so later restarts skip this exact state.
+        await Promise.all(visible.map(markRecoveryWake));
         // One hint per native owner; durable inventory represents every task even if
         // host events coalesce or the native event queue drops older hints.
         wakeOwner(sessionKey, visible[0].requesterOrigin, 'rein-continuation-recovery',

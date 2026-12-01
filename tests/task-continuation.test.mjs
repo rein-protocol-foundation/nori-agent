@@ -477,6 +477,58 @@ test('restart recovery groups authorized same-audience tasks and excludes foreig
   await assert.rejects(f.call({ action: 'status', flow: first.flowId }), /session_changed/);
 });
 
+test('restart recovery wakes each durable Flow state once across repeated gateway starts', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 1);
+  assert.equal(typeof f.flows.get(prepared.flowId).stateJson.recoveryWake.key, 'string');
+  // A real state change (the accepted, settled attempt) is new recovery work and wakes once more.
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Three sourced tools' });
+  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 2);
+  assert.ok(events[1].text.includes(prepared.flowId));
+});
+
+test('restart recovery skips Flows past the recovery window but status still reports them', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  const deadline = f.flows.get(prepared.flowId).stateJson.deadlineAt;
+  f.dependencies.clock = () => deadline + 86_400_001;
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 0);
+  assert.equal(f.flows.get(prepared.flowId).stateJson.recoveryWake, undefined);
+  const status = await f.call({ action: 'status' });
+  assert.ok(status.flows.some(flow => flow.flowId === prepared.flowId));
+});
+
+test('a terminal report rewritten late is aged from its deadline, not the rewrite', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  const flow = f.flows.get(prepared.flowId), deadline = flow.stateJson.deadlineAt, now = deadline + 3 * 86_400_000;
+  Object.assign(flow, { status: 'failed', endedAt: now - 1000 });
+  flow.stateJson.report = { scopeRevision: 1, outcome: 'stopped', evidence: null, gaps: 'x', effects: 'unknown', at: now - 1000, delivery: 'pending_or_uncertain' };
+  f.dependencies.clock = () => now;
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 0);
+});
+
+test('an unsaved recovery marker still wakes within the window, so recovery stays at-least-once', async () => {
+  const f = fixture(), events = [], warnings = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  f.dependencies.logger = { warn: message => warnings.push(message) };
+  await f.restart(); await f.prepare();
+  const binding = f.tasks.async.managedFlows.bindSession(), original = binding.setWaiting;
+  binding.setWaiting = async args => args.stateJson.recoveryWake ? { applied: false, code: 'revision_conflict' } : original(args);
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 2);
+  assert.ok(warnings.some(message => /recovery wake marker not saved: revision_conflict/.test(message)));
+});
+
 test('attempt and no-progress limits survive controller restart and configuration increases', async () => {
   for (const bound of ['maxAttempts', 'maxNoProgress']) {
     const f = fixture();
@@ -1111,7 +1163,8 @@ test('ACP lifecycle duplicates share one pending write; shutdown unsubscribes th
   const original = binding.setWaiting; let release, enter, writes = 0;
   const entered = new Promise(resolve => { enter = resolve; }), gate = new Promise(resolve => { release = resolve; });
   binding.setWaiting = async args => {
-    if (args.stateJson.attempts[0].settlement?.source === 'native_acp_lifecycle') { writes++; enter(); await gate; }
+    // Count lifecycle settlement writes, not the separate restart recovery marker.
+    if (args.stateJson.attempts[0].settlement?.source === 'native_acp_lifecycle' && !args.stateJson.recoveryWake) { writes++; enter(); await gate; }
     return original(args);
   };
   probe.settle(); for (let index = 0; index < 20; index++) probe.emit();
