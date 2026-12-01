@@ -2,7 +2,7 @@ import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createPartnershipStore, taskIdValid } from './store.mjs';
-import { developmentChannelFor } from '../rein-router/slack-development.mjs';
+import { developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { partnershipControls, partnershipNamespace } from './slack-controls.mjs';
 
 const nativeId = value => typeof value === 'string' && /^[A-Z][A-Z0-9]{5,31}$/.test(value);

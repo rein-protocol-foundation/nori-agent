@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path';
-import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
-import { normalizeQueuedSlackChat } from '../rein-router/slack-queued-turn.mjs';
+import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
+import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
+import { configuredDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
 
 export const ACP_TOOLS = ['sessions_spawn', 'subagents'];
 // Native ACP admission requires these capabilities in the inherited tool surface.
@@ -21,7 +22,7 @@ const strictEnvelope = envelope => envelope !== null && typeof envelope === 'obj
   Object.keys(envelope).every(key => ENVELOPE_KEYS.includes(key));
 
 // A Slack message queued behind an active turn runs as a follow-up with a lowercased chatId and no
-// NativeChannelId (#324); the exact accepted representation lives in rein-router/slack-queued-turn.mjs,
+// NativeChannelId (#324); the exact accepted representation lives in packages/slack-trust/slack-queued-turn.mjs,
 // shared with the router's authorizers (#339). This adds the configured agent and account.
 export function normalizeQueuedSlackTurn(config, ctx, channelIds = []) {
   if (ctx.agentId !== config.channel.agentId || ctx.accountId !== config.channel.accountId) return ctx;
@@ -102,7 +103,7 @@ export function assertAcpRuntimeConfig(config, host) {
   if (!Array.isArray(host.commands?.allowFrom?.slack) || host.commands.allowFrom.slack.length !== 0 ||
       host.bindings?.some(binding => binding.type === 'acp'))
     throw new Error('rein_acp_runtime_invalid: disable Slack slash-command admission and direct ACP bindings for this slice');
-  if (host.plugins?.entries?.['rein-router']?.config?.developmentChannels?.some(entry => entry.agentId === config.channel.agentId))
+  if (configuredDevelopmentChannels(host)?.some(entry => entry.agentId === config.channel.agentId))
     throw new Error('rein_acp_runtime_invalid: ACP controller must differ from the sandboxed development agent');
 }
 

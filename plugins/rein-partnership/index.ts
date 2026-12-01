@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
-import { createSlackDevelopmentAuthorizer } from '../rein-router/slack-development.mjs';
+import { createSlackDevelopmentAuthorizer } from '@rein-protocol/slack-trust/slack-development';
 import { createNativeLobster } from './native.mjs';
 import { createResendMail } from './mail.mjs';
 import { createSlackControlPublisher, partnershipNamespace } from './slack-controls.mjs';

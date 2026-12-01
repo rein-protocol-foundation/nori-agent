@@ -1,4 +1,4 @@
-import type { BackendProof } from './backend-transport.ts';
+import type { BackendProof } from '@rein-protocol/foundation-backend/backend-transport';
 
 export type ProofFailureReason =
   | 'proof_unavailable'

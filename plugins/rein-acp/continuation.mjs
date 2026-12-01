@@ -2,7 +2,7 @@ import { taskChannels } from './runtime.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { terminalSummary } from './retained-summaries.mjs';
-import { developmentChannelFor } from '../rein-router/slack-development.mjs';
+import { developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { createTaskFlowStore, FLOW_CONTROLLER } from './flow-store.mjs';
 import { createWaker, isHeartbeatWake } from './waker.mjs';
 import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';

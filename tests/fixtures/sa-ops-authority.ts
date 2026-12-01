@@ -6,7 +6,7 @@ import { buildEmbeddedAgentHookContext } from '../../vendor/openclaw/src/agents/
 import { buildAgentHookContext } from '../../vendor/openclaw/src/agents/harness/hook-context.js';
 import { createRouter } from '../../plugins/rein-router/runtime.mjs';
 import routerPlugin from '../../plugins/rein-router/index.js';
-import { createCronIngress } from '../../plugins/rein-router/cron-ingress.mjs';
+import { createCronIngress } from '../../packages/slack-trust/cron-ingress.mjs';
 import { validateRouterConfig } from '../../plugins/rein-router/policy.mjs';
 // Exercise the actual native manifest-default pass, before Rein's validator sees
 // the object. A default on the referenced development list must not manufacture

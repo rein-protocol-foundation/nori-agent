@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackendRuntime } from '../plugins/rein-operations/backend-runtime.ts';
+import { createBackendRuntime } from '../packages/foundation-backend/backend-runtime.ts';
 import { createMemberStatusToolRegistration } from '../plugins/rein-operations/member-status-tools.ts';
 
 // Synthetic endpoint envelopes and host contexts; no network or organization account is used.

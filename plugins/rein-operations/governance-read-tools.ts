@@ -45,11 +45,11 @@ import {
   parseBackendConfig,
   resolveTrustedWorkspace,
   type ResolvedBackendConfig,
-} from './backend-config.ts';
-import type { ToolProofProvider } from './backend-db-adapter.ts';
-import type { AvailableFunds, SlackMemberResolution } from './foundation-db-reader.ts';
-import type { FoundationDbWriter, ProposalRecord } from './foundation-db-writer.ts';
-import type { BackendTransport } from './backend-transport.ts';
+} from '@rein-protocol/foundation-backend/backend-config';
+import type { ToolProofProvider } from '@rein-protocol/foundation-backend/backend-db-adapter';
+import type { AvailableFunds, SlackMemberResolution } from '@rein-protocol/foundation-backend/foundation-db-reader';
+import type { FoundationDbWriter, ProposalRecord } from '@rein-protocol/foundation-backend/foundation-db-writer';
+import type { BackendTransport } from '@rein-protocol/foundation-backend/backend-transport';
 import { assertCurrentInvocation } from './request-context.ts';
 import {
   VOTE_TYPE_PATTERN,

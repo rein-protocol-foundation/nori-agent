@@ -4,12 +4,13 @@ import { inspectCronJobs } from './cron-diagnostics.mjs';
 import { readFileWithinRoot, writeFileWithinRoot } from 'openclaw/plugin-sdk/file-access-runtime';
 import { openSqliteWorkerStore } from 'openclaw/plugin-sdk/sqlite-runtime';
 import { createRetainedSummaries, retainedSummaryBackendUrlForRuntime } from './retained-summaries.mjs';
-import { createCronIngress } from '../rein-router/cron-ingress.mjs';
-import { scheduledSpawnAllowed } from '../rein-router/scheduled-development.mjs';
+import { createCronIngress } from '@rein-protocol/slack-trust/cron-ingress';
+import { scheduledSpawnAllowed } from '@rein-protocol/slack-trust/scheduled-development';
+import { publicChannelScheduling } from '@rein-protocol/slack-trust/host-config';
 import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-store-runtime';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { isSubagentSessionKey, isAcpSessionKey } from 'openclaw/plugin-sdk/routing';
-import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
+import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp } from './runtime.mjs';
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedTaskTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
@@ -30,9 +31,8 @@ export default definePluginEntry({
     if (api.pluginConfig?.taskLoop === true) {
       assertTaskLoopRuntimeConfig(config, api.config);
       let continuation;
-      const routerEntry = api.config.plugins?.entries?.['rein-router'];
-      const scheduler = routerEntry?.enabled && routerEntry.config?.enabled && routerEntry.config.scheduleInPublicChannels === true
-        ? routerEntry.config : undefined;
+      // Trusted Slack scheduling channels come from the one shared resolver, never another plugin's entry.
+      const scheduler = publicChannelScheduling(api.config);
       const devChannels = (scheduler?.developmentChannels ?? []).filter(entry =>
         config.additionalChannelIds?.includes(entry.channelId) && entry.accountId === config.channel.accountId &&
         entry.workspaceId === config.channel.workspaceId && entry.agentId === 'nori-development');

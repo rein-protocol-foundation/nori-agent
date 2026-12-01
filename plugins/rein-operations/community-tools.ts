@@ -1,6 +1,6 @@
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import type { BackendRuntime } from './backend-runtime.ts';
+import type { BackendRuntime } from '@rein-protocol/foundation-backend/backend-runtime';
 import { assertCurrentInvocation } from './request-context.ts';
 
 // PRD R01/R03/R25, US01/US02: current organization resources for linked Community Members.

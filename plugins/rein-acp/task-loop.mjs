@@ -1,7 +1,7 @@
 import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
 import { normalizeQueuedSlackTurn, promptHooksDenied, taskChannels } from './runtime.mjs';
-import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
+import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED, modelCancelInstruction } from './run-control.mjs';
 import { isHeartbeatWake } from './waker.mjs';
 import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';

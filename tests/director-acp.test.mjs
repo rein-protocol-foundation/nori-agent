@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDirectorAcp, validateAcpConfig, assertAcpRuntimeConfig, DISPATCH_TOOL_NAMES } from '../plugins/rein-acp/runtime.mjs';
 import { createFoundationDirectorAuthorizer } from '../plugins/rein-router/foundation-admin.ts';
-import { createSlackDevelopmentAuthorizer } from '../plugins/rein-router/slack-development.mjs';
+import { createSlackDevelopmentAuthorizer } from '../packages/slack-trust/slack-development.mjs';
 
 const config = validateAcpConfig({ enabled: true, channel: { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'director-control', botTokenEnvVar: 'TEST_SLACK_TOKEN' }, harnessAgentId: 'codex', cwd: '/tmp/rein-acp-fixture' });
 const ctx = { runId: 'fixture-run', agentId: config.channel.agentId, sessionKey: 'agent:director-control:slack:fixture', sessionId: 'fixture-session', channel: 'slack', accountId: 'default', senderId: 'UDIRECT1', chatId: config.channel.channelId, trigger: 'user' };

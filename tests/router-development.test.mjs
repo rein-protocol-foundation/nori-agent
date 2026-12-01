@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, developmentChannelFor } from '../plugins/rein-router/slack-development.mjs';
+import { createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, developmentChannelFor } from '../packages/slack-trust/slack-development.mjs';
 import { createRouter, assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
 import { buildOpenClawFragment, validateRouterConfig } from '../plugins/rein-router/policy.mjs';
 const entry = { accountId:'default',workspaceId:'TFIXTURE1',channelId:'CFIXTURE1',agentId:'nori-development',botTokenEnvVar:'SLACK_TEST_TOKEN' };

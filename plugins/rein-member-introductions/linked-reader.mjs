@@ -1,7 +1,7 @@
 import { readSelfReportedIntroductions } from '../../scripts/discord-onboarding-store.mjs';
 import { INTRODUCTION_CALL_TIMING, INTRODUCTION_USAGE_RULES } from './reader.mjs';
-import { resolveBackendRuntimeConfig } from '../rein-operations/backend-runtime.ts';
-import { resolveTrustedWorkspace } from '../rein-operations/backend-config.ts';
+import { resolveBackendRuntimeConfig } from '@rein-protocol/foundation-backend/backend-runtime';
+import { resolveTrustedWorkspace } from '@rein-protocol/foundation-backend/backend-config';
 
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const discordId = v => typeof v === 'string' && /^[1-9]\d{16,19}$/.test(v);

@@ -124,7 +124,7 @@ test('normal production identity latency above 1.25 seconds still permits fresh 
 // is finishing as a queued follow-up. Its context keeps the sender but reports the lowercased session
 // peer as chatId and no channelContext.chat (#324). The authorizer accepts exactly that shape.
 test('a queued 2026.11 Slack follow-up keeps administrator authority for its configured channel only', async () => {
-  const { canonicalQueuedSlackChannel } = await import('../plugins/rein-router/slack-queued-turn.mjs');
+  const { canonicalQueuedSlackChannel } = await import('../packages/slack-trust/slack-queued-turn.mjs');
   const real = { ...config, workspaces: [{ platform: 'slack', workspaceId: 'T0FIXTURE1', nativeChannelIds: ['C0FIXTURE1'] }],
     proposalChannelIds: ['C0FIXTURE1'], boardChannelIds: ['C0FIXTURE1'] };
   const calls = [];

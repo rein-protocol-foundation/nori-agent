@@ -16,7 +16,7 @@ import { COLLECT_REPLY_GUARD_TOOL_NAMES, createCollectReplyGuard } from "./propo
 import type { GuardDiagnosticSink } from "./proposal-collect-reply-guard.ts";
 import { POLL_REPLY_GUARD_TOOL_NAMES, createPollReplyGuard } from "./poll-reply-guard.ts";
 import { VOTE_REPLY_GUARD_TOOL_NAMES, createVoteReplyGuard } from "./vote-reply-guard.ts";
-import { createBackendRuntime } from "./backend-runtime.ts";
+import { createBackendRuntime } from "@rein-protocol/foundation-backend/backend-runtime";
 import { IDENTITY_BIND_TOOL_NAMES, createIdentityToolsRegistration } from "./identity-tools.ts";
 import { MEMBER_STATUS_TOOL_NAMES, createMemberStatusToolRegistration } from "./member-status-tools.ts";
 import { COMMUNITY_TOOL_NAMES, createCommunityToolsRegistration } from "./community-tools.ts";

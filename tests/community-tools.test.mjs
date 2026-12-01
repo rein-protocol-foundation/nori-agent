@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCommunityToolsRegistration, COMMUNITY_TOOL_NAMES } from '../plugins/rein-operations/community-tools.ts';
-import { createBackendRuntime } from '../plugins/rein-operations/backend-runtime.ts';
-import { createBackendTransport } from '../plugins/rein-operations/backend-transport.ts';
+import { createBackendRuntime } from '../packages/foundation-backend/backend-runtime.ts';
+import { createBackendTransport } from '../packages/foundation-backend/backend-transport.ts';
 
 const ID = '10000000-0000-4000-8000-000000000001';
 const AT = '2026-10-20T12:00:00Z';

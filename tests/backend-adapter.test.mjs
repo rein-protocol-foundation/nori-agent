@@ -4,7 +4,7 @@ import {
   createBackendReader,
   createBackendWriter,
   stripActorFields,
-} from '../plugins/rein-operations/backend-db-adapter.ts';
+} from '../packages/foundation-backend/backend-db-adapter.ts';
 
 const PROOF = Object.freeze({ kind: 'assertion', assertion: 'opaque' });
 

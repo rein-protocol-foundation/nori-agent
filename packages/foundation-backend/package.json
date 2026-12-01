@@ -1,0 +1,17 @@
+{
+  "name": "@rein-protocol/foundation-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Foundation backend client shared by Nori plugins: the foundationDb configuration contract, the signed backend transport, the per-agent backend runtime, trusted workspace resolution and the read-only resolver for the host's rein-operations backend configuration.",
+  "exports": {
+    "./backend-config": "./backend-config.ts",
+    "./backend-transport": "./backend-transport.ts",
+    "./backend-runtime": "./backend-runtime.ts",
+    "./backend-db-adapter": "./backend-db-adapter.ts",
+    "./foundation-db-reader": "./foundation-db-reader.ts",
+    "./foundation-db-writer": "./foundation-db-writer.ts",
+    "./host-config": "./host-config.ts"
+  },
+  "files": ["backend-config.ts", "backend-transport.ts", "backend-runtime.ts", "backend-db-adapter.ts", "foundation-db-reader.ts", "foundation-db-writer.ts", "host-config.ts"]
+}

@@ -1,4 +1,4 @@
-import { createBackendRuntime } from '../rein-operations/backend-runtime.ts';
+import { createBackendRuntime } from '@rein-protocol/foundation-backend/backend-runtime';
 import { createLinkedIntroductionReader } from './linked-reader.mjs';
 import { createIntroductionReader } from './reader.mjs';
 
