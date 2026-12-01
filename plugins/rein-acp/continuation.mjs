@@ -19,9 +19,11 @@ const assignmentRef = (flow, attempt) => `assignment:${flow.flowId}:${attempt.sc
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const last = state => state.attempts.at(-1);
 // Restart recovery is a bounded hint, not a delivery ledger. A Flow is woken at
-// most once per durable state, and never once its report or deadline is older
-// than this window; status and the prompt inventory still list every Flow.
+// most RECOVERY_WAKES_PER_STATE times per durable state (a second wake covers a
+// restart before the first was processed), and never once its report or
+// deadline is older than this window; status and the prompt inventory still list every Flow.
 const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
+const RECOVERY_WAKES_PER_STATE = 2;
 const recoveryWakeKey = (flow, now) => {
   const state = flow.stateJson, attempt = state.attempts?.at(-1);
   // Passing the deadline changes no stored field, but the owner must still
@@ -32,7 +34,7 @@ const recoveryWakeKey = (flow, now) => {
 };
 const recoveryWakeDue = (flow, now) => {
   const state = flow.stateJson;
-  if (state.recoveryWake?.key === recoveryWakeKey(flow, now)) return false;
+  if (state.recoveryWake?.key === recoveryWakeKey(flow, now) && state.recoveryWake.count >= RECOVERY_WAKES_PER_STATE) return false;
   // A late reconciliation can rewrite report.at long after the bounded run ended.
   const since = Math.min(state.report?.at ?? Infinity, state.deadlineAt ?? Infinity);
   return !(Number.isFinite(since) && now - since > RECOVERY_WAKE_WINDOW_MS);
@@ -109,11 +111,13 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     return retainTerminal(changed.flow);
   };
   // Same-status public mutation only; an unpersisted marker still wakes, bounded by the window.
-  const markRecoveryWake = async flow => {
+  // Cancelled, lost or blocked Flows have no same-status mutation; the window alone bounds them.
+  const markRecoveryWake = async (flow, now) => {
     const mode = flow.status === 'waiting' ? 'setWaiting' : flow.status === 'succeeded' ? 'finish' : flow.status === 'failed' ? 'fail' : undefined;
     if (!mode) return;
-    const now = clock();
-    const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { key: recoveryWakeKey(flow, now), at: now } };
+    const key = recoveryWakeKey(flow, now), previous = flow.stateJson.recoveryWake;
+    const count = previous?.key === key && Number.isInteger(previous.count) ? previous.count + 1 : 1;
+    const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { key, count, at: now } };
     try {
       const changed = await flowsFor(flow.ownerKey)[mode]({ flowId: flow.flowId, expectedRevision: flow.revision, stateJson,
         ...(mode === 'setWaiting' ? { currentStep: flow.currentStep, waitJson: flow.waitJson } : { endedAt: flow.endedAt }) });
@@ -122,7 +126,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       logger?.warn?.(`Continuation ${flow.flowId} recovery wake marker not saved: ${error.message}`);
     }
   };
-  const ownList = async owner =>(await flowsFor(owner).list()).filter(flow => owned(flow, owner));
+  const ownList = async owner => (await flowsFor(owner).list()).filter(flow => owned(flow, owner));
   const boundReason = state => clock() >= state.deadlineAt ? 'deadline' : state.attempts.length >= state.maxAttempts ? 'attempt_limit' :
     state.noProgress >= state.maxNoProgress ? 'no_progress_limit' : undefined;
   const reviewFileFor = (flow, number) => `acp-review-${digest([flow.ownerKey, flow.flowId, flow.stateJson.scopeRevision, number])}.md`;
@@ -882,17 +886,17 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     } },
     async gatewayStart(_event, ctx) {
       startEventCapture();
-      const checks = new Map();
+      const checks = new Map(), now = clock();
       await Promise.all(inventory().filter(row => !isNativeChild({ sessionKey: row.sessionKey })).map(async ({ sessionKey, entry }) => {
         const flows = (await ownList(sessionKey)).filter(flow => !terminalFlow(flow) || flow.stateJson.report);
         const visible = (await Promise.all(flows.map(async flow => {
           try { await sourceCurrent(flow, { sessionKey }, { checks, entry }); return await retainTerminal(flow); }
           catch (error) { logger?.warn?.(`Continuation recovery ${flow.flowId} unavailable: ${error.message}`); return null; }
-        }))).filter(flow => flow && recoveryWakeDue(flow, clock()));
+        }))).filter(flow => flow && recoveryWakeDue(flow, now));
         if (!visible.length) return;
         ctx.abortSignal?.throwIfAborted();
-        // Persist the marker first so later restarts skip this exact state.
-        await Promise.all(visible.map(markRecoveryWake));
+        // Persist the marker first so later restarts can bound this exact state.
+        await Promise.all(visible.map(flow => markRecoveryWake(flow, now)));
         // One hint per native owner; durable inventory represents every task even if
         // host events coalesce or the native event queue drops older hints.
         wakeOwner(sessionKey, visible[0].requesterOrigin, 'rein-continuation-recovery',

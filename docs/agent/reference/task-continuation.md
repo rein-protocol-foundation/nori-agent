@@ -85,8 +85,10 @@ keeps them. This offers at-least-once replay and can repeat reports; exactly-onc
 is not established by the public evidence available here.
 
 Restart recovery is bounded (#282). Before waking an owner, startup saves `stateJson.recoveryWake`
-with a digest of the Flow's recovery-relevant state, using the same-status native mutation. Later
-starts skip any Flow whose saved digest still matches, so repeated restarts wake each state once.
+(`{key, count, at}`) with a digest of the Flow's recovery-relevant state, using the same-status
+native mutation. Later starts skip a Flow once its saved digest matches and it has been woken twice.
+The second wake covers a restart that lands before the first wake was processed, for example a
+deploy that restarts twice. Recovery is therefore at-most-twice per state, not exactly-once.
 For a non-terminal Flow, the digest also records whether the deadline has passed. A Flow marked
 before its deadline is therefore woken once more after the deadline, so the owner's `status` call
 can enforce the runtime bound.
@@ -94,7 +96,10 @@ Startup also skips Flows whose report or deadline, whichever is earlier, is more
 A late reconciliation can rewrite `report.at` long after a bounded run ended, which is why the
 earlier timestamp counts. Status and the prompt inventory still list every visible Flow, so the
 next human turn sees these. If the marker cannot be saved, the wake still happens; the window
-bounds the repeats. Before this change, a stale waiting Flow or an old terminal report woke its
+bounds the repeats. Cancelled, lost or blocked Flows that carry a report have no same-status
+mutation, so they get no marker and only the window bounds them. A `setWaiting` marker also
+refreshes the Flow's `updatedAt`, so native `tasks audit` reports `stale_waiting` later for that
+Flow. Before this change, a stale waiting Flow or an old terminal report woke its
 owner on every gateway start. On 2026-12-01, five stale owner sessions cost about 4.9M tokens on a
 single restart.
 

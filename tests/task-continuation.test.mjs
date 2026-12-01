@@ -31,7 +31,8 @@ function fixture() {
   for (const [method, status] of [['setWaiting', 'waiting'], ['fail', 'failed'], ['finish', 'succeeded']]) binding[method] = async args => {
     const flow = flows.get(args.flowId);
     if (flow.revision !== args.expectedRevision) return { applied: false, code: 'revision_conflict' };
-    Object.assign(flow, { stateJson: copy(args.stateJson), revision: flow.revision + 1, status });
+    Object.assign(flow, { stateJson: copy(args.stateJson), revision: flow.revision + 1, status,
+      ...Object.fromEntries(['currentStep', 'waitJson', 'endedAt'].filter(key => key in args).map(key => [key, copy(args[key])])) });
     return { applied: true, flow: copy(flow) };
   };
   const runs = { resolve: async token => copy([...native.values()].find(task => [task.runId, task.childSessionKey, task.id].includes(token))) };
@@ -477,30 +478,54 @@ test('restart recovery groups authorized same-audience tasks and excludes foreig
   await assert.rejects(f.call({ action: 'status', flow: first.flowId }), /session_changed/);
 });
 
-test('restart recovery wakes each durable Flow state once across repeated gateway starts', async () => {
+test('restart recovery wakes each durable Flow state at most twice across repeated gateway starts', async () => {
   const f = fixture(), events = [];
   f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
   await f.restart(); const prepared = await f.prepare();
-  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
-  assert.equal(events.length, 1);
-  assert.equal(typeof f.flows.get(prepared.flowId).stateJson.recoveryWake.key, 'string');
-  // A real state change (the accepted, settled attempt) is new recovery work and wakes once more.
-  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Three sourced tools' });
-  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  const before = structuredClone(f.flows.get(prepared.flowId));
+  for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  // The second wake covers a restart before the first one was processed.
   assert.equal(events.length, 2);
-  assert.ok(events[1].text.includes(prepared.flowId));
+  const marked = f.flows.get(prepared.flowId);
+  assert.equal(marked.stateJson.recoveryWake.count, 2);
+  assert.equal(marked.status, 'waiting'); assert.equal(marked.currentStep, before.currentStep);
+  assert.deepEqual(marked.waitJson, before.waitJson);
+  // A real state change (the accepted, settled attempt) is new recovery work.
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Three sourced tools' });
+  for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 4);
+  assert.ok(events[3].text.includes(prepared.flowId));
 });
 
-test('a marked Flow whose deadline passes is woken once more to enforce the runtime bound', async () => {
+test('a fresh terminal report is marked through the same-status mutation and bounded across restarts', async () => {
+  for (const [status, mode] of [['succeeded', 'finish'], ['failed', 'fail']]) {
+    const f = fixture(), events = [], calls = [];
+    f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+    await f.restart(); const prepared = await f.prepare();
+    const flow = f.flows.get(prepared.flowId);
+    Object.assign(flow, { status, endedAt: 900 });
+    flow.stateJson.report = { scopeRevision: 1, outcome: 'complete', evidence: 'x', gaps: null, effects: 'none', at: 900, delivery: 'pending_or_uncertain' };
+    const binding = f.tasks.async.managedFlows.bindSession(), original = binding[mode];
+    binding[mode] = async args => { calls.push(args); return original(args); };
+    for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+    assert.equal(events.length, 2);
+    assert.equal(calls.length, 2); assert.equal(calls[0].endedAt, 900);
+    const saved = f.flows.get(prepared.flowId);
+    assert.equal(saved.status, status); assert.equal(saved.endedAt, 900);
+    assert.equal(saved.stateJson.report.at, 900); assert.equal(saved.stateJson.recoveryWake.count, 2);
+  }
+});
+
+test('a marked Flow whose deadline passes is woken again to enforce the runtime bound', async () => {
   const f = fixture(), events = [];
   f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
   await f.restart(); const prepared = await f.prepare();
-  await f.restart(); await f.runtime.gatewayStart({}, {});
-  assert.equal(events.length, 1);
+  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 2);
   const deadline = f.flows.get(prepared.flowId).stateJson.deadlineAt;
   f.dependencies.clock = () => deadline + 1;
   for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
-  assert.equal(events.length, 2);
+  assert.equal(events.length, 4);
   // The owner's status call then enforces the bound through normal reconciliation.
   const status = (await f.call({ action: 'status', flow: prepared.flowId }));
   assert.equal(status.stopRequested?.reason, 'deadline');
