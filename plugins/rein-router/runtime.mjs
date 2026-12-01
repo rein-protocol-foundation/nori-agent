@@ -129,14 +129,14 @@ export function assertRuntimeConfig(config, host) {
 
 export function createRouter({ config: raw, decisions, clock = () => Date.now(), environment = process.env,
   fetchImpl = globalThis.fetch, gatewayReady, authorizeAdmin, authorizeDevelopment, usage, hostConfig = () => ({}),
-  observe = () => {} }) {
+  observe = () => {}, onBudgetExhausted = () => {} }) {
   const config = validateRouterConfig(raw);
   if (config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits) && !usage)
     throw new Error('rein_router_usage_required');
   const runs = new Map();
   const recent = new Map();
   const toolCallIds = createToolCallIdAliases();
-  const runBudget = createRunBudget(config.runBudget ?? { enabled: false }, { observe });
+  const runBudget = createRunBudget(config.runBudget ?? { enabled: false }, { observe, onExhausted: onBudgetExhausted });
   // Provider calls carry the agent and session, not the run: use that session's latest live run.
   const sessionRun = (agentId, sessionId) => {
     let latest;

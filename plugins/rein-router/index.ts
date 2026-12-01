@@ -1,4 +1,5 @@
 import { readParticipationRelease } from './slack-participation-review-store.mjs';
+import { createRestartResumeHolds, RESTART_HOLD_MESSAGE } from './restart-resume-holds.mjs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createRouter, assertRuntimeConfig, bindRouterLifecycle, PROVIDER_ID } from './runtime.mjs';
 import { createUsageLedger } from './usage-limits.mjs';
@@ -36,9 +37,13 @@ export default definePluginEntry({
     if (config.enabled) { assertRuntimeConfig(config, api.config); assertTrustedSlackBoundaries(config.trustedSlackChannels, api.config); }
     const usage = config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)
       ? createUsageLedger({ stateDir: api.runtime.state.resolveStateDir() }) : undefined;
+    // #326: OpenClaw 2026.11 restart-resume must not revive sessions stopped by the run budget
+    // or braked by an operator (scripts/restart-resume-hold.mjs) before an emergency restart.
+    const restartHolds = createRestartResumeHolds({ stateDir: api.runtime.state.resolveStateDir(), logger: api.logger });
     const router = createRouter({ config, decisions: api.runtime.decisions, gatewayReady: gateway?.isReady,
       authorizeAdmin, authorizeDevelopment, usage, hostConfig: () => api.runtime.config.current(),
-      observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`) });
+      observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`),
+      onBudgetExhausted: ({ sessionKey }: { sessionKey?: string }) => restartHolds.hold(sessionKey, 'run-budget') });
     if (!router.config.enabled) return;
     const configuredParticipation = config.participation;
     if (configuredParticipation?.enabled) {
@@ -126,6 +131,12 @@ export default definePluginEntry({
     }, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('agent_end', cronIngress.end);
     api.on('before_tool_call', cronIngress.beforeToolCall, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    api.on('before_agent_run', (_event: unknown, ctx: Record<string, unknown>) => {
+      const hold = restartHolds.take(ctx);
+      if (!hold) return undefined;
+      api.logger.warn(`rein_router_restart_resume_held reason=${hold.reason}`);
+      return { outcome: 'block', reason: 'rein_router_restart_resume_held', message: RESTART_HOLD_MESSAGE };
+    }, { priority: 300 });
     api.on('before_agent_run', router.beforeAgentRun, { priority: 100 });
     api.on('before_tool_call', router.beforeToolCall, { priority: 100, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('after_tool_call', router.afterToolCall);
