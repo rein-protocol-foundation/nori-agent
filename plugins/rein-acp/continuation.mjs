@@ -1159,8 +1159,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       if (eventScopes.get(eventScope) === eventSlot) {
         lifecycleEvents.clear(); eventScopes.delete(eventScope);
       }
-      await retainedSummaries?.close();
-      await flowStore.close?.();
+      try { await retainedSummaries?.close(); }
+      finally { await flowStore.close?.(); }
     },
     agentEnd(_event, ctx) {
       if (turns.get(ctx.runId)?.human) noteHuman(humanTurnEndAt, ctx.sessionKey, REPORT_FOLLOW_UP_WINDOW_MS);

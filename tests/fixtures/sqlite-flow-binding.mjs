@@ -8,7 +8,7 @@
 // - `flows` is a synchronous Map-like view of the table. Objects handed out by get() and
 //   values() behave like the fake's live records: a test's edits are written back before
 //   the next store call, and untouched objects are refreshed after it.
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,6 +17,8 @@ import { createSqliteFlowStore } from '../../plugins/rein-acp/flow-store-sqlite.
 import { FLOW_CONTROLLER } from '../../plugins/rein-acp/flow-store.mjs';
 
 export const sqliteFlowStoreMode = process.env.CONTINUATION_FLOW_STORE === 'sqlite';
+const created = [];
+process.once('exit', () => { for (const { db, stateDir } of created) { try { db.close(); } catch {} rmSync(stateDir, { recursive: true, force: true }); } });
 
 const inProcessWorker = async ({ databasePath }) => {
   const backend = createSqliteWorkerBackend(null, { databasePath });
@@ -31,6 +33,7 @@ export function sqliteFlowBinding({ owner, origin, clock }) {
   const store = createSqliteFlowStore({ stateDir, openSqliteWorkerStore: inProcessWorker,
     backendModuleUrl: new URL('../../plugins/rein-acp/flow-store-backend.mjs', import.meta.url), clock });
   const db = new DatabaseSync(databasePath);
+  created.push({ db, stateDir });
   const handouts = new Map();
   const write = flow => db.prepare(`INSERT INTO flows (flow_id, owner_key, controller_id, revision, status, goal, current_step,
       state_json, wait_json, requester_origin_json, created_at, updated_at, ended_at)
