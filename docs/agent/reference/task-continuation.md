@@ -193,22 +193,37 @@ present nothing changes.
 
   **Stale review wakes (#350).** The review wake (`rein-continuation-review`) is queued when an ACP run
   settles. The completion turn may review and report the Flow first, and on 11.13 the wake can then run
-  minutes later, behind ACP relay follow-ups. Two layers keep it silent:
-  - **Before it runs.** Each Waker record keeps its `SessionEventReceipt`, `contextKey` and Flow ids.
-    A Flow write that records the latest attempt's review, ends the Flow, or creates its Slack report
-    withdraws that Flow's pending review wakes with `receipt.cancel()`. On 11.13 this aborts an
-    occurrence the host has not started, and the record is then released. A wake whose turn already
-    started cannot be withdrawn and stays claimable.
-  - **When it runs.** The admitted turn reports the record it consumed (`wakeOf(runId)`). A review
-    wake whose named Flows are all reviewed, terminal or reported (and whose prompt names them) is
-    stale:
-    - its prompt asks for exactly `NO_REPLY`, with no tools;
-    - every tool call is blocked;
-    - `reply_payload_sending` and `message_sending` cancel every payload of that run.
+  minutes later, behind ACP relay follow-ups. A Flow counts as settled for its review wake when:
+  - it has its Slack report; or
+  - it ended with a report; or
+  - its latest attempt has a review whose phase is not `ready`/`prepared`.
 
-  No `before_agent_run` block is used, because 11.13 would post a "could not be sent" notice. A review
-  wake for a Flow that is not yet reviewed runs normally. #282 still applies: a completed Flow never
-  wakes, and a waiting Flow wakes at most once.
+  A `continue` review still needs the owner turn to delegate the supplement. A Flow the host ended
+  without a report still needs a turn to report it.
+
+  Two layers keep a settled Flow's review wake silent:
+  - **Withdrawal before it runs (the main layer).** Each Waker record keeps its `SessionEventReceipt`,
+    `contextKey` and Flow ids. A Flow write that settles the Flow withdraws only that Flow's pending
+    review wakes with `receipt.cancel()`. On 11.13 this aborts an occurrence the host has not started,
+    and the record is then released; the cancelled settlement is not logged as a failure. A wake whose
+    turn already started cannot be withdrawn and stays claimable.
+  - **Recheck when it runs.** The admitted turn reports the record it consumed (`wakeOf(runId)`). The
+    turn is stale only if all of the following hold:
+    - its prompt text names the record's Flows (`settled for flow <id>`);
+    - every Flow named in the prompt and in the record is settled. A turn into which the host merged
+      several wakes stays normal while any of its Flows still needs review;
+    - prompt text is available. Without it the turn fails open and runs normally.
+
+    A stale turn's prompt asks for exactly `NO_REPLY`, with no tools, and every tool call is blocked.
+    Its output is cancelled only where 11.13 passes the run id:
+    - `reply_payload_sending` on the direct session-event dispatch path;
+    - `message_sending` only inside a group-thread dispatch (kept as future-proofing).
+
+    A wake queued behind an active run is delivered through `routeReply` without a run id, so on that
+    path only the `NO_REPLY` prompt and the blocked tools apply.
+
+  No `before_agent_run` block is used, because 11.13 would post a "could not be sent" notice. #282 still
+  applies: a completed Flow never wakes, and a waiting Flow wakes at most once.
 - **Evidence for lifecycle-settled runs.** A settled lifecycle event carries no reply or error
   text. When an event settles a run before any `agent.wait` lookup, later lookups read
   `agent.wait` and save the reply or error text into the ledger.

@@ -6,7 +6,7 @@
 
 Cause: on 11.13 the `rein-continuation-review` wake, queued by `saveLifecycleFact` when the ACP run settled, ran at 06:47:18. That was after the completion turn had already reviewed the Flow and delivered its report at 06:45:33. Nothing rechecked the Flow, so the model restated the result, and it was posted again at 06:47:26.
 
-The #299 guard (`reviewedReplySending`) cannot match that turn by design: it only cancels further output of the run that recorded the review, and the wake is a different run. On 11.13 the routed session-event dispatcher does run `reply_payload_sending` with the wake's runId, so a per-run cancel can reach that reply.
+The #299 guard (`reviewedReplySending`) cannot match that turn by design: it only cancels further output of the run that recorded the review, and the wake is a different run. On 11.13 the direct session-event dispatch runs `reply_payload_sending` with the wake's runId. A wake queued behind an active run is delivered through `routeReply` without one, so per-run cancellation cannot reach it there.
 
 Why #306 (`reportedFollowUpSending`) also let it through is not established without production logs. From the source:
 - 11.13 sends session-event replies through `message_sending` with `conversationId` = `channel:<id>`;
@@ -19,7 +19,7 @@ Change:
 - **At run time.** `wakeOf(runId)` reports the wake a `plugin` turn consumed. A review wake whose named Flows are all reviewed, terminal or reported (and whose prompt names them) is marked stale:
   - the prompt asks for exactly `NO_REPLY` with `toolsAllow: []`;
   - every tool call is blocked;
-  - `reply_payload_sending` and `message_sending` cancel every payload of that run.
+  - `reply_payload_sending` cancels that run's payloads where 11.13 passes its run id (direct dispatch only, not the queued `routeReply` path). The `message_sending` run-id check is future-proofing.
 
   There is no `before_agent_run` block, which would post "could not be sent". `index.ts` passes the stale turn's `toolsAllow` through.
 - **Unchanged.** A review wake for a Flow that is not yet reviewed runs as before. The #282 rules (a completed Flow never wakes; a waiting Flow wakes at most once) and the #314/#317 admission rule (a `plugin` turn counts only by consuming our record) are unchanged.
@@ -34,6 +34,13 @@ Checks (06:55–06:58 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0):
 - `pnpm verify:plugin`, `pnpm verify:slack-task-loop`, and `verify-acp-settlement.mjs --flow-store=sqlite` with and without `--slack-report-restart` passed.
 
 Remaining: live re-acceptance (one real Codex delegation delivered exactly once, 0 router notices), and production logs to confirm which #306 precondition was missed.
+
+Review fixes (07:00–07:11 PST, independent review of `88a93a8`). Checks: `pnpm check` passed; `pnpm test` 2137 tests, 2105 passed, 0 failed, 32 skipped; `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13.
+- **Docs no longer overclaim the run-time layer.** On 11.13 `reply_payload_sending` carries the wake's run id only on the direct session-event dispatch, and `message_sending` carries it only inside a group-thread dispatch. A wake queued behind an active run is delivered through `routeReply` without a run id. On that path only the `NO_REPLY` prompt and the blocked tools apply, so withdrawal before dispatch is the main layer. The `message_sending` run-id check is kept and labelled as future-proofing.
+- **Merged wakes.** A wake turn is silenced only if every Flow its prompt names, and every Flow in the consumed record, is settled. Without prompt text the turn fails open.
+- **Settled is narrower.** A Flow counts as settled when it has a Slack report, or ended with a report, or its latest attempt has a review whose phase is not `ready`/`prepared`. A `continue` review keeps its wake. A Flow the host ended without a report is no longer silenced.
+- **Logging.** A wake withdrawn by `cancelWakes` no longer logs "did not complete".
+- **Tests added.** A merged wake naming an unreviewed Flow; the fail-open case; the `continue` case; two Flows in one session, where only Flow A's wake is withdrawn; withdrawn-wake logging. Each guard was mutation-checked: removing it makes a test fail.
 
 ## December 1, 2026 (PST) · #263 shared Slack trust and Foundation backend packages
 

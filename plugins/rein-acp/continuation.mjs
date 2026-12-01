@@ -71,10 +71,19 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   const activityKeepMs = (config.continuation?.maxRuntimeMs ?? 3_600_000) + REPORT_FOLLOW_UP_WINDOW_MS;
   const selected = ctx => ctx.agentId === config.channel.agentId && !isNativeChild(ctx);
   const flowsFor = owner => ({ get: flowId => flowStore.get(owner, flowId), list: () => flowStore.list(owner) });
-  // A review wake asks the owner to review the latest settled attempt. Once that review is
-  // recorded, the Flow is terminal or its report exists, the wake has no work left (#350).
+  // A review wake asks the owner to review the latest settled attempt (#350). It has no work left
+  // once the Flow has its Slack report, has ended with a report, or its latest attempt has a review
+  // that is not a `continue` (phase ready/prepared still needs the owner to delegate the supplement).
+  // A Flow the host ended without any report still needs the owner turn, so it is not settled.
   const REVIEW_WAKE = 'rein-continuation-review';
-  const reviewSettled = flow => !!flow?.stateJson && (terminalFlow(flow) || !!last(flow.stateJson)?.review || !!flow.stateJson.slackReport);
+  const reviewSettled = flow => {
+    const state = flow?.stateJson;
+    if (!state) return false;
+    return !!state.slackReport || (terminalFlow(flow) && state.report != null) ||
+      (!!last(state)?.review && !['ready', 'prepared'].includes(state.phase));
+  };
+  // Every Flow a review wake prompt names (`... settled for flow <id>.`); one turn can carry several.
+  const promptFlowIds = prompt => [...prompt.matchAll(/\bsettled for flow ([A-Za-z0-9_:-]+)/g)].map(match => match[1]);
   const writeFlow = async (owner, mode, { flowId, expectedRevision, ...change }) => {
     const result = await flowStore.apply(owner, flowId, expectedRevision, { status: MODE_STATUS[mode], ...change });
     // Withdraw this Flow's review wakes the host has not started yet.
@@ -751,6 +760,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       return false;
     },
     async reviewedReplySending(event, ctx) {
+      // On 11.13 the direct session-event dispatch passes the wake's runId here. A wake queued behind an
+      // active run is delivered through routeReply without a runId, so there only the NO_REPLY prompt
+      // and the blocked tools apply.
       if (staleWake(event?.runId)) {
         logger?.info?.(`Continuation stale review wake ${event.runId}: reply cancelled; the Flow was already reviewed and reported.`);
         return { cancel: true, reason: 'Stale continuation review wake: the Flow was already reviewed and reported.' };
@@ -785,6 +797,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         noteHuman(humanActivityAt, ctx.sessionKey, activityKeepMs);
     },
     async reportedFollowUpSending(event, ctx) {
+      // Future-proofing: on 11.13 message_sending carries a runId only inside a group-thread dispatch.
       if (staleWake(ctx?.runId)) return { cancel: true, cancelReason: 'Stale continuation review wake: the Flow was already reviewed and reported.' };
       if (!reportTransport || ctx.channelId !== 'slack' || !ctx.sessionKey || ctx.accountId !== config.channel.accountId) return;
       const now = clock();
@@ -829,10 +842,14 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       // #350: a review wake can start long after the completion turn already reviewed and reported
       // its Flow (11.13 queues it behind ACP relay follow-ups). Recheck the Flows it names now.
       const wake = !human && waker.wakeOf?.(ctx.runId);
-      if (wake?.contextKey === REVIEW_WAKE && wake.flowIds.length) {
-        const flows = await Promise.all(wake.flowIds.map(id => flowsFor(ctx.sessionKey).get(id).catch(() => undefined)));
-        const named = typeof _event?.prompt !== 'string' || wake.flowIds.every(id => _event.prompt.includes(`for flow ${id}`));
-        if (named && flows.every(flow => owned(flow, ctx.sessionKey) && reviewSettled(flow))) {
+      // Fail open: without the prompt text the turn cannot be matched to its wakes, so it runs normally.
+      // Host-merged wakes put several Flows into one turn while consuming one record; the turn stays
+      // silent only if every Flow it names, and every Flow of the record, is settled.
+      const named = wake?.contextKey === REVIEW_WAKE && typeof _event?.prompt === 'string' ? promptFlowIds(_event.prompt) : [];
+      if (named.length && wake.flowIds.length && wake.flowIds.every(id => named.includes(id))) {
+        const ids = [...new Set([...wake.flowIds, ...named])];
+        const flows = await Promise.all(ids.map(id => flowsFor(ctx.sessionKey).get(id).catch(() => undefined)));
+        if (flows.every(flow => owned(flow, ctx.sessionKey) && reviewSettled(flow))) {
           staleWakeRuns.set(ctx.runId, clock());
           logger?.info?.(`Continuation review wake ${ctx.runId} for ${wake.flowIds.join(', ')} is stale; the turn stays silent.`);
           return;

@@ -6,7 +6,7 @@
 
 原因：在 11.13 上，ACP run 结算时 `saveLifecycleFact` 排入的 `rein-continuation-review` 唤醒到 06:47:18 才运行。而完成轮次早已复核该 Flow，并在 06:45:33 发出了报告。没有任何环节重新检查 Flow，于是模型复述了结果，并在 06:47:26 再次发出。
 
-#299 的保护（`reviewedReplySending`）按设计匹配不到这个轮次：它只拦截记录复核的那个 run 的后续输出，而唤醒是另一个 run。在 11.13 上，路由式会话事件分发器确实会带着唤醒的 runId 运行 `reply_payload_sending`，所以按 run 拦截能作用到这条回复。
+#299 的保护（`reviewedReplySending`）按设计匹配不到这个轮次：它只拦截记录复核的那个 run 的后续输出，而唤醒是另一个 run。在 11.13 上，直接会话事件分发会带着唤醒的 runId 运行 `reply_payload_sending`；排在活动 run 之后的唤醒经 `routeReply` 投递，不带 runId，那条路径上按 run 拦截无法生效。
 
 #306（`reportedFollowUpSending`）为何也没拦住，没有生产日志就无法确定。从源码看：
 - 11.13 的会话事件回复会经过 `message_sending`，`conversationId` 为 `channel:<id>`；
@@ -19,7 +19,7 @@
 - **运行之时。** `wakeOf(runId)` 返回某个 `plugin` 轮次所消耗的唤醒。若复核唤醒所列的 Flow 均已复核、已结束或已出报告（且提示中点名了这些 Flow），该轮次即标为过期：
   - 提示要求只回复 `NO_REPLY`，并设 `toolsAllow: []`；
   - 所有工具调用都被拦截；
-  - `reply_payload_sending` 和 `message_sending` 取消该 run 的所有输出。
+  - 在 11.13 传递 run id 的路径上（仅直接分发，不含排队的 `routeReply` 路径），`reply_payload_sending` 取消该 run 的输出；`message_sending` 的 run id 检查面向未来。
 
   不使用 `before_agent_run` 拦截，否则会发出"could not be sent"提示。`index.ts` 会传递过期轮次的 `toolsAllow`。
 - **不变部分。** 针对尚未复核的 Flow 的复核唤醒照常运行。#282 的规则（已完成的 Flow 不再唤醒；等待中的 Flow 最多唤醒一次）和 #314/#317 的准入规则（`plugin` 轮次只有消耗我们的记录才算唤醒）均保持不变。
@@ -34,6 +34,13 @@
 - `pnpm verify:plugin`、`pnpm verify:slack-task-loop`，以及 `verify-acp-settlement.mjs --flow-store=sqlite`（带与不带 `--slack-report-restart`）均通过。
 
 待完成：真实环境复验（一次真实 Codex 委派只送达一次、0 条 router 提示），以及用生产日志确认 #306 漏掉的是哪个前提条件。
+
+评审修正（07:00–07:11 PST，针对 `88a93a8` 的独立评审）。验证：`pnpm check` 通过；`pnpm test` 共 2137 项，2105 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` 在 11.13 上通过。
+- **文档不再夸大运行时这一层。** 在 11.13 上，`reply_payload_sending` 只有在直接会话事件分发时才带唤醒的 run id，`message_sending` 只有在群组线程分发中才带。排在活动 run 之后的唤醒经 `routeReply` 投递，不带 run id。这条路径上只有 `NO_REPLY` 提示和工具拦截生效，因此派发前撤回才是主要的一层。`message_sending` 的 run id 检查保留，并标注为面向未来。
+- **合并的唤醒。** 只有当提示中点名的每个 Flow 以及所消耗记录中的每个 Flow 都已结算时，唤醒轮次才会被静默。没有提示文本时轮次照常运行（失败即放行）。
+- **"已结算"的定义收窄。** Flow 满足以下任一条件才算已结算：已有 Slack 报告；已结束且有报告；最新尝试已有复核且阶段不是 `ready`/`prepared`。`continue` 复核保留其唤醒；宿主结束但没有报告的 Flow 不再被静默。
+- **日志。** 被 `cancelWakes` 撤回的唤醒不再记录"did not complete"。
+- **新增测试。** 合并唤醒中点名了未复核的 Flow；失败即放行的情况；`continue` 的情况；同一会话中有两个 Flow 时只撤回 Flow A 的唤醒；被撤回唤醒的日志。每项保护都做过变异检查：去掉它就会有测试失败。
 
 ## 2026-12-01（PST）· #263 抽取共享 Slack 信任包与 Foundation 后端包
 

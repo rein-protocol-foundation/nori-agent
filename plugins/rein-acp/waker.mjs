@@ -72,7 +72,7 @@ export function createWaker(system, { logger, clock = Date.now } = {}) {
         if (record.contextKey !== contextKey || !record.flowIds.includes(flowId) || typeof record.receipt?.cancel !== 'function') continue;
         let cancelled = false;
         try { cancelled = record.receipt.cancel() === true; } catch { cancelled = false; }
-        if (cancelled) { release(sessionKey, record); withdrawn++; }
+        if (cancelled) { record.withdrawn = true; release(sessionKey, record); withdrawn++; }
       }
       return withdrawn;
     },
@@ -93,7 +93,8 @@ export function createWaker(system, { logger, clock = Date.now } = {}) {
         record.receipt = receipt;
         let reported = false;
         const failed = reason => {
-          if (reported) return;
+          // A wake we withdrew ourselves settles as cancelled; that is not a failure.
+          if (reported || record.withdrawn) return;
           reported = true;
           logger?.warn?.(`Continuation wake ${contextKey} for ${sessionKey} did not complete: ${reason?.message ?? reason}`);
         };

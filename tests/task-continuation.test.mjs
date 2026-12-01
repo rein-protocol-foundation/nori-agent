@@ -1095,13 +1095,50 @@ test('#350 a review wake that already started after the review stays silent: NO_
   for (const toolName of ['rein_continuation', 'sessions_spawn', 'exec', 'message'])
     assert.equal((await f.runtime.beforeToolCall({ toolName, params: {} }, { ...wakeTurn, toolCallId: `w-${toolName}` })).block, true, toolName);
   const slack = { channelId: 'slack', sessionKey: src.sessionKey, accountId: 'default', conversationId: 'channel:CFIXTURE1' };
+  // Direct session-event dispatch on 11.13 passes the wake's runId to reply_payload_sending.
   for (const kind of ['final', 'block'])
     assert.equal((await f.runtime.reviewedReplySending({ kind, runId: wakeTurn.runId, payload: { text: 'ACP result for the thread, restated.' } }, slack)).cancel, true);
+  // A wake queued behind an active run is delivered through routeReply without a runId: no per-run
+  // cancel is possible there, so only the NO_REPLY prompt and the blocked tools apply.
+  assert.equal(await f.runtime.reviewedReplySending({ kind: 'final', payload: { text: 'No runId on the queued path.' } }, slack), undefined);
+  // message_sending carries a runId on 11.13 only inside a group-thread dispatch (future-proofing).
   assert.equal((await f.runtime.reportedFollowUpSending({ content: 'ACP result for the thread, restated.' }, { ...slack, runId: wakeTurn.runId })).cancel, true);
   // Exactly one delivery: the reviewed report.
   assert.equal(sends.length, 1);
   // Another run in the session is unaffected.
   assert.equal(await f.runtime.reviewedReplySending({ kind: 'final', runId: 'other-run', payload: { text: 'Unrelated answer.' } }, slack), undefined);
+});
+
+test('#350 a merged wake naming an unreviewed Flow, or a turn without prompt text, is not silenced', async t => {
+  const { f, wakes, wakeTurn, review } = await lateReviewWake(t, { cancellable: false });
+  assert.equal((await f.call(review)).phase, 'complete');
+  // The host merged a second Flow's wake into this turn; that Flow is not reviewed (unknown here).
+  const merged = { ...wakeTurn, runId: 'merged-wake' };
+  await f.runtime.beforeAgentRun({ prompt: `${wakes[0].text}\nACP run other-run settled for flow flow-unreviewed. Use rein_continuation status.` }, merged);
+  assert.equal(f.runtime.beforePromptBuild({}, merged)?.toolsAllow, undefined);
+  assert.equal(await f.runtime.reviewedReplySending({ kind: 'final', runId: merged.runId, payload: { text: 'Review of the other Flow.' } },
+    { channelId: 'slack', sessionKey: src.sessionKey, accountId: 'default' }), undefined);
+});
+
+test('#350 without prompt text the wake turn fails open and runs normally', async t => {
+  const { f, wakeTurn, review } = await lateReviewWake(t, { cancellable: false });
+  assert.equal((await f.call(review)).phase, 'complete');
+  await f.runtime.beforeAgentRun({}, wakeTurn);
+  assert.doesNotMatch(f.runtime.beforePromptBuild({}, wakeTurn)?.prependContext ?? '', /stale/);
+});
+
+test('#350 a continue review leaves the review wake in place: the supplement still needs the owner turn', async t => {
+  const { f, wakes, sends, wakeTurn, begun } = await lateReviewWake(t, { cancellable: true });
+  const continued = await f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome: 'continue',
+    evidence: 'Partial result', gaps: 'Add the missing validation', effects: 'none', progress: true });
+  assert.equal(continued.phase, 'ready');
+  assert.equal(wakes[0].receipt.cancelled, 0, 'a continue review does not withdraw the wake');
+  await f.runtime.beforeAgentRun({ prompt: wakes[0].text }, wakeTurn);
+  assert.doesNotMatch(f.runtime.beforePromptBuild({}, wakeTurn).prependContext, /stale/);
+  const ctx = { ...f.context, ...wakeTurn, toolCallId: 'wake-delegate' };
+  const delegate = { action: 'delegate', flow: begun.flowId, instruction: 'Add the missing validation' };
+  assert.equal(await f.runtime.beforeToolCall({ toolName: 'rein_continuation', params: delegate }, ctx), undefined);
+  assert.equal(sends.length, 0);
 });
 
 test('#350 a review wake that runs before any review still reviews and reports normally', async t => {
