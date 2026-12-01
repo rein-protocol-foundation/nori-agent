@@ -1,5 +1,26 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 · Model catalog refresh: Gemini 3.8 Flash quick, GPT 6.2 code
+
+Issue #280 (tracking #265), owner Claude Opus 5.5. The owner decided on December 1 at 01:33 UTC that Magpie owns routing, so this task adds no OpenClaw fallbacks. Quota-exhaustion handling, Magpie failover and the stopgap revert moved to #281. This entry records only the catalog refresh.
+
+**Live change, hot-reloaded with no restart.** The updater lock was held from 02:20:33 to 02:22:58 UTC. Backup: `/var/lib/nori-updater/config-backups/model-refresh-280-20261201T022033Z/`.
+- Magpie fetched the OpenAI catalog again (Oct 29 → 59 models) and the Google catalog (Oct 27 → 34 models).
+- OpenAI now exposes `gpt-6.2-astra` and `gpt-6.2-sol`, replacing `gpt-6-astra` and `gpt-6.1-sol`.
+- `code` → `openai/gpt-6.2-astra` high. OpenAI stays `development-complex-coding`.
+- `quick` stays on `google/models/gemini-3.8-flash` high, from the stopgap.
+- `general` and `research` are unchanged, still on the stopgap's Gemini 3.8 Flash.
+- The gateway reloaded at 02:21:16 and 02:22:18 UTC; `NRestarts=0`.
+
+**Checks.**
+- Router-key `/v1/models` lists exactly Bailian `deepseek-v4.1-flash` and `qwen3.8-flash`, `google/models/gemini-3.8-flash`, `openai/gpt-6.2-astra` and `openai/gpt-6.2-sol`.
+- One small request each to `gpt-6.2-astra`, `gpt-6.2-sol` and Gemini 3.8 Flash returned 200, with `X-Magpie-Model` showing the requested model.
+- Slack `#rein-agent-test`: a `[验收测试 #280]` mention at 02:23:02 got a reply at 02:23:20. The gateway log shows `model overridden to general` and then `google/models/gemini-3.8-flash:high status=200`.
+- No session store referenced the removed catalog routes.
+- No Lark mention was sent. Lark uses the same router config, and its Gemini path passed at 01:54.
+
+**Not done here.** Fallback acceptance, meaning a reply while Bailian returns 429, belongs to #281. Reverting `general` and `research` to Bailian after the 2026-12-11 16:00 UTC reset also belongs to #281. The synthetic `config/subscription-router.example.json` is unchanged; it keeps `fallbackRoutes: []` to match the live policy. The leftover Magpie caller key "Nori restricted-model validation" still lists the removed models and now matches none. [Live route layout and refresh procedure](../reference/unified-subscription-access.md#live-oci-route-layout-and-model-refresh)
+
 ## November 30, 2026 · Lark internal development merged without the opt-in
 
 PR #255 (tracking #265), rebase and merge by Claude Opus 5.5. The branch was rebased onto `5a4f8be` as one commit (`0811a6b`). The removals from #266, #268 and #270 stay removed. An independent Claude review approved the change with no blocking findings. Its six hardening items apply only once the opt-in is enabled and are tracked in #278. Before merge, the PR's router code was loaded read-only on OCI against the live gateway config. It validated, passed `assertRuntimeConfig` and built the router. With `larkDevelopmentGroup` unset, the Lark tool hook neither acted nor read the host config. No production config change was needed. `node scripts/check.mjs` and all seven CI checks passed. PR #255 merged at 22:04 UTC as `a7b586b` (`--admin`, single-maintainer exception). It deployed at 22:07:49 UTC. The gateway became ready with `rein-router` loaded, and both Lark accounts and Slack reconnected.
