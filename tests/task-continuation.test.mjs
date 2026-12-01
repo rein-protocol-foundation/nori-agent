@@ -31,7 +31,8 @@ function fixture() {
   for (const [method, status] of [['setWaiting', 'waiting'], ['fail', 'failed'], ['finish', 'succeeded']]) binding[method] = async args => {
     const flow = flows.get(args.flowId);
     if (flow.revision !== args.expectedRevision) return { applied: false, code: 'revision_conflict' };
-    Object.assign(flow, { stateJson: copy(args.stateJson), revision: flow.revision + 1, status });
+    Object.assign(flow, { stateJson: copy(args.stateJson), revision: flow.revision + 1, status,
+      ...Object.fromEntries(['currentStep', 'waitJson', 'endedAt'].filter(key => key in args).map(key => [key, copy(args[key])])) });
     return { applied: true, flow: copy(flow) };
   };
   const runs = { resolve: async token => copy([...native.values()].find(task => [task.runId, task.childSessionKey, task.id].includes(token))) };
@@ -475,6 +476,97 @@ test('restart recovery groups authorized same-audience tasks and excludes foreig
   await f.restart(); await f.runtime.gatewayStart({}, {});
   assert.equal(events.length, 1);
   await assert.rejects(f.call({ action: 'status', flow: first.flowId }), /session_changed/);
+});
+
+test('a waiting Flow gets at most one restart recovery wake in its lifetime', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  const before = structuredClone(f.flows.get(prepared.flowId));
+  for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 1); assert.ok(events[0].text.includes(prepared.flowId));
+  const marked = f.flows.get(prepared.flowId);
+  assert.deepEqual(marked.stateJson.recoveryWake, { at: 1000 });
+  assert.equal(marked.status, 'waiting'); assert.equal(marked.currentStep, before.currentStep);
+  assert.deepEqual(marked.waitJson, before.waitJson);
+  // Later progress does not re-enter the wake set; the owner's next turn reconciles it.
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Three sourced tools' });
+  for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 1);
+});
+
+test('completed Flows never wake on gateway start and startup cost stays flat as they accumulate', async () => {
+  for (const count of [1, 50]) {
+    const f = fixture(), events = [];
+    let mutations = 0, reads = 0;
+    f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+    await f.restart(); const prepared = await f.prepare();
+    const template = f.flows.get(prepared.flowId); f.flows.clear();
+    for (let index = 0; index < count; index++) {
+      const flow = structuredClone(template), status = ['succeeded', 'failed', 'cancelled'][index % 3];
+      Object.assign(flow, { flowId: `done-${index}`, status, endedAt: 900, revision: 1 });
+      flow.stateJson.report = { scopeRevision: 1, outcome: 'complete', evidence: 'x', gaps: null, effects: 'none', at: 900, delivery: 'pending_or_uncertain' };
+      f.flows.set(flow.flowId, flow);
+    }
+    const binding = f.tasks.async.managedFlows.bindSession();
+    for (const method of ['setWaiting', 'finish', 'fail']) { const original = binding[method]; binding[method] = async args => { mutations++; return original(args); }; }
+    // Startup must not even authorize completed Flows' sources; admission turns are not counted here.
+    f.dependencies.authorize = async () => { reads++; return true; };
+    for (let start = 0; start < 5; start++) { await f.restart(); reads = 0; await f.runtime.gatewayStart({}, {}); assert.equal(reads, 0); }
+    assert.equal(events.length, 0, `${count} completed flows`); assert.equal(mutations, 0);
+    assert.equal((await f.call({ action: 'status' })).flows.length, count);
+  }
+});
+
+test('a recovered Flow stays out of the wake set after later waiting-state writes, and non-waiting states never wake', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 1);
+  // A later controller write (here a bounded supplement after review) must carry the marker forward.
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Partial results' });
+  await f.restart();
+  await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'continue', evidence: 'Two of three', gaps: 'One more tool', effects: 'none', progress: true });
+  const flow = f.flows.get(prepared.flowId);
+  assert.equal(flow.status, 'waiting'); assert.ok(flow.stateJson.recoveryWake);
+  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 1);
+  const other = await f.prepare();
+  for (const status of ['queued', 'running', 'blocked']) {
+    f.flows.get(other.flowId).status = status;
+    await f.restart(); await f.runtime.gatewayStart({}, {});
+  }
+  assert.equal(events.length, 1);
+});
+
+test('restart recovery skips a never-recovered waiting Flow past the window but status still reports it', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  const deadline = f.flows.get(prepared.flowId).stateJson.deadlineAt;
+  f.dependencies.clock = () => deadline + 86_400_001;
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 0);
+  assert.equal(f.flows.get(prepared.flowId).stateJson.recoveryWake, undefined);
+  const status = await f.call({ action: 'status' });
+  assert.ok(status.flows.some(flow => flow.flowId === prepared.flowId));
+});
+
+test('an unsaved recovery marker is logged and still wakes, bounded by the window', async () => {
+  const f = fixture(), events = [], warnings = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  f.dependencies.logger = { warn: message => warnings.push(message) };
+  await f.restart(); const prepared = await f.prepare();
+  const binding = f.tasks.async.managedFlows.bindSession(), original = binding.setWaiting;
+  binding.setWaiting = async args => args.stateJson.recoveryWake ? { applied: false, code: 'revision_conflict' } : original(args);
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 2);
+  assert.ok(warnings.some(message => /recovery wake marker not saved: revision_conflict/.test(message)));
+  f.dependencies.clock = () => f.flows.get(prepared.flowId).stateJson.deadlineAt + 86_400_001;
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 2);
 });
 
 test('attempt and no-progress limits survive controller restart and configuration increases', async () => {
@@ -1111,7 +1203,8 @@ test('ACP lifecycle duplicates share one pending write; shutdown unsubscribes th
   const original = binding.setWaiting; let release, enter, writes = 0;
   const entered = new Promise(resolve => { enter = resolve; }), gate = new Promise(resolve => { release = resolve; });
   binding.setWaiting = async args => {
-    if (args.stateJson.attempts[0].settlement?.source === 'native_acp_lifecycle') { writes++; enter(); await gate; }
+    // Count lifecycle settlement writes, not the separate restart recovery marker.
+    if (args.stateJson.attempts[0].settlement?.source === 'native_acp_lifecycle' && !args.stateJson.recoveryWake) { writes++; enter(); await gate; }
     return original(args);
   };
   probe.settle(); for (let index = 0; index < 20; index++) probe.emit();

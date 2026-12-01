@@ -80,9 +80,30 @@ The user accepts a combined reply within the same native owner/audience. Every p
 remain represented with its identity, scope, result and gaps; thread is a preferred reply route,
 not a separate owner boundary. The adapter does not claim each original thread received the
 combined answer. It never marks a report delivered from `agent_end`. Completed, stopped and limited
-reports remain `pending_or_uncertain` and are included in restart recovery while native retention
-keeps them. This offers at-least-once replay and can repeat reports; exactly-once parent delivery
-is not established by the public evidence available here.
+reports remain `pending_or_uncertain`. Since #282 they are not replayed by restart recovery (see
+below); status and the prompt inventory keep listing them while native retention keeps the Flow.
+Exactly-once parent delivery is not established by the public evidence available here.
+
+Restart recovery is bounded (#282, owner decision 2026-12-01).
+- Only `waiting` Flows are considered. Terminal Flows (succeeded, failed, cancelled or lost)
+  never wake their owner on gateway start, whatever their age or report. Startup cost therefore stays flat as completed Flows accumulate.
+- A waiting Flow gets at most one recovery wake in its lifetime. Before the wake, startup saves
+  `stateJson.recoveryWake = {at}` through the same-status `setWaiting` mutation, and later starts
+  skip any marked Flow.
+- A never-recovered waiting Flow whose deadline is more than 24 hours old is not woken.
+- If the marker cannot be saved, the failure is logged and the wake still happens. The window
+  bounds any repeats.
+- `status` and the prompt inventory still list every visible Flow, so the owner's next turn
+  reconciles deadlines, late results and terminal reports. Terminal reports are no longer
+  replayed after a restart.
+- The marker refreshes the Flow's `updatedAt`, so native `tasks audit` reports `stale_waiting`
+  later for that Flow.
+- Startup no longer retries opt-in summary retention for terminal Flows. A failed retention is
+  retried by the next authorized `status` call while native retention keeps the Flow.
+
+Before this change, every waiting Flow and every terminal Flow that still carried a report woke
+its owner on every gateway start. On 2026-12-01, five stale owner sessions cost about 4.9M tokens
+on a single restart.
 
 ## Remaining native limitations
 
