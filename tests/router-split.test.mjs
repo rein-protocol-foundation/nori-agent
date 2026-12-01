@@ -265,3 +265,77 @@ test('a console publish leaves a denied split plugin denied, unlisted and withou
   assert.equal(published.plugins.entries[SCHEDULING_PLUGIN_ID], undefined);
   assert.ok(published.plugins.entries[PARTICIPATION_PLUGIN_ID], 'the other split plugin is still derived');
 });
+
+test('after scheduling refuses every channel, a run admitted earlier keeps its per-thread cron restriction (review C3)', async t => {
+  // Isolate OpenClaw state for the cron store this test seeds and reads.
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createRequire } = await import('node:module');
+  const { pathToFileURL } = await import('node:url');
+  const state = mkdtempSync(join(tmpdir(), 'scheduling-refused-'));
+  const previousState = process.env.OPENCLAW_STATE_DIR;
+  process.env.OPENCLAW_STATE_DIR = state;
+  const realFetch = globalThis.fetch;
+  process.env.FIXTURE_SLACK_TOKEN = 'xoxb-fixture-token';
+  t.after(() => {
+    globalThis.fetch = realFetch; delete process.env.FIXTURE_SLACK_TOKEN;
+    if (previousState === undefined) delete process.env.OPENCLAW_STATE_DIR; else process.env.OPENCLAW_STATE_DIR = previousState;
+    rmSync(state, { recursive: true, force: true });
+  });
+  const { default: schedulingEntry } = await import('../plugins/rein-slack-scheduling/index.ts');
+  const { takeGatePass, gateKeys } = await import('../packages/router-config/split-presence.mjs');
+  const sdk = createRequire(new URL('../plugins/rein-slack-scheduling/package.json', import.meta.url)).resolve('openclaw/plugin-sdk/cron-store-runtime');
+  const { saveCronStore } = await import(pathToFileURL(sdk).href);
+  // A synthetic Slack API: the bot sees a public member channel whose members include the sender.
+  globalThis.fetch = async url => {
+    const method = String(url).split('/').at(-1);
+    const body = method === 'auth.test' ? { ok: true, team_id: 'TFIXTURE1', user_id: 'UBOT00001', bot_id: 'BBOT00001' }
+      : method === 'conversations.info' ? { ok: true, channel: { id: 'CPUBLIC01', context_team_id: 'TFIXTURE1', is_private: false, is_channel: true,
+        is_member: true, is_archived: false, is_im: false, is_mpim: false } }
+      : { ok: true, members: ['UALICE01'] };
+    return Response.json(body);
+  };
+  const sessionKey = 'agent:main:slack:channel:cpublic01:thread:1.1';
+  const store = join(state, 'cron', 'jobs.json');
+  // This thread's own job; other-job belongs to nobody here.
+  await saveCronStore(store, { version: 1, jobs: [{ id: 'own-job', name: 'own', enabled: true, createdAtMs: 1, updatedAtMs: 1,
+    schedule: { kind: 'at', at: '2099-01-01T00:00:00Z' }, sessionTarget: 'main', wakeMode: 'now', payload: { kind: 'systemEvent', text: 'x' },
+    state: {}, owner: { agentId: 'main', accountId: 'default', sessionKey } }] });
+  const scope = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: '*', agentId: 'main', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' };
+  // CPUBLIC01 is admitted by the Slack wildcard, not configured explicitly.
+  const base = { cron: { store }, channels: { slack: { channels: { '*': { enabled: true } } } }, agents: { list: [{ id: 'main' }] },
+    plugins: { allow: [SCHEDULING_PLUGIN_ID], entries: { [SCHEDULING_PLUGIN_ID]: { enabled: true, hooks: { allowConversationAccess: true },
+      config: { enabled: true, scheduleInPublicChannels: true, trustedSlackChannels: [scope] } } } } };
+  const refusedHost = { ...base, bindings: [{ agentId: 'main', match: { channel: 'discord' } }], channels: { ...base.channels, discord: { enabled: true } } };
+  let current = base;
+  const hooks = {};
+  const warnings = [];
+  schedulingEntry.register({ config: base, pluginConfig: base.plugins.entries[SCHEDULING_PLUGIN_ID].config,
+    runtime: { config: { current: () => current } }, logger: { info() {}, warn: message => warnings.push(message) },
+    lifecycle: { onDispose() {} }, on: (name, handler) => { hooks[name] ??= handler; } });
+  const ctx = { runId: 'r1', agentId: 'main', sessionId: 's1', sessionKey,
+    channel: 'slack', trigger: 'user', accountId: 'default', senderId: 'UALICE01', chatId: 'CPUBLIC01' };
+  assert.equal(await hooks.before_agent_run({}, ctx), undefined, 'a verified member is admitted and the run observed');
+  const tool = { runId: 'r1', agentId: 'main', sessionId: 's1', sessionKey, channelId: 'channel:CPUBLIC01',
+    requester: { channel: 'slack', accountId: 'default', senderId: 'UALICE01' } };
+  let call = 0;
+  const decide = async (action, jobId) => (await hooks.before_tool_call({ toolName: 'cron', toolCallId: `c${++call}`,
+    params: { action, jobId, ...(['add', 'update'].includes(action) ? { job: { name: 'x' } } : {}) } }, tool))?.block === true;
+  // Trusted: the thread's own job is reachable, another thread's is not.
+  assert.equal(await decide('get', 'own-job'), false, 'own job while trusted');
+  assert.equal(await decide('remove', 'other-job'), true, 'other job while trusted');
+  // A public Discord binding to the trusted agent fails the live host check for this plugin's own channels.
+  current = refusedHost;
+  for (const [action, jobId] of [['get', 'own-job'], ['list'], ['get', 'other-job'], ['remove', 'other-job'], ['run', 'other-job'], ['add'], ['update', 'own-job']])
+    assert.equal(await decide(action, jobId), true, `${action} ${jobId ?? ''} is refused while the configuration is refused`);
+  assert.ok(warnings.some(message => message.includes('trusts no channel until the configuration passes again')), 'the full refusal, not only stage 1');
+  // A new wildcard turn while refused records no wildcard pass, so rein-router's 109 fallback refuses it.
+  const fresh = { ...ctx, runId: 'r2', sessionKey: 'agent:main:slack:channel:cpublic01:thread:2.2' };
+  await hooks.before_agent_run({}, fresh);
+  assert.equal(takeGatePass('wildcard', fresh, gateKeys.wildcard(fresh)), false);
+  // Recovery restores exactly the trusted behavior.
+  current = { ...base };
+  assert.equal(await decide('get', 'own-job'), false, 'own job again after recovery');
+  assert.equal(await decide('get', 'other-job'), true, 'other job still refused after recovery');
+});

@@ -22,6 +22,9 @@ export default definePluginEntry({
     assertTrustedSlackRuntime(config, api.config, 'rein_slack_scheduling_runtime_invalid');
     const host = () => api.runtime?.config?.current?.() ?? api.config;
     let cached: { host: unknown; config: typeof config } = { host: api.config, config };
+    // The last configuration that passed, and whether the current one is fully refused (#264 review C3).
+    let lastGood = config;
+    let refused = false;
     const current = () => {
       const now = host();
       if (cached.host !== now) {
@@ -32,15 +35,18 @@ export default definePluginEntry({
         try {
           next = validateSchedulingConfig(api.pluginConfig, enabledDevelopmentChannels(now));
           assertTrustedSlackRuntime(next, now, 'rein_slack_scheduling_runtime_invalid');
+          lastGood = next; refused = false;
         } catch (error) {
           const reason = (failure: unknown) => failure instanceof Error ? failure.message : 'rein_slack_scheduling_runtime_invalid';
           try {
             next = validateSchedulingConfig(api.pluginConfig, []);
             assertTrustedSlackRuntime(next, now, 'rein_slack_scheduling_runtime_invalid');
+            lastGood = next; refused = false;
             api.logger.warn(`rein_slack_scheduling_channels_refused ${reason(error)}; scheduling stops using rein-router's development channels.`);
           } catch (ownError) {
             api.logger.warn(`rein_slack_scheduling_channels_refused ${reason(ownError)}; scheduling trusts no channel until the configuration passes again.`);
             next = Object.freeze({ ...config, developmentChannels: [], trustedSlackChannels: [], scheduleInPublicChannels: false });
+            refused = true;
           }
         }
         cached = { host: now, config: next };
@@ -50,8 +56,14 @@ export default definePluginEntry({
     const authorizeCreator = createSlackScheduleAuthorizer({ config: {
       get developmentChannels() { return current().trustedSlackChannels; },
       scheduleInPublicChannels: config.scheduleInPublicChannels } });
-    const cronIngress = createCronIngress({ channels: () => current().trustedSlackChannels,
-      developmentChannels: () => current().developmentChannels, authorize: authorizeCreator,
+    // While the configuration is fully refused, runs are still classified with the last channels that
+    // passed, so a run admitted before the refusal keeps its per-thread restriction, and every scoped
+    // action reaches the authorizer, which then refuses. New wildcard turns record no pass (`current()`
+    // trusts nothing), so rein-router's 109 fallback refuses them.
+    const classificationChannels = () => { const now = current(); return refused ? lastGood.trustedSlackChannels : now.trustedSlackChannels; };
+    const authorize = (source: Parameters<typeof authorizeCreator>[0]) => { current(); return refused ? Promise.resolve(false) : authorizeCreator(source); };
+    const cronIngress = createCronIngress({ channels: classificationChannels,
+      developmentChannels: () => current().developmentChannels, authorize,
       hasExistingNativeControls: source => Object.hasOwn(host().channels?.slack?.channels ?? {}, source.chatId),
       readJobs: async source => (await loadCronStore(resolveCronStorePath(host().cron?.store))).jobs.filter(job =>
         job.owner?.agentId === source.agentId && job.owner?.accountId === source.accountId &&
