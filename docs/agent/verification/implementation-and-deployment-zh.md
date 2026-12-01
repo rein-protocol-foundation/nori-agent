@@ -2,7 +2,7 @@
 
 ## 2026-11-30（PST）· 频道会话不再探查主机
 
-#310（跟踪 #265，在 #275 第三次复测中发现），负责人 Claude Opus 5.5。**PR 已开，部署与线上验收待完成。**
+#310（跟踪 #265，在 #275 第三次复测中发现），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #312 于 12 月 1 日 03:26 PST 合并为 `85fd828`，03:29 PST 随 main `b83c323` 部署；见[验收证据](acceptance-evidence.md#channel-read-boundary--december-1-2026)。
 
 原因：23:08 PST，`#rein-agent-test` 中一个无害的 Super Agent 请求（列出 2027 年 2 月的所有周一），让 `main` agent 在开始任务前先做了约 25 次 `exec`/`read`，用掉 2.39M token。它在 `/home/ubuntu` 中 grep 上一个测试线程的 ts，读取 `plugins/rein-acp/continuation.mjs`，列出 `runtime/openclaw/state`，并把生产状态库复制到 `/tmp` 查询（副本已由主线程粉碎）。非开发 Slack 频道绑定到 `main`，其配置为 `sandbox.mode: off`、`full` 工具档和网关 `exec`，因此没有任何拦截。凭据扫描未在任何对话记录中发现凭据值。
 
@@ -16,7 +16,7 @@
 - OCI 只读演练：在真实检出路径上只评估护栏模块、不执行任何命令；事故命令全部拒绝，skill 脚本、媒体搜索、`git status`/`commit`/`push` 及开发频道豁免均放行。
 - 本地全量测试：相对 `21ae978` 无新增失败；本地 61 项失败在两棵树上相同，均因上游未构建或缺少依赖包。CI 会在构建好的上游上跑全量测试。
 
-已作为单个提交 rebase 到 v2026.11.13 升级（#317，`6c9a7d4`）之后，护栏沿用 #317 的分发信封解包。待办：CI，经 #265 队列合并并部署（核对 `plugins.load.paths`，配置 `readProtection` 并重启一次，安装 Slack 指引），之后在 `#rein-agent-test` 完成 #310 线上检查，前后各运行一次 `check-token-burn.sh 15`。
+线上配置（12 月 1 日 PST，持更新器锁）：03:35:20 加入 `readProtection`（经原生 `config validate` 校验，以插件替换方式热加载）；03:36:03 安装 Slack 指引（只改变 `*` 和开发频道的提示词）。无需重启网关。待办：PR #335 将 `workspace/AGENTS.md` 压回 OpenClaw 2 万字符的 bootstrap 上限以内；新增内容曾使其达到 20,229 字符，受信 Slack 一节末尾被截断。
 
 ## 2026-12-01（PST）· 频道成员可停止所在 thread 的运行
 

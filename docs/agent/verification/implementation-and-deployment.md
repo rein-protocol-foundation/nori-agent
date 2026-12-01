@@ -2,7 +2,7 @@
 
 ## November 30, 2026 (PST) · Channel sessions stop exploring the host
 
-#310 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **PR open; deployment and live acceptance pending.**
+#310 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #312 was merged as `85fd828` at 03:26 PST on December 1 and deployed in main `b83c323` at 03:29 PST; see the [acceptance evidence](acceptance-evidence.md#channel-read-boundary--december-1-2026).
 
 Cause: at 23:08 PST a harmless Super Agent request in `#rein-agent-test` (list the Mondays of February 2027) led the `main` agent to make about 25 `exec`/`read` calls before starting the task, using 2.39M tokens. It grepped `/home/ubuntu` for an earlier thread's ts, read `plugins/rein-acp/continuation.mjs`, listed `runtime/openclaw/state`, and copied the production state database to `/tmp` to query it (the main thread shredded the copy). Non-development Slack channels bind to `main`, which runs with `sandbox.mode: off`, the `full` tool profile and gateway `exec`, so nothing stopped it. A secret scan found no credential values in any transcript.
 
@@ -16,7 +16,7 @@ Checks:
 - Read-only dry run on OCI: the guard module was evaluated against the real checkout paths without running any command; every incident command was refused and the skill scripts, media searches, `git status`/`commit`/`push` and the development-channel exemption were allowed.
 - Full local suite: no new failures against `21ae978`; the 61 local failures are the same unbuilt-upstream and missing-package failures on both trees. CI runs the full suite against built upstream.
 
-Rebased onto the v2026.11.13 upgrade (#317, `6c9a7d4`) as one commit; the guard keeps #317's dispatcher unwrapping. Remaining: CI, merge and deploy through the #265 queue (confirm `plugins.load.paths`, then `readProtection` config and one restart, Slack guidance install), then the live #310 checks in `#rein-agent-test` with `check-token-burn.sh 15` before and after.
+Live configuration, December 1 PST, under the updater lock: `readProtection` added at 03:35:20 (validated with native `config validate`, hot-reloaded as a plugin replacement) and the Slack guidance installed at 03:36:03 (only the `*` and development-channel prompts changed). No gateway restart was needed. Remaining: PR #335 brings `workspace/AGENTS.md` back under OpenClaw's 20,000-character bootstrap limit; the new lines had pushed it to 20,229 and the end of the trusted Slack section was truncated.
 
 ## December 1, 2026 (PST) · Channel participants can stop their thread's run
 
