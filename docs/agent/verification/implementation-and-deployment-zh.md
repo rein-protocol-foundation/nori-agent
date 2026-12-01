@@ -1271,3 +1271,14 @@ SA2 #200 · 2026-11-22。负责人 Codex。Router 注册时可读取已推广的
 SA-M1 · Codex。修正了托管任务和 Slack 交互任务启动原生子任务时的参数覆盖。使用模拟 Slack 的本地 Gateway 已验证结论发回原线程。线程拒收用例在 OpenClaw 4a11f89e84 上复现了频道补发缺失。[上游改动提案](../reference/slack-task-loop.md#slack-completion-delivery-after-a-background-task)记录了持久化投递队列需要支持的回退操作。生产部署和真实 Slack 验收待进行。
 
 2026-11-29 · SA-M2 · Codex 为 Slack 托管任务加入最终报告回执。控制器回归和两个本地 Gateway 进程的强制重启测试通过，Slack 使用模拟服务。生产发布和真实 Slack 回执验收待进行。
+
+### 2026-11-30 PST — Slack 报告回执上线（#275）
+
+SA-M2 · 负责人 Claude Opus 5.5（High），由 #265 协调。
+- **变基与评审。** #275 已变基到 #284、#286 之后，共做了三轮 Claude 独立评审。第一轮发现 3 个阻塞问题，都是报告卡住的情形；第二轮发现 1 个，请求人失去权限后报告无法退出；第三轮没有阻塞问题。所有阻塞问题均已修复并补了回归测试。不阻塞的遗留项记在 PR 上。
+- **本地检查。** 110 项定向测试通过；`verify-acp-settlement`（含 `--slack-report-restart`）、`verify-slack-task-loop` 和 `check.mjs` 均通过。
+- **CI 与合并。** `76f47dd` 上 7 项检查全部通过。19:42 PST 以 admin 方式 squash 合并为 `a866b94`。
+- **部署。** 19:46 PST 部署完成。nori-slack 重启 1 次，Gateway 就绪。重启后没有唤醒，token 检查正常。
+- **线上配置。** 无需迁移。机器人 token、工作区和所需权限都已具备。
+- **线上验收：受阻。** 19:47 PST，测试请求在 Gemini `general` 路由上经 `tool_call` 调用 `rein_continuation`。Gemini 生成的 tool-call ID 长 3–8k 字符，超过 OpenClaw 对 `parentToolCallId` 的 1,024 字符上限，调用失败。模型随后反复用 `exec` 排查，消耗 7.95M token，19:54 PST 在线程里发送 stop 后停止。没有创建 Flow，也没有发出报告。见 #292。
+- **下一步。** #292 解决或路由调整后，重新做线上验收。

@@ -1780,3 +1780,19 @@ SA2 #200 · November 22, 2026. Owner Codex. The optional review-store source loa
 SA-M1 · Codex. Fixed the native spawn argument override for managed and interactive Slack task runs. The normal Gateway regression passed with synthetic Slack. The thread-rejection regression reproduced the missing channel fallback on OpenClaw 4a11f89e84. Next step is the [upstream delivery change](../reference/slack-task-loop.md#slack-completion-delivery-after-a-background-task). Production rollout and live acceptance remain pending.
 
 2026-11-29 · SA-M2 · Codex implemented receipt-gated managed Slack reports. Local controller tests and the two-Gateway synthetic restart probe passed. Rollout and real Slack receipt verification are pending.
+
+### 2026-11-30 PST — Receipt-gated Slack reports deployed (#275)
+
+SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
+- **Rebase and review.** #275 was rebased onto #284 and #286. Three independent Claude reviews ran. They found:
+  - three blocking stuck-report cases in round one;
+  - one blocking case in round two: no exit once the requester lost access;
+  - no blocking issues in round three.
+
+  Every blocking finding was fixed with a regression test. Deferred non-blocking items are listed on the PR: unbounded 60 s history polling, the startup ordering of report settles, a stop/post overlap across two instances, N5–N7 and N10.
+- **Local checks.** 110 targeted tests passed. `verify-acp-settlement` passed, including `--slack-report-restart`, and so did `verify-slack-task-loop` and `check.mjs`. `--reject-completion-thread` still reproduces the documented upstream gap for unmanaged tasks.
+- **CI and merge.** All seven checks passed on `76f47dd`. The admin squash merge landed at 19:42 PST as `a866b94`.
+- **Deploy.** It completed at 19:46 PST: one `nori-slack` restart, Gateway ready, `rein-acp` loaded. The checks after the restart found no wake turns, no settle-wake failures and an OK token check.
+- **Configuration.** No migration was needed. The bot token, workspace and the `chat:write`, `channels:history` and `groups:history` scopes were already present.
+- **Live acceptance: blocked.** At 19:47 PST a test request in `#rein-agent-test` reached `rein_continuation` through `tool_call` on the Gemini `general` route. Gemini tool-call IDs of 3–8k characters exceeded OpenClaw's 1,024-character `parentToolCallId` limit, and the call failed. The model then looped on `exec` for 7.95M tokens until a thread `stop` ended it at 19:54 PST. No Flow or report was created. Tracked in #292.
+- **Next.** Rerun live acceptance once #292 is resolved or the route changes.
