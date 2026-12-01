@@ -39,7 +39,7 @@ export function createIntroductionReader({ config, tokenForContext, fetchImpl = 
         if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) return result({ ok: false, reason: 'arguments_not_allowed' });
         try {
           ctx.assertInvocationCurrent();
-          const token = tokenForContext(ctx);
+          const token = await tokenForContext(ctx);
           if (typeof token !== 'string' || !token) throw new Error('token unavailable');
           async function get(path, missing = false) {
             const response = await fetchImpl(`https://discord.com/api/v10${path}`, {

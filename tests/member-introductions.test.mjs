@@ -21,7 +21,7 @@ function setup(overrides = {}) {
       author: { id: user, username: 'renamed' }, content: 'I study community governance.', timestamp: '2026-11-19T08:00:00Z' },
     ...overrides,
   };
-  const factory = createIntroductionReader({ config, tokenForContext: () => 'fixture-token',
+  const factory = createIntroductionReader({ config, tokenForContext: async () => 'fixture-token', // the plugin resolves it asynchronously
     read: params => { reads++; assert.equal(params.userId, user); assert.equal(params.channelId, source);
       return [{ guildId, userId: user, channelId: source, messageId, content: 'old stale text' }]; },
     fetchImpl: async url => { const path = url.replace('https://discord.com/api/v10', ''); requests.push(path);

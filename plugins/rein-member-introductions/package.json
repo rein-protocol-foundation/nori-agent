@@ -1,5 +1,6 @@
 {
   "name": "@rein-protocol/openclaw-rein-member-introductions",
   "version": "0.1.0", "private": true, "type": "module",
+  "dependencies": { "@openclaw/discord": "link:../../vendor/openclaw/dist/extensions/discord" },
   "openclaw": { "extensions": ["./index.ts"], "compat": { "pluginApi": ">=2026.9.5", "minGatewayVersion": "2026.9.5" } }
 }
