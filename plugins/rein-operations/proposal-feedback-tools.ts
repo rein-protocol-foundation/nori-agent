@@ -44,16 +44,16 @@ import {
   parseBackendConfig,
   resolveTrustedWorkspace,
   type ResolvedBackendConfig,
-} from './backend-config.ts';
-import type { ToolProofProvider } from './backend-db-adapter.ts';
-import type { BackendTransport } from './backend-transport.ts';
+} from '@rein-protocol/foundation-backend/backend-config';
+import type { ToolProofProvider } from '@rein-protocol/foundation-backend/backend-db-adapter';
+import type { BackendTransport } from '@rein-protocol/foundation-backend/backend-transport';
 import { assertCurrentInvocation } from './request-context.ts';
 import type {
   FoundationDbWriter,
   ProposalRecord,
   ProposalRevisionRecord,
-} from './foundation-db-writer.ts';
-import type { SlackMemberResolution } from './foundation-db-reader.ts';
+} from '@rein-protocol/foundation-backend/foundation-db-writer';
+import type { SlackMemberResolution } from '@rein-protocol/foundation-backend/foundation-db-reader';
 
 /** Names the caller must declare in the manifest and pass to `registerTool(..., { names })`. */
 export const GOVERNANCE_FEEDBACK_TOOL_NAMES = Object.freeze([

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackendRuntime, resolveBackendRuntimeConfig } from '../plugins/rein-operations/backend-runtime.ts';
-import { createBackendTransport } from '../plugins/rein-operations/backend-transport.ts';
+import { createBackendRuntime, resolveBackendRuntimeConfig } from '../packages/foundation-backend/backend-runtime.ts';
+import { createBackendTransport } from '../packages/foundation-backend/backend-transport.ts';
 
 const BASE = 'https://rein.example.org';
 const WORKSPACE = 'T0TEAM';

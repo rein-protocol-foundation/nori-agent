@@ -9,7 +9,7 @@ import { readMagpieCatalog, compileCatalog, mergeRouterFragment, recommendPolicy
 import { createConsoleSync, validateConsoleSettings } from '../scripts/router-console-sync.mjs';
 import { createConsoleServer, decorateMagpieHtml } from '../scripts/router-console.mjs';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
-import { developmentChannelFor } from '../plugins/rein-router/slack-development.mjs';
+import { developmentChannelFor } from '../packages/slack-trust/slack-development.mjs';
 import { catalogRouteId } from '../plugins/rein-router/catalog-sync.mjs';
 import { createRouter } from '../plugins/rein-router/runtime.mjs';
 import { loadMagpieGatewayEnvironment } from '../scripts/magpie-gateway-env.mjs';

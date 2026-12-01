@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { validateCommunityDirectory } from './validate-community-directory.mjs';
+import { findPluginBoundaryViolations, formatViolations } from './plugin-boundaries.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = p => readFileSync(resolve(root, p), 'utf8');
 // Segment mixed Chinese and English, including headings, examples and link text.
@@ -56,6 +57,12 @@ for (const p of ['docs/agent/requirements/PRD-agent-community-operations-zh.md',
 }
 const manifest = JSON.parse(read('plugins/rein-operations/openclaw.plugin.json'));
 const pluginPackage = JSON.parse(read('plugins/rein-operations/package.json'));
+// The Foundation backend client (config contract, transport, runtime, adapter, reader/writer types)
+// is the shared `@rein-protocol/foundation-backend` package; rein-operations ships only its tools.
+const backendPackage = JSON.parse(read('packages/foundation-backend/package.json'));
+const backendFile = p => backendPackage.files.includes(p) ? `packages/foundation-backend/${p}` : `plugins/rein-operations/${p}`;
+const shipped = p => (backendPackage.files.includes(p) ? backendPackage : pluginPackage).files.includes(p);
+assert.ok(pluginPackage.dependencies?.['@rein-protocol/foundation-backend'] === 'workspace:*', 'rein-operations must depend on the shared backend package');
 assert.equal(manifest.id, 'rein-operations');
 assert.deepEqual(manifest.contracts.tools, [
   'rein_status', 'rein_simulate_vote', 'rein_simulate_proposal',
@@ -86,17 +93,17 @@ for (const legacy of ['slackTeamId', 'environment', 'supabaseUrlEnvVar', 'supaba
   assert.ok(!/identityEmailMatch|slackBotTokenEnvVar/.test(read('plugins/rein-operations/governance-read-tools.ts')), `governance-read-tools.ts must not read ${legacy}`);
 }
 for (const p of ['backend-transport.ts', 'backend-db-adapter.ts', 'backend-config.ts', 'ingress-proof.ts', 'backend-runtime.ts', 'identity-tools.ts']) {
-  assert.ok(existsSync(resolve(root, 'plugins/rein-operations', p)), `Missing plugins/rein-operations/${p}`);
-  assert.ok(pluginPackage.files.includes(p), `package files must ship ${p}`);
+  assert.ok(existsSync(resolve(root, backendFile(p))), `Missing ${backendFile(p)}`);
+  assert.ok(shipped(p), `package files must ship ${p}`);
 }
 // The Agent must not reach a database: no service key, no connection string, no PostgREST path.
 for (const p of ['foundation-db-reader.ts', 'foundation-db-writer.ts', 'backend-db-adapter.ts', 'backend-config.ts', 'governance-read-tools.ts', 'governance-write-tools.ts', 'proposal-collect-tools.ts', 'proposal-feedback-tools.ts']) {
-  const source = read(`plugins/rein-operations/${p}`);
+  const source = read(backendFile(p));
   assert.ok(!/serviceRoleKey|apikey|rest\/v1|createClient\(/.test(source), `${p} must not carry database access`);
 }
 // The only allowed mention of the old Supabase names is the refusal list that keeps them out.
 assert.ok(
-  !/createClient|rest\/v1|serviceRoleKey\./.test(read('plugins/rein-operations/backend-config.ts')),
+  !/createClient|rest\/v1|serviceRoleKey\./.test(read(backendFile('backend-config.ts'))),
   'backend-config.ts must name the retired keys only to refuse them',
 );
 assert.ok(!existsSync(resolve(root, 'plugins/rein-operations/slack-email-lookup.ts')), 'the Agent must not ship a Slack profile-email lookup');
@@ -104,7 +111,7 @@ assert.ok(!pluginPackage.files.includes('slack-email-lookup.ts'), 'package files
 for (const p of ['governance-read-tools.ts', 'governance-write-tools.ts', 'proposal-collect-tools.ts', 'proposal-feedback-tools.ts']) {
   const source = read(`plugins/rein-operations/${p}`);
   assert.ok(
-    source.includes("from './backend-config.ts'") &&
+    source.includes("from '@rein-protocol/foundation-backend/backend-config'") &&
       source.includes('parseBackendConfig') &&
       source.includes('proofProvider'),
     `${p} must reach the backend through its own config check and a lazy proof provider`,
@@ -131,7 +138,7 @@ assert.ok(
   read('plugins/rein-operations/governance-read-tools.ts').includes('voteTypeAliases'),
   'governance-read-tools.ts must read the operator-authored voteTypeAliases block',
 );
-assert.ok(pluginPackage.files.includes('foundation-db-reader.ts'), 'package files must ship foundation-db-reader.ts');
+assert.ok(shipped('foundation-db-reader.ts'), 'package files must ship foundation-db-reader.ts');
 // The proposal confirmation token is minted and verified by this module, and the tool that needs it
 // must ship alongside the writer it guards.
 assert.ok(existsSync(resolve(root, 'plugins/rein-operations/proposal-confirmation.ts')), 'Missing plugins/rein-operations/proposal-confirmation.ts');
@@ -189,10 +196,10 @@ for (const p of ['proposal-collect-reply-guard.ts', 'poll-reply-guard.ts', 'vote
 }
 for (const p of ['governance-write-tools.ts', 'foundation-db-writer.ts', 'vote-tally.ts']) {
   assert.ok(
-    existsSync(resolve(root, 'plugins/rein-operations', p)),
-    `Missing plugins/rein-operations/${p}`,
+    existsSync(resolve(root, backendFile(p))),
+    `Missing ${backendFile(p)}`,
   );
-  assert.ok(pluginPackage.files.includes(p), `package files must ship ${p}`);
+  assert.ok(shipped(p), `package files must ship ${p}`);
 }
 assert.ok(read('plugins/rein-operations/index.ts').includes('./governance-write-tools.ts'), 'index.ts must register the governance write tools');
 // The governance write slice is the only write path registered, and a vote outcome never moves money.
@@ -234,5 +241,9 @@ for (const p of ['plugins/rein-operations/openclaw.plugin.json', 'plugins/rein-o
 }
 for (const entry of pluginPackage.openclaw.extensions) assert.ok(existsSync(resolve(root, 'plugins/rein-operations', entry)));
 assert.ok(read('.gitmodules').includes('https://github.com/openclaw/openclaw.git'));
+// Plugins share code and configuration only through packages/: no relative import of another
+// plugin's source, no read of another plugin's entry, and no workspace package used undeclared.
+const boundaryViolations = findPluginBoundaryViolations(root);
+assert.equal(boundaryViolations.length, 0, `Plugin boundary violations:\n${formatViolations(boundaryViolations)}`);
 assert.ok(existsSync(resolve(root, 'workspace/avatars/rein-agent.png')));
-console.log('Scaffold OK: required files, unapproved example policy, source hashes, plugin tool contracts, AC01–AC20. No production integration tested.');
+console.log('Scaffold OK: required files, unapproved example policy, source hashes, plugin tool contracts, plugin boundaries, AC01–AC20. No production integration tested.');

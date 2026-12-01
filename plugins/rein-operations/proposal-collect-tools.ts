@@ -47,9 +47,9 @@ import {
   parseBackendConfig,
   resolveTrustedWorkspace,
   type ResolvedBackendConfig,
-} from './backend-config.ts';
-import type { ToolProofProvider } from './backend-db-adapter.ts';
-import type { BackendTransport } from './backend-transport.ts';
+} from '@rein-protocol/foundation-backend/backend-config';
+import type { ToolProofProvider } from '@rein-protocol/foundation-backend/backend-db-adapter';
+import type { BackendTransport } from '@rein-protocol/foundation-backend/backend-transport';
 import {
   COLLECT_DRAFT_TTL_MS,
   COLLECT_TOKEN_CAP,
@@ -60,8 +60,8 @@ import {
 } from './proposal-draft.ts';
 import { assertCurrentInvocation } from './request-context.ts';
 import type { DraftPayload, DraftTokenFailure } from './proposal-draft.ts';
-import type { FoundationDbWriter } from './foundation-db-writer.ts';
-import type { SlackMemberResolution } from './foundation-db-reader.ts';
+import type { FoundationDbWriter } from '@rein-protocol/foundation-backend/foundation-db-writer';
+import type { SlackMemberResolution } from '@rein-protocol/foundation-backend/foundation-db-reader';
 
 /** Names the caller must declare in the manifest and pass to `registerTool(..., { names })`. */
 export const GOVERNANCE_COLLECT_TOOL_NAMES = Object.freeze(['rein_proposal_collect']);

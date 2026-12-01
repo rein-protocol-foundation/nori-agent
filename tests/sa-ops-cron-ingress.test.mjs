@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createUsageLedger,nativeUsageIdentity} from '../plugins/rein-router/usage-limits.mjs';
 import assert from 'node:assert/strict';
-import { createCronIngress, assertTrustedSlackBoundaries } from '../plugins/rein-router/cron-ingress.mjs';
+import { createCronIngress, assertTrustedSlackBoundaries } from '../packages/slack-trust/cron-ingress.mjs';
 import { createRouter } from '../plugins/rein-router/runtime.mjs';
 
 const channel = { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1' };

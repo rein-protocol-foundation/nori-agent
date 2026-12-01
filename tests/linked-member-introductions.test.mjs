@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLinkedIntroductionReader, parseLinkedIdentity } from '../plugins/rein-member-introductions/linked-reader.mjs';
-import { createBackendRuntime } from '../plugins/rein-operations/backend-runtime.ts';
-import { createBackendTransport } from '../plugins/rein-operations/backend-transport.ts';
+import { createBackendRuntime } from '../packages/foundation-backend/backend-runtime.ts';
+import { createBackendTransport } from '../packages/foundation-backend/backend-transport.ts';
 
 const guild = '100000000000000001', source = '100000000000000002', destination = '100000000000000003';
 const user = '100000000000000004', message = '100000000000000005', other = '100000000000000006';

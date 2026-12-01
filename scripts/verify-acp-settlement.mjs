@@ -31,7 +31,7 @@ import {createNativeRunControl} from ${JSON.stringify(join(root,'plugins/rein-ac
 import {createSqliteFlowStore} from ${JSON.stringify(join(root,'plugins/rein-acp/flow-store-sqlite.mjs'))};
 import {openSqliteWorkerStore} from 'openclaw/plugin-sdk/sqlite-runtime';
 import {pathToFileURL} from 'node:url';
-import {createSlackDevelopmentAuthorizer} from ${JSON.stringify(join(root,'plugins/rein-router/slack-development.mjs'))};
+import {createSlackDevelopmentAuthorizer} from ${JSON.stringify(join(root,'packages/slack-trust/slack-development.mjs'))};
 import {createSlackReportTransport} from ${JSON.stringify(join(root,'plugins/rein-acp/slack-report-delivery.mjs'))};
 const state=process[Symbol.for('rein.terminal.native.state')]??={tools:[],sent:[],runs:[],backend:[],membership:true,done:false};
 ${fetchShim}

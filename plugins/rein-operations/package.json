@@ -13,14 +13,8 @@
     "governance.ts",
     "ledger.ts",
     "request-context.ts",
-    "foundation-db-reader.ts",
     "governance-read-tools.ts",
-    "foundation-db-writer.ts",
-    "backend-transport.ts",
-    "backend-db-adapter.ts",
-    "backend-config.ts",
     "ingress-proof.ts",
-    "backend-runtime.ts",
     "identity-tools.ts",
     "community-tools.ts",
     "vote-tally.ts",
@@ -39,6 +33,7 @@
     "assets"
   ],
   "dependencies": {
+    "@rein-protocol/foundation-backend": "workspace:*",
     "typebox": "1.3.30"
   },
   "devDependencies": {

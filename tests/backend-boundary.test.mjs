@@ -6,7 +6,7 @@ import {
   createBackendProof,
   createBackendTransport,
   isBackendProof,
-} from '../plugins/rein-operations/backend-transport.ts';
+} from '../packages/foundation-backend/backend-transport.ts';
 import { createIngressProofStore } from '../plugins/rein-operations/ingress-proof.ts';
 
 const BASE = 'https://rein.example.org';

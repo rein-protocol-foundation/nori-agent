@@ -1,7 +1,7 @@
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import { readBackendMemberResolution } from './backend-db-adapter.ts';
-import type { BackendRuntime } from './backend-runtime.ts';
+import { readBackendMemberResolution } from '@rein-protocol/foundation-backend/backend-db-adapter';
+import type { BackendRuntime } from '@rein-protocol/foundation-backend/backend-runtime';
 import { assertCurrentInvocation } from './request-context.ts';
 
 export const MEMBER_STATUS_TOOL_NAMES = Object.freeze(['rein_member_status']);

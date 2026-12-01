@@ -4,8 +4,8 @@ import { aliasToolCallStream, createToolCallIdAliases, restoreToolCallIdsInPaylo
 import { createRunBudget, stoppedRunText } from './run-budget.mjs';
 import { usageIdentity, nativeUsageIdentity } from './usage-limits.mjs';
 import { validateRouterConfig, selectRoute, describeRoute, isRestrictedRoute } from './policy.mjs';
-import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from './slack-development.mjs';
-import { normalizeQueuedSlackChat } from './slack-queued-turn.mjs';
+import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
+import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
 import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentSource, larkDevelopmentTool } from './lark-development.mjs';
 import { wrapQuotaErrors, normalizeQuotaWindowError } from './quota.mjs';
 import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRouteEvidence, readGatewayMemberIdentity, readGatewayAuthenticationScope } from './provenance.mjs';

@@ -1,6 +1,6 @@
 import { Type } from 'typebox';
-import { isBackendProof } from './backend-transport.ts';
-import type { BackendRuntime, ToolProofProvider } from './backend-runtime.ts';
+import { isBackendProof } from '@rein-protocol/foundation-backend/backend-transport';
+import type { BackendRuntime, ToolProofProvider } from '@rein-protocol/foundation-backend/backend-runtime';
 
 export const IDENTITY_BIND_TOOL_NAMES = Object.freeze([
   'rein_identity_bind_start',

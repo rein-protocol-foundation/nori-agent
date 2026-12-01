@@ -28,7 +28,7 @@
     "autoCreateContactOnVerifiedUnknownAddress": false,
     "autoCreateContactConflictsWithC2": false,
     "evidence": {
-      "noSlackEmailLookupAgentConfig": "plugins/rein-operations/backend-config.ts:47-48",
+      "noSlackEmailLookupAgentConfig": "packages/foundation-backend/backend-config.ts:47-48",
       "noSlackEmailLookupAgentCheck": "scripts/check.mjs:75-76",
       "noSlackEmailLookupDecision": "docs/agent/requirements/decisions.md:52",
       "noSlackEmailLookupContract": "docs/agent/requirements/integration-contracts.md:117-121",
@@ -45,7 +45,7 @@
       "note": "The Agent can read the authoritative session state with rein_identity_bind_status. The backend binds that read to the same signed sender tuple and reports registration_required without returning an email, contact or binding code.",
       "evidence": {
         "identityStatusTool": "plugins/rein-operations/identity-tools.ts",
-        "transportLinkStatus": "plugins/rein-operations/backend-transport.ts",
+        "transportLinkStatus": "packages/foundation-backend/backend-transport.ts",
         "backendStatusRoute": "sibling backend repo ReinProtocol, app/api/identity/link/status/route.ts"
       }
     },

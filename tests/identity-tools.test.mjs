@@ -5,7 +5,7 @@ import {
   IDENTITY_BIND_TOOL_NAMES,
   createIdentityToolsRegistration,
 } from '../plugins/rein-operations/identity-tools.ts';
-import { createBackendProof } from '../plugins/rein-operations/backend-transport.ts';
+import { createBackendProof } from '../packages/foundation-backend/backend-transport.ts';
 
 const proof = () => {
   const value = createBackendProof('opaque-assertion-value');

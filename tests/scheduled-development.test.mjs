@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scheduledSpawnAllowed, scheduleInThread } from '../plugins/rein-router/scheduled-development.mjs';
+import { scheduledSpawnAllowed, scheduleInThread } from '../packages/slack-trust/scheduled-development.mjs';
 
 const source = { chatId: 'CFIXTURE1', agentId: 'main', accountId: 'default',
   sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.001' };

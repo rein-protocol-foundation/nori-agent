@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { parseBackendConfig, resolveTrustedWorkspace } from '../rein-operations/backend-config.ts';
-import { createBackendTransport, type BackendTransport } from '../rein-operations/backend-transport.ts';
-import { normalizeQueuedSlackChat } from './slack-queued-turn.mjs';
+import { parseBackendConfig, resolveTrustedWorkspace } from '@rein-protocol/foundation-backend/backend-config';
+import { createBackendTransport, type BackendTransport } from '@rein-protocol/foundation-backend/backend-transport';
+import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
 
 export const FOUNDATION_ADMIN_TIMEOUT_MS = 6500;
 const nativeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);

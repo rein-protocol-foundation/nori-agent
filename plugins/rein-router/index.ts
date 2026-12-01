@@ -7,9 +7,10 @@ import { validateRouterConfig } from './policy.mjs';
 import { createManagedGateway } from './managed-gateway.mjs';
 import { bindManagedService, managedServiceScope, managedServiceRegistry } from './service-bridge.mjs';
 import { createProfileAdminAuthorizer, FOUNDATION_ADMIN_TIMEOUT_MS } from './foundation-admin.ts';
-import { createCronIngress, assertTrustedSlackBoundaries } from './cron-ingress.mjs';
+import { enabledFoundationBackendConfig } from '@rein-protocol/foundation-backend/host-config';
+import { createCronIngress, assertTrustedSlackBoundaries } from '@rein-protocol/slack-trust/cron-ingress';
 import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-store-runtime';
-import { createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from './slack-development.mjs';
+import { createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { acknowledgeSlackParticipation } from './slack-participation-ack.ts';
 import { createSlackParticipation } from './slack-participation.mjs';
 import { openParticipationEvidence, participationPolicyDigest } from './slack-participation-evidence.mjs';
@@ -28,9 +29,8 @@ export default definePluginEntry({
       manager: createManagedGateway({ gateway: config.gateway, routes: config.routes,
         allowPaidUsage: config.allowPaidUsage }),
     }) : undefined;
-    const operations = api.config.plugins?.entries?.['rein-operations'];
     const authorizeAdmin = createProfileAdminAuthorizer({
-      operationsConfig: operations?.enabled === true ? operations.config : undefined,
+      operationsConfig: enabledFoundationBackendConfig(api.config),
     });
     const authorizeDevelopment = createSlackDevelopmentAuthorizer({ config });
     const authorizeCreator = createSlackScheduleAuthorizer({ config: { developmentChannels: config.trustedSlackChannels, scheduleInPublicChannels: config.scheduleInPublicChannels } });
