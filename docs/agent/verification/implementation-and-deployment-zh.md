@@ -1,5 +1,31 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· Lark 开发 opt-in 保留各群的精确工具上限（#278）
+
+#278（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开，未合并、未部署。** 按 owner 决定，线上 opt-in 保持关闭。本次改动只保证开启后行为正确；是否开启、开哪个群由 owner 决定。
+
+原因：#255 的 opt-in 只认最初的通配布局（`groups["*"].tools.allow` 为两个状态工具）。线上给 27 个已准入群各配了精确的 `tools.allow`，其中 17 个内部群还允许仓库外 `rein-lark-workspace` 插件的工具（`feishu_*`、`nori_lark_*`）。`projectLarkDevelopmentGroups` 拒绝这种布局；`assertLarkDevelopmentRuntime` 要求其他群只允许状态工具；工具 hook 在所有 Lark 群会话里拦截一切非状态工具。
+
+改动（`plugins/rein-router/lark-development.mjs`）：
+- **投影。** 接受按群精确上限的布局。开发群在原有列表后追加 11 个开发工具（`sessions_spawn`、`sessions_yield`、`tool_describe` 和 8 个 worker 工具），其他群的列表不变。通配布局仍先投影成每群相同的状态工具上限。无法原样保留的布局一律拒绝：通配上限与按群上限并存、缺少群条目、`alsoAllow`、`deny`、工具组或通配符、或某群已经允许开发工具。
+- **运行时断言。** 每个已准入群必须保留精确的纯名称上限；只有开发群可以、且必须持有全部开发工具。
+- **工具 hook。** 只拦开发工具，覆盖所有 Lark 会话。其他工具（包括 Lark workspace 工具）都按各群原生上限执行。
+- **#255 评审遗留：**
+  1. *对 `main` 做原生 deny*：原生做不到。Lark 派生的子会话通过 `spawnedBy` 继承父群上限（`resolveGroupToolPolicy`），worker 工具必须留在开发群上限里，而 OpenClaw 没有按 agent 的群工具 deny。已在 `docs/agent/runbooks/lark-development.md` 写明：投影后的上限还在时，停用 Router 或 Router 加载失败，都要整体恢复之前的配置。
+  2. *带 fallback 的 Console 刷新*：Main 的 fallback 现在可以是 Router 自己的 `rein-magpie/*` 梯队；`assertRuntimeConfig` 已把它固定为 `fallbackRoutes`，Router 逐次尝试把关。回退到其他供应商仍被拒绝。（线上布局有 scoped policy，`validateRouterConfig` 本来就拒绝全局 fallback。）
+  3. *紧凑调度器*：所有 Lark 会话（含社区群）中，`dispatch_action`（11.13）和别名 `tool_call` 的参数必须恰好是 `{ id, args }`（无参数时可为 `{ id }`），id 为纯标识，`args` 为对象。调度器原本接受的其他写法会被有意拒绝。原生调度器还会读取 `toolId`、`name`、`input`、`args.*` 点号键和平铺参数，并会去掉选择器首尾空白。
+  4. *worker 边界*：candidate 把 `nori-development.subagents` 设为 `allowAgents: []` 和 `requireAgentId: true`，非空则拒绝；运行时断言两者都要求。需要 `requireAgentId`，因为 OpenClaw 在读取 `allowAgents` 之前就会放行省略 agentId 的自我派生。原生 `maxSpawnDepth` 只在 `agents.defaults` 里，改它会同时限制 Slack Main，所以由 hook 拒绝 Lark 发起的 worker 再调用 `sessions_spawn`（深度 1）。
+  5. *`larkSource`*：只保留 10 个宿主回合字段、`inputProvenance.kind`，以及 `channelContext` 里的群 ID 和发送者 ID（`larkSourceSnapshot`）。
+
+检查（08:20–08:29 PST，OpenClaw v2026.11.13，pin `4325eea`，Node 26.13.1）：
+- `tests/lark-development.test.mjs`：11 项通过，其中 6 项新增。覆盖按群布局（含固定版本原生 Feishu 解析：父会话上限、子会话继承、另一内部群和社区群上限不变）、拒绝与漂移、两种调度器名称的精确信封、叶子 worker、保留的来源字段，以及带 fallback 路由的 Console 刷新。
+- `node scripts/check.mjs`、`scripts/plugin-boundaries.mjs`、`pnpm verify:plugin`、`pnpm verify:router-split` 通过。`pnpm test`：2174 项，2142 通过，0 失败，32 跳过。
+- **用线上配置副本只读生成 candidate**（OCI 私有临时目录，结束后删除；线上配置哈希不变）。`configureLarkDevelopment(<副本>, internal#1)` 成功且幂等，candidate 通过 `assertLarkDevelopmentRuntime`。27 个根级上限中 26 个不变；internal#1 恰好多了 11 个开发工具。用线上 OpenClaw 2026.11.13 的解析器，54 个 Lark 会话（27 个群，普通和 topic 各一）中 52 个与线上一致；变化的 2 个都属于 internal#1，恰好多这 11 个工具，worker 也继承到。candidate 里其他改动：`larkDevelopmentGroup`、worker 的空 `allowAgents`（评审修复后另加 `requireAgentId: true`）、internal#1 账号级的 `requireMention: true` 和委派提示词，以及社区账号对 internal#1 的显式 `enabled: false`。见[验收证据](acceptance-evidence.md#lark-development-opt-in-candidate--december-1-2026)。
+
+独立评审（Claude Opus 5.5，effort high）：approve with nits，五项均已修复。worker 原生上成为叶子（`requireAgentId`，用固定版本的派生策略验证）；Lark 发起的 worker 只保留自己的工具，不再继承该群的 Lark workspace 工具；接受 `{ id }`；信封规则的影响范围和部分停用后无法重新开启的情况已写入文档；每项都补了测试。
+
+待办：CI；合并部署后只读确认插件正常加载、Lark 各群工具集与合并前一致，并重跑一次 candidate 生成。开启 opt-in 及真实用户验收等 owner 决定。
+
 ## 2026-12-01（PST）· #296 收尾：continuation 迁出 Tasks/TaskFlow，已在 OpenClaw 2026.11.13 上线
 
 #296（跟踪 #265），负责人 Claude Opus 5.5。**已完成。** continuation 不再依赖插件 Tasks/TaskFlow 运行时，已在生产 OpenClaw v2026.11.13 上运行。验收见[验收证据](acceptance-evidence.md#continuation-on-openclaw-20261113--december-1-2026)。

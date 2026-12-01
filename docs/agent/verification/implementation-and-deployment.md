@@ -23,6 +23,32 @@ Merged (PST):
 - On the next OpenClaw bump, re-pin the failing-cancel verifier outcome.
 - Repeated Gemini `provider-error`s get their own issue if they recur.
 
+## December 1, 2026 (PST) · Lark development opt-in keeps each group's exact tool cap (#278)
+
+#278 (tracking #265), owner Claude Opus 5.5. **PR open; not merged or deployed.** By owner decision the opt-in stays off in production. This change only makes enabling it correct; the owner chooses whether and for which group.
+
+Cause: the #255 opt-in assumed the original wildcard-only layout (`groups["*"].tools.allow` = the two status tools). The live gateway instead gives each of its 27 admitted groups its own exact `tools.allow`: the 17 internal groups also allow the out-of-repo `rein-lark-workspace` tools (`feishu_*`, `nori_lark_*`). `projectLarkDevelopmentGroups` refused that layout, `assertLarkDevelopmentRuntime` required every other group to allow exactly the status tools, and the tool hook blocked every non-status tool in every Lark group session.
+
+Change (`plugins/rein-router/lark-development.mjs`):
+- **Projection.** The per-group exact layout is accepted. The development group's existing list gains the 11 development tools (`sessions_spawn`, `sessions_yield`, `tool_describe` and the 8 worker tools); no other group's list changes. The wildcard layout is first projected onto each group with the same status-only cap, as before. A layout that cannot be preserved exactly is refused: a wildcard cap next to per-group caps, a missing group entry, `alsoAllow`, `deny`, tool groups or globs, or a group that already grants a development tool.
+- **Runtime assertion.** Each admitted group must keep an exact plain-name cap; only the development group may hold the development tools, and it must hold all of them.
+- **Tool hook.** It now gates exactly the development tools, in every Lark session. Every other tool, including the Lark workspace tools, stays under its group's native cap.
+- **Review hardening from #255:**
+  1. *Native deny for `main`:* not possible natively. A Lark-spawned child inherits its parent group's cap through `spawnedBy` (`resolveGroupToolPolicy`), so the worker tools must stay on the development group's cap, and OpenClaw has no per-agent group tool deny. Documented instead in `docs/agent/runbooks/lark-development.md`: disabling or failing to load the Router while the projected caps remain means restoring the previous config.
+  2. *Console refresh with fallbacks:* Main's fallbacks may now be the Router's own `rein-magpie/*` ladder, which `assertRuntimeConfig` already pins to `fallbackRoutes` and the Router gates per attempt. A fallback to another provider is still refused. (On the live layout `validateRouterConfig` refuses global fallbacks next to scoped policies anyway.)
+  3. *Compact dispatcher:* `dispatch_action` (11.13) and its `tool_call` alias must carry exactly `{ id, args }` (or `{ id }` for no arguments), with a plain id and an object `args`, in every Lark session, community groups included. This intentionally refuses other forms the dispatcher accepts there. The native dispatcher also reads `toolId`, `name`, `input`, dotted `args.*` keys and flattened arguments, and trims the selector.
+  4. *Worker bound:* the candidate sets `nori-development.subagents` to `allowAgents: []` and `requireAgentId: true`, and refuses a non-empty list; the runtime assertion requires both. `requireAgentId` is needed because OpenClaw approves an implicit self-spawn before reading `allowAgents`. Native `maxSpawnDepth` exists only in `agents.defaults` and would also limit Slack Main, so the hook refuses `sessions_spawn` from a worker that a Lark turn started (depth 1).
+  5. *`larkSource`:* the run keeps only the 10 host turn fields plus `inputProvenance.kind` and the chat and sender ids from `channelContext` (`larkSourceSnapshot`).
+
+Checks (08:20–08:29 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 26.13.1):
+- `tests/lark-development.test.mjs`: 11 passed, 6 of them new. They cover the per-group layout (also with the pinned native Feishu resolver: the parent cap, child inheritance, and an unchanged cap for another internal and a community group), refusals and drift, the exact envelope for both dispatcher names, the leaf worker, the retained source fields, and a Console refresh with a fallback route.
+- `node scripts/check.mjs`, `scripts/plugin-boundaries.mjs`, `pnpm verify:plugin` and `pnpm verify:router-split` passed. `pnpm test`: 2174 tests, 2142 passed, 0 failed, 32 skipped.
+- **Read-only candidate from a copy of the live config** (on OCI, private temp directory, removed afterwards; the live config hash was unchanged). `configureLarkDevelopment(<copy>, internal#1)` succeeded and is idempotent, and the candidate passes `assertLarkDevelopmentRuntime`. 26 of 27 root caps are unchanged; internal#1 gains exactly the 11 development tools. With the deployed OpenClaw 2026.11.13 resolver, 52 of 54 Lark sessions (27 groups, plain and topic) resolve the same cap as live; the 2 changed sessions are internal#1's, with exactly those 11 additions, and the worker inherits them. Other changes in the candidate: `larkDevelopmentGroup`, the worker's empty `allowAgents` (review fix: plus `requireAgentId: true`), internal#1's account-level `requireMention: true` and delegation prompt, and an explicit `enabled: false` for internal#1 on the community account. See [acceptance evidence](acceptance-evidence.md#lark-development-opt-in-candidate--december-1-2026).
+
+Independent review (Claude Opus 5.5, effort high): approve with nits; all five fixed. The worker is now natively a leaf (`requireAgentId`, checked with the pinned spawn policy); a Lark-started worker keeps only its own tools, not the group's inherited Lark workspace tools; `{ id }` is accepted; the envelope change and re-enabling after a partial disable are documented; tests added for each.
+
+Remaining: CI; after merge and deploy, a read-only check that the plugin loads, that Lark tool caps match the pre-merge state, and a repeat of the candidate generation. Enabling the opt-in and its real-user acceptance wait for the owner.
+
 ## December 1, 2026 (PST) · Silent stale continuation review wakes (#350)
 
 #350 (refs #344, #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live re-acceptance pending.**

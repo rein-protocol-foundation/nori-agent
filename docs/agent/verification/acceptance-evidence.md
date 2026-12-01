@@ -1,5 +1,29 @@
 # Acceptance evidence
 
+## Lark development opt-in candidate · December 1, 2026
+
+#278, owner Claude Opus 5.5. **Pre-merge read-only check passed. Post-deploy check pending. The opt-in stays off in production.**
+
+At 08:25–08:29 PST, and again at 08:38 PST after the review fixes with the same results, a private copy of the live gateway config (production `2d9d177`, OpenClaw 2026.11.13) was placed in a root-only temp directory on OCI. The #278 branch generated a candidate from it with `configureLarkDevelopment(<copy>, internal#1)`; nothing was written to the live config, whose hash was unchanged afterwards, and the temp directory was removed. Group labels follow the order of each account's `groupAllowFrom`; no chat, sender or app IDs, tokens or member details are recorded.
+
+| Check | Result |
+| --- | --- |
+| Live config, opt-in | Off (`larkDevelopmentGroup` absent); 17 internal and 10 community groups |
+| Candidate generation and idempotence | Passed; a second run returns the same config |
+| `assertLarkDevelopmentRuntime(candidate)` | Passed |
+| Root caps (`channels.feishu.groups[<id>].tools.allow`) | 26 of 27 unchanged; internal#1 gains `sessions_spawn`, `sessions_yield`, `tool_describe`, `read`, `write`, `edit`, `apply_patch`, `exec`, `process`, `web_search`, `web_fetch`, and loses nothing |
+| Native resolution (`resolveGroupToolPolicy`, deployed OpenClaw source) | 54 sessions (27 groups, plain and topic): 52 unchanged, 2 changed (internal#1 only, exactly the 11 additions); the `nori-development` child of an internal#1 session inherits `exec`, `write` and `read` |
+
+Every other difference between the copy and the candidate:
+
+| Path | Before | After |
+| --- | --- | --- |
+| `plugins.entries.rein-router.config.larkDevelopmentGroup` | absent | internal#1 |
+| `agents.entries.nori-development.subagents` | absent | `{ allowAgents: [], requireAgentId: true }` |
+| `channels.feishu.accounts.lark-internal.groups.internal#1.requireMention` | absent | `true` |
+| `channels.feishu.accounts.lark-internal.groups.internal#1.systemPrompt` | absent | the repository's 326-character delegation guidance |
+| `channels.feishu.accounts.lark-community.groups.internal#1` | absent | `{ enabled: false }` |
+
 ## Continuation on OpenClaw 2026.11.13 · December 1, 2026
 
 #296 (tracking #265), owner Claude Opus 5.5. Production has run OpenClaw v2026.11.13 since 02:02 PST, with continuation on the plugin sqlite FlowStore and the native RunControl (#314 via #317). All times are PST. Raw evidence stays on the private host.

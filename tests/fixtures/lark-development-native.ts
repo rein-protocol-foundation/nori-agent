@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveGroupToolPolicy } from '../../vendor/openclaw/src/agents/agent-tools.policy.js';
+import { resolveRequesterSpawnTargetPolicy } from '../../vendor/openclaw/src/agents/subagents/spawn/subagent-target-policy.js';
 import { createEmptyPluginRegistry } from '../../vendor/openclaw/src/plugins/registry-empty.js';
 import { setActivePluginRegistry } from '../../vendor/openclaw/src/plugins/runtime.js';
 import { createPluginRuntimeMock } from '../../vendor/openclaw/src/plugin-sdk/plugin-test-runtime.js';
@@ -12,7 +13,10 @@ import { resolveFeishuGroupSenderActivationIngressAccess, resolveFeishuGroupTool
 import { FeishuConfigSchema } from '../../vendor/openclaw/extensions/feishu/src/config-schema.js';
 import { resolveFeishuSessionConversation } from '../../vendor/openclaw/extensions/feishu/src/session-conversation.js';
 
-const [path, development, community, other, sender, outsider] = process.argv.slice(2);
+const [path, development, community, other, sender, outsider, expectedJson] = process.argv.slice(2);
+// Optional exact caps for the per-group layout; the wildcard-projected layout keeps status tools only.
+const statusOnly = ['rein_status', 'rein_route_status'];
+const expected: { developmentBase?: string[]; other?: string[]; community?: string[] } = JSON.parse(expectedJson ?? '{}');
 const cfg = JSON.parse(readFileSync(path, 'utf8'));
 FeishuConfigSchema.parse(cfg.channels.feishu);
 
@@ -33,15 +37,26 @@ for (const topic of [true, false]) {
   const parent = session('main', development, topic);
   const selected = resolveGroupToolPolicy({ config: cfg, sessionKey: parent, accountId: 'lark-internal' });
   assert.ok(selected?.allow?.includes('sessions_spawn'));
+  for (const tool of expected.developmentBase ?? statusOnly) assert.ok(selected.allow.includes(tool), tool);
   const inherited = resolveGroupToolPolicy({ config: cfg, sessionKey: 'agent:nori-development:subagent:fixture',
     spawnedBy: parent, accountId: 'lark-internal' });
   assert.ok(inherited?.allow?.includes('exec'));
   assert.ok(inherited?.allow?.includes('write'));
   assert.ok(!inherited?.allow?.includes('message'));
-  for (const [agent, group, accountId] of [['main', other, 'lark-internal'], ['nori-community', community, 'lark-community']])
-    assert.deepEqual(resolveGroupToolPolicy({ config: cfg, sessionKey: session(agent, group, topic), accountId })?.allow,
-      ['rein_status', 'rein_route_status']);
+  // The inherited cap also carries the group's own tools; the Router hook narrows the worker to its own.
+  for (const tool of expected.developmentBase ?? []) assert.ok(inherited?.allow?.includes(tool), tool);
+  for (const [agent, group, accountId, allow] of [['main', other, 'lark-internal', expected.other ?? statusOnly],
+    ['nori-community', community, 'lark-community', expected.community ?? statusOnly]] as const)
+    assert.deepEqual(resolveGroupToolPolicy({ config: cfg, sessionKey: session(agent, group, topic), accountId })?.allow, allow);
 }
+
+// The worker is a leaf natively: no explicit target, and no implicit self-spawn.
+const configuredAgentIds = Object.keys(cfg.agents.entries);
+for (const requestedAgentId of [undefined, 'nori-development', 'main'])
+  assert.equal(resolveRequesterSpawnTargetPolicy({ cfg, requesterAgentId: 'nori-development',
+    targetAgentId: requestedAgentId ?? 'nori-development', requestedAgentId, configuredAgentIds }).ok, false, String(requestedAgentId));
+assert.equal(resolveRequesterSpawnTargetPolicy({ cfg, requesterAgentId: 'main', targetAgentId: 'nori-development',
+  requestedAgentId: 'nori-development', configuredAgentIds }).ok, true);
 
 const requireMention = resolveFeishuReplyPolicy({
   cfg, accountId: 'lark-internal', groupId: development, isDirectMessage: false, groupPolicy: 'allowlist',

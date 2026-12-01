@@ -8,7 +8,7 @@ import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protoc
 import { assertTrustedSlackRuntime, parseSlackScheduling } from '@rein-protocol/slack-trust/trusted-channels';
 import { enabledSlackScheduling } from '@rein-protocol/slack-trust/host-config';
 import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
-import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentSource, larkDevelopmentTool } from './lark-development.mjs';
+import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentSource, larkDevelopmentTool, larkSourceSnapshot } from './lark-development.mjs';
 import { wrapQuotaErrors, normalizeQuotaWindowError } from './quota.mjs';
 import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRouteEvidence, readGatewayMemberIdentity, readGatewayAuthenticationScope } from './provenance.mjs';
 import { normalizeUpstreamAuthenticationError } from './upstream-errors.mjs';
@@ -492,9 +492,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       }
       markRun(ctx); // Locked/manual sessions can skip the model-resolution hook.
       if (ctx.runId && runs.has(ctx.runId)) Object.assign(runs.get(ctx.runId), {
-        lastRoute: ctx.modelId, larkSource: larkSource ? {
-          ...ctx, channelContext: structuredClone(ctx.channelContext),
-        } : undefined,
+        lastRoute: ctx.modelId, larkSource: larkSource ? larkSourceSnapshot(ctx) : undefined,
       });
       return { outcome: 'pass' };
     },
