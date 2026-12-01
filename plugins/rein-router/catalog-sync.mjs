@@ -114,7 +114,10 @@ export const ROUTER_HOST_POLICIES = ['trustedSlackChannels', 'scheduleInPublicCh
 /** Merge only router-owned entries; preserve agents, tools, channels and unrelated models. */
 export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, previousModels = [], targetAgent = 'defaults' } = {}) {
   const out = structuredClone(host);
-  if (out.plugins?.enabled === false || out.plugins?.deny?.some(id => fragment.plugins.allow.includes(id)))
+  // The split plugins are optional companions: a host that denies one keeps publishing, and the router's
+  // fail-closed fallbacks cover the gate (#264).
+  if (out.plugins?.enabled === false || out.plugins?.deny?.some(id => fragment.plugins.allow.includes(id) &&
+      ![PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID].includes(id)))
     throw new Error('router_plugin_denied');
   out.models ??= {}; out.models.mode ??= 'merge'; out.models.providers ??= {};
   out.models.providers['rein-magpie'] = fragment.models.providers['rein-magpie'];
@@ -151,7 +154,7 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   catch { throw new Error('router_host_policy_invalid'); }
   // Validation computes defaults for runtime use; retain omission in persisted config.
   for (const field of ROUTER_HOST_POLICIES) if (!Object.hasOwn(authority, field)) delete validated[field];
-  const { [SCHEDULING_PLUGIN_ID]: generatedScheduling, ...generated } = fragment.plugins.entries;
+  const { [SCHEDULING_PLUGIN_ID]: generatedScheduling, [PARTICIPATION_PLUGIN_ID]: _participation, ...generated } = fragment.plugins.entries;
   Object.assign(out.plugins.entries, generated, {
     'rein-router': { ...fragment.plugins.entries['rein-router'], config: validated },
   });
@@ -162,7 +165,7 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   const derived = splitEntries({ enabled: true, config: validated });
   if (!derived[SCHEDULING_PLUGIN_ID] && generatedScheduling) derived[SCHEDULING_PLUGIN_ID] = generatedScheduling.config;
   for (const id of [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]) {
-    if (Object.hasOwn(out.plugins.entries, id) || !derived[id]) continue;
+    if (Object.hasOwn(out.plugins.entries, id) || !derived[id] || out.plugins.deny?.includes(id)) continue;
     out.plugins.entries[id] = splitEntry(structuredClone(derived[id]));
     if (out.plugins.allow !== undefined && !out.plugins.allow.includes(id)) out.plugins.allow.push(id);
     const loaded = out.plugins.load.paths.some(path => path.replace(/\/+$/, '').endsWith(`/${id}`));

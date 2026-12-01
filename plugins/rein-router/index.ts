@@ -12,7 +12,8 @@ import { configuredSchedulingChannels, enabledSlackScheduling } from '@rein-prot
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
 import { createCronCreationFallback, createParticipationFallback, createWildcardAdmissionFallback,
-  deprecatedParticipationScopes, workspaceScopeAccounts } from './scheduling-fallback.mjs';
+  participationScopes, workspaceScopeAccounts } from './scheduling-fallback.mjs';
+import { configuredParticipationScopes } from '@rein-protocol/router-config/host-config';
 
 export default definePluginEntry({
   id: 'rein-router', name: 'Nori Router',
@@ -60,9 +61,11 @@ export default definePluginEntry({
     api.on('before_agent_run', createWildcardAdmissionFallback(
       host => workspaceScopeAccounts(configuredSchedulingChannels(host), config.trustedSlackChannels),
       () => api.runtime?.config?.current?.() ?? api.config, { warn }), { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-    const participation = createParticipationFallback(deprecatedParticipationScopes(config.participation), { warn,
-      isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) });
-    if (participation) api.on('reply_dispatch', participation, { priority: 199, eligibleDispatchKinds: ['agent', 'acp'] });
+    // Scopes are re-read on every message: the deprecated router copy plus the participation entry's own policy.
+    api.on('reply_dispatch', createParticipationFallback(() => participationScopes(config.participation,
+      { enabled: true, channels: configuredParticipationScopes(api.runtime?.config?.current?.() ?? api.config) }), { warn,
+      isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) }),
+    { priority: 199, eligibleDispatchKinds: ['agent', 'acp'] });
     bindRouterLifecycle(router, { events: api.runtime.events, lifecycle: api.lifecycle });
     if (usage) {
       if (api.lifecycle.onDispose) api.lifecycle.onDispose(() => usage.close());

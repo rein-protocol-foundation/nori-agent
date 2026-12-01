@@ -17,3 +17,17 @@ export function routerAllowsPaidJev(host) {
   const entry = host?.plugins?.entries?.[ROUTER_CONFIG_PLUGIN_ID];
   return entry?.enabled === true && entry.config?.enabled === true && entry.config.decision?.allowPaidJev === true;
 }
+
+/** Plugin entry that owns the Slack participation policy (split from rein-router in #264). */
+export const PARTICIPATION_CONFIG_PLUGIN_ID = 'rein-slack-participation';
+
+/**
+ * The participation owner's enabled policy scopes, whether or not its entry is enabled. rein-router keeps
+ * passive turns silent in these channels while the participation gate does not run, so a policy that
+ * relies on native `requireMention: false` never answers every message. Unvalidated operator input.
+ * @returns {unknown[]}
+ */
+export function configuredParticipationScopes(host) {
+  const policy = host?.plugins?.entries?.[PARTICIPATION_CONFIG_PLUGIN_ID]?.config?.policy;
+  return policy?.enabled === true && Array.isArray(policy.channels) ? policy.channels : [];
+}

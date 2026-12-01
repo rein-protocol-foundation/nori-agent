@@ -53,6 +53,9 @@ export function migrateRouterSplit(host, root) {
   const out = structuredClone(host);
   const router = host?.plugins?.entries?.[ROUTER_PLUGIN_ID];
   if (!router) throw new Error('router_split_no_router_entry');
+  // OpenClaw resolves a per-plugin `llm` policy by plugin id; copying it silently would change who it
+  // limits. Refuse so the operator decides (the live entry has none).
+  if (Object.hasOwn(router, 'llm')) throw new Error('router_split_llm_policy_unhandled');
   const routerPath = (host.plugins.load?.paths ?? []).find(path => path.replace(/\/+$/, '').endsWith(`/${ROUTER_PLUGIN_ID}`));
   const pluginRoot = routerPath ? resolve(routerPath, '..') : join(root, 'plugins');
   for (const [id, entryConfig] of Object.entries(splitEntries(router))) {

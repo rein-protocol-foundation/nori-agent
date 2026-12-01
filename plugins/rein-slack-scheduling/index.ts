@@ -26,9 +26,15 @@ export default definePluginEntry({
       const now = host();
       if (cached.host !== now) {
         let next: typeof config;
-        // Development channels that no longer validate grant nothing (fail closed).
-        try { next = validateSchedulingConfig(api.pluginConfig, enabledDevelopmentChannels(now)); }
-        catch { next = validateSchedulingConfig(api.pluginConfig, []); }
+        // Development channels that no longer validate, or fail the same host safety checks as at
+        // registration, grant nothing (fail closed).
+        try {
+          next = validateSchedulingConfig(api.pluginConfig, enabledDevelopmentChannels(now));
+          assertTrustedSlackRuntime(next, now, 'rein_slack_scheduling_runtime_invalid');
+        } catch {
+          api.logger.warn('rein_slack_scheduling_development_channels_refused the current development channels failed validation or the trusted Slack host checks; scheduling uses none of them.');
+          next = validateSchedulingConfig(api.pluginConfig, []);
+        }
         cached = { host: now, config: next };
       }
       return cached.config;

@@ -10,8 +10,10 @@
 // the dispatch before the fallback runs, so nothing is refused twice. Configuration and process-wide
 // announcements are never trusted for this.
 //
-// The pass never lives on `ctx` or the event: it is a module-private WeakMap entry keyed by the host's
-// `ctx` object, so no model output, tool argument, message text or event field can set or forge it. An
+// The pass never lives on `ctx` or the event: it is an entry in a WeakMap keyed by the host's `ctx`
+// object, held under a registered symbol on globalThis. No model output, tool argument, message text or
+// event field can set or forge it. Other in-process plugin code could, as it could any host state; the
+// gateway trusts the plugins it loads. An
 // owner records it only after its decision returned; an owner that throws or times out records nothing.
 //
 // Plugins run in one JavaScript realm in the gateway process (OpenClaw loads them in-process with jiti,

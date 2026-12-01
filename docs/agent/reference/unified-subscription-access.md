@@ -370,7 +370,7 @@ the router fallback's workspace scopes. A Console change takes effect without a 
 | --- | --- | --- |
 | `before_tool_call` 109 | rein-slack-scheduling's cron gate (110) did not run for this call | The pre-split ingress with no trusted channel: every cron/automation `add` or `update` (except disable-only) is refused, for every agent and through the Tool Search dispatcher. Reads and other actions pass. |
 | `before_agent_run` 109 | An account has a configured workspace (`*`) scope (rein-slack-scheduling's own list, enabled or not, or the deprecated router copy) and rein-slack-scheduling did not check this turn under its own workspace scope (for example its `hooks.allowConversationAccess` is missing) | Unverified wildcard Slack turns for that account are refused with `rein_scheduler_membership_required`. Stricter than before the split: the live membership check is unavailable, so the turn is refused instead of checked. Explicit channels keep native admission. |
-| `reply_dispatch` 199 | The deprecated router `participation` is enabled and rein-slack-participation did not decide this message in its own scope | Unmentioned ordinary messages there are silenced, as the policy does when its Jev decision is unavailable. Mentions, replies to the bot and commands keep native handling. |
+| `reply_dispatch` 199 | The message is in an enabled participation scope (the deprecated router copy or rein-slack-participation's own policy, enabled or not) and rein-slack-participation did not decide it in its own scope | Unmentioned ordinary messages there are silenced, as the policy does when its Jev decision is unavailable. Mentions, replies to the bot and commands keep native handling. |
 
 The router logs `rein_router_scheduling_absent` (scheduling not enabled at registration, or a fallback
 refusal) and `rein_router_participation_absent`. A Console publish on a host without the new entries
@@ -388,7 +388,10 @@ adds the two allow ids, load paths and entries derived from the router's existin
 rein-router entry byte-for-byte unchanged. Because OpenClaw 2026.11.13 treats an unavailable load path or
 unknown plugin entry as a warning, the migrated config can be installed before the new release: the
 previous release keeps running participation and scheduling from the router's fields. Installing it
-hot-reloads plugins (`reloadPlugins`, `disposeMcpRuntimes`) without restarting the process. Roll back by
+hot-reloads plugins (`reloadPlugins`, `disposeMcpRuntimes`) without restarting the process.
+While the deprecated router copies exist, the router's fallbacks also honour them, so narrowing a scope
+or removing a workspace scope in a new entry must remove the deprecated router copy in the same change;
+otherwise the stale copy keeps that scope refused or silent (fail closed). Roll back by
 reverting the code first and then restoring the config backup; restoring the pre-migration config under
 the new release turns participation and scheduling off.
 

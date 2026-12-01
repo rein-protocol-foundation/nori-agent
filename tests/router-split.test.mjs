@@ -250,3 +250,9 @@ test('cron ingress reads trusted and development channels on every call when giv
   ingress.observe({}, { ...ctx, runId: 'r2' });
   assert.equal((await ingress.beforeToolCall(add, { ...tool, runId: 'r2' }))?.block, true, 'revoked channel is refused');
 });
+
+test('migration refuses a router entry with a per-plugin llm policy instead of silently changing who it limits', () => {
+  const host = liveHost();
+  host.plugins.entries['rein-router'].llm = { allowedCompletionModels: ['x/y'] };
+  assert.throws(() => migrateRouterSplit(host, '/unused'), /router_split_llm_policy_unhandled/);
+});

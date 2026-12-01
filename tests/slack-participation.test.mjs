@@ -303,6 +303,5 @@ test('the participation plugin ships its modules and owns the policy schema; the
   const routerIndex = await readFile(new URL('index.ts', router), 'utf8');
   assert.doesNotMatch(routerIndex, /from '[^']*slack-participation/);
   // The router's only reply_dispatch is its fail-closed fallback for deprecated participation channels.
-  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]), ['participation']);
-  assert.match(routerIndex, /const participation = createParticipationFallback\(/);
+  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]), ['createParticipationFallback']);
 });

@@ -65,10 +65,10 @@ export function createWildcardAdmissionFallback(accountsFor, hostConfig, { warn 
   };
 }
 
-/** Participation scopes from the deprecated router `participation` value, when it is enabled. */
-export function deprecatedParticipationScopes(raw) {
-  if (!raw || typeof raw !== 'object' || raw.enabled !== true || !Array.isArray(raw.channels)) return [];
-  return raw.channels.filter(scope => scope && ['accountId', 'workspaceId', 'channelId', 'agentId'].every(key => typeof scope[key] === 'string'));
+/** Well-formed scopes from a raw participation policy (the deprecated router copy or the new entry's). */
+export function participationScopes(...policies) {
+  return policies.flatMap(raw => raw && typeof raw === 'object' && raw.enabled === true && Array.isArray(raw.channels) ? raw.channels : [])
+    .filter(scope => scope && ['accountId', 'workspaceId', 'channelId', 'agentId'].every(key => typeof scope[key] === 'string'));
 }
 
 const sameScope = (a, b) => a.accountId === b.accountId && a.workspaceId === b.workspaceId && a.channelId === b.channelId && a.agentId === b.agentId;
@@ -78,16 +78,16 @@ const sameScope = (a, b) => a.accountId === b.accountId && a.workspaceId === b.w
  * router's participation policy governed unmentioned messages in its channels, which run with native
  * `requireMention: false`. Unless rein-slack-participation decided this message itself, an unmentioned
  * ordinary message there is silenced exactly as the policy does when its Jev decision is unavailable;
- * explicit mentions, replies to the bot and commands keep native handling. `null` without such scopes.
+ * explicit mentions, replies to the bot and commands keep native handling. `scopesFor()` is read on every
+ * message: the deprecated router copy plus rein-slack-participation's own enabled policy, enabled or not.
  */
-export function createParticipationFallback(scopes, { isNativeCommand = () => false, warn = () => {} } = {}) {
-  if (!scopes.length) return null;
-  const report = once(() => warn('rein_router_participation_absent rein-slack-participation has not registered; rein-router keeps unmentioned messages silent in the configured participation channels until it does.'));
+export function createParticipationFallback(scopesFor, { isNativeCommand = () => false, warn = () => {} } = {}) {
+  const report = once(() => warn('rein_router_participation_absent rein-slack-participation did not decide this message; rein-router keeps unmentioned messages silent in the configured participation channels until it does.'));
   return async (event, context) => {
     const ctx = event?.ctx;
     if (event?.isTailDispatch || ctx?.Provider !== 'slack' || ctx.Surface !== 'slack' || !['channel', 'group'].includes(ctx.ChatType)) return undefined;
     const target = { accountId: ctx.AccountId, workspaceId: ctx.GroupSpace, channelId: ctx.NativeChannelId, agentId: ctx.AgentId };
-    if (!scopes.some(scope => sameScope(scope, target))) return undefined;
+    if (!scopesFor().some(scope => sameScope(scope, target))) return undefined;
     if (takeGatePass('participation', context, gateKeys.participation(event))) return undefined;
     if (ctx.WasMentioned !== false || ctx.ExplicitlyMentionedBot === true ||
         (Array.isArray(ctx.ImplicitMentionKinds) && ctx.ImplicitMentionKinds.includes('reply_to_bot')) ||
