@@ -43,6 +43,10 @@ explicit user requests still apply. It governs repository development, not Nori'
   and dated verification/handoff notes in `docs/agent/verification/implementation-and-deployment.md` (maintaining its
   Chinese counterpart). Record task/PRD ID, status, owner, checks and results, blockers, and next step.
   Configuration-only work does not advance product milestones.
+- Write times in reports, status updates, handoffs and the token-usage line in Los Angeles time
+  (America/Los_Angeles), labeled PST or PDT as in effect on that date. Convert UTC from logs and APIs;
+  quoted raw logs or evidence excerpts may keep UTC. / 报告、进度更新、交接与 token 用量行中的时间
+  一律用洛杉矶时间，并按当日实际时区标注 PST 或 PDT；日志与接口中的 UTC 须换算，原样引用的日志或证据摘录可保留 UTC。
 - Never claim completion without relevant verification. State failed, skipped, and pending checks
   explicitly. Keep external sends, publishing, and deployment within explicit user authorization.
 
@@ -54,7 +58,7 @@ explicit user requests still apply. It governs repository development, not Nori'
 
 默认只附一行简报，使用当前用户请求或委派任务的语言（无明确语言时用英语）：
 
-`Token 用量（本任务）：输入 <n> / 缓存 <n，输入子集> / 输出 <n> / 总计 <n>；截至 <usage 时间戳>，不含最终回复。`
+`Token 用量（本任务）：输入 <n> / 缓存 <n，输入子集> / 输出 <n> / 总计 <n>；截至 <usage 时间戳，洛杉矶时间并标注 PST/PDT>，不含最终回复。`
 
 无法分离历史任务时，标为「会话累计，非本任务用量」，展示已知数字，不冒充任务增量。
 字段缺失时只将该项标为「不可用」并简述原因；只有来源明确记录为零时才填零。

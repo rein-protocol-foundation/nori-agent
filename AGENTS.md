@@ -8,5 +8,6 @@
 | 🔐 Handling data / 处理数据 | Keep secrets, real member records and runtime memory out of Git. Develop against synthetic fixtures. / 凭证、真实成员记录与运行记忆不得提交到 Git，开发使用合成样例。 |
 | 🧩 Extending OpenClaw / 扩展运行时 | Use public SDK interfaces. Keep the upstream submodule read-only. / 使用公共 SDK 接口，上游子模块只读。 |
 | ✅ Handing off / 交接 | Record checks, failures and remaining acceptance work. Follow the full policy for dated records and token reporting. / 记录验证、失败项及待验收事项，依完整规则维护交接与用量记录。 |
+| 🕒 Reporting times / 报告时间 | Write times in task reports, status updates, handoffs and token-usage lines in Los Angeles time (America/Los_Angeles), labeled PST or PDT as in effect on that date, not UTC. Convert UTC from logs and APIs; raw log or evidence excerpts may keep their original UTC. / 任务报告、进度更新、交接及 token 用量行中的时间一律使用洛杉矶时间（America/Los_Angeles），按当日实际时区标注 PST 或 PDT，不用 UTC；日志与接口中的 UTC 时间须换算，原始日志或证据摘录可保留原有 UTC。 |
 
 Runtime policy lives in the agent workspace. Live account operations, external sends and deployment require explicit authorization. / 运行策略位于 Agent 工作区。操作真实账号、对外发送与部署均须明确授权。
