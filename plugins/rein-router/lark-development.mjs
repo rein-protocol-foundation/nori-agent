@@ -1,4 +1,5 @@
 import { isLarkChatId, isLarkSenderId, resolveLarkGroupTurn } from './scoped-policy.mjs';
+import { isDispatchEnvelope } from './tool-search-dispatch.mjs';
 
 const accounts = { 'lark-internal': 'main', 'lark-community': 'nori-community' };
 export const LARK_DEVELOPMENT_AGENT = 'nori-development';
@@ -117,7 +118,7 @@ export function larkDevelopmentTool(groupId, host, event, ctx, source) {
   if (!groupId || (!peerPattern.test(ctx.sessionKey ?? '') &&
       !(ctx.requester?.channel === 'feishu' && !/^agent:nori-development:subagent:/.test(ctx.sessionKey ?? ''))))
     return;
-  const compact = event.toolName === 'tool_call';
+  const compact = isDispatchEnvelope(event);
   const name = compact && typeof event.params?.id === 'string'
     ? event.params.id.replace(/^openclaw:core:/, '') : event.toolName;
   if (statusTools.includes(name)) return;

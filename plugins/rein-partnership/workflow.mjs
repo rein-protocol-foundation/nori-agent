@@ -10,7 +10,9 @@ const text = (value, max) => typeof value === 'string' && value.trim().length > 
 const email = value => typeof value === 'string' && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(value) && value.length <= 254;
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const result = details => ({ content: [{ type: 'text', text: JSON.stringify(details) }], details });
-const unwrap = event => event.toolName === 'tool_call'
+// The compact Tool Search dispatcher: `tool_call` through OpenClaw 2026.9, `dispatch_action` from 2026.11.
+const DISPATCH_TOOL_NAMES = new Set(['tool_call', 'dispatch_action']);
+const unwrap = event => DISPATCH_TOOL_NAMES.has(event.toolName)
   ? { name: event.params?.id?.replace(/^openclaw:core:/, ''), params: event.params?.args } : { name: event.toolName, params: event.params };
 const finalStates = new Set(['cancelled', 'accepted', 'unknown', 'blocked', 'resuming', 'dispatching', 'expired', 'superseded', 'preparing', 'pending_preview']);
 

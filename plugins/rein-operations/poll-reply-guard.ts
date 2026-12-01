@@ -98,6 +98,7 @@ import type {
   PluginHookReplyPayloadSendingResult,
   PluginHookToolContext,
 } from 'openclaw/plugin-sdk/plugin-entry';
+import { DISPATCH_TOOL_NAMES, isDispatchToolName } from './tool-search-dispatch.ts';
 
 /** The result tool this guard observes and may rewrite the reply of. */
 export const POLL_RESULT_GUARD_TOOL_NAME = 'rein_poll_result';
@@ -108,6 +109,11 @@ export const POLL_RESULT_GUARD_TOOL_NAME = 'rein_poll_result';
  * itself.
  */
 export const TOOL_SEARCH_DISPATCHER_TOOL_NAME = 'tool_call';
+/**
+ * Both names the host reports for that dispatcher: `tool_call` through OpenClaw 2026.9 and
+ * `dispatch_action` from 2026.11. The matcher admits both and both are unwrapped the same way.
+ */
+export const TOOL_SEARCH_DISPATCHER_TOOL_NAMES = Object.freeze([...DISPATCH_TOOL_NAMES]);
 /**
  * The governance tools that close a run once they are observed in it. A run that read a round result and
  * then wrote through one of these is delivering that write's outcome, so its remembered sentence is
@@ -132,7 +138,7 @@ export const POLL_REPLY_GUARD_WRITE_TOOL_NAMES = Object.freeze([
 export const POLL_REPLY_GUARD_TOOL_NAMES = Object.freeze([
   POLL_RESULT_GUARD_TOOL_NAME,
   ...POLL_REPLY_GUARD_WRITE_TOOL_NAMES,
-  TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+  ...TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
 ]);
 /** The one transport surface this guard rewrites on. */
 export const POLL_GUARD_CHANNEL = 'slack';
@@ -252,6 +258,7 @@ const UNCONFIRMED_RULE_PHRASE = '尚未确认';
 const IMPLEMENTATION_TERMS = Object.freeze([
   'rein_',
   'tool_call',
+  'dispatch_action',
   'narration',
   'delivery',
   'model_relayed',
@@ -438,7 +445,7 @@ const readAnswer = (result: unknown): Record<string, unknown> | null => {
  * from it, when the observation is a Tool Search dispatch.
  *
  * On a live Gateway the result tool and the clearing writes run through Tool Search: the host
- * exposes one outer dispatcher literally named `tool_call`, and the guest runs inside it. The outer
+ * exposes one outer dispatcher named `tool_call` (`dispatch_action` from OpenClaw 2026.11), and the guest runs inside it. The outer
  * event's `toolName` is therefore the dispatcher's, and the model-authored `params` may name any tool
  * at all, so the identity of what ran is taken only from the host's own body. That body is
  * `{ ...controlResult, details: callResult }`, and `callResult` is
@@ -724,7 +731,7 @@ export function createPollReplyGuard(options?: PollReplyGuardOptions): PollReply
       // ran is read from the host's own envelope. `params.id` is deliberately never consulted: the
       // model writes it, and a spoofed id must not be able to arm or clear the guard.
       const dispatched =
-        observedToolName === TOOL_SEARCH_DISPATCHER_TOOL_NAME
+        isDispatchToolName(observedToolName)
           ? unwrapToolSearchDispatch(event.result)
           : null;
       const toolName = dispatched ? dispatched.toolName : observedToolName;

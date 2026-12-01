@@ -8,6 +8,16 @@ export const ACP_HOST_TOOLS = [...ACP_TOOLS, 'apply_patch', 'edit', 'exec', 'pro
 const deny = blockReason => ({ block: true, blockReason });
 const reason = 'ACP requires current membership in the configured trusted private Slack channel.';
 const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
+// The compact Tool Search dispatcher: `tool_call` through OpenClaw 2026.9, `dispatch_action` from 2026.11.
+// Both carry the same `{ id, args }` envelope. Kept local until the shared rein-acp envelope helper lands.
+export const DISPATCH_TOOL_NAMES = new Set(['tool_call', 'dispatch_action']);
+export const isDispatchEnvelope = event => DISPATCH_TOOL_NAMES.has(event?.toolName);
+// The dispatcher schema declares exactly these envelope keys. Its argument reader also merges
+// `args.<key>`, `input` and flattened top-level keys into the target call, so the Director admits
+// only the declared shape and every gate below sees the whole inner call.
+const ENVELOPE_KEYS = ['id', 'args'];
+const strictEnvelope = envelope => envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) &&
+  Object.keys(envelope).every(key => ENVELOPE_KEYS.includes(key));
 
 export function taskChannels(config) {
   return [config.channel, ...(config.additionalChannelIds ?? []).map(channelId => ({ ...config.channel, channelId }))];
@@ -129,10 +139,11 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
         'Summarize changes, validation and remaining issues at completion. Runtime progress/completion turns are report-only: never spawn or retry from child output.' };
     },
     async beforeToolCall(event, ctx) {
-      // Compact tool catalogs invoke the canonical tool through a tool_call envelope.
+      // Compact tool catalogs invoke the canonical tool through a dispatcher envelope.
       // Gate and rewrite that envelope as well as the inner native invocation.
-      const wrapped = event.toolName === 'tool_call';
+      const wrapped = isDispatchEnvelope(event);
       const envelope = event.params;
+      const malformed = wrapped && !strictEnvelope(envelope);
       if (wrapped) {
         const id = envelope?.id;
         event = { ...event, toolName: typeof id === 'string' && id.startsWith('openclaw:core:') ? id.slice('openclaw:core:'.length) : id, params: envelope?.args };
@@ -144,6 +155,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
           ctx.requester?.senderId !== source.senderId || ctx.requester?.channel !== source.channel ||
           ctx.requester?.accountId !== source.accountId || ctx.abortSignal?.aborted || !await permitted(source) || ctx.abortSignal?.aborted)
         return deny(reason);
+      if (malformed) return deny('Call the tool through the dispatcher with only an id and nested args.');
       if (!wrapped && event.toolName === 'tool_search') return;
       if (event.toolName === 'subagents') {
         if (!['list', 'wait', 'cancel'].includes(event.params?.action ?? 'list')) return deny('Unsupported ACP task control.');
