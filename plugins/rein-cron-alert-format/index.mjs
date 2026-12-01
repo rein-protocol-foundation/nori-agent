@@ -26,7 +26,7 @@ export function formatCronAlert(event, context, channelId) {
       return [`开始时间：${escape(time)}`];
     }
     if (line.startsWith('Inspect: ')) return []; // Stable dashboard link below.
-    if (line.startsWith('Cause: ')) return [`**失败原因**\n${escape(line.slice(7))}`];
+    if (line.startsWith('Cause: ')) return [`**${skipped ? '跳过原因' : '失败原因'}**\n${escape(line.slice(7))}`];
     return [escape(line)];
   });
   return {content: [`**${title}**`, `**${escape(name)}**`,

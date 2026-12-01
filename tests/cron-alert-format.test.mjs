@@ -46,6 +46,9 @@ test('2026.10+ native failure text is formatted: first failure, repeat failures 
   }, context, channelId).content;
   assert.match(skipped, /测试通知 · 已跳过/);
   assert.match(skipped, /连续跳过 2 次/);
+  const skipCause = formatCronAlert({ ...event, content: 'Automation "fixture-review" skipped\nCause: overlap' }, context, channelId).content;
+  assert.match(skipCause, /跳过原因/);
+  assert.doesNotMatch(skipCause, /失败原因/);
   const bare = formatCronAlert({ ...event, content: 'Automation "fixture-review" failed' }, context, channelId).content;
   assert.match(bare, /连续失败 1 次/);
   assert.ok(bare.split('\n').includes(historyLink));
