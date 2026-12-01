@@ -185,6 +185,67 @@ test('#329 a steered non-requester gets exactly one notice; people whose message
   assert.deepEqual(h.sends.map(send => send.text.slice(0, 11)), ['<@UBOB0001>'], 'exactly one notice, for the steered person only');
 });
 
+test('#329 a collected follow-up turn without a sender cancels every pending notice in the session (fail-safe miss)', async () => {
+  const h = harness();
+  await h.start(announce);
+  await h.advance(5); h.steered.reachedDispatch(dispatched('UBOB0001')); h.steered.reachedDispatch(dispatched('UCAROL01'));
+  assert.equal((await h.runtime.beforeToolCall(stop, toolCtx())).block, true);
+  assert.equal(h.steered.pendingCount(), 2);
+  h.end(announce);
+  // 11.13 queue/drain.ts resolveCollectedRun: one user turn for several senders, with no sender.
+  await h.start({ ...humanTurn('collected-run'), senderId: undefined, channelContext: undefined });
+  assert.equal(h.steered.pendingCount(), 0);
+  await h.advance(STEERED_NOTICE_MAX_MS);
+  assert.equal(h.sends.length, 0);
+  // A sender-less host event turn (not trigger user) cancels nothing.
+  const other = harness();
+  await other.start(announce);
+  await other.advance(5); other.steered.reachedDispatch(dispatched('UBOB0001'));
+  await other.runtime.beforeToolCall(stop, toolCtx());
+  other.end(announce);
+  await other.start({ ...relay, runId: 'relay-after' });
+  assert.equal(other.steered.pendingCount(), 1);
+});
+
+// #363 may set messages.queue.allowCollaborativeSteering: false. Then 11.13 steers only the run's own requester:
+// another sender hits requester-mismatch and falls back to a queued follow-up (agent-runner-steer-adoption.ts,
+// collaborativeSteeringFallback defaults to follow-up). That follow-up is that person's own human turn.
+test('#329 with collaborative steering off, a queued non-requester gets no notice, even late or refused', async () => {
+  for (const variant of ['late', 'refused']) {
+    const h = harness();
+    await h.start(announce);
+    // Bob's stop reaches dispatch, but 11.13 queues it behind the announce run. The run refuses task
+    // control on its own (from child output), so Bob is a candidate until his own turn arrives.
+    await h.advance(5); h.steered.reachedDispatch(dispatched('UBOB0001'));
+    assert.equal((await h.runtime.beforeToolCall(stop, toolCtx())).block, true);
+    h.end(announce);
+    // Relay turns keep the session busy before his follow-up starts.
+    for (let i = 0; i < 3; i++) {
+      await h.advance(STEERED_NOTICE_QUIET_MS - 10_000);
+      const turn = { ...relay, runId: `relay-${variant}-${i}` };
+      await h.start(turn); await h.advance(5000); h.end(turn);
+    }
+    if (variant === 'refused') h.blocked.add('bob-followup');
+    await h.start(humanTurn('bob-followup', 'UBOB0001'));
+    await h.advance(STEERED_NOTICE_MAX_MS);
+    assert.equal(h.sends.length, 0, variant);
+  }
+});
+
+test('#329 with collaborative steering off, the requester\'s own steered request still gets exactly one notice', async () => {
+  const h = harness();
+  // Alice started the task; her stop matches the announce run's requester, so 11.13 still steers it.
+  await h.start(announce);
+  await h.advance(5); h.steered.reachedDispatch(dispatched('UALICE01'));
+  // Bob's message reaches dispatch too but is queued; his own turn will come.
+  h.steered.reachedDispatch(dispatched('UBOB0001'));
+  assert.equal((await h.runtime.beforeToolCall(stop, toolCtx())).block, true);
+  h.end(announce);
+  await h.start(humanTurn('bob-followup', 'UBOB0001')); h.end(humanTurn('bob-followup', 'UBOB0001'));
+  await h.advance(STEERED_NOTICE_MAX_MS);
+  assert.deepEqual(h.sends.map(send => send.text.slice(0, 11)), ['<@UALICE01>']);
+});
+
 test('#329 gateway_stop cancels pending notices; a restart loses them', async () => {
   const h = harness();
   await h.start(announce);

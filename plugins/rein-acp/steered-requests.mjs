@@ -96,7 +96,13 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
     },
     /** A human-shaped turn reached before_agent_run (admitted or refused): that person's message got its own turn. */
     humanTurn(ctx) {
-      if (humanShaped(ctx) && typeof ctx.sessionKey === 'string') drop(key(ctx.sessionKey, ctx.senderId));
+      if (typeof ctx?.sessionKey !== 'string') return;
+      if (humanShaped(ctx)) { drop(key(ctx.sessionKey, ctx.senderId)); return; }
+      // 11.13 drains queued follow-ups from several senders as one collected turn without a sender
+      // (queue/drain.ts resolveCollectedRun). It may carry any pending person's message, so it cancels every
+      // pending notice in that session: a fail-safe miss rather than a false notice.
+      if (ctx.trigger === 'user' && !ctx.inputProvenance && ctx.senderId === undefined)
+        for (const [id, item] of [...pending]) if (item.sessionKey === ctx.sessionKey) drop(id);
     },
     /** An admitted run of the controller agent started; `human` is a current trusted human turn. */
     runStarted(ctx, { human }) {

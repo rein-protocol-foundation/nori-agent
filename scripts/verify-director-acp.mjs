@@ -107,7 +107,8 @@ try {
   assert.ok(!evidence.contexts.some(x => x.tool && relays.some(relay => relay.runId === x.runId)), JSON.stringify(evidence.contexts));
   // #329: on 2026.11.13 ACP relay and completion-announce runs carry no sender in their hook context. Tool hooks
   // take ctx.requester.senderId from the same field (buildHarnessHostRequester), so a request steered into such a
-  // run cannot be attributed from the tool context; steered-request detection uses message_received instead.
+  // run cannot be attributed from the tool context; rein-acp records the sender from its lowest-priority
+  // reply_dispatch observer when the message reaches agent dispatch.
   const background = evidence.contexts.filter(x => !x.tool && (x.trigger === 'event' || x.inputProvenance?.kind === 'inter_session'));
   assert.ok(background.length, JSON.stringify(evidence.contexts));
   assert.ok(background.every(x => x.senderId === undefined), JSON.stringify(background));

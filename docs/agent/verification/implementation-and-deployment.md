@@ -11,8 +11,8 @@ Findings, from the 11.13 source at `v2026.11.13`:
   - the Slack thread matches;
   - the sender's requester principal equals the active run's (`session-controller.message-join.ts`).
 
-  Otherwise the message becomes a queued follow-up (`requester-mismatch` or authority/route changes), unless `allowCollaborativeSteering` is set, and we do not set it. Completion-announce and relay runs carry the spawning requester, so the same person's next message can be steered into them.
-- **What plugins see.** There is no `before_agent_run` and no new run. `message_received` fires at ingress for steered and queued messages alike. Tool hooks show the run's requester and no per-message provenance.
+  Otherwise the message becomes a queued follow-up (`requester-mismatch` or authority/route changes), unless `allowCollaborativeSteering` is on. 11.13 turns it on by default (`src/config/defaults.ts`), and our config leaves it unset, so any member's message can be steered. The steering decision itself is made after dispatch (`runActiveReplySteer`).
+- **What plugins see.** There is no `before_agent_run` and no new run. `message_received` fires at ingress for steered, queued and consumed messages alike. Background runs carry no sender in their hook context, so tool hooks show no requester sender and no per-message provenance. A steered message does reach `reply_dispatch`, which the current design observes.
 - **No plugin-level prevention.** `before_dispatch` can only consume a message, `queueMode` is a reserved session key, and there is no steering hook. Only the host setting `messages.queue.byChannel.slack: "followup"` changes it, for every Slack message; that is an owner decision.
 
 Decision (owner rule in effect until 09:00 PST; findings sent to the parent first): option 3, fail closed with a clear notice.
@@ -41,11 +41,11 @@ Remaining: live acceptance (the task's requester sends "stop" while its completi
 Review fixes (08:36–08:48 PST, independent review of `6594806`). Checks: `pnpm check` passed; `pnpm test` 2177 tests, 2145 passed, 0 failed, 32 skipped; `pnpm verify:plugin`, `pnpm verify:director-acp`, `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13.
 - **B1.** The fixed 15 s timer is replaced by session boundaries, as described above. The person's turn cancels the notice even when it is refused at `before_agent_run`. New tests cover a follow-up that starts 40 s+ later behind relay turns, and a refused follow-up.
 - **B2.** The notice goes through the host Slack adapter, not the managed-report `chat.postMessage` with `nori_task_report` metadata (decision under the owner's 01:22 rule).
-- **N1.** `verify-director-acp` asserts that 11.13 relay and announce runs carry no sender. Detection therefore uses `message_received`.
+- **N1.** `verify-director-acp` asserts that 11.13 relay and announce runs carry no sender. (Superseded: detection then used `message_received`; it now uses the `reply_dispatch` observer.)
 - **N2.** Only a refused stop/change/spawn/begin leads to a notice.
 - **N3.** Pending notices expire after 30 minutes, and `gateway_stop` cancels them.
 - **N4.** A restart loses pending notices.
-- **N5.** The registration test covers `observe`, `humanTurn`, `runStarted`, `runEnded`, `gateway_stop` and the adapter send. The timer tests advance time in order. The session-boundary guards were mutation-checked.
+- **N5.** The registration test covers `observe` (superseded by `reachedDispatch`), `humanTurn`, `runStarted`, `runEnded`, `gateway_stop` and the adapter send. The timer tests advance time in order. The session-boundary guards were mutation-checked.
 - **N6.** `wake-guard.mjs` is added to the package files, with a test that every relative module reachable from `index.ts` is listed.
 - **N7.** The refusal text says "the task requester".
 
@@ -65,6 +65,15 @@ Third review fixes (09:05–09:15 PST, review of `dc92b00`, coordinator decision
 - **N1.** Flow-source requesters are no longer used.
 - **N2.** Records are memory-only and expire after an hour; pending notices expire after 30 minutes.
 - **N3, correcting the second round's note.** On main, `after_tool_call` was registered once. Only `gateway_stop` was doubled, introduced at `3f04be5`. The real host appends and runs every handler, so nothing was dropped in production; only the test fixture, which keeps one handler per hook, was affected. `after_tool_call` and `message_received` are back to main's registrations, and `gateway_stop` is a single handler.
+
+Fourth round (09:20–09:33 PST, after approval of `6fd1ec6`). Checks: `pnpm check` passed; `pnpm test` 2189 tests, 2157 passed, 0 failed, 32 skipped; `pnpm verify:plugin`, `pnpm verify:director-acp`, `pnpm verify:slack-task-loop` and `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` passed on 11.13.
+- Rebased onto `origin/main` as one commit (the review rounds were squashed). The record conflicts kept both sides' entries.
+- The reviewer confirmed in the 11.13 source that steering is decided after dispatch (`runActiveReplySteer`), so a steered message reaches the observer.
+- **Mixed-sender batch.** 11.13 drains queued follow-ups from several senders as one collected turn with no sender (`queue/drain.ts` `resolveCollectedRun`). A `trigger: "user"` turn with no provenance and no sender now cancels every pending notice in its session, a fail-safe miss. This is tested and mutation-checked.
+- An explicit `/steer <text>` is excluded as a command and gets no notice (fail-safe miss); this is documented.
+- **`allowCollaborativeSteering: false` (#363).** Other senders are queued and cancel their own notice even when their turn is late or refused; the requester's steered request gets one notice. Both are tested. `collaborativeSteeringFallback: "reject"` would give a refused sender both the host refusal and the notice; this is not configured and is documented.
+- **Native composition.** `tests/fixtures/router-split-composition-native.ts` now runs rein-acp's observer, registered with the priority and kinds read from `index.ts` and using the real handler, together with the real participation, router fallback and rein-run-stop logic on OpenClaw's hook runner. A participation-silenced message and `@Nori stop` never reach it; a mention does, and it runs last.
+- Corrected in place: the stale statements about `allowCollaborativeSteering`, the requester carried by relay runs, the tool-hook requester and `message_received` detection; also the `verify-director-acp` comment.
 
 ## December 1, 2026 (PST) · rein-router split into routing, Slack participation and Slack scheduling (#264)
 

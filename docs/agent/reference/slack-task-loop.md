@@ -116,7 +116,10 @@ stops at the first claim. So these are never recorded:
 
 Native and text slash commands reach dispatch but are resolved without an agent turn. They are excluded
 by the host's own classification: `CommandTurn`/`CommandSource`, and the SDK's `hasControlCommand`.
+An explicit `/steer <text>` is therefore excluded as a command and gets no notice (a fail-safe miss).
 Identity comes only from host fields (`SenderId`, provider, account, channel, session), never from text.
+A collected follow-up turn that 11.13 drains from several senders carries no sender
+(`queue/drain.ts`); it cancels every pending notice in that session, so the case is a fail-safe miss.
 
 **Notice.** When task control a person would ask for (`rein_task` stop/change, an ACP spawn,
 `rein_continuation` begin/stop/change) is refused in a non-human run, every person whose message reached
@@ -131,6 +134,16 @@ retry or report it, and names nobody. The notice decision uses session boundarie
   - 11.13 runs no `message_sending` hook for adapter sends.
   - Slack ingress drops the bot's own messages, so the notice starts no run, wake or model turn.
 - Without an idle window within 30 minutes, the notice is dropped and logged.
+
+**With `messages.queue.allowCollaborativeSteering: false` (#363).** 11.13 then steers only the run's own
+requester. Another sender gets `requester-mismatch`, and with the default `collaborativeSteeringFallback`
+the message becomes a queued follow-up (`agent-runner-steer-adoption.ts`). The current WebUI-admin and
+channel-owner exception still applies. A queued sender is still recorded at dispatch, but their own
+follow-up turn cancels the notice, even when it runs late behind relay turns or is refused at
+`before_agent_run`. The requester's own steered request still gets one notice; tests cover both modes.
+
+If `collaborativeSteeringFallback: "reject"` were set, 11.13 would answer the refused sender itself. That
+person would also get the resend notice. This is not configured, and it is documented here as a limit.
 
 Notices are limited to one per person per run. Records are memory-only and expire after an hour
 (pending notices after 30 minutes); `gateway_stop` cancels them, and a restart loses them.

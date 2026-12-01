@@ -11,8 +11,8 @@
   - Slack 线程一致；
   - 发送者的请求人主体与活动 run 的相同（`session-controller.message-join.ts`）。
 
-  否则消息成为排队的后续消息（`requester-mismatch`，或权限/路由变化），除非设置了 `allowCollaborativeSteering`，而我们没有设置。完成通告和转发 run 带着发起任务的请求人，因此同一个人的下一条消息可能被转入其中。
-- **插件能看到什么。** 没有 `before_agent_run`，也没有新 run。`message_received` 在接入时触发，转入和排队的消息都一样。工具 hook 中只有 run 的请求人，没有逐条消息的来源。
+  否则消息成为排队的后续消息（`requester-mismatch`，或权限/路由变化），除非 `allowCollaborativeSteering` 处于开启状态。11.13 默认开启它（`src/config/defaults.ts`），而我们的配置没有设置，因此任何成员的消息都可能被转入。是否转入在分发之后才决定（`runActiveReplySteer`）。
+- **插件能看到什么。** 没有 `before_agent_run`，也没有新 run。`message_received` 在接入时触发，转入、排队和被吞掉的消息都一样。后台 run 的 hook 上下文不带发送者，因此工具 hook 中没有请求人的发送者，也没有逐条消息的来源。被转入的消息确实会到达 `reply_dispatch`，当前设计正是观察这一点。
 - **插件无法阻止转入。** `before_dispatch` 只能吞掉消息，`queueMode` 是保留的会话键，也没有转入 hook。只有宿主配置 `messages.queue.byChannel.slack: "followup"` 能改变这一行为，但会影响所有 Slack 消息，需负责人决定。
 
 决定（依据有效期至 09:00 PST 的负责人规则，调查结论已先报告上级）：选方案 3，失败即关闭并给出明确提示。
@@ -41,7 +41,7 @@
 评审修正（08:36–08:48 PST，针对 `6594806` 的独立评审）。验证：`pnpm check` 通过；`pnpm test` 共 2177 项，2145 通过，0 失败，32 跳过；`pnpm verify:plugin`、`pnpm verify:director-acp`、`pnpm verify:slack-task-loop` 与 `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` 在 11.13 上通过。
 - **B1.** 固定的 15 秒计时改为上文所述的会话边界判断。此人的轮次即使在 `before_agent_run` 被拒，也会取消提示。新增测试覆盖两种情况：排在转发轮次之后、晚 40 秒以上才开始的后续消息；被拒的后续消息。
 - **B2.** 提示改经宿主 Slack 适配器发送，不再使用带 `nori_task_report` 元数据的受管报告 `chat.postMessage`（依据负责人 01:22 规则所做的决定）。
-- **N1.** `verify-director-acp` 断言 11.13 的转发和通告 run 不带发送者，因此检测改用 `message_received`。
+- **N1.** `verify-director-acp` 断言 11.13 的转发和通告 run 不带发送者。（已被取代：当时检测改用 `message_received`，现在改用 `reply_dispatch` 观察者。）
 - **N2.** 只有被拒的 stop/change/spawn/begin 才会触发提示。
 - **N3.** 待发提示 30 分钟后过期，`gateway_stop` 会取消它们。
 - **N4.** 重启会丢失待发提示。
@@ -65,6 +65,15 @@
 - **N1.** 不再使用 Flow 来源请求人。
 - **N2.** 记录只在内存中，一小时后过期；待发提示 30 分钟后过期。
 - **N3，更正第二轮的说明。** 在 main 上 `after_tool_call` 只注册了一次，重复注册的只有 `gateway_stop`，是在 `3f04be5` 引入的。真实宿主会追加并运行每个处理函数，所以生产环境没有丢失任何处理；只影响了每个 hook 只保留一个处理函数的测试 fixture。`after_tool_call` 和 `message_received` 已恢复为 main 的注册方式，`gateway_stop` 合并为单个处理函数。
+
+第四轮（09:20–09:33 PST，`6fd1ec6` 获批之后）。验证：`pnpm check` 通过；`pnpm test` 共 2189 项，2157 通过，0 失败，32 跳过；`pnpm verify:plugin`、`pnpm verify:director-acp`、`pnpm verify:slack-task-loop` 与 `verify-acp-settlement.mjs --flow-store=sqlite --slack-report-restart` 在 11.13 上通过。
+- 以单个提交变基到 `origin/main`（各轮评审提交已合并），记录文件的冲突保留了双方条目。
+- 评审人已在 11.13 源码中确认，是否转入在分发之后才决定（`runActiveReplySteer`），因此被转入的消息会到达观察者。
+- **多发送者合并批次。** 11.13 会把多个发送者排队的后续消息合并为一个不带发送者的集合轮次（`queue/drain.ts` 的 `resolveCollectedRun`）。现在一个 `trigger: "user"`、无来源、无发送者的轮次会取消该会话中所有待发提示，属于失败即放行的漏报。已有测试并做过变异检查。
+- 显式的 `/steer <text>` 被当作命令排除，不会收到提示（失败即放行的漏报），已写入文档。
+- **`allowCollaborativeSteering: false`（#363）。** 其他发送者会被排队，即使其轮次延迟或被拒，也会取消自己的提示；请求人被转入的请求仍收到一次提示。两者均有测试。若设置 `collaborativeSteeringFallback: "reject"`，被拒的发送者会同时收到宿主的拒绝回复和提示；该项未配置，已在文档中说明。
+- **原生组合测试。** `tests/fixtures/router-split-composition-native.ts` 现在在 OpenClaw 的 hook runner 上运行 rein-acp 的观察者，与真实的 participation、router 兜底和 rein-run-stop 逻辑组合。观察者的优先级和分发类型从 `index.ts` 读取，处理函数为真实实现。被 participation 静默的消息和 `@Nori stop` 都不会到达它；被提及的消息会到达，且它最后运行。
+- 原地更正：关于 `allowCollaborativeSteering`、转发 run 带请求人、工具 hook 中的请求人以及 `message_received` 检测的过时表述，以及 `verify-director-acp` 中的注释。
 
 ## 2026-12-01（PST）· rein-router 拆分为模型路由、Slack 参与对话和 Slack 调度（#264）
 

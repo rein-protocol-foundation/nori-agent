@@ -14,6 +14,10 @@ import schedulingEntry from '../../plugins/rein-slack-scheduling/index.ts';
 import { buildOpenClawFragment } from '../../plugins/rein-router/policy.mjs';
 import { createRestartResumeHolds } from '../../plugins/rein-router/restart-resume-holds.mjs';
 import { addSplitPlugin, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from '../../scripts/router-split-config.mjs';
+import { readFileSync } from 'node:fs';
+import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command-primitives-runtime.js';
+import { createRunStop } from '../../plugins/rein-run-stop/run-stop.mjs';
+import { createSteeredRequests } from '../../plugins/rein-acp/steered-requests.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const stateDir = mkdtempSync(join(tmpdir(), 'router-split-'));
@@ -332,5 +336,43 @@ console.log('PASS: a host without Slack or participation scopes gets no reply_di
   assert.deepEqual(both.calls.splice(0), [`reply_dispatch:${PARTICIPATION_PLUGIN_ID}:200`], 'participation silenced it; the router was not needed');
 }
 console.log('PASS: without the participation gate in the dispatch the router keeps unmentioned messages silent in the deprecated participation channels.');
+
+// 5. #329: rein-acp's steered-request observer, composed with the real participation, router fallback and
+//    rein-run-stop handlers on OpenClaw's own hook runner. It is registered exactly as rein-acp/index.ts does
+//    (priority and dispatch kinds read from that source) with the real steered-requests handler. It must not
+//    see a message participation silenced or rein-run-stop claimed, and must see one that reaches the agent.
+{
+  const index = readFileSync(join(root, 'plugins/rein-acp/index.ts'), 'utf8');
+  const registered = /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); \}, \{ priority: (-?\d+), eligibleDispatchKinds: \[([^\]]*)\] \}\)/.exec(index);
+  assert.ok(registered, 'rein-acp registers the reply_dispatch observer');
+  const steered = createSteeredRequests({ config: { channel: { ...scope, botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }, additionalChannelIds: [] },
+    send: async () => {}, setTimer: () => () => {} });
+  const observed: string[] = [];
+  const observer = { pluginId: 'rein-acp', hookName: 'reply_dispatch', priority: Number(registered[1]),
+    eligibleDispatchKinds: [...registered[2].matchAll(/'(\w+)'/g)].map(match => match[1]),
+    handler: (event: any) => { observed.push(event.ctx.MessageSid); return steered.reachedDispatch(event); } };
+  const runStop = createRunStop({ channels: ['slack'], isAbortRequestText: (text: string) => isAbortRequestText(text),
+    resolveActiveSessionId: () => 'active-session', abortRun: () => true, defer: () => {}, log: () => {} });
+  const stopHook = { pluginId: 'rein-run-stop', hookName: 'before_dispatch', priority: 1000, handler: runStop.beforeDispatch };
+  const generation = register(['rein-router', PARTICIPATION_PLUGIN_ID], variant(config => { config.plugins.entries['rein-router'].config.decision.allowPaidJev = false; }),
+    { with: [observer, stopHook] });
+  const hostCtx = () => ({ cfg: {}, dispatcher: { getQueuedCounts: () => ({ final: 0 }) }, recordProcessed() {}, markIdle() {}, abortSignal: new AbortController().signal });
+  const message = (extra: Record<string, unknown> = {}) => ({ ctx: { Provider: 'slack', Surface: 'slack', ChatType: 'channel', AccountId: 'default', GroupSpace: 'TFIXTURE1',
+    NativeChannelId: 'CFIXTURE1', ChatId: 'CFIXTURE1', AgentId: 'main', WasMentioned: false, CommandBody: 'anyone around?', MessageSid: '2000.001',
+    SenderId: 'UBOB0001', InboundAccessAuthorized: true, InboundEventKind: 'user_request', SessionKey: 'agent:main:slack:channel:cfixture1', ...extra },
+    sessionKey: 'agent:main:slack:channel:cfixture1' });
+  // A passive message participation keeps silent: claimed at 200, the observer never runs.
+  assert.equal((await generation.runner.runReplyDispatch(message() as never, hostCtx() as never))?.handled, true);
+  // "@Nori stop" during an active run: rein-run-stop claims it in before_dispatch, which ends the dispatch
+  // (dispatch-from-config.choose-route.ts), so reply_dispatch is never run for it.
+  const stopped = await generation.runner.runBeforeDispatch({ content: '<@UNORI001> stop', isGroup: true, channel: 'slack' } as never,
+    { channelId: 'slack', sessionKey: 'agent:main:slack:channel:cfixture1', senderId: 'UBOB0001', messageId: '2000.002' } as never);
+  assert.equal(stopped?.handled, true);
+  // A mention reaches the agent: participation and the router fallback decline, so the observer records it.
+  assert.equal(await generation.runner.runReplyDispatch(message({ WasMentioned: true, MessageSid: '2000.003', CommandBody: 'please stop the research' }) as never, hostCtx() as never), undefined);
+  assert.deepEqual(observed, ['2000.003']);
+  assert.ok(generation.calls.indexOf('reply_dispatch:rein-acp:-1001') > generation.calls.lastIndexOf('reply_dispatch:rein-router:199'), 'the observer runs last');
+}
+console.log('PASS: the steered-request observer sees only messages that reach the agent.');
 rmSync(stateDir, { recursive: true, force: true });
 console.log('PASS: router split composition.');
