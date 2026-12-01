@@ -2,6 +2,17 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readGatewayHeaderEvidence } from '../../plugins/rein-router/provenance.mjs';
+// Error class only; raw provider text can carry credentials and never enters evidence.
+const errorKind = value => {
+  const text = String(value ?? '');
+  if (!text) return null;
+  if (/\b(429|rate[ _-]?limit|too many requests)\b/i.test(text)) return 'rate_limit';
+  if (/\b(402|quota|allowance|insufficient|exhausted)\b/i.test(text)) return 'quota';
+  if (/\b(401|403|unauthori[sz]ed|forbidden|authentication)\b/i.test(text)) return 'auth';
+  if (/\b(timeout|timed out|abort)/i.test(text)) return 'timeout';
+  return 'other';
+};
+
 
 const MODEL = 'bailian-token-plan/qwen3.8-flash';
 const MARKER = 'REIN_BAILIAN_OWNER_CHECK';
@@ -69,8 +80,14 @@ export function registerOwnerProbe(api, { production, evidencePath, profilePaths
   api.on('agent_end', (event, ctx) => {
     if (ctx.sessionKey !== SESSION) return;
     const assistant = event.messages?.findLast(message => message?.role === 'assistant');
+    // OpenClaw 2026.11 may append one internal plan-completion-check follow-up after the
+    // delivered reply (attempt-stream-prepare.ts); record it and a bounded error head.
+    const completionCheck = (event.messages ?? []).some(message =>
+      message?.customType === 'openclaw.plan-completion-check' ||
+      JSON.stringify(message?.content ?? '').includes('Continue unfinished work from the current results'));
     save('terminal', { success: event.success === true && !event.error,
-      stopReason: ['stop', 'toolUse', 'error', 'aborted', 'length'].includes(assistant?.stopReason) ? assistant.stopReason : null });
+      stopReason: ['stop', 'toolUse', 'error', 'aborted', 'length'].includes(assistant?.stopReason) ? assistant.stopReason : null,
+      completionCheck, errorKind: errorKind(assistant?.errorMessage ?? event.error) });
   });
   api.registerTool({ contextVersion: 2, create(ctx) {
     return { name: 'rein_probe_echo', label: 'Read-only acceptance echo',

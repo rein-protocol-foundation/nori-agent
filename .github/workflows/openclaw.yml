@@ -152,8 +152,6 @@ jobs:
       - name: Verify native managed Magpie lifecycle without inference
         run: pnpm verify:subscriptions:managed
       - name: Verify managed Magpie inference and tool continuation with synthetic upstream
-        # Known on OpenClaw 2026.11.13: tracked in #319 (#295); remove when fixed.
-        continue-on-error: true
         env:
           REIN_RUN_NATIVE_BAILIAN_SYNTHETIC: '1'
         run: node --test tests/bailian-subscription-probe-native.test.mjs
