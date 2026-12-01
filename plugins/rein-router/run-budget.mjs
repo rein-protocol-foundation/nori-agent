@@ -17,11 +17,15 @@ export const RUN_BUDGET_DEFAULTS = Object.freeze({
   toolCallsAfterToolFrameworkError: 6,
   // Model calls still allowed after a limit trips, so the model can tell the user.
   finalModelCalls: 1,
+  // Consecutive exec/read/process calls (host self-inspection) one run may make before it
+  // must answer; 0 disables. 20 sits just above the 7-day p99 (19) of normal Slack turns.
+  maxConsecutiveExecRead: 20,
 });
+const EXEC_READ_TOOLS = new Set(['exec', 'read', 'process']);
 
-const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls'];
+const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls', 'maxConsecutiveExecRead'];
 const LIMIT_RANGES = { maxToolCalls: [1, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
-  toolCallsAfterToolFrameworkError: [0, 10_000], finalModelCalls: [0, 3] };
+  toolCallsAfterToolFrameworkError: [0, 10_000], finalModelCalls: [0, 3], maxConsecutiveExecRead: [0, 10_000] };
 const AGENT_ID = /^[a-z][a-z0-9_-]*$/;
 
 // Argument/result schema rejections from OpenClaw's tool framework (zod or TypeBox).
@@ -79,11 +83,12 @@ const STOP_TEXT = {
   'tool-calls': 'it reached the per-request tool-call limit',
   'prompt-tokens': 'it reached the per-request token limit',
   'tool-framework-error': 'a tool failed inside the tool framework and further attempts were not making progress',
+  'exec-read-streak': 'it ran too many consecutive host commands and file reads without another kind of step',
 };
 
 export function budgetBlockReason(reason, budget) {
   const why = STOP_TEXT[reason] ?? 'it reached a per-request safety limit';
-  const guidance = reason === 'tool-framework-error'
+  const guidance = reason === 'tool-framework-error' || reason === 'exec-read-streak'
     ? 'Do not investigate the host, source code or configuration with exec to debug it. '
     : '';
   return `Nori run guard: no more tool calls in this request, because ${why}` +
@@ -95,7 +100,7 @@ export function budgetBlockReason(reason, budget) {
 export function createRunBudget(config, { observe = () => {} } = {}) {
   const limitsFor = agentId => ({ ...config, ...(config.agents?.[agentId] ?? {}) });
   const createState = () => ({ toolCalls: 0, promptTokens: 0, modelCalls: 0, pendingDispatches: 0,
-    frameworkErrorAt: undefined, exhausted: undefined, finalCallsUsed: 0, stopped: false });
+    frameworkErrorAt: undefined, execReadStreak: 0, exhausted: undefined, finalCallsUsed: 0, stopped: false });
   const state = run => run.budget ??= createState();
   const exhaust = (run, reason) => {
     const budget = state(run);
@@ -115,6 +120,13 @@ export function createRunBudget(config, { observe = () => {} } = {}) {
         if (budget.toolCalls >= limit.maxToolCalls) exhaust(run, 'tool-calls');
         else if (budget.frameworkErrorAt !== undefined &&
           budget.toolCalls - budget.frameworkErrorAt >= limit.toolCallsAfterToolFrameworkError) exhaust(run, 'tool-framework-error');
+        // The dispatch envelope itself is neutral; its catalog target passes this hook by name.
+        else if (!isDispatchEnvelope(event)) {
+          if (EXEC_READ_TOOLS.has(event?.toolName)) {
+            if (limit.maxConsecutiveExecRead > 0 && budget.execReadStreak >= limit.maxConsecutiveExecRead) exhaust(run, 'exec-read-streak');
+            else budget.execReadStreak++;
+          } else budget.execReadStreak = 0;
+        }
       }
       if (budget.exhausted) return { block: true, blockReason: budgetBlockReason(budget.exhausted, budget) };
       // A compact dispatch (`tool_call`, or `dispatch_action` from OpenClaw 2026.11) counts once. Its
