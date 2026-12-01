@@ -43,6 +43,15 @@ test('channel task turns stay on the requested work instead of exploring the hos
   assert.match(agents, /In every channel task, do the task asked/);
 });
 
+test('a refused authorization or tool call is reported, not investigated', () => {
+  assert.match(template, /When an authorization check or a tool refuses a call, tell the user the stated reason/);
+  assert.match(template, /Do not use exec, read or other tools to inspect code, logs or configuration to\nfind out why/);
+  const agents = readFileSync(new URL('../workspace/AGENTS.md', import.meta.url), 'utf8');
+  assert.match(agents, /refuses a call, tell the user the stated reason directly;\ndo not use exec or read to inspect code or logs/);
+  const skill = readFileSync(new URL('../workspace/skills/nori-task-loop/SKILL.md', import.meta.url), 'utf8');
+  assert.match(skill, /refuses a call, report its stated reason to the user and\nstop there/);
+});
+
 test('installs guidance on the wildcard and on channels with their own prompt', () => {
   const original = baseline();
   const before = JSON.stringify(original);

@@ -7,7 +7,7 @@
 原因：23:08 PST，`#rein-agent-test` 中一个无害的 Super Agent 请求（列出 2027 年 2 月的所有周一），让 `main` agent 在开始任务前先做了约 25 次 `exec`/`read`，用掉 2.39M token。它在 `/home/ubuntu` 中 grep 上一个测试线程的 ts，读取 `plugins/rein-acp/continuation.mjs`，列出 `runtime/openclaw/state`，并把生产状态库复制到 `/tmp` 查询（副本已由主线程粉碎）。非开发 Slack 频道绑定到 `main`，其配置为 `sandbox.mode: off`、`full` 工具档和网关 `exec`，因此没有任何拦截。凭据扫描未在任何对话记录中发现凭据值。
 
 变更：
-- 指引：受信 Slack 运维模板、`nori-task-loop` skill 和 `workspace/AGENTS.md` 现在要求只做所请求的任务；除非运维人员在开发频道明确要求诊断，不得搜索主机，也不得读取 Nori 的运行状态、会话数据库、日志、凭据或插件源码。
+- 指引：受信 Slack 运维模板、`nori-task-loop` skill 和 `workspace/AGENTS.md` 现在要求：授权检查或工具拒绝调用时，直接把给出的原因告诉用户，不要用 exec 或 read 去查代码或日志（主线程在 #296 验收失控后提出：被拒绝后约 50 次工具调用、5M token 翻生产代码）；并要求只做所请求的任务；除非运维人员在开发频道明确要求诊断，不得搜索主机，也不得读取 Nori 的运行状态、会话数据库、日志、凭据或插件源码。
 - 边界（owner 于 2026-11-30 PST 决定豁免开发频道和运维主会话）：`rein-host-guard` 新增可选 `readProtection`。在豁免会话键之外，它拒绝文件工具、`apply_patch` 以及 `exec`/`process`/`terminal` 参数中指向受保护运行状态、凭据或插件源码的调用，并拒绝对其上级目录的递归遍历。完整策略、局限和 v2026.11.13 核对见[主机权限手册](../runbooks/trusted-slack-host-access-zh.md#频道读取边界运行状态与凭据)。
 
 验证：

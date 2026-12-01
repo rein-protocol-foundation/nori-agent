@@ -15,6 +15,8 @@ about earlier tasks or threads from `rein_continuation`/`rein_task` status and n
 tools. Do not search the host, read Nori's plugin source, tests or logs, or list, query or copy
 runtime state or session databases to understand this skill, its tools or another thread. Those
 records bypass native owner/audience checks; host diagnostics need an explicit operator request.
+When a task tool or authorization check refuses a call, report its stated reason to the user and
+stop there; do not inspect code, logs or configuration to work out why.
 
 ## Optional durable continuation
 
