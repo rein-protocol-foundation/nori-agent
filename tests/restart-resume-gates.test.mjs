@@ -3,7 +3,7 @@
 // rein-acp's wake context cap (#328, priority 200: oversized context). Both must take effect.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRestartResumeHolds, isRestartResume as routerIsRestartResume } from '../plugins/rein-router/restart-resume-holds.mjs';
@@ -52,4 +52,15 @@ test('an unheld restart resume passes within the limit and is capped above it; o
   assert.equal(g.run(history(400_000), restart()).reason, 'rein_wake_context_limit');
   const human = { agentId: 'main', sessionKey: owner, runId: 'human', inputProvenance: { kind: 'external_user' } };
   assert.equal(g.run(history(400_000), human), undefined, 'a human turn is neither held nor capped');
+});
+
+test('the real plugin wiring keeps the hold ahead of the cap and the cap ahead of admission work', () => {
+  const router = readFileSync(new URL('../plugins/rein-router/index.ts', import.meta.url), 'utf8');
+  const acp = readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8');
+  // rein-router registers the restart hold as its own before_agent_run handler at priority 300.
+  assert.match(router, /restartHolds\.take\(ctx\)[\s\S]{0,400}?\}, \{ priority: 300 \}\);/);
+  // rein-acp's priority-200 handler calls the wake guard before any task-loop or continuation admission.
+  const handler = acp.slice(acp.indexOf("api.on('before_agent_run', async (event, hostContext)"));
+  assert.ok(handler.indexOf('wakeGuard?.(event, ctx)') > 0 && handler.indexOf('wakeGuard?.(event, ctx)') < handler.indexOf('runtime.beforeAgentRun(event, ctx)'));
+  assert.match(handler.slice(0, handler.indexOf('});\n') + 200), /\{ priority: 200,/);
 });

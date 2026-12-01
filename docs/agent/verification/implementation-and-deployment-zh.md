@@ -25,7 +25,7 @@ CI 运行 46640716642 在一项检查上失败：失败取消场景的替代任�
 
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上的 Slack task-loop 验证脚本（#319 第 2 项）与重启续跑上下文上限
 
-#319 第 2 项，另含一项 #296 追加任务，负责人 Claude Opus 5.5。**PR 已开，叠在第 1 项 PR 之上；未合并、未部署。**
+#319 第 2 项，另含一项 #296 追加任务，负责人 Claude Opus 5.5。**PR #328 已开，base 为 `main`；未合并、未部署。** 第 1 项（#324）已于 03:52 PST 合并。
 
 结论："original research delivery" 超时不是插件缺陷造成的。验证脚本里的脚本化模型读不懂 11.13 的模型输入：
 - 宿主上下文以单独的 `OpenClaw runtime context:` 用户消息送来；
@@ -56,6 +56,9 @@ CI 运行 46640716642 在一项检查上失败：失败取消场景的替代任�
 - `pnpm verify:plugin`、`pnpm verify:director-acp` 通过。
 - `verify-acp-settlement.mjs --flow-store=sqlite` 和 `--flow-store=sqlite --slack-report-restart` 通过。
 - `--reject-completion-thread` 仍因已记录的频道级投递缺口而失败。
+
+已 rebase 到 #334 之后（04:34 PST）：#334 在 rein-router 里加的 restart-resume hold（优先级 300）和本 PR 在 rein-acp 里加的 wake 上下文上限（优先级 200），是针对同一种 `internal_system`/`restart` 轮次的两个独立 `before_agent_run` 闸门。OpenClaw 按优先级从高到低依次执行，遇到第一个拦截就停。被 hold 的会话由 hold 拦下；hold 消耗之后，上下文超大的续跑仍会被上限拦下。`tests/restart-resume-gates.test.mjs` 覆盖了这些情况，同时校验两个插件识别的是同一种轮次，以及注册的优先级和闸门顺序与源码一致。rebase 后的 head 会重新跑 CI。
+
 ## 2026-12-01（PST）· 纯文档合并不再构建和重启
 
 #287（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开；OCI 控制器安装和线上纯文档验收待完成，经 #265 协调线程安排。**

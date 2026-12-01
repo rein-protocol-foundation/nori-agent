@@ -25,7 +25,7 @@ It also prints the outcome. No plugin code changed.
 
 ## December 1, 2026 (PST) · Slack task-loop verifier on OpenClaw 2026.11.13 (#319 item 2) and restart-resume context cap
 
-#319 item 2, plus a #296 addition, owner Claude Opus 5.5. **PR open, stacked on the item 1 PR; not merged or deployed.**
+#319 item 2, plus a #296 addition, owner Claude Opus 5.5. **PR #328 open on `main`; not merged or deployed.** Item 1 (#324) merged at 03:52 PST.
 
 Finding: no plugin bug caused the "original research delivery" deadline. The verifier's scripted model did not understand 11.13's model input:
 - host context comes as separate `OpenClaw runtime context:` user messages;
@@ -56,6 +56,9 @@ Checks (03:02–03:16 PST, pinned v2026.11.13 build, Node 24.16.0):
 - `pnpm verify:plugin` and `pnpm verify:director-acp` passed.
 - `verify-acp-settlement.mjs --flow-store=sqlite` and `--flow-store=sqlite --slack-report-restart` passed.
 - `--reject-completion-thread` still fails with the documented channel-level delivery gap.
+
+Rebase onto #334 (04:34 PST): #334's rein-router restart-resume hold (priority 300) and this wake context cap (rein-acp, priority 200) are separate `before_agent_run` gates on the same `internal_system`/`restart` turns. OpenClaw runs them highest priority first, and the first block wins. A held session is blocked by the hold. Once the hold is consumed, an oversized resume is still capped. `tests/restart-resume-gates.test.mjs` covers this, including that both plugins recognize the same turns and that the registered priorities and guard order match the source. CI re-runs on the rebased head.
+
 ## December 1, 2026 (PST) · Docs-only merges skip the build and restart
 
 #287 (tracking #265), owner Claude Opus 5.5. **PR open; installing the controller on OCI and the live docs-only acceptance are pending and go through the #265 coordinator.**
