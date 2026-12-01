@@ -10,7 +10,7 @@ import { flowStoreContract, ownerA, ownerB, origin } from './fixtures/flow-store
 
 const sdk = process.env.REIN_TEST_SQLITE_SDK ?? new URL('../vendor/openclaw/dist/plugin-sdk/sqlite-runtime.js', import.meta.url).href;
 const backendModuleUrl = new URL('../plugins/rein-acp/flow-store-backend.mjs', import.meta.url);
-const ctx = (sessionKey = ownerA) => ({ sessionKey, deliveryContext: { ...origin, extra: 'dropped' } });
+const ctx = (sessionKey = ownerA) => ({ sessionKey, deliveryContext: { ...origin, channel: ' Slack ', accountId: 'Default', to: ' channel:CFIXTURE1 ', extra: 'dropped' } });
 
 async function setup(t, options = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), 'rein-flow-store-'));
@@ -51,13 +51,14 @@ test('sqlite FlowStore meets the FlowStore contract through the real worker', as
 test('sqlite FlowStore follows native TaskFlow field rules and list order', async t => {
   const f = await setup(t), store = f.open();
   const a = await store.create(ctx(), { goal: 'a', stateJson: { version: 1, n: 1 } });
-  // Only the route fields are kept from the delivery context.
+  // Only the route fields are kept, normalized as native TaskFlow stores requesterOrigin.
   assert.deepEqual(a.requesterOrigin, origin);
   f.time.now += 10;
   const b = await store.create(ctx(), { goal: 'b', stateJson: { version: 1, n: 2 } });
   const c = await store.create(ctx(), { goal: 'c', stateJson: { version: 1, n: 3 } });
-  // Newest first; equal creation times keep creation order.
-  assert.deepEqual((await store.list(ownerA)).map(flow => flow.goal), ['b', 'c', 'a']);
+  // Newest first, then flow_id, as the native async TaskFlow list orders them.
+  const tied = [b, c].sort((x, y) => x.flowId < y.flowId ? -1 : 1).map(flow => flow.goal);
+  assert.deepEqual((await store.list(ownerA)).map(flow => flow.goal), [...tied, 'a']);
   let flow = (await store.apply(ownerA, a.flowId, 1, { status: 'waiting', stateJson: { n: 1 }, currentStep: 'prepared', waitJson: { reason: 'prepared' } })).flow;
   assert.equal(flow.currentStep, 'prepared'); assert.deepEqual(flow.waitJson, { reason: 'prepared' }); assert.equal(flow.updatedAt, f.time.now);
   // Omitted (or undefined) fields keep their value.
@@ -66,10 +67,13 @@ test('sqlite FlowStore follows native TaskFlow field rules and list order', asyn
   // finish/fail end the Flow (endedAt defaults to now) and clear waitJson; setWaiting reopens it.
   flow = (await store.apply(ownerA, a.flowId, 3, { status: 'failed', stateJson: { n: 3 } })).flow;
   assert.equal(flow.status, 'failed'); assert.equal(flow.endedAt, f.time.now); assert.equal(flow.waitJson, undefined);
+  // An explicit endedAt also stamps updatedAt, as native finish/fail do.
+  flow = (await store.apply(ownerA, b.flowId, 1, { status: 'succeeded', stateJson: {}, endedAt: 5 })).flow;
+  assert.equal(flow.endedAt, 5); assert.equal(flow.updatedAt, 5);
   flow = (await store.apply(ownerA, a.flowId, 4, { status: 'waiting', stateJson: { n: 4 }, waitJson: null })).flow;
   assert.equal(flow.status, 'waiting'); assert.equal(flow.endedAt, undefined); assert.equal(flow.waitJson, undefined);
   assert.equal(flow.revision, 5); assert.equal(flow.createdAt, a.createdAt);
-  assert.equal(b.revision, 1); assert.equal(c.status, 'waiting');
+  assert.equal(c.status, 'waiting');
   await assert.rejects(store.create({}, { goal: 'x', stateJson: {} }), /session_required/);
 });
 
@@ -85,6 +89,25 @@ test('sqlite FlowStore compare-and-set admits exactly one of concurrent writers,
   assert.ok(results.filter(result => !result.applied).every(result => result.code === 'revision_conflict'));
   assert.deepEqual((await second.get(ownerA, flow.flowId)).stateJson, applied[0].flow.stateJson);
   assert.equal((await first.get(ownerA, flow.flowId)).revision, 2);
+});
+
+test('a write waits for another connection holding the database write lock, then applies once', async t => {
+  const f = await setup(t), store = f.open();
+  const flow = await store.create(ctx(), { goal: 'g', stateJson: { version: 1 } });
+  const other = new DatabaseSync(f.database());
+  other.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+  other.prepare("UPDATE flows SET goal='held' WHERE flow_id=?").run(flow.flowId);
+  const started = Date.now();
+  const pending = store.apply(ownerA, flow.flowId, 1, { status: 'waiting', stateJson: { version: 1, after: 'lock' } });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  other.exec('COMMIT'); other.close();
+  const result = await pending;
+  assert.equal(result.applied, true); assert.ok(Date.now() - started >= 250, 'the write waited for the lock');
+  assert.equal(result.flow.goal, 'held'); assert.equal(result.flow.revision, 2);
+  // A second connection's stale compare-and-set loses.
+  const late = new DatabaseSync(f.database());
+  assert.equal(late.prepare('UPDATE flows SET revision=revision+1 WHERE flow_id=? AND revision=1').run(flow.flowId).changes, 0);
+  late.close();
 });
 
 test('sqlite FlowStore survives restart with revisions intact', async t => {
@@ -124,6 +147,7 @@ test('one-time import copies native continuation Flows exactly, read-only and id
     nativeRow('other-controller', { controllerId: 'someone/else' }),
     nativeRow('mirrored', { syncMode: 'task_mirrored' }),
     nativeRow('native-b', { ownerKey: ownerB, requesterOrigin: { ...origin, to: 'channel:COTHER001' } }),
+    nativeRow('malformed', { stateJson: undefined }),
   ];
   const source = nativeSource(rows);
   const f = await setup(t, { importFrom: { store: source.store, owners: () => [ownerA, ownerB, ownerA] } });
@@ -138,8 +162,8 @@ test('one-time import copies native continuation Flows exactly, read-only and id
   assert.deepEqual((await store.list(ownerB)).map(flow => flow.flowId), ['native-b']);
   assert.deepEqual(source.calls, [['list', ownerA], ['list', ownerB]]);
   const marker = await store.importStatus();
-  assert.deepEqual({ ...marker, at: undefined }, { at: undefined, imported: 3, existing: 0, expired: 1, owners: 2 });
-  assert.match(f.logs.join('\n'), /3 imported, 0 already present, 1 past retention, from 2 owner sessions/);
+  assert.deepEqual({ ...marker, at: undefined }, { at: undefined, imported: 3, existing: 0, expired: 1, malformed: 1, owners: 2 });
+  assert.match(f.logs.join('\n'), /3 imported, 0 already present, 1 past retention, 1 malformed \(left in TaskFlow\), from 2 owner sessions/);
   // The imported revision keeps fencing writes.
   assert.equal((await store.apply(ownerA, 'native-waiting', 6, { status: 'failed', stateJson: {} })).code, 'revision_conflict');
   assert.equal((await store.apply(ownerA, 'native-waiting', 7, { status: 'waiting', stateJson: { version: 1, moved: true } })).applied, true);
@@ -153,7 +177,7 @@ test('one-time import copies native continuation Flows exactly, read-only and id
   db.prepare('DELETE FROM meta WHERE key=?').run(TASKFLOW_IMPORT_MARKER); db.close();
   await again.close(); const rerun = f.open();
   assert.deepEqual((await rerun.get(ownerA, 'native-waiting')).stateJson, { version: 1, moved: true });
-  assert.deepEqual({ ...(await rerun.importStatus()), at: undefined }, { at: undefined, imported: 0, existing: 3, expired: 1, owners: 2 });
+  assert.deepEqual({ ...(await rerun.importStatus()), at: undefined }, { at: undefined, imported: 0, existing: 3, expired: 1, malformed: 1, owners: 2 });
 });
 
 test('a failed import serves nothing and retries on the next operation', async t => {
@@ -164,8 +188,16 @@ test('a failed import serves nothing and retries on the next operation', async t
   const flows = f.open();
   await assert.rejects(flows.list(ownerA), /native list unavailable/);
   await assert.rejects(flows.create(ctx(), { goal: 'x', stateJson: {} }), /native list unavailable/);
+  assert.equal(f.logs.filter(line => /import failed; no Flow operation is served/.test(line)).length, 2);
   fail = false;
   assert.deepEqual((await flows.list(ownerA)).map(flow => flow.flowId), ['native-done']);
+});
+
+test('without native TaskFlow and without a marker the store warns and imports nothing', async t => {
+  const f = await setup(t, { importFrom: { unavailable: true } }), store = f.open();
+  assert.deepEqual(await store.list(ownerA), []);
+  assert.equal(await store.importStatus(), null);
+  assert.match(f.logs.join('\n'), /native TaskFlow is unavailable/);
 });
 
 test('unsafe storage paths and backend URLs are refused', async t => {

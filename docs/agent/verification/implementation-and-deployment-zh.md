@@ -7,13 +7,26 @@
 改动：设置 `continuation.storage: "sqlite"` 后，continuation 的 Flow 通过公开的 `sqlite-runtime` worker 存进 `<stateDir>/rein-acp/continuation.sqlite`。存储自带 `revision` 列，在同一个 `BEGIN IMMEDIATE` 事务里做比较和写入。字段规则、列表顺序和终态 Flow 的 7 天保留期都与原生 TaskFlow 一致。第一次操作前，它会把现有的原生 continuation Flow 导入一次，保留 `flowId`、`revision` 和 `stateJson`。导入对原生 TaskFlow 只读，并由一条标记行保证只做一次。默认值仍是 `"taskflow"`，所以仅合并不会改变线上行为。细节、回滚和限制见[任务续跑](../reference/task-continuation.md#plugin-owned-sqlite-flowstore)。
 
 验证（21:50 PST，基于已构建的上游 `4a11f89e`）：
-- 本地完整测试：1820 通过，0 失败，8 跳过。`pnpm check` 通过。
+- 本地完整测试：1822 通过，0 失败，8 跳过。`pnpm check` 通过。
 - `tests/task-continuation-sqlite.test.mjs` 在 sqlite 存储上跑整套 continuation 测试：83 通过，2 跳过（只涉及原生 run 投影的关联）。有一条断言在 sqlite 模式下接受 `not_found`：Flow 被移到别的 owner 时，按 owner 隔离的存储会这样报告。
-- `tests/flow-store-sqlite.test.mjs`（真实 worker）覆盖：共用的 FlowStore 契约；与原生一致的字段规则和顺序；两个存储实例上 10 个并发写入只有一个成功；重启；过期和清理；精确、只读、幂等的导入；导入失败后重试；不安全路径。
+- `tests/flow-store-sqlite.test.mjs`（真实 worker）覆盖：
+  - 共用的 FlowStore 契约；
+  - 与原生一致的字段规则、来源字段规范化和顺序；
+  - 10 个并发写入只有一个成功。两个存储实例共用 SDK 的同一个 worker 连接，所以另有一项测试从第二个连接持有写锁，确认写入会等待；
+  - 重启、过期和清理；
+  - 精确、只读、幂等并跳过格式错误行的导入；
+  - 导入失败时记录日志并重试；
+  - 原生 TaskFlow 不可用时给出警告；
+  - 不安全路径。
 - `tests/rein-acp-flow-store-selection.test.mjs` 加载真实插件入口：默认值和 `taskflow` 不会打开数据库；`sqlite` 打开数据库并只导入一次；非法取值在注册时被拒绝。
-- `node scripts/verify-acp-settlement.mjs` 在真实固定版本 gateway 上四种模式都通过：原生 TaskFlow、`--flow-store=sqlite`、`--flow-store=sqlite --slack-report-restart`（#275 回执跨两次 gateway 启动恢复）、`--flow-store=sqlite --blocked-artifact`。`pnpm verify:plugin`、`verify:slack-task-loop`、`verify:director-acp` 通过。
+- `node scripts/verify-acp-settlement.mjs` 在真实固定版本 gateway 上五种模式都通过：
+  - 原生 TaskFlow；
+  - `--flow-store=sqlite`；
+  - `--flow-store=sqlite --slack-report-restart`（#275 回执跨两次 gateway 启动恢复）；
+  - `--flow-store=sqlite --blocked-artifact`；
+  - `--flow-store=import --slack-report-restart`：在原生 TaskFlow 上处于等待状态的 Flow 被导入（`imported: 1`），并在 sqlite 中按导入时的 revision 完成了 Slack 报告。`pnpm verify:plugin`、`verify:slack-task-loop`、`verify:director-acp` 通过。
 
-剩余事项：合并部署后，在更新器锁内带日期备份，把线上 rein-acp 配置改为 `continuation.storage: "sqlite"`，然后重启。核对导入数量与原生 `flow_runs` 中仍在保留期内的行数一致，再用测试账号做线上验收。
+剩余事项：合并部署后，在更新器锁内带日期备份，把线上 rein-acp 配置改为 `continuation.storage: "sqlite"`，然后重启。核对导入数量是否等于原生 `flow_runs` 中满足以下条件的行数：属于 continuation controller、仍在保留期内、owner 会话在当前 inventory 中。然后用测试账号做线上验收。回滚规则见参考文档。
 
 ## 2026-11-30（PST）· continuation 的 FlowStore、Waker、RunControl 适配层
 

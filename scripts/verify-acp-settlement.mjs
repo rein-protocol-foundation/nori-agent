@@ -10,6 +10,10 @@ const restartReport = process.argv.includes('--slack-report-restart');
 const blockedArtifact = process.argv.includes('--blocked-artifact');
 // --flow-store=sqlite runs the same flow on the plugin-owned sqlite FlowStore (real worker).
 const sqliteStore = process.argv.includes('--flow-store=sqlite');
+// --flow-store=import --slack-report-restart: the first gateway runs on native TaskFlow; the second
+// switches to sqlite, imports the waiting Flow from native rows and must finish its report there.
+const importMode = process.argv.includes('--flow-store=import');
+if (importMode && !restartReport) throw Error('--flow-store=import requires --slack-report-restart');
 const upstream=resolve(process.env.REIN_TEST_OPENCLAW??join(root,'vendor/openclaw'));const original=resolve(upstream,'../..');
 const temp=mkdtempSync(join(tmpdir(),'rein-acp-settlement-'));for(const d of ['state','workspace','fixture','home'])mkdirSync(join(temp,d));
 const evidencePath=join(temp,'evidence.json');const evidence=()=>existsSync(evidencePath)?JSON.parse(readFileSync(evidencePath,'utf8')):{tools:[]};
@@ -52,7 +56,8 @@ const reportTransport=${restartReport} ? createSlackReportTransport(config.chann
   }
   throw Error('Unexpected synthetic Slack request '+method);
 }):undefined;
-const flowStore=${sqliteStore}?createSqliteFlowStore({stateDir:api.runtime.state.resolveStateDir(),openSqliteWorkerStore,backendModuleUrl:pathToFileURL(${JSON.stringify(join(root,'plugins/rein-acp/flow-store-backend.mjs'))}),logger:api.logger}):createTaskFlowStore(api.runtime.tasks);
+const flowStore=(${sqliteStore}||(${importMode}&&process.env.REPORT_RECOVERY==='1'))?createSqliteFlowStore({stateDir:api.runtime.state.resolveStateDir(),openSqliteWorkerStore,backendModuleUrl:pathToFileURL(${JSON.stringify(join(root,'plugins/rein-acp/flow-store-backend.mjs'))}),logger:api.logger,
+  importFrom:${importMode}?{store:createTaskFlowStore(api.runtime.tasks),owners:()=>api.runtime.agent.session.listSessionEntries({agentId:'main',readOnly:true}).map(row=>row.sessionKey)}:undefined}):createTaskFlowStore(api.runtime.tasks);
 const controller=createTaskContinuation({config,reportTransport,readFileWithinRoot,tasks:api.runtime.tasks,flowStore,events:api.runtime.events,subagent:{...api.runtime.subagent,waitForRun:async()=>({status:'timeout'})},system:api.runtime.system,session:api.runtime.agent.session,authorize:createSlackDevelopmentAuthorizer({config:{developmentChannels:[config.channel,...config.additionalChannelIds.map(channelId=>({...config.channel,channelId}))]}}),isNativeChild:ctx=>ctx.sessionKey?.includes(':acp:'),logger:api.logger});
 const receiptSlot=process[Symbol.for('rein.terminal.native.receipt')]??={value:null};
 api.registerService({id:'fast-native-acp',start(){registerAcpRuntimeBackend({id:'fast-native-acp',healthy:()=>true,runtime:{async ensureSession(input){return {sessionKey:input.sessionKey,backend:'fast-native-acp',runtimeSessionName:input.sessionKey,cwd:input.cwd};},getCapabilities(){return {controls:['session/status','session/set_config_option','session/set_mode']};},async setConfigOption(){},async setMode(){},async getStatus(){return {summary:'Synthetic ACP backend'};},async *runTurn(input){state.backend.push({event:'start',session:input.handle.sessionKey});save();
@@ -76,6 +81,7 @@ api.on('gateway_start',async (event,ctx)=>{
   await controller.gatewayStart(event,ctx);
   if(process.env.REPORT_RECOVERY==='1'){
     const flows=await flowStore.list('agent:main:slack:default:channel:cfixture1');
+    state.flowStoreBackend=flowStore.backend;state.importStatus=await flowStore.importStatus?.();
     state.recovered=flows.filter(f=>f.controllerId==='rein/task-continuation').map(f=>({status:f.status,report:f.stateJson.slackReport}));state.done=true;save();
   }
 });
@@ -89,7 +95,7 @@ do{task=await runs.resolve(accepted.runId);if(task?.status==='succeeded')break;a
 if(task?.status!=='succeeded'||task.runId!==accepted.runId||task.childSessionKey!==accepted.childSessionKey||task.ownerKey!==ctx.sessionKey||task.scope!=='session')throw Error('Actual exact terminal native backing missing');
 const flow=(await flowStore.list(ctx.sessionKey)).find(f=>f.controllerId==='rein/task-continuation');if(!flow)throw Error('Actual controller flow absent');
 // Only native TaskFlow has a run projection; a plugin-owned Flow keeps references in its attempt.
-const refused=${sqliteStore}?{created:false,reason:'no native projection'}:await api.runtime.tasks.async.managedFlows.fromToolContext(ctx).runTask({flowId:flow.flowId,runtime:task.runtime,sourceId:task.sourceId,runId:task.runId,childSessionKey:task.childSessionKey,agentId:task.agentId,task:task.title});
+const refused=${sqliteStore}?null:await api.runtime.tasks.async.managedFlows.fromToolContext(ctx).runTask({flowId:flow.flowId,runtime:task.runtime,sourceId:task.sourceId,runId:task.runId,childSessionKey:task.childSessionKey,agentId:task.agentId,task:task.title});
 if(!${sqliteStore}&&(refused.created||refused.reason!=='Task backing ownership could not be verified.'))throw Error('Expected real native terminal-projection refusal missing');
 state.nativeRace={accepted,wait,task,refused,flowBefore:flow};save();
 await controller.afterToolCall(receipt.event,receipt.ctx);
@@ -130,7 +136,7 @@ const configPath=join(temp,'openclaw.json');writeFileSync(configPath,JSON.string
 try{const inspected=spawnSync(process.execPath,[join(upstream,'openclaw.mjs'),'plugins','inspect','terminal-native-fixture','--runtime','--json'],{cwd:upstream,env,encoding:'utf8',maxBuffer:8*1024*1024});writeFileSync(join(temp,'loader.log'),inspected.stdout+inspected.stderr);assert.equal(inspected.status,0,inspected.stderr||inspected.stdout);assert.equal(JSON.parse(inspected.stdout).plugin.imported,true);assert.notEqual(JSON.parse(inspected.stdout).plugin.status,'error',JSON.parse(inspected.stdout).plugin.error);
 child=spawn(process.execPath,[join(upstream,'openclaw.mjs'),'gateway','run','--allow-unconfigured'],{cwd:upstream,env,detached:true,stdio:['ignore','pipe','pipe']});const capture=data=>{log+=data;writeFileSync(join(temp,'gateway.log'),log);};child.stdout.on('data',capture);child.stderr.on('data',capture);
 const deadline=Date.now()+60000;while(!evidence().done){const rows=evidence();if(rows.error||modelError||child.exitCode!=null||Date.now()>deadline)throw Error(`${rows.error??modelError??'Gateway deadline/exit'}\n${log.slice(-6000)}`);await new Promise(r=>setTimeout(r,100));}
-const rows=evidence();const review=rows.tools.find(t=>t.name==='rein_continuation'&&t.params?.action==='review');assert.equal(rows.nativeRace.task.status,'succeeded');assert.equal(rows.nativeRace.task.runtime,'acp');assert.equal(rows.nativeRace.refused.created,false);assert.equal(rows.nativeRace.flowBefore.stateJson.attempts[0].linked,undefined);assert.equal(rows.nativeRace.flowAfter.stateJson.attempts[0].linkage,sqliteStore?undefined:'terminal_reference_only');if (blockedArtifact) {
+const rows=evidence();const review=rows.tools.find(t=>t.name==='rein_continuation'&&t.params?.action==='review');assert.equal(rows.nativeRace.task.status,'succeeded');assert.equal(rows.nativeRace.task.runtime,'acp');if(!sqliteStore)assert.equal(rows.nativeRace.refused.created,false);assert.equal(rows.nativeRace.flowBefore.stateJson.attempts[0].linked,undefined);assert.equal(rows.nativeRace.flowAfter.stateJson.attempts[0].linkage,sqliteStore?undefined:'terminal_reference_only');if (blockedArtifact) {
   assert.equal(rows.nativeRace.task.terminalOutcome,'blocked');
   assert.equal(rows.nativeRace.flowAfter.stateJson.attempts[0].settlement.outcome,'blocked');
   assert.equal(rows.tools.find(t=>t.params?.action==='read_review_file')?.result?.details?.content,'Verified synthetic report');
@@ -149,6 +155,7 @@ if(restartReport){
   const [flow]=evidence().recovered;
   assert.equal(flow.status,'succeeded');assert.deepEqual(flow.report.receipt,{channel:'CFIXTURE1',thread:null,ts:'2000.001'});
   assert.equal(recorded().length,1);
+  if(importMode){assert.equal(evidence().flowStoreBackend,'sqlite');assert.ok(evidence().importStatus?.imported>=1,JSON.stringify(evidence().importStatus));}
 }
-assert.equal(review.result.details.attempts[0].taskId,rows.nativeRace.task.id);assert.equal(review.result.details.attempts[0].settlement.source,'native_acp_lifecycle');assert.equal(rows.backend.filter(e=>e.event==='start').length,1);if(restartReport)assert.ok(!rows.sent.some(s=>s.text.includes('The reviewed result is ready.')));else assert.ok(rows.sent.some(s=>s.text.includes('TERMINAL_REFERENCE_NATIVE_COMPLETE')));console.log(JSON.stringify({status:'PASS',nativeRuntime:'acp',exactTaskId:rows.nativeRace.task.id,runId:rows.nativeRace.task.runId,flowStore:sqliteStore?'sqlite':'taskflow',nativeRunTaskRefused:!sqliteStore,controllerPhase:review.result.details.phase,settlement:review.result.details.attempts[0].settlement.source,childExecutions:1,temp}));
+assert.equal(review.result.details.attempts[0].taskId,rows.nativeRace.task.id);assert.equal(review.result.details.attempts[0].settlement.source,'native_acp_lifecycle');assert.equal(rows.backend.filter(e=>e.event==='start').length,1);if(restartReport)assert.ok(!rows.sent.some(s=>s.text.includes('The reviewed result is ready.')));else assert.ok(rows.sent.some(s=>s.text.includes('TERMINAL_REFERENCE_NATIVE_COMPLETE')));console.log(JSON.stringify({status:'PASS',nativeRuntime:'acp',exactTaskId:rows.nativeRace.task.id,runId:rows.nativeRace.task.runId,flowStore:sqliteStore?'sqlite':importMode?'taskflow_then_imported_sqlite':'taskflow',nativeRunTaskRefused:!sqliteStore,controllerPhase:review.result.details.phase,settlement:review.result.details.attempts[0].settlement.source,childExecutions:1,temp}));
 }finally{if(child){const done=new Promise(r=>child.once('exit',r));try{process.kill(-child.pid,'SIGTERM');}catch{}await Promise.race([done,new Promise(r=>setTimeout(r,4000))]);try{process.kill(-child.pid,'SIGKILL');}catch{}}server.closeAllConnections();await new Promise(r=>server.close(r));}

@@ -7,13 +7,26 @@
 Change: `continuation.storage: "sqlite"` stores continuation Flows in `<stateDir>/rein-acp/continuation.sqlite` through the public `sqlite-runtime` worker. The store keeps its own `revision` column and checks it in one `BEGIN IMMEDIATE` transaction. It follows native TaskFlow field rules, list order and the 7-day retention for terminal Flows. Before its first operation it imports existing native continuation Flows once, keeping their `flowId`, `revision` and `stateJson`. The import is read-only toward native TaskFlow and guarded by a marker row. The default stays `"taskflow"`, so merging alone changes nothing in production. Details, rollback and limits are in [task continuation](../reference/task-continuation.md#plugin-owned-sqlite-flowstore).
 
 Checks (21:50 PST, against built upstream `4a11f89e`):
-- Full local suite: 1820 passed, 0 failed, 8 skipped. `pnpm check` passed.
+- Full local suite: 1822 passed, 0 failed, 8 skipped. `pnpm check` passed.
 - `tests/task-continuation-sqlite.test.mjs` runs the whole continuation suite on the sqlite store: 83 passed, 2 skipped (native run-projection linking only). One assertion accepts `not_found` in sqlite mode where an owner-scoped store reports a Flow moved to another owner.
-- `tests/flow-store-sqlite.test.mjs` (real worker): the shared FlowStore contract; native field rules and order; one winner among 10 concurrent writers across two store instances; restart; expiry and prune; exact, read-only, idempotent import; retry after a failed import; unsafe paths.
+- `tests/flow-store-sqlite.test.mjs` (real worker) covers:
+  - the shared FlowStore contract;
+  - native field rules, origin normalization and order;
+  - one winner among 10 concurrent writers. The two store instances share one SDK worker connection, so a separate test holds the write lock from a second connection and checks that the write waits;
+  - restart, expiry and prune;
+  - an exact, read-only, idempotent import that skips malformed rows;
+  - a logged retry after a failed import;
+  - a warning when native TaskFlow is unavailable;
+  - unsafe paths.
 - `tests/rein-acp-flow-store-selection.test.mjs` loads the real plugin entry: the default and `taskflow` never open the database; `sqlite` opens it and imports once; an invalid value is refused.
-- `node scripts/verify-acp-settlement.mjs` passed on the real pinned gateway in four modes: native TaskFlow, `--flow-store=sqlite`, `--flow-store=sqlite --slack-report-restart` (#275 receipt recovery across two gateway starts) and `--flow-store=sqlite --blocked-artifact`. `pnpm verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` passed.
+- `node scripts/verify-acp-settlement.mjs` passed on the real pinned gateway in five modes:
+  - native TaskFlow;
+  - `--flow-store=sqlite`;
+  - `--flow-store=sqlite --slack-report-restart` (#275 receipt recovery across two gateway starts);
+  - `--flow-store=sqlite --blocked-artifact`;
+  - `--flow-store=import --slack-report-restart`. A Flow left waiting on native TaskFlow was imported (`imported: 1`) and finished its Slack report in sqlite on the imported revision. `pnpm verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` passed.
 
-Remaining: after merge and deploy, set `continuation.storage: "sqlite"` in the live rein-acp config under the updater lock, with a dated backup, then restart. Check that the import count matches the native `flow_runs` rows still inside retention, then run live acceptance with the test account.
+Remaining: after merge and deploy, set `continuation.storage: "sqlite"` in the live rein-acp config under the updater lock, with a dated backup, then restart. Check that the import count matches the native `flow_runs` rows for the continuation controller that are still inside retention and owned by sessions in the inventory, then run live acceptance with the test account. Rollback rules are in the reference.
 
 ## November 30, 2026 (PST) · Continuation adapters for FlowStore, Waker and RunControl
 

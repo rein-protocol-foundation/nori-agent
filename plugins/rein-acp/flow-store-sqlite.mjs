@@ -21,9 +21,15 @@ export function flowStoreBackendUrlForRuntime(runtimeSource) {
   return pathToFileURL(join(dirname(runtimeSource), 'flow-store-backend.mjs'));
 }
 
-// Only the delivery route fields the controller reads are stored.
-const origin = context => context && Object.fromEntries(['channel', 'to', 'accountId', 'threadId']
-  .filter(key => context[key] != null && context[key] !== '').map(key => [key, context[key]]));
+// Only the delivery route fields the controller reads are stored, trimmed and with the channel and
+// account ID lowercased as native normalizeDeliveryContext does for TaskFlow's requesterOrigin.
+const origin = context => {
+  if (!context) return undefined;
+  const text = value => typeof value === 'string' ? value.trim() : value;
+  const route = { channel: text(context.channel)?.toLowerCase?.(), to: text(context.to),
+    accountId: text(context.accountId)?.toLowerCase?.(), threadId: text(context.threadId) };
+  return Object.fromEntries(Object.entries(route).filter(([, value]) => value != null && value !== ''));
+};
 
 /**
  * @param importFrom optional { store, owners } — a FlowStore to copy from once (the native
@@ -61,7 +67,12 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
   }
   const raw = async (type, input) => (await connect()).execute({ type, input });
   async function importOnce() {
-    if (!importFrom || await raw('marker', { marker: TASKFLOW_IMPORT_MARKER })) return;
+    if (await raw('marker', { marker: TASKFLOW_IMPORT_MARKER })) return;
+    if (!importFrom?.store) {
+      // No native TaskFlow to read (a later OpenClaw): existing Flows were never imported.
+      if (importFrom?.unavailable) logger?.warn?.('Continuation FlowStore has no import marker and native TaskFlow is unavailable; Flows from before the switch are not visible. Enable sqlite storage on a build with TaskFlow first.');
+      return;
+    }
     const owners = [...new Set(importFrom.owners())];
     const flows = [];
     for (const owner of owners)
@@ -69,12 +80,16 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
         if (flow.controllerId === FLOW_CONTROLLER && flow.syncMode === 'managed' && flow.ownerKey === owner) flows.push(flow);
     const result = await raw('import', { flows, owners: owners.length, marker: TASKFLOW_IMPORT_MARKER,
       now: clock(), retentionMs: FLOW_RETENTION_MS });
-    logger?.info?.(`Continuation FlowStore imported native TaskFlow rows: ${result.imported} imported, ${result.existing} already present, ${result.expired} past retention, from ${owners.length} owner sessions.`);
+    logger?.[result.malformed ? 'warn' : 'info']?.(`Continuation FlowStore imported native TaskFlow rows: ${result.imported} imported, ${result.existing} already present, ${result.expired} past retention, ${result.malformed} malformed (left in TaskFlow), from ${owners.length} owner sessions.`);
   }
   // Every operation waits for the one-time import, so no caller sees a partial store.
   // A failed import is retried by the next operation; nothing is served until it succeeds.
   const execute = async (type, input) => {
-    if (!ready) ready = importOnce().catch(error => { ready = undefined; throw error; });
+    if (!ready) ready = importOnce().catch(error => {
+      ready = undefined;
+      logger?.warn?.(`Continuation FlowStore import failed; no Flow operation is served until it succeeds: ${error.message}`);
+      throw error;
+    });
     await ready;
     if (clock() - lastPrune >= PRUNE_INTERVAL_MS) {
       lastPrune = clock();
@@ -102,6 +117,11 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
     // run and child references in stateJson.
     linkRun: undefined,
     importStatus: () => execute('marker', { marker: TASKFLOW_IMPORT_MARKER }),
-    async close() { if (opening) { const store = await opening; opening = undefined; ready = undefined; await store.close(); } },
+    async close() {
+      const pending = opening;
+      opening = undefined; ready = undefined;
+      const store = await pending?.catch(() => undefined);
+      await store?.close();
+    },
   };
 }

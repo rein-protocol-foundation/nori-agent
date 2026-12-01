@@ -54,8 +54,8 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
         return toRecord(read(input.flow.ownerKey, input.flow.flowId));
       }
       if (type === 'get') return toRecord(read(input.owner, input.flowId)) ?? null;
-      // Native TaskFlow lists newest first; ties keep creation order.
-      if (type === 'list') return db.prepare('SELECT * FROM flows WHERE owner_key=? ORDER BY created_at DESC, seq ASC')
+      // Same order as the native async TaskFlow list: newest first, then flow_id.
+      if (type === 'list') return db.prepare('SELECT * FROM flows WHERE owner_key=? ORDER BY created_at DESC, flow_id ASC')
         .all(input.owner).map(toRecord);
       if (type === 'apply') return transaction(() => {
         // Compare-and-set inside one write transaction: the revision check and the
@@ -67,30 +67,35 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
         const terminal = patch.status !== 'waiting';
         // Same field rules as native managed TaskFlow setWaiting/finish/fail.
         const endedAt = terminal ? (patch.endedAt ?? now) : null;
+        // Native finish/fail stamp updatedAt with endedAt; setWaiting uses now.
         const next = {
           status: patch.status,
           // undefined keeps the stored value; null clears it.
           current_step: patch.currentStep === undefined ? row.current_step : patch.currentStep || null,
           state_json: patch.stateJson === undefined ? row.state_json : json(patch.stateJson ?? undefined) ?? 'null',
           wait_json: terminal ? null : patch.waitJson === undefined ? row.wait_json : json(patch.waitJson ?? undefined),
-          ended_at: endedAt, updated_at: now,
+          ended_at: endedAt, updated_at: terminal ? endedAt : now,
         };
         db.prepare(`UPDATE flows SET revision=revision+1, status=?, current_step=?, state_json=?, wait_json=?, ended_at=?,
             updated_at=?, expires_at=? WHERE owner_key=? AND flow_id=? AND revision=?`)
           .run(next.status, next.current_step, next.state_json, next.wait_json, next.ended_at, next.updated_at,
-            expiry(next.status, next.ended_at, now, input.retentionMs), input.owner, input.flowId, input.expectedRevision);
+            expiry(next.status, next.ended_at, next.updated_at, input.retentionMs), input.owner, input.flowId, input.expectedRevision);
         return { applied: true, flow: toRecord(read(input.owner, input.flowId)) };
       });
       if (type === 'import') return transaction(() => {
-        let imported = 0, existing = 0, expired = 0;
+        let imported = 0, existing = 0, expired = 0, malformed = 0;
         for (const flow of input.flows) {
+          // A row the controller could never read is counted and left in native TaskFlow.
+          if (typeof flow?.flowId !== 'string' || !flow.flowId || typeof flow.ownerKey !== 'string' ||
+              !Number.isSafeInteger(flow.revision) || flow.revision < 0 || typeof flow.status !== 'string' ||
+              flow.stateJson == null || typeof flow.stateJson !== 'object' || !Number.isFinite(flow.createdAt)) { malformed++; continue; }
           const expiresAt = expiry(flow.status, flow.endedAt, flow.updatedAt ?? flow.createdAt, input.retentionMs);
           if (expiresAt != null && expiresAt <= input.now) { expired++; continue; }
           if (put(flow, 'taskflow_import', input.retentionMs)) imported++; else existing++;
         }
         db.prepare(`INSERT INTO meta VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
-          .run(input.marker, JSON.stringify({ at: input.now, imported, existing, expired, owners: input.owners }));
-        return { imported, existing, expired };
+          .run(input.marker, JSON.stringify({ at: input.now, imported, existing, expired, malformed, owners: input.owners }));
+        return { imported, existing, expired, malformed };
       });
       if (type === 'marker') return parse(db.prepare('SELECT value FROM meta WHERE key=?').get(input.marker)?.value) ?? null;
       if (type === 'prune') return { pruned: Number(db.prepare('DELETE FROM flows WHERE expires_at IS NOT NULL AND expires_at <= ?').run(input.now).changes) };

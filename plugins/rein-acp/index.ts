@@ -64,7 +64,7 @@ export default definePluginEntry({
             // One-time copy of existing native continuation Flows, while the native runtime still exists.
             importFrom: api.runtime.tasks?.async?.managedFlows ? { store: createTaskFlowStore(api.runtime.tasks),
               owners: () => api.runtime.agent.session.listSessionEntries({ agentId: config.channel.agentId, readOnly: true })
-                .map(row => row.sessionKey) } : undefined })
+                .map(row => row.sessionKey) } : { unavailable: true } })
           : createTaskFlowStore(api.runtime.tasks), runControl, waker: createWaker(api.runtime.system, { logger: api.logger }),
         session: api.runtime.agent.session,
         reportTransport: createSlackReportTransport(config.channel), events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
