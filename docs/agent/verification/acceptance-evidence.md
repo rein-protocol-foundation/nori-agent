@@ -1,5 +1,31 @@
 # Acceptance evidence
 
+## Gemini tool-call IDs and per-run budget · November 30, 2026
+
+#292, owner Claude Opus 5.5. **Live acceptance passed.**
+
+[PR #294](https://github.com/rein-protocol-foundation/nori-agent/pull/294) (`4a15a78`) changes two things:
+- **Aliases for long IDs.** Magpie carries Gemini's thought signature in the tool-call ID, which made IDs 3,230–8,238 characters long. Every such ID now becomes a 37-character alias before OpenClaw sees it, and the next request restores the original. Before the fix, the compact `tool_call` failed `parentToolCallId` validation (max 1,024 characters). The nested tool had already run by then, and on November 30 the model spent 7.95M tokens debugging the error with `exec`.
+- **Per-run budget.** Each run gets a tool-call and prompt-token budget.
+
+Automated evidence:
+- `tests/router-tool-call-id-native.test.mjs` runs OpenClaw's pinned transport, transcript policy and replay sanitizer against a loopback fake Magpie.
+  - The unaliased 8,200-character signature reproduces the production `too_big … parentToolCallId` error exactly.
+  - The alias passes and survives the strict sanitizer.
+  - Magpie receives the signed ID back.
+- `tests/router-tool-call-guard.test.mjs` replays the November 30 pattern: a schema error followed by repeated `exec`. The run stops after 6 more tool calls and one final model call. A local reply follows, with no further provider calls.
+
+Live evidence, all times PST on November 30, 2026, production `nori-slack` on the Gemini 3.8 Flash `general` route:
+
+| Step | Time | Result |
+| --- | --- | --- |
+| Token burn before | 20:59:05 | `check-token-burn.sh 15` OK, 0 calls. |
+| Live config (updater lock, native `config validate`, router validation) | 20:59:40 → 20:59:55 | Only `tools.loopDetection` and `rein-router.runBudget` changed. Hot-reloaded without a restart. |
+| `[验收测试 #292]` from the lead test account in `#rein-agent-test`, read-only `rein_continuation status` | 21:00:18 → 21:00:43 | `tool_describe` and then `tool_call` → `rein_continuation {action: status}` both succeeded. Call IDs were 37 characters (`callr…`). The nested activity recorded a 37-character `parentToolCallId` with `isError: false`. The reply "当前没有任何处于活动或托管状态的 Flow" was delivered to the channel. 3 model calls, all HTTP 200, no `exec`. |
+| Token burn after | 21:04:43 | OK: 3 calls, 79,171 tokens, 0 prompts over 150k, 0 non-200. No model calls after the reply, no `too_big`, no budget trip. |
+
+Not covered live: a run-budget trip. A runaway was deliberately not reproduced in production; the synthetic tests above are the evidence.
+
 ## Quota exhaustion fails fast · November 30, 2026
 
 #281, owner Claude Opus 5.5. **Live acceptance passed.** [PR #286](https://github.com/rein-protocol-foundation/nori-agent/pull/286) (`0c1507e`) makes the Router present a Magpie quota-exhaustion 429 as a long usage-limit window. Before the fix, OpenClaw retried the same model for up to the full Magpie rest, and every turn timed out its 630-second lane with no reply. That happened from 14:31 PST on November 30.
