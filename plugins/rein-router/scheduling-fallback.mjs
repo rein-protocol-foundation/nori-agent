@@ -1,12 +1,13 @@
 import { createCronIngress } from '@rein-protocol/slack-trust/cron-ingress';
-import { announcedSplitGates } from '@rein-protocol/router-config/split-presence';
+import { gateKeys, takeGatePass } from '@rein-protocol/router-config/split-presence';
 
 // Fail-closed fallbacks for the gates that moved out of rein-router in #264. Before the split an
 // enabled router always ran them; no configuration may now be more open than that. The router always
-// registers these hooks at the pre-split priorities. Each one stands down only while the plugin that
-// owns the gate has announced, at runtime, that it registered it (`@rein-protocol/router-config/
-// split-presence`). Configuration alone is never trusted: a plugin can be configured yet fail to load,
-// or have its conversation hooks blocked by the host.
+// registers these hooks one step below the moved gate (110 -> 109, 200 -> 199), so they run right after
+// it in the same dispatch. Each stands down only when the owning gate recorded a pass for this very
+// dispatch (`@rein-protocol/router-config/split-presence`); otherwise the owner is not in the active
+// registry and the fallback does the refusing. Nothing else registers in between, so with the owner
+// absent the fallback takes its place in the order.
 
 export const SCHEDULING_PLUGIN_ID = 'rein-slack-scheduling';
 export const PARTICIPATION_PLUGIN_ID = 'rein-slack-participation';
@@ -17,16 +18,16 @@ export const MEMBERSHIP_REQUIRED = Object.freeze({ outcome: 'block', reason: 're
 const once = log => { let done = false; return () => { if (!done) { done = true; log(); } }; };
 
 /**
- * Cron/automation creation (before_tool_call, priority 110). Without an announced scheduling cron gate it
+ * Cron/automation creation (before_tool_call, priority 110). Unless the scheduling cron gate decided this call, it
  * is the pre-split ingress with no trusted channel and no authorizer: every `add` or `update` (except a
  * disable-only update) is refused, for every agent and through the Tool Search dispatcher too. Reads and
  * other actions pass, as before.
  */
-export function createCronCreationFallback({ warn = () => {}, announced = announcedSplitGates } = {}) {
+export function createCronCreationFallback({ warn = () => {} } = {}) {
   const ingress = createCronIngress({ channels: [], authorize: async () => false, readJobs: async () => [] });
   const report = once(() => warn('rein_router_scheduling_absent rein-slack-scheduling has not registered its cron gate; rein-router refuses Slack schedule creation until it does.'));
   return async (event, ctx) => {
-    if (announced(SCHEDULING_PLUGIN_ID).some(gates => gates.cronGate === true)) return undefined;
+    if (takeGatePass('cron', ctx, gateKeys.cron(event))) return undefined;
     const result = await ingress.beforeToolCall(event, ctx);
     if (result?.block) report();
     return result;
@@ -44,11 +45,11 @@ export function workspaceScopeAccounts(...lists) {
 /**
  * Wildcard Slack admission (before_agent_run, priority 110) for accounts with a configured workspace
  * scope (rein-slack-scheduling's own list, enabled or not, and the deprecated router copy). The
- * pre-split gate verified live membership there; while the scheduling plugin has not announced a
- * wildcard gate for the account, that check is unavailable, so the turn is refused. `null` when no
+ * pre-split gate verified live membership there; while the scheduling plugin has not checked a
+ * wildcard gate for this turn, that check is unavailable, so the turn is refused. `null` when no
  * account has such a scope.
  */
-export function createWildcardAdmissionFallback(accounts, hostConfig, { warn = () => {}, announced = announcedSplitGates } = {}) {
+export function createWildcardAdmissionFallback(accounts, hostConfig, { warn = () => {} } = {}) {
   if (!accounts.size) return null;
   const report = once(() => warn('rein_router_scheduling_absent rein-slack-scheduling has not registered its wildcard membership gate; rein-router refuses unverified wildcard Slack turns until it does.'));
   return (_event, ctx) => {
@@ -57,7 +58,7 @@ export function createWildcardAdmissionFallback(accounts, hostConfig, { warn = (
     const slack = hostConfig()?.channels?.slack;
     if (ctx.channel !== 'slack' || ctx.trigger !== 'user' || typeof channelId !== 'string' || !/^[CG][A-Z0-9]+$/.test(channelId) ||
         !slack?.channels?.['*'] || Object.hasOwn(slack.channels, channelId)) return undefined;
-    if (announced(SCHEDULING_PLUGIN_ID).some(gates => gates.wildcardAccounts?.includes(ctx.accountId))) return undefined;
+    if (takeGatePass('wildcard', ctx, gateKeys.wildcard(ctx))) return undefined;
     report();
     return MEMBERSHIP_REQUIRED;
   };
@@ -74,11 +75,11 @@ const sameScope = (a, b) => a.accountId === b.accountId && a.workspaceId === b.w
 /**
  * Slack participation (reply_dispatch, priority 200, agent and ACP dispatch). Before the split the
  * router's participation policy governed unmentioned messages in its channels, which run with native
- * `requireMention: false`. While rein-slack-participation has not announced a scope, an unmentioned
+ * `requireMention: false`. Unless rein-slack-participation decided this message itself, an unmentioned
  * ordinary message there is silenced exactly as the policy does when its Jev decision is unavailable;
  * explicit mentions, replies to the bot and commands keep native handling. `null` without such scopes.
  */
-export function createParticipationFallback(scopes, { isNativeCommand = () => false, warn = () => {}, announced = announcedSplitGates } = {}) {
+export function createParticipationFallback(scopes, { isNativeCommand = () => false, warn = () => {} } = {}) {
   if (!scopes.length) return null;
   const report = once(() => warn('rein_router_participation_absent rein-slack-participation has not registered; rein-router keeps unmentioned messages silent in the configured participation channels until it does.'));
   return async (event, context) => {
@@ -86,7 +87,7 @@ export function createParticipationFallback(scopes, { isNativeCommand = () => fa
     if (event?.isTailDispatch || ctx?.Provider !== 'slack' || ctx.Surface !== 'slack' || !['channel', 'group'].includes(ctx.ChatType)) return undefined;
     const target = { accountId: ctx.AccountId, workspaceId: ctx.GroupSpace, channelId: ctx.NativeChannelId, agentId: ctx.AgentId };
     if (!scopes.some(scope => sameScope(scope, target))) return undefined;
-    if (announced(PARTICIPATION_PLUGIN_ID).some(gates => gates.scopes?.some(scope => sameScope(scope, target)))) return undefined;
+    if (takeGatePass('participation', context, gateKeys.participation(event))) return undefined;
     if (ctx.WasMentioned !== false || ctx.ExplicitlyMentionedBot === true ||
         (Array.isArray(ctx.ImplicitMentionKinds) && ctx.ImplicitMentionKinds.includes('reply_to_bot')) ||
         ctx.CommandSource === 'native' || (ctx.CommandTurn && ctx.CommandTurn.kind !== 'normal') ||

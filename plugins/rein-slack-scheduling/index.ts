@@ -4,7 +4,7 @@ import { createCronIngress } from '@rein-protocol/slack-trust/cron-ingress';
 import { createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { enabledDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
 import { assertTrustedSlackRuntime } from '@rein-protocol/slack-trust/trusted-channels';
-import { announceSplitGates } from '@rein-protocol/router-config/split-presence';
+import { gateKeys, recordGatePass } from '@rein-protocol/router-config/split-presence';
 import { validateSchedulingConfig } from './config.mjs';
 
 // Split from rein-router in #264 with unchanged hooks: the wildcard membership gate and cron
@@ -25,29 +25,31 @@ export default definePluginEntry({
       readJobs: async source => (await loadCronStore(resolveCronStorePath(api.config.cron?.store))).jobs.filter(job =>
         job.owner?.agentId === source.agentId && job.owner?.accountId === source.accountId &&
         job.owner?.sessionKey === source.sessionKey) });
+    const workspaceScoped = (accountId: unknown) => config.trustedSlackChannels.some(entry => entry.channelId === '*' && entry.accountId === accountId);
     // An explicit channel keeps its existing native admission. For a new channel
     // selected by the Slack wildcard, verify workspace membership before inference.
+    // Each gate records a pass for its dispatch only after it finished, so rein-router's fallback one step
+    // below stands down for exactly the decisions this plugin made (@rein-protocol/router-config/split-presence).
     api.on('before_agent_run', async (event, ctx) => {
       const channelId = ctx.channelContext?.chat?.id ?? ctx.chatId;
       const slack = api.config.channels?.slack;
       if (ctx.channel === 'slack' && ctx.trigger === 'user' && /^[CG][A-Z0-9]+$/.test(channelId) &&
-          slack?.channels?.['*'] && !Object.hasOwn(slack.channels, channelId) &&
-          config.trustedSlackChannels.some(entry => entry.channelId === '*' && entry.accountId === ctx.accountId)) {
+          slack?.channels?.['*'] && !Object.hasOwn(slack.channels, channelId) && workspaceScoped(ctx.accountId)) {
         if (!await authorizeCreator(ctx)) return { outcome: 'block', reason: 'rein_scheduler_membership_required',
           message: 'Nori could not verify current membership in this Slack workspace channel.' };
       }
-      return cronIngress.observe(event, ctx);
+      const result = cronIngress.observe(event, ctx);
+      // Only an account with this plugin's own workspace scope had its membership checked here.
+      if (workspaceScoped(ctx.accountId)) recordGatePass('wildcard', ctx, gateKeys.wildcard(ctx));
+      return result;
     }, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('agent_end', cronIngress.end);
-    api.on('before_tool_call', cronIngress.beforeToolCall, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-    // Tell rein-router which gates are really in place so its fail-closed fallbacks stand down for them.
-    // The host only runs this plugin's before_agent_run (wildcard gate, cron observation) when its own
-    // entry grants conversation access; without it the cron gate still refuses every creation.
-    const conversationAccess = api.config.plugins?.entries?.['rein-slack-scheduling']?.hooks?.allowConversationAccess === true;
-    if (!conversationAccess) api.logger.warn('rein_slack_scheduling_conversation_access_missing set plugins.entries.rein-slack-scheduling.hooks.allowConversationAccess: true; until then schedule creation is refused and rein-router keeps refusing unverified wildcard Slack turns.');
-    const withdraw = announceSplitGates('rein-slack-scheduling', { cronGate: true,
-      wildcardAccounts: conversationAccess ? [...new Set(config.trustedSlackChannels.filter(entry => entry.channelId === '*').map(entry => entry.accountId))] : [] });
-    if (api.lifecycle?.onDispose) api.lifecycle.onDispose(withdraw);
-    else api.lifecycle?.registerRuntimeLifecycle?.({ id: 'rein-slack-scheduling-presence', dispose: withdraw });
+    api.on('before_tool_call', async (event, ctx) => {
+      const result = await cronIngress.beforeToolCall(event, ctx);
+      recordGatePass('cron', ctx, gateKeys.cron(event));
+      return result;
+    }, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    if (api.config.plugins?.entries?.['rein-slack-scheduling']?.hooks?.allowConversationAccess !== true)
+      api.logger.warn('rein_slack_scheduling_conversation_access_missing set plugins.entries.rein-slack-scheduling.hooks.allowConversationAccess: true; until then schedule creation is refused and rein-router refuses unverified wildcard Slack turns.');
   },
 });

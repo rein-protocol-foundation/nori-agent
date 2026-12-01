@@ -347,18 +347,24 @@ rein-router owns model routing only. Two plugins carry the rest, with the same h
 | `rein-slack-participation` | `reply_dispatch` (200, agent and ACP dispatch); evidence on `reply_payload_sending`, `llm_output`, `message_sent` | `{ policy, policySource? }`; paid Jev follows `decision.allowPaidJev` above |
 | `rein-slack-scheduling` | `before_agent_run` wildcard membership gate and cron observation (110); `before_tool_call` cron creation gate (110); `agent_end` | `{ enabled, trustedSlackChannels?, scheduleInPublicChannels? }`; development channels from rein-router |
 
-**Fail closed.** Before the split an enabled router always ran these gates, so rein-router keeps
-fallbacks for them at the pre-split priorities (`scheduling-fallback.mjs`). Each stands down only while
-the plugin that owns the gate has announced at runtime that it registered it
-(`@rein-protocol/router-config/split-presence`); configuration is never trusted for this, because a
-configured plugin can fail to import or register, or have its conversation hooks blocked by the host.
-Announcements are withdrawn when a plugin generation is disposed.
+**Fail closed.** Before the split an enabled router always ran these gates, so rein-router keeps a
+fallback one step below each moved gate (`scheduling-fallback.mjs`: 110 -> 109, 200 -> 199; nothing else
+registers in between, so with the owner absent the fallback takes its place in the order). OpenClaw runs
+a dispatch's handlers in priority order with one shared `ctx` (`src/plugins/hooks.ts`, `runModifyingHook`
+and `runClaimingHooksList`). When the owning gate finishes for a dispatch it records a pass on that `ctx`
+(`@rein-protocol/router-config/split-presence`); the fallback consumes it and stands down. A gate that is
+not in the active registry (failed import or registration, blocked conversation hooks, an older
+generation left undisposed by a hot reload) records nothing, so the fallback refuses. If the owning gate
+refused, the dispatch stops before the fallback, so nothing is refused twice. Configuration is never
+trusted for this. Plugins share one realm: OpenClaw loads them in-process with jiti
+(`src/plugins/plugin-instance-module-loader.ts`) and registers them on the gateway thread
+(`src/plugins/loader-module-runtime.ts`).
 
 | Fallback | Acts when | Behaviour |
 | --- | --- | --- |
-| `before_tool_call` 110 | rein-slack-scheduling has not announced its cron gate | The pre-split ingress with no trusted channel: every cron/automation `add` or `update` (except disable-only) is refused, for every agent and through the Tool Search dispatcher. Reads and other actions pass. |
-| `before_agent_run` 110 | An account has a configured workspace (`*`) scope (rein-slack-scheduling's own list, enabled or not, or the deprecated router copy) and the scheduling plugin has not announced a wildcard gate for it (for example its `hooks.allowConversationAccess` is missing) | Unverified wildcard Slack turns for that account are refused with `rein_scheduler_membership_required`. Stricter than before the split: the live membership check is unavailable, so the turn is refused instead of checked. Explicit channels keep native admission. |
-| `reply_dispatch` 200 | The deprecated router `participation` is enabled and rein-slack-participation has not announced that scope | Unmentioned ordinary messages there are silenced, as the policy does when its Jev decision is unavailable. Mentions, replies to the bot and commands keep native handling. |
+| `before_tool_call` 109 | rein-slack-scheduling's cron gate (110) did not run for this call | The pre-split ingress with no trusted channel: every cron/automation `add` or `update` (except disable-only) is refused, for every agent and through the Tool Search dispatcher. Reads and other actions pass. |
+| `before_agent_run` 109 | An account has a configured workspace (`*`) scope (rein-slack-scheduling's own list, enabled or not, or the deprecated router copy) and rein-slack-scheduling did not check this turn under its own workspace scope (for example its `hooks.allowConversationAccess` is missing) | Unverified wildcard Slack turns for that account are refused with `rein_scheduler_membership_required`. Stricter than before the split: the live membership check is unavailable, so the turn is refused instead of checked. Explicit channels keep native admission. |
+| `reply_dispatch` 199 | The deprecated router `participation` is enabled and rein-slack-participation did not decide this message in its own scope | Unmentioned ordinary messages there are silenced, as the policy does when its Jev decision is unavailable. Mentions, replies to the bot and commands keep native handling. |
 
 The router logs `rein_router_scheduling_absent` (scheduling not enabled at registration, or a fallback
 refusal) and `rein_router_participation_absent`. A Console publish on a host without the new entries

@@ -1,25 +1,39 @@
-// Runtime handshake between rein-router and the plugins split from it (#264). A split plugin announces
-// the gates it actually registered; rein-router's fail-closed fallbacks stand down only for what is
-// announced. Configuration can say a plugin is enabled while it failed to import or register, or while
-// the host blocked its conversation hooks, so the router never trusts configuration for this.
+// Runtime proof that a gate split out of rein-router (#264) actually ran for one hook dispatch.
 //
-// Plugins share one JavaScript realm in the gateway process, so a global registry keyed by a
-// registered symbol reaches every plugin generation. Each announcement is withdrawn when its plugin
-// generation is disposed (hot reload, shutdown).
+// rein-router keeps a fail-closed fallback for each gate that moved to another plugin, one step below
+// the gate's priority in the same hook (110 -> 109, 200 -> 199). OpenClaw runs a dispatch's handlers in
+// priority order and passes every handler the same `ctx` object (src/plugins/hooks.ts, runModifyingHook
+// and runClaimingHooksList). When the owning plugin's gate finishes for a dispatch it records a pass on
+// that `ctx`; the router's fallback consumes the pass and stands down. A gate that is not in the active
+// registry (failed import or registration, blocked hooks, an older generation that was never disposed)
+// leaves no pass in this dispatch, so the fallback refuses. If the owning gate refused, the host stops
+// the dispatch before the fallback runs, so nothing is refused twice. Configuration and process-wide
+// announcements are never trusted for this.
+//
+// Plugins run in one JavaScript realm in the gateway process (OpenClaw loads them in-process with jiti,
+// src/plugins/plugin-instance-module-loader.ts), so a registry keyed by a registered symbol is shared.
 
-const KEY = Symbol.for('rein-protocol.router-split.presence');
-const registry = () => (globalThis[KEY] ??= new Map());
+const KEY = Symbol.for('rein-protocol.router-split.gate-pass');
+const passes = () => (globalThis[KEY] ??= new WeakMap());
+const valid = ctx => ctx !== null && typeof ctx === 'object';
 
-/** Announce gates registered by `pluginId`. Returns the withdrawal for the plugin's dispose hook. */
-export function announceSplitGates(pluginId, gates) {
-  const token = Symbol(pluginId);
-  const byPlugin = registry();
-  if (!byPlugin.has(pluginId)) byPlugin.set(pluginId, new Map());
-  byPlugin.get(pluginId).set(token, Object.freeze({ ...gates }));
-  return () => { byPlugin.get(pluginId)?.delete(token); };
+/** Record that `gate` finished for this dispatch (`ctx`), for the decision identified by `key`. */
+export function recordGatePass(gate, ctx, key = '') {
+  if (!valid(ctx)) return;
+  const map = passes();
+  if (!map.has(ctx)) map.set(ctx, new Set());
+  map.get(ctx).add(`${gate}\u0000${key}`);
 }
 
-/** Every live announcement of `pluginId`. */
-export function announcedSplitGates(pluginId) {
-  return [...(registry().get(pluginId)?.values() ?? [])];
+/** Consume a recorded pass. True only when `gate` finished for this same dispatch and decision. */
+export function takeGatePass(gate, ctx, key = '') {
+  if (!valid(ctx)) return false;
+  return passes().get(ctx)?.delete(`${gate}\u0000${key}`) === true;
 }
+
+/** Decision keys shared by the gate owners and rein-router. */
+export const gateKeys = {
+  cron: event => `${event?.toolCallId ?? ''}\u0000${event?.toolName ?? ''}`,
+  wildcard: ctx => `${ctx?.runId ?? ''}\u0000${ctx?.accountId ?? ''}`,
+  participation: event => `${event?.ctx?.MessageSidFull ?? event?.ctx?.MessageSid ?? ''}\u0000${event?.ctx?.NativeChannelId ?? ''}`,
+};

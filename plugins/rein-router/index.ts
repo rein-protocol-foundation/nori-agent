@@ -49,18 +49,18 @@ export default definePluginEntry({
       observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`),
       onBudgetExhausted: ({ sessionKey }: { sessionKey?: string }) => restartHolds.hold(sessionKey, 'run-budget') });
     if (!router.config.enabled) return;
-    // #264 fail closed. The router keeps the gates that moved out, at their pre-split priorities; each
-    // stands down only while the owning plugin has announced at runtime that it registered that gate.
+    // #264 fail closed. The router keeps a fallback one step below each gate that moved out (110 -> 109,
+    // 200 -> 199); each stands down only when the owning gate ran for this same dispatch.
     const warn = (message: string) => api.logger.warn(message);
     if (!enabledSlackScheduling(api.config))
       warn('rein_router_scheduling_absent rein-slack-scheduling is not enabled; rein-router refuses Slack schedule creation and unverified wildcard Slack turns (scripts/router-split-config.mjs).');
-    api.on('before_tool_call', createCronCreationFallback({ warn }), { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    api.on('before_tool_call', createCronCreationFallback({ warn }), { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     const wildcard = createWildcardAdmissionFallback(workspaceScopeAccounts(configuredSchedulingChannels(api.config), config.trustedSlackChannels),
       () => api.config, { warn });
-    if (wildcard) api.on('before_agent_run', wildcard, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    if (wildcard) api.on('before_agent_run', wildcard, { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     const participation = createParticipationFallback(deprecatedParticipationScopes(config.participation), { warn,
       isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) });
-    if (participation) api.on('reply_dispatch', participation, { priority: 200, eligibleDispatchKinds: ['agent', 'acp'] });
+    if (participation) api.on('reply_dispatch', participation, { priority: 199, eligibleDispatchKinds: ['agent', 'acp'] });
     bindRouterLifecycle(router, { events: api.runtime.events, lifecycle: api.lifecycle });
     if (usage) {
       if (api.lifecycle.onDispose) api.lifecycle.onDispose(() => usage.close());

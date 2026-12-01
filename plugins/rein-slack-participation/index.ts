@@ -2,7 +2,7 @@ import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
 import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
-import { announceSplitGates } from '@rein-protocol/router-config/split-presence';
+import { gateKeys, recordGatePass } from '@rein-protocol/router-config/split-presence';
 import { validateParticipationConfig } from './config.mjs';
 import { readParticipationRelease } from './slack-participation-review-store.mjs';
 import { acknowledgeSlackParticipation } from './slack-participation-ack.ts';
@@ -59,15 +59,23 @@ export default definePluginEntry({
       isNativeCommand: (text, cfg) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg),
       observe: observation => api.logger.info(`rein_router_participation ${JSON.stringify(observation)}`),
       writeEvidence: record => evidence?.record(record, participationPolicy), evidenceUnavailable });
-    api.on('reply_dispatch', participation.replyDispatch,
+    // A pass for each message in this policy's scopes that the participation gate finished deciding, so
+    // rein-router's fallback one step below (199) stands down for it (@rein-protocol/router-config/split-presence).
+    const inScope = (ctx: Record<string, unknown> | undefined) => participationPolicy.channels.some(scope =>
+      ctx?.Provider === 'slack' && ctx?.Surface === 'slack' && scope.accountId === ctx.AccountId &&
+      scope.workspaceId === ctx.GroupSpace && scope.channelId === ctx.NativeChannelId && scope.agentId === ctx.AgentId);
+    const replyDispatch: typeof participation.replyDispatch = async (event, context) => {
+      const result = await participation.replyDispatch(event, context);
+      if (inScope(event?.ctx)) recordGatePass('participation', context, gateKeys.participation(event));
+      return result;
+    };
+    api.on('reply_dispatch', replyDispatch,
       { priority: 200, timeoutMs: participationPolicy.timeoutMs + 1000, eligibleDispatchKinds: ['agent', 'acp'] });
     if (config.policySource === 'review-store') {
       api.logger.info(`rein_router_participation_policy ${JSON.stringify({ source: release ? 'review-store' : 'config',
         generation: release?.generation ?? null, version: participationPolicy.version, digest: participationPolicyDigest(participationPolicy) })}`);
     }
-    // rein-router keeps passive turns in these scopes silent until this announcement exists.
-    const withdraw = announceSplitGates('rein-slack-participation', { scopes: participationPolicy.channels.map(scope => ({ ...scope })) });
-    const dispose = () => { withdraw(); participation.close(); evidence?.close(); };
+    const dispose = () => { participation.close(); evidence?.close(); };
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(dispose);
     else api.lifecycle.registerRuntimeLifecycle({ id: 'rein-router-participation', dispose });
   },

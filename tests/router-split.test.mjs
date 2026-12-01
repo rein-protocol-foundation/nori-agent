@@ -183,15 +183,17 @@ test('a console publish on a host not yet migrated derives the split entries fro
   assert.deepEqual(migratedAfter.plugins.entries[SCHEDULING_PLUGIN_ID], published.plugins.entries[SCHEDULING_PLUGIN_ID]);
 });
 
-test('split plugins announce the gates they registered; withdrawal on dispose hands them back', async () => {
-  const { announceSplitGates, announcedSplitGates } = await import('../packages/router-config/split-presence.mjs');
-  const id = 'rein-slack-scheduling-presence-test';
-  assert.deepEqual(announcedSplitGates(id), []);
-  const first = announceSplitGates(id, { cronGate: true, wildcardAccounts: ['default'] });
-  const second = announceSplitGates(id, { cronGate: true, wildcardAccounts: [] });
-  assert.equal(announcedSplitGates(id).length, 2);
-  first();
-  assert.deepEqual(announcedSplitGates(id), [{ cronGate: true, wildcardAccounts: [] }]);
-  second(); second();
-  assert.deepEqual(announcedSplitGates(id), []);
+test('a gate pass is per dispatch object and decision, and is consumed once', async () => {
+  const { recordGatePass, takeGatePass, gateKeys } = await import('../packages/router-config/split-presence.mjs');
+  const ctx = {}, other = {};
+  const event = { toolName: 'cron', toolCallId: 'call-1', params: {} };
+  assert.equal(takeGatePass('cron', ctx, gateKeys.cron(event)), false);
+  recordGatePass('cron', ctx, gateKeys.cron(event));
+  assert.equal(takeGatePass('cron', other, gateKeys.cron(event)), false, 'another dispatch has no pass');
+  assert.equal(takeGatePass('cron', ctx, gateKeys.cron({ ...event, toolCallId: 'call-2' })), false, 'another call has no pass');
+  assert.equal(takeGatePass('wildcard', ctx, gateKeys.cron(event)), false, 'another gate has no pass');
+  assert.equal(takeGatePass('cron', ctx, gateKeys.cron(event)), true);
+  assert.equal(takeGatePass('cron', ctx, gateKeys.cron(event)), false, 'a pass is consumed once');
+  recordGatePass('cron', undefined, 'x');
+  assert.equal(takeGatePass('cron', undefined, 'x'), false);
 });

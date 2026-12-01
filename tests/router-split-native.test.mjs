@@ -22,8 +22,8 @@ test('the three split plugins compose with the pre-split hook priorities, timeou
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
     for (const line of ['three plugins register the pre-split hook table', 'hold 300, scheduling 110 and routing 100 run in the same order',
-      'without a registered scheduling plugin', 'blocked conversation hooks keep the router wildcard fallback on',
-      'with a deprecated workspace scope and no scheduling plugin', 'without a registered participation plugin', 'router split composition'])
+      'without the scheduling gate in the dispatch', 'across hot-reload generations and with blocked conversation hooks',
+      'with a deprecated workspace scope and no scheduling check', 'without the participation gate in the dispatch', 'router split composition'])
       assert.ok(result.stdout.includes(`PASS: ${line}`), line);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
