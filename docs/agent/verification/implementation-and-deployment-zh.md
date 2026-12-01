@@ -73,7 +73,7 @@
 - `pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。
 - `tests/stop-cutoff.test.mjs` 现有 14 个测试，`tests/dispatch-guard.test.mjs` 现有 11 个。
 
-第二轮评审（`98e7a00` 已批准；非阻塞修复，11:00–11:16 PST）。网关探针（验证脚手架，11:09 PST，之后已移除）显示两点：直接轮次的 Slack ID 在其提示词构建前于 `before_message_write` 中可见；排队的后续消息以宿主的 `channel-user:v1:` 源轮次哈希写入，无法由 Slack ts 复现。
+第二轮评审（`98e7a00` 已批准；非阻塞修复，11:00–11:16 PST）。网关探针（验证脚手架，11:09 PST，之后已移除）显示两点：直接轮次的 Slack ID 在其提示词构建前于 `before_message_write` 中可见；排队的后续消息以宿主的 `channel-user:v1:` 源轮次 ID 写入。该 ID 是确定性的，但其输入属于宿主内部实现，因此 rein-acp 不依赖其格式（公共 SDK 规则）。
 - **N1，已修复。** `routeReply` 兜底匹配要求有发送者，并在被取消的运行结束 30 秒后失效。测试覆盖私有命令路由、重置回复和宽限期。
 - **N2，已修复。** 未知 runId 回退到按消息 ID 匹配；判定为不取消的运行从不受影响。宿主提供时，裁决使用 `before_message_write` 给出的实际 Slack ID，改写也以该记录为键。两者都有测试。
 - **N3，已修复。** 同一发送者的合并提示词（`[Queued messages while agent was busy]`）取走该发送者的全部记录，因此其重发照常运行。有测试。
@@ -94,6 +94,20 @@
 - **文档准确性。** 提示词钩子被跳过时，模型可能看到原始提示词，但每个工具在调用时仍会被拦截。
 
 验证：11:14–11:16 PST。`pnpm check` 通过；`pnpm test`：2224 个测试，2192 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 19 个测试。变基到 `main` `d4adb38`（#370，仅文档）后，四项验证于 11:17–11:18 PST 重跑，结果相同。
+
+第三轮评审（`3210fd9` 已批准；非阻塞修复，11:24–11:34 PST）：
+1. **已修复：下限在裁决前推进。** 忙碌期下限现在在裁决时（轮次开始之前）推进，而不只在 `runStarted` 中推进。
+   - 忙碌期改为空闲 5 分钟后结束（原为 30 秒）。这样迟迟才到提示词构建的排队轮次仍被取消（满足 N4），而被丢弃的记录不再取消很久之后的直接轮次（满足 F1）。
+   - 测试覆盖：`.030` 被丢弃，随后停止，空闲 10 分钟，之后直接发来的 `.060` 照常运行。
+2. **已修复：以新 runId 重跑。** 尚未启动的取消裁决会按（会话、发送者）挂起 5 分钟；以新 runId 重跑时复用该裁决，而不是消耗停止之后的记录。`before_agent_run` 的拒绝会将其结清。有测试。
+   - 重新采纳本身未在网关上探测，因为在该脚手架上强制触发执行前重试的成本不低。
+3. **已修复：被丢弃的记录。** 低于当前下限的记录不再让截断保持存活。已在第 1 项的测试中覆盖。
+4. **已写入文档：每会话上限。** 每个会话 64 条记录、16 个截断的上限，现列为放行（fail-open）限制。
+5. **已修复：兜底上限。** 即使缺少 `agent_end`，`routeReply` 兜底匹配也最多持续 10 分钟。有测试。
+6. **已修复：验证脚本与措辞。** `verify-slack-task-loop` 断言直接轮次的 `before_message_write` 带有其 Slack ID 和会话键。文档改为说明排队轮次的哈希是确定性的，但属于宿主内部实现。
+7. **已修复：** 一处过时的"active embedded run"注释。
+
+验证：11:33–11:34 PST。`pnpm check` 通过；`pnpm test`：2227 个测试，2195 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop`（含新增的写入形态断言）与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 22 个测试。
 
 待办：
 - 生产环境设置 `channels.slack.historyLimit: 0`，待负责人决定（后续 issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)）；#330 的真实环境验收依赖于此；

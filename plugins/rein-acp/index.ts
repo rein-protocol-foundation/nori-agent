@@ -149,7 +149,7 @@ export default definePluginEntry({
         if (ctx.agentId === config.channel.agentId) await stopCutoff.beforeAgentRun(event, ctx);
         const admitted = await runtime.beforeAgentRun(event, ctx);
         // The uncached backstop refused this sender: the dispatch guard checks them again from the next message (#330 Q1).
-        if (admitted?.outcome === 'block') { dispatchGuard.forget(hostContext); return admitted; }
+        if (admitted?.outcome === 'block') { dispatchGuard.forget(hostContext); stopCutoff.runRefused(ctx); return admitted; }
         if (ctx.agentId === config.channel.agentId) {
           const interactive = runtime.turnKind(ctx.runId) === 'interactive';
           steered.runStarted(ctx, { human: interactive });

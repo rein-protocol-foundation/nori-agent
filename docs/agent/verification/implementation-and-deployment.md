@@ -73,7 +73,7 @@ Checks after the fixes, on the head rebased onto `main` `10ba52f` (#364, #365), 
 - `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed.
 - `tests/stop-cutoff.test.mjs` now has 14 tests, and `tests/dispatch-guard.test.mjs` has 11.
 
-Second review (`98e7a00` approved; non-blocking fixes, 11:00–11:16 PST). A gateway probe (verifier harness, 11:09 PST, since removed) showed two things. `before_message_write` sees a direct turn's Slack ID just before its prompt build. A queued follow-up is written under the host's `channel-user:v1:` source-turn hash, which doesn't reproduce from the Slack ts.
+Second review (`98e7a00` approved; non-blocking fixes, 11:00–11:16 PST). A gateway probe (verifier harness, 11:09 PST, since removed) showed two things. `before_message_write` sees a direct turn's Slack ID just before its prompt build. A queued follow-up is written under the host's `channel-user:v1:` source-turn ID. That ID is deterministic, but its inputs are host-internal, so rein-acp does not depend on its format (public-SDK rule).
 - **N1, fixed.** The `routeReply` fallback needs a sender, and ends 30 s after the cancelled run ends. Tests cover a private command route, a reset reply and the grace period.
 - **N2, fixed.** An unknown run ID falls back to the message ID, and a run decided not cancelled is never touched. The verdict uses the turn's actual Slack ID from `before_message_write` when the host provides it, and the override is keyed on that record. Both are tested.
 - **N3, fixed.** A same-sender collected prompt (`[Queued messages while agent was busy]`) takes all of that sender's records, so the resend runs. Tested.
@@ -94,6 +94,20 @@ Second review (`98e7a00` approved; non-blocking fixes, 11:00–11:16 PST). A gat
 - **Docs accuracy.** If the prompt hooks are skipped, the model may see the original prompt, but every tool is still blocked at call time.
 
 Checks: 11:14–11:16 PST. `pnpm check` passed. `pnpm test`: 2224 tests, 2192 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 19 tests. All four were re-run with the same results on the head rebased onto `main` `d4adb38` (#370, docs only), 11:17–11:18 PST.
+
+Third review (`3210fd9` approved; non-blocking fixes, 11:24–11:34 PST):
+1. **Fixed: the floor advances before the verdict.** The busy-period floor now advances at the verdict, before the turn starts, not only at `runStarted`.
+   - A busy period ends after 5 min idle, up from 30 s. A queued turn slow to reach prompt build stays cancelled, as N4 requires, while a dropped record no longer cancels a much later direct turn, as F1 requires.
+   - Tested: a dropped `.030`, a stop, 10 minutes idle, then a direct `.060` that runs.
+2. **Fixed: re-runs under a new runId.** A cancelled verdict that never started stays pending for its (session, sender) for 5 minutes. A re-run under a new runId reuses it instead of consuming a post-stop record. `before_agent_run` refusals settle it. Tested.
+   - The re-adoption itself was not probed on the gateway, because forcing a pre-execution retry isn't cheap with the fixture.
+3. **Fixed: dropped records.** Records below the current floor no longer keep a cutoff alive. Tested within finding 1.
+4. **Documented: per-session caps.** The 64-record and 16-cutoff caps per session are now listed as fail-open limits.
+5. **Fixed: fallback cap.** The `routeReply` fallback is capped at 10 minutes even without `agent_end`. Tested.
+6. **Fixed: verifier and wording.** `verify-slack-task-loop` asserts that a direct turn's `before_message_write` carries its Slack ID and session key. The docs now describe the queued-turn hash as deterministic but host-internal.
+7. **Fixed:** a stale "active embedded run" comment.
+
+Checks: 11:33–11:34 PST. `pnpm check` passed. `pnpm test`: 2227 tests, 2195 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop`, with the new write-shape assertion, and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 22 tests.
 
 Remaining:
 - `channels.slack.historyLimit: 0` in production, pending the owner (follow-up issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)); #330's live acceptance depends on it;

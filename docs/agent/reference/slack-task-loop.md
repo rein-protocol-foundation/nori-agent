@@ -167,7 +167,11 @@ own turn is adopted (`queue/lifecycle.ts`), and `before_agent_run`'s history exc
 The gateway probes on December 1, 2026 confirmed both. They also showed how a stored turn is identified:
 - a direct turn carries its Slack message ID in `__openclaw.transport.messageId`, written in
   `before_message_write` just before its prompt build;
-- a queued follow-up is written under the host's source-turn hash (`channel-user:v1:…`) instead.
+- a queued follow-up is written under the host's source-turn ID (`channel-user:v1:…`) instead.
+
+That ID is a deterministic hash (`source-turn-id.ts`), but its inputs are host-internal, so under the
+public-SDK rule rein-acp does not depend on its format. `verify-slack-task-loop` pins the direct-turn
+shape: the write carries the Slack ID and the session key.
 
 So when a turn starts:
 - At every controller turn start, records whose Slack ID is in that turn's history are consumed.
@@ -180,17 +184,28 @@ So when a turn starts:
   - for a collected turn without a sender, everyone's. Such a turn is cancelled if any of them is in
     scope (fail closed). With the `requester` scope that means it may also carry another member's
     queued message.
-- Only records from the stopped run's busy period count. That period runs from the start of the first
-  run after 30 s of idle, allowing for the trigger message's dispatch-to-run delay. Older records never
-  match, which covers records truncated or compacted out of history and messages the host refused after
-  `reply_dispatch` (`acquireDispatchTurn`).
-- A cutoff ends once every record it covers has been consumed, that is, once each queued turn has
-  started. A 6 h cap exists for memory only. There is no idle or 30-minute expiry.
+- Only records from the current busy period count, from the first turn after 5 min of idle, allowing for
+  the trigger message's dispatch-to-run delay. The floor is advanced when that turn's verdict is made,
+  before the turn starts.
+  - Older records drop out. That covers records truncated or compacted out of history, and messages the
+    host refused or dropped after `reply_dispatch` (`acquireDispatchTurn`).
+  - Within a busy period, such a record still counts until the cutoff ends.
+  - The 5-minute idle bound separates a queued turn that is slow to reach prompt build (still cancelled,
+    fail closed) from a much later new turn (not cancelled by a stale record).
+- A cutoff ends once every record it covers has been consumed, or has dropped below the current floor:
+  each queued turn has started, or a new busy period has begun. A 6 h cap exists for memory only.
 
 When the verdict is made. On 11.13, `before_prompt_build` runs before `before_agent_run`: embedded
 `attempt-prompt-phase.ts` builds the prompt before the gate, and the CLI runner does the same. So the
-verdict is made in `before_prompt_build`, once per run ID, and an attempt retry gets the same verdict.
-`before_agent_run` decides only if no prompt build did.
+verdict is made in `before_prompt_build`, once per run ID. An attempt retry under the same run ID gets the
+same verdict. `before_agent_run` decides only if no prompt build did.
+
+11.13 can also re-adopt a queued turn under a new run ID (`queue/drain.ts` retries before execution;
+`source-turn-id.ts` notes that a queued turn's run ID can change). So a cancelled verdict stays pending for
+its session and sender until that run starts, is refused at admission, ends, or 5 minutes pass. The
+sender's next turn without an exact Slack ID reuses it, failing closed, instead of consuming another
+record. This was not probed on the gateway, because forcing a pre-execution retry is not cheap with the
+verifier fixture.
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
@@ -225,6 +240,11 @@ Fail-open limits:
 - Records and cutoffs live in memory only, so a gateway restart drops them, and pre-stop queued turns
   then run.
 - A queued turn that has not started within 6 h (the memory cap) runs.
+- Each session keeps its last 64 records and 16 cutoffs. With more traffic or more stops in one busy
+  period, the oldest are dropped, which can end a cutoff early.
+- A queued turn that reaches prompt build more than 5 minutes after the session went idle starts a new
+  busy period, so its pre-stop record no longer counts.
+- A cancelled verdict pending re-adoption is kept for 5 minutes.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 
@@ -247,8 +267,9 @@ Limits:
 - The Director has no stop cutoff.
 - If 11.13 stores a steered message without its Slack ID, the steering sender's next message after the
   stop is cancelled with the notice once (fail closed).
-- A record whose message 11.13 dropped from the queue during the stopped run's busy period can still
-  cancel that sender's next message until the cutoff ends.
+- A record whose message 11.13 dropped from the queue can cancel that sender's next turn without an exact
+  Slack ID, but only within the same busy period: once 5 minutes of idle start a new period, it drops out
+  and no longer keeps the cutoff alive.
 
 **Delivery target check.** `rein_task` checks the invocation's `deliveryContext`, not only the session
 key. The target must be a Slack `channel:<id>` on the configured account, and `<id>` must be the turn's

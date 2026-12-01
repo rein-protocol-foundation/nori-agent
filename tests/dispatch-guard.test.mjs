@@ -215,7 +215,7 @@ test('#330 Q1: forget and confirm map a queued follow-up (task loop and Director
   }
   // Both index.ts registrations hand the guard the raw host context; the guard normalizes it.
   const source = readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8');
-  assert.match(source, /if \(admitted\?\.outcome === 'block'\) \{ dispatchGuard\.forget\(hostContext\); return admitted; \}/);
+  assert.match(source, /if \(admitted\?\.outcome === 'block'\) \{ dispatchGuard\.forget\(hostContext\); stopCutoff\.runRefused\(ctx\); return admitted; \}/);
   assert.match(source, /if \(interactive\) dispatchGuard\.confirm\(hostContext\);/);
   assert.match(source, /if \(admitted\?\.outcome === 'block'\) dispatchGuard\.forget\(ctx\); else dispatchGuard\.confirm\(ctx\);/);
   assert.equal([...source.matchAll(/hasActiveRun: sessionKey => Boolean\(resolveActiveEmbeddedRunSessionId\(sessionKey\)\)/g)].length, 2);

@@ -180,6 +180,10 @@ try {
   // In this scenario the research run is active when the revoked member writes, so the dispatch cache is bypassed
   // (a message could be steered into that run) and every revoked message is refused before storage.
   assert.equal(revokedRead.length, 0, 'with a run active the cache is bypassed, so no revoked message is stored');
+  // #330: the stop cutoff's exact path. On 11.13 a direct turn's user-message write (before_message_write) carries
+  // its Slack message ID and the session key, just before that turn's prompt build.
+  assert.ok((e.writes ?? []).some(w => w.messageId === 'task-loop-0-TASK_LOOP_RESEARCH_START' && /^agent:main:slack:(default:)?channel:cfixture1$/.test(w.sessionKey ?? '')),
+    `a direct turn's write carries its Slack ID and session key: ${JSON.stringify((e.writes ?? []).slice(0, 3))}`);
   assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
   const midturn = e.tools.filter(t => ['tool_call', 'dispatch_action'].includes(t.name) && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
   assert.equal(midturn.length, 2); assert.ok(midturn.every(t => /membership/i.test(t.error ?? '')), JSON.stringify(midturn));

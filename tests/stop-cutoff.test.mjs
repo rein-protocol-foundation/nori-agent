@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createStopCutoff, STOP_CUTOFF_NOTICE, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY, STOP_CUTOFF_IDLE_MS, STOP_CUTOFF_MAX_MS,
-  STOP_CUTOFF_REPLY_GRACE_MS, COLLECTED_PROMPT_TITLE } from '../plugins/rein-acp/stop-cutoff.mjs';
+  STOP_CUTOFF_REPLY_GRACE_MS, STOP_CUTOFF_REPLY_MAX_MS, STOP_CUTOFF_PENDING_MS, COLLECTED_PROMPT_TITLE } from '../plugins/rein-acp/stop-cutoff.mjs';
 import { validateAcpConfig, validateStopCutoff, STOP_CUTOFF_DEFAULTS } from '../plugins/rein-acp/runtime.mjs';
 
 // #330 item 2: human turns queued before "@Nori stop" are cancelled by rein-acp itself. Shapes follow the
@@ -41,7 +41,7 @@ function harness({ options, authorize = async source => members.has(source.sende
      * A turn in the host's order. `ran` lists message IDs already stored in history; `promptBuild: false`
      * skips before_prompt_build (the before_agent_run fallback). Returns whether the turn was cancelled.
      */
-    async turn(runId, senderId, { ran = stored, collected = false, promptBuild = true, trigger = 'user', prompt = 'p', written } = {}) {
+    async turn(runId, senderId, { ran = stored, collected = false, promptBuild = true, trigger = 'user', prompt = 'p', written, start = true } = {}) {
       const ctx = { runId, sessionKey, agentId: 'main', trigger, ...(collected ? {} : { senderId }) };
       const event = { prompt, messages: ran.map(id => ({ role: 'user', content: 'x', __openclaw: { transport: { channel: 'slack', messageId: id } } })) };
       // 11.13 writes the turn's user message (before_message_write) just before its prompt build.
@@ -49,7 +49,7 @@ function harness({ options, authorize = async source => members.has(source.sende
         { agentId: 'main', sessionKey });
       if (promptBuild) builds.set(runId, await cutoff.beforePromptBuild(event, ctx));
       const cancelled = await cutoff.beforeAgentRun(event, ctx);
-      cutoff.runStarted(ctx);
+      if (start) cutoff.runStarted(ctx);
       now += 10;
       return cancelled;
     },
@@ -365,6 +365,57 @@ test('#330 every human turn consumes its record even without a cutoff (queued tu
   assert.equal(await h.turn('run-b2', 'UBOB0001'), true, 'the queued 1000.030 is the one cancelled');
   h.dispatched('UBOB0001', '1000.050');
   assert.equal(await h.turn('run-b3', 'UBOB0001'), false, 'and Bob\'s resend runs');
+});
+
+test('#330 F1: the busy-period floor advances at the verdict, so a dropped record does not cancel a direct turn after a long idle', async () => {
+  const h = harness();
+  h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
+  // Alice's 1000.030 is dropped by the host (recorded, never run); she stops Carol's run.
+  h.dispatched('UALICE01', '1000.030');
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  // Ten minutes idle, then her direct 1000.060 arrives; the host wrote no Slack ID this time.
+  h.advance(10 * 60_000);
+  h.dispatched('UALICE01', '1000.060');
+  assert.equal(await h.turn('run-a', 'UALICE01'), false, 'not cancelled by the dropped 1000.030');
+  // F3: the dropped record is below the new floor, so it no longer keeps the cutoff alive.
+  assert.equal(h.cutoff.cutoffFor(sessionKey), undefined);
+});
+
+test('#330 F2: a cancelled queued turn re-run under a new runId reuses its verdict instead of consuming another record', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040');
+  h.dispatched('UALICE01', '1000.050');
+  h.end('run-c');
+  // 1000.030 is cancelled as run-a1, then 11.13 re-adopts it as run-a1-retry before run-a1 ever started.
+  assert.equal(await h.turn('run-a1', 'UALICE01', { start: false }), true);
+  assert.equal(await h.turn('run-a1-retry', 'UALICE01'), true, 'the retry is cancelled too, with tools blocked');
+  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-a1-retry' }).block, true);
+  // Her post-stop 1000.050 was not consumed by the retry: its own turn runs.
+  assert.equal(await h.turn('run-a2', 'UALICE01'), false);
+  // A cancelled verdict refused at admission is settled: the sender's next turn consumes normally.
+  const refused = harness();
+  await refused.busy();
+  refused.stop('UALICE01', '1000.040'); refused.dispatched('UALICE01', '1000.050'); refused.end('run-c');
+  assert.equal(await refused.turn('run-a1', 'UALICE01', { start: false }), true);
+  refused.cutoff.runRefused({ runId: 'run-a1', sessionKey });
+  assert.equal(await refused.turn('run-a2', 'UALICE01'), false);
+  // A pending verdict that never started expires.
+  const stale = harness();
+  await stale.busy();
+  stale.stop('UALICE01', '1000.040'); stale.dispatched('UALICE01', '1000.050'); stale.end('run-c');
+  assert.equal(await stale.turn('run-a1', 'UALICE01', { start: false }), true);
+  stale.advance(STOP_CUTOFF_PENDING_MS);
+  assert.equal(await stale.turn('run-a2', 'UALICE01'), false);
+});
+
+test('#330 F5: without agent_end the routeReply fallback still ends after its cap', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  assert.equal(await h.turn('run-a', 'UALICE01'), true);
+  h.advance(STOP_CUTOFF_REPLY_MAX_MS);
+  assert.equal(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'much later' }, sessionKey }, { sessionKey, senderId: 'UALICE01' }), undefined);
 });
 
 test('#330 index.ts wires the stop cutoff ahead of rein-run-stop, in prompt build first, with one reply hook', () => {
