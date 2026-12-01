@@ -34,14 +34,15 @@ separate history store, synthetic owner inventory or replacement sessions are in
 ### Storage, wake and run-control adapters
 
 Continuation and `rein_task` reach the host through three adapters, so the storage backend can change
-without touching controller logic (#296). The current pin uses the native backends only, and
-behaviour is unchanged.
+without touching controller logic (#296). On the current pin (2026.9.5, with `api.runtime.tasks`)
+RunControl uses native Tasks and behaviour is unchanged. Without `api.runtime.tasks` (OpenClaw
+v2026.11.5 and later) the plugin selects the native RunControl described below.
 
 | Adapter | File | Backend today | Contract |
 | --- | --- | --- | --- |
 | FlowStore | `plugins/rein-acp/flow-store.mjs` | native managed TaskFlow | Owner-scoped `create`, `get`, `list`; `apply(owner, flowId, expectedRevision, patch)` compare-and-set write returning `{ applied: true, flow }` or `{ applied: false, code }` (`revision_conflict`, `not_found`); `linkRun` |
 | Waker | `plugins/rein-acp/waker.mjs` | `enqueueSystemEvent` + `requestHeartbeat` | Feature-detected per call. Upstream v2026.11.5 removed `requestHeartbeat` and added `enqueueSessionEvent`, which the Waker then uses |
-| RunControl | `plugins/rein-acp/run-control.mjs` | native Tasks runs + `subagent.waitForRun` | Owner- or tool-context-bound `resolve`, `get`, `cancel`; `waitForRun` |
+| RunControl | `plugins/rein-acp/run-control.mjs` | native Tasks runs + `subagent.waitForRun`; without `api.runtime.tasks`, a spawn ledger + `waitForRun` + lifecycle facts | Owner- or tool-context-bound `resolve`, `get`, `cancel`; `waitForRun`. Selected by feature detection, never by version |
 
 `tests/fixtures/flow-store-contract.mjs` holds the FlowStore contract (owner isolation,
 compare-and-set conflicts, same-status terminal writes) that every backend must pass.
@@ -117,6 +118,115 @@ Back up `continuation.sqlite` together with its `-wal` file, or with `sqlite3 .b
   the real pinned gateway. `--flow-store=import --slack-report-restart` runs the first gateway on
   native TaskFlow and the second on sqlite. The waiting Flow is imported from real native rows and
   must finish its Slack report on the imported revision.
+
+### Native RunControl without native Tasks
+
+OpenClaw v2026.11.5 removed `api.runtime.tasks` (Tasks/TaskFlow) and `system.requestHeartbeat`
+(openclaw#159179). When `api.runtime.tasks` is absent, `index.ts` selects `createNativeRunControl`
+and the sqlite FlowStore. If `continuation.storage` is still `"taskflow"` there, it logs a warning
+and uses sqlite anyway, because TaskFlow cannot work on such a build. With `api.runtime.tasks`
+present nothing changes.
+
+- **Spawn ledger.** `after_tool_call` records every accepted `sessions_spawn` receipt of the
+  configured controller agent before continuation reconciles it: `runId`, `childSessionKey`, owner
+  `ctx.sessionKey` and agent, runtime (`params.runtime ?? "subagent"`), child agent, task text and the
+  time it was recorded. Rows live in a `spawns` table in `continuation.sqlite`. The table is
+  additive and the schema version stays 1, so older plugin code still opens the file. Rows are
+  pruned 30 days after the run ended (or was recorded, if it never ended).
+- **Records.** `resolve(token)` and `get(id)` accept the run id or child session key and return
+  `{ id: runId, runId, childSessionKey, ownerKey, scope: "session", runtime, agentId, title, status,
+  startedAt, endedAt, terminalOutcome?, terminalSummary?, error? }`. Every lookup is scoped to the
+  owner session (and agent), so a token never resolves another owner's run. `id` is the run id;
+  there is no separate task id. `startedAt` is the ledger time and is left out once it postdates the end.
+- **Status.** Until a run is terminal, each lookup calls `subagent.waitForRun({ runId, timeoutMs: 0 })`.
+  Mapping, conservative:
+  - no `endedAt`, `pending`, wait timeout, `yielded`, `pendingError`, a transport error, a foreign
+    `runId` or a throwing wait: `running`;
+  - stop reason `restart`, whatever the status: `cancelled`;
+  - `ok` with `endedAt`: `succeeded`, or `failed` with `livenessState: "abandoned"`;
+  - `error` with stop reason `aborted`, `rpc`, `stop` or `superseded`: `cancelled`;
+  - `error` with `livenessState: "blocked"`: `succeeded` with `terminalOutcome: "blocked"`, as the
+    2026.9.5 task record reported a blocked deliverable. It can only be reviewed as blocked;
+  - other `error`: `failed`; `timeout` with `endedAt`: `timed_out`.
+  The settled ACP lifecycle facts that continuation already captures are recorded too. A fact
+  that arrives before its receipt is held in memory and applied when the receipt is ledgered. The
+  first terminal observation is saved and never changed, so it survives a restart and a later wait
+  cache loss. A blocked wait (`error` with `livenessState: "blocked"`) counts as settled.
+- **Attempts from 2026.9.5.** An ACP attempt may pin a 9.5 Task id, and its run has no ledger row.
+  Continuation looks the run up by run id and accepts the native record (`id === runId`) in place of
+  the old pinned id. When the ledger has no row, the attempt's own accepted receipt (run id, child
+  session key, owner) is adopted into the ledger. Its status still depends on whether 11.13's
+  `agent.wait` knows the run; see the cutover step below.
+- **Cancellation (capability downgrade accepted by the owner).** The plugin cannot cancel a run.
+  `cancel()` never throws and returns `{ cancelled: false, reason: "model_cancel_required", runId,
+  instruction }`. Continuation records `attempts[].cancellation = { status: "pending", reason:
+  "model_cancel_required", runId, instruction }` and keeps the Flow in `cancellation_pending`.
+  The prompt and the `rein_continuation`/`rein_task` stop and change results tell the model to call
+  the native `subagents` tool with `action: "cancel"` and `runId` (11.13 takes `runId`; 2026.9.5 took
+  `taskId`). `before_tool_call` allows exactly that call: `runId` as the only selector, for the last
+  attempt of a Flow whose stop is pending, after the source authority check. Every other managed
+  cancel stays blocked, including `runIds`, `taskId`, a broad cancel and `rein_task` on the run. In
+  a development channel, where `subagents` is otherwise denied, task-loop allows the same exact call,
+  and also a run that `rein_task stop`/`change` left pending. Settlement is then observed through
+  `waitForRun` or lifecycle as before. `rein_task change` can be called again for the same run in the
+  same turn to confirm settlement and receive the replacement task. `rein_task stop`/`change` on a run
+  that already ended does not ask for a cancel: a cancelled end is confirmed, any other end is
+  reported as `cancellation_failed` with "nothing was cancelled". A plugin cancel API is requested
+  upstream in [openclaw/openclaw#209813](https://github.com/openclaw/openclaw/issues/209813).
+- **Wakes.** On 11.13 every plugin session event arrives with `inputProvenance { kind:
+  "internal_system", sourceTool: "plugin" }`, including Slack block actions and modal submits. Such a
+  turn therefore counts as a native wake only when it is one of ours. The Waker records each
+  session-event wake it issues (session key, time) for 5 minutes. A `plugin` turn consumes one
+  pending record for its session. The verdict is kept per run id for an hour. OpenClaw fires
+  `agent_end` once per attempt, and a retried attempt keeps the same run id, so the verdict is
+  never dropped at `agent_end`. Every hook and every retried attempt of that run agrees, and a wake
+  admits exactly one run.
+  Continuation admission, the task-loop review prompt, the development assignment check and the
+  #291 wake guard all use it. `background-task` (2026.9.5) is unchanged.
+
+  A wake the host refuses (`accepted.ok === false`), or one that settles without starting a turn,
+  is released straight away. Records are matched first in, first out per session, not to their own
+  turn. Two cases can therefore admit the wrong `plugin` turn in the same session until the record
+  expires after 5 minutes:
+  - the host merges two of our wakes into one turn, leaving one record unused;
+  - a `plugin` turn queued before a wake runs after it and takes the wake.
+- **Tool Search envelope.** 11.13 renamed the dispatch tool `tool_call` to `dispatch_action`, with the
+  same `{ id: "openclaw:core:<tool>", args }` shape and the same canonical inner hook.
+  `plugins/rein-acp/tool-envelope.mjs` (`DISPATCH_TOOL_NAMES`, `isDispatchEnvelope`, `unwrapToolEvent`)
+  handles both names for continuation and task-loop.
+
+**Known differences from native Tasks:**
+- A run that ended while nothing observed it, and whose `agent.wait` record is gone after a restart,
+  stays `running`. Its Flow reaches its deadline and then `cancellation_pending`. The model's native
+  cancel result is not fed back into the Flow. If `agent.wait` still has no record 15 minutes after
+  the deadline, the Flow ends as `outcome_unknown` (attempt `nativeStatus: "lost"`, cancellation
+  `unconfirmed`) instead of waiting forever. 2026.9.5's durable task record has no counterpart.
+- A blocked verdict that 2026.9.5 recorded only on the task record, with a clean `ok` run end, is
+  not visible. Only `livenessState: "blocked"` is.
+- A lifecycle fact is the run state itself, so it cannot contradict a separate task record.
+
+**Cutover (bump from 2026.9.5):** before bumping the pin, let every non-terminal Flow finish, or
+stop it under 2026.9.5. Runs still in flight at the bump have only their attempt's receipt;
+11.13 may not know them, so they can end as `outcome_unknown` after their deadline. Switch to
+`continuation.storage: "sqlite"` and check the import marker before the bump, as above.
+
+**Verification:**
+- `tests/run-control-native.test.mjs` covers ledger persistence across restart, owner isolation,
+  the wait mapping, early lifecycle facts, the non-throwing cancel, the exact-runId allowance in
+  continuation and task-loop, `rein_task` stop/change (including a run that already ended), plugin
+  wakes (a Slack-interaction-like `plugin` turn is refused, a matching wake is admitted once), a
+  change rejecting the old run's late success, the allowance surviving a restart, the deadline exit,
+  a 2026.9.5 attempt resolving natively, and plugin selection. `tests/tool-envelope.test.mjs` covers
+  both dispatch names.
+- `tests/task-continuation-native.test.mjs` runs the continuation suite on sqlite plus the native
+  RunControl. Status lookups read the suite's synthetic task records as the host's run state;
+  settlement waits use each test's own `waitForRun`. 24 tests are skipped with a reason each (see
+  `tests/fixtures/native-run-control.mjs`): they need plugin cancellation, a task id distinct from the
+  run id, a task record that contradicts `agent.wait`, or races injected into the native Tasks
+  binding. Two are the sqlite projection skips.
+- `node scripts/verify-acp-settlement.mjs --flow-store=sqlite` uses the native RunControl when the
+  gateway has no `api.runtime.tasks`; set `REIN_TEST_OPENCLAW` to a checkout laid out as
+  `<dir>/vendor/openclaw` with `<dir>/plugins/rein-router/node_modules/openclaw`.
 
 `rein_continuation` provides:
 

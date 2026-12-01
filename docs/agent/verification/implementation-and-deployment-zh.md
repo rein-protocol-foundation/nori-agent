@@ -1,5 +1,48 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 无原生 Tasks 时的原生 RunControl
+
+#296 PR-3（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开；部署和 OpenClaw 版本升级（#295）待完成。** 基于 PR-1 的适配层和 PR-2 的 sqlite FlowStore。在 2026.9.5（有原生 Tasks）上行为不变。
+
+改动：OpenClaw v2026.11.5 移除了 `api.runtime.tasks` 和 `system.requestHeartbeat`。没有原生 Tasks 时，task-loop 准入、`rein_task` 和 `rein_continuation` 里的 RunControl 调用会抛 TypeError。现在 `index.ts` 按功能检测 `api.runtime.tasks`，缺失时选用原生 RunControl：
+- spawn 台账（`continuation.sqlite` 中的 `spawns` 表）从 `after_tool_call` 记录被接受的 `sessions_spawn` 回执；
+- 运行状态来自 `subagent.waitForRun` 和已结算的 lifecycle 事件，映射保守；第一次观察到的终态会保存下来；
+- `cancel()` 不抛错，返回 `model_cancel_required`。Flow 保持 `cancellation_pending`，由模型用原生 `subagents` 工具（`action: "cancel"`、`runId`）取消。停止待定期间，`before_tool_call` 只放行这一个 run。这是负责人已同意的能力降级；插件取消 API 已在 openclaw/openclaw#209813 提出；
+- `plugin` 来源的会话事件唤醒与 `background-task` 同等准入，#291 的唤醒保护也覆盖它。
+本 PR 还包括：sqlite 导入时被 SQLite 拒绝的行计为格式错误，不再中止整次导入；owner 列表为空时导入日志改为警告；验证脚本和 fixture 按功能检测原生 Tasks。细节和已知差异见[任务续跑](../reference/task-continuation.md#native-runcontrol-without-native-tasks)。
+
+验证（11 月 30 日 23:55 至 12 月 1 日 00:15 PST，9.5 基于已构建的上游 `4a11f89e`）：
+- 本地完整测试：1903 通过，0 失败，40 跳过（已有的 8 项跳过，加上下面原生模式的 32 项跳过）。`pnpm check` 通过。没有修改任何现有测试断言。
+- `tests/run-control-native.test.mjs`（新增，11 项）：台账跨重启保留、owner 隔离、`waitForRun` 映射、早到的 lifecycle 事件、不抛错的 cancel、continuation 与 task-loop 中只放行指定 runId、`rein_task` stop/change、`plugin` 来源准入，以及无 `api.runtime.tasks` 时的插件选择。
+- `tests/task-continuation-native.test.mjs` 在 sqlite 加原生 RunControl 上跑整套 continuation 测试：55 通过，32 跳过，每项都写明原因。其中 30 项依赖只有 9.5 才有的事实（任务记录、插件取消、与 run id 不同的 task id、注入到 Tasks 绑定中的竞态），2 项是已有的 sqlite 投影跳过。
+- `node scripts/verify-acp-settlement.mjs` 在 9.5 上七种模式都通过：默认、`--flow-store=sqlite`、`--slack-report-restart`、sqlite + 重启、`--flow-store=import --slack-report-restart`、`--blocked-artifact`、sqlite + blocked。当晚第一次默认模式运行在其他测试争用 CPU 时失败过一次，只输出了 Node 结尾信息；之后两次重跑都通过。
+- `pnpm verify:plugin`、`pnpm verify:slack-task-loop`、`pnpm verify:director-acp` 在真实固定版本 gateway 上通过。
+
+真实 v2026.11.13（在 scratch 目录检出 tag `v2026.11.13`，commit `4325eea`，pnpm 12.15.0；仓库的固定版本和子模块均未改动）：
+- 设置 `REIN_TEST_OPENCLAW` 后，`verify-acp-settlement.mjs` 以 `runControl: "native"` 在 `--flow-store=sqlite`、`--flow-store=sqlite --slack-report-restart`、`--flow-store=sqlite --blocked-artifact` 三种模式下通过：结算来源 `native_acp_lifecycle`，子任务只执行一次，#275 的 Slack 回执跨两次 gateway 启动恢复。#295 负责的配置行（`agents.defaults.heartbeat`、`allowPromptInjection` → `allowPromptModification`）只在本地副本中修改。
+- 真实 11.13 上已结束 ACP 运行的 `agent.wait`：`{status: "ok", stopReason: "end_turn", endedAt, terminalReply}`，没有 liveness 字段。
+- 真实的 `rein-acp` 入口由 11.13 的 `plugins inspect --runtime` 加载：已导入，两个工具和全部十个 hook 都已注册，无诊断信息。
+- 已知的 11.13 差异：像 "Permission denied" 这样的 ACP 回复现在以正常的 `ok` 结束。9.5 会在任务记录上把它归为 blocked。现在只剩审阅者的判断，验证脚本按后端分别断言。
+
+评审修复（12 月 1 日 00:14–00:25 PST，#307 合并后已 rebase 到 main）：
+- **插件唤醒只认我们自己发出的唤醒。** 11.13 把所有插件会话事件都标为 `plugin`，包括 Slack 按钮点击和弹窗。Waker 会把它发出的每次唤醒记录 5 分钟，`plugin` 轮次只有消耗掉一条这样的记录，才算原生唤醒。continuation、task-loop（两处）和唤醒保护都按此判断，`background-task` 不变。
+- **9.5 下启动的运行。** 在原生后端上，钉住旧 Task id 的 ACP attempt 改按 run id 解析；台账中没有对应行时，用该 attempt 自己保存的回执补录台账。参考文档增加了切换步骤：升级固定版本前，先让未结束的 Flow 完成或将其停止。
+- **对已结束运行调用 `rein_task`。** stop/change 不再对已结束的运行反复要求取消。在 9.5 上，同一轮第二次 `change` 仍被拒绝。
+- **截止后的退出。** 若停止请求对应的运行没有 `agent.wait` 记录，Flow 会在截止时间 15 分钟后以 `outcome_unknown` 结束。
+- **状态映射与 lifecycle。** `ok` 且 liveness 为 abandoned 映射为 `failed`；stop reason 为 `restart` 映射为 `cancelled`。lifecycle 事件先暂存，再写入台账。
+- **Codex 评审意见。** 在原生后端上，带结束时间的运行超时现在可以结算；没有结束时间的 wait 截止仍不算结算。lifecycle 事件只有在其携带的每个身份都与台账中的运行、子会话和 owner 一致时才写入台账，在回执之前暂存的事件也一样。
+- **分发外层。** 11.13 把 Tool Search 的分发工具从 `tool_call` 改名为 `dispatch_action`。新增的无依赖模块 `plugins/rein-acp/tool-envelope.mjs` 让 continuation 和 task-loop 同时支持这两个名称。
+- **测试。**
+  - 原生模式测试现在从测试套件的任务记录读取状态，结算则使用各测试自己的 wait：63 通过、24 跳过，另有 8 项不再跳过（包括两项 `read_review_file` 权限测试）。
+  - `tests/run-control-native.test.mjs`：17 项；`tests/tool-envelope.test.mjs`：3 项。
+- **修复后的验证。**
+  - 9.5：`pnpm check` 通过；`pnpm test` 1920 通过、0 失败、32 跳过；`verify:plugin`、`verify:slack-task-loop`、`verify:director-acp` 通过；`verify-acp-settlement` 在同样的七种模式下通过。
+  - 11.13：settlement 验证在 sqlite、sqlite+重启、sqlite+blocked 三种模式下再次通过，真实入口加载无诊断信息。
+
+未在 11.13 上验证：在真实 gateway 上由模型执行的取消和真实的 Slack 交互轮次（只有单元测试覆盖），以及 `verify:plugin`、`verify:slack-task-loop`、`verify:director-acp`（受 #295 的配置项和 `plugin-sdk/discord` 问题阻塞）。`task_runs` 不存在时，`verify-slack-task-loop.mjs` 改读 spawn 台账。它的脚本化模型仍假定由插件取消，因此在 11.13 上 stop/change 步骤需要增加一步 `subagents` 取消。
+
+剩余事项：#295 升级固定版本后做线上验收，其中包括一次由模型完成取消的真实停止。把 slack-task-loop 场景的 stop/change 步骤移植到模型取消流程。
+
 ## 2026-11-30（PST）· continuation 改用插件自有的 sqlite FlowStore
 
 #296 PR-2（跟踪 #265），负责人 Claude Opus 5.5。**12-01 00:01 PST 合并为 `24b5ca6`，00:04 PST 部署。00:08–00:15 PST 完成线上切换（`storage: "sqlite"`），验收通过；**详见[验收证据](acceptance-evidence.md#continuation-on-the-plugin-sqlite-flowstore--december-1-2026)。基于 PR-1 的适配层。

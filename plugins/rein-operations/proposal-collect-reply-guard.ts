@@ -92,6 +92,7 @@ import type {
   PluginHookReplyPayloadSendingResult,
   PluginHookToolContext,
 } from 'openclaw/plugin-sdk/plugin-entry';
+import { DISPATCH_TOOL_NAMES, isDispatchToolName } from './tool-search-dispatch.ts';
 
 /** The collecting tool this guard observes and may rewrite the reply of. */
 export const COLLECT_GUARD_TOOL_NAME = 'rein_proposal_collect';
@@ -107,13 +108,18 @@ export const SUBMIT_GUARD_TOOL_NAME = 'rein_governance_proposal_submit';
  */
 export const TOOL_SEARCH_DISPATCHER_TOOL_NAME = 'tool_call';
 /**
+ * Both names the host reports for that dispatcher: `tool_call` through OpenClaw 2026.9 and
+ * `dispatch_action` from 2026.11. The matcher admits both and both are unwrapped the same way.
+ */
+export const TOOL_SEARCH_DISPATCHER_TOOL_NAMES = Object.freeze([...DISPATCH_TOOL_NAMES]);
+/**
  * Every tool name the `after_tool_call` matcher must admit, so the entry wiring cannot drift: the
  * two guard tools for a direct (non-Tool-Search) call, plus the dispatcher for a Tool Search call.
  */
 export const COLLECT_REPLY_GUARD_TOOL_NAMES = [
   COLLECT_GUARD_TOOL_NAME,
   SUBMIT_GUARD_TOOL_NAME,
-  TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+  ...TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
 ] as const;
 /** The one transport surface this guard rewrites on. */
 export const COLLECT_GUARD_CHANNEL = 'slack';
@@ -365,7 +371,7 @@ const readAnswer = (result: unknown): Record<string, unknown> | null => {
  * from it, when the observation is a Tool Search dispatch.
  *
  * On a live Gateway both guard tools run through Tool Search: the host exposes one outer dispatcher
- * literally named `tool_call`, and the guest runs inside it. The outer event's `toolName` is
+ * named `tool_call` (`dispatch_action` from OpenClaw 2026.11), and the guest runs inside it. The outer event's `toolName` is
  * therefore the dispatcher's, and the model-authored `params` may name any tool at all, so the
  * identity of what ran is taken only from the host's own body. That body is
  * `{ ...controlResult, details: callResult }`, and `callResult` is
@@ -554,7 +560,7 @@ export function createCollectReplyGuard(options?: CollectReplyGuardOptions): Col
       // ran is read from the host's own envelope. `params.id` is deliberately never consulted: the
       // model writes it, and a spoofed id must not be able to arm or clear the guard.
       const dispatched =
-        observedToolName === TOOL_SEARCH_DISPATCHER_TOOL_NAME
+        isDispatchToolName(observedToolName)
           ? unwrapToolSearchDispatch(event.result)
           : null;
       const toolName = dispatched ? dispatched.toolName : observedToolName;

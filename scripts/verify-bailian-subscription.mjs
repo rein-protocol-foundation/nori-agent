@@ -205,8 +205,14 @@ export async function runNativeBailianOwnerProbe(profile, prepaidAddons, { synth
     const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
     if (evidence.error || evidence.toolCalls !== 1 || !evidence.finalReply || evidence.calls?.length !== 2 || (!synthetic && !upstreamConnections) ||
         evidence.terminal?.success !== true || evidence.terminal.stopReason !== 'stop' || evidence.usageEvents < 1 ||
-        !Number.isSafeInteger(evidence.usage?.input) || !Number.isSafeInteger(evidence.usage?.output))
+        !Number.isSafeInteger(evidence.usage?.input) || !Number.isSafeInteger(evidence.usage?.output)) {
+      // Field-level diagnostics only (no content): which roundtrip condition failed.
+      console.error(JSON.stringify({ roundtripCheck: { error: Boolean(evidence.error), toolCalls: evidence.toolCalls,
+        finalReply: Boolean(evidence.finalReply), calls: evidence.calls?.length, upstreamConnections: synthetic ? 'synthetic' : upstreamConnections,
+        terminalSuccess: evidence.terminal?.success, stopReason: evidence.terminal?.stopReason, usageEvents: evidence.usageEvents,
+        usageInput: Number.isSafeInteger(evidence.usage?.input), usageOutput: Number.isSafeInteger(evidence.usage?.output) } }));
       refuse('native_tool_roundtrip_failed');
+    }
     const routes = [];
     for (const call of evidence.calls) {
       const found = await readGatewayRouteEvidence({ baseUrl: profile.router.gateway.baseUrl, gatewayKey: profile.gatewayKey,

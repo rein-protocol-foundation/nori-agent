@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { recordInboundSession } from '../../vendor/openclaw/src/channels/session.ts';
 import { prepareCommunityState } from '../../scripts/prepare-community-state.mjs';
 import { importSqliteSessionRows } from '../../vendor/openclaw/src/config/sessions/session-accessor.sqlite-import.test-support.ts';
-import { closeOpenClawAgentDatabasesForTest, openOpenClawAgentDatabase } from '../../vendor/openclaw/src/state/openclaw-agent-db.ts';
+import { closeOpenClawAgentDatabasesAsync, closeOpenClawAgentDatabasesForTest, openOpenClawAgentDatabase } from '../../vendor/openclaw/src/state/openclaw-agent-db.ts';
 import { resolveOpenClawAgentSqlitePath } from '../../vendor/openclaw/src/state/openclaw-agent-db.paths.ts';
-import { listSessionEntries, loadTranscriptEventsSync, getSessionEntry, upsertSessionEntry } from '../../vendor/openclaw/src/plugin-sdk/session-store-runtime.ts';
+import { listSessionEntriesAsync, loadTranscriptEvents, getSessionEntryAsync, upsertSessionEntry } from '../../vendor/openclaw/src/plugin-sdk/session-store-runtime.ts';
 
 const root = process.env.OPENCLAW_STATE_DIR!;
 assert.ok(root.includes('nori-community-state-migration-'), 'fixture must use isolated synthetic state');
@@ -43,13 +43,15 @@ for (let index = 0; index < 5; index++) {
       onRecordError: error => { throw error; }, trackSessionMetaTask: task => tasks.push(task),
     });
     await Promise.all(tasks);
-    sourceEntry = getSessionEntry({ agentId: 'main', env: sourceEnv, storePath: sourceDb, sessionKey })!;
+    sourceEntry = (await getSessionEntryAsync({ agentId: 'main', env: sourceEnv, storePath: sourceDb, sessionKey }))!;
   }
   await importSqliteSessionRows({ agentId: 'main', env: sourceEnv, storePath: sourceDb, sessionKey,
     entry: { ...sourceEntry, profileInvolvement: [{ profileId: `actor-${index}`, role: 'participant' }] } as never,
     readTranscriptEvents: append => { for (const event of events) append(event); },
   });
 }
+// 11.13 sync close only revokes worker-held resources; drain them so the WAL is checkpointed (vendor/openclaw/src/state/openclaw-agent-db-lifecycle.ts:440,475).
+await closeOpenClawAgentDatabasesAsync();
 closeOpenClawAgentDatabasesForTest();
 const sourceHash = digest(readFileSync(sourceDb));
 const plan = prepareCommunityState({ sourceDb });
@@ -58,25 +60,27 @@ assert.equal(plan.retained.length, 1);
 assert.equal(plan.status, 'blocked');
 assert.ok(plan.inventory.some(table => table.virtualModule && table.rows === null), 'virtual rows must be explicitly uncounted');
 assert.deepEqual(prepareCommunityState({ sourceDb }), plan, 'repeated preflight must not mutate or overwrite state');
-const entries = listSessionEntries({ agentId: 'main', env: sourceEnv, storePath: sourceDb, readOnly: true });
+const entries = await listSessionEntriesAsync({ agentId: 'main', env: sourceEnv, storePath: sourceDb });
 assert.equal(entries.length, 5);
 for (const { sessionKey, entry } of entries) {
-  const exported = loadTranscriptEventsSync({ agentId: 'main', env: sourceEnv, storePath: sourceDb, sessionKey, sessionId: entry.sessionId });
+  const exported = await loadTranscriptEvents({ agentId: 'main', env: sourceEnv, storePath: sourceDb, sessionKey, sessionId: entry.sessionId });
   assert.equal(digest(JSON.stringify(exported)), digest(JSON.stringify(originalEvents.get(entry.sessionId))), 'public raw read changed events');
 }
 const known = entries.find(row => row.sessionKey.includes('synthetic-room-0'))!;
 const targetKey = 'agent:nori-community:discord:channel:synthetic-room-0';
 await upsertSessionEntry({ agentId: 'nori-community', env: targetEnv, storePath: targetDb, sessionKey: targetKey, entry: known.entry });
-const importedEvents = loadTranscriptEventsSync({ agentId: 'nori-community', env: targetEnv, storePath: targetDb,
+const importedEvents = await loadTranscriptEvents({ agentId: 'nori-community', env: targetEnv, storePath: targetDb,
   sessionKey: targetKey, sessionId: known.entry.sessionId });
 assert.equal(importedEvents.length, 0, 'entry-only API unexpectedly imported raw transcript');
 assert.equal(Object.hasOwn(known.entry, 'profileInvolvement'), false, 'public projection unexpectedly retains internal actor association');
+await closeOpenClawAgentDatabasesAsync();
 closeOpenClawAgentDatabasesForTest();
 assert.equal(digest(readFileSync(sourceDb)), sourceHash, 'SDK inspection or destination upsert modified source database');
 const copiedDb = join(root, 'wrong-owner.sqlite');
 copyFileSync(sourceDb, copiedDb);
 assert.throws(() => openOpenClawAgentDatabase({ agentId: 'nori-community', env: targetEnv, path: copiedDb }), /owner|belongs|agent/i,
   'renaming/copying main database must fail native Community owner admission');
+await closeOpenClawAgentDatabasesAsync();
 closeOpenClawAgentDatabasesForTest();
 assert.equal(digest(readFileSync(sourceDb)), sourceHash);
 console.log(JSON.stringify({ syntheticOnly: true, sourceWindows: 5, plannedDiscordWindows: plan.candidates.length, retainedUnknownWindows: plan.retained.length, readonlyPlanIdempotent: true, schemaAgentColumns: plan.inventory.filter(table => table.agentColumns.length).map(table => ({ table: table.table, columns: table.agentColumns })), schemaReferenceInventory: plan.inventory.filter(table => table.sessionReferences.length || table.actorReferences.length).map(table => ({ table: table.table, sessionReferences: table.sessionReferences, actorReferences: table.actorReferences, foreignKeys: table.foreignKeys })), publicRawReadPreservesEventsAndUsage: true,

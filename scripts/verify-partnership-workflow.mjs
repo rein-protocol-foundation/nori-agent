@@ -48,8 +48,10 @@ const config = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
 Object.assign(config, { gateway: { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'partnership-synthetic-gateway' } },
   channels: { slack: { enabled: true } }, session: { dmScope: 'per-account-channel-peer', groupScope: 'per-group' },
   commands: { text: true, allowFrom: { slack: ['UALICE01', 'UBOB0001'] } },
-  agents: { defaults: { workspace: join(temp, 'workspace'), skipBootstrap: true, heartbeat: { every: '0m' }, model: { primary: 'rein-magpie/standard', fallbacks: [] }, compaction: { memoryFlush: { enabled: false } } },
-    entries: { main: { default: true, sandbox: { mode: 'off' }, tools: { allow: ['rein_partnership'] } }, community: { sandbox: { mode: 'all' } } } },
+  // 11.13: entry `default` markers and agents.defaults.heartbeat are retired (vendor/openclaw/src/commands/doctor/shared/legacy-config-migrations.runtime.entries.ts:91-107);
+  // explicit ownership + systemAgent is what Doctor materializes for the old default (src/config/legacy.default-agent-roles.ts:151).
+  agents: { ownership: 'explicit', defaults: { workspace: join(temp, 'workspace'), skipBootstrap: true, systemAgent: { agentId: 'main' }, model: { primary: 'rein-magpie/standard', fallbacks: [] }, compaction: { memoryFlush: { enabled: false } } },
+    entries: { main: { sandbox: { mode: 'off' }, tools: { allow: ['rein_partnership'] } }, community: { sandbox: { mode: 'all' } } } },
   memory: { search: { enabled: false } }, bindings: [{ agentId: 'main', match: { channel: 'slack' } }] });
 config.models.catalogRefresh = { enabled: false };
 config.plugins.allow.push('partnership-fixture', 'rein-partnership', 'openai');

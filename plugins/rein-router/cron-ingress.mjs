@@ -3,6 +3,7 @@ import { createAgentToAgentPolicy } from 'openclaw/plugin-sdk/session-visibility
 import { resolveAgentRoute, normalizeAgentId, parseAgentSessionKey, parseThreadSessionSuffix } from 'openclaw/plugin-sdk/routing';
 import { ownerThread, scheduleInThread } from './scheduled-development.mjs';
 import { scheduleChannelFor } from './slack-development.mjs';
+import { isDispatchEnvelope } from './tool-search-dispatch.mjs';
 
 const PREFIX = '[Nori creation v1 ';
 const deny = () => ({ block: true, blockReason: 'Automation creation or expansion requires a current member of a configured trusted Slack channel on its approved Nori agent.' });
@@ -57,7 +58,7 @@ export function createCronIngress({ channels, authorize, readJobs, developmentCh
   };
 
   async function checkMutation(event, ctx) {
-      const wrapped = event.toolName === 'tool_call';
+      const wrapped = isDispatchEnvelope(event);
       const id = wrapped ? event.params?.id : event.toolName;
       const name = typeof id === 'string' ? id.trim().replace(/^openclaw:core:/, '') : '';
       if (!['automations', 'cron'].includes(name)) return;

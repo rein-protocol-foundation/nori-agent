@@ -1,4 +1,4 @@
-import test from 'node:test';
+import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import { createTaskContinuation } from '../plugins/rein-acp/continuation.mjs';
 import { link, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -8,6 +8,10 @@ import { pathToFileURL } from 'node:url';
 import { createRetainedSummaries } from '../plugins/rein-acp/retained-summaries.mjs';
 import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
 import { sqliteFlowStoreMode, sqliteFlowBinding } from './fixtures/sqlite-flow-binding.mjs';
+import { nativeRunControlMode, nativeRunControlFixture, nativeAwareTest } from './fixtures/native-run-control.mjs';
+
+// Identical to node:test except in native RunControl mode (see the fixture's skip list).
+const test = nativeAwareTest(nodeTest);
 
 const config = { channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1' },
   continuation: { maxActiveFlows: 16, maxRuntimeMs: 3600000, maxAttempts: 4, maxNoProgress: 2 },
@@ -46,14 +50,17 @@ function fixture() {
       Object.assign(task, { status: 'cancelled', error: 'Cancelled by operator.' });
       return { found: true, cancelled: true, task: copy(task) };
     } }) } };
-  const dependencies = { config, tasks, subagent: { waitForRun: async () => ({ status: 'error', endedAt: 100 }) },
+  // CONTINUATION_RUN_CONTROL=native: run state comes from the spawn ledger and waitForRun, as without native Tasks.
+  const nativeRuns = nativeRunControlMode ? nativeRunControlFixture({ ledger: sqlite.flowStore.spawns, native, clock: () => dependencies.clock(),
+    waitForRun: args => dependencies.subagent.waitForRun(args) }) : undefined;
+  const dependencies = { config, tasks, subagent: { waitForRun: nativeRuns?.waitFromTasks ?? (async () => ({ status: 'error', endedAt: 100 })) },
     session: { listSessionEntries: () => [{ sessionKey: src.sessionKey, entry: { sessionId: src.sessionId } }] },
     system: {}, authorize: async () => member, isNativeChild: () => false, clock: () => 1000,
-    ...(sqlite ? { flowStore: sqlite.flowStore } : {}) };
+    ...(sqlite ? { flowStore: sqlite.flowStore } : {}), ...(nativeRuns ? { runControl: nativeRuns.runControl } : {}) };
   const context = { ...src, deliveryContext: origin, requesterSenderId: src.senderId, assertInvocationCurrent() {} };
   const f = { flows, native, tasks, dependencies, context, setMember(value) { member = value; }, cancellations: () => cancellations,
     get runtime() { return runtime; },
-    async restart() { runtime = createTaskContinuation(dependencies); await runtime.beforeAgentRun({}, context); },
+    async restart() { runtime = nativeRuns?.wrap(createTaskContinuation(dependencies)) ?? createTaskContinuation(dependencies); await runtime.beforeAgentRun({}, context); },
     async call(args) {
       const toolCallId = `call-${++number}`;
       await runtime.beforeToolCall({ toolName: 'rein_continuation', params: args }, { ...context, toolCallId });

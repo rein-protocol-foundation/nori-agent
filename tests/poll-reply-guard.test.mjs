@@ -17,6 +17,7 @@ import {
   POLL_REPLY_GUARD_WRITE_TOOL_NAMES,
   POLL_RESULT_GUARD_TOOL_NAME,
   TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+  TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
   createPollReplyGuard,
 } from '../plugins/rein-operations/poll-reply-guard.ts';
 
@@ -314,10 +315,13 @@ function wrappedResult(guest, toolNameOverride) {
   };
 }
 
-/** Arm the guard through the outer `tool_call` dispatcher, exactly as the host reports it. */
+/**
+ * Arm the guard through the outer dispatcher, exactly as the host reports it: `tool_call` by default,
+ * or `dispatch_action` (its OpenClaw 2026.11 name) when `options.toolName` says so.
+ */
 function armViaToolSearch(guard, options = {}) {
   const event = {
-    toolName: TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+    toolName: options.toolName ?? TOOL_SEARCH_DISPATCHER_TOOL_NAME,
     // The model-authored outer params: the guard must never consult these for identity.
     params: options.params ?? { id: POLL_RESULT_GUARD_TOOL_NAME, args: {} },
     toolCallId: 'call-ts-1',
@@ -348,6 +352,7 @@ const FORBIDDEN_IN_MEMBER_TEXT = [
   'narration',
   'rein_',
   'tool_call',
+  'dispatch_action',
   CANDIDATE_A,
   CANDIDATE_B,
   POLL,
@@ -359,6 +364,8 @@ test('the guard names one result tool, one surface, one dispatch kind and one bo
   assert.equal(POLL_GUARD_CHANNEL, 'slack');
   assert.equal(POLL_GUARD_FINAL_KIND, 'final');
   assert.equal(TOOL_SEARCH_DISPATCHER_TOOL_NAME, 'tool_call');
+  // OpenClaw 2026.11 renamed the dispatcher `dispatch_action`; both names are admitted and unwrapped.
+  assert.deepEqual([...TOOL_SEARCH_DISPATCHER_TOOL_NAMES], ['tool_call', 'dispatch_action']);
   assert.ok(POLL_REPLY_GUARD_TTL_MS > 0);
   assert.ok(POLL_REPLY_GUARD_MAX_ENTRIES >= 1);
   assert.match(POLL_REPLY_GUARD_SHARED_STATE_KEY, /governance-poll-reply-guard\.v1$/);
@@ -367,7 +374,7 @@ test('the guard names one result tool, one surface, one dispatch kind and one bo
   assert.deepEqual([...POLL_REPLY_GUARD_TOOL_NAMES], [
     POLL_RESULT_GUARD_TOOL_NAME,
     ...POLL_REPLY_GUARD_WRITE_TOOL_NAMES,
-    TOOL_SEARCH_DISPATCHER_TOOL_NAME,
+    ...TOOL_SEARCH_DISPATCHER_TOOL_NAMES,
   ]);
   // The closing list is exactly the write tools this foundationDb block registers, minus the result tool: a
   // missing write could rewrite a reply that is about that write, so the two lists stay tied.
@@ -1031,57 +1038,60 @@ test('a host payload with no text is left alone, and it consumes the run', () =>
 // dispatcher tool named `tool_call`, so `after_tool_call` reports that outer name and the dispatcher's
 // envelope rather than the guest tool.
 
-test('a Tool Search dispatch arms the guard through the host tool identity', () => {
-  const guard = armViaToolSearch(buildGuard());
-  assert.equal(guard.pendingCount(), 1);
-  const outcome = send(guard);
-  assert.ok(outcome);
-  assert.equal(outcome.payload.text, winnerNote(TITLE_A));
-  for (const forbidden of FORBIDDEN_IN_MEMBER_TEXT) {
-    assert.ok(!outcome.payload.text.includes(forbidden), `member text leaked ${forbidden}`);
-  }
-});
-
-test('a model-authored dispatcher id can neither arm nor clear the guard', () => {
-  // The outer params name the result tool while the host envelope names something else: the params are
-  // ignored, so nothing arms.
-  const spoofed = buildGuard();
-  armViaToolSearch(spoofed, { result: wrappedResult(winnerAnswer(), 'rein_status') });
-  assert.equal(spoofed.pendingCount(), 0);
-  assert.equal(send(spoofed), undefined);
-
-  // The outer params name an unrelated tool while the host envelope names the result tool: the
-  // envelope wins, so the guard arms.
-  const real = armViaToolSearch(buildGuard(), { params: { id: 'rein_status', args: {} } });
-  assert.equal(real.pendingCount(), 1);
-  assert.ok(send(real));
-
-  // A `tool_call` envelope with no usable host identity or guest outcome arms nothing.
-  for (const result of [
-    { details: { tool: { name: POLL_RESULT_GUARD_TOOL_NAME } } },
-    { details: {} },
-    {},
-    'not an object',
-  ]) {
-    const guard = buildGuard();
-    armViaToolSearch(guard, { result });
-    assert.equal(guard.pendingCount(), 0, JSON.stringify(result));
-  }
-});
-
-test('a dispatched closing write clears the run through the host identity too', () => {
-  const guard = armViaToolSearch(buildGuard());
-  assert.equal(guard.pendingCount(), 1);
-  guard.afterToolCall({
-    toolName: TOOL_SEARCH_DISPATCHER_TOOL_NAME,
-    params: { id: POLL_RESULT_GUARD_TOOL_NAME },
-    runId: RUN,
-    toolCallId: 'call-ts-2',
-    result: wrappedResult({ details: { tool: 'rein_poll_vote', ok: true } }, 'rein_poll_vote'),
+// The 2026.9 `tool_call` and 2026.11 `dispatch_action` dispatchers get exactly the same treatment.
+for (const dispatcher of ['tool_call', 'dispatch_action']) {
+  test(`a Tool Search dispatch (${dispatcher}) arms the guard through the host tool identity`, () => {
+    const guard = armViaToolSearch(buildGuard(), { toolName: dispatcher });
+    assert.equal(guard.pendingCount(), 1);
+    const outcome = send(guard);
+    assert.ok(outcome);
+    assert.equal(outcome.payload.text, winnerNote(TITLE_A));
+    for (const forbidden of FORBIDDEN_IN_MEMBER_TEXT) {
+      assert.ok(!outcome.payload.text.includes(forbidden), `member text leaked ${forbidden}`);
+    }
   });
-  assert.equal(guard.pendingCount(), 0);
-  assert.equal(send(guard), undefined);
-});
+
+  test(`a model-authored dispatcher (${dispatcher}) id can neither arm nor clear the guard`, () => {
+    // The outer params name the result tool while the host envelope names something else: the params are
+    // ignored, so nothing arms.
+    const spoofed = buildGuard();
+    armViaToolSearch(spoofed, { toolName: dispatcher, result: wrappedResult(winnerAnswer(), 'rein_status') });
+    assert.equal(spoofed.pendingCount(), 0);
+    assert.equal(send(spoofed), undefined);
+
+    // The outer params name an unrelated tool while the host envelope names the result tool: the
+    // envelope wins, so the guard arms.
+    const real = armViaToolSearch(buildGuard(), { toolName: dispatcher, params: { id: 'rein_status', args: {} } });
+    assert.equal(real.pendingCount(), 1);
+    assert.ok(send(real));
+
+    // A dispatcher envelope with no usable host identity or guest outcome arms nothing.
+    for (const result of [
+      { details: { tool: { name: POLL_RESULT_GUARD_TOOL_NAME } } },
+      { details: {} },
+      {},
+      'not an object',
+    ]) {
+      const guard = buildGuard();
+      armViaToolSearch(guard, { toolName: dispatcher, result });
+      assert.equal(guard.pendingCount(), 0, JSON.stringify(result));
+    }
+  });
+
+  test(`a dispatched (${dispatcher}) closing write clears the run through the host identity too`, () => {
+    const guard = armViaToolSearch(buildGuard(), { toolName: dispatcher });
+    assert.equal(guard.pendingCount(), 1);
+    guard.afterToolCall({
+      toolName: dispatcher,
+      params: { id: POLL_RESULT_GUARD_TOOL_NAME },
+      runId: RUN,
+      toolCallId: 'call-ts-2',
+      result: wrappedResult({ details: { tool: 'rein_poll_vote', ok: true } }, 'rein_poll_vote'),
+    });
+    assert.equal(guard.pendingCount(), 0);
+    assert.equal(send(guard), undefined);
+  });
+}
 
 test('two loaded guard instances meet on the shared store', () => {
   // A live Gateway loads this plugin more than once, so the hook that arms and the hook that reads can
@@ -1245,6 +1255,18 @@ test('the real entry registers the poll guard hooks, matched to the result tool 
     runId: RUN,
   });
   assert.ok(dispatched, 'a Tool Search dispatch must arm the registered reply hook');
+
+  // So does the same dispatch under the OpenClaw 2026.11 dispatcher name.
+  pollArm.handler({
+    toolName: 'dispatch_action',
+    params: { id: POLL_RESULT_GUARD_TOOL_NAME },
+    runId: RUN,
+    result: wrappedResult(winnerAnswer()),
+  });
+  assert.ok(
+    pollReply({ payload: unsafeFinalPayload(), kind: POLL_GUARD_FINAL_KIND, channel: POLL_GUARD_CHANNEL, runId: RUN }),
+    'a dispatch_action dispatch must arm the registered reply hook',
+  );
 
   // The matcher admitting the writes is load-bearing: without them a write reply would be rewritten.
   pollArm.handler({

@@ -24,11 +24,12 @@ const agentDir = mkdtempSync(join(tmpdir(), 'quota-retry-native-'));
 const abort = new AbortController();
 const offered: number[] = [];
 const controller = createEmbeddedRunFailoverRetryController({
-  runParams: { runId: 'quota-retry-native', config: {}, abortSignal: abort.signal } as never,
-  provider: 'rein-magpie', modelId: 'general', globalLane: 'main', agentDir, fallbackConfigured,
-  profileFailureStore: {} as never, getLastProfileId: () => undefined, getSessionId: () => 'session',
-  harnessOwnsTransport: () => false, getRuntimeAuthOwnerId: () => 'owner', getApiKeyInfo: () => null,
-  advanceAuthProfile: async () => false,
+  runInput: { runParams: { runId: 'quota-retry-native', config: {}, abortSignal: abort.signal } as never,
+    globalLane: 'main', agentDir, fallbackConfigured, startedAtMs: Date.now() },
+  preparedRuntime: { provider: 'rein-magpie', modelId: 'general', profileFailureStore: {} as never,
+    getApiKeyInfo: () => null, advanceAttemptAuthProfile: async () => false,
+    snapshot: () => ({ lastProfileId: undefined, pluginHarnessOwnsTransport: false, agentHarness: { id: 'owner' } }) } as never,
+  getSessionId: () => 'session',
 });
 const started = Date.now();
 let retried: boolean | 'interrupted';

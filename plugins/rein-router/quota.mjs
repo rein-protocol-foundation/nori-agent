@@ -21,7 +21,7 @@ const RETRY_AFTER_SUFFIX = /;\s*Retry-After:\s*(\d{1,16}(?:\.\d{1,9})?|Infinity)
 // and billing details". tests/subscription-quota-native.test.mjs pins the upstream source
 // by digest and runs the upstream billing corpus in the message and the body.
 const BILLING_EVIDENCE = [
-  /payment required/i, /insufficient credits/i, /available balance/i, /credit balance/i,
+  /\breturned a billing error\b/i, /payment required/i, /insufficient credits/i, /available balance/i, /credit balance/i,
   /["']?(?:status|code)["']?\s*[:=]\s*402\b|\bhttp\s*402\b|\berror(?:\s+code)?\s*[:=]?\s*402\b|^\s*402\s+payment/i,
   /\b(?:got|returned|received)\s+(?:a\s+)?402\b(?!\s+records\b)/i,
   /used\s+all\s+available\s+credits/i, /(?:monthly\s+)?spend(?:ing)?\s+limit/i, /insufficient[_ ]quota/i,

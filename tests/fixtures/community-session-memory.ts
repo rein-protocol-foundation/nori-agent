@@ -21,7 +21,7 @@ import { resolveSessionTranscriptIdentity } from '../../vendor/openclaw/src/plug
 import { callGateway } from '../../vendor/openclaw/src/gateway/call.ts';
 import { createSessionsSearchTool } from '../../vendor/openclaw/src/agents/tools/sessions-search-tool.ts';
 import { readAgentMemoryFile } from '../../vendor/openclaw/packages/memory-host-sdk/src/host/read-file.ts';
-import { resolveAdmissionPolicy, sessionExclusionReason, sessionIngestionSourceFromCorpus } from '../../vendor/openclaw/extensions/memory-core/src/session-ingestion.ts';
+import { resolveAdmissionPolicy, sessionExclusionReasons, sessionIngestionSourceFromCorpus } from '../../vendor/openclaw/extensions/memory-core/src/session-ingestion.ts';
 import { runDreamingSweepPhases } from '../../vendor/openclaw/extensions/memory-core/src/dreaming-phases.ts';
 import { recordShortTermRecalls } from '../../vendor/openclaw/extensions/memory-core/src/short-term-promotion-record.ts';
 import { registerShortTermPromotionDreaming } from '../../vendor/openclaw/extensions/memory-core/src/dreaming.ts';
@@ -229,11 +229,15 @@ try {
     await assertDenyOthers(rotated);
     const policy = resolveAdmissionPolicy(pluginConfig);
     const entries = await listSessionTranscriptCorpusEntriesForAgent(communityId, { includeRetainedSqlite: true });
-    findings.discordAdmission = entries.filter(entry => entry.artifactKind === 'active-session').map(entry => {
+    // 11.13 replaced the sync single-source check with batched async sessionExclusionReasons
+    // (vendor/openclaw/extensions/memory-core/src/session-ingestion.ts:199); no sessions are forgotten here.
+    const sessionExclusionReason = async (source: NonNullable<ReturnType<typeof sessionIngestionSourceFromCorpus>>) =>
+      (await sessionExclusionReasons([source], policy, new Set())).get(source);
+    findings.discordAdmission = await Promise.all(entries.filter(entry => entry.artifactKind === 'active-session').map(async entry => {
       const source = sessionIngestionSourceFromCorpus(entry); assert.ok(source);
-      const reason = sessionExclusionReason(source, policy); assert.equal(reason, 'channel:discord');
+      const reason = await sessionExclusionReason(source); assert.equal(reason, 'channel:discord');
       return { sessionId: entry.sessionId, reason };
-    });
+    }));
     const logger = { info() {}, warn() {}, error() {} };
     // Supply actual nonempty native session hits, so this tests recorder source admission even
     // when the retained-history visibility bug currently makes the model-visible result empty.
@@ -251,7 +255,7 @@ try {
     assert.ok(unclassified, 'unclassified transcript missing from native corpus');
     const unclassifiedSource = sessionIngestionSourceFromCorpus(unclassified);
     assert.ok(unclassifiedSource, 'unclassified transcript was not a native ingestion candidate');
-    assert.equal(sessionExclusionReason(unclassifiedSource, policy), undefined, 'unclassified session unexpectedly matched Discord exclusion');
+    assert.equal(await sessionExclusionReason(unclassifiedSource), undefined, 'unclassified session unexpectedly matched Discord exclusion');
     await runDreamingSweepPhases({ agentId: communityId, workspaceDir: communityWorkspace, cfg: cfg as never, pluginConfig, logger });
     findings.missingMetadata = { exclusionReasonAbsent: true, canaryWrittenToSharedSeed: workspaceText(communityWorkspace).includes(unknownCanary),
       gate: 'Unclassified legacy and child sessions are not covered by channel exclusion.' };

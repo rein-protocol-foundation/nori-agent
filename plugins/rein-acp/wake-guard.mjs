@@ -5,13 +5,15 @@
 
 // Only status/notification wakes. ACP progress relays (acp-spawn), cron, restart recovery
 // of interrupted human turns, goal resumes and exec completions are never blocked.
+// A plugin session-event wake (later OpenClaw) counts only when admitsWake confirms it is ours.
 const BACKGROUND_SYSTEM_SOURCES = new Set(['background-task']);
 const BACKGROUND_SESSION_SOURCES = new Set(['subagent_announce', 'subagent_settle']);
 
-export function isBackgroundWake(ctx) {
+export function isBackgroundWake(ctx, admitsWake) {
   const provenance = ctx?.inputProvenance;
   if (!provenance) return false;
   return (provenance.kind === 'internal_system' && BACKGROUND_SYSTEM_SOURCES.has(provenance.sourceTool)) ||
+    (provenance.kind === 'internal_system' && provenance.sourceTool === 'plugin' && admitsWake?.(ctx) === true) ||
     (provenance.kind === 'inter_session' && BACKGROUND_SESSION_SOURCES.has(provenance.sourceTool));
 }
 
@@ -29,10 +31,10 @@ export function lastPromptTokens(messages) {
 }
 
 /** Returns a before_agent_run gate, or undefined when no limit is configured. */
-export function createWakeGuard({ limit, applies, logger } = {}) {
+export function createWakeGuard({ limit, applies, logger, admitsWake } = {}) {
   if (!limit) return undefined;
   return (event, ctx) => {
-    if (!applies(ctx) || !isBackgroundWake(ctx)) return undefined;
+    if (!applies(ctx) || !isBackgroundWake(ctx, admitsWake)) return undefined;
     const tokens = lastPromptTokens(event?.messages);
     if (tokens <= limit) return undefined;
     logger?.warn?.(`Background wake skipped: session context ${tokens} tokens exceeds ${limit}.`);

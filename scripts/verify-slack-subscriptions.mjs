@@ -11,11 +11,17 @@ import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
 requireSource();
 const temp = mkdtempSync(join(tmpdir(), 'rein-slack-subscription-probe-'));
 const requests = [];
+// OpenClaw 2026.11 adds one internal plan-completion-check follow-up after a tool-using
+// user turn (attempt-stream-prepare.ts); it is not part of the routed tool round trip.
+const isCompletionCheck = request => JSON.stringify(request.messages?.at(-1)?.content ?? '').includes('Continue unfinished work from the current results');
 const decisions = [];
 const identityCalls = [], proofs = new Map();
 let administratorRevoked = false;
 const markerFor = request => JSON.stringify(request.messages?.findLast(message =>
   message.role === 'user' && /CASE_SLACK_[A-Z]+/.test(JSON.stringify(message.content)))?.content)?.match(/CASE_SLACK_[A-Z]+/)?.[0];
+// OpenClaw 2026.11 renamed the compact Tool Search dispatcher tool_call -> dispatch_action;
+// the synthetic model calls whichever dispatcher the request actually offers.
+const dispatcherName = request => (request.tools ?? []).some(t => (t.function?.name ?? t.name) === 'dispatch_action') ? 'dispatch_action' : 'tool_call';
 const server = createServer(async (req, res) => {
   if (req.method !== 'POST' || !['/v1/systemone', '/v1/chat/completions', '/api/ingress/relay', '/api/identity/resolve'].includes(req.url)) {
     res.writeHead(404, { 'content-type': 'application/json' });
@@ -67,7 +73,7 @@ const server = createServer(async (req, res) => {
   if (marker === 'CASE_SLACK_PREMIUM' && toolResult) administratorRevoked = true;
   const delta = toolResult ? { role: 'assistant', content: `OK ${marker}` } : {
     role: 'assistant', tool_calls: [{ index: 0, id: `call_${marker}`, type: 'function',
-      function: { name: 'tool_call', arguments: JSON.stringify({ id: 'rein_probe_echo', args: { marker } }) } }],
+      function: { name: dispatcherName(request), arguments: JSON.stringify({ id: 'rein_probe_echo', args: { marker } }) } }],
   };
   res.writeHead(200, { 'content-type': 'text/event-stream', 'x-magpie-provider': 'fixture', 'x-magpie-model': request.model });
   const event = { id: 'synthetic-slack-subscription-probe', object: 'chat.completion.chunk', created: 1,
@@ -155,7 +161,7 @@ try {
   assert.equal(decisions.length, 7, 'Only unrestricted manual selections bypass Jev');
   const toolContexts = [];
   for (const [marker, [model, administrator, accountId, senderId]] of Object.entries(expected)) {
-    const calls = requests.filter(request => markerFor(request) === marker);
+    const calls = requests.filter(request => markerFor(request) === marker && !isCompletionCheck(request));
     assert.equal(calls.length, 2, `${marker} must execute a native tool round trip; calls=${calls.map(call => call.model)}\n${output.slice(-8000)}`);
     assert.ok(calls.every(call => call.model === model), `${marker} model mismatch: ${calls.map(call => call.model)}`);
     const lastUser = calls[1].messages.findLastIndex(message => message.role === 'user' &&
@@ -164,7 +170,9 @@ try {
     assert.equal(toolMessages.length, 1, `${marker} must return exactly one current native tool result`);
     const toolResult = JSON.parse(toolMessages[0].content);
     assert.equal(toolResult.tool?.name, 'rein_probe_echo', `${marker} echo tool did not execute`);
-    const tool = toolResult.result?.details;
+    // 2026.11's dispatch_action result carries the echo only as text content, not details.
+    const textResult = toolResult.result?.content?.find?.(item => item.type === 'text')?.text;
+    const tool = toolResult.result?.details ?? (textResult ? JSON.parse(textResult) : undefined);
     assert.equal(tool?.marker, marker, `${marker} missing native echo result details`);
     toolContexts.push(tool);
     assert.equal(tool.channel, 'slack'); assert.equal(tool.channelId, 'C0000000001');

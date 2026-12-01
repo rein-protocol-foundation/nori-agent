@@ -13,3 +13,13 @@ test('patch deletion and edits', () => {
   assert.equal(guard({ toolName: 'apply_patch', params: { input: '*** Delete File: /home/nori/app/plugins/core.ts' } })?.block, true);
   assert.equal(guard({ toolName: 'edit', params: { path: '/home/nori/app/plugins/core.ts' } }), undefined);
 });
+test('dispatched exec and apply_patch are guarded under both dispatcher names (2026.9 tool_call, 2026.11 dispatch_action)', () => {
+  for (const toolName of ['tool_call', 'dispatch_action']) {
+    for (const id of ['exec', 'openclaw:core:exec']) {
+      assert.equal(guard({ toolName, params: { id, args: { command: 'rm -rf /etc' } } })?.block, true);
+      assert.equal(guard({ toolName, params: { id, args: { command: 'rm notes.txt' } } }), undefined);
+    }
+    assert.equal(guard({ toolName, params: { id: 'apply_patch', args: { input: '*** Begin Patch\n*** Delete File: /usr/bin/ls\n*** End Patch' } } })?.block, true);
+    assert.equal(guard({ toolName, params: { id: 'read', args: { path: '/etc/hosts' } } }), undefined);
+  }
+});

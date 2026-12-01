@@ -138,9 +138,15 @@ test('exact host-provided group and sender can select a coding route and delegat
   assert.equal(router.beforeAgentRun({}, admitted).outcome, 'pass');
   assert.deepEqual(await router.beforeToolCall(request, tool),
     { params: { ...request.params, mode: 'run', sandbox: 'require' } });
-  assert.deepEqual(await router.beforeToolCall({ toolName: 'tool_call',
-    params: { id: 'openclaw:core:sessions_spawn', args: request.params } }, tool),
-  { params: { id: 'openclaw:core:sessions_spawn', args: { ...request.params, mode: 'run', sandbox: 'require' } } });
+  // The compact dispatcher is `tool_call` through OpenClaw 2026.9 and `dispatch_action` from 2026.11.
+  for (const dispatcher of ['tool_call', 'dispatch_action']) {
+    assert.deepEqual(await router.beforeToolCall({ toolName: dispatcher,
+      params: { id: 'openclaw:core:sessions_spawn', args: request.params } }, tool),
+    { params: { id: 'openclaw:core:sessions_spawn', args: { ...request.params, mode: 'run', sandbox: 'require' } } });
+    assert.equal((await router.beforeToolCall({ toolName: dispatcher,
+      params: { id: 'openclaw:core:sessions_spawn', args: { ...request.params, runtime: 'acp' } } }, tool)).block, true, dispatcher);
+    assert.equal((await router.beforeToolCall({ toolName: dispatcher, params: { id: 'openclaw:core:exec', args: {} } }, tool)).block, true, dispatcher);
+  }
   for (const name of ['exec', 'write', 'read', 'rein_task', 'rein_continuation', 'message', 'automations']) {
     assert.equal((await router.beforeToolCall({ toolName: name, params: {} }, tool)).block, true);
   }

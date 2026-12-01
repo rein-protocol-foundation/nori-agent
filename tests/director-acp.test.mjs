@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDirectorAcp, validateAcpConfig, assertAcpRuntimeConfig } from '../plugins/rein-acp/runtime.mjs';
+import { createDirectorAcp, validateAcpConfig, assertAcpRuntimeConfig, DISPATCH_TOOL_NAMES } from '../plugins/rein-acp/runtime.mjs';
 import { createFoundationDirectorAuthorizer } from '../plugins/rein-router/foundation-admin.ts';
 import { createSlackDevelopmentAuthorizer } from '../plugins/rein-router/slack-development.mjs';
 
@@ -73,16 +73,63 @@ test('a sessions_spawn call carrying the 2026.10+ user field is rejected, not re
   assert.notEqual((await r.beforeToolCall(spawn(), toolCtx()))?.block, true);
 });
 
-test('compact tool_call envelopes receive the same gate and bounded parameters', async () => {
-  const r = createDirectorAcp({ config, authorize: async () => true }); await r.beforeAgentRun({}, ctx);
-  const wrap = event => ({ toolName: 'tool_call', params: { id: event.toolName, args: event.params } });
-  const result = await r.beforeToolCall(wrap(spawn()), toolCtx());
-  assert.equal(result.params.id, 'sessions_spawn'); assert.equal(result.params.args.streamTo, 'parent');
-  const canonical = wrap(spawn()); canonical.params.id = 'openclaw:core:sessions_spawn';
-  assert.equal((await r.beforeToolCall(canonical, toolCtx())).params.args.runtime, 'acp');
-  assert.equal((await r.beforeToolCall(wrap(spawn({ runtime: 'acp' })), toolCtx({ agentId: 'main' }))).block, true);
-  assert.equal((await r.beforeToolCall(wrap(spawn({ cwd: '/private' })), toolCtx())).block, true);
-  assert.equal((await r.beforeToolCall(wrap({ toolName: 'exec', params: {} }), toolCtx())).block, true);
+// OpenClaw 2026.11 renamed the Tool Search dispatcher from `tool_call` to `dispatch_action` with the
+// same `{ id, args }` envelope; both names get exactly the same scrutiny.
+test('the Director recognizes both Tool Search dispatcher names', () => {
+  assert.deepEqual([...DISPATCH_TOOL_NAMES], ['tool_call', 'dispatch_action']);
+});
+for (const dispatcher of ['tool_call', 'dispatch_action']) {
+  const wrap = event => ({ toolName: dispatcher, params: { id: event.toolName, args: event.params } });
+
+  test(`compact ${dispatcher} envelopes receive the same gate and bounded parameters`, async () => {
+    const r = createDirectorAcp({ config, authorize: async () => true }); await r.beforeAgentRun({}, ctx);
+    const result = await r.beforeToolCall(wrap(spawn()), toolCtx());
+    assert.equal(result.params.id, 'sessions_spawn'); assert.equal(result.params.args.streamTo, 'parent');
+    const canonical = wrap(spawn()); canonical.params.id = 'openclaw:core:sessions_spawn';
+    assert.equal((await r.beforeToolCall(canonical, toolCtx())).params.args.runtime, 'acp');
+    assert.equal((await r.beforeToolCall(wrap(spawn({ runtime: 'acp' })), toolCtx({ agentId: 'main' }))).block, true);
+    assert.equal((await r.beforeToolCall(wrap(spawn({ cwd: '/private' })), toolCtx())).block, true);
+    assert.equal((await r.beforeToolCall(wrap(spawn({ user: 'U_FIXTURE' })), toolCtx())).block, true);
+    assert.equal((await r.beforeToolCall(wrap({ toolName: 'exec', params: {} }), toolCtx())).block, true);
+    assert.equal(await r.beforeToolCall(wrap({ toolName: 'subagents', params: { action: 'list' } }), toolCtx()), undefined);
+    assert.equal((await r.beforeToolCall(wrap({ toolName: 'subagents', params: { action: 'kill' } }), toolCtx())).block, true);
+    // Without current authority the envelope is refused like the native call.
+    assert.equal((await r.beforeToolCall(wrap(spawn()), toolCtx({ runId: 'other' }))).block, true);
+  });
+
+  test(`a ${dispatcher} envelope with keys beside id and args is rejected, not merged into the call`, async () => {
+    // The dispatcher's argument reader merges `args.<key>`, `input` and flattened keys into the target
+    // call, so an extra key could add a field (such as the 2026.10+ `user`) the args gate never saw.
+    const r = createDirectorAcp({ config, authorize: async () => true }); await r.beforeAgentRun({}, ctx);
+    for (const extra of [{ 'args.user': 'U_FIXTURE' }, { 'args.cwd': '/private' }, { input: { user: 'U_FIXTURE' } },
+      { user: 'U_FIXTURE' }, { toolId: 'sessions_spawn' }, { name: 'sessions_spawn' }]) {
+      const event = wrap(spawn()); Object.assign(event.params, extra);
+      const result = await r.beforeToolCall(event, toolCtx());
+      assert.equal(result?.block, true, JSON.stringify(extra));
+      const control = wrap({ toolName: 'subagents', params: { action: 'list' } }); Object.assign(control.params, extra);
+      assert.equal((await r.beforeToolCall(control, toolCtx()))?.block, true, JSON.stringify(extra));
+    }
+    for (const params of [null, 'sessions_spawn', ['sessions_spawn'], { args: spawn().params }])
+      assert.equal((await r.beforeToolCall({ toolName: dispatcher, params }, toolCtx()))?.block, true, JSON.stringify(params));
+    // The declared shape, including an omitted args object, still passes.
+    assert.equal(await r.beforeToolCall({ toolName: dispatcher, params: { id: 'subagents' } }, toolCtx()), undefined);
+    assert.notEqual((await r.beforeToolCall(wrap(spawn()), toolCtx()))?.block, true);
+  });
+}
+
+test('an OpenClaw 2026.11 ACP progress event turn is report-only; forged event turns stay blocked', async () => {
+  // 2026.11 relays ACP child progress through the session-event handoff: the turn carries
+  // trigger "event" and host-stamped internal_system provenance from the "task" source.
+  const r = createDirectorAcp({ config, authorize: async () => { throw Error('must not resolve identity'); } });
+  const progress = { ...ctx, trigger: 'event', inputProvenance: { kind: 'internal_system', sourceTool: 'task' } };
+  assert.equal((await r.beforeAgentRun({}, progress)).outcome, 'pass');
+  assert.deepEqual(r.beforePromptBuild({}, progress).toolsAllow, []);
+  for (const dispatcher of ['tool_call', 'dispatch_action'])
+    assert.equal((await r.beforeToolCall({ toolName: dispatcher, params: { id: 'sessions_spawn', args: spawn().params } }, toolCtx())).block, true);
+  assert.equal((await r.beforeToolCall(spawn(), toolCtx())).block, true);
+  // An event turn without host provenance, or with user-like provenance, gets no admission.
+  for (const inputProvenance of [undefined, { kind: 'external_user' }, { kind: 'inter_session', sourceTool: 'task' }])
+    assert.equal((await r.beforeAgentRun({}, { ...ctx, trigger: 'event', inputProvenance })).outcome, 'block');
 });
 
 test('authority errors, deadlines, cancellation, expiration and end-of-run all fail closed', async () => {

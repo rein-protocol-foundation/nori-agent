@@ -214,6 +214,23 @@ test('tool custody, sandbox, background provenance, and fixed recipient configur
   assert.equal(f.posts.length, 0);
 });
 
+test('compact tool_call and dispatch_action envelopes get the same custody gate as the bare tool', async t => {
+  // The compact dispatcher is `tool_call` through OpenClaw 2026.9 and `dispatch_action` from 2026.11.
+  const f = await fixture(t);
+  const ctx = { ...source, runId: randomUUID() };
+  const hook = { ...ctx, toolCallId: randomUUID(), requester: { senderId: ctx.senderId, channel: ctx.channel, accountId: ctx.accountId } };
+  for (const toolName of ['tool_call', 'dispatch_action']) {
+    for (const id of ['rein_partnership', 'openclaw:core:rein_partnership'])
+      assert.equal((await f.runtime.beforeToolCall({ toolName, params: { id, args } }, hook))?.block, true, `${toolName} ${id} before admission`);
+  }
+  await f.runtime.beforeAgentRun({}, ctx);
+  for (const toolName of ['tool_call', 'dispatch_action']) {
+    assert.equal(await f.runtime.beforeToolCall({ toolName, params: { id: 'rein_partnership', args } }, hook), undefined, toolName);
+    assert.equal((await f.runtime.beforeToolCall({ toolName, params: { id: 'rein_partnership', args } }, { ...hook, sessionKey: 'other' }))?.block, true, toolName);
+  }
+  assert.equal(f.posts.length, 0);
+});
+
 test('disabled configuration is inert and runtime prerequisites fail closed', () => {
   assert.deepEqual(validatePartnershipConfig(), { enabled: false });
   const disabled = createPartnershipWorkflow({ config: { enabled: false }, stateDir: '/unused', authorize: async () => true });

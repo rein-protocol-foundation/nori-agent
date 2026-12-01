@@ -1,10 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
 
 // Worker-side SQLite backend for the plugin-owned continuation FlowStore.
-// This database holds only rein-acp continuation Flows, never native Task/Flow
-// state or retained summaries. Every query is scoped to one owner key.
+// This database holds only rein-acp continuation Flows and the native RunControl's
+// spawn ledger, never native Task/Flow state or retained summaries. Every Flow query
+// is scoped to one owner key. The spawns table is additive, so the schema version
+// stays 1 and older plugin code still opens the file.
 const SCHEMA_VERSION = 1;
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'lost'];
+// Ledger rows outlive any Flow that can reference them (Flows expire 7 days after they end).
+const SPAWN_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 const parse = text => text == null ? undefined : JSON.parse(text);
 const json = value => value === undefined ? null : JSON.stringify(value);
@@ -13,6 +17,11 @@ export const toRecord = row => row && Object.fromEntries(Object.entries({
   controllerId: row.controller_id, revision: row.revision, status: row.status, goal: row.goal ?? undefined,
   currentStep: row.current_step ?? undefined, stateJson: parse(row.state_json), waitJson: parse(row.wait_json),
   createdAt: row.created_at, updatedAt: row.updated_at, endedAt: row.ended_at ?? undefined,
+}).filter(([, value]) => value !== undefined));
+const toSpawn = row => row && Object.fromEntries(Object.entries({
+  runId: row.run_id, ownerKey: row.owner_key, ownerAgentId: row.owner_agent_id ?? undefined, childSessionKey: row.child_session_key,
+  agentId: row.agent_id ?? undefined, runtime: row.runtime, title: row.title ?? undefined, startedAt: row.started_at,
+  status: row.status ?? undefined, endedAt: row.ended_at ?? undefined, ...parse(row.terminal_json),
 }).filter(([, value]) => value !== undefined));
 
 export function createSqliteWorkerBackend(_input, { databasePath }) {
@@ -28,7 +37,13 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
     );
     CREATE INDEX IF NOT EXISTS flows_owner ON flows(owner_key, status);
     CREATE INDEX IF NOT EXISTS flows_expiry ON flows(expires_at) WHERE expires_at IS NOT NULL;
-    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS spawns (
+      run_id TEXT PRIMARY KEY, owner_key TEXT NOT NULL, owner_agent_id TEXT, child_session_key TEXT NOT NULL,
+      agent_id TEXT, runtime TEXT NOT NULL, title TEXT, started_at INTEGER NOT NULL,
+      status TEXT, ended_at INTEGER, terminal_json TEXT
+    );
+    CREATE INDEX IF NOT EXISTS spawns_owner ON spawns(owner_key, child_session_key);`);
   const version = db.prepare(`SELECT value FROM meta WHERE key='schema_version'`).get()?.value;
   if (version === undefined) db.prepare(`INSERT INTO meta VALUES ('schema_version', ?)`).run(String(SCHEMA_VERSION));
   else if (Number(version) !== SCHEMA_VERSION) throw Error(`rein_flow_store_schema_unsupported: ${version}`);
@@ -91,14 +106,40 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
               flow.stateJson == null || typeof flow.stateJson !== 'object' || !Number.isFinite(flow.createdAt)) { malformed++; continue; }
           const expiresAt = expiry(flow.status, flow.endedAt, flow.updatedAt ?? flow.createdAt, input.retentionMs);
           if (expiresAt != null && expiresAt <= input.now) { expired++; continue; }
-          if (put(flow, 'taskflow_import', input.retentionMs)) imported++; else existing++;
+          // A row SQLite refuses (a non-text goal, a NaN time) fails only its own statement,
+          // not the transaction: count it and keep importing the others.
+          try { if (put(flow, 'taskflow_import', input.retentionMs)) imported++; else existing++; } catch { malformed++; }
         }
         db.prepare(`INSERT INTO meta VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
           .run(input.marker, JSON.stringify({ at: input.now, imported, existing, expired, malformed, owners: input.owners }));
         return { imported, existing, expired, malformed };
       });
       if (type === 'marker') return parse(db.prepare('SELECT value FROM meta WHERE key=?').get(input.marker)?.value) ?? null;
-      if (type === 'prune') return { pruned: Number(db.prepare('DELETE FROM flows WHERE expires_at IS NOT NULL AND expires_at <= ?').run(input.now).changes) };
+      if (type === 'prune') {
+        db.prepare('DELETE FROM spawns WHERE COALESCE(ended_at, started_at) <= ?').run(input.now - SPAWN_RETENTION_MS);
+        return { pruned: Number(db.prepare('DELETE FROM flows WHERE expires_at IS NOT NULL AND expires_at <= ?').run(input.now).changes) };
+      }
+      // Spawn ledger. The first accepted receipt for a run wins; every read is scoped to its owner.
+      if (type === 'spawn_record') {
+        db.prepare(`INSERT INTO spawns (run_id, owner_key, owner_agent_id, child_session_key, agent_id, runtime, title, started_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO NOTHING`).run(input.runId, input.ownerKey, input.ownerAgentId ?? null,
+          input.childSessionKey, input.agentId ?? null, input.runtime, input.title ?? null, input.startedAt);
+        return toSpawn(db.prepare('SELECT * FROM spawns WHERE run_id=? AND owner_key=?').get(input.runId, input.ownerKey)) ?? null;
+      }
+      if (type === 'spawn_find') return toSpawn(db.prepare(`SELECT * FROM spawns WHERE owner_key=?1
+          AND (?2 IS NULL OR owner_agent_id IS NULL OR owner_agent_id=?2) AND (run_id=?3 OR child_session_key=?3)
+          ORDER BY run_id=?3 DESC, started_at DESC, run_id LIMIT 1`).get(input.ownerKey, input.ownerAgentId ?? null, input.token)) ?? null;
+      if (type === 'spawn_get') return toSpawn(db.prepare('SELECT * FROM spawns WHERE run_id=?').get(input.runId)) ?? null;
+      if (type === 'spawn_settle') {
+        // The first terminal observation is kept; a later one never changes it.
+        const terminal = Object.fromEntries(['terminalOutcome', 'terminalSummary', 'error']
+          .filter(key => input[key] !== undefined).map(key => [key, input[key]]));
+        const scope = 'run_id=?1 AND (?2 IS NULL OR owner_key=?2) AND (?3 IS NULL OR child_session_key=?3)';
+        const args = [input.runId, input.ownerKey ?? null, input.childSessionKey ?? null];
+        db.prepare(`UPDATE spawns SET status=?4, ended_at=?5, terminal_json=?6 WHERE ${scope} AND status IS NULL`)
+          .run(...args, input.status, input.endedAt, JSON.stringify(terminal));
+        return toSpawn(db.prepare(`SELECT * FROM spawns WHERE ${scope}`).get(...args)) ?? null;
+      }
       throw Error('rein_flow_store_operation_invalid');
     },
     close() { db.close(); },

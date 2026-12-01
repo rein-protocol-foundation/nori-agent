@@ -31,6 +31,7 @@
     "proposal-collect-reply-guard.ts",
     "poll-reply-guard.ts",
     "vote-reply-guard.ts",
+    "tool-search-dispatch.ts",
     "proposal-confirmation.ts",
     "proposal-revision-rules.ts",
     "proposal-feedback-tools.ts",
@@ -44,7 +45,7 @@
     "openclaw": "link:../../vendor/openclaw"
   },
   "peerDependencies": {
-    "openclaw": "2026.9.5"
+    "openclaw": "2026.11.13"
   },
   "openclaw": {
     "extensions": [

@@ -113,15 +113,18 @@ const router = { enabled: true, gateway: { baseUrl: `http://127.0.0.1:${server.a
 const config = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
 Object.assign(config, { gateway: { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'task-loop-synthetic-gateway' } },
   channels: { slack: { enabled: true } }, session: { dmScope: 'per-account-channel-peer', groupScope: 'per-group' },
-  agents: { defaults: { workspace: join(temp, 'workspace'), skipBootstrap: true, heartbeat: { every: '0m' }, model: { primary: 'rein-magpie/standard', fallbacks: [] }, subagents: { runTimeoutSeconds: 120 }, compaction: { memoryFlush: { enabled: false } } },
-    entries: { main: { default: true, sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, allow: ['rein_task', 'sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'] } }, codex: { workspace: join(temp, 'workspace') }, 'nori-development': { sandbox: { mode: 'all' } } } },
+  // 11.13: entry `default` markers and agents.defaults.heartbeat are retired (vendor/openclaw/src/commands/doctor/shared/legacy-config-migrations.runtime.entries.ts:91-107);
+  // explicit ownership + systemAgent is what Doctor materializes for the old default (src/config/legacy.default-agent-roles.ts:151).
+  agents: { ownership: 'explicit', defaults: { workspace: join(temp, 'workspace'), skipBootstrap: true, systemAgent: { agentId: 'main' }, model: { primary: 'rein-magpie/standard', fallbacks: [] }, subagents: { runTimeoutSeconds: 120 }, compaction: { memoryFlush: { enabled: false } } },
+    entries: { main: { sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, allow: ['rein_task', 'sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'] } }, codex: { workspace: join(temp, 'workspace') }, 'nori-development': { sandbox: { mode: 'all' } } } },
   tools: { sessions: { visibility: 'tree' }, agentToAgent: { enabled: true, allow: ['main', 'codex'] } },
   acp: { enabled: true, backend: 'task-loop-acp-fixture', defaultAgent: 'codex', allowedAgents: ['codex'] }, memory: { search: { enabled: false } },
   bindings: [{ agentId: 'nori-development', match: { channel: 'slack', peer: { kind: 'channel', id: 'CDEV0001' } } }, { agentId: 'main', match: { channel: 'slack' } }] });
 config.models.catalogRefresh = { enabled: false };
 config.plugins.allow.push('task-loop-task-fixture', 'rein-acp', 'openai'); config.plugins.load.paths.unshift(fixture, join(root, 'plugins/rein-acp'));
 config.plugins.entries['task-loop-task-fixture'] = { enabled: true, hooks: { allowConversationAccess: true } };
-config.plugins.entries['rein-acp'] = { enabled: true, hooks: { allowConversationAccess: true, allowPromptInjection: true }, config: { enabled: true, taskLoop: true,
+// 11.x renamed the hook grant (Doctor rule: plugins.entries.<id>.hooks.allowPromptInjection -> allowPromptModification).
+config.plugins.entries['rein-acp'] = { enabled: true, hooks: { allowConversationAccess: true, allowPromptModification: true }, config: { enabled: true, taskLoop: true,
   channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'TASK_LOOP_SLACK' }, harnessAgentId: 'codex', cwd: join(temp, 'workspace') } };
 config.plugins.entries.slack = { enabled: false }; config.plugins.entries['rein-router'].hooks = { allowConversationAccess: true };
 const configPath = join(temp, 'openclaw.json'); writeFileSync(configPath, JSON.stringify(config));
@@ -174,9 +177,17 @@ try {
   assert.notEqual(nativeId('task-loop-acp-replacement'), nativeId('task-loop-acp-slow'));
   // ACP stores a summary in its native Task row; the accepted full prompt must reach
   // the native backend unchanged, including the predecessor and revised criteria.
-  const db = new DatabaseSync(join(temp, 'state/state/openclaw.sqlite'), { readOnly: true });
+  // Native Tasks keep the row in task_runs. Without them (later OpenClaw) the rein-acp spawn
+  // ledger holds it, keyed by run id, which is also the task id there.
+  const taskDb = join(temp, 'state/state/openclaw.sqlite');
+  const nativeTasks = existsSync(taskDb) && (() => {
+    const probe = new DatabaseSync(taskDb, { readOnly: true });
+    try { return !!probe.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_runs'").get(); } finally { probe.close(); }
+  })();
+  const db = new DatabaseSync(nativeTasks ? taskDb : join(temp, 'state/rein-acp/continuation.sqlite'), { readOnly: true });
   try {
-    const row = db.prepare('SELECT task_id, owner_key, task FROM task_runs WHERE run_id = ?').get(spawned('task-loop-acp-replacement').runId);
+    const row = db.prepare(nativeTasks ? 'SELECT task_id, owner_key, task FROM task_runs WHERE run_id = ?'
+      : 'SELECT run_id AS task_id, owner_key, title AS task FROM spawns WHERE run_id = ?').get(spawned('task-loop-acp-replacement').runId);
     assert.equal(row.task_id, nativeId('task-loop-acp-replacement'));
     assert.equal(row.owner_key, e.ingress.find(i => i.text === 'TASK_LOOP_ACP_CHANGE_SETTLED').sessionKey);
     assert.ok(row.task.startsWith('Goal: TASK_LOOP_ACP_REPLACEMENT'));

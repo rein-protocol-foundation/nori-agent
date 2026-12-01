@@ -64,9 +64,13 @@ test('public, wrong-run, delegated and senderless mutations fail; native self-re
 });
 test('compact aliases and flat fields are rewritten; executor retarget and ambiguous fields cannot escape', async () => {
   const gate = createCronIngress({ channels: [channel], authorize: async () => true, readJobs: async () => [] }); gate.observe({}, source);
-  const event = { toolName: 'tool_call', params: { id: 'openclaw:core:cron', args: { action: 'add', name: 'flat', description: 'flat', payload: { kind: 'agentTurn', message: 'x' } } } };
-  const result = await gate.beforeToolCall(event, tool(source));
-  assert.match(result.params.args.job.description, /user=UALICE01/); assert.equal(result.params.args.description, undefined);
+  // The compact dispatcher is `tool_call` through OpenClaw 2026.9 and `dispatch_action` from 2026.11.
+  for (const dispatcher of ['tool_call', 'dispatch_action']) {
+    const event = { toolName: dispatcher, params: { id: 'openclaw:core:cron', args: { action: 'add', name: 'flat', description: 'flat', payload: { kind: 'agentTurn', message: 'x' } } } };
+    const result = await gate.beforeToolCall(event, tool(source));
+    assert.match(result.params.args.job.description, /user=UALICE01/); assert.equal(result.params.args.description, undefined);
+    assert.equal((await gate.beforeToolCall({ toolName: dispatcher, params: { id: 'openclaw:core:automations', args: 'not a record' } }, tool(source))).block, true);
+  }
   assert.equal((await gate.beforeToolCall({ ...add('x'), params: { action: 'add', job: { agentId: 'other' } } }, tool(source))).block, true);
   assert.equal((await gate.beforeToolCall({ ...add('x'), params: { action: 'add', job: { ' description ': 'forged' } } }, tool(source))).block, true);
 });
@@ -93,7 +97,8 @@ test('trimmed native action names cannot bypass creation checks, including compa
   for(const action of [' add ',' update ']){
     const event={toolName:'automations',params:{action,job:{enabled:true}}};
     assert.equal((await gate.beforeToolCall(event,tool(source))).block,true);
-    assert.equal((await gate.beforeToolCall({toolName:'tool_call',params:{id:'openclaw:core:cron',args:event.params}},tool(source))).block,true);
+    for (const dispatcher of ['tool_call','dispatch_action'])
+      assert.equal((await gate.beforeToolCall({toolName:dispatcher,params:{id:'openclaw:core:cron',args:event.params}},tool(source))).block,true,dispatcher);
   }
   gate.observe({},source);
   assert.equal((await gate.beforeToolCall({...add('test'),params:{...add('test').params,action:' add '}},tool(source))).params.action,'add');

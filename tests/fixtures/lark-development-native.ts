@@ -5,10 +5,12 @@ import { createEmptyPluginRegistry } from '../../vendor/openclaw/src/plugins/reg
 import { setActivePluginRegistry } from '../../vendor/openclaw/src/plugins/runtime.js';
 import { createPluginRuntimeMock } from '../../vendor/openclaw/src/plugin-sdk/plugin-test-runtime.js';
 import { setFeishuRuntime } from '../../vendor/openclaw/extensions/feishu/src/runtime.js';
-import { checkBotMentioned } from '../../vendor/openclaw/extensions/feishu/src/bot-content.js';
+// checkBotMentioned is module-private since 2026.10; the public parser exposes the same mentionedBot.
+import { parseFeishuMessageEvent } from '../../vendor/openclaw/extensions/feishu/src/bot-content.js';
 import { resolveFeishuGroupSenderActivationIngressAccess, resolveFeishuGroupToolPolicy,
   resolveFeishuReplyPolicy } from '../../vendor/openclaw/extensions/feishu/src/policy.js';
 import { FeishuConfigSchema } from '../../vendor/openclaw/extensions/feishu/src/config-schema.js';
+import { resolveFeishuSessionConversation } from '../../vendor/openclaw/extensions/feishu/src/session-conversation.js';
 
 const [path, development, community, other, sender, outsider] = process.argv.slice(2);
 const cfg = JSON.parse(readFileSync(path, 'utf8'));
@@ -17,6 +19,9 @@ FeishuConfigSchema.parse(cfg.channels.feishu);
 const registry = createEmptyPluginRegistry();
 registry.channels.push({ pluginId: 'feishu', source: 'native-policy-fixture', plugin: { id: 'feishu',
   groups: { resolveToolPolicy: resolveFeishuGroupToolPolicy },
+  // 11.13: a loaded plugin owns its session-key grammar; the bundled topic/sender fallback applies only
+  // when no plugin is registered (vendor/openclaw/src/channels/plugins/session-conversation.ts:164-167; real plugin wires it at extensions/feishu/src/channel.ts:1531).
+  messaging: { resolveSessionConversation: resolveFeishuSessionConversation },
   config: { listAccountIds: config => Object.keys(config.channels.feishu.accounts) },
 } } as typeof registry.channels[number]);
 setActivePluginRegistry(registry);
@@ -50,7 +55,8 @@ for (const [actor, mentions, expected] of [
   [sender, [], 'drop'], [sender, [mention('all')], 'drop'],
   [sender, [mention(outsider)], 'drop'],
 ] as const) {
-  const mentionedBot = checkBotMentioned({ message: { ...message, mentions: [...mentions] } }, botOpenId);
+  const { mentionedBot } = parseFeishuMessageEvent({ sender: { sender_id: { open_id: actor } },
+    message: { ...message, message_id: 'om_fixture_msg', chat_id: development, chat_type: 'group', mentions: [...mentions] } } as never, botOpenId);
   const admitted = await resolveFeishuGroupSenderActivationIngressAccess({ cfg, accountId: 'lark-internal',
     chatId: development, threadId: 'omt_fixture', allowFrom: [sender], senderOpenId: actor, requireMention, mentionedBot,
     command: { hasControlCommand: true } });

@@ -16,6 +16,6 @@
     "openclaw": "link:../../vendor/openclaw"
   },
   "peerDependencies": {
-    "openclaw": "2026.9.5"
+    "openclaw": "2026.11.13"
   }
 }

@@ -16,7 +16,8 @@ test('native SDK feasibility: raw reads preserve source, entry upsert cannot mig
     const config = join(temp, 'openclaw.json');
     writeFileSync(config, '{}');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|LANG|LC_[A-Z_]+|TZ)$/.test(key)));
-    Object.assign(env, { HOME: temp, USERPROFILE: temp, OPENCLAW_STATE_DIR: temp, OPENCLAW_CONFIG_PATH: config,
+    // 11.13 agent-db close receipts log at info on stdout (vendor/openclaw/src/state/openclaw-agent-db-lease.ts:352); keep stdout to the JSON report.
+    Object.assign(env, { OPENCLAW_LOG_LEVEL: 'warn', HOME: temp, USERPROFILE: temp, OPENCLAW_STATE_DIR: temp, OPENCLAW_CONFIG_PATH: config,
       TSX_TSCONFIG_PATH: join(realpathSync(join(root, 'vendor/openclaw/node_modules')), '..', 'tsconfig.json') });
     const result = spawnSync(process.execPath, ['--import', join(root, 'vendor/openclaw/scripts/tsx.mjs'),
       join(root, 'tests/fixtures/community-state-migration.ts')], { cwd: temp, env, encoding: 'utf8', timeout: 170000 });
@@ -43,7 +44,8 @@ test('read-only preflight reports vec0 counts as requiring extension without loa
     const db = new DatabaseSync(sourceDb, { allowExtension: true });
     try {
       db.exec(readFileSync(join(root, 'vendor/openclaw/src/state/openclaw-agent-schema.sql'), 'utf8'));
-      db.exec("INSERT INTO schema_meta(meta_key,role,schema_version,agent_id,created_at,updated_at) VALUES ('primary','agent',23,'main',1,1); PRAGMA user_version=23");
+      const pinnedVersion = JSON.parse(readFileSync(join(root, 'vendor/openclaw/package.json'), 'utf8')).openclaw.schemaVersions.agent;
+      db.exec(`INSERT INTO schema_meta(meta_key,role,schema_version,agent_id,created_at,updated_at) VALUES ('primary','agent',${pinnedVersion},'main',1,1); PRAGMA user_version=${pinnedVersion}`);
       vec.load(db);
       db.exec('CREATE VIRTUAL TABLE fixture_vectors USING vec0(embedding float[2])');
     } finally { db.close(); }
