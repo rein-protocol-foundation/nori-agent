@@ -215,7 +215,10 @@ test('shared runtime isolates genuinely concurrent turns and atomically admits o
 test('instructed research receipt preserves default parent review delivery instead of parent-only silence', async () => {
   const skill = readFileSync(new URL('../workspace/skills/nori-task-loop/SKILL.md', import.meta.url), 'utf8');
   assert.ok(!skill.includes('completionTarget="parent"')); assert.match(skill, /Do not select parent-only silent delivery/);
-  const f = fixture(); assert.match((await f.runtime.beforePromptBuild({}, f.src)).prependContext, /completionTarget omitted/);
+  const f = fixture(); const guidance = (await f.runtime.beforePromptBuild({}, f.src)).prependContext;
+  assert.match(guidance, /completionTarget omitted/);
+  // Without a completion message (#282/#285) the final Codex reply comes from the child transcript.
+  assert.match(guidance, /no separate completion message/); assert.match(guidance, /sessions_history on the childSessionKey/);
 });
 
 
