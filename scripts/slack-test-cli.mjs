@@ -45,6 +45,9 @@ const DEFAULT_ACCOUNT = 'lead';
 const EXIT_USAGE = 2;
 const EXIT_FAILED = 1;
 
+/** Channels that accept unmentioned (passive) probes: #rein-agent-test and #nori-test-participation. */
+const PASSIVE_PROBE_CHANNELS = new Set(['C0C4L0YN814', 'C0CNJE4LBMF']);
+
 /** Gitignored local ledger of cases already sent, used to skip a repeated run. */
 const DEFAULT_LEDGER_PATH = resolve(repoRoot, 'runtime/slack-test-runs.json');
 
@@ -211,8 +214,9 @@ export async function runSend(
   }
 
   const baseText = providedText || `Rein Slack governance test message for case ${caseKey}.`;
-  if (noMention && (channel.id !== 'C0C4L0YN814' || /<[@!]/.test(baseText))) {
-    throw new HarnessError('passive-scope', 'Passive probes require the dedicated test channel and a message without mentions.');
+  // Unmentioned probes only in the proposal test channel and the test-only participation channel.
+  if (noMention && (!PASSIVE_PROBE_CHANNELS.has(channel.id) || /<[@!]/.test(baseText))) {
+    throw new HarnessError('passive-scope', 'Passive probes require a dedicated test channel and a message without mentions.');
   }
   const text = noMention || hasMention(baseText) ? baseText : mentionText(baseText);
   const dedupeKey = idempotencyKey(caseKey, identity.id, channel.id);

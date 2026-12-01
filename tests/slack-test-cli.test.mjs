@@ -376,6 +376,8 @@ test('token freshness allows unknown expiry but refuses the safety window', () =
 test('channel allowlist and case-key validation are strict', () => {
   assert.equal(assertAllowedChannel(CHANNEL).id, CHANNEL);
   assert.equal(assertAllowedChannel(BOARD).label, 'board');
+  assert.equal(assertAllowedChannel('C0CNGBCMJBC').label, 'public');
+  assert.equal(assertAllowedChannel('C0CNJE4LBMF').label, 'participation');
   assert.equal(assertAllowedChannel(CHANNEL.toLowerCase()).id, CHANNEL, 'ids are case-insensitive');
   for (const bad of ['C0PRODUCTION', 'general', '', 'D0123456789']) {
     assert.throws(() => assertAllowedChannel(bad), error => error.code === 'channel-not-allowed');
@@ -572,11 +574,16 @@ test('an optional guest token key in the document is recognised without enrollin
   assert.deepEqual(activeIdentities({ env: {} }).map(i => i.id), ['lead', 'member', 'dir1', 'dir2', 'dir3']);
 });
 
-test('passive Slack probe preserves unmentioned text only in the dedicated test channel', async () => {
+test('passive Slack probe preserves unmentioned text only in the dedicated test channels', async () => {
   const { calls, fetchImpl } = mockFetch();
   const options = { ...fixtureTokens(), fetchImpl, ledger: EMPTY_LEDGER };
   const args = { accountId: 'member', channelId: CHANNEL, caseKey: 'test-passive', text: 'Synthetic weather sample.', noMention: true };
   await assert.rejects(runSend({ ...args, channelId: BOARD }, options), error => error.code === 'passive-scope');
   await captureConsole(() => runSend(args, options));
   assert.equal(calls.find(call => call.method === 'chat.postMessage').init.body.get('text'), args.text);
+  // The test-only participation channel accepts passive probes too; the public test channel does not.
+  await assert.rejects(runSend({ ...args, channelId: 'C0CNGBCMJBC', caseKey: 'test-passive-public' }, options), error => error.code === 'passive-scope');
+  await captureConsole(() => runSend({ ...args, channelId: 'C0CNJE4LBMF', caseKey: 'test-passive-participation' }, options));
+  assert.equal(calls.filter(call => call.method === 'chat.postMessage').at(-1).init.body.get('text'), args.text);
+  assert.equal(calls.filter(call => call.method === 'chat.postMessage').at(-1).init.body.get('channel'), 'C0CNJE4LBMF');
 });
