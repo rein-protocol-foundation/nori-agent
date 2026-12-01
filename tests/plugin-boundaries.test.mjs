@@ -23,7 +23,7 @@ const base = {
   'plugins/alpha/openclaw.plugin.json': { id: 'alpha' },
   'plugins/alpha/package.json': { name: 'alpha', dependencies: { '@rein-protocol/shared': 'workspace:*' } },
   'plugins/beta/openclaw.plugin.json': { id: 'beta' },
-  'plugins/beta/package.json': { name: 'beta' },
+  'plugins/beta/package.json': { name: '@rein-protocol/beta' },
   'plugins/beta/util.mjs': 'export const util = 1;\n',
 };
 
@@ -35,6 +35,9 @@ test('own files, SDK imports, declared packages and own config entry are allowed
       "import { local } from './lib/local.mjs';",
       "export { local } from './lib/local.mjs';",
       "const own = host => host.plugins?.entries?.['alpha']?.config;",
+      "const agent = host => host.agents?.entries?.['main'];",
+      "const asset = new URL('./assets/logo.png', import.meta.url);",
+      'const lazy = () => import(`./lib/local.mjs`);',
     ].join('\n'),
     'plugins/alpha/lib/local.mjs': "import { x } from '../index.ts';\nexport const local = 1;\n",
     'plugins/alpha/node_modules/dep/index.mjs': "import '../../../beta/util.mjs';\n",
@@ -54,17 +57,29 @@ test('cross-plugin imports, entry reads, undeclared packages and package escapes
       "import { b } from '../../packages/shared/b.mjs';",
     ].join('\n'),
     'plugins/beta/index.mjs': "import { a } from '@rein-protocol/shared/a';\nconst r = require('../alpha/index.ts');\n",
-    'packages/shared/escape.mjs': "import '../../plugins/beta/util.mjs';\n",
+    'plugins/alpha/more.mjs': [
+      "import { util } from '@rein-protocol/beta/util.mjs';",
+      'const t = () => import(`../beta/util.mjs`);',
+      "const u = new URL('../beta/util.mjs', import.meta.url);",
+    ].join('\n'),
+    'packages/shared/escape.mjs': "import '../../plugins/beta/util.mjs';\nimport { util } from '@rein-protocol/beta/util.mjs';\nimport { o } from '@rein-protocol/other/o';\n",
+    'packages/other/package.json': { name: '@rein-protocol/other', exports: { './o': './o.mjs' } },
+    'packages/other/o.mjs': 'export const o = 1;\n',
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.deepEqual(rules(findPluginBoundaryViolations(root)), [
     'packages/shared/escape.mjs:1:package-escape-import',
+    'packages/shared/escape.mjs:2:package-escape-import',
+    'packages/shared/escape.mjs:3:undeclared-workspace-package',
     'plugins/alpha/index.ts:1:cross-plugin-import',
     'plugins/alpha/index.ts:2:cross-plugin-import',
     'plugins/alpha/index.ts:3:cross-plugin-import',
     'plugins/alpha/index.ts:4:cross-plugin-config',
     'plugins/alpha/index.ts:5:cross-plugin-config',
     'plugins/alpha/index.ts:6:package-relative-import',
+    'plugins/alpha/more.mjs:1:cross-plugin-import',
+    'plugins/alpha/more.mjs:2:cross-plugin-import',
+    'plugins/alpha/more.mjs:3:cross-plugin-import',
     'plugins/beta/index.mjs:1:undeclared-workspace-package',
     'plugins/beta/index.mjs:2:cross-plugin-import',
   ]);

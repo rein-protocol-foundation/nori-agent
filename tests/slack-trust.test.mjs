@@ -2,13 +2,11 @@
 // resolves it, the read-only trusted Slack configuration resolver and the dispatcher name set.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { configuredDevelopmentChannels, publicChannelScheduling, SLACK_TRUST_CONFIG_PLUGIN_ID } from '../packages/slack-trust/host-config.mjs';
 import { DISPATCH_TOOL_NAMES, isDispatchEnvelope } from '../packages/slack-trust/tool-search-dispatch.mjs';
-import { DISPATCH_TOOL_NAMES as ROUTER_NAMES } from '../plugins/rein-router/tool-search-dispatch.mjs';
-import { DISPATCH_TOOL_NAMES as OPERATIONS_NAMES } from '../plugins/rein-operations/tool-search-dispatch.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pkg = JSON.parse(readFileSync(new URL('../packages/slack-trust/package.json', import.meta.url), 'utf8'));
@@ -66,9 +64,18 @@ test('public-channel scheduling needs the entry, its config and scheduleInPublic
     { developmentChannels: [], trustedSlackChannels: [] });
 });
 
-test('the package, router and operations agree on the Tool Search dispatcher names', () => {
-  assert.deepEqual([...DISPATCH_TOOL_NAMES].sort(), [...ROUTER_NAMES].sort());
-  assert.deepEqual([...DISPATCH_TOOL_NAMES].sort(), [...OPERATIONS_NAMES].sort());
+test('every copy of the Tool Search dispatcher name set agrees with the package', () => {
+  const copies = [];
+  const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+    entry.name === 'node_modules' || entry.name.startsWith('.') ? []
+      : entry.isDirectory() ? walk(`${dir}/${entry.name}`)
+      : /\.(?:mjs|ts)$/.test(entry.name) ? [`${dir}/${entry.name}`] : []);
+  for (const file of [...walk(`${root}plugins`), ...walk(`${root}packages`)]) {
+    for (const match of readFileSync(file, 'utf8').matchAll(/DISPATCH_TOOL_NAMES(?::[^=]+)?\s*=\s*new Set\(\[([^\]]*)\]\)/g))
+      copies.push({ file: file.slice(root.length), names: [...match[1].matchAll(/'([^']+)'/g)].map(m => m[1]).sort() });
+  }
+  assert.ok(copies.length >= 7, `expected the known copies, found ${copies.map(c => c.file).join(', ')}`);
+  for (const copy of copies) assert.deepEqual(copy.names, [...DISPATCH_TOOL_NAMES].sort(), copy.file);
   assert.equal(isDispatchEnvelope({ toolName: 'dispatch_action' }), true);
   assert.equal(isDispatchEnvelope({ toolName: 'cron' }), false);
   assert.equal(isDispatchEnvelope(undefined), false);
