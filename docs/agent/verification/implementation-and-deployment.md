@@ -7,7 +7,7 @@
 Change: `continuation.storage: "sqlite"` stores continuation Flows in `<stateDir>/rein-acp/continuation.sqlite` through the public `sqlite-runtime` worker. The store keeps its own `revision` column and checks it in one `BEGIN IMMEDIATE` transaction. It follows native TaskFlow field rules, list order and the 7-day retention for terminal Flows. Before its first operation it imports existing native continuation Flows once, keeping their `flowId`, `revision` and `stateJson`. The import is read-only toward native TaskFlow and guarded by a marker row. The default stays `"taskflow"`, so merging alone changes nothing in production. Details, rollback and limits are in [task continuation](../reference/task-continuation.md#plugin-owned-sqlite-flowstore).
 
 Checks (21:50 PST, against built upstream `4a11f89e`):
-- Full local suite: 1822 passed, 0 failed, 8 skipped. `pnpm check` passed.
+- Full local suite: 1835 passed, 0 failed, 8 skipped (rebased on #303). `pnpm check` passed.
 - `tests/task-continuation-sqlite.test.mjs` runs the whole continuation suite on the sqlite store: 83 passed, 2 skipped (native run-projection linking only). One assertion accepts `not_found` in sqlite mode where an owner-scoped store reports a Flow moved to another owner.
 - `tests/flow-store-sqlite.test.mjs` (real worker) covers:
   - the shared FlowStore contract;
