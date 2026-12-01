@@ -19,6 +19,7 @@ const state = await createOpenClawTestState({ label: 'run-stop', env: { OPENCLAW
 const registry = createPluginRegistry({ logger: { info() {}, warn() {}, error() {}, debug() {} },
   runtime: createPluginRuntimeMock(), activateGlobalSideEffects: false });
 const pending: Array<() => void> = [];
+let passed = false;
 const settle = <T>(promise: Promise<T>, ms: number) => Promise.race([
   promise.then(value => ({ settled: true as const, value })),
   new Promise<{ settled: false }>(resolve => setTimeout(() => resolve({ settled: false }), ms)),
@@ -54,7 +55,7 @@ try {
   initializeGlobalHookRunner(registry.registry);
 
   let thread = 0;
-  async function stopDuringActiveRun(params: { sender: string; text: string; active?: boolean; direct?: boolean; waitMs?: number }) {
+  async function stopDuringActiveRun(params: { sender: string; text: string; active?: boolean; direct?: boolean; waitMs?: number; expectAbort?: boolean }) {
     thread++;
     const threadTs = `${1000 + thread}.000`;
     const sessionKey = params.direct ? `agent:main:slack:direct:${params.sender.toLowerCase()}:${thread}`
@@ -78,6 +79,7 @@ try {
       access: { mentions: { canDetectMention: true, wasMentioned: true, requireMention: true } } });
     const dispatcher = createReplyDispatcher({ deliver: async payload => { finals.push(String(payload.text ?? '')); } });
     const started = Date.now();
+    const hooksBefore = hookCalls;
     let abortedAfterMs: number | undefined;
     const abortedSignal = new Promise<void>(resolve => {
       if (active.abortSignal.aborted) { abortedAfterMs = 0; resolve(); return; }
@@ -86,8 +88,18 @@ try {
     const dispatch = withPluginRuntimeRegistryScope(registry.registry, () => dispatchReplyFromConfig({
       ctx, cfg, dispatcher, replyOptions: { abortSignal: caller.signal },
       replyResolver: async () => { workers++; return { text: 'model answered the stop message' }; } }));
-    const outcome = await settle(dispatch, params.waitMs ?? 5000);
-    if (params.active !== false) await settle(abortedSignal, 3000);
+    let outcome: { settled: boolean };
+    if (params.expectAbort === false) {
+      // A negative case only needs to reach the hook stage while the run is active, then show no abort.
+      // Waiting the full positive window here would only add idle time that starves parallel suites.
+      const reached = (async () => { while (hookCalls === hooksBefore) await new Promise(r => setTimeout(r, 25)); })();
+      await settle(Promise.race([reached, dispatch]), 20000);
+      outcome = await settle(dispatch, 1500);
+      await settle(abortedSignal, 1);
+    } else {
+      outcome = await settle(dispatch, params.waitMs ?? 5000);
+      if (params.active !== false) await settle(abortedSignal, 3000);
+    }
     const release = () => { caller.abort(); active.complete(); };
     if (outcome.settled) { release(); dispatcher.markComplete(); await dispatcher.waitForIdle(); }
     else pending.push(release);
@@ -100,8 +112,10 @@ try {
   assert.equal(warm.settled, true);
 
   // 1. Reproduce #309: an admitted, non-command participant's "stop" does not abort.
-  const before = await stopDuringActiveRun({ sender: MEMBER, text: 'stop' });
+  const hooksBeforeBaseline = hookCalls;
+  const before = await stopDuringActiveRun({ sender: MEMBER, text: 'stop', expectAbort: false });
   assert.equal(before.aborted, false, 'native fast abort rejects a sender outside commands.allowFrom');
+  assert.equal(hookCalls, hooksBeforeBaseline + 1, 'the stop reached before_dispatch during the active run, with nothing to handle it');
   assert.equal(before.finals.includes('⚙️ Agent was aborted.'), false);
   before.release();
   await before.dispatch.catch(() => undefined);
@@ -141,7 +155,7 @@ try {
 
   // 5. Ordinary participant text still reaches the native active-run path untouched.
   thread = 10;
-  const ordinary = await stopDuringActiveRun({ sender: MEMBER, text: 'stop the deployment after lunch' });
+  const ordinary = await stopDuringActiveRun({ sender: MEMBER, text: 'stop the deployment after lunch', expectAbort: false });
   assert.equal(ordinary.aborted, false, 'non-trigger text never aborts');
   assert.equal(ordinary.finals.includes('⚙️ Agent was aborted.'), false);
   ordinary.release();
@@ -150,15 +164,18 @@ try {
 
   // 6. A DM stop is left to native authorization: a DM can share the main session with other runs.
   const hooksBeforeDm = hookCalls;
-  const dm = await stopDuringActiveRun({ sender: MEMBER, text: 'stop', direct: true });
+  const dm = await stopDuringActiveRun({ sender: MEMBER, text: 'stop', direct: true, expectAbort: false });
   assert.equal(dm.aborted, false, 'the plugin never stops from a DM');
   assert.ok(hookCalls > hooksBeforeDm, 'the DM did reach before_dispatch and was declined');
   dm.release();
   await dm.dispatch.catch(() => undefined);
   console.log('PASS: a participant DM stop is declined by the plugin.');
+  passed = true;
 } finally {
   for (const release of pending) release();
   await disposePluginRegistryInstances(registry.registry);
   resetPluginRuntimeStateForTest();
   await state.cleanup();
+  // Released synthetic runs leave native lifecycle timers behind; do not idle on them after passing.
+  if (passed) process.exit(0);
 }
