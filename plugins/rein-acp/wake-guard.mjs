@@ -1,16 +1,18 @@
-// A background wake (system event, task notification, subagent announce/settle) must not
-// run a full model turn over a very large session context (#282). Plugin hooks cannot trim
-// history, so an oversized background wake is blocked before the model call. Durable state
-// (Flows, task records, run results) is untouched; the next human turn sees it via status.
-export const DEFAULT_WAKE_CONTEXT_LIMIT_TOKENS = 150_000;
+// A status-only background wake must not run a full model turn over a very large session
+// context (#282). Plugin hooks cannot trim history, so an oversized wake is blocked before
+// the model call. Durable state (Flows, task records, run results) is untouched; the next
+// human turn sees it via status. Opt-in: active only when wakeContextLimitTokens is set.
 
-const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
+// Only status/notification wakes. ACP progress relays (acp-spawn), cron, restart recovery
+// of interrupted human turns, goal resumes and exec completions are never blocked.
+const BACKGROUND_SYSTEM_SOURCES = new Set(['background-task']);
+const BACKGROUND_SESSION_SOURCES = new Set(['subagent_announce', 'subagent_settle']);
 
 export function isBackgroundWake(ctx) {
   const provenance = ctx?.inputProvenance;
-  if (!provenance || human(ctx)) return false;
-  return provenance.kind === 'internal_system' ||
-    (provenance.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(provenance.sourceTool));
+  if (!provenance) return false;
+  return (provenance.kind === 'internal_system' && BACKGROUND_SYSTEM_SOURCES.has(provenance.sourceTool)) ||
+    (provenance.kind === 'inter_session' && BACKGROUND_SESSION_SOURCES.has(provenance.sourceTool));
 }
 
 /** Prompt size of the latest assistant call in the loaded history, from its recorded usage. */
@@ -19,17 +21,18 @@ export function lastPromptTokens(messages) {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]?.message ?? messages[index];
     const usage = message?.role === 'assistant' ? message.usage : undefined;
-    if (usage && typeof usage === 'object') {
-      const total = ['input', 'cacheRead', 'cacheWrite'].reduce((sum, key) => sum + (Number.isFinite(usage[key]) ? usage[key] : 0), 0);
-      if (total > 0) return total;
-    }
+    // The latest recorded call decides, even when it errored with zero usage.
+    if (usage && typeof usage === 'object')
+      return ['input', 'cacheRead', 'cacheWrite'].reduce((sum, key) => sum + (Number.isFinite(usage[key]) ? usage[key] : 0), 0);
   }
   return 0;
 }
 
-export function createWakeGuard({ limit = DEFAULT_WAKE_CONTEXT_LIMIT_TOKENS, logger } = {}) {
+/** Returns a before_agent_run gate, or undefined when no limit is configured. */
+export function createWakeGuard({ limit, applies, logger } = {}) {
+  if (!limit) return undefined;
   return (event, ctx) => {
-    if (!isBackgroundWake(ctx)) return undefined;
+    if (!applies(ctx) || !isBackgroundWake(ctx)) return undefined;
     const tokens = lastPromptTokens(event?.messages);
     if (tokens <= limit) return undefined;
     logger?.warn?.(`Background wake skipped: session context ${tokens} tokens exceeds ${limit}.`);
