@@ -5,6 +5,6 @@
   "private": true,
   "files": ["index.ts", "run-stop.mjs", "openclaw.plugin.json"],
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
-  "peerDependencies": { "openclaw": "2026.9.5" },
+  "peerDependencies": { "openclaw": "2026.11.13" },
   "openclaw": { "extensions": ["./index.ts"], "compat": { "pluginApi": ">=2026.9.5", "minGatewayVersion": "2026.9.5" } }
 }

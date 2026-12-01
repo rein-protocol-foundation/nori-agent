@@ -24,9 +24,10 @@ group or channel message on a configured channel whose text, after removing Slac
 native stop word. DMs are left to native authorization: with the default `session.dmScope` a DM shares
 the main session with other people's runs.
 
-1. It cancels open child agent tasks (`subagent` and `acp` runtimes) owned by the message's session
-   through `api.runtime.tasks`, as native stop does for the requester's subagents. Cron and CLI tasks
-   are left alone.
+1. Where the runtime still exposes `api.runtime.tasks` (2026.9.5), it cancels open child agent tasks
+   (`subagent` and `acp` runtimes) owned by the message's session, as native stop does for the
+   requester's subagents. Cron and CLI tasks are left alone. Production runs v2026.11.13 since
+   December 1, 2026, which removed that API; see [OpenClaw upgrade](#openclaw-upgrade-v20261113).
 2. It answers "⚙️ Stopping the current run." (or "⚙️ Nothing is running in this thread.") without a
    model turn.
 3. If the session has an active run (`resolveActiveEmbeddedRunSessionId`), it aborts it with
@@ -73,8 +74,9 @@ Disabling the entry restores native behavior exactly.
 
 ## OpenClaw upgrade (v2026.11.13)
 
-v2026.11.13 keeps the same authorization gate, so the gap remains after the upgrade. Checked on a local
-v2026.11.13 build on December 1, 2026:
+Production moved to v2026.11.13 with #317 (deployed December 1, 2026, 01:59 PST). It keeps the same
+authorization gate, so the gap remains. Checked on a local v2026.11.13 build on December 1, 2026, and
+the branch was rebased onto that pin:
 - The real loader loads the plugin with both hooks registered.
 - The native fixture passes unchanged apart from the moved reply-operation factory. The fixture
   imports whichever exists, so it runs on both pins.

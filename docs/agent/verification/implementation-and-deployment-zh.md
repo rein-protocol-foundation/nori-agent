@@ -26,7 +26,7 @@
 剩余事项：
 - 经 #265 队列合并部署。线上配置需在 `plugins.allow`、`plugins.load.paths`、`plugins.entries` 中加入 `rein-run-stop`。
 - 在 `#rein-agent-test` 做线上验收，前后各运行一次 `check-token-burn.sh 15`。fixture 只覆盖回复操作，没有覆盖嵌入式模型循环。
-- 升级到 v2026.11.13 后需移植原生 fixture；该版本没有 `api.runtime.tasks`，插件届时只中止运行。
+- 原生 fixture 已可在 2026.9.5 和 v2026.11.13 上运行；分支已 rebase 到 11.13 版本（#317，01:59 PST 部署）。11.13 没有 `api.runtime.tasks`，插件只能中止运行，无法取消该 thread 的子 agent。
 ## 2026-12-01（PST）· 无原生 Tasks 时的原生 RunControl
 
 #296 PR-3（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开；部署和 OpenClaw 版本升级（#295）待完成。** 基于 PR-1 的适配层和 PR-2 的 sqlite FlowStore。在 2026.9.5（有原生 Tasks）上行为不变。

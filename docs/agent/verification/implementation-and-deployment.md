@@ -26,7 +26,7 @@ Checks:
 Remaining:
 - Merge and deploy through the #265 queue. The live config needs `rein-run-stop` in `plugins.allow`, `plugins.load.paths` and `plugins.entries`.
 - Live acceptance in `#rein-agent-test` with `check-token-burn.sh 15` before and after. The fixture covers a reply operation, not an embedded model loop.
-- After the v2026.11.13 upgrade, port the native fixture. `api.runtime.tasks` is gone there, and the plugin then only aborts the run.
+- The native fixture runs on both 2026.9.5 and v2026.11.13; the branch was rebased onto the 11.13 pin (#317, deployed 01:59 PST). On 11.13 `api.runtime.tasks` is gone, so the plugin aborts the run but cannot cancel the thread's child agents.
 ## December 1, 2026 (PST) · Native RunControl for OpenClaw without native Tasks
 
 #296 PR-3 (tracking #265), owner Claude Opus 5.5. **PR open; deployment and the OpenClaw pin bump (#295) pending.** Builds on PR-1's adapters and PR-2's sqlite FlowStore. On 2026.9.5 (native Tasks present) behaviour is unchanged.
