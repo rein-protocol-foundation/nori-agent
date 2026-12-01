@@ -10,23 +10,26 @@ const BILLING_OR_AUTH = /\b(?:credits?|balance|payment|billing|unauthori[sz]ed|a
 // OpenClaw's provider-error projection appends the response's Retry-After header,
 // in seconds that may be fractional (HTTP-date, retry-after-ms) or Infinity.
 const RETRY_AFTER_SUFFIX = /;\s*Retry-After:\s*(\d{1,16}(?:\.\d{1,9})?|Infinity)\s*seconds\s*$/i;
-// OpenClaw's billing evidence (src/agents/failover/message-patterns.ts, billing),
-// plus the included-quota guard's payment words. A billing refusal is already
+// OpenClaw's billing evidence (src/agents/failover/message-patterns.ts: the
+// billing list and BILLING_ERROR_HEAD_RE). Bare words such as "billing" are not
+// evidence: Gemini's quota 429 says "check your plan and billing details". A billing refusal is already
 // final natively and also cools down the shared gateway key: it is never a
 // usage window. tests/subscription-quota-native.test.mjs checks this against
 // the pinned upstream billing corpus.
 const BILLING_EVIDENCE = [
-  /\b(?:credits?|balance|payment|billing)\b/i,
+  /payment required/i, /insufficient credits/i, /available balance/i, /credit balance/i,
   /["']?(?:status|code)["']?\s*[:=]\s*402\b|\bhttp\s*402\b|\berror(?:\s+code)?\s*[:=]?\s*402\b/i,
   /\b(?:got|returned|received)\s+(?:a\s+)?402\b(?!\s+records\b)/i,
   /used\s+all\s+available\s+credits/i, /(?:monthly\s+)?spend(?:ing)?\s+limit/i, /insufficient[_ ]quota/i,
   /\b(?:go|free)usagelimiterror\b/i, /out of budget/i, /plans & billing/i, /insufficient[_ ]balance/i,
-  /\binsufficient\s+\w+\s+balance\b/i, /requires?\s+more\s+credits/i, /out of extra usage/i,
+  /\binsufficient\s+\w+\s+balance\b/i, /insufficient usd or diem balance/i, /requires?\s+more\s+credits/i, /out of extra usage/i,
   /draw from your extra usage/i, /extra usage is required/i, /余额不足/, /欠费/,
   /"code"\s*:\s*"InvalidSubscription"/i, /\bdoes not have a valid coding\s*plan subscription\b/i,
   /"code"\s*:\s*1311\b/, /\bcurrent\s+subscription\s+plan\b.*\b(?:does\s+not|doesn't|not)\b.*\binclude\s+access\b/i,
   /\bmodel\b.*\bnot\s+available\b.*\bcurrent\s+plan\b/i,
 ];
+const BILLING_HEAD = /^(?:error[:\s-]+)?billing(?:\s+error)?(?:[:\s-]+|$)|^(?:error[:\s-]+)?(?:credit balance|insufficient credits?|payment required|http\s*402\b)/i;
+const STATUS_PREFIX = /^\s*(?:error[:\s-]+)?(?:http\s*)?429\b[:\s-]*/i;
 // Magpie re-serves a resting member's refusal without asking its vendor and
 // sets Retry-After to the end of its own rest, not to the vendor's reset.
 const MAGPIE_ALLOWANCE_REST = /\(out of its allowance: not asked again before \d{1,2}:\d{2}\)/i;
@@ -80,7 +83,8 @@ export function normalizeLongRetryWindowError(message) {
   const long = retryAfter ? Number(retryAfter[1]) > SHORT_RETRY_WINDOW_SECONDS : MAGPIE_ALLOWANCE_REST.test(message.errorMessage);
   const body = typeof message.errorBody === 'string' ? message.errorBody.slice(0, 16384) : '';
   const evidence = `${errorTypeOf(message)} ${message.errorCode ?? ''} ${message.errorMessage} ${body}`;
-  if (!long || BILLING_EVIDENCE.some(pattern => pattern.test(evidence))) return message;
+  if (!long || BILLING_EVIDENCE.some(pattern => pattern.test(evidence)) ||
+      [message.errorMessage, message.errorMessage.replace(STATUS_PREFIX, '')].some(text => BILLING_HEAD.test(text.trim()))) return message;
   return { ...message, errorMessage: LONG_RETRY_WINDOW_MESSAGE, errorCode: '429', errorType: 'rate_limit_error',
     errorBody: JSON.stringify({ error: { code: 'upstream_retry_window_exceeded',
       type: 'rate_limit_error', message: LONG_RETRY_WINDOW_MESSAGE } }) };

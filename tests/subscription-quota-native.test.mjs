@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,7 @@ function native(fixture, args) {
     return JSON.parse(result.stdout.slice(result.stdout.indexOf('{')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+const BILLING_DIGEST = 'e4e465be0607f255ab97a4b9353208adbfd82af3e3790e9508312fef4d77165e';
 const run = (text, mode, fallback = '') => native('quota-retry-native.ts', [text, mode, fallback]);
 
 test('unnormalized Magpie quota rest reproduces the half-hour same-model wait', { timeout: 55000 }, () => {
@@ -72,3 +74,13 @@ for (const text of ['429 余额不足; Retry-After: 3600 seconds', '429 monthly 
     assert.equal(outcome.errorMessage, text);
   });
 }
+
+// plugins/rein-router/quota.mjs BILLING_EVIDENCE and BILLING_HEAD mirror these upstream
+// definitions. Any upstream edit changes this digest: re-sync the mirror, then update it.
+test('the mirrored OpenClaw billing evidence matches the pinned upstream definitions', () => {
+  const source = readFileSync(new URL('../vendor/openclaw/src/agents/failover/message-patterns.ts', import.meta.url), 'utf8');
+  const list = source.slice(source.indexOf('  billing: ['), source.indexOf('  authPermanent:'));
+  const head = /const BILLING_ERROR_HEAD_RE =[^;]+;/.exec(source)?.[0];
+  assert.ok(list.length > 100 && head, 'upstream billing definitions not found');
+  assert.equal(createHash('sha256').update(list).update(head).digest('hex'), BILLING_DIGEST);
+});
