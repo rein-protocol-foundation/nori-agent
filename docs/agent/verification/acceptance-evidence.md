@@ -2,7 +2,7 @@
 
 ## Lark development opt-in candidate · December 1, 2026
 
-#278, owner Claude Opus 5.5. **Pre-merge read-only check passed. Post-deploy check pending. The opt-in stays off in production.**
+#278, owner Claude Opus 5.5. **Pre-merge and post-deploy read-only checks passed. The opt-in stays off in production.**
 
 At 08:25–08:29 PST, and again at 08:38 PST after the review fixes with the same results, a private copy of the live gateway config (production `2d9d177`, OpenClaw 2026.11.13) was placed in a root-only temp directory on OCI. The #278 branch generated a candidate from it with `configureLarkDevelopment(<copy>, internal#1)`; nothing was written to the live config, whose hash was unchanged afterwards, and the temp directory was removed. Group labels follow the order of each account's `groupAllowFrom`; no chat, sender or app IDs, tokens or member details are recorded.
 
@@ -23,6 +23,16 @@ Every other difference between the copy and the candidate:
 | `channels.feishu.accounts.lark-internal.groups.internal#1.requireMention` | absent | `true` |
 | `channels.feishu.accounts.lark-internal.groups.internal#1.systemPrompt` | absent | the repository's 326-character delegation guidance |
 | `channels.feishu.accounts.lark-community.groups.internal#1` | absent | `{ enabled: false }` |
+
+**Post-deploy read-only check, 09:01–09:02 PST.** PR #360 merged as `27880bd` and was deployed at 09:00:41 PST. The opt-in was still off and no Lark message was sent.
+
+| Check | Result |
+| --- | --- |
+| Production checkout | `27880bd`, clean; `vendor/openclaw` at `4325eea`; `nori-slack` restarted at 08:57:33 PST |
+| Plugin loading | The gateway log since the restart shows all 14 plugins loading, `rein-router` and `rein-lark-workspace` included. No `lark_development_*` or router refusal; only the expected #264 `rein_router_deprecated_config` notice. `lark-internal` and `lark-community` connected over websocket |
+| Lark tool caps | `larkDevelopmentGroup` absent. The redacted digest of the live Feishu `groups`, `accounts` and `tools` is `acccd588e94fbd58`, the same as the pre-merge copy (08:20 PST) |
+| Candidate regenerated with the deployed code | Same results as the pre-merge run. Generation succeeds and a second run returns the same config; `assertLarkDevelopmentRuntime` passes. 26 of 27 root caps unchanged; internal#1 gains exactly the 11 development tools. 52 of 54 native sessions unchanged. The other changes are the five in the table above. Temp copy removed; live config hash unchanged |
+| `check-token-burn.sh 20` (09:01 PST) | OK: 19 calls, 391,735 tokens, 0 prompts over 150k, 0 non-200 |
 
 ## OpenClaw v2026.11.13 upgrade (#295) · December 1, 2026
 

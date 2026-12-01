@@ -2,7 +2,7 @@
 
 ## 2026-12-01（PST）· Lark 开发 opt-in 保留各群的精确工具上限（#278）
 
-#278（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开，未合并、未部署。** 按 owner 决定，线上 opt-in 保持关闭。本次改动只保证开启后行为正确；是否开启、开哪个群由 owner 决定。
+#278（跟踪 #265），负责人 Claude Opus 5.5。**已完成。** PR #360 于 08:55:16 PST 合并（`27880bd`），09:00:41 PST 部署，部署后只读检查通过。按 owner 决定，线上 opt-in 保持关闭。本次改动只保证开启后行为正确；是否开启、开哪个群由 owner 决定。
 
 原因：#255 的 opt-in 只认最初的通配布局（`groups["*"].tools.allow` 为两个状态工具）。线上给 27 个已准入群各配了精确的 `tools.allow`，其中 17 个内部群还允许仓库外 `rein-lark-workspace` 插件的工具（`feishu_*`、`nori_lark_*`）。`projectLarkDevelopmentGroups` 拒绝这种布局；`assertLarkDevelopmentRuntime` 要求其他群只允许状态工具；工具 hook 在所有 Lark 群会话里拦截一切非状态工具。
 
@@ -24,7 +24,17 @@
 
 独立评审（Claude Opus 5.5，effort high）：approve with nits，五项均已修复。worker 原生上成为叶子（`requireAgentId`，用固定版本的派生策略验证）；Lark 发起的 worker 只保留自己的工具，不再继承该群的 Lark workspace 工具；接受 `{ id }`；信封规则的影响范围和部分停用后无法重新开启的情况已写入文档；每项都补了测试。
 
-待办：CI；合并部署后只读确认插件正常加载、Lark 各群工具集与合并前一致，并重跑一次 candidate 生成。开启 opt-in 及真实用户验收等 owner 决定。
+部署后只读检查（09:01–09:02 PST，线上 `27880bd`，opt-in 仍关闭，未在 Lark 发消息）：
+- 08:57:33 PST 重启后 14 个插件全部加载，包括 `rein-router` 和 `rein-lark-workspace`。没有 Lark 开发或 router 拒绝；router 唯一的警告是 #264 预期的 deprecated 配置提示。两个 Lark 账号都已通过 websocket 连接。
+- 线上 27 个群的 Feishu 工具配置与合并前副本一致（脱敏摘要前后均为 `acccd588e94fbd58`）。
+- 用线上代码对线上配置副本重新生成 candidate，结果与合并前一致：27 个上限中 26 个不变，internal#1 恰好多 11 个开发工具，54 个原生会话中 52 个不变。
+- 09:01 PST 运行 `check-token-burn.sh 20`：OK，19 次调用 391,735 token，超过 150k 的 prompt 0 次，非 200 响应 0 次。
+
+详见[验收证据](acceptance-evidence.md#lark-development-opt-in-candidate--december-1-2026)和 [#278 评论](https://github.com/rein-protocol-foundation/nori-agent/issues/278#issuecomment-7318642808)。
+
+遗留：第 1 项只写进 runbook，未在原生层实现（协调者已接受）。是否开启 opt-in、开哪个群及真实用户验收由 owner 决定。
+
+Token 用量（#278，会话累计，非本任务用量）：输入 20,543,625 / 缓存 20,543,371（输入子集）/ 输出 110,597 / 总计 20,654,222；截至 2026-12-01 09:02:03 PST，不含评审子线程及最终回复。
 
 ## 2026-12-01（PST）· #295 OpenClaw 2026.9.5 → v2026.11.13 与定期更新流程
 

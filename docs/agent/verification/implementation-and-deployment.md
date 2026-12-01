@@ -65,7 +65,7 @@ Merged (PST):
 
 ## December 1, 2026 (PST) · Lark development opt-in keeps each group's exact tool cap (#278)
 
-#278 (tracking #265), owner Claude Opus 5.5. **PR open; not merged or deployed.** By owner decision the opt-in stays off in production. This change only makes enabling it correct; the owner chooses whether and for which group.
+#278 (tracking #265), owner Claude Opus 5.5. **Done.** PR #360 merged at 08:55:16 PST as `27880bd` and deployed at 09:00:41 PST; the post-deploy read-only check passed. By owner decision the opt-in stays off in production. This change only makes enabling it correct; the owner chooses whether and for which group.
 
 Cause: the #255 opt-in assumed the original wildcard-only layout (`groups["*"].tools.allow` = the two status tools). The live gateway instead gives each of its 27 admitted groups its own exact `tools.allow`: the 17 internal groups also allow the out-of-repo `rein-lark-workspace` tools (`feishu_*`, `nori_lark_*`). `projectLarkDevelopmentGroups` refused that layout, `assertLarkDevelopmentRuntime` required every other group to allow exactly the status tools, and the tool hook blocked every non-status tool in every Lark group session.
 
@@ -87,7 +87,17 @@ Checks (08:20–08:29 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 26.13.1):
 
 Independent review (Claude Opus 5.5, effort high): approve with nits; all five fixed. The worker is now natively a leaf (`requireAgentId`, checked with the pinned spawn policy); a Lark-started worker keeps only its own tools, not the group's inherited Lark workspace tools; `{ id }` is accepted; the envelope change and re-enabling after a partial disable are documented; tests added for each.
 
-Remaining: CI; after merge and deploy, a read-only check that the plugin loads, that Lark tool caps match the pre-merge state, and a repeat of the candidate generation. Enabling the opt-in and its real-user acceptance wait for the owner.
+Post-deploy read-only check (09:01–09:02 PST, production `27880bd`, opt-in still off, no Lark message sent):
+- All 14 plugins loaded after the 08:57:33 PST restart, including `rein-router` and `rein-lark-workspace`. There was no Lark development or router refusal; the only router warning is the expected #264 deprecated-config notice. Both Lark accounts connected over websocket.
+- The live Feishu tool settings for all 27 groups match the pre-merge copy (redacted digest `acccd588e94fbd58` before and after).
+- A candidate regenerated from a live-config copy with the deployed code gives the same result as before merge: 26 of 27 caps unchanged, internal#1 gains exactly the 11 development tools, 52 of 54 native sessions unchanged.
+- `check-token-burn.sh 20` at 09:01 PST: OK, 391,735 tokens in 19 calls, 0 prompts over 150k, 0 non-200.
+
+Details: [acceptance evidence](acceptance-evidence.md#lark-development-opt-in-candidate--december-1-2026) and the [#278 comment](https://github.com/rein-protocol-foundation/nori-agent/issues/278#issuecomment-7318642808).
+
+Remaining: item 1 stays documented in the runbook rather than enforced natively (accepted by the coordinator). Enabling the opt-in, choosing the group and real-user acceptance wait for the owner.
+
+Token usage (#278, session cumulative, not this task's increment): input 20,543,625 / cache 20,543,371 (subset of input) / output 110,597 / total 20,654,222; as of 2026-12-01 09:02:03 PST, excluding the reviewer child session and the final reply.
 
 ## December 1, 2026 (PST) · Silent stale continuation review wakes (#350)
 
