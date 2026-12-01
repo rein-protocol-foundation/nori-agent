@@ -6,7 +6,7 @@
 
 原因：Magpie 把 Gemini 3 的 thought signature 放进每个工具调用 ID（`<id>__ts<n>__<signature>`），11-30 当天长 3,230–8,238 字符。经紧凑 `tool_call` 调用工具时，OpenClaw 把调用 ID 作为 `parentToolCallId` 传下去，而嵌套工具活动记录限制该字段最长 1,024 字符。嵌套工具已经执行，记录结果时却报 `too_big`，模型因此看到失败。19:47 PST 那轮验收里，模型接着用 58 次不同的 `exec` 去“排查”，这一轮用掉 7.95M token。OpenClaw 自带的循环检测拦不住这种情况。
 
-改动：rein-router 的 provider 包装层把超过 64 字符的工具调用 ID 替换为 38 字符的别名再交给 OpenClaw，下一次请求时换回原 ID，所以 Magpie 仍能拿到签名。同时新增单轮预算，默认上限：80 次工具调用、4M prompt token、工具 schema 报错后再允许 6 次工具调用。触发后模型还有一次调用用来答复用户，之后的调用由本地直接回复，不再发给 Magpie。细节和默认值依据见[统一订阅接入](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget)。
+改动：rein-router 的 provider 包装层把超过 64 字符的工具调用 ID 替换为 37 字符、只含字母数字的别名再交给 OpenClaw，下一次请求时换回原 ID。OpenClaw 的重放清洗不会改动这个别名，所以 Magpie 能拿回签名；以前这一步会把带签名的 ID 截到 40 字符，Gemini 从未收到过自己的签名。同时新增单轮预算，默认上限：80 次工具调用、4M prompt token、工具 schema 报错后再允许 6 次工具调用。触发后模型还有一次调用用来答复用户，之后的调用由本地直接回复，不再发给 Magpie。细节和默认值依据见[统一订阅接入](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget)。
 
 验证：
 - 本地完整测试：1713 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。

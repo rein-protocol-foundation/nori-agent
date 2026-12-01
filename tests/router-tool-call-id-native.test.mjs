@@ -19,7 +19,10 @@ test('a Magpie-signed Gemini tool-call id reaches OpenClaw as an alias and Magpi
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
     const outcome = JSON.parse(result.stdout.slice(result.stdout.indexOf('{')));
     assert.equal(outcome.stopReason, 'toolUse');
-    assert.deepEqual(outcome.streamedIds, [38], 'every streamed event carries the one alias');
+    assert.deepEqual(outcome.streamedIds, [37], 'every streamed event carries the one alias');
+    assert.equal(outcome.policyMode, 'strict', 'rein-magpie replays ids through OpenClaw\'s strict sanitizer');
+    assert.equal(outcome.aliasSurvivesReplaySanitizer, true);
+    assert.equal(outcome.signedIdSurvivesReplaySanitizer, false, 'without the alias the signature was always cut off');
     assert.equal(outcome.finalIdIsAlias, true);
     assert.deepEqual(outcome.arguments, { id: 'rein_continuation', args: { action: 'status' } });
     // The unaliased id reproduces the 2026-11-30 production failure exactly.

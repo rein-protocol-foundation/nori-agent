@@ -15,8 +15,11 @@ import { createHash } from 'node:crypto';
 
 /** Ids at or below this length pass through unchanged (OpenAI-style ids are ~30 chars). */
 export const TOOL_CALL_ID_PASSTHROUGH_MAX = 64;
-const ALIAS_PREFIX = 'call_r';
-const ALIAS = /^call_r[0-9a-f]{32}$/;
+// Letters and digits only, at most 40 chars: OpenClaw's replay sanitizer for
+// openai-completions (toolCallIdMode "strict") strips everything else and cuts
+// ids to 40 chars before a request is built, so the alias must survive it unchanged.
+const ALIAS_PREFIX = 'callr';
+const ALIAS = /^callr[0-9a-f]{32}$/;
 
 /** Bounded alias -> original map, most recently used last. */
 export function createToolCallIdAliases({ maxEntries = 4096, maxChars = 8 * 1024 * 1024 } = {}) {

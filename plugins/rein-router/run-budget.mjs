@@ -106,7 +106,7 @@ export function createRunBudget(config, { observe = () => {} } = {}) {
     enabled: config.enabled,
     createState,
     /** before_tool_call: returns a block result once a limit has tripped. */
-    beforeToolCall(run) {
+    beforeToolCall(run, event) {
       if (!config.enabled || !run) return undefined;
       const budget = state(run), limit = limitsFor(run.agentId);
       if (!budget.exhausted) {
@@ -115,7 +115,8 @@ export function createRunBudget(config, { observe = () => {} } = {}) {
           budget.toolCalls - budget.frameworkErrorAt >= limit.toolCallsAfterToolFrameworkError) exhaust(run, 'tool-framework-error');
       }
       if (budget.exhausted) return { block: true, blockReason: budgetBlockReason(budget.exhausted, budget) };
-      budget.toolCalls++;
+      // The compact dispatcher's target passes this hook itself; count the target only.
+      if (event?.toolName !== 'tool_call') budget.toolCalls++;
       return undefined;
     },
     /** after_tool_call: remember the first tool-framework failure of the run. */

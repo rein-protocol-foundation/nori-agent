@@ -37,13 +37,13 @@ test('long Magpie tool-call ids get short deterministic aliases and come back in
   for (const length of [3230, 6076, 8238]) {
     const original = signedId(length, String(length).at(-1));
     const alias = aliases.alias(original);
-    assert.match(alias, /^call_r[0-9a-f]{32}$/);
-    assert.ok(alias.length <= 40, 'fits clients that cap ids at 40 chars');
+    assert.match(alias, /^callr[0-9a-f]{32}$/);
+    assert.ok(alias.length <= 40 && /^[A-Za-z0-9]+$/.test(alias), 'survives OpenClaw strict replay sanitizing (alphanumeric, <= 40)');
     assert.ok(alias.length <= OPENCLAW_CORRELATION_ID_MAX);
     assert.equal(aliases.alias(original), alias, 'deterministic across stream events');
     assert.equal(aliases.restore(alias), original);
   }
-  assert.equal(aliases.restore('call_r' + '0'.repeat(32)), 'call_r' + '0'.repeat(32), 'unknown alias passes through');
+  assert.equal(aliases.restore('callr' + '0'.repeat(32)), 'callr' + '0'.repeat(32), 'unknown alias passes through');
   assert.equal(aliases.restore(short), short);
   assert.equal(aliases.alias('x'.repeat(TOOL_CALL_ID_PASSTHROUGH_MAX)), 'x'.repeat(TOOL_CALL_ID_PASSTHROUGH_MAX));
 });
@@ -258,4 +258,14 @@ test('Router Console publication keeps the host runBudget and its omission', () 
   const omitted = mergeRouterFragment(bare, fragment(), { pluginPath: '/fixture/router' });
   assert.equal(Object.hasOwn(omitted.plugins.entries['rein-router'].config, 'runBudget'), false,
     'defaults stay implicit, so later default changes still apply');
+});
+
+test('a compact tool_call dispatch counts once: its hooked target is the counted call', async () => {
+  const h = harness(config({ runBudget: { maxToolCalls: 3 } }));
+  for (let step = 0; step < 3; step++) {
+    assert.equal(await h.callTool('tool_call'), undefined, 'dispatcher is admitted without counting');
+    assert.equal(await h.callTool('rein_continuation'), undefined, 'nested target is counted');
+  }
+  const blocked = await h.callTool('tool_call');
+  assert.match(blocked.blockReason, /tool-call limit/);
 });

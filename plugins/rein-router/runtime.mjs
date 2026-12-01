@@ -465,7 +465,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       return { outcome: 'pass' };
     },
     async beforeToolCall(event, ctx) {
-      const budgetBlock = runBudget.beforeToolCall(runs.get(ctx.runId));
+      const budgetBlock = runBudget.beforeToolCall(runs.get(ctx.runId), event);
       if (budgetBlock) return budgetBlock;
       if (larkGroup) {
         const policy = larkDevelopmentTool(larkGroup, hostConfig(), event, ctx, runs.get(ctx.runId)?.larkSource);

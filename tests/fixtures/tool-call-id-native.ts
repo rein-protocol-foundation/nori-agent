@@ -6,6 +6,8 @@ import { createServer } from 'node:http';
 import { streamOpenAICompletions } from '../../vendor/openclaw/packages/ai/src/providers/openai-completions.ts';
 import { createNestedToolActivity } from '../../vendor/openclaw/src/sessions/nested-tool-activity.ts';
 import { createRouter } from '../../plugins/rein-router/runtime.mjs';
+import { resolveTranscriptPolicy } from '../../vendor/openclaw/src/agents/transcript-policy.ts';
+import { sanitizeReplayToolCallIdsForStream } from '../../vendor/openclaw/src/agents/embedded-agent-runner/run/attempt-tool-call-replay-sanitization.ts';
 
 const KEY = 'sk-magpie-key-synthetic-local-probe-00000000';
 const signature = 'Q'.repeat(8200);
@@ -73,9 +75,15 @@ const nested = (parentToolCallId: string) => {
     return 'ok';
   } catch (error) { return String((error as Error).message).slice(0, 200); }
 };
-const second = await collect(await wrapped(model, { messages: [user, first.final,
-  { role: 'toolResult', toolCallId: call.id, toolName: 'tool_call', content: [{ type: 'text', text: '{"status":"idle"}' }],
-    isError: false, timestamp: 3 }], tools: [tool] }, { apiKey: KEY, sessionId: 's1' }));
+// The embedded runner sanitizes replayed ids before the provider wrapper sees the request.
+const policy = resolveTranscriptPolicy({ modelApi: 'openai-completions', provider: 'rein-magpie', modelId: 'general', model: model as never });
+const replayed = (id: string) => sanitizeReplayToolCallIdsForStream({ mode: policy.toolCallIdMode ?? 'strict',
+  duplicateToolCallIdStyle: policy.duplicateToolCallIdStyle, messages: [user, { ...first.final, content: [{ ...call, id }] },
+    { role: 'toolResult', toolCallId: id, toolName: 'tool_call', content: [{ type: 'text', text: '{"status":"idle"}' }],
+      isError: false, timestamp: 3 }] as never });
+const history = policy.sanitizeToolCallIds ? replayed(call.id) : [user, first.final];
+const replayedSigned = replayed(signedId) as any[];
+const second = await collect(await wrapped(model, { messages: history, tools: [tool] }, { apiKey: KEY, sessionId: 's1' }));
 server.close();
 
 const replay = bodies[1].messages;
@@ -85,7 +93,10 @@ console.log(JSON.stringify({
   stopReason: first.final.stopReason,
   streamedIds: [...new Set(first.ids)].map(id => id.length),
   finalIdLength: call.id.length,
-  finalIdIsAlias: /^call_r[0-9a-f]{32}$/.test(call.id),
+  finalIdIsAlias: /^callr[0-9a-f]{32}$/.test(call.id),
+  policyMode: policy.sanitizeToolCallIds ? policy.toolCallIdMode : null,
+  aliasSurvivesReplaySanitizer: (history as any[])[1].content[0].id === call.id,
+  signedIdSurvivesReplaySanitizer: replayedSigned[1].content[0].id === signedId,
   arguments: call.arguments,
   nestedWithAlias: nested(call.id),
   nestedWithSignedId: nested(signedId),

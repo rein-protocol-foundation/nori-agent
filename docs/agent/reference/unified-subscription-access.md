@@ -694,7 +694,10 @@ then fails with `too_big … parentToolCallId`. The model sees a failed call eve
 succeeded, so retrying a tool that has side effects can repeat its action.
 
 The Router's provider wrapper therefore replaces every tool-call ID longer than 64 characters
-with a short alias, `call_r` plus 32 hex digits from SHA-256. This applies to every stream event
+with a short alias, `callr` plus 32 hex digits from SHA-256 (37 characters). The alias uses only
+letters and digits because, for `openai-completions`, OpenClaw strips every other character from
+replayed IDs and cuts them to 40 characters before building the request. A longer or punctuated ID
+never reached Magpie intact, so before this change Gemini signatures were never returned. This applies to every stream event
 and the final message, so OpenClaw, the transcript and later context only ever hold the alias.
 When OpenClaw sends a later request, the wrapper puts the original ID back into
 `tool_calls[].id` and `tool_call_id`, so Magpie gets the signature it issued. The alias table is
@@ -707,7 +710,8 @@ unchanged.
 **Per-run budget.** OpenClaw's `tools.loopDetection` blocks repeated identical or no-progress
 calls. It does not stop a model that keeps making different calls. On November 30 (PST) one
 Slack turn made 58 different `exec` calls to debug the error above and used 7.95M tokens. The
-Router therefore counts each run's tool calls in `before_tool_call` and its prompt tokens
+Router therefore counts each run's tool calls in `before_tool_call` (for the compact `tool_call`,
+only its target, which passes the same hook) and its prompt tokens
 (input, cache read and cache write) from each model reply. A run is one inbound message or task
 step; a new message starts with fresh counters.
 
