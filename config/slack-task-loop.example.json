@@ -1,6 +1,7 @@
 {
   "session": { "dmScope": "per-account-channel-peer", "groupScope": "per-group" },
   "tools": { "sessions": { "visibility": "tree" } },
+  "skills": { "workshop": { "autonomous": { "mode": "off" } } },
   "agents": { "entries": { "main": { "tools": { "alsoAllow": ["rein_task", "rein_continuation"] } } } },
   "plugins": {
     "load": { "paths": ["/absolute/path/to/rein-agent/plugins/rein-acp"] },
