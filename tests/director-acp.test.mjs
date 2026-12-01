@@ -57,6 +57,21 @@ test('completion turns are report-only and cannot recursively spawn from child o
   assert.deepEqual(r.beforePromptBuild({}, nativeCompletion).toolsAllow, []);
   assert.equal((await r.beforeToolCall(spawn(), toolCtx())).block, true);
   assert.equal((await r.beforeAgentRun({}, { ...nativeCompletion, inputProvenance: { ...nativeCompletion.inputProvenance, sourceTool: 'sessions_send' } })).outcome, 'block');
+
+  // OpenClaw 2026.10.5+ keys an ACP child under the requester when the harness has no agent entry.
+  const requesterKeyed = { ...ctx, inputProvenance: { ...nativeCompletion.inputProvenance, sourceSessionKey: `agent:${ctx.agentId}:acp:fixture-child` } };
+  assert.equal((await r.beforeAgentRun({}, requesterKeyed)).outcome, 'pass');
+  const foreign = { ...ctx, inputProvenance: { ...nativeCompletion.inputProvenance, sourceSessionKey: 'agent:other-agent:acp:fixture-child' } };
+  assert.equal((await r.beforeAgentRun({}, foreign)).outcome, 'block');
+});
+
+test('the optional 2026.10+ sessions_spawn user field is dropped, not forwarded or rejected', async () => {
+  const r = createDirectorAcp({ config, authorize: async () => true });
+  assert.equal((await r.beforeAgentRun({}, ctx)).outcome, 'pass');
+  const result = await r.beforeToolCall(spawn({ user: 'U_FIXTURE' }), toolCtx());
+  assert.notEqual(result?.block, true);
+  assert.equal('user' in result.params, false);
+  assert.equal(result.params.runtime, 'acp');
 });
 
 test('compact tool_call envelopes receive the same gate and bounded parameters', async () => {
@@ -88,7 +103,7 @@ test('authority errors, deadlines, cancellation, expiration and end-of-run all f
 const hostConfig = () => ({ plugins: { entries: { 'rein-acp': { hooks: { allowConversationAccess: true } } } }, agents: { entries: { [ctx.agentId]: { sandbox: { mode: 'off' }, tools: { elevated: { enabled: false }, allow: ['sessions_spawn', 'subagents', 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'] } } } }, acp: { enabled: true, allowedAgents: ['codex'] }, commands: { allowFrom: { slack: [] } } });
 test('runtime validation keeps the sandboxed development agent separate and closes slash/binding bypasses', () => {
   assert.doesNotThrow(() => assertAcpRuntimeConfig(config, hostConfig()));
-  for (const mutate of [h => { h.agents.entries[ctx.agentId].sandbox.mode = 'all'; }, h => { h.agents.entries[ctx.agentId].tools.allow.push('exec'); }, h => { h.commands.allowFrom.slack = ['*']; }, h => { h.bindings = [{ type: 'acp' }]; }, h => { h.acp.allowedAgents = []; }, h => { h.plugins.entries['rein-router'] = { config: { developmentChannels: [config.channel] } }; }, h => { h.plugins.entries['rein-acp'].hooks.allowConversationAccess = false; }]) {
+  for (const mutate of [h => { h.agents.entries[ctx.agentId].sandbox.mode = 'all'; }, h => { h.agents.entries[ctx.agentId].tools.allow.push('exec'); }, h => { h.commands.allowFrom.slack = ['*']; }, h => { h.bindings = [{ type: 'acp' }]; }, h => { h.acp.allowedAgents = []; }, h => { h.plugins.entries['rein-router'] = { config: { developmentChannels: [config.channel] } }; }, h => { h.plugins.entries['rein-acp'].hooks.allowConversationAccess = false; }, h => { h.plugins.entries['rein-acp'].hooks.allowPromptInjection = false; }, h => { h.plugins.entries['rein-acp'].hooks.allowPromptModification = false; }]) {
     const host = hostConfig(); mutate(host); assert.throws(() => assertAcpRuntimeConfig(config, host), /rein_acp_runtime_invalid/);
   }
   assert.deepEqual(validateAcpConfig(), { enabled: false });

@@ -162,7 +162,7 @@ test('task-loop startup checks native ACP prerequisites without rewriting tools,
     commands: { allowFrom: { slack: ['UALICE01'] } }, bindings: [{ agentId: 'main', match: { channel: 'slack', peer: { id: 'CMAIN001' } } }, { agentId: 'nori-development', match: { channel: 'slack', peer: { id: 'CDEVEL01' } } }],
     acp: { enabled: true, backend: 'acpx', allowedAgents: ['codex'] } };
   const original = structuredClone(host); assert.doesNotThrow(() => assertTaskLoopRuntimeConfig(config, host)); assert.deepEqual(host, original);
-  for (const mutate of [h => { h.acp.enabled = false; }, h => { h.acp.dispatch = { enabled: false }; }, h => { delete h.acp.backend; }, h => { h.acp.allowedAgents = ['other']; }, h => { h.agents.entries.main.sandbox.mode = 'all'; }]) {
+  for (const mutate of [h => { h.acp.enabled = false; }, h => { h.acp.dispatch = { enabled: false }; }, h => { delete h.acp.backend; }, h => { h.acp.allowedAgents = ['other']; }, h => { h.agents.entries.main.sandbox.mode = 'all'; }, h => { h.plugins.entries['rein-acp'].hooks.allowPromptInjection = false; }, h => { h.plugins.entries['rein-acp'].hooks.allowPromptModification = false; }]) {
     const invalid = structuredClone(host); mutate(invalid); assert.throws(() => assertTaskLoopRuntimeConfig(config, invalid), /rein_task_runtime_invalid/);
   }
 });

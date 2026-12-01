@@ -55,10 +55,17 @@ export function validateAcpConfig(raw = {}) {
   return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(continuation ? { continuation } : {}) };
 }
 
+/** OpenClaw 2026.10+ (Doctor) renames `allowPromptInjection` to `allowPromptModification`; either denial counts. */
+export const promptHooksDenied = hooks => hooks?.allowPromptInjection === false || hooks?.allowPromptModification === false;
+
+/** ACP children are keyed under the harness agent; 2026.10.5+ keys them under the requester when the harness has no agent entry. */
+export const isAcpChildSessionKey = (key, harnessAgentId, requesterAgentId) => typeof key === 'string' &&
+  [harnessAgentId, requesterAgentId].some(id => typeof id === 'string' && id && key.startsWith(`agent:${id}:acp:`));
+
 /** An explicit controller avoids relaxing the sandbox on the existing development agent. */
 export function assertAcpRuntimeConfig(config, host) {
   if (host.plugins?.entries?.['rein-acp']?.hooks?.allowConversationAccess !== true ||
-      host.plugins.entries['rein-acp'].hooks.allowPromptInjection === false)
+      promptHooksDenied(host.plugins.entries['rein-acp'].hooks))
     throw new Error('rein_acp_runtime_invalid: grant conversation access and prompt guidance hooks');
   const agent = host.agents?.entries?.[config.channel.agentId] ?? host.agents?.list?.find(a => a.id === config.channel.agentId);
   if (!agent || agent.sandbox?.mode !== 'off' || agent.tools?.elevated?.enabled !== false ||
@@ -96,7 +103,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
       const provenance = ctx.inputProvenance;
       if (provenance?.kind === 'internal_system' ||
           (provenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(provenance.sourceTool) &&
-            provenance.sourceSessionKey?.startsWith(`agent:${config.harnessAgentId}:acp:`))) return { outcome: 'pass' };
+            isAcpChildSessionKey(provenance.sourceSessionKey, config.harnessAgentId, ctx.agentId))) return { outcome: 'pass' };
       if (!human(ctx) || !await permitted(ctx)) return { outcome: 'block', reason: 'rein_acp_director_required', message: reason };
       for (const [id, run] of runs) if (clock() - run.at > 3_600_000) runs.delete(id);
       if (runs.size >= 256) return { outcome: 'block', reason: 'rein_acp_capacity', message: 'ACP admission is busy; retry later.' };
@@ -137,7 +144,8 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
         return;
       }
       if (event.toolName !== 'sessions_spawn') return deny('This controller only delegates ACP tasks and reads or cancels its own background work.');
-      const p = event.params ?? {};
+      // 2026.10+ adds an optional `user` (visible spawns); this one-shot ACP path never uses it.
+      const { user: _user, ...p } = event.params ?? {};
       const allowed = ['task', 'label', 'runtime', 'agentId', 'cwd', 'mode', 'thread', 'streamTo'];
       if (Object.keys(p).some(key => !allowed.includes(key)) || typeof p.task !== 'string' || !p.task.trim() || p.task.length > 32000 ||
           (p.runtime !== undefined && p.runtime !== 'acp') || (p.agentId !== undefined && p.agentId !== config.harnessAgentId) ||
