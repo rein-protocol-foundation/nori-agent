@@ -9,7 +9,7 @@
 改动：rein-router 的 provider 包装层把超过 64 字符的工具调用 ID 替换为 37 字符、只含字母数字的别名再交给 OpenClaw，下一次请求时换回原 ID。OpenClaw 的重放清洗不会改动这个别名，所以 Magpie 能拿回签名；以前这一步会把带签名的 ID 截到 40 字符，Gemini 从未收到过自己的签名。同时新增单轮预算，默认上限：80 次工具调用、4M prompt token、工具 schema 报错后再允许 6 次工具调用。触发后模型还有一次调用用来答复用户，之后的调用由本地直接回复，不再发给 Magpie。细节和默认值依据见[统一订阅接入](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget)。
 
 验证：
-- 本地完整测试：1713 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
+- 本地完整测试：1714 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
 - `tests/router-tool-call-id-native.test.mjs` 用锁定版本的 OpenAI-completions 传输层连本地回环假 Magpie。签名长 8,200 字符时，未加别名的 ID 在 OpenClaw 自己的嵌套活动 schema 中复现线上的 `too_big … parentToolCallId` 报错；别名可以通过，下一次请求带回的是带签名的原 ID。
 - `tests/router-tool-call-guard.test.mjs` 重放 11-30 的模式：一次 schema 报错后反复 `exec`。预算再放行 6 次工具调用和 1 次模型调用，随后用本地回复结束这一轮。测试同时覆盖工具调用上限、token 上限、按 agent 覆盖、辅助补全，以及 Router Console 发布时保留 `runBudget`。
 
