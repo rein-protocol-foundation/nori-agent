@@ -1,5 +1,48 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· rein-router 拆分为模型路由、Slack 参与对话和 Slack 调度（#264）
+
+#264（关联 #265），负责人 Claude Opus 5.5。**已合并、已部署、已验收。** PR #349 于 08:04:21 PST 以 squash 方式合并为 `6050549`，08:09:19 PST 部署完成。
+
+**改动**
+- `rein-router` 现在只负责模型路由。
+- `rein-slack-participation` 负责 `reply_dispatch` 200 和证据 hook。
+- `rein-slack-scheduling` 负责通配频道成员资格 gate 和 cron 入口，优先级 110。
+- **共享解析函数：**
+  - `@rein-protocol/slack-trust/host-config` 改为两个 owner：开发频道来自 rein-router，调度频道来自 rein-slack-scheduling。
+  - `@rein-protocol/router-config` 负责解析 console 的付费 Jev 开关和参与对话范围。
+- **rein-router 的失败关闭 fallback：** `before_tool_call` 109、`before_agent_run` 109、`reply_dispatch` 199。只有对应的 owner gate 在同一次 hook 调度中记录了 pass，fallback 才会让行（`split-presence.mjs`）。
+- **热重载：** 热重载只重新注册自身配置段有变化的插件，所以跨插件读取的值每次调用都从 `runtime.config.current()` 重新读取。
+- **deprecated 的 router 旧字段：** `participation`、`participationPolicySource`、`trustedSlackChannels`、`scheduleInPublicChannels` 仍被接受，以保证可回滚；fallback 也会读取它们。
+
+**验证**
+- **CI（`759c43f`）：** 全绿。
+- **本地：** 单元测试 2136/2136、`pnpm check`、插件边界、两组 native 测试、`verify-router-split`（真实 loader，含优先级），以及 partnership 和 task-loop verifier。
+- `verify-sa-ops-cron` 在 main 上同样失败，属于 11.13 遗留问题，不在 CI 中运行。
+
+**评审**
+- 四个独立评审（A、B、C、D）。A、B 的阻塞项均已修复。
+- C、D 通过；C2、D2、C3、D3 在 `fe03c84` 上复核通过。
+- 协调者评审：approve。
+- 合并时与 #340 一样，使用了 owner 对评审要求的一次性 bypass。
+
+**线上配置**
+- 合并前于 07:43:36 PST 持更新器锁迁移。触发的是插件热重载，不是重启。
+- 备份：`/var/lib/nori-updater/config-backups/router-split-20261201T154307Z/`。
+- 回滚：先回退代码，再还原备份。
+
+**验收：** 08:10–08:13 PST，见[验收证据](acceptance-evidence.md)。
+- **通过：** hook 表、Slack/Discord/Lark 路由、参与对话范围、👀 遥测、token/wake。
+- **跳过：** 参与对话的回复路径（唯一的范围频道里有真实成员）、定时任务创建（原生 owner gate，与 #263 相同）。
+
+**运维规则：** 199 fallback 在 router 注册时就决定是否启用。若 router 启动时既没有 Slack 也没有参与对话，之后通过热重载首次开启其中之一，需要重启网关，或改动一下 rein-router 配置段。
+
+**后续**
+- 调度拒绝所有频道后，对已在运行的 run 保留按线程的 cron 限制（评审 C3）。已由 #356（`1783a37`）完成，经独立评审且 CI 全绿；线上配置通过检查时行为不变，无需线上验收。
+- 移除 deprecated 的 router 旧字段：由 #354 跟踪，最早 2026-12-02 08:10 PST 开始。
+
+Token 用量（本任务）：输入 128,885,537 / 缓存 128,884,839（输入子集）/ 输出 312,516 / 总计 129,198,053；截至 07:40 PST，为本地 Claude 会话记录的会话累计，不含评审子 agent 及之后的调用。
+
 ## 2026-12-01（PST）· Lark 开发 opt-in 保留各群的精确工具上限（#278）
 
 #278（跟踪 #265），负责人 Claude Opus 5.5。**已完成。** PR #360 于 08:55:16 PST 合并（`27880bd`），09:00:41 PST 部署，部署后只读检查通过。按 owner 决定，线上 opt-in 保持关闭。本次改动只保证开启后行为正确；是否开启、开哪个群由 owner 决定。

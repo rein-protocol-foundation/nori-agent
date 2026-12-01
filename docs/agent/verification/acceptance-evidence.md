@@ -1,5 +1,27 @@
 # Acceptance evidence
 
+## rein-router split · December 1, 2026
+
+#264 (tracking #265), owner Claude Opus 5.5.
+- **Release:** PR #349 (`6050549`), deployed at 08:09:19 PST.
+- **Config:** the live config was migrated before the merge at 07:43:36 PST.
+- **Slot:** 08:10–08:25 PST; all items finished by 08:13.
+- **Messages:** every test message carried the `[验收测试 #264]` prefix.
+- **Read-back:** transcripts and ledgers were read back read-only. Raw evidence stays on the private host.
+- **Issue comment:** [#264](https://github.com/rein-protocol-foundation/nori-agent/issues/264#issuecomment-7317236407).
+
+| Item | Account and channel | Observed | Result |
+| --- | --- | --- | --- |
+| Live hook table | Read-only `plugins inspect --runtime`, deployed code, live config, isolated state | rein-router 9 hooks (300; 109/109 fallbacks; 100 routing; `reply_dispatch` 199), rein-slack-participation 4 (`reply_dispatch` 200 plus evidence), rein-slack-scheduling 3 (110/110, `agent_end`); no errors | Pass |
+| Routing, Slack | `lead`, `#rein-agent-test`, mentioned | `rein_route_status` returned `jev` → `general`, `gemini-3.8-flash`, effort high, pay-as-you-go, same as before the split. The visible reply was 11.13's plan-completion-check text (a known 11.13 behavior). | Pass |
+| Routing, Discord | `rein_protocol_admin` (owner-approved), `#ask-nori`, owner's Chrome bridge | `general` / `gemini-3.8-flash` / high. Test message deleted; reply kept. | Pass |
+| Routing, Lark | Read-only | `nori-community` still allows only `general` for Discord and `lark-community`. Router entry identical to before the split. No Lark message was sent. | Pass (config) |
+| Participation scope | `lead`, `#rein-agent-test`, two unmentioned messages | No reply and no 👀: the channel is outside the participation scope. | Pass |
+| Participation reply and evidence | — | The only scope is `#nori-development`, which has real members; the harness posts only to the test channels. Evidence ledger unchanged. Covered in CI. | Skipped |
+| Schedule creation | `lead`, `#rein-agent-test`, mentioned | Native `automations`: "needs the owner's authority". No job created. Same as #263. Covered in CI. | Skipped |
+| 👀 telemetry | Read-only ledger | `confirmed` at 0.85 s and 3.3 s, then `required`, both exported | Pass |
+| Token and wake | `check-token-burn.sh 15`, `check-wake-282.sh` | 609,357 tokens over 15 minutes, 0 prompts over 150k; wake HEALTHY | OK |
+
 ## Lark development opt-in candidate · December 1, 2026
 
 #278, owner Claude Opus 5.5. **Pre-merge and post-deploy read-only checks passed. The opt-in stays off in production.**
