@@ -90,10 +90,21 @@ native TaskFlow exactly as it was at cutover:
   TaskFlow, possibly with an old `awaiting_slack_receipt` report. The next gateway start can wake
   or re-settle it.
 
-So stop, or let finish, every waiting Flow before a rollback. To switch back to sqlite later,
-delete the `taskflow_import_v1` marker row first, so that Flows created natively in the meantime
-are imported. This is safe, because the import never overwrites a row. Back up
-`continuation.sqlite` together with its `-wal` file, or with `sqlite3 .backup`.
+Stopping or finishing a Flow in sqlite before a rollback does not help, because that is exactly
+what leaves its native copy waiting. After a rollback, stop each such Flow through
+`rein_continuation` under `taskflow` storage, or accept one recovery wake per Flow. Slack history
+lookup still prevents a second report for a reply that was already posted.
+
+To switch back to sqlite later, delete the `taskflow_import_v1` marker row first so that Flows
+created natively in the meantime are imported. The import never overwrites an existing row: for a
+Flow that was already in sqlite, any change made to it natively during the rollback is lost and
+the older sqlite copy wins.
+
+On a build without native TaskFlow and without a marker, the warning repeats on every gateway
+start. To silence it after confirming there is nothing to import, insert the marker by hand:
+`INSERT INTO meta VALUES ('taskflow_import_v1', '{"manual":true}')`.
+
+Back up `continuation.sqlite` together with its `-wal` file, or with `sqlite3 .backup`.
 
 **Verification:**
 - `tests/task-continuation-sqlite.test.mjs` runs the whole continuation suite on the sqlite store.
