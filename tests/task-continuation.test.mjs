@@ -510,14 +510,34 @@ test('completed Flows never wake on gateway start and startup cost stays flat as
     }
     const binding = f.tasks.async.managedFlows.bindSession();
     for (const method of ['setWaiting', 'finish', 'fail']) { const original = binding[method]; binding[method] = async args => { mutations++; return original(args); }; }
-    const session = f.dependencies.session.listSessionEntries;
-    f.dependencies.session.listSessionEntries = (...args) => { reads++; return session(...args); };
-    for (let start = 0; start < 5; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+    // Startup must not even authorize completed Flows' sources; admission turns are not counted here.
+    f.dependencies.authorize = async () => { reads++; return true; };
+    for (let start = 0; start < 5; start++) { await f.restart(); reads = 0; await f.runtime.gatewayStart({}, {}); assert.equal(reads, 0); }
     assert.equal(events.length, 0, `${count} completed flows`); assert.equal(mutations, 0);
-    // No per-Flow source checks: only the startup inventory read and the per-restart admission read.
-    assert.equal(reads, 10);
     assert.equal((await f.call({ action: 'status' })).flows.length, count);
   }
+});
+
+test('a recovered Flow stays out of the wake set after later waiting-state writes, and non-waiting states never wake', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 1);
+  // A later controller write (here a bounded supplement after review) must carry the marker forward.
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Partial results' });
+  await f.restart();
+  await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'continue', evidence: 'Two of three', gaps: 'One more tool', effects: 'none', progress: true });
+  const flow = f.flows.get(prepared.flowId);
+  assert.equal(flow.status, 'waiting'); assert.ok(flow.stateJson.recoveryWake);
+  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 1);
+  const other = await f.prepare();
+  for (const status of ['queued', 'running', 'blocked']) {
+    f.flows.get(other.flowId).status = status;
+    await f.restart(); await f.runtime.gatewayStart({}, {});
+  }
+  assert.equal(events.length, 1);
 });
 
 test('restart recovery skips a never-recovered waiting Flow past the window but status still reports it', async () => {

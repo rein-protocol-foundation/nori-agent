@@ -85,8 +85,8 @@ below); status and the prompt inventory keep listing them while native retention
 Exactly-once parent delivery is not established by the public evidence available here.
 
 Restart recovery is bounded (#282, owner decision 2026-12-01).
-- Terminal Flows (succeeded, failed, cancelled or lost) never wake their owner on gateway start,
-  whatever their age or report. Startup cost therefore stays flat as completed Flows accumulate.
+- Only `waiting` Flows are considered. Terminal Flows (succeeded, failed, cancelled or lost)
+  never wake their owner on gateway start, whatever their age or report. Startup cost therefore stays flat as completed Flows accumulate.
 - A waiting Flow gets at most one recovery wake in its lifetime. Before the wake, startup saves
   `stateJson.recoveryWake = {at}` through the same-status `setWaiting` mutation, and later starts
   skip any marked Flow.
@@ -98,6 +98,8 @@ Restart recovery is bounded (#282, owner decision 2026-12-01).
   replayed after a restart.
 - The marker refreshes the Flow's `updatedAt`, so native `tasks audit` reports `stale_waiting`
   later for that Flow.
+- Startup no longer retries opt-in summary retention for terminal Flows. A failed retention is
+  retried by the next authorized `status` call while native retention keeps the Flow.
 
 Before this change, every waiting Flow and every terminal Flow that still carried a report woke
 its owner on every gateway start. On 2026-12-01, five stale owner sessions cost about 4.9M tokens

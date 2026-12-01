@@ -18,12 +18,12 @@ const output = details => ({ content: [{ type: 'text', text: JSON.stringify(deta
 const assignmentRef = (flow, attempt) => `assignment:${flow.flowId}:${attempt.scopeRevision}:${attempt.number}`;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const last = state => state.attempts.at(-1);
-// Restart recovery is a bounded hint, not a delivery ledger. Terminal Flows are
-// never woken; a waiting Flow gets at most one recovery wake in its lifetime and
+// Restart recovery is a bounded hint, not a delivery ledger. Only waiting Flows
+// are considered; a waiting Flow gets at most one recovery wake in its lifetime and
 // none once its deadline is older than this window. Status and the prompt
 // inventory still list every Flow, so the next owner turn reconciles the rest.
 const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
-const recoveryWakeDue = (flow, now) => !terminalFlow(flow) && !flow.stateJson.recoveryWake &&
+const recoveryWakeDue = (flow, now) => flow.status === 'waiting' && !terminalFlow(flow) && !flow.stateJson.recoveryWake &&
   !(Number.isFinite(flow.stateJson.deadlineAt) && now - flow.stateJson.deadlineAt > RECOVERY_WAKE_WINDOW_MS);
 const missingBackingNotice = 'Accepted run has no current owner-bound native task backing; no retry.';
 const launchUnknownNotice = 'Launch admission has no durable accepted receipt. Inspect native evidence; no retry is allowed.';
@@ -96,7 +96,6 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     }
     return retainTerminal(changed.flow);
   };
-  // Same-status public mutation only; an unpersisted marker still wakes, bounded by the window.
   // Same-status public mutation only. Only waiting Flows can be due; an unsaved
   // marker is logged and still wakes, and the window bounds any repeat.
   const markRecoveryWake = async (flow, now) => {
@@ -875,7 +874,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         // Completed Flows leave the wake set for good, so startup cost stays flat as they accumulate.
         const flows = (await ownList(sessionKey)).filter(flow => recoveryWakeDue(flow, now));
         const visible = (await Promise.all(flows.map(async flow => {
-          try { await sourceCurrent(flow, { sessionKey }, { checks, entry }); return await retainTerminal(flow); }
+          try { await sourceCurrent(flow, { sessionKey }, { checks, entry }); return flow; }
           catch (error) { logger?.warn?.(`Continuation recovery ${flow.flowId} unavailable: ${error.message}`); return null; }
         }))).filter(Boolean);
         if (!visible.length) return;
