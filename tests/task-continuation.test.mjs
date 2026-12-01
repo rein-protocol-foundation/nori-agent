@@ -478,60 +478,49 @@ test('restart recovery groups authorized same-audience tasks and excludes foreig
   await assert.rejects(f.call({ action: 'status', flow: first.flowId }), /session_changed/);
 });
 
-test('restart recovery wakes each durable Flow state at most twice across repeated gateway starts', async () => {
+test('a waiting Flow gets at most one restart recovery wake in its lifetime', async () => {
   const f = fixture(), events = [];
   f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
   await f.restart(); const prepared = await f.prepare();
   const before = structuredClone(f.flows.get(prepared.flowId));
   for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
-  // The second wake covers a restart before the first one was processed.
-  assert.equal(events.length, 2);
+  assert.equal(events.length, 1); assert.ok(events[0].text.includes(prepared.flowId));
   const marked = f.flows.get(prepared.flowId);
-  assert.equal(marked.stateJson.recoveryWake.count, 2);
+  assert.deepEqual(marked.stateJson.recoveryWake, { at: 1000 });
   assert.equal(marked.status, 'waiting'); assert.equal(marked.currentStep, before.currentStep);
   assert.deepEqual(marked.waitJson, before.waitJson);
-  // A real state change (the accepted, settled attempt) is new recovery work.
+  // Later progress does not re-enter the wake set; the owner's next turn reconciles it.
   await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Three sourced tools' });
   for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
-  assert.equal(events.length, 4);
-  assert.ok(events[3].text.includes(prepared.flowId));
+  assert.equal(events.length, 1);
 });
 
-test('a fresh terminal report is marked through the same-status mutation and bounded across restarts', async () => {
-  for (const [status, mode] of [['succeeded', 'finish'], ['failed', 'fail']]) {
-    const f = fixture(), events = [], calls = [];
+test('completed Flows never wake on gateway start and startup cost stays flat as they accumulate', async () => {
+  for (const count of [1, 50]) {
+    const f = fixture(), events = [];
+    let mutations = 0, reads = 0;
     f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
     await f.restart(); const prepared = await f.prepare();
-    const flow = f.flows.get(prepared.flowId);
-    Object.assign(flow, { status, endedAt: 900 });
-    flow.stateJson.report = { scopeRevision: 1, outcome: 'complete', evidence: 'x', gaps: null, effects: 'none', at: 900, delivery: 'pending_or_uncertain' };
-    const binding = f.tasks.async.managedFlows.bindSession(), original = binding[mode];
-    binding[mode] = async args => { calls.push(args); return original(args); };
-    for (let start = 0; start < 4; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
-    assert.equal(events.length, 2);
-    assert.equal(calls.length, 2); assert.equal(calls[0].endedAt, 900);
-    const saved = f.flows.get(prepared.flowId);
-    assert.equal(saved.status, status); assert.equal(saved.endedAt, 900);
-    assert.equal(saved.stateJson.report.at, 900); assert.equal(saved.stateJson.recoveryWake.count, 2);
+    const template = f.flows.get(prepared.flowId); f.flows.clear();
+    for (let index = 0; index < count; index++) {
+      const flow = structuredClone(template), status = ['succeeded', 'failed', 'cancelled'][index % 3];
+      Object.assign(flow, { flowId: `done-${index}`, status, endedAt: 900, revision: 1 });
+      flow.stateJson.report = { scopeRevision: 1, outcome: 'complete', evidence: 'x', gaps: null, effects: 'none', at: 900, delivery: 'pending_or_uncertain' };
+      f.flows.set(flow.flowId, flow);
+    }
+    const binding = f.tasks.async.managedFlows.bindSession();
+    for (const method of ['setWaiting', 'finish', 'fail']) { const original = binding[method]; binding[method] = async args => { mutations++; return original(args); }; }
+    const session = f.dependencies.session.listSessionEntries;
+    f.dependencies.session.listSessionEntries = (...args) => { reads++; return session(...args); };
+    for (let start = 0; start < 5; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+    assert.equal(events.length, 0, `${count} completed flows`); assert.equal(mutations, 0);
+    // No per-Flow source checks: only the startup inventory read and the per-restart admission read.
+    assert.equal(reads, 10);
+    assert.equal((await f.call({ action: 'status' })).flows.length, count);
   }
 });
 
-test('a marked Flow whose deadline passes is woken again to enforce the runtime bound', async () => {
-  const f = fixture(), events = [];
-  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
-  await f.restart(); const prepared = await f.prepare();
-  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
-  assert.equal(events.length, 2);
-  const deadline = f.flows.get(prepared.flowId).stateJson.deadlineAt;
-  f.dependencies.clock = () => deadline + 1;
-  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
-  assert.equal(events.length, 4);
-  // The owner's status call then enforces the bound through normal reconciliation.
-  const status = (await f.call({ action: 'status', flow: prepared.flowId }));
-  assert.equal(status.stopRequested?.reason, 'deadline');
-});
-
-test('restart recovery skips Flows past the recovery window but status still reports them', async () => {
+test('restart recovery skips a never-recovered waiting Flow past the window but status still reports it', async () => {
   const f = fixture(), events = [];
   f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
   await f.restart(); const prepared = await f.prepare();
@@ -544,29 +533,20 @@ test('restart recovery skips Flows past the recovery window but status still rep
   assert.ok(status.flows.some(flow => flow.flowId === prepared.flowId));
 });
 
-test('a terminal report rewritten late is aged from its deadline, not the rewrite', async () => {
-  const f = fixture(), events = [];
-  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
-  await f.restart(); const prepared = await f.prepare();
-  const flow = f.flows.get(prepared.flowId), deadline = flow.stateJson.deadlineAt, now = deadline + 3 * 86_400_000;
-  Object.assign(flow, { status: 'failed', endedAt: now - 1000 });
-  flow.stateJson.report = { scopeRevision: 1, outcome: 'stopped', evidence: null, gaps: 'x', effects: 'unknown', at: now - 1000, delivery: 'pending_or_uncertain' };
-  f.dependencies.clock = () => now;
-  await f.restart(); await f.runtime.gatewayStart({}, {});
-  assert.equal(events.length, 0);
-});
-
-test('an unsaved recovery marker still wakes within the window, so recovery stays at-least-once', async () => {
+test('an unsaved recovery marker is logged and still wakes, bounded by the window', async () => {
   const f = fixture(), events = [], warnings = [];
   f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
   f.dependencies.logger = { warn: message => warnings.push(message) };
-  await f.restart(); await f.prepare();
+  await f.restart(); const prepared = await f.prepare();
   const binding = f.tasks.async.managedFlows.bindSession(), original = binding.setWaiting;
   binding.setWaiting = async args => args.stateJson.recoveryWake ? { applied: false, code: 'revision_conflict' } : original(args);
   await f.restart(); await f.runtime.gatewayStart({}, {});
   await f.restart(); await f.runtime.gatewayStart({}, {});
   assert.equal(events.length, 2);
   assert.ok(warnings.some(message => /recovery wake marker not saved: revision_conflict/.test(message)));
+  f.dependencies.clock = () => f.flows.get(prepared.flowId).stateJson.deadlineAt + 86_400_001;
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 2);
 });
 
 test('attempt and no-progress limits survive controller restart and configuration increases', async () => {

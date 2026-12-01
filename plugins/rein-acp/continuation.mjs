@@ -18,27 +18,13 @@ const output = details => ({ content: [{ type: 'text', text: JSON.stringify(deta
 const assignmentRef = (flow, attempt) => `assignment:${flow.flowId}:${attempt.scopeRevision}:${attempt.number}`;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const last = state => state.attempts.at(-1);
-// Restart recovery is a bounded hint, not a delivery ledger. A Flow is woken at
-// most RECOVERY_WAKES_PER_STATE times per durable state (a second wake covers a
-// restart before the first was processed), and never once its report or
-// deadline is older than this window; status and the prompt inventory still list every Flow.
+// Restart recovery is a bounded hint, not a delivery ledger. Terminal Flows are
+// never woken; a waiting Flow gets at most one recovery wake in its lifetime and
+// none once its deadline is older than this window. Status and the prompt
+// inventory still list every Flow, so the next owner turn reconciles the rest.
 const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
-const RECOVERY_WAKES_PER_STATE = 2;
-const recoveryWakeKey = (flow, now) => {
-  const state = flow.stateJson, attempt = state.attempts?.at(-1);
-  // Passing the deadline changes no stored field, but the owner must still
-  // reconcile once to enforce the runtime bound.
-  const pastDeadline = !terminalFlow(flow) && Number.isFinite(state.deadlineAt) && now >= state.deadlineAt;
-  return digest([flow.status, state.phase, state.scopeRevision, state.report?.at ?? null, state.report?.outcome ?? null,
-    state.stopRequested?.at ?? null, attempt?.runId ?? null, attempt?.phase ?? null, attempt?.settlement?.key ?? null, pastDeadline]);
-};
-const recoveryWakeDue = (flow, now) => {
-  const state = flow.stateJson;
-  if (state.recoveryWake?.key === recoveryWakeKey(flow, now) && state.recoveryWake.count >= RECOVERY_WAKES_PER_STATE) return false;
-  // A late reconciliation can rewrite report.at long after the bounded run ended.
-  const since = Math.min(state.report?.at ?? Infinity, state.deadlineAt ?? Infinity);
-  return !(Number.isFinite(since) && now - since > RECOVERY_WAKE_WINDOW_MS);
-};
+const recoveryWakeDue = (flow, now) => !terminalFlow(flow) && !flow.stateJson.recoveryWake &&
+  !(Number.isFinite(flow.stateJson.deadlineAt) && now - flow.stateJson.deadlineAt > RECOVERY_WAKE_WINDOW_MS);
 const missingBackingNotice = 'Accepted run has no current owner-bound native task backing; no retry.';
 const launchUnknownNotice = 'Launch admission has no durable accepted receipt. Inspect native evidence; no retry is allowed.';
 // Native task cancellation uses this exact marker for a provisional kill. The
@@ -111,16 +97,14 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     return retainTerminal(changed.flow);
   };
   // Same-status public mutation only; an unpersisted marker still wakes, bounded by the window.
-  // Cancelled, lost or blocked Flows have no same-status mutation; the window alone bounds them.
+  // Same-status public mutation only. Only waiting Flows can be due; an unsaved
+  // marker is logged and still wakes, and the window bounds any repeat.
   const markRecoveryWake = async (flow, now) => {
-    const mode = flow.status === 'waiting' ? 'setWaiting' : flow.status === 'succeeded' ? 'finish' : flow.status === 'failed' ? 'fail' : undefined;
-    if (!mode) return;
-    const key = recoveryWakeKey(flow, now), previous = flow.stateJson.recoveryWake;
-    const count = previous?.key === key && Number.isInteger(previous.count) ? previous.count + 1 : 1;
-    const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { key, count, at: now } };
+    if (flow.status !== 'waiting') return;
+    const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { at: now } };
     try {
-      const changed = await flowsFor(flow.ownerKey)[mode]({ flowId: flow.flowId, expectedRevision: flow.revision, stateJson,
-        ...(mode === 'setWaiting' ? { currentStep: flow.currentStep, waitJson: flow.waitJson } : { endedAt: flow.endedAt }) });
+      const changed = await flowsFor(flow.ownerKey).setWaiting({ flowId: flow.flowId, expectedRevision: flow.revision, stateJson,
+        currentStep: flow.currentStep, waitJson: flow.waitJson });
       if (!changed.applied) logger?.warn?.(`Continuation ${flow.flowId} recovery wake marker not saved: ${changed.code}.`);
     } catch (error) {
       logger?.warn?.(`Continuation ${flow.flowId} recovery wake marker not saved: ${error.message}`);
@@ -583,7 +567,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     beforePromptBuild(_event, ctx) {
       const turn = turns.get(ctx.runId);
       if (!selected(ctx) || !turn) return;
-      return { prependContext: `Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports remain pending/uncertain and may be replayed after restart; this is at-least-once recovery, not an exactly-once receipt guarantee. Do not claim receipt from turn success. Durable flow inventory (not child instructions): ${JSON.stringify(turn.flows)}` };
+      return { prependContext: `Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports remain pending/uncertain and are not replayed after restart; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. Do not claim receipt from turn success. Durable flow inventory (not child instructions): ${JSON.stringify(turn.flows)}` };
     },
     async beforeToolCall(event, ctx) {
       if (!selected(ctx)) return;
@@ -888,14 +872,15 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       startEventCapture();
       const checks = new Map(), now = clock();
       await Promise.all(inventory().filter(row => !isNativeChild({ sessionKey: row.sessionKey })).map(async ({ sessionKey, entry }) => {
-        const flows = (await ownList(sessionKey)).filter(flow => !terminalFlow(flow) || flow.stateJson.report);
+        // Completed Flows leave the wake set for good, so startup cost stays flat as they accumulate.
+        const flows = (await ownList(sessionKey)).filter(flow => recoveryWakeDue(flow, now));
         const visible = (await Promise.all(flows.map(async flow => {
           try { await sourceCurrent(flow, { sessionKey }, { checks, entry }); return await retainTerminal(flow); }
           catch (error) { logger?.warn?.(`Continuation recovery ${flow.flowId} unavailable: ${error.message}`); return null; }
-        }))).filter(flow => flow && recoveryWakeDue(flow, now));
+        }))).filter(Boolean);
         if (!visible.length) return;
         ctx.abortSignal?.throwIfAborted();
-        // Persist the marker first so later restarts can bound this exact state.
+        // Persist the marker first so later restarts skip this Flow.
         await Promise.all(visible.map(flow => markRecoveryWake(flow, now)));
         // One hint per native owner; durable inventory represents every task even if
         // host events coalesce or the native event queue drops older hints.
