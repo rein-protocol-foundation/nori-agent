@@ -1,5 +1,38 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· #263 抽取共享 Slack 信任包与 Foundation 后端包
+
+#263（追踪 #265），负责人 Claude Opus 5.5。**已合并、部署并通过验收，#263 已关闭。**
+
+**改动。** PR #345 于 05:45:44 合并为 `e5117b8`，05:50:58 部署完成。新增两个包：
+- `packages/slack-trust`，来自 rein-router：`slack-development`、`cron-ingress`、`scheduled-development`、`slack-queued-turn`；
+- `packages/foundation-backend`，来自 rein-operations：`backend-config`、`-transport`、`-runtime`、`-db-adapter`，以及 foundation-db reader/writer。
+
+10 个文件都是 100% 重命名。每个包有明确的 `exports`，调用方以 `workspace:*` 依赖引用。原先读取其他插件配置的 4 处，改为每个包一个 `host-config` 解析函数，读的仍是同样的 `rein-router` / `rein-operations` 配置段，所以线上配置无需迁移。`pnpm check` 运行 `scripts/plugin-boundaries.mjs`，拒绝以下情况：
+- 跨插件 import（相对路径或包名）；
+- 读取其他插件的 `plugins.entries['<id>']`；
+- 使用未声明的 workspace 包；
+- import 越出包目录。
+
+在 `fab4181` 上运行，正好报出 #263 列出的 17 处。
+
+**检查**
+- 全量单测 2109 个，0 失败，32 个跳过（与 main 相同）。
+- `verify:plugin`、`verify:director-acp`、`verify:slack-task-loop`、`verify:partnership-workflow`、`eval:subscriptions` 全部通过。
+- 在干净克隆中按生产安装路径做了证明：`pnpm install --frozen-lockfile` 生成相对路径的 workspace 链接，真实 loader 对 5 个调用插件都报告 `imported=true status=loaded`。
+- `b8002b0` 上 CI `check` 与 `integration` 全绿。
+- 独立评审（Opus 5.5 High）结论为 approve with nits，第 1–3 条已在 `b8002b0` 修复；协调者评审 approve。
+- 部署后协调者核对：各调用插件 `loadFailedCount=0`、`registerFailedCount=0`，没有 `ERR_MODULE_NOT_FOUND`。
+
+**线上验收，05:52–05:56：** 3 项通过，`/partnership` 经工具路径通过，cron 跳过，详见[验收证据](acceptance-evidence.md#shared-slack-trust-and-foundation-backend-packages--december-1-2026)。token 检查：验收前为 0，验收后 15 分钟内 1,578,067，OK；wake 检查 HEALTHY。
+
+**Owner 遗留（协调者已记录）**
+- 没有只含测试成员的公开 Slack 频道。
+- 测试账号不是原生 owner，`automations` 与 `/partnership` 无法用测试账号做线上验收。
+- Nori 把 `partnership_unavailable` 说成“合作服务当前未启用”。
+
+Token 用量（本任务）：输入 47,655,063 / 缓存 47,345,392（输入子集）/ 输出 121,510 / 总计 47,776,573；截至 05:56 PST，不含最终回复。来源：本任务 Claude Code 会话记录（Opus 5.5），仅主线程；在独立 T3 线程运行的 Opus 5.5 High 评审未计入。
+
 ## 2026-12-01（PST）· #282 关闭：yield 后的 ACP 完成通知只结算一次
 
 #282 与 #285（跟踪 #265），负责人 Claude Opus 5.5。**已关闭，所有验收项通过。**

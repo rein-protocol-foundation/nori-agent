@@ -1,5 +1,19 @@
 # Acceptance evidence
 
+## Shared Slack trust and Foundation backend packages · December 1, 2026
+
+#263 (tracking #265), owner Claude Opus 5.5. PR #345 (`e5117b8`) was deployed at 05:50:58 PST. The slot ran 05:52–06:07 PST and all items finished by 05:56. Messages carried the `[验收测试 #263]` prefix. Tool calls were read back from the agents' OCI transcript stores, read-only. Raw evidence stays on the private host.
+
+| Item | Account and channel | Observed | Result |
+| --- | --- | --- | --- |
+| `rein_task` | Slack test user `lead`, `#rein-agent-test` | `rein_continuation` begin → delegate → `sessions_spawn` accepted → `rein_task status` returned `ok:true`, child output `OK 263`. Nori replied that the task succeeded and gave its ID. The Flow ended `succeeded`, so no wake is pending. | Pass |
+| `/partnership` | `lead`, `#rein-agent-test` | Without a mention, the require-mention gate dropped the text command. With a mention, native command authorization answered "This command requires authorization": `requireAuth` plus `commands.allowFrom.slack=[]`, so only the owner can run it. Through the tool instead, `rein_partnership status` on a synthetic task ID returned `partnership_unavailable`. That is the scope error for a missing record, and it is reachable only after the slack-trust membership check and the delivery-scope check have passed; a membership failure returns `partnership_authority_unavailable`. | Pass through the tool path; the slash command is owner-gated. Wording deviation: Nori called it "the partnership service is not enabled". |
+| Cron create/delete | `lead`, `#rein-agent-test` | A read-only check confirmed that creation in this channel uses the same `'*'` main entry → `scheduleChannelFor` + `createSlackScheduleAuthorizer` + cron-ingress path as a public channel. The live run never got that far: OpenClaw 2026.11.13's native `automations` answered "needs the owner's authority, and this turn was not started by the owner", so no job was created. | **Skipped.** Reason: native owner gate, and no public channel contains only test members. This is not a #263 regression. CI covers the path: `tests/router-development.test.mjs` (public-channel schedule authorizer), `tests/sa-ops-cron-ingress.test.mjs` and `tests/scheduled-development.test.mjs`. |
+| Discord `rein_my_introduction` | `rein_protocol_admin` (owner-approved), `#ask-nori`, via the owner's Chrome bridge | A real call returned `ok:true, linked:true, bindingVerified:true, introductionVerified:false`, no messages. The reply said the account is linked as `admin` and has no introduction. | Pass |
+| `rein_route_status` (admin path) | Same account, `#ask-nori` (`nori-community`) | A real call returned enabled, `scoped-preferences`, primary `general`, no fallback, gemini-3.8-flash, pay-as-you-go, effort high. The Slack `adminSenders` entry is not a test account, so the item ran on Discord. | Pass |
+
+Cleanup: both Discord test messages were deleted and Nori's replies kept. The Slack test messages remain in the test channel. Token burn: 0 tokens before; 1,578,067 tokens over 15 minutes after, with 0 prompts over 150k and status OK. The wake check reported HEALTHY: 0 wake turns, 0 resumes.
+
 ## Channel read boundary · December 1, 2026
 
 #310 (PR #312, merged as `85fd828` at 03:26 PST; the updater deployed main `b83c323` at 03:29 PST on OpenClaw v2026.11.13). Owner Claude Opus 5.5. **Live acceptance passed.** All times are PST; tests used the lead test account in `#rein-agent-test`.
