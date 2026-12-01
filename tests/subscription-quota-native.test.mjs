@@ -25,14 +25,17 @@ function native(fixture, args) {
     return JSON.parse(result.stdout.slice(result.stdout.indexOf('{')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-const BILLING_DIGEST = '3376b9a5204d2f93ff8133e447f412e71dd90c540988df0386cf7274d115d861';
+const BILLING_DIGEST = '8a041fe84e5f1631ca2c385924447242890f7aca2346c72b85e602e8475cbe71';
 const run = (text, mode, fallback = '') => native('quota-retry-native.ts', [text, mode, fallback]);
 
-test('unnormalized Magpie quota rest reproduces the half-hour same-model wait', { timeout: 55000 }, () => {
+// 2026.9.5 waited out Magpie's 2969 s rest on the same model (#281). From 2026.11.5/11.10
+// OpenClaw caps every rate-limit wait above retry.provider.maxRetryDelayMs natively.
+test('unnormalized Magpie quota rest is declined natively, without a same-model wait', { timeout: 55000 }, () => {
   const outcome = run(bailianTokenPlan, 'raw');
   assert.equal(outcome.reason, 'rate_limit');
-  assert.deepEqual(outcome.offered, [2969000]);
-  assert.equal(outcome.retried, 'interrupted');
+  assert.deepEqual(outcome.offered, []);
+  assert.equal(outcome.retried, false);
+  assert.ok(outcome.elapsedMs < 1000, `declined in ${outcome.elapsedMs}ms`);
 });
 
 for (const [label, text, expected] of [
@@ -61,7 +64,8 @@ test('a short provider throttle keeps its bounded same-model retry', { timeout: 
 
 test('every upstream billing corpus message stays billing as a long-window 429', { timeout: 55000 }, () => {
   const outcome = native('quota-billing-corpus-native.ts', []);
-  assert.ok(outcome.billing >= 100, `billing variants checked: ${outcome.billing}`);
+  // The upstream billing corpus shrank from >100 to 28 variants in 2026.10+; every one is still checked.
+  assert.ok(outcome.billing >= 20, `billing variants checked: ${outcome.billing}`);
   assert.deepEqual(outcome.regressions, []);
   assert.equal(outcome.normalized, 0);
 });

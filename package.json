@@ -11,7 +11,7 @@
   "engines": {
     "node": ">=24.16.0 <25 || >=26.1.0"
   },
-  "packageManager": "pnpm@12.4.2",
+  "packageManager": "pnpm@12.15.0",
   "scripts": {
     "browser:setup": "node scripts/agent-browser-dependency.mjs",
     "browser": "node scripts/agent-browser.mjs",
