@@ -1481,7 +1481,9 @@ test('a fresh controller resumes the durable channel route after a crash before 
     }
     return result;
   };
-  await assert.rejects(f.call(review), /fixture process stopped/);
+  // The review itself succeeds: the report is durable and recovery owns the rest.
+  assert.equal((await f.call(review)).phase, 'awaiting_slack_receipt');
+  assert.ok(crashed);
   assert.deepEqual(destinations, [origin.threadId]);
   await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
   assert.deepEqual(destinations, [origin.threadId, null]);
@@ -1532,4 +1534,50 @@ test('a report awaiting its Slack receipt is reconciled on start without a model
   assert.equal(sends.length, 1);
   assert.equal(events.length, 0);
   await f.runtime.gatewayStop();
+});
+
+test('a failed authorization check before posting never strands an unsent claim', async () => {
+  const sends = [];
+  let denyAfterClaim = true;
+  const { f, review } = await reviewedSlackFlow({
+    post: async args => { sends.push(args); f.setMember(true); return { ts: '16.123' }; },
+    lookup: async () => { throw Error('lookup must not run without a send'); },
+  });
+  const binding = f.tasks.async.managedFlows.bindSession();
+  const save = binding.setWaiting;
+  binding.setWaiting = async args => {
+    const result = await save(args);
+    // Authority lapses right after the claim is saved, before the platform call.
+    if (denyAfterClaim && args.stateJson.slackReport?.attemptedAt != null) { denyAfterClaim = false; f.setMember(false); }
+    return result;
+  };
+  const done = await f.call(review);
+  assert.equal(sends.length, 1);
+  assert.equal(done.nativeStatus, 'succeeded');
+});
+
+test('a human can resend an unconfirmed report or close it without sending', async () => {
+  for (const action of ['retry_delivery', 'stop']) {
+    const sends = [];
+    let fail = true;
+    const { f, review } = await reviewedSlackFlow({
+      post: async args => { sends.push(args); if (fail) throw Error('lost ack'); return { ts: '17.123' }; },
+      lookup: async () => { throw Error('history scope missing'); },
+    });
+    assert.equal((await f.call(review)).phase, 'awaiting_slack_receipt');
+    assert.equal((await f.call({ action: 'status', flow: review.flow })).slackReport.waitingReason, 'slack_history_unavailable');
+    fail = false;
+    const result = await f.call({ action, flow: review.flow });
+    if (action === 'retry_delivery') {
+      assert.equal(result.nativeStatus, 'succeeded');
+      assert.equal(sends.length, 2);
+      assert.equal(sends[0].id, sends[1].id);
+      assert.equal(result.slackReport.retries.length, 1);
+    } else {
+      assert.equal(result.nativeStatus, 'failed');
+      assert.equal(result.phase, 'report_unconfirmed');
+      assert.equal(result.delivery, 'unconfirmed_closed');
+      assert.equal(sends.length, 1);
+    }
+  }
 });

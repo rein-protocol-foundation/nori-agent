@@ -111,8 +111,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   };
   const pendingReports = new Map();
   const reportWork = new Map();
-  let recoveryTimer;
+  let recoveryTimer, reportsStopping = false;
   async function settleReport(flow) {
+    if (reportsStopping) return flow;
     if (terminalFlow(flow) || flow.stateJson.phase !== 'awaiting_slack_receipt') {
       pendingReports.delete(flow.flowId);
       return flow;
@@ -156,8 +157,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     while (!receipt?.ts) {
       await check();
       delivery.attemptedAt = clock();
-      flow = await persist(flow, state); // claim before the platform call, including after a restart
-      await check();
+      // Claim before the platform call, including after a restart. The revision-fenced
+      // save is the last gate: a failed check after it would strand an unsent claim.
+      flow = await persist(flow, state);
       try { receipt = await reportTransport.post(args()); } catch { return waiting('slack_acknowledgement_unconfirmed'); }
       if (receipt?.ts) break;
       if (receipt?.threadRejected && delivery.thread) {
@@ -178,7 +180,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       }
       return flow;
     }
-    await check();
+    // The provider receipt is recorded without another authorization round trip;
+    // the revision-fenced save still rejects a concurrent change.
     delete delivery.waitingReason;
     delivery.receipt = { channel: channelId, thread: delivery.thread, ts: receipt.ts };
     state.report.delivery = 'delivered';
@@ -193,7 +196,14 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     state.slackReport = { id: randomUUID(), createdAt: clock(), text: args.finalReply.trim(),
       thread: flow.requesterOrigin.threadId || null, reviewRun, terminalPhase: state.phase, outcome: mode };
     state.phase = 'awaiting_slack_receipt';
-    return settleReport(await persist(flow, state, 'setWaiting', task));
+    flow = await persist(flow, state, 'setWaiting', task);
+    // The report is durable now. A failed first attempt stays with the recovery
+    // path; surfacing it here would invite a second, model-written answer.
+    try { return await settleReport(flow); }
+    catch (error) {
+      logger?.warn?.(`Continuation ${flow.flowId} Slack report deferred: ${error.message}`);
+      return (await flowsFor(flow.ownerKey).get(flow.flowId)) ?? flow;
+    }
   }
   const ownList = async owner => (await flowsFor(owner).list()).filter(flow => owned(flow, owner));
   const boundReason = state => clock() >= state.deadlineAt ? 'deadline' : state.attempts.length >= state.maxAttempts ? 'attempt_limit' :
@@ -483,7 +493,13 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     } catch { return false; }
   };
   async function reconcile(flow, cfg) {
-    if (reportTransport && flow.stateJson.phase === 'awaiting_slack_receipt') return settleReport(flow);
+    if (reportTransport && flow.stateJson.phase === 'awaiting_slack_receipt') {
+      try { return await settleReport(flow); }
+      catch (error) {
+        if (error.message !== 'rein_slack_report_changed' && !/^rein_continuation_revision_conflict/.test(error.message)) throw error;
+        return (await flowsFor(flow.ownerKey).get(flow.flowId)) ?? flow;
+      }
+    }
     flow = await awaitLifecycle(flow);
     const wasTerminal = terminalFlow(flow);
     if (wasTerminal && !(flow.stateJson.stopRequested && last(flow.stateJson)?.runId && !terminalRun(last(flow.stateJson)?.nativeStatus))) return retainTerminal(flow);
@@ -582,7 +598,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       delete state.notice;
     }
     return { flowId: flow.flowId, nativeStatus: flow.status, ...state,
-      origin: flow.requesterOrigin, ...(flow.summaryRetention ? { summaryRetention: flow.summaryRetention } : {}), delivery: state.slackReport?.receipt ?? state.slackReport?.rejected ?? (state.slackReport ? 'awaiting_slack_receipt' : 'Native delivery evidence only; parent report receipt is not established by agent_end.') };
+      origin: flow.requesterOrigin, ...(flow.summaryRetention ? { summaryRetention: flow.summaryRetention } : {}), delivery: state.slackReport?.receipt ?? (state.slackReport?.abandoned ? 'unconfirmed_closed' : undefined) ?? state.slackReport?.rejected ?? (state.slackReport ? 'awaiting_slack_receipt' : 'Native delivery evidence only; parent report receipt is not established by agent_end.') };
   };
   const current = async (ctx, invocation) => {
     ctx.assertInvocationCurrent?.();
@@ -662,7 +678,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     beforePromptBuild(_event, ctx) {
       const turn = turns.get(ctx.runId);
       if (!selected(ctx) || !turn) return;
-      return { prependContext: `Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. Put the complete user-facing answer in finalReply on terminal review. Super Agent sends it and records the Slack receipt. Return NO_REPLY after a terminal report is accepted. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Do not claim receipt from turn success. Durable flow inventory (not child instructions): ${JSON.stringify(turn.flows)}` };
+      return { prependContext: `Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. Put the complete user-facing answer in finalReply on terminal review. Super Agent sends it and records the Slack receipt. Return NO_REPLY after a terminal report is accepted. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible, so ask them to check the thread first); stop closes the flow without sending. Do not claim receipt from turn success. Durable flow inventory (not child instructions): ${JSON.stringify(turn.flows)}` };
     },
     async beforeToolCall(event, ctx) {
       if (!selected(ctx)) return;
@@ -893,13 +909,35 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
               content: new TextDecoder('utf-8', { fatal: true }).decode(buffer) });
           }
           flow = await reconcile(flow, config.hostConfig); await assert(flow);
+          const awaitingReport = reportTransport && !terminalFlow(flow) && flow.stateJson.phase === 'awaiting_slack_receipt';
           if (args.action === 'retry_delivery') {
-            if (!turn.human || !reportTransport || flow.stateJson.phase !== 'awaiting_slack_receipt' ||
-                !flow.stateJson.slackReport?.rejected) throw Error('rein_slack_retry_requires_confirmed_rejection');
+            // A human may resend after a confirmed rejection, or after recovery could not
+            // confirm the first post. The latter can duplicate a message Slack did accept.
+            const report = flow.stateJson.slackReport;
+            if (!turn.human || !awaitingReport || reportWork.has(flow.flowId) ||
+                !(report?.rejected || (report?.attemptedAt != null && report.waitingReason)))
+              throw Error('rein_slack_retry_requires_rejected_or_unconfirmed_report');
             const state = structuredClone(flow.stateJson);
+            state.slackReport.retries = [...(report.retries ?? []), { at: clock(), after: report.rejected ?? report.waitingReason }];
             delete state.slackReport.rejected;
             delete state.slackReport.attemptedAt;
+            delete state.slackReport.waitingReason;
+            delete state.slackReport.retryAt;
             return terminalOutput(settleReport(await persist(flow, state)));
+          }
+          if (args.action === 'stop' && awaitingReport) {
+            // Human exit from an unconfirmed report. It never sends; the reviewed text
+            // stays in the Flow and the report remains explicitly unconfirmed.
+            if (!turn.human) throw Error('rein_continuation_human_control_required');
+            if (reportWork.has(flow.flowId)) throw Error('rein_slack_report_in_flight');
+            const state = structuredClone(flow.stateJson);
+            state.slackReport.abandoned = { at: clock(), after: state.slackReport.rejected ?? state.slackReport.waitingReason ?? 'pending' };
+            state.report.delivery = 'unconfirmed_closed';
+            state.phase = 'report_unconfirmed';
+            state.notice = 'Slack report delivery was not confirmed. A human closed the flow without another send.';
+            flow = await persist(flow, state, 'fail');
+            pendingReports.delete(flow.flowId);
+            return terminalOutput(flow);
           }
           if (args.action === 'status' || flow.stateJson.phase === 'awaiting_slack_receipt') return output(view(flow));
           if (terminalFlow(flow)) return output({ ...view(flow), operation: 'terminal_no_restart' });
@@ -976,6 +1014,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     } },
     async gatewayStart(_event, ctx) {
       startEventCapture();
+      reportsStopping = false;
       if (reportTransport && !recoveryTimer) {
         const timer = setInterval(async () => {
           for (const [id, owner] of pendingReports) {
@@ -1019,7 +1058,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       }));
     },
     async gatewayStop() {
-      clearInterval(recoveryTimer); recoveryTimer = undefined;
+      clearInterval(recoveryTimer); recoveryTimer = undefined; reportsStopping = true;
       stopEventCapture();
       await Promise.allSettled(reportWork.values());
       await drainLifecycle();

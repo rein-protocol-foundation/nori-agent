@@ -193,8 +193,11 @@ export function createTaskLoop({ config, authorize, tasks, subagent, bindCredent
       } else if (!validTurn(turn, ctx) || !await membership(turn.source) || !validTurn(turn, ctx))
         return { block: true, blockReason: 'Current trusted private-channel membership could not be verified.' };
       let params;
+      // Only an eligible one-shot native spawn: the host defaults a thread-bound spawn to
+      // session mode, and a visible parent-only spawn is invalid and must stay rejected.
       if (tool.name === 'sessions_spawn' && (tool.params?.runtime ?? 'subagent') === 'subagent' &&
-          (tool.params?.mode ?? 'run') === 'run' && tool.params?.completionTarget === 'parent') {
+          (tool.params?.mode ?? (tool.params?.thread ? 'session' : 'run')) === 'run' && tool.params?.visible !== true &&
+          tool.params?.completionTarget === 'parent') {
         params = { ...tool.params, completionTarget: undefined };
       }
       if (acp) {

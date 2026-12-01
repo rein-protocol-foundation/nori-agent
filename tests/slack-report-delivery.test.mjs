@@ -29,3 +29,21 @@ test('receipt recovery pages the original thread and verifies bot, report ID and
   await assert.rejects(transport.lookup(report), /identity_unconfirmed/);
   assert.equal(cursors.length, 2);
 });
+
+test('post separates definite refusals, unsent requests and uncertain acknowledgements', async t => {
+  const key = 'NORI_TEST_REPORT_BOT_POST';
+  process.env[key] = 'synthetic';
+  t.after(() => { delete process.env[key]; });
+  const channel = { workspaceId: 'TTEST', botTokenEnvVar: key };
+  const report = { id: 'r', channelId: 'CTEST', thread: null, text: 'Done.', createdAt: Date.now() };
+  const send = respond => createSlackReportTransport(channel, async () => respond()).post(report);
+  assert.deepEqual(await send(() => Response.json({ ok: false, error: 'restricted_action' })), { rejected: 'restricted_action' });
+  assert.deepEqual(await send(() => Response.json({ ok: false, error: 'msg_too_long' })), { rejected: 'msg_too_long' });
+  assert.deepEqual(await send(() => new Response('', { status: 403 })), { rejected: 'slack_http_403' });
+  assert.deepEqual(await send(() => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); }), { retryAfter: 60 });
+  await assert.rejects(send(() => Response.json({ ok: false, error: 'internal_error' })), /unconfirmed/);
+  await assert.rejects(send(() => new Response('', { status: 503 })), /slack_http_503/);
+  await assert.rejects(send(() => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); }), /fetch failed/);
+  delete process.env[key];
+  assert.deepEqual(await send(() => { throw Error('must not be called'); }), { retryAfter: 60 });
+});

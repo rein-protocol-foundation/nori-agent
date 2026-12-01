@@ -396,3 +396,12 @@ test('direct and compact Slack spawns clear a parent-only target at admission', 
     assert.equal((compact ? merged.args : merged).task, args.task);
   }
 });
+
+test('thread-bound, session and visible Slack spawns keep their parent-only target', async () => {
+  const f = fixture(); await f.runtime.beforeAgentRun({}, f.src);
+  for (const extra of [{ thread: true }, { mode: 'session' }, { visible: true }]) {
+    const params = { task: 'check configuration', completionTarget: 'parent', ...extra };
+    const gate = await f.runtime.beforeToolCall({ toolName: 'sessions_spawn', params }, toolContext(f.src));
+    assert.equal({ ...params, ...gate?.params }.completionTarget, 'parent', JSON.stringify(extra));
+  }
+});

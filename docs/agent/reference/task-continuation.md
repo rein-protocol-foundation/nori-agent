@@ -393,9 +393,32 @@ On an explicit thread rejection the controller saves a top-level route for the
 same channel before posting. A timeout leaves the attempted route and UUID in
 the Flow. Startup and periodic reconciliation read Slack replies or channel
 history, checking the workspace, author, route and report identity. Incomplete
-history or a missing match leaves the report waiting. After a confirmed rejection
-of the destination, an authorized human can request `retry_delivery` following
-an access repair. Automatic recovery never relaunches the child.
+history or a missing match leaves the report waiting. Automatic recovery never
+relaunches the child.
+
+Slack responses fall into four classes:
+
+- A receipt with the channel and message timestamp settles the report.
+- A request that never reached Slack is retried after 60 seconds. This covers a
+  missing token, DNS failure and a refused connection.
+- A definite refusal is saved as rejected. This covers an HTTP 4xx other than 429
+  and any `ok:false` error except the four below.
+- `fatal_error`, `internal_error`, `service_unavailable`, `request_timeout`, an
+  HTTP 5xx or a lost response may mean that Slack accepted the post. Only history
+  reconciliation runs after one of these.
+
+A human turn has two exits from a waiting report. `retry_delivery` resends after a
+rejection, or after recovery could not confirm the first post. In the second case
+the original message may already be visible, so check the thread first. `stop`
+closes the Flow without another send. The Flow fails with phase
+`report_unconfirmed`, keeps the reviewed text and shows delivery
+`unconfirmed_closed`. A report awaiting its receipt never wakes the owner's model
+on gateway start.
+
+The bot token needs `chat:write`, plus `channels:history` for public channels or
+`groups:history` for private channels. Recovery uses `auth.test`, and
+`conversations.replies` or `conversations.history`. A missing history scope keeps
+the report waiting until a human chooses one of the exits above.
 
 Run `node scripts/verify-acp-settlement.mjs --slack-report-restart` to exercise
 two real local Gateway processes with synthetic Slack. The first receives a
