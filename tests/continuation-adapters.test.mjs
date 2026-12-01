@@ -13,28 +13,30 @@ const copy = value => value && structuredClone(value);
 function nativeTasks() {
   const flows = new Map(), calls = [];
   let next = 0;
-  const binding = owner => {
+  const binding = (owner, requesterOrigin) => {
     const own = () => [...flows.values()].filter(flow => flow.ownerKey === owner);
     const write = status => async args => {
       calls.push({ owner, status, args: copy(args) });
       const flow = flows.get(args.flowId);
       if (!flow || flow.ownerKey !== owner) return { applied: false, code: 'not_found' };
       if (flow.revision !== args.expectedRevision) return { applied: false, code: 'revision_conflict', current: copy(flow) };
+      // Native rules: setWaiting clears endedAt; finish/fail keep a supplied endedAt and clear waitJson.
       Object.assign(flow, { status, stateJson: copy(args.stateJson), revision: flow.revision + 1,
-        ...Object.fromEntries(['currentStep', 'waitJson', 'endedAt'].filter(key => key in args).map(key => [key, copy(args[key])])) });
+        ...Object.fromEntries(['currentStep', 'waitJson'].filter(key => key in args).map(key => [key, copy(args[key])])),
+        endedAt: status === 'waiting' ? undefined : args.endedAt ?? 5000, ...(status === 'waiting' ? {} : { waitJson: undefined }) });
       return { applied: true, flow: copy(flow) };
     };
     return {
       get: async id => copy(own().find(flow => flow.flowId === id)), list: async () => own().map(copy),
       createManaged: async args => {
-        const flow = { ...copy(args), flowId: `flow-${++next}`, syncMode: 'managed', ownerKey: owner, requesterOrigin: origin, revision: 1 };
+        const flow = { ...copy(args), flowId: `flow-${++next}`, syncMode: 'managed', ownerKey: owner, requesterOrigin: copy(requesterOrigin), revision: 1 };
         flows.set(flow.flowId, flow); calls.push({ owner, create: copy(args) }); return copy(flow);
       },
       setWaiting: write('waiting'), finish: write('succeeded'), fail: write('failed'),
       runTask: async args => { calls.push({ owner, runTask: copy(args) }); return { created: true }; },
     };
   };
-  const tasks = { async: { managedFlows: { bindSession: ({ sessionKey }) => binding(sessionKey), fromToolContext: ctx => binding(ctx.sessionKey) } } };
+  const tasks = { async: { managedFlows: { bindSession: ({ sessionKey }) => binding(sessionKey), fromToolContext: ctx => binding(ctx.sessionKey, ctx.deliveryContext) } } };
   return { tasks, flows, calls };
 }
 
@@ -44,21 +46,27 @@ async function flowStoreContract(store) {
   const created = await store.create({ sessionKey: ownerA, deliveryContext: origin }, { goal: 'Compare tools', stateJson });
   assert.equal(created.status, 'waiting'); assert.equal(created.controllerId, FLOW_CONTROLLER);
   assert.equal(created.ownerKey, ownerA); assert.equal(created.revision, 1); assert.deepEqual(created.stateJson, stateJson);
+  assert.equal(created.syncMode, 'managed'); assert.deepEqual(created.requesterOrigin, origin);
   // Owner isolation: another owner neither lists nor reads the Flow.
   assert.deepEqual((await store.list(ownerA)).map(flow => flow.flowId), [created.flowId]);
   assert.deepEqual(await store.list(ownerB), []);
   assert.equal(await store.get(ownerB, created.flowId), undefined);
-  const other = await store.apply(ownerB, created.flowId, 1, { status: 'failed', stateJson });
-  assert.equal(other.applied, false);
+  const other = await store.apply(ownerB, created.flowId, 1, { status: 'failed', stateJson: { ...stateJson, phase: 'foreign' } });
+  assert.equal(other.applied, false); assert.equal(other.code, 'not_found');
+  assert.deepEqual(await store.get(ownerA, created.flowId), created, 'a foreign write changes nothing');
   // Compare-and-set.
   const waiting = await store.apply(ownerA, created.flowId, 1, { status: 'waiting', stateJson: { ...stateJson, phase: 'prepared' }, currentStep: 'prepared', waitJson: { reason: 'prepared' } });
   assert.equal(waiting.applied, true); assert.equal(waiting.flow.revision, 2); assert.equal(waiting.flow.currentStep, 'prepared');
   const stale = await store.apply(ownerA, created.flowId, 1, { status: 'succeeded', stateJson });
   assert.equal(stale.applied, false); assert.equal(stale.code, 'revision_conflict');
   assert.equal((await store.get(ownerA, created.flowId)).stateJson.phase, 'prepared');
-  const done = await store.apply(ownerA, created.flowId, 2, { status: 'succeeded', stateJson: { ...stateJson, phase: 'complete' } });
+  const done = await store.apply(ownerA, created.flowId, 2, { status: 'succeeded', stateJson: { ...stateJson, phase: 'complete' }, endedAt: 1234 });
   assert.equal(done.applied, true); assert.equal(done.flow.status, 'succeeded'); assert.equal(done.flow.revision, 3);
-  await assert.rejects(async () => store.apply(ownerA, created.flowId, 3, { status: 'lost', stateJson }), /status_unsupported/);
+  assert.equal(done.flow.endedAt, 1234); assert.equal(done.flow.waitJson, undefined);
+  // Same-status writes on a terminal Flow (lifecycle receipts) keep the supplied endedAt.
+  const receipt = await store.apply(ownerA, created.flowId, 3, { status: 'succeeded', stateJson: { ...stateJson, phase: 'complete', receipt: 1 }, endedAt: done.flow.endedAt });
+  assert.equal(receipt.applied, true); assert.equal(receipt.flow.endedAt, 1234); assert.equal(receipt.flow.stateJson.receipt, 1);
+  await assert.rejects(store.apply(ownerA, created.flowId, 4, { status: 'lost', stateJson }), /status_unsupported/);
   return created;
 }
 
@@ -71,7 +79,7 @@ test('TaskFlow FlowStore meets the FlowStore contract', async () => {
 
 test('TaskFlow FlowStore forwards exactly the native managed-Flow calls', async () => {
   const native = nativeTasks(), store = createTaskFlowStore(native.tasks);
-  const flow = await store.create({ sessionKey: ownerA }, { goal: 'g', stateJson: { version: 1 } });
+  const flow = await store.create({ sessionKey: ownerA, deliveryContext: origin }, { goal: 'g', stateJson: { version: 1 } });
   assert.deepEqual(native.calls[0], { owner: ownerA, create: { controllerId: 'rein/task-continuation', goal: 'g', status: 'waiting', stateJson: { version: 1 } } });
   // Only the supplied optional keys reach the native writer; an explicit undefined stays present.
   await store.apply(ownerA, flow.flowId, 1, { status: 'waiting', stateJson: {}, currentStep: 'a', waitJson: { reason: 'a' } });
@@ -105,11 +113,20 @@ test('Waker falls back to enqueueSessionEvent when requestHeartbeat is gone', as
   const receipt = waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'rein-continuation-review', deliveryContext: origin, message: 'Review' });
   assert.equal(receipt.id, 'e1');
   assert.deepEqual(sent, [{ text: 'Review', options: { agentId: 'main', sessionKey: ownerA, contextKey: 'rein-continuation-review', deliveryContext: origin } }]);
-  // A refused or failed follow-up is logged and never becomes an unhandled rejection.
+  // A refused or failed follow-up is logged once per wake and never becomes an unhandled rejection.
   system.enqueueSessionEvent = () => ({ id: 'e2', accepted: Promise.resolve({ ok: false, error: 'session missing' }), settled: Promise.reject(Error('run failed')) });
   waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  system.enqueueSessionEvent = () => ({ id: 'e3', accepted: Promise.resolve({ ok: true }), settled: Promise.resolve({ status: 'failed', error: 'model error' }) });
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
+  system.enqueueSessionEvent = () => ({ id: 'e4', accepted: Promise.reject(Error('closed')), settled: Promise.reject(Error('closed')) });
+  waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(warnings.length, 2); assert.match(warnings.join('\n'), /session missing/); assert.match(warnings.join('\n'), /run failed/);
+  assert.equal(warnings.length, 3, warnings.join('\n'));
+  assert.match(warnings[0], /session missing/); assert.match(warnings.join('\n'), /model error/); assert.match(warnings.join('\n'), /closed/);
+  // A synchronous refusal reaches the caller, as on the heartbeat path.
+  system.enqueueSessionEvent = () => { throw Error('agent unknown'); };
+  assert.throws(() => waker.wake({ agentId: 'main', sessionKey: ownerA, contextKey: 'k', message: 'm' }), /agent unknown/);
+  assert.equal(createWaker({}).mode(), 'none');
   // Detection happens per call, so a host that regains heartbeat uses it again.
   const wakes = [];
   Object.assign(system, { enqueueSystemEvent() {}, requestHeartbeat: options => wakes.push(options) });
@@ -156,8 +173,8 @@ test('continuation restart recovery runs through FlowStore and a session-event W
   const source = { sessionKey: ownerA, sessionId: 'source-session', agentId: 'main', channel: 'slack', accountId: 'default', chatId: 'CFIXTURE1', senderId: 'UALICE01' };
   const state = phase => ({ version: 1, source, goal: 'g', criteria: 'c', runtime: 'subagent', scopeRevision: 1, phase,
     createdAt: 1, deadlineAt: 10_000, attempts: [], stopRequested: null, pendingChange: null, report: null });
-  const waiting = await flowStore.create({ sessionKey: ownerA }, { goal: 'g', stateJson: state('ready') });
-  const done = await flowStore.create({ sessionKey: ownerA }, { goal: 'g', stateJson: state('complete') });
+  const waiting = await flowStore.create({ sessionKey: ownerA, deliveryContext: origin }, { goal: 'g', stateJson: state('ready') });
+  const done = await flowStore.create({ sessionKey: ownerA, deliveryContext: origin }, { goal: 'g', stateJson: state('complete') });
   await store.apply(ownerA, done.flowId, 1, { status: 'succeeded', stateJson: state('complete') });
   const make = () => createTaskContinuation({
     config: { channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1' },

@@ -12,14 +12,22 @@ export function createWaker(system, { logger } = {}) {
   return {
     /** Which host path the next wake() would use. */
     mode: () => typeof system?.requestHeartbeat === 'function' ? 'heartbeat'
-      : typeof system?.enqueueSessionEvent === 'function' ? 'session_event' : 'heartbeat',
+      : typeof system?.enqueueSessionEvent === 'function' ? 'session_event' : 'none',
     wake({ agentId, sessionKey, contextKey, deliveryContext, message }) {
       if (typeof system?.requestHeartbeat !== 'function' && typeof system?.enqueueSessionEvent === 'function') {
+        // A synchronous refusal throws to the caller, as the heartbeat path does. Admission and
+        // the woken turn's outcome resolve later; a refusal or failure there is logged once.
         const receipt = system.enqueueSessionEvent(message, { agentId, sessionKey, contextKey, deliveryContext });
-        // The receipt resolves later; a refused or failed follow-up is logged, not thrown.
-        const failed = error => logger?.warn?.(`Continuation wake ${contextKey} for ${sessionKey} not admitted: ${error?.message ?? error}`);
-        settleQuietly(receipt?.accepted?.then?.(result => { if (result && result.ok === false) failed(result.error); }), failed);
-        settleQuietly(receipt?.settled, failed);
+        let reported = false;
+        const failed = reason => {
+          if (reported) return;
+          reported = true;
+          logger?.warn?.(`Continuation wake ${contextKey} for ${sessionKey} did not complete: ${reason?.message ?? reason}`);
+        };
+        settleQuietly(receipt?.accepted?.then?.(result => { if (result?.ok === false) failed(result.error ?? 'not admitted'); }), failed);
+        settleQuietly(receipt?.settled?.then?.(outcome => {
+          if (outcome?.status && outcome.status !== 'completed') failed(outcome.error ?? outcome.status);
+        }), failed);
         return receipt;
       }
       system.enqueueSystemEvent(message, { sessionKey, agentId, contextKey, deliveryContext });

@@ -38,8 +38,8 @@ behaviour is unchanged.
 
 | Adapter | File | Backend today | Contract |
 | --- | --- | --- | --- |
-| FlowStore | `plugins/rein-acp/flow-store.mjs` | native managed TaskFlow | Owner-scoped `create`, `get`, `list`; `apply(owner, flowId, expectedRevision, patch)` compare-and-set write returning `{ applied, code: 'revision_conflict', flow }`; `linkRun` |
-| Waker | `plugins/rein-acp/waker.mjs` | `enqueueSystemEvent` + `requestHeartbeat` | Feature-detected per call. Without `requestHeartbeat` (removed upstream after 2026.9.5) it uses `enqueueSessionEvent` |
+| FlowStore | `plugins/rein-acp/flow-store.mjs` | native managed TaskFlow | Owner-scoped `create`, `get`, `list`; `apply(owner, flowId, expectedRevision, patch)` compare-and-set write returning `{ applied: true, flow }` or `{ applied: false, code }` (`revision_conflict`, `not_found`); `linkRun` |
+| Waker | `plugins/rein-acp/waker.mjs` | `enqueueSystemEvent` + `requestHeartbeat` | Feature-detected per call. Upstream v2026.11.5 removed `requestHeartbeat` and added `enqueueSessionEvent`, which the Waker then uses |
 | RunControl | `plugins/rein-acp/run-control.mjs` | native Tasks runs + `subagent.waitForRun` | Owner- or tool-context-bound `resolve`, `get`, `cancel`; `waitForRun` |
 
 `tests/continuation-adapters.test.mjs` holds the FlowStore contract (owner isolation,
