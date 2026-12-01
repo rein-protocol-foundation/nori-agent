@@ -1,5 +1,27 @@
 # Nori-Agent development, verification and deployment record
 
+## November 30, 2026 (PST) · Restart wake token burn
+
+#282 (tracking #265), owner Claude Opus 5.5. **Restart wake burn fixed and verified; one acceptance item moved to #296.** Each gateway restart was re-waking stale Slack sessions at about 390k prompt tokens per turn: 41.15M wake tokens on November 30 UTC. There were two causes:
+- **(a) Our `rein-acp` continuation `gatewayStart`** woke the owner of every waiting Flow and every terminal Flow carrying a report, on every start.
+- **(b) An OpenClaw 2026.9.5 core bug.** After an ACP `sessions_spawn`, a `sessions_yield` in the same turn puts the run into a requester-yield batch that can never settle (`owner changed before settlement`). All 8 stuck Codex runs did this, and the 10 that did not yield all settled. This is fixed upstream in v2026.9.7 (openclaw#159179). See #285.
+
+**Ops.**
+- 18:12: the main thread stopped the gateway, deleted the 8 stuck `subagent_runs` rows, then restarted it, on the owner's instruction, with no backup.
+- The two stale waiting Flows were cancelled natively with `tasks flow cancel`, and `tasks audit` reports 0 findings.
+- The 18:12 restart, and a docs-only push to `main` at 18:28 that triggered a deploy, still cost about 4.95M and about 2.55M wake tokens.
+
+**PR #284** (`49d285d`, deployed 19:09): terminal Flows never wake on gateway start, and a waiting Flow gets at most one recovery wake and none 24h past its deadline. Two independent reviews approved it, and CI passed 7/7. After the deploy restart (19:08) and a manual restart (19:15), wake turns, model calls and settle failures were all 0.
+
+**PR #291** (`df0a398`, deployed 22:35): a host-owned router `contextTokens` cap applied to every `rein-magpie` model, plus an opt-in rein-acp block on status-only background wakes in the controller agent. Two review rounds approved it, and CI passed 7/7. Live config was applied at 22:36 under the updater lock, with a backup at `config-backups/wake-282-20261201T063607Z`. Exactly 12 keys changed: `contextTokens` 200000 on the 10 models and the router, and `wakeContextLimitTokens` 190000. Restarts at 22:37 and 22:43 each had 0 wake turns, 0 calls, 0 settle failures and 0 guard blocks. `check-token-burn.sh 15` returned OK, and `check-wake-282.sh` returned HEALTHY.
+
+**Not done.**
+- **ACP completion settle (item 2):** PR #289, a stopgap that turned off ACP completion messages, was closed by owner decision. The end-to-end `verify:slack-task-loop` showed it loses the cancelled/old-scope labelling and the managed-announcement tool limits. The real fix is #296, which moves continuation off TaskFlow and then bumps the pin past v2026.9.7; its design is on #296. Until then, a recurrence is caught by the #282 alarms and cleared with stop, delete, start, and #291 bounds the cost.
+- **Upstream:** nothing was filed; it is already fixed upstream.
+- **Separate follow-up:** a docs-only push to `main` deploys and restarts the gateway.
+
+Token usage for this task: input 210,263,343 / cache 208,835,842 (subset of input) / output 394,569 / total 210,657,912, as of 22:50 PST, excluding the final reply. Main thread plus 7 review and research subagents, from the local Claude Code transcript.
+
 ## November 30, 2026 (PST) · Long Gemini tool-call IDs and a per-run budget
 
 #292 (tracking #265, found in #275 acceptance), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #294 was squash-merged as `4a15a78` at 20:39:53 PST after green CI and an independent review. That review found three defects; each was fixed with a test before merge. The updater deployed it with one nori-slack restart at 20:42:19 PST. Upstream report: openclaw/openclaw#209776. See the [acceptance evidence](acceptance-evidence.md#gemini-tool-call-ids-and-per-run-budget--november-30-2026).

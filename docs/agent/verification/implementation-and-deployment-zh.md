@@ -1,5 +1,27 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30（PST）· 重启唤醒烧 token
+
+#282（跟踪 #265），负责人 Claude Opus 5.5。**重启唤醒烧 token 已修复并验证；一项验收转到 #296。** 每次网关重启都会重新叫醒陈旧的 Slack 会话，每轮约 39 万提示 token：11-30（UTC）唤醒共用 41.15M token。根因有两个：
+- **(a) 我们的 `rein-acp` continuation `gatewayStart`**：每次启动都会叫醒所有 waiting Flow 的 owner，以及所有带 report 的已终结 Flow 的 owner。
+- **(b) OpenClaw 2026.9.5 的核心 bug**：ACP `sessions_spawn` 之后，同一轮再调用 `sessions_yield`，run 会进入 requester-yield batch，永远无法结算（`owner changed before settlement`）。卡死的 8 个 Codex run 全都是这种情况，没有 yield 的 10 个都正常结算。上游 v2026.9.7 已修复（openclaw#159179），见 #285。
+
+**运维处理：**
+- 18:12：主线程按 owner 指示停网关、删掉 8 行卡死的 `subagent_runs`，再重启，未备份。
+- 两个陈旧的 waiting Flow 已用原生 `tasks flow cancel` 取消，`tasks audit` 为 0 条发现。
+- 18:12 那次重启，以及 18:28 一次纯文档推送触发的部署，仍分别花了约 4.95M 和约 2.55M 唤醒 token。
+
+**PR #284**（`49d285d`，19:09 部署）：已终结的 Flow 在网关启动时永不唤醒；waiting Flow 最多唤醒一次，超过截止时间 24 小时后不再唤醒。两轮独立评审通过，CI 7/7。部署重启（19:08）和手动重启（19:15）后，唤醒轮次、模型调用、settle 失败均为 0。
+
+**PR #291**（`df0a398`，22:35 部署）：router 新增 host 级 `contextTokens` 上限，作用于每个 `rein-magpie` 模型；rein-acp 新增 opt-in 拦截，针对控制 agent 中只查状态的后台唤醒。两轮评审通过，CI 7/7。22:36 在 updater 锁内改了线上配置，备份在 `config-backups/wake-282-20261201T063607Z`，正好改了 12 个键：10 个模型和 router 的 `contextTokens` 设为 200000，`wakeContextLimitTokens` 设为 190000。22:37 和 22:43 两次重启都是 0 唤醒、0 调用、0 settle 失败、0 次拦截。`check-token-burn.sh 15` 返回 OK，`check-wake-282.sh` 返回 HEALTHY。
+
+**未完成：**
+- **ACP 完成通知结算（第 2 项）**：PR #289（关闭 ACP 完成通知的过渡方案）已按 owner 决定关闭。端到端 `verify:slack-task-loop` 显示，它会丢掉已取消/旧范围标注和托管公告的工具限制。根本修复是 #296：先把 continuation 迁出 TaskFlow，再把 pin 升级到 v2026.9.7 之后，设计见 #296。在此之前若再发生，由 #282 告警发现，按停机、删除、重启处理；#291 限制单次成本。
+- **上游**：上游已修复，未提 issue。
+- **另行跟进**：纯文档推送到 `main` 也会触发部署和网关重启。
+
+Token 用量（本任务）：输入 210,263,343 / 缓存 208,835,842（输入子集）/ 输出 394,569 / 总计 210,657,912；截至 22:50 PST，不含最终回复。统计范围：主线程加 7 个评审和调研子 agent，来源是本地 Claude Code transcript。
+
 ## 2026-11-30（PST）· Gemini 超长工具调用 ID 与单轮预算
 
 #292（跟踪 #265，在 #275 验收中发现），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #294 经 CI 全绿和独立评审后，于 20:39:53 PST squash 合并为 `4a15a78`。评审发现三处问题，均在合并前修复并补了测试。更新器在 20:42:19 PST 重启 nori-slack 一次完成部署。上游报告：openclaw/openclaw#209776。详见[验收证据](acceptance-evidence.md#gemini-tool-call-ids-and-per-run-budget--november-30-2026)。
