@@ -80,6 +80,16 @@ receive the same membership gate. Raw `sessions_history`, `sessions_list`, `sess
 the control tool. Missing current task-loop context fails closed; known host-admitted native
 children/background work retain their admission rather than acquiring a fictional online sender.
 
+**Queued follow-ups (OpenClaw 2026.11.13).** A human message that arrives while the session has an
+active run is queued and runs later as a follow-up turn. That happens, for example, during an ACP
+progress relay turn, or after steering is refused with `model-fallback-changed`. The follow-up keeps
+`trigger: "user"`, no input provenance and its sender. Its `chatId`, however, is the lowercased
+session-key peer (`c0123abcd:thread:<ts>`), and `channelContext` has no `chat`.
+`normalizeQueuedTaskTurn` (task-loop and continuation, every task channel) and the Director map this
+exact shape back to the configured channel ID. They do so only when the session key is exactly that
+channel's Slack session; membership is then checked through `authorize()` as for any human turn.
+Event and `internal_system` turns are never renamed.
+
 Native children/background execution keep native admission and capability inheritance,
 reusing #66. Public SDK session classifiers distinguish native children; classification does
 not grant human control-tool authority. Ordinary chat and existing file/shell/message tools
