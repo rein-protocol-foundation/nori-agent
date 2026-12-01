@@ -158,7 +158,11 @@ try {
     CASE_SLACK_SMALL: ['fixture/openai:medium', true, 'default', 'U0000000001'],
     CASE_SLACK_PREMIUM: ['fixture/claude:high', true, 'default', 'U0000000001'],
     CASE_SLACK_REVOKED: ['fixture/openai:medium', false, 'default', 'U0000000001'] };
-  assert.equal(decisions.length, 7, 'Only unrestricted manual selections bypass Jev');
+  // 2026.11's internal plan-completion follow-ups may consult the decision runtime again;
+  // they are not routed user requests.
+  const routedDecisions = decisions.filter(d => !String(d.state?.currentRequest ?? '').includes('Continue unfinished work from the current results'));
+  assert.equal(routedDecisions.length, 7, `Only unrestricted manual selections bypass Jev; ${decisions.length} total`);
+  assert.ok(!routedDecisions.some(d => String(d.state?.currentRequest ?? '').includes('CASE_SLACK_MANUAL')), 'Manual selection consulted Jev');
   const toolContexts = [];
   for (const [marker, [model, administrator, accountId, senderId]] of Object.entries(expected)) {
     const calls = requests.filter(request => markerFor(request) === marker && !isCompletionCheck(request));
