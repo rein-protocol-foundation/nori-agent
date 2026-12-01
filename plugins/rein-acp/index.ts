@@ -14,6 +14,9 @@ import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirector
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedDevelopmentTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
+import { createTaskFlowStore } from './flow-store.mjs';
+import { createWaker } from './waker.mjs';
+import { createTaskRunControl } from './run-control.mjs';
 
 export default definePluginEntry({
   id: 'rein-acp', name: 'Nori task delegation',
@@ -36,7 +39,10 @@ export default definePluginEntry({
       const readJobs = async () => (await loadCronStore(resolveCronStorePath(api.config.cron?.store))).jobs;
       const scheduling = devChannels.length && scopes.length ? createCronIngress({ channels: scopes,
         developmentChannels: devChannels, requireWorkspaceSource: true, authorize, readJobs }) : undefined;
-      const runtime = createTaskLoop({ config, authorize, tasks: api.runtime.tasks, subagent: api.runtime.subagent,
+      // Native run status/cancel, Flow storage and owner wakes go through adapters so
+      // continuation can move off the native Tasks/TaskFlow runtime without changing callers.
+      const runControl = createTaskRunControl({ tasks: api.runtime.tasks, subagent: api.runtime.subagent });
+      const runtime = createTaskLoop({ config, authorize, runControl,
         agentCreation: config.agentCreationChannelId ? nativeAgentCreation({ stateDir: api.runtime.state.resolveStateDir(), runtimeSource: api.runtimeSource }) : undefined,
         liveConfig: () => api.runtime.config.current(),
         inspectCron: names => inspectCronJobs({ database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
@@ -51,7 +57,8 @@ export default definePluginEntry({
         ? createRetainedSummaries({ stateDir: api.runtime.state.resolveStateDir(), openSqliteWorkerStore,
           backendModuleUrl: retainedSummaryBackendUrlForRuntime(api.runtimeSource) }) : undefined;
       continuation = config.continuation ? createTaskContinuation({ config: { ...config, hostConfig: api.config }, authorize,
-        tasks: api.runtime.tasks, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent.session,
+        flowStore: createTaskFlowStore(api.runtime.tasks), runControl, waker: createWaker(api.runtime.system, { logger: api.logger }),
+        session: api.runtime.agent.session,
         reportTransport: createSlackReportTransport(config.channel), events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
         confirmedReplacement: runtime.confirmedReplacement, logger: api.logger, retainedSummaries }) : undefined;
