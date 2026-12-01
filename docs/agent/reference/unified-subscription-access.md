@@ -710,8 +710,8 @@ unchanged.
 **Per-run budget.** OpenClaw's `tools.loopDetection` blocks repeated identical or no-progress
 calls. It does not stop a model that keeps making different calls. On November 30 (PST) one
 Slack turn made 58 different `exec` calls to debug the error above and used 7.95M tokens. The
-Router therefore counts each run's tool calls in `before_tool_call` (for the compact `tool_call`,
-only its target, which passes the same hook) and its prompt tokens
+Router therefore counts each run's tool calls in `before_tool_call` (a compact `tool_call` counts once,
+whether or not it reaches its target) and its prompt tokens
 (input, cache read and cache write) from each model reply. A run is one inbound message or task
 step; a new message starts with fresh counters.
 

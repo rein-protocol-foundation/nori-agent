@@ -92,7 +92,7 @@ export function budgetBlockReason(reason, budget) {
 /** Per-run counters live on the router's run record and are dropped with it. */
 export function createRunBudget(config, { observe = () => {} } = {}) {
   const limitsFor = agentId => ({ ...config, ...(config.agents?.[agentId] ?? {}) });
-  const createState = () => ({ toolCalls: 0, promptTokens: 0, modelCalls: 0,
+  const createState = () => ({ toolCalls: 0, promptTokens: 0, modelCalls: 0, pendingDispatches: 0,
     frameworkErrorAt: undefined, exhausted: undefined, finalCallsUsed: 0, stopped: false });
   const state = run => run.budget ??= createState();
   const exhaust = (run, reason) => {
@@ -115,14 +115,23 @@ export function createRunBudget(config, { observe = () => {} } = {}) {
           budget.toolCalls - budget.frameworkErrorAt >= limit.toolCallsAfterToolFrameworkError) exhaust(run, 'tool-framework-error');
       }
       if (budget.exhausted) return { block: true, blockReason: budgetBlockReason(budget.exhausted, budget) };
-      // The compact dispatcher's target passes this hook itself; count the target only.
-      if (event?.toolName !== 'tool_call') budget.toolCalls++;
+      // A compact `tool_call` counts once. Its catalog target passes this hook again with an
+      // OpenClaw nested id (`tool_search_code:<parent>:…`); that call uses the dispatch's credit.
+      // Code-mode nested calls have no credit and count individually.
+      const nestedId = String(event?.toolCallId ?? '').startsWith('tool_search_code:');
+      if (nestedId && budget.pendingDispatches > 0) budget.pendingDispatches--;
+      else {
+        budget.toolCalls++;
+        if (event?.toolName === 'tool_call') budget.pendingDispatches++;
+      }
       return undefined;
     },
     /** after_tool_call: remember the first tool-framework failure of the run. */
     afterToolCall(run, event) {
       if (!config.enabled || !run) return;
       const budget = state(run);
+      // A dispatch that failed before reaching its target leaves no credit behind.
+      if (event?.toolName === 'tool_call' && event.error !== undefined && budget.pendingDispatches > 0) budget.pendingDispatches--;
       if (budget.frameworkErrorAt === undefined && isToolFrameworkError(event)) {
         budget.frameworkErrorAt = budget.toolCalls;
         observe({ event: 'tool-framework-error', agentId: run.agentId, toolName: event.toolName, toolCalls: budget.toolCalls });
