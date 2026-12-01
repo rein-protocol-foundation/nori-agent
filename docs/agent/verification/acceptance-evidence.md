@@ -1,5 +1,18 @@
 # Acceptance evidence
 
+## Continuation on OpenClaw 2026.11.13 · December 1, 2026
+
+#296 (tracking #265), owner Claude Opus 5.5. Production has run OpenClaw v2026.11.13 since 02:02 PST, with continuation on the plugin sqlite FlowStore and the native RunControl (#314 via #317). All times are PST. Raw evidence stays on the private host.
+
+| Check | Time | Result |
+|---|---|---|
+| Managed subagent task, lead test account, `#rein-agent-test` | 02:36–02:38 | **Pass.** Flow `b1a45298` completed (`succeeded`) and its Slack receipt was recorded. The native spawn ledger recorded and settled the run. |
+| Stop request sent in a thread while the parent turn was active | 02:39–02:44 | **Failed, token ALERT.** 11.13 ran the request as a queued follow-up turn. In that turn continuation and task-loop refused `rein_continuation stop` and `rein_task status`. The model then self-debugged with `exec`/`read` for about 4 minutes: about 50 calls, 5.35M tokens in 15 min. It was stopped with `sessions.abort`, then the gateway was stopped at 02:44:46. Restart was safe: no waiting Flows, no pending inputs. Recorded on #296. |
+| Queued follow-up authorization after #324 | 03:57–04:05 | **Pass.** A `status` message sent during an active run was queued as a follow-up, and `rein_continuation status` was allowed in that turn (03:59:41). The parent's review then hit two Gemini `provider-error`s, and the test Flow was stopped through `rein_continuation stop` at 04:06. Token check OK. |
+| Late review wake after #351, run by the #282 thread | 07:52–07:58 | **Pass.** One real Codex delegation delivered the result exactly once. The log shows `withdrew 1 pending review wake(s)`, and there were 0 router notices. #344 and #350 are closed. |
+
+**Not covered live:** a model-performed `subagents cancel` on 11.13, which has unit and verifier coverage only. #318's ACP evidence backfill is deferred to the next ACP acceptance.
+
 ## Shared Slack trust and Foundation backend packages · December 1, 2026
 
 #263 (tracking #265), owner Claude Opus 5.5. PR #345 (`e5117b8`) was deployed at 05:50:58 PST. The slot ran 05:52–06:07 PST and all items finished by 05:56. Messages carried the `[验收测试 #263]` prefix. Tool calls were read back from the agents' OCI transcript stores, read-only. Raw evidence stays on the private host.

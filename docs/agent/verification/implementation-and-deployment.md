@@ -1,5 +1,28 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · #296 close-out: continuation off Tasks/TaskFlow, live on OpenClaw 2026.11.13
+
+#296 (tracking #265), owner Claude Opus 5.5. **Done.** Continuation no longer depends on the plugin Tasks/TaskFlow runtime and runs in production on OpenClaw v2026.11.13. Acceptance is in [acceptance evidence](acceptance-evidence.md#continuation-on-openclaw-20261113--december-1-2026).
+
+Merged (PST):
+- #300 adapters (23:50, Nov 30).
+- #307 sqlite FlowStore (00:01). The live switch to `continuation.storage: "sqlite"` happened at 00:09, importing 13 native Flows.
+- #314 native RunControl, model-performed cancel and `plugin` wakes, merged through #317, the 11.13 upgrade (01:50).
+- #318 evidence backfill (04:06).
+- #324 queued follow-up authorization (03:52).
+- #328 Slack task-loop verifier on 11.13 and the restart-resume context cap (05:08).
+- #351 stale review wakes kept silent (07:45).
+- Docs: #315 and #323 (runaway and restart-resume runbook).
+
+**Capability change** (owner-approved): without Tasks, the plugin cannot cancel a run. It records the stop intent, and the model calls the native `subagents cancel <runId>`; `before_tool_call` allows only that run. Upstream request: openclaw/openclaw#209813.
+
+**Follow-ups:**
+- #329: a request steered into a running turn is refused and left unanswered.
+- #330: refused input stays in history; a queued follow-up can run after a stop; also check `deliveryContext.to`.
+- #318's ACP evidence check runs at the next ACP acceptance.
+- On the next OpenClaw bump, re-pin the failing-cancel verifier outcome.
+- Repeated Gemini `provider-error`s get their own issue if they recur.
+
 ## December 1, 2026 (PST) · Silent stale continuation review wakes (#350)
 
 #350 (refs #344, #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live re-acceptance pending.**
