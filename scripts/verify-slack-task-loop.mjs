@@ -177,7 +177,9 @@ try {
   const revokedRead = requests.filter(r => /TASK_LOOP_REVOKED_READ/.test(JSON.stringify(r.messages)));
   assert.ok(revokedRead.every(r => /membership could not be verified/.test(JSON.stringify(r.messages))),
     'every later request that contains the revoked member\'s stored message also contains its refusal notice');
-  console.log(`Q1 cache window: the revoked member's first message is in ${revokedRead.length} later model requests, each with its refusal; change and stop in none.`);
+  // In this scenario the research run is active when the revoked member writes, so the dispatch cache is bypassed
+  // (a message could be steered into that run) and every revoked message is refused before storage.
+  assert.equal(revokedRead.length, 0, 'with a run active the cache is bypassed, so no revoked message is stored');
   assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
   const midturn = e.tools.filter(t => ['tool_call', 'dispatch_action'].includes(t.name) && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
   assert.equal(midturn.length, 2); assert.ok(midturn.every(t => /membership/i.test(t.error ?? '')), JSON.stringify(midturn));

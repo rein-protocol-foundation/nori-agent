@@ -98,22 +98,29 @@ model requests. rein-acp now makes the same membership check earlier, in a `repl
   - **Within 30 seconds of revocation, at most one message enters history, and that turn does not run.**
   - An entry is used once. It is re-armed only when the uncached backstop admits that sender's human
     turn, and a backstop refusal drops it.
-  - The cache is bypassed while the session has an active embedded run
-    (`resolveActiveEmbeddedRunSessionId`). A message could then be steered into that run, which has no
-    `before_agent_run` backstop. An unknown run state counts as active.
+  - The cache is bypassed while the session has an active operation. `resolveActiveEmbeddedRunSessionId`
+    is the SDK alias of `resolveActiveSessionRunId`, and it reports any session-controller operation,
+    including one still being prepared, whatever the runner. A message could then be steered into that
+    run, which has no `before_agent_run` backstop. An unknown state counts as active.
+  - Residual race: a cache hit passes dispatch while no operation is active. Another sender's run is
+    then admitted first, and the message is steered into it, past the backstop. The window is narrow.
+    `dispatchMembershipCache: false` removes it.
   - The guard maps a queued follow-up's context back to its channel itself, for the task loop and the
     Director.
   - The owner was informed of this tradeoff. `dispatchMembershipCache: false` in the plugin config
     switches the cache off.
-- Room history is not filtered. The guard declines `room_event` and bot messages, and participation
-  keeps passive chatter silent. 11.13 can still put other senders' room text into a later prompt:
-  - `InboundHistory` carries up to `channels.slack.historyLimit` messages, default 50 on 11.13
-    (`DEFAULT_GROUP_HISTORY_LIMIT`);
-  - quoted context is governed by `contextVisibility`.
-
-  The repo's files set neither for Slack. The production config is not in the repo, and
-  `config/slack-task-loop.example.json` leaves both unset, so the 11.13 defaults apply. Set
-  `channels.slack.historyLimit: 0` and an allowlist `contextVisibility` to close this path.
+- Room history is not filtered by the guard. It declines `room_event` and bot messages, and
+  participation keeps passive chatter silent. With 11.13's defaults (`channels.slack.historyLimit` 50,
+  `contextVisibility: "all"`), a non-member's channel or thread text still returns as `InboundHistory` or
+  thread context in the next member's turn (`extensions/slack/src/monitor/message-handler/prepare.ts`,
+  `thread.ts`).
+  - `channels.slack.historyLimit: 0` closes this path. 11.13 has no per-channel setting, only the account
+    level.
+  - An allowlist `contextVisibility` does not close it. Without a `channels.slack.channels.<id>.users`
+    list, an empty allowlist allows everyone (`allow-list.ts`).
+  - `config/slack-task-loop.example.json` now sets `historyLimit: 0`. The production config is not in the
+    repo; setting it there is pending the owner's decision ([#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)), and #330's live acceptance depends
+    on it.
 - `before_agent_run` still refuses as the backstop, for example when membership is revoked between
   dispatch and run, or for queued follow-ups.
 
@@ -145,7 +152,7 @@ How a stop is seen. rein-acp detects the stop itself with the same native `isAbo
 mention-stripped text, with no shared state between plugins (#330 Q5):
 - A `before_dispatch` observer at priority 1001, just ahead of rein-run-stop's 1000, never claims. It
   adds a cutoff only for a group Slack message on the configured account, in a task-channel session
-  with an active embedded run and recorded human messages.
+  with an active session operation (any runner) and recorded human messages.
 - It starts the stopper's membership check without delaying the stop.
 - Cutoffs are kept per session, one per stop. A later stop word never replaces or removes an earlier
   one. A cutoff is removed only when its own stopper fails the membership check, or its own message
@@ -153,25 +160,32 @@ mention-stripped text, with no shared state between plugins (#330 Q5):
   the highest priority, for agent dispatch.
 - Native fast abort for command-authorized senders never reaches `before_dispatch` and keeps its native
   cutoff.
-- `hasActiveRun` sees embedded runs only, so a CLI controller never records a cutoff.
 
 Which turns count as queued before the stop. The lowest-priority `reply_dispatch` observer records every
 human task-channel message that reached agent dispatch. On 11.13 a queued message is stored only when its
 own turn is adopted (`queue/lifecycle.ts`), and `before_agent_run`'s history excludes the current turn.
-The gateway probe on December 1, 2026 confirmed both, and that a stored turn carries its Slack message ID
-in `__openclaw.transport.messageId`. So when a turn starts:
-- At every controller turn start, with or without a cutoff, records whose message ID is in that turn's
-  history are consumed. Messages that already ran, or were steered into a run, never match again.
-- The candidates are unconsumed records from the stopped run's busy period and from before a cutoff.
-  The busy period runs from the start of the first run after 30 s of idle, allowing for the trigger
-  message's dispatch-to-run delay. Records older than that never match. That covers records truncated
-  or compacted out of history, and messages the host refused after `reply_dispatch`
-  (`acquireDispatchTurn`).
-- A human turn takes its sender's oldest candidate, because follow-ups drain in order.
-- A collected turn without a sender takes all candidates. It is cancelled if any of them is in scope
-  (fail closed). With the `requester` scope that means it may also carry another member's queued
-  message.
-- The cutoff ends 30 s after the session goes idle, or after 30 minutes.
+The gateway probes on December 1, 2026 confirmed both. They also showed how a stored turn is identified:
+- a direct turn carries its Slack message ID in `__openclaw.transport.messageId`, written in
+  `before_message_write` just before its prompt build;
+- a queued follow-up is written under the host's source-turn hash (`channel-user:v1:…`) instead.
+
+So when a turn starts:
+- At every controller turn start, records whose Slack ID is in that turn's history are consumed.
+  Messages that already ran directly, or were steered into a run, never match again.
+- Every human turn consumes its own record, with or without a cutoff:
+  - the exact record when `before_message_write` gave the turn's Slack ID;
+  - otherwise the sender's oldest, because follow-ups drain in order;
+  - for a same-sender collected prompt (`[Queued messages while agent was busy]`), all of that sender's
+    records;
+  - for a collected turn without a sender, everyone's. Such a turn is cancelled if any of them is in
+    scope (fail closed). With the `requester` scope that means it may also carry another member's
+    queued message.
+- Only records from the stopped run's busy period count. That period runs from the start of the first
+  run after 30 s of idle, allowing for the trigger message's dispatch-to-run delay. Older records never
+  match, which covers records truncated or compacted out of history and messages the host refused after
+  `reply_dispatch` (`acquireDispatchTurn`).
+- A cutoff ends once every record it covers has been consumed, that is, once each queued turn has
+  started. A 6 h cap exists for memory only. There is no idle or 30-minute expiry.
 
 When the verdict is made. On 11.13, `before_prompt_build` runs before `before_agent_run`: embedded
 `attempt-prompt-phase.ts` builds the prompt before the gate, and the CLI runner does the same. So the
@@ -181,9 +195,10 @@ verdict is made in `before_prompt_build`, once per run ID, and an attempt retry 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
 review wake:
-- From `before_prompt_build`, the model sees only the cancellation prompt, gets `toolsAllow: []`, and
-  every tool call is blocked. The prompt asks for exactly 「已被 stop 取消，如仍需要请重发」, or `NO_REPLY`
-  in silent mode.
+- When `before_prompt_build` decides, the model sees only the cancellation prompt and gets
+  `toolsAllow: []`. The prompt asks for exactly 「已被 stop 取消，如仍需要请重发」, or `NO_REPLY` in silent
+  mode. If the prompt hooks are skipped or time out, the model may see the original prompt, but every
+  tool call is still blocked at call time.
 - The reply is enforced in `reply_payload_sending` without depending on a run ID. The first final text
   becomes exactly the notice and everything after it is cancelled; in silent mode everything is
   cancelled. The turn is matched in this order:
@@ -191,15 +206,25 @@ review wake:
   2. otherwise by the cancelled message's ID, which the inbound dispatcher context carries as
      `messageId`;
   3. otherwise, on `routeReply`, which carries the session key and requester but no message ID, by the
-     session's cancelled turn and its requester, until the next turn in that session starts.
+     session's cancelled turn and its requester. This applies only to a reply that names a sender, and
+     only while the cancelled turn runs or within 30 s after it ends, and until the next turn in that
+     session starts.
 - A reply to another message, such as the stop acknowledgement, carries its own message ID and is
-  untouched.
+  untouched. So is a reply without a sender, such as a private command route or a reset reply, and any
+  reply from a run the plugin decided not to cancel.
+- `before_prompt_build` keeps the host's default hook timeout (15 s). A timed-out result is dropped, which
+  would fail open.
 
 Fail closed:
 - The stopper must be a current member. If the check fails, throws or times out, there is no cutoff, so
   nobody cancels others' work unverified.
 - An ambiguous turn is cancelled.
-- Records live in memory only, so a restart drops them.
+- A cutoff lasts until the turns it covers have started, however slow the drain.
+
+Fail-open limits:
+- Records and cutoffs live in memory only, so a gateway restart drops them, and pre-stop queued turns
+  then run.
+- A queued turn that has not started within 6 h (the memory cap) runs.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 
@@ -220,9 +245,8 @@ turns. The Director has no stop cutoff, the same as `main`.
 
 Limits:
 - The Director has no stop cutoff.
-- A CLI controller records no cutoff (`hasActiveRun` sees embedded runs only).
-- If 11.13 ever stored a steered message without its transport ID, the steering sender's next message
-  after the stop would be cancelled with the notice (fail closed).
+- If 11.13 stores a steered message without its Slack ID, the steering sender's next message after the
+  stop is cancelled with the notice once (fail closed).
 - A record whose message 11.13 dropped from the queue during the stopped run's busy period can still
   cancel that sender's next message until the cutoff ends.
 

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createStopCutoff, STOP_CUTOFF_NOTICE, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY, STOP_CUTOFF_IDLE_MS } from '../plugins/rein-acp/stop-cutoff.mjs';
+import { createStopCutoff, STOP_CUTOFF_NOTICE, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY, STOP_CUTOFF_IDLE_MS, STOP_CUTOFF_MAX_MS,
+  STOP_CUTOFF_REPLY_GRACE_MS, COLLECTED_PROMPT_TITLE } from '../plugins/rein-acp/stop-cutoff.mjs';
 import { validateAcpConfig, validateStopCutoff, STOP_CUTOFF_DEFAULTS } from '../plugins/rein-acp/runtime.mjs';
 
 // #330 item 2: human turns queued before "@Nori stop" are cancelled by rein-acp itself. Shapes follow the
@@ -40,9 +41,12 @@ function harness({ options, authorize = async source => members.has(source.sende
      * A turn in the host's order. `ran` lists message IDs already stored in history; `promptBuild: false`
      * skips before_prompt_build (the before_agent_run fallback). Returns whether the turn was cancelled.
      */
-    async turn(runId, senderId, { ran = stored, collected = false, promptBuild = true, trigger = 'user' } = {}) {
+    async turn(runId, senderId, { ran = stored, collected = false, promptBuild = true, trigger = 'user', prompt = 'p', written } = {}) {
       const ctx = { runId, sessionKey, agentId: 'main', trigger, ...(collected ? {} : { senderId }) };
-      const event = { prompt: 'p', messages: ran.map(id => ({ role: 'user', content: 'x', __openclaw: { transport: { channel: 'slack', messageId: id } } })) };
+      const event = { prompt, messages: ran.map(id => ({ role: 'user', content: 'x', __openclaw: { transport: { channel: 'slack', messageId: id } } })) };
+      // 11.13 writes the turn's user message (before_message_write) just before its prompt build.
+      if (written !== undefined) cutoff.messageWritten({ message: { role: 'user', __openclaw: { transport: written ? { messageId: written } : undefined } } },
+        { agentId: 'main', sessionKey });
       if (promptBuild) builds.set(runId, await cutoff.beforePromptBuild(event, ctx));
       const cancelled = await cutoff.beforeAgentRun(event, ctx);
       cutoff.runStarted(ctx);
@@ -269,14 +273,98 @@ test('#330 the stopper must be a current member: refusal, error or timeout means
   assert.equal(await h.turn('run-b', 'UBOB0001'), false, 'a non-native stopper ID never passes');
 });
 
-test('#330 the cutoff ends once the session has been idle, so a lost record cannot cancel a later turn', async () => {
-  const h = harness({ options: { scope: 'session' } });
+test('#330 N4: a cutoff lasts until the turns it covers have started (a slow drain, an idle gap), up to a 6 h memory cap', async () => {
+  const h = harness();
   await h.busy();
-  h.stop('UCAROL01', '1000.040'); h.end('run-c');
-  h.advance(STOP_CUTOFF_IDLE_MS);
-  h.dispatched('UBOB0001', '1000.050');
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  // Bob's 31-minute run is ahead of Alice's queued turn, and the session then sits idle for a minute.
   assert.equal(await h.turn('run-b', 'UBOB0001'), false);
+  h.advance(31 * 60_000); h.end('run-b'); h.advance(60_000);
+  assert.ok(h.cutoff.cutoffFor(sessionKey), 'still covering Alice\'s queued turn');
+  assert.equal(await h.turn('run-a', 'UALICE01'), true);
+  // Every record it covered has been consumed: the cutoff ends.
   assert.equal(h.cutoff.cutoffFor(sessionKey), undefined);
+  h.dispatched('UALICE01', '1000.050');
+  assert.equal(await h.turn('run-a2', 'UALICE01'), false, 'Alice\'s resend runs');
+  // The memory cap.
+  const capped = harness();
+  await capped.busy();
+  capped.stop('UALICE01', '1000.040'); capped.end('run-c');
+  capped.advance(STOP_CUTOFF_MAX_MS);
+  assert.equal(await capped.turn('run-a', 'UALICE01'), false);
+  assert.equal(capped.cutoff.cutoffFor(sessionKey), undefined);
+});
+
+test('#330 N1: the routeReply fallback needs a sender, and ends with the cancelled run plus a short grace', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  assert.equal(await h.turn('run-a', 'UALICE01'), true);
+  // A private command route or a reset reply: no runId, no message ID, no sender. Never touched.
+  for (const ctx of [{ sessionKey, channelId: 'slack', conversationId: 'user:UALICE01' }, { sessionKey, channelId: 'slack' }])
+    assert.equal(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'Session reset.' }, sessionKey }, ctx), undefined);
+  // The cancelled turn's own routeReply (with its requester) is enforced while it runs and briefly after.
+  h.end('run-a');
+  h.advance(STOP_CUTOFF_REPLY_GRACE_MS - 1_000);
+  assert.deepEqual(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'x' }, sessionKey }, { sessionKey, senderId: 'UALICE01' }),
+    { payload: { text: STOP_CUTOFF_NOTICE } });
+  h.advance(2_000);
+  assert.equal(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'later answer' }, sessionKey }, { sessionKey, senderId: 'UALICE01' }), undefined,
+    'after the grace a routeReply is no longer the cancelled turn\'s');
+});
+
+test('#330 N2: a runId the plugin does not know falls back to the message ID; a run decided not cancelled is never touched', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  assert.equal(await h.turn('run-b', 'UBOB0001'), false);
+  assert.equal(await h.turn('run-a', 'UALICE01'), true);
+  // An unknown runId (another host run id for the same reply) with the cancelled message's ID: enforced.
+  assert.deepEqual(h.cutoff.replyPayloadSending({ runId: 'host-run-9', kind: 'final', payload: { text: 'x' }, sessionKey }, { messageId: '1000.030', sessionKey }),
+    { payload: { text: STOP_CUTOFF_NOTICE } });
+  // Bob's run was decided not cancelled: even a message ID that matched would not touch it.
+  assert.equal(h.cutoff.replyPayloadSending({ runId: 'run-b', kind: 'final', payload: { text: 'Bob' }, sessionKey }, { messageId: '1000.030', sessionKey }), undefined);
+});
+
+test('#330 N2: the turn\'s actual message ID (written by the host before prompt build) beats the oldest-candidate guess', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040');
+  h.dispatched('UALICE01', '1000.050');
+  h.end('run-c');
+  // The host runs Alice's post-stop 1000.050 as a direct turn first and writes its Slack ID: it runs.
+  assert.equal(await h.turn('run-a2', 'UALICE01', { written: '1000.050' }), false);
+  // Her pre-stop 1000.030 then runs as a queued follow-up (written under a source-turn hash): cancelled.
+  assert.equal(await h.turn('run-a1', 'UALICE01', { written: 'channel-user:v1:abc' }), true);
+  // The override is keyed on that record's own message ID.
+  assert.deepEqual(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'x' }, sessionKey }, { messageId: '1000.030', sessionKey }),
+    { payload: { text: STOP_CUTOFF_NOTICE } });
+  assert.equal(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'y' }, sessionKey }, { messageId: '1000.050', sessionKey }), undefined);
+});
+
+test('#330 N3: a same-sender collected prompt takes all of that sender\'s queued records, so the resend runs', async () => {
+  const h = harness();
+  h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
+  h.dispatched('UALICE01', '1000.020'); h.dispatched('UALICE01', '1000.030');
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  // 11.13 collects Alice's two queued messages into one turn that keeps her as sender.
+  assert.equal(await h.turn('run-a', 'UALICE01', { prompt: `${COLLECTED_PROMPT_TITLE}\n---\nQueued #1\nchange it\n---\nQueued #2\nand this` }), true);
+  h.dispatched('UALICE01', '1000.050');
+  assert.equal(await h.turn('run-a2', 'UALICE01'), false, 'her post-stop resend is not mistaken for the second queued message');
+});
+
+test('#330 every human turn consumes its record even without a cutoff (queued turns are stored under a hash, not the Slack ID)', async () => {
+  const h = harness({ options: { scope: 'session' } });
+  h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
+  // Bob's message queues, runs (no stop yet) and is stored under a source-turn hash, so history never shows 1000.020.
+  h.dispatched('UBOB0001', '1000.020'); h.end('run-c');
+  assert.equal(await h.turn('run-b', 'UBOB0001', { written: 'channel-user:v1:def' }), false);
+  // Later in the same busy period Alice stops while Bob's new message is queued.
+  h.dispatched('UBOB0001', '1000.030');
+  h.stop('UALICE01', '1000.040'); h.end('run-b');
+  assert.equal(await h.turn('run-b2', 'UBOB0001'), true, 'the queued 1000.030 is the one cancelled');
+  h.dispatched('UBOB0001', '1000.050');
+  assert.equal(await h.turn('run-b3', 'UBOB0001'), false, 'and Bob\'s resend runs');
 });
 
 test('#330 index.ts wires the stop cutoff ahead of rein-run-stop, in prompt build first, with one reply hook', () => {
@@ -296,6 +384,12 @@ test('#330 index.ts wires the stop cutoff ahead of rein-run-stop, in prompt buil
     /isAbortRequestText: text => isAbortRequestText\(text\)/, /stopCutoff\.runEnded\(ctx\); \}\);/])
     assert.match(source, pattern);
   assert.equal([...source.matchAll(/api\.on\('reply_payload_sending'/g)].length, 1);
+  // The turn's written Slack ID is only noted (sync, never changes or blocks the write).
+  assert.match(source, /api\.on\('before_message_write', \(event, ctx\) => \{ stopCutoff\.messageWritten\(event, ctx\); \}\);/);
+  // N5: the task-loop prompt build keeps the host's default timeout (15 s): a dropped result would fail open.
+  const promptBuild = source.slice(source.indexOf("api.on('before_prompt_build', async (event, ctx) => {"));
+  assert.match(promptBuild.slice(0, promptBuild.indexOf("api.on('before_message_write'")), /\n      \}\);\n/);
+  assert.doesNotMatch(promptBuild.slice(0, promptBuild.indexOf("api.on('before_message_write'")), /timeoutMs/);
   // No state is shared with rein-run-stop: rein-acp never imports from it.
   assert.doesNotMatch(source, /from '[^']*rein-run-stop/);
 });

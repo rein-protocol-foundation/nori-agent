@@ -10,7 +10,7 @@
 - `before_prompt_build` 修改、转录改写和待处理输入撤回都不可行：前者只改单次分发的副本，后两者是宿主内部接口。
 - 排队的后续消息仅在其自身轮次被采纳时才存储（`queue/lifecycle.ts`）。
 - `before_agent_run` 的历史不含当前轮次；已存储的轮次在 `__openclaw.transport.messageId` 中带有 Slack 消息 ID。
-- 没有任何钩子能看到当前轮次的消息 ID：嵌入式运行器的 `before_prompt_build` 只有 `prompt` 和 `messages`。
+- 嵌入式运行器的 `before_prompt_build` 只有 `prompt` 和 `messages`，看不到当前轮次的消息 ID。第二轮评审的探针发现：直接轮次在 `before_message_write` 中可见其消息 ID；排队的后续消息则以宿主的源轮次哈希写入。
 
 改动：
 - **条目 1：存储前拒绝。**
@@ -52,7 +52,7 @@
    - 回复的强制改写不依赖 runId：有 runId 时按 runId；否则按被取消消息的 ID（入站 `messageId`）；在 `routeReply` 上则按会话中被取消的轮次及其请求人。
    - 测试按宿主顺序调用钩子。
 2. **已修复：截断按会话、按每次停止分别保存。** 截断只在其停止者未通过成员校验，或其自身消息未被认领时才删除。新增测试覆盖：成员停止后，又有非成员停止词和未被认领的停止词。
-3. **已修复：缓存不会把消息带进正在运行的轮次。** 会话有活动嵌入式运行时绕过缓存；缓存项只用一次，只由兜底准入的轮次重新生效，被兜底拒绝的轮次会清除它。撤销后 30 秒内最多一条消息进历史，这一轮不会运行。
+3. **已修复：缓存不会把消息带进正在运行的轮次。** 会话有活动操作时绕过缓存；缓存项只用一次，只由兜底准入的轮次重新生效，被兜底拒绝的轮次会清除它。撤销后 30 秒内最多一条消息进历史，这一轮不会运行。
 4. **已修复：过期记录不会被误匹配。**
    - 每个控制器轮次开始时，消耗历史中已出现的记录。
    - 候选限定在被停止运行的忙碌期内：从空闲 30 秒算起，并为触发消息的延迟留出余量。
@@ -62,7 +62,7 @@
 8. **已写入文档：**
    - continuation 通过控制器 agent 覆盖；
    - Director 没有停止截断；
-   - CLI 控制器不会记录截断，因为 `hasActiveRun` 只能看到嵌入式运行。
+   - （第二轮评审更正：`resolveActiveEmbeddedRunSessionId` 会报告任何会话控制器操作，因此 CLI 控制器同样会记录截断。）
 9. **已修复：** 停止识别的 `reply_dispatch` 观察器增加 `eligibleDispatchKinds: ['agent']`。
 
 另修复：`tests/restart-resume-gates.test.mjs` 中一个脆弱的源码形态测试，它在第一个 `});` 之后的固定窗口内查找。
@@ -73,7 +73,30 @@
 - `pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。
 - `tests/stop-cutoff.test.mjs` 现有 14 个测试，`tests/dispatch-guard.test.mjs` 现有 11 个。
 
+第二轮评审（`98e7a00` 已批准；非阻塞修复，11:00–11:16 PST）。网关探针（验证脚手架，11:09 PST，之后已移除）显示两点：直接轮次的 Slack ID 在其提示词构建前于 `before_message_write` 中可见；排队的后续消息以宿主的 `channel-user:v1:` 源轮次哈希写入，无法由 Slack ts 复现。
+- **N1，已修复。** `routeReply` 兜底匹配要求有发送者，并在被取消的运行结束 30 秒后失效。测试覆盖私有命令路由、重置回复和宽限期。
+- **N2，已修复。** 未知 runId 回退到按消息 ID 匹配；判定为不取消的运行从不受影响。宿主提供时，裁决使用 `before_message_write` 给出的实际 Slack ID，改写也以该记录为键。两者都有测试。
+- **N3，已修复。** 同一发送者的合并提示词（`[Queued messages while agent was busy]`）取走该发送者的全部记录，因此其重发照常运行。有测试。
+- **N4，已修复。**
+  - 截断只在其覆盖的记录全部消耗后才结束，另有 6 小时内存上限；30 秒空闲与 30 分钟到期已移除。
+  - 每个人工轮次即使没有截断也消耗自己的记录，因为排队轮次在历史中的条目是哈希。
+  - 重启与上限记为放行（fail-open）限制。
+  - 测试覆盖 31 分钟的排队消化加 1 分钟空闲间隔，以及上限。
+- **N5，已修复。** 任务循环的 `before_prompt_build` 沿用宿主默认的 15 秒超时，源码测试会检查。
+- **N6，文档与配置。**
+  - 11.13 默认值（`historyLimit` 50、`contextVisibility: "all"`）会把非成员文字带回下一个成员轮次。
+  - `channels.slack.historyLimit: 0` 可关闭该路径，但只能在账号层级设置；没有 users 列表时，allowlist 形式的 `contextVisibility` 放行所有人。
+  - `config/slack-task-loop.example.json` 已设为 `historyLimit: 0`。
+  - 生产环境也需相同设置，#330 的真实环境验收依赖于此，待负责人决定（后续 issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)）。
+- **N7，已在文档中修正。** `resolveActiveEmbeddedRunSessionId` 是 `resolveActiveSessionRunId` 的别名，会报告任何会话控制器操作，包括准备中的操作。已删除"CLI 不记录截断"的说法。
+- **N8，已写入文档。** 剩余的缓存竞态：没有活动操作时命中缓存，随后另一发送者的运行先被准入，该消息被转入其中。补救办法为 `dispatchMembershipCache: false`。
+- **验证脚本。** 现断言被撤销成员的消息出现在 0 个之后的请求中，因为运行处于活动状态、缓存被绕过。可选的空闲会话网关场景未添加，因为在该脚手架上成本不低。
+- **文档准确性。** 提示词钩子被跳过时，模型可能看到原始提示词，但每个工具在调用时仍会被拦截。
+
+验证：11:14–11:16 PST。`pnpm check` 通过；`pnpm test`：2224 个测试，2192 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 19 个测试。变基到 `main` `d4adb38`（#370，仅文档）后，四项验证于 11:17–11:18 PST 重跑，结果相同。
+
 待办：
+- 生产环境设置 `channels.slack.historyLimit: 0`，待负责人决定（后续 issue [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)）；#330 的真实环境验收依赖于此；
 - 真实环境验收：非成员文字不进入之后的轮次，`@Nori stop` 后排队的修改被取消；
 - Director 的上游请求 [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147)（Q4）。
 

@@ -169,7 +169,10 @@ export default definePluginEntry({
         // A stale continuation review wake (#350) also narrows the tool surface to none.
         return extra ? { ...base, ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
           prependContext: [base?.prependContext, extra.prependContext].filter(Boolean).join('\n') } : base;
-      }, { timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 2000 });
+      });
+      // #330: the user turn 11.13 writes just before a turn's prompt build carries its Slack ID (direct turns);
+      // the stop cutoff only notes it and never changes or blocks the write.
+      api.on('before_message_write', (event, ctx) => { stopCutoff.messageWritten(event, ctx); });
       api.on('before_tool_call', async (event, ctx) => {
         const stopped = stopCutoff.beforeToolCall(ctx);
         if (stopped) return stopped;

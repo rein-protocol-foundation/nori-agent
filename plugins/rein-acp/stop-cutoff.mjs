@@ -20,18 +20,24 @@
 // stored only when its own turn is adopted, and turn history excludes the current turn, so:
 // - at every controller turn start, records whose Slack message ID (__openclaw.transport.messageId) is in
 //   that turn's history are consumed: they already ran, or were steered into a run;
-// - candidates are unconsumed records dispatched in the stopped run's busy period (since the session was
-//   last idle for 30 s, allowing the first message's dispatch-to-run latency) and before a cutoff, so older
-//   records lost to history truncation, or refused by the host after reply_dispatch, cannot match;
-// - a human turn takes its sender's oldest candidate (follow-ups drain in order); a collected turn without
-//   a sender (queue/drain.ts) takes them all and is cancelled if any of them is in scope (fail closed).
+// - every human turn consumes its own record, cutoff or not: the exact record when before_message_write saw
+//   the turn's Slack ID (a direct turn; 11.13 writes a queued follow-up under the host's source-turn hash
+//   instead), otherwise the sender's oldest (follow-ups drain in order). A same-sender collected prompt takes
+//   all of that sender's records; a collected turn without a sender (queue/drain.ts) takes everyone's;
+// - only records dispatched in the stopped run's busy period (since the session was last idle for 30 s,
+//   allowing the first message's dispatch-to-run latency) count, so older records lost to history
+//   truncation, or refused by the host after reply_dispatch, cannot match;
+// - a turn is cancelled if a record it took is covered by a verified cutoff in scope (fail closed for a
+//   collected turn). A cutoff ends once every record it covers is consumed, or at a 6 h memory cap.
 //
 // When: on 11.13 before_prompt_build runs before before_agent_run (embedded attempt-prompt-phase.ts and the
 // CLI runner alike), so the verdict is made in before_prompt_build, once per runId (an attempt retry gets the
 // same verdict), with before_agent_run as the fallback. A cancelled turn gets toolsAllow [] and every tool
 // call blocked, plus the cancellation prompt. Its reply is enforced in reply_payload_sending without relying
 // on a runId: by runId when the host passes one, otherwise by the cancelled message's ID (inbound dispatcher
-// context) or, on routeReply (sessionKey and requester, no message ID), by the session's cancelled turn.
+// context) or, on routeReply (sessionKey and requester, no message ID), by the session's cancelled turn and
+// requester while it runs and for 30 s after. A reply without a sender, or from a run decided not cancelled,
+// is never touched.
 // A before_agent_run block would post "Your message could not be sent" on 11.13, so the turn is not blocked.
 //
 // Options (plugin config `stopCutoff`, validated in runtime.mjs; defaults are the owner's #330 Q2/Q3 decision):
@@ -43,17 +49,20 @@
 //
 // Fail closed: a cutoff applies only when its stopper is a current member (a failed, thrown or timed-out
 // check removes that cutoff alone); an ambiguous turn is cancelled. Identity comes only from host fields.
-// Only embedded runs are visible to hasActiveRun, so a CLI controller records no cutoff. Records are
-// memory-only: a restart drops them.
+// Fail-open limits: a restart drops every record and cutoff (memory only); the 6 h cap ends a cutoff whose
+// queued turns have not started by then.
 import { DEVELOPMENT_AUTH_TIMEOUT_MS, developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { taskChannels, STOP_CUTOFF_DEFAULTS } from './runtime.mjs';
 
 export const STOP_CUTOFF_PRIORITY = 1001;
 export const STOP_SEEN_PRIORITY = 10_000;
 export const STOP_CUTOFF_IDLE_MS = 30_000;
-export const STOP_CUTOFF_MAX_MS = 30 * 60_000;
+// Hard cap for memory only: a cutoff otherwise ends once every record it covers has been consumed.
+export const STOP_CUTOFF_MAX_MS = 6 * 3_600_000;
+export const STOP_CUTOFF_REPLY_GRACE_MS = 30_000;
+export const COLLECTED_PROMPT_TITLE = '[Queued messages while agent was busy]';
 export const STOP_CUTOFF_NOTICE = '已被 stop 取消，如仍需要请重发';
-const KEEP_MS = 3_600_000;
+const KEEP_MS = STOP_CUTOFF_MAX_MS;
 const BUSY_START_SLACK_MS = DEVELOPMENT_AUTH_TIMEOUT_MS + 5_000;
 const CANCELLED = 'This message was sent before a stop in this thread, so it is cancelled and must not be acted on. Do not call any tool.';
 const PROMPTS = {
@@ -87,7 +96,7 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
   const channels = taskChannels(config), channelIds = channels.map(channel => channel.channelId);
   // records: sessionKey -> dispatched human messages; cutoffs: sessionKey -> every live stop (never replaced).
   const records = new Map(), cutoffs = new Map(), verdicts = new Map(), cancelled = new Map(), byMessage = new Map(), awaitingReply = new Map();
-  const active = new Map(), idle = new Map(), floors = new Map();
+  const active = new Map(), idle = new Map(), floors = new Map(), lastWrite = new Map();
   let seq = 0;
   const log = (phase, fields) => logger?.info?.(`rein_acp_stop_cutoff ${JSON.stringify({ phase, ...fields })}`);
   const prune = now => {
@@ -96,7 +105,7 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
       if (live.length) records.set(sessionKey, live); else records.delete(sessionKey);
     }
     for (const map of [verdicts, cancelled, byMessage]) for (const [key, value] of map) if (now - value.at >= KEEP_MS) map.delete(key);
-    for (const [key, value] of awaitingReply) if (now - value.at >= KEEP_MS) awaitingReply.delete(key);
+    for (const [key, value] of awaitingReply) if (now - value.at >= KEEP_MS || (value.until !== undefined && now >= value.until)) awaitingReply.delete(key);
   };
   const removeCutoff = (sessionKey, cutoff, reason) => {
     const list = cutoffs.get(sessionKey);
@@ -116,34 +125,49 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
       ]);
     } catch { return false; } finally { clearTimeout(timer); }
   };
+  const covered = (item, cutoff) => item.seq < cutoff.seq && item.seq > cutoff.floor;
+  // A cutoff ends once every record it covers has been consumed (each queued turn has started), or at the
+  // memory cap. No idle or 30-minute expiry: a slow drain must not let a pre-stop turn run.
   const liveCutoffs = (sessionKey, now) => {
-    const idleAt = idle.get(sessionKey)?.at;
-    for (const cutoff of [...(cutoffs.get(sessionKey) ?? [])])
-      if (now - cutoff.at >= STOP_CUTOFF_MAX_MS || (idleAt !== undefined && idleAt >= cutoff.at && now - idleAt >= STOP_CUTOFF_IDLE_MS))
-        removeCutoff(sessionKey, cutoff, 'expired');
+    const list = records.get(sessionKey) ?? [];
+    for (const cutoff of [...(cutoffs.get(sessionKey) ?? [])]) {
+      if (now - cutoff.at >= STOP_CUTOFF_MAX_MS) removeCutoff(sessionKey, cutoff, 'memory_cap');
+      else if (!list.some(item => !item.consumed && covered(item, cutoff))) removeCutoff(sessionKey, cutoff, 'drained');
+    }
     return cutoffs.get(sessionKey) ?? [];
   };
   async function verdict(event, ctx) {
     const sessionKey = ctx.sessionKey, now = clock();
     prune(now);
-    // Every controller turn start: records already in history ran or were steered; they never match again.
+    // Every controller turn start: records whose Slack ID is in history ran or were steered; they never match again.
+    // (11.13 stores a queued follow-up under the host's source-turn hash instead, so those are consumed below.)
     const stored = storedMessageIds(event?.messages), list = records.get(sessionKey) ?? [];
     for (const item of list) if (!item.consumed && item.ids.some(id => stored.has(id))) item.consumed = true;
+    // The user turn 11.13 wrote just before this prompt build, when it carries the Slack ID (a direct turn).
+    const written = lastWrite.get(sessionKey);
+    lastWrite.delete(sessionKey);
     // A new turn in the session: an earlier cancelled turn's reply (routeReply, no runId) is no longer awaited.
     if (awaitingReply.get(sessionKey)?.runId !== ctx.runId) awaitingReply.delete(sessionKey);
     const human = humanShaped(ctx), collected = collectedTurn(ctx);
-    const live = liveCutoffs(sessionKey, now);
-    if ((!human && !collected) || !live.length) return false;
+    if (!human && !collected) return false;
+    // Every human turn consumes its own record, cutoff or not: the exact one when the host wrote its Slack ID,
+    // otherwise the sender's oldest (follow-ups drain in order). A same-sender collected prompt
+    // (queue/drain.ts) carries all of that sender's queued messages; a mixed collected turn carries everyone's.
+    const floor = floors.get(sessionKey) ?? 0, open = list.filter(item => !item.consumed && item.seq > floor);
+    const exact = human && written?.id ? open.find(item => item.senderId === ctx.senderId && item.ids.includes(written.id)) : undefined;
+    const sameSenderCollected = human && typeof event?.prompt === 'string' && event.prompt.trimStart().startsWith(COLLECTED_PROMPT_TITLE);
+    const own = open.filter(item => item.senderId === ctx.senderId);
+    const taken = collected ? open : exact ? [exact] : sameSenderCollected ? own : own.slice(0, 1);
+    for (const item of taken) item.consumed = true;
+    const live = cutoffs.get(sessionKey) ?? [];
+    if (!live.length || !taken.length) { liveCutoffs(sessionKey, now); return false; }
     const valid = [];
     for (const [index, ok] of (await Promise.all(live.map(cutoff => cutoff.member))).entries()) if (ok) valid.push(live[index]);
-    if (!valid.length) return false;
-    const covers = item => valid.some(cutoff => item.seq < cutoff.seq && item.seq > cutoff.floor);
-    const pending = list.filter(item => !item.consumed && covers(item));
-    const taken = human ? pending.filter(item => item.senderId === ctx.senderId).slice(0, 1) : pending;
-    for (const item of taken) item.consumed = true;
-    const inScope = item => valid.some(cutoff => item.seq < cutoff.seq && item.seq > cutoff.floor &&
+    const inScope = item => valid.some(cutoff => covered(item, cutoff) &&
       (options.scope === 'session' || (options.scope === 'requester' && item.senderId === cutoff.stopper)));
-    if (!taken.some(inScope)) return false;
+    const cancel = taken.some(inScope);
+    liveCutoffs(sessionKey, now);
+    if (!cancel) return false;
     const run = { runId: ctx.runId, sessionKey, at: now, mode: options.cancelledTurn, replied: false,
       senderIds: new Set(taken.map(item => item.senderId)), messageIds: taken.flatMap(item => item.ids) };
     cancelled.set(ctx.runId, run);
@@ -156,7 +180,11 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
   const decide = (event, ctx) => {
     if (typeof ctx?.sessionKey !== 'string' || typeof ctx.runId !== 'string') return Promise.resolve(false);
     let entry = verdicts.get(ctx.runId);
-    if (!entry) { entry = { at: clock(), result: verdict(event, ctx).catch(() => false) }; verdicts.set(ctx.runId, entry); }
+    if (!entry) {
+      entry = { at: clock() };
+      entry.result = verdict(event, ctx).catch(() => false).then(value => { entry.value = value; return value; });
+      verdicts.set(ctx.runId, entry);
+    }
     return entry.result;
   };
   const enforce = (run, event) => {
@@ -224,15 +252,26 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     },
     /** reply_payload_sending: the cancelled turn's reply is exactly the notice (or dropped), with or without a runId. */
     replyPayloadSending(event, ctx) {
-      const runId = event?.runId ?? ctx?.runId;
-      let run;
-      if (runId) run = cancelled.get(runId);
-      else if (ctx?.messageId) run = byMessage.get(ctx.messageId);
-      else {
+      const runId = event?.runId ?? ctx?.runId, messageId = ctx?.messageId;
+      // A run this plugin decided not to cancel is never touched.
+      if (runId && verdicts.get(runId)?.value === false) return;
+      let run = runId ? cancelled.get(runId) : undefined;
+      if (run && messageId) byMessage.set(messageId, run);
+      run ??= messageId ? byMessage.get(messageId) : undefined;
+      // routeReply carries the session and requester but no message ID: only a reply with a sender, while the
+      // cancelled turn runs or within a short delivery grace after it ends.
+      if (!run && !runId && !messageId && ctx?.senderId) {
         const waiting = awaitingReply.get(event?.sessionKey ?? ctx?.sessionKey);
-        if (waiting && (!ctx?.senderId || waiting.senderIds.has(ctx.senderId))) run = waiting;
+        if (waiting && waiting.senderIds.has(ctx.senderId) && (waiting.until === undefined || clock() < waiting.until)) run = waiting;
       }
       return run ? enforce(run, event) : undefined;
+    },
+    /** before_message_write (sync, never changes the write): the user turn 11.13 is about to run in this session. */
+    messageWritten(event, ctx) {
+      const message = event?.message, sessionKey = ctx?.sessionKey ?? event?.sessionKey;
+      if (message?.role !== 'user' || typeof sessionKey !== 'string' || !records.has(sessionKey)) return;
+      const id = message.__openclaw?.transport?.messageId;
+      lastWrite.set(sessionKey, { id: typeof id === 'string' && id ? id : undefined });
     },
     runStarted(ctx) {
       if (typeof ctx?.runId !== 'string' || typeof ctx.sessionKey !== 'string') return;
@@ -248,6 +287,9 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
       idle.delete(ctx.sessionKey);
     },
     runEnded(ctx) {
+      // The cancelled turn's routeReply may still be delivered briefly after it ends; then it is no longer awaited.
+      const waiting = awaitingReply.get(ctx?.sessionKey);
+      if (waiting?.runId === ctx?.runId) waiting.until = clock() + STOP_CUTOFF_REPLY_GRACE_MS;
       const set = active.get(ctx?.sessionKey);
       if (!set?.delete(ctx.runId)) return;
       if (!set.size) { active.delete(ctx.sessionKey); idle.set(ctx.sessionKey, { at: clock(), seq }); }
