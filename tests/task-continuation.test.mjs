@@ -491,6 +491,21 @@ test('restart recovery wakes each durable Flow state once across repeated gatewa
   assert.ok(events[1].text.includes(prepared.flowId));
 });
 
+test('a marked Flow whose deadline passes is woken once more to enforce the runtime bound', async () => {
+  const f = fixture(), events = [];
+  f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };
+  await f.restart(); const prepared = await f.prepare();
+  await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(events.length, 1);
+  const deadline = f.flows.get(prepared.flowId).stateJson.deadlineAt;
+  f.dependencies.clock = () => deadline + 1;
+  for (let start = 0; start < 3; start++) { await f.restart(); await f.runtime.gatewayStart({}, {}); }
+  assert.equal(events.length, 2);
+  // The owner's status call then enforces the bound through normal reconciliation.
+  const status = (await f.call({ action: 'status', flow: prepared.flowId }));
+  assert.equal(status.stopRequested?.reason, 'deadline');
+});
+
 test('restart recovery skips Flows past the recovery window but status still reports them', async () => {
   const f = fixture(), events = [];
   f.dependencies.system = { enqueueSystemEvent: (text, ctx) => events.push({ text, ctx }), requestHeartbeat() {} };

@@ -22,14 +22,17 @@ const last = state => state.attempts.at(-1);
 // most once per durable state, and never once its report or deadline is older
 // than this window; status and the prompt inventory still list every Flow.
 const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
-const recoveryWakeKey = flow => {
+const recoveryWakeKey = (flow, now) => {
   const state = flow.stateJson, attempt = state.attempts?.at(-1);
+  // Passing the deadline changes no stored field, but the owner must still
+  // reconcile once to enforce the runtime bound.
+  const pastDeadline = !terminalFlow(flow) && Number.isFinite(state.deadlineAt) && now >= state.deadlineAt;
   return digest([flow.status, state.phase, state.scopeRevision, state.report?.at ?? null, state.report?.outcome ?? null,
-    state.stopRequested?.at ?? null, attempt?.runId ?? null, attempt?.phase ?? null, attempt?.settlement?.key ?? null]);
+    state.stopRequested?.at ?? null, attempt?.runId ?? null, attempt?.phase ?? null, attempt?.settlement?.key ?? null, pastDeadline]);
 };
 const recoveryWakeDue = (flow, now) => {
   const state = flow.stateJson;
-  if (state.recoveryWake?.key === recoveryWakeKey(flow)) return false;
+  if (state.recoveryWake?.key === recoveryWakeKey(flow, now)) return false;
   // A late reconciliation can rewrite report.at long after the bounded run ended.
   const since = Math.min(state.report?.at ?? Infinity, state.deadlineAt ?? Infinity);
   return !(Number.isFinite(since) && now - since > RECOVERY_WAKE_WINDOW_MS);
@@ -109,7 +112,8 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   const markRecoveryWake = async flow => {
     const mode = flow.status === 'waiting' ? 'setWaiting' : flow.status === 'succeeded' ? 'finish' : flow.status === 'failed' ? 'fail' : undefined;
     if (!mode) return;
-    const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { key: recoveryWakeKey(flow), at: clock() } };
+    const now = clock();
+    const stateJson = { ...structuredClone(flow.stateJson), recoveryWake: { key: recoveryWakeKey(flow, now), at: now } };
     try {
       const changed = await flowsFor(flow.ownerKey)[mode]({ flowId: flow.flowId, expectedRevision: flow.revision, stateJson,
         ...(mode === 'setWaiting' ? { currentStep: flow.currentStep, waitJson: flow.waitJson } : { endedAt: flow.endedAt }) });

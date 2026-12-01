@@ -87,6 +87,9 @@ is not established by the public evidence available here.
 Restart recovery is bounded (#282). Before waking an owner, startup saves `stateJson.recoveryWake`
 with a digest of the Flow's recovery-relevant state, using the same-status native mutation. Later
 starts skip any Flow whose saved digest still matches, so repeated restarts wake each state once.
+For a non-terminal Flow, the digest also records whether the deadline has passed. A Flow marked
+before its deadline is therefore woken once more after the deadline, so the owner's `status` call
+can enforce the runtime bound.
 Startup also skips Flows whose report or deadline, whichever is earlier, is more than 24 hours old.
 A late reconciliation can rewrite `report.at` long after a bounded run ended, which is why the
 earlier timestamp counts. Status and the prompt inventory still list every visible Flow, so the
