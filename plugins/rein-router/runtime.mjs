@@ -4,7 +4,7 @@ import { usageIdentity, nativeUsageIdentity } from './usage-limits.mjs';
 import { validateRouterConfig, selectRoute, describeRoute, isRestrictedRoute } from './policy.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from './slack-development.mjs';
 import { assertLarkDevelopmentRuntime, isLarkDevelopmentSession, larkDevelopmentSource, larkDevelopmentTool } from './lark-development.mjs';
-import { wrapQuotaErrors, normalizeIncludedQuotaError } from './quota.mjs';
+import { wrapQuotaErrors, normalizeQuotaWindowError } from './quota.mjs';
 import { createGatewayRequestHeaders, readGatewayHeaderEvidence, readGatewayRouteEvidence, readGatewayMemberIdentity, readGatewayAuthenticationScope } from './provenance.mjs';
 import { normalizeUpstreamAuthenticationError } from './upstream-errors.mjs';
 
@@ -573,7 +573,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
             }
             return finalPayload;
           } }), async message => {
-            const quota = normalizeIncludedQuotaError(message);
+            const quota = normalizeQuotaWindowError(message);
             let authScope = snapshot.authScope;
             if (message?.stopReason === 'error' && !authScope &&
                 ([401, 403].includes(message.status) || ['401', '403'].includes(message.errorCode) ||

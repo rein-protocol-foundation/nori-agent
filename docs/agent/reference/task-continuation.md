@@ -80,9 +80,30 @@ The user accepts a combined reply within the same native owner/audience. Every p
 remain represented with its identity, scope, result and gaps; thread is a preferred reply route,
 not a separate owner boundary. The adapter does not claim each original thread received the
 combined answer. It never marks a report delivered from `agent_end`. Completed, stopped and limited
-reports remain `pending_or_uncertain` and are included in restart recovery while native retention
-keeps them. This offers at-least-once replay and can repeat reports; exactly-once parent delivery
-is not established by the public evidence available here.
+reports remain `pending_or_uncertain`. Since #282 they are not replayed by restart recovery (see
+below); status and the prompt inventory keep listing them while native retention keeps the Flow.
+Exactly-once parent delivery is not established by the public evidence available here.
+
+Restart recovery is bounded (#282, owner decision 2026-12-01).
+- Only `waiting` Flows are considered. Terminal Flows (succeeded, failed, cancelled or lost)
+  never wake their owner on gateway start, whatever their age or report. Startup cost therefore stays flat as completed Flows accumulate.
+- A waiting Flow gets at most one recovery wake in its lifetime. Before the wake, startup saves
+  `stateJson.recoveryWake = {at}` through the same-status `setWaiting` mutation, and later starts
+  skip any marked Flow.
+- A never-recovered waiting Flow whose deadline is more than 24 hours old is not woken.
+- If the marker cannot be saved, the failure is logged and the wake still happens. The window
+  bounds any repeats.
+- `status` and the prompt inventory still list every visible Flow, so the owner's next turn
+  reconciles deadlines, late results and terminal reports. Terminal reports are no longer
+  replayed after a restart.
+- The marker refreshes the Flow's `updatedAt`, so native `tasks audit` reports `stale_waiting`
+  later for that Flow.
+- Startup no longer retries opt-in summary retention for terminal Flows. A failed retention is
+  retried by the next authorized `status` call while native retention keeps the Flow.
+
+Before this change, every waiting Flow and every terminal Flow that still carried a report woke
+its owner on every gateway start. On 2026-12-01, five stale owner sessions cost about 4.9M tokens
+on a single restart.
 
 ## Remaining native limitations
 
@@ -358,3 +379,55 @@ assignment reusable after correction. Unknown native errors and missing receipts
 retry. M1 permits tools for a verified current continuation attempt; stopped, changed,
 expired, foreign and unauthorized attempts retain report-only handling. These checks do not
 establish exactly-once external effects or final Slack delivery; live evidence is separate.
+
+### Receipt-gated Slack reports · 2026-11-29
+
+For managed Slack tasks, the parent supplies the user-facing text in the terminal
+review's `finalReply` field. Internal review evidence stays in the Flow. The
+controller persists the reviewed text, a report UUID and the captured destination
+before posting. A successful review stays waiting until Slack returns a channel
+and message timestamp, or the controller finds the matching bot message in Slack.
+A blocked review keeps its blocked outcome after the report is delivered.
+
+On an explicit thread rejection the controller saves a top-level route for the
+same channel before posting. A timeout leaves the attempted route and UUID in
+the Flow. Startup and periodic reconciliation read Slack replies or channel
+history, checking the workspace, author, route and report identity. Incomplete
+history or a missing match leaves the report waiting. Automatic recovery never
+relaunches the child.
+
+Slack responses fall into four classes:
+
+- A receipt with the channel and message timestamp settles the report.
+- A request that never reached Slack is retried after 60 seconds. This covers a
+  missing token, DNS failure and a refused connection.
+- A definite refusal is saved as rejected. This covers an HTTP 4xx other than 429
+  and any `ok:false` error except the four below.
+- `fatal_error`, `internal_error`, `service_unavailable`, `request_timeout`, an
+  HTTP 5xx or a lost response may mean that Slack accepted the post. Only history
+  reconciliation runs after one of these.
+
+A human turn has two exits from a waiting report. `retry_delivery` resends after a
+rejection, or after recovery could not confirm the first post. In the second case
+the original message may already be visible. The user checks the thread first, and
+the call must pass `acceptDuplicateRisk: true`. A resend still requires the original
+requester's current authority. `stop` is available to any authorized member, even
+after the requester has lost access. It closes the Flow without another send. The Flow fails with phase
+`report_unconfirmed`, keeps the reviewed text and shows delivery
+`unconfirmed_closed`. A report awaiting its receipt never wakes the owner's model
+on gateway start.
+
+The bot token needs `chat:write`, plus `channels:history` for public channels or
+`groups:history` for private channels. Recovery uses `auth.test`, and
+`conversations.replies` or `conversations.history`. A missing history scope keeps
+the report waiting until a human chooses one of the exits above.
+
+A receipt that arrives while another writer changes the Flow is saved on the
+latest revision, as long as the report identity still matches.
+
+Run `node scripts/verify-acp-settlement.mjs --slack-report-restart` to exercise
+two real local Gateway processes with synthetic Slack. The first receives a
+thread rejection and loses the channel acknowledgement. The second reads the
+existing message and settles the durable Flow. This contract covers the reviewed
+text of managed Slack continuations. Ordinary native announcements, attachments
+and previously terminal records keep their existing delivery paths.

@@ -1,5 +1,20 @@
 # Nori-Agent development, verification and deployment record
 
+## November 30, 2026 (PST) · Quota exhaustion no longer holds a turn on the same model
+
+#281 (tracking #265), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #286 was squash-merged as `0c1507e` at 19:24:36 PST after independent reviews and green CI. It was the first merge after the #284 freeze lifted. The updater deployed it with one nori-slack restart at 19:27:06 PST; [acceptance evidence](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026).
+
+Cause: when a member is out of its allowance, Magpie answers 429 with a `Retry-After` set to the end of its rest. Neither rein-router's included-quota rule nor OpenClaw's long-window rule matched Bailian's "token-plan 1-month quota has been exhausted". With no model fallback configured, OpenClaw waited out that floor on the same model, 28–49 minutes that afternoon (PST), until the 630-second lane timed out. Turns then ended with no reply: the first `command_lane_task_timeout` in the gateway log is at 14:31:52 PST; #281 dates the outage from about 14:42 PST.
+
+Change: `plugins/rein-router/quota.mjs` recognizes Token Plan allowance exhaustion. It also presents any other 429 with a `Retry-After` above 60 seconds, or Magpie's out-of-allowance annotation without one, as a usage-limit window. OpenClaw then skips the same-model wait and runs the Router's `fallbackRoutes`. With none configured, the turn fails within seconds with the normalized notice. Short throttles, 402s and any message with OpenClaw's billing evidence keep native handling; an upstream-corpus guard checks the billing case. Routing ownership and the #280 revert condition are in [unified subscription access](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion).
+
+Checks:
+- Full local suite: 1679 passed, 0 failed, against built upstream `4a11f89e`. `scripts/check.mjs` passed.
+- `tests/subscription-quota-native.test.mjs` runs the pinned OpenClaw classifier and retry controller. The live November 30 error reproduces `delayMs=2969000` unpatched. With the fix, the retry is declined in under 1 second, with or without a configured fallback. A 2-second throttle still retries after 2000 ms.
+- Live probe on OCI, 18:33 PST: run under the updater lock, with a temporary Magpie key scoped to `bailian-token-plan/deepseek-v4.1-flash` (removed afterwards; key set matched the backup). OpenClaw's own transport got a 429 from live Magpie in 653 ms: `Retry-After: 912416 seconds`, until December 11 08:00 PST. Unpatched, the controller would wait 912416000 ms. With the fix it declined in 0 ms, as `rate_limit`.
+
+Remaining: revert #280's `general` and `research` stopgap only after the Token Plan resets (2026-12-11 08:00 PST) and a live Bailian reply succeeds, or once the owner approves a `fallbackRoutes` entry. #281 owns that revert.
+
 ## December 1, 2026 · Model catalog refresh: Gemini 3.8 Flash quick, GPT 6.2 code
 
 Issue #280 (tracking #265), owner Claude Opus 5.5. The repository owner decided on December 1 at 01:33 UTC that Magpie owns routing, so this task adds no OpenClaw fallbacks. Quota-exhaustion handling, Magpie failover and the stopgap revert moved to #281. This entry records only the catalog refresh. The earlier stopgap (01:36–01:54 UTC: `general`, `research` and `quick` to Gemini 3.8 Flash, temporary paid usage for `nori-community`, `director-control` to `rein-magpie/general`) and its Slack and Lark checks are recorded in the [#280 stopgap comment](https://github.com/rein-protocol-foundation/nori-agent/issues/280).
@@ -1759,3 +1774,25 @@ Implemented Nori rendering for recognized typed chat notices, Discord realtime v
 SA2-TASK · Owner Codex. Deployed the opt-in route from PR #147. A retained plugin operation prevented hot reload. A service restart loaded the validated config, and a fresh trusted Slack request completed binding. Existing Slack execution identities were preserved. The two dedicated Codex runs and parent review completed the 94-task Linear acceptance. The credential binding and project remain in place.
 
 SA2 #200 · November 22, 2026. Owner Codex. The optional review-store source loads at Router registration. Combined local checks for #199 and #200 passed 1,661 tests with five opt-in skips. Production Slack rollout and restoration are pending merge and deployment.
+
+### 2026-11-27 — Slack background task completion
+
+SA-M1 · Codex. Fixed the native spawn argument override for managed and interactive Slack task runs. The normal Gateway regression passed with synthetic Slack. The thread-rejection regression reproduced the missing channel fallback on OpenClaw 4a11f89e84. Next step is the [upstream delivery change](../reference/slack-task-loop.md#slack-completion-delivery-after-a-background-task). Production rollout and live acceptance remain pending.
+
+2026-11-29 · SA-M2 · Codex implemented receipt-gated managed Slack reports. Local controller tests and the two-Gateway synthetic restart probe passed. Rollout and real Slack receipt verification are pending.
+
+### 2026-11-30 PST — Receipt-gated Slack reports deployed (#275)
+
+SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
+- **Rebase and review.** #275 was rebased onto #284 and #286. Three independent Claude reviews ran. They found:
+  - three blocking stuck-report cases in round one;
+  - one blocking case in round two: no exit once the requester lost access;
+  - no blocking issues in round three.
+
+  Every blocking finding was fixed with a regression test. Deferred non-blocking items are listed on the PR: unbounded 60 s history polling, the startup ordering of report settles, a stop/post overlap across two instances, N5–N7 and N10.
+- **Local checks.** 110 targeted tests passed. `verify-acp-settlement` passed, including `--slack-report-restart`, and so did `verify-slack-task-loop` and `check.mjs`. `--reject-completion-thread` still reproduces the documented upstream gap for unmanaged tasks.
+- **CI and merge.** All seven checks passed on `76f47dd`. The admin squash merge landed at 19:42 PST as `a866b94`.
+- **Deploy.** It completed at 19:46 PST: one `nori-slack` restart, Gateway ready, `rein-acp` loaded. The checks after the restart found no wake turns, no settle-wake failures and an OK token check.
+- **Configuration.** No migration was needed. The bot token, workspace and the `chat:write`, `channels:history` and `groups:history` scopes were already present.
+- **Live acceptance: blocked.** At 19:47 PST a test request in `#rein-agent-test` reached `rein_continuation` through `tool_call` on the Gemini `general` route. Gemini tool-call IDs of 3–8k characters exceeded OpenClaw's 1,024-character `parentToolCallId` limit, and the call failed. The model then looped on `exec` for 7.95M tokens until a thread `stop` ended it at 19:54 PST. No Flow or report was created. Tracked in #292.
+- **Next.** Rerun live acceptance once #292 is resolved or the route changes.

@@ -1,5 +1,20 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-11-30（PST）· 额度用尽不再把一轮对话卡在同一模型上
+
+#281（跟踪 #265），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #286 经独立评审、CI 全绿后，于 19:24:36 PST squash 合并为 `0c1507e`，是 #284 解冻后的第一个合并。更新器在 19:27:06 PST 重启 nori-slack 一次完成部署；详见[验收证据](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026)。
+
+原因：某个成员额度用尽后，Magpie 返回 429，`Retry-After` 设为它自己休息结束的时间。百炼的报错是 "token-plan 1-month quota has been exhausted"，rein-router 的包含额度规则和 OpenClaw 的长窗口规则都没匹配上。没有配置模型回退时，OpenClaw 会原地等这个时长再重试同一模型（11-30 下午 PST 是 28–49 分钟），直到 630 秒的 lane 超时。之后的对话都没有回复：网关日志里第一次 `command_lane_task_timeout` 出现在 14:31:52 PST，#281 把故障记为约 14:42 PST 开始。
+
+改动：`plugins/rein-router/quota.mjs` 识别 Token Plan 额度用尽。其他 429 只要 `Retry-After` 超过 60 秒，或者带有 Magpie 的额度休息标注但没有 `Retry-After`，也标为用量限制窗口。这样 OpenClaw 不再原地等待，直接走 Router 的 `fallbackRoutes`；没有配置回退时，几秒内给出归一化后的提示。短时限流、402，以及带有 OpenClaw 计费特征的报错都保持原生处理；计费这一类另有上游计费语料测试兜底。路由归属以及 #280 何时回滚，见[统一订阅接入](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion)。
+
+验证：
+- 本地完整测试：1679 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
+- `tests/subscription-quota-native.test.mjs` 用锁定版本的 OpenClaw 分类器和重试控制器来跑。把 11-30 的线上报错原样输入，未修复时复现 `delayMs=2969000`；修复后不到 1 秒就拒绝重试，配不配回退都一样。2 秒的短时限流仍在 2000 ms 后重试。
+- OCI 线上探测（18:33 PST）：在更新器锁内进行，临时 Magpie key 只开放 `bailian-token-plan/deepseek-v4.1-flash`，用完已删除，key 列表与备份一致。OpenClaw 自带的传输层从线上 Magpie 拿到 429，用时 653 ms，`Retry-After: 912416 seconds`（到 12-11 08:00 PST）。未修复时控制器会等 912416000 ms；修复后 0 ms 拒绝重试，原因为 `rate_limit`。
+
+剩余事项：#280 临时改路由（`general`、`research`）要等 Token Plan 重置（2026-12-11 08:00 PST）且百炼线上回复成功后再回滚，或等 owner 批准一条 `fallbackRoutes` 回退。回滚由 #281 负责。
+
 ## 2026-12-01 · 模型目录刷新：quick 用 Gemini 3.8 Flash，code 用 GPT 6.2
 
 Issue #280（跟踪 #265），负责人 Claude Opus 5.5。仓库 owner 于 12 月 1 日 01:33 UTC 决定路由由 Magpie 负责，所以本任务不加 OpenClaw fallback。额度用尽的处理、Magpie 切换和临时切换的回退都移到了 #281。本条只记录模型目录刷新。更早的临时切换（01:36–01:54 UTC：`general`、`research`、`quick` 改为 Gemini 3.8 Flash，`nori-community` 临时允许付费，`director-control` 改为 `rein-magpie/general`）以及当时的 Slack、Lark 验证，记录在 [#280 临时切换评论](https://github.com/rein-protocol-foundation/nori-agent/issues/280)。
@@ -1250,3 +1265,20 @@ SA-OPS-01 / SA-M1。Codex 在 OCI 独立 Gateway 用模拟 Slack 创建和调整
 SA2-TASK · 负责人 Codex。PR #147 已部署。插件有尚未释放的操作，热重载失败；服务重启加载已验证的配置后，由可信 Slack 请求完成首次绑定。其他 Slack 频道沿用原执行身份。两轮专用 Codex 执行及 Nori 父级复核完成了 94 条 Linear 任务验收，项目及绑定已保留。
 
 SA2 #200 · 2026-11-22。负责人 Codex。Router 注册时可读取已推广的单范围策略。#199 和 #200 合并验证时本地通过 1,661 项，按配置跳过 5 项。待 PR 合并部署后，在线上 Slack 核对生效版本、行为和回滚。
+
+### 2026-11-27 — Slack 后台子任务最终答复
+
+SA-M1 · Codex。修正了托管任务和 Slack 交互任务启动原生子任务时的参数覆盖。使用模拟 Slack 的本地 Gateway 已验证结论发回原线程。线程拒收用例在 OpenClaw 4a11f89e84 上复现了频道补发缺失。[上游改动提案](../reference/slack-task-loop.md#slack-completion-delivery-after-a-background-task)记录了持久化投递队列需要支持的回退操作。生产部署和真实 Slack 验收待进行。
+
+2026-11-29 · SA-M2 · Codex 为 Slack 托管任务加入最终报告回执。控制器回归和两个本地 Gateway 进程的强制重启测试通过，Slack 使用模拟服务。生产发布和真实 Slack 回执验收待进行。
+
+### 2026-11-30 PST — Slack 报告回执上线（#275）
+
+SA-M2 · 负责人 Claude Opus 5.5（High），由 #265 协调。
+- **变基与评审。** #275 已变基到 #284、#286 之后，共做了三轮 Claude 独立评审。第一轮发现 3 个阻塞问题，都是报告卡住的情形；第二轮发现 1 个，请求人失去权限后报告无法退出；第三轮没有阻塞问题。所有阻塞问题均已修复并补了回归测试。不阻塞的遗留项记在 PR 上。
+- **本地检查。** 110 项定向测试通过；`verify-acp-settlement`（含 `--slack-report-restart`）、`verify-slack-task-loop` 和 `check.mjs` 均通过。
+- **CI 与合并。** `76f47dd` 上 7 项检查全部通过。19:42 PST 以 admin 方式 squash 合并为 `a866b94`。
+- **部署。** 19:46 PST 部署完成。nori-slack 重启 1 次，Gateway 就绪。重启后没有唤醒，token 检查正常。
+- **线上配置。** 无需迁移。机器人 token、工作区和所需权限都已具备。
+- **线上验收：受阻。** 19:47 PST，测试请求在 Gemini `general` 路由上经 `tool_call` 调用 `rein_continuation`。Gemini 生成的 tool-call ID 长 3–8k 字符，超过 OpenClaw 对 `parentToolCallId` 的 1,024 字符上限，调用失败。模型随后反复用 `exec` 排查，消耗 7.95M token，19:54 PST 在线程里发送 stop 后停止。没有创建 Flow，也没有发出报告。见 #292。
+- **下一步。** #292 解决或路由调整后，重新做线上验收。
