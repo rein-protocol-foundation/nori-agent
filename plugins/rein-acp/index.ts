@@ -16,6 +16,7 @@ import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
 import { createWakeGuard } from './wake-guard.mjs';
 import { createTaskFlowStore } from './flow-store.mjs';
+import { createSqliteFlowStore, flowStoreBackendUrlForRuntime } from './flow-store-sqlite.mjs';
 import { createWaker } from './waker.mjs';
 import { createTaskRunControl } from './run-control.mjs';
 
@@ -58,7 +59,14 @@ export default definePluginEntry({
         ? createRetainedSummaries({ stateDir: api.runtime.state.resolveStateDir(), openSqliteWorkerStore,
           backendModuleUrl: retainedSummaryBackendUrlForRuntime(api.runtimeSource) }) : undefined;
       continuation = config.continuation ? createTaskContinuation({ config: { ...config, hostConfig: api.config }, authorize,
-        flowStore: createTaskFlowStore(api.runtime.tasks), runControl, waker: createWaker(api.runtime.system, { logger: api.logger }),
+        flowStore: config.continuation.storage === 'sqlite'
+          ? createSqliteFlowStore({ stateDir: api.runtime.state.resolveStateDir(), openSqliteWorkerStore,
+            backendModuleUrl: flowStoreBackendUrlForRuntime(api.runtimeSource), logger: api.logger,
+            // One-time copy of existing native continuation Flows, while the native runtime still exists.
+            importFrom: api.runtime.tasks?.async?.managedFlows ? { store: createTaskFlowStore(api.runtime.tasks),
+              owners: () => api.runtime.agent.session.listSessionEntries({ agentId: config.channel.agentId, readOnly: true })
+                .map(row => row.sessionKey) } : { unavailable: true } })
+          : createTaskFlowStore(api.runtime.tasks), runControl, waker: createWaker(api.runtime.system, { logger: api.logger }),
         session: api.runtime.agent.session,
         reportTransport: createSlackReportTransport(config.channel), events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
