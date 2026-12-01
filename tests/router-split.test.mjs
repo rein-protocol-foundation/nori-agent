@@ -265,3 +265,43 @@ test('a console publish leaves a denied split plugin denied, unlisted and withou
   assert.equal(published.plugins.entries[SCHEDULING_PLUGIN_ID], undefined);
   assert.ok(published.plugins.entries[PARTICIPATION_PLUGIN_ID], 'the other split plugin is still derived');
 });
+
+test('after scheduling refuses every channel, a run admitted earlier keeps its per-thread cron restriction (review C3)', async t => {
+  const { default: schedulingEntry } = await import('../plugins/rein-slack-scheduling/index.ts');
+  // A synthetic Slack API: the bot sees a public member channel whose members include the sender.
+  const realFetch = globalThis.fetch;
+  process.env.FIXTURE_SLACK_TOKEN = 'xoxb-fixture-token';
+  t.after(() => { globalThis.fetch = realFetch; delete process.env.FIXTURE_SLACK_TOKEN; });
+  globalThis.fetch = async url => {
+    const method = String(url).split('/').at(-1);
+    const body = method === 'auth.test' ? { ok: true, team_id: 'TFIXTURE1', user_id: 'UBOT00001', bot_id: 'BBOT00001' }
+      : method === 'conversations.info' ? { ok: true, channel: { id: 'CPUBLIC01', context_team_id: 'TFIXTURE1', is_private: false, is_channel: true,
+        is_member: true, is_archived: false, is_im: false, is_mpim: false } }
+      : { ok: true, members: ['UALICE01'] };
+    return Response.json(body);
+  };
+  const scope = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: '*', agentId: 'main', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' };
+  // CPUBLIC01 is admitted by the Slack wildcard, not configured explicitly.
+  const base = { channels: { slack: { channels: { '*': { enabled: true } } } }, agents: { list: [{ id: 'main' }] },
+    plugins: { allow: [SCHEDULING_PLUGIN_ID], entries: { [SCHEDULING_PLUGIN_ID]: { enabled: true, hooks: { allowConversationAccess: true },
+      config: { enabled: true, scheduleInPublicChannels: true, trustedSlackChannels: [scope] } } } } };
+  let current = base;
+  const hooks = {};
+  const warnings = [];
+  schedulingEntry.register({ config: base, pluginConfig: base.plugins.entries[SCHEDULING_PLUGIN_ID].config,
+    runtime: { config: { current: () => current } }, logger: { info() {}, warn: message => warnings.push(message) },
+    lifecycle: { onDispose() {} }, on: (name, handler) => { hooks[name] ??= handler; } });
+  const ctx = { runId: 'r1', agentId: 'main', sessionId: 's1', sessionKey: 'agent:main:slack:channel:cpublic01:thread:1.1',
+    channel: 'slack', trigger: 'user', accountId: 'default', senderId: 'UALICE01', chatId: 'CPUBLIC01' };
+  assert.equal(await hooks.before_agent_run({}, ctx), undefined, 'a verified member is admitted and the run observed');
+  const tool = { runId: 'r1', agentId: 'main', sessionId: 's1', sessionKey: ctx.sessionKey, channelId: 'channel:CPUBLIC01',
+    requester: { channel: 'slack', accountId: 'default', senderId: 'UALICE01' } };
+  const other = action => ({ toolName: 'cron', toolCallId: action, params: { action, jobId: 'other-job' } });
+  assert.equal((await hooks.before_tool_call(other('remove'), tool))?.block, true, 'another thread\'s job is refused while trusted');
+  // A public Discord binding to the trusted agent now fails the live host check for this plugin's own channels.
+  current = { ...base, bindings: [{ agentId: 'main', match: { channel: 'discord' } }], channels: { ...base.channels, discord: { enabled: true } } };
+  for (const action of ['list', 'get', 'remove', 'run', 'add', 'update'])
+    assert.equal((await hooks.before_tool_call({ ...other(action), toolCallId: `${action}-2`, params: { ...other(action).params, job: { name: 'x' } } }, tool))?.block, true,
+      `${action} stays refused after the configuration is refused`);
+  assert.ok(warnings.some(message => message.startsWith('rein_slack_scheduling_channels_refused')));
+});
