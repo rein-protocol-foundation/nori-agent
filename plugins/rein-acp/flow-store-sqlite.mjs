@@ -80,7 +80,8 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
         if (flow.controllerId === FLOW_CONTROLLER && flow.syncMode === 'managed' && flow.ownerKey === owner) flows.push(flow);
     const result = await raw('import', { flows, owners: owners.length, marker: TASKFLOW_IMPORT_MARKER,
       now: clock(), retentionMs: FLOW_RETENTION_MS });
-    logger?.[result.malformed ? 'warn' : 'info']?.(`Continuation FlowStore imported native TaskFlow rows: ${result.imported} imported, ${result.existing} already present, ${result.expired} past retention, ${result.malformed} malformed (left in TaskFlow), from ${owners.length} owner sessions.`);
+    // No owner sessions means nothing could be read; that is worth a warning, as malformed rows are.
+    logger?.[result.malformed || !owners.length ? 'warn' : 'info']?.(`Continuation FlowStore imported native TaskFlow rows: ${result.imported} imported, ${result.existing} already present, ${result.expired} past retention, ${result.malformed} malformed (left in TaskFlow), from ${owners.length} owner sessions.`);
   }
   // Every operation waits for the one-time import, so no caller sees a partial store.
   // A failed import is retried by the next operation; nothing is served until it succeeds.

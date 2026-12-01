@@ -106,7 +106,9 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
               flow.stateJson == null || typeof flow.stateJson !== 'object' || !Number.isFinite(flow.createdAt)) { malformed++; continue; }
           const expiresAt = expiry(flow.status, flow.endedAt, flow.updatedAt ?? flow.createdAt, input.retentionMs);
           if (expiresAt != null && expiresAt <= input.now) { expired++; continue; }
-          if (put(flow, 'taskflow_import', input.retentionMs)) imported++; else existing++;
+          // A row SQLite refuses (a non-text goal, a NaN time) fails only its own statement,
+          // not the transaction: count it and keep importing the others.
+          try { if (put(flow, 'taskflow_import', input.retentionMs)) imported++; else existing++; } catch { malformed++; }
         }
         db.prepare(`INSERT INTO meta VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
           .run(input.marker, JSON.stringify({ at: input.now, imported, existing, expired, malformed, owners: input.owners }));
