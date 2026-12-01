@@ -1,5 +1,23 @@
 # Acceptance evidence
 
+## Continuation on the plugin sqlite FlowStore · December 1, 2026
+
+#296 PR-2 (#307, merged as `24b5ca6`, deployed by the updater at 00:04 PST). Owner Claude Opus 5.5. **Live cutover and acceptance passed.** All times are PST.
+
+| Step | Time | Evidence |
+| --- | --- | --- |
+| Token check before the switch (15 min) | 00:08 | `STATUS=OK`, 0 calls |
+| Config switch under `update.lock` | 00:08:52–00:09:04 | Backup `/var/lib/nori-updater/config-backups/continuation-sqlite-296-20261201T080852Z`. A JSON comparison showed `plugins.entries.rein-acp.config.continuation.storage` as the only change. nori-slack restarted and was ready at 00:09:58. |
+| One-time import | 00:10:01 | Log: `13 imported, 0 already present, 0 past retention, 0 malformed (left in TaskFlow), from 105 owner sessions`. This matches the native `flow_runs` rows for controller `rein/task-continuation` (6 cancelled, 3 failed, 4 succeeded, all inside retention). A 14th native row has no controller and is not a continuation Flow. Native rows are unchanged. |
+| `[验收测试 #296]` from the lead test account in `#rein-agent-test` (`C0C4L0YN814`): a small subagent task through `rein_continuation` | 00:11:36 → 00:13:44 | A new sqlite row (`origin=plugin`) went through prepared → running → review → complete and ended `succeeded` at revision 9. Slack report receipt ts `1796112819.225209`, `report.delivery=delivered`. #306 cancelled the reviewing run's duplicate reply ("reply cancelled; its managed Slack report owns the answer"). |
+| Restart under `update.lock` | 00:14:08 → ready 00:14:47 | The completed Flow did not wake: `recoveryWake` absent, revision still 9, no recovery-wake log line. |
+| `check-wake-282.sh` | 00:15 | `STATUS=HEALTHY`, `settle_wake_failed=0`, `wake_turns=0` |
+| `check-token-burn.sh 15` | 00:15 | `STATUS=OK`: 18 calls, 669,621 tokens, all `gemini-3.8-flash`, no prompt over 150k |
+
+**Rollback:** copy the backup's `openclaw.json` back under the lock and restart. Flows created after the switch (at this point only the acceptance Flow) are then not visible under `taskflow`; see [task continuation](../reference/task-continuation.md#plugin-owned-sqlite-flowstore).
+
+**Not covered:** cancellation and stop on the sqlite store were not exercised live; on 9.5 they still use the native Tasks runtime. Run control without Tasks (PR #314) is still under review.
+
 ## Gemini tool-call IDs and per-run budget · November 30, 2026
 
 #292, owner Claude Opus 5.5. **Live acceptance passed.**

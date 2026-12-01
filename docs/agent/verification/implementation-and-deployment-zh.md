@@ -2,7 +2,7 @@
 
 ## 2026-11-30（PST）· continuation 改用插件自有的 sqlite FlowStore
 
-#296 PR-2（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开，部署、线上切换和验收待完成。** 基于 PR-1 的适配层。
+#296 PR-2（跟踪 #265），负责人 Claude Opus 5.5。**12-01 00:01 PST 合并为 `24b5ca6`，00:04 PST 部署。00:08–00:15 PST 完成线上切换（`storage: "sqlite"`），验收通过；**详见[验收证据](acceptance-evidence.md#continuation-on-the-plugin-sqlite-flowstore--december-1-2026)。基于 PR-1 的适配层。
 
 改动：设置 `continuation.storage: "sqlite"` 后，continuation 的 Flow 通过公开的 `sqlite-runtime` worker 存进 `<stateDir>/rein-acp/continuation.sqlite`。存储自带 `revision` 列，在同一个 `BEGIN IMMEDIATE` 事务里做比较和写入。字段规则、列表顺序和终态 Flow 的 7 天保留期都与原生 TaskFlow 一致。第一次操作前，它会把现有的原生 continuation Flow 导入一次，保留 `flowId`、`revision` 和 `stateJson`。导入对原生 TaskFlow 只读，并由一条标记行保证只做一次。默认值仍是 `"taskflow"`，所以仅合并不会改变线上行为。细节、回滚和限制见[任务续跑](../reference/task-continuation.md#plugin-owned-sqlite-flowstore)。
 
@@ -26,11 +26,11 @@
   - `--flow-store=sqlite --blocked-artifact`；
   - `--flow-store=import --slack-report-restart`：在原生 TaskFlow 上处于等待状态的 Flow 被导入（`imported: 1`），并在 sqlite 中按导入时的 revision 完成了 Slack 报告。`pnpm verify:plugin`、`verify:slack-task-loop`、`verify:director-acp` 通过。
 
-剩余事项：合并部署后，在更新器锁内带日期备份，把线上 rein-acp 配置改为 `continuation.storage: "sqlite"`，然后重启。核对导入数量是否等于原生 `flow_runs` 中满足以下条件的行数：属于 continuation controller、仍在保留期内、owner 会话在当前 inventory 中。然后用测试账号做线上验收。回滚规则见参考文档。
+线上状态：自 12-01 00:09 PST 起生产环境使用 `continuation.storage: "sqlite"`。共导入 13 个原生 Flow，与原生 `flow_runs` 中 continuation controller 的行数一致。剩余事项：不依赖原生 Tasks 的 run 控制（PR #314），以及升级 OpenClaw pin。
 
 ## 2026-11-30（PST）· continuation 的 FlowStore、Waker、RunControl 适配层
 
-#296 PR-1（跟踪 #265，排序依据 #295 第 9 节），负责人 Claude Opus 5.5。**PR 已开，尚未部署。** 上游 OpenClaw 在我们的 2026.9.5 pin 之后删除了插件 Tasks/TaskFlow 运行时，所以升级 pin 之前 continuation 必须先迁出。这是第一步，行为不变。
+#296 PR-1（跟踪 #265，排序依据 #295 第 9 节），负责人 Claude Opus 5.5。**23:50 PST 合并为 #300（`997ba60`），随下一批部署；行为不变。** 上游 OpenClaw 在我们的 2026.9.5 pin 之后删除了插件 Tasks/TaskFlow 运行时，所以升级 pin 之前 continuation 必须先迁出。这是第一步，行为不变。
 
 改动：`rein_continuation` 和 `rein_task` 改为只通过 `plugins/rein-acp` 里的三个适配层访问宿主：`flow-store.mjs`（按 owner 限定范围的 Flow 创建、读取、列出，带 compare-and-set 的 `apply`，以及 `linkRun`）、`waker.mjs`（唤醒 owner）、`run-control.mjs`（原生 run 的 resolve/get/cancel 和 `waitForRun`）。目前的后端就是现在在用的原生实现。Waker 每次调用时检测宿主能力：存在 `requestHeartbeat`（2026.9.5）时用 `enqueueSystemEvent` + `requestHeartbeat`，否则用 `enqueueSessionEvent`。详见[任务续跑](../reference/task-continuation.md#storage-wake-and-run-control-adapters)。
 

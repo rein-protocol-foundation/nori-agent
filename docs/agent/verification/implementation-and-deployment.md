@@ -2,7 +2,7 @@
 
 ## November 30, 2026 (PST) · Plugin-owned sqlite FlowStore for continuation
 
-#296 PR-2 (tracking #265), owner Claude Opus 5.5. **PR open; deployment, live cutover and acceptance pending.** Builds on PR-1's adapters.
+#296 PR-2 (tracking #265), owner Claude Opus 5.5. **Merged as `24b5ca6` at 00:01 PST on December 1 and deployed at 00:04 PST. Live cutover to `storage: "sqlite"` and acceptance passed at 00:08–00:15 PST;** see [acceptance evidence](acceptance-evidence.md#continuation-on-the-plugin-sqlite-flowstore--december-1-2026). Builds on PR-1's adapters.
 
 Change: `continuation.storage: "sqlite"` stores continuation Flows in `<stateDir>/rein-acp/continuation.sqlite` through the public `sqlite-runtime` worker. The store keeps its own `revision` column and checks it in one `BEGIN IMMEDIATE` transaction. It follows native TaskFlow field rules, list order and the 7-day retention for terminal Flows. Before its first operation it imports existing native continuation Flows once, keeping their `flowId`, `revision` and `stateJson`. The import is read-only toward native TaskFlow and guarded by a marker row. The default stays `"taskflow"`, so merging alone changes nothing in production. Details, rollback and limits are in [task continuation](../reference/task-continuation.md#plugin-owned-sqlite-flowstore).
 
@@ -26,11 +26,11 @@ Checks (21:50 PST, against built upstream `4a11f89e`):
   - `--flow-store=sqlite --blocked-artifact`;
   - `--flow-store=import --slack-report-restart`. A Flow left waiting on native TaskFlow was imported (`imported: 1`) and finished its Slack report in sqlite on the imported revision. `pnpm verify:plugin`, `verify:slack-task-loop` and `verify:director-acp` passed.
 
-Remaining: after merge and deploy, set `continuation.storage: "sqlite"` in the live rein-acp config under the updater lock, with a dated backup, then restart. Check that the import count matches the native `flow_runs` rows for the continuation controller that are still inside retention and owned by sessions in the inventory, then run live acceptance with the test account. Rollback rules are in the reference.
+Live: `continuation.storage: "sqlite"` has been set in production since 00:09 PST on December 1. 13 native Flows were imported, matching the native `flow_runs` rows for the continuation controller. Remaining: run control without native Tasks (PR #314) and the OpenClaw pin bump.
 
 ## November 30, 2026 (PST) · Continuation adapters for FlowStore, Waker and RunControl
 
-#296 PR-1 (tracking #265; sequencing from #295 §9), owner Claude Opus 5.5. **PR open; no deployment yet.** Upstream OpenClaw removed the plugin Tasks/TaskFlow runtime after our 2026.9.5 pin, so continuation has to leave it before the pin bump. This first step changes no behavior.
+#296 PR-1 (tracking #265; sequencing from #295 §9), owner Claude Opus 5.5. **Merged as #300 (`997ba60`) at 23:50 PST and deployed with the next batch; behaviour unchanged.** Upstream OpenClaw removed the plugin Tasks/TaskFlow runtime after our 2026.9.5 pin, so continuation has to leave it before the pin bump. This first step changes no behavior.
 
 Change: `rein_continuation` and `rein_task` now reach the host only through three adapters in `plugins/rein-acp`: `flow-store.mjs` (owner-scoped Flow create/get/list, compare-and-set `apply`, `linkRun`), `waker.mjs` (owner wakes) and `run-control.mjs` (native run resolve/get/cancel and `waitForRun`). The only backends are the native ones in use today. The Waker picks its host path on every call: `enqueueSystemEvent` + `requestHeartbeat` while `requestHeartbeat` exists (2026.9.5), otherwise `enqueueSessionEvent`. Details are in [task continuation](../reference/task-continuation.md#storage-wake-and-run-control-adapters).
 
