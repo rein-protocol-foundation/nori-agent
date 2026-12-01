@@ -65,13 +65,12 @@ test('completion turns are report-only and cannot recursively spawn from child o
   assert.equal((await r.beforeAgentRun({}, foreign)).outcome, 'block');
 });
 
-test('the optional 2026.10+ sessions_spawn user field is dropped, not forwarded or rejected', async () => {
+test('a sessions_spawn call carrying the 2026.10+ user field is rejected, not rewritten', async () => {
   const r = createDirectorAcp({ config, authorize: async () => true });
   assert.equal((await r.beforeAgentRun({}, ctx)).outcome, 'pass');
-  const result = await r.beforeToolCall(spawn({ user: 'U_FIXTURE' }), toolCtx());
-  assert.notEqual(result?.block, true);
-  assert.equal('user' in result.params, false);
-  assert.equal(result.params.runtime, 'acp');
+  // Hook params are merged over the original call, so only a block keeps `user` from reaching the tool.
+  assert.equal((await r.beforeToolCall(spawn({ user: 'U_FIXTURE' }), toolCtx())).block, true);
+  assert.notEqual((await r.beforeToolCall(spawn(), toolCtx()))?.block, true);
 });
 
 test('compact tool_call envelopes receive the same gate and bounded parameters', async () => {

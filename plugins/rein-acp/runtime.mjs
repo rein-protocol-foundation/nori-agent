@@ -144,8 +144,10 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
         return;
       }
       if (event.toolName !== 'sessions_spawn') return deny('This controller only delegates ACP tasks and reads or cancels its own background work.');
-      // 2026.10+ adds an optional `user` (visible spawns); this one-shot ACP path never uses it.
-      const { user: _user, ...p } = event.params ?? {};
+      // 2026.10+ adds an optional `user` that can pick the attributed participant and their linked
+      // credentials. Hook params are merged over the original call, so omitting it would not drop it:
+      // reject any call that carries it, as every unknown field is rejected.
+      const p = event.params ?? {};
       const allowed = ['task', 'label', 'runtime', 'agentId', 'cwd', 'mode', 'thread', 'streamTo'];
       if (Object.keys(p).some(key => !allowed.includes(key)) || typeof p.task !== 'string' || !p.task.trim() || p.task.length > 32000 ||
           (p.runtime !== undefined && p.runtime !== 'acp') || (p.agentId !== undefined && p.agentId !== config.harnessAgentId) ||
