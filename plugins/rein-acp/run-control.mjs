@@ -37,6 +37,9 @@ export const MODEL_CANCEL_REQUIRED = 'model_cancel_required';
 export const modelCancelInstruction = runId =>
   `Call the native subagents tool with action="cancel" and runId=${JSON.stringify(runId)}.`;
 
+// How long after a run's end its agent.wait snapshot is still read for evidence (11.13 holds an
+// error result for a 15 s retry grace, then keeps the snapshot for a while).
+export const EVIDENCE_WINDOW_MS = 10 * 60_000;
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 // Non-success stop reasons that upstream classifies as cancellation (aborted, rpc, stop, restart, superseded).
 const CANCEL_STOP_REASONS = new Set(['aborted', 'rpc', 'stop', 'restart', 'superseded', 'cancelled', 'killed']);
@@ -86,8 +89,10 @@ export function createNativeRunControl({ ledger, subagent, clock = Date.now, log
     // The ledger time is when the receipt was recorded, not the run's start. A run can end before
     // that, so the time is not reported as a start once it postdates the end.
     startedAt: Number.isFinite(row.endedAt) && row.startedAt > row.endedAt ? undefined : row.startedAt,
-    endedAt: row.endedAt, terminalOutcome: row.terminalOutcome, terminalSummary: row.terminalSummary, error: row.error,
-    // evidenceChecked is ledger bookkeeping, not part of the task record.
+    endedAt: row.endedAt, terminalOutcome: row.terminalOutcome,
+    // Backfilled reply text is not part of any settlement key; backfilled error text stays in
+    // evidenceError because continuation's settlement key hashes the verdict's own error.
+    terminalSummary: row.terminalSummary ?? row.evidenceSummary, error: row.error, evidenceError: row.evidenceError,
   }).filter(([, value]) => value !== undefined));
   const waitForRun = args => subagent.waitForRun(args);
   async function lookup(ownerKey, ownerAgentId, token) {
@@ -103,17 +108,21 @@ export function createNativeRunControl({ ledger, subagent, clock = Date.now, log
       waitMissing = !wait || typeof wait !== 'object';
       const terminal = terminalFromWait(wait, row.runId);
       if (terminal) row = (await ledger.settle({ runId: row.runId, ownerKey, ...terminal })) ?? row;
-    } else if (!row.evidenceChecked && row.terminalSummary === undefined && row.error === undefined && ledger.evidence) {
-      // Settled from a lifecycle fact, which carries no reply or error text. Read agent.wait once
-      // for that evidence; the saved verdict stays as it is. Evidence is taken only from a wait
-      // that agrees with the verdict, and a wait with no record (expired) ends the attempt.
-      let wait;
-      try { wait = await waitForRun({ runId: row.runId, timeoutMs: statusWaitMs }); } catch { /* retry on a later lookup */ }
-      const terminal = terminalFromWait(wait, row.runId);
-      if (terminal || wait == null) {
-        const agrees = terminal && terminal.status === row.status;
+    } else if (!row.evidenceChecked && row.terminalSummary === undefined && row.evidenceSummary === undefined &&
+        row.error === undefined && row.evidenceError === undefined && ledger.evidence) {
+      // Settled from a lifecycle fact, which carries no reply or error text. Read agent.wait for
+      // that evidence; the saved verdict stays as it is. Evidence is taken only from a terminal
+      // snapshot that agrees with the verdict. 11.13 holds an error result for a short retry grace
+      // and answers an expired run like a running one (status timeout), so the attempt ends by
+      // time, not by response; a thrown wait is retried on a later lookup.
+      let wait, threw = false;
+      try { wait = await waitForRun({ runId: row.runId, timeoutMs: statusWaitMs }); } catch { threw = true; }
+      const terminal = threw ? undefined : terminalFromWait(wait, row.runId);
+      const expired = Number.isFinite(row.endedAt) && clock() - row.endedAt > EVIDENCE_WINDOW_MS;
+      if (terminal || (expired && !threw)) {
+        const agrees = terminal && terminal.status === row.status && terminal.terminalOutcome === row.terminalOutcome;
         try {
-          row = (await ledger.evidence({ runId: row.runId, ownerKey,
+          row = (await ledger.evidence({ runId: row.runId, ownerKey, checked: !!terminal || expired,
             terminalSummary: agrees ? terminal.terminalSummary : undefined, error: agrees ? terminal.error : undefined })) ?? row;
         } catch (error) { logger?.warn?.(`Spawn ledger did not save evidence for run ${row.runId}: ${error.message}`); }
       }

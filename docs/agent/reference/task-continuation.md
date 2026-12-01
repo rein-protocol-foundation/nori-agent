@@ -191,11 +191,16 @@ present nothing changes.
   - the host merges two of our wakes into one turn, leaving one record unused;
   - a `plugin` turn queued before a wake runs after it and takes the wake.
 - **Evidence for lifecycle-settled runs.** A settled lifecycle event carries no reply or error
-  text. When an event settles a run before any `agent.wait` lookup, the next lookup reads
-  `agent.wait` once and saves its reply or error text into the ledger. The verdict (status, end
-  time, blocked outcome) never changes. Evidence is taken only from a snapshot whose terminal
-  status agrees with the verdict, and nothing already saved is overwritten. A missing wait record
-  ends the attempt, so the run is not polled forever.
+  text. When an event settles a run before any `agent.wait` lookup, later lookups read
+  `agent.wait` and save the reply or error text into the ledger.
+  - **Verdict:** status, end time and blocked outcome never change.
+  - **Which snapshot:** evidence comes only from a terminal snapshot whose status and blocked
+    outcome agree with the verdict. Nothing already saved is overwritten.
+  - **Where error text goes:** backfilled error text is kept as `evidenceError`, apart from
+    `error`, because continuation's settlement key hashes the verdict's own error.
+  - **When reading stops:** 11.13 answers an expired run the same way as a running one, so reading
+    stops 10 minutes after the run ended, not on any particular answer. A wait that throws is
+    retried on a later lookup.
 - **Tool Search envelope.** 11.13 renamed the dispatch tool `tool_call` to `dispatch_action`, with the
   same `{ id: "openclaw:core:<tool>", args }` shape and the same canonical inner hook.
   `plugins/rein-acp/tool-envelope.mjs` (`DISPATCH_TOOL_NAMES`, `isDispatchEnvelope`, `unwrapToolEvent`)

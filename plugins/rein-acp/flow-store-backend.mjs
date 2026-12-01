@@ -146,8 +146,11 @@ export function createSqliteWorkerBackend(_input, { databasePath }) {
         const row = db.prepare('SELECT * FROM spawns WHERE run_id=? AND owner_key=? AND status IS NOT NULL').get(input.runId, input.ownerKey);
         if (!row) return null;
         const terminal = parse(row.terminal_json) ?? {};
-        for (const key of ['terminalSummary', 'error']) if (terminal[key] === undefined && typeof input[key] === 'string') terminal[key] = input[key];
-        terminal.evidenceChecked = true;
+        // Separate fields: continuation's settlement key hashes the verdict's own error, so
+        // backfilled text must not alter it.
+        for (const [key, from] of [['evidenceSummary', 'terminalSummary'], ['evidenceError', 'error']])
+          if (terminal[key] === undefined && typeof input[from] === 'string') terminal[key] = input[from];
+        if (input.checked) terminal.evidenceChecked = true;
         db.prepare('UPDATE spawns SET terminal_json=? WHERE run_id=? AND owner_key=?').run(JSON.stringify(terminal), input.runId, input.ownerKey);
         return toSpawn(db.prepare('SELECT * FROM spawns WHERE run_id=? AND owner_key=?').get(input.runId, input.ownerKey)) ?? null;
       }
