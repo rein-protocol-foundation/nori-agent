@@ -1,8 +1,22 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 为 #363 观察周统计 #361 的重发提示
+
+#363（关联 #329、#296），负责人 Claude Opus 5.5。**#361 合并后 PR 已改为基于 `main`；未合并、未部署。** 生产环境已于 09:46:53 PST 关闭协作转入，因此 #361 的提示现在只覆盖请求人被转入自己 run 的情况。
+
+改动：
+- `plugins/rein-acp/steered-requests.mjs` 为每个提示事件记录一行：`rein_steered_notice {"event":"armed|sent|cancelled|expired|failed","run":…,"at":…,"reason":…}`。`run` 是 run id 的 SHA-256 前 12 位十六进制，因为 11.13 完成通告的 run id 内含子会话键（审查发现）。
+  - 取消原因为 `own_turn`、`batch` 和 `gateway_stop`；`expired` 带 `max_wait`，`failed` 带 `send_error`。
+  - 日志行不含用户 id、会话键、频道或消息文本；原有的警告行也不再写出发送者。
+  - 只增加日志：行为不变，#361 原有测试原样通过。
+- 新增 `scripts/steered-notice-report.mjs`：只读。从标准输入读取这些行，按洛杉矶时间日期（标注 PST 或 PDT）输出计数（armed、sent、按原因分列的 cancelled、expired、failed）及合计。带标记但事件无效的行会被跳过并计为 malformed。退出码为 0，用法错误时为 2。`~/.nori-hygiene/check-steered-notices.sh [days]` 包装脚本写在 `slack-task-loop.md` 中，在 owner 的 Mac 上运行，通过 SSH 用 `sudo -n journalctl` 读取 OCI 日志；`NORI_REPO` 默认为 `/home/ubuntu/rein-agent`。本 PR 不负责安装。
+- 新增 `tests/steered-notice-log.test.mjs`（5 项测试）：每个事件恰好一行；任何一行都不含 id、会话键、频道或文本；报告脚本在合成 journal 输入上运行（PST 日期边界、PDT 标注、合计、跳过无效行、退出码）。独立审查（Claude Opus 5.5 High，09:56 PST）要求修正 SSH 包装脚本；其非阻塞意见（run id 哈希、报告容错、PDT 标注）也已采纳。
+
+验证（09:49–09:51 PST，OpenClaw v2026.11.13，固定版本 `4325eea`，Node 24.16.0）：`pnpm check` 通过；`pnpm test` 共 2194 项，2162 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 通过。
+
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上被转入的人工请求（#329）
 
-#329（关联 #296），负责人 Claude Opus 5.5。**PR 已开；未合并、未部署。真实环境验收待完成。**
+#329（关联 #296），负责人 Claude Opus 5.5。**#361 已于 09:55:21 PST 合并（`c76afd4`），协调者已启动部署。真实环境验收跳过：** #363 线上验证中，请求人本人的修正几乎总是变成排队的 follow-up，因为 rein-router 把模型覆盖为 `general` 后，原生 steer 会以 `model-fallback-changed` 拒绝。被转入的请求在线上很难复现，提示很少触发；CI 与原生组合测试已覆盖。
 
 调查结论（基于 `v2026.11.13` 的 11.13 源码）：
 - **11.13 何时转入。** 会话中有活动 run 时，新消息在同时满足以下条件时会被转入该 run（第三轮评审发现，请求人条件会被 `allowCollaborativeSteering` 解除，而 11.13 默认其为 `true`）：

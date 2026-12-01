@@ -148,6 +148,29 @@ person would also get the resend notice. This is not configured, and it is docum
 Notices are limited to one per person per run. Records are memory-only and expire after an hour
 (pending notices after 30 minutes); `gateway_stop` cancels them, and a restart loses them.
 
+**Counting notices (#363 observation week).** Each notice event writes one `logger.info` line:
+`rein_steered_notice {"event":"armed|sent|cancelled|expired|failed","run":"<12 hex>","at":<epoch ms>,"reason":"…"}`.
+- `armed`: a pending notice is created.
+- `sent`: the notice was posted.
+- `cancelled`: the notice was withdrawn, with reason `own_turn`, `batch` or `gateway_stop`.
+- `expired`: the 30-minute cap ran out (`max_wait`).
+- `failed`: the send raised an error (`send_error`).
+
+`run` is the first 12 hex digits of the run id's SHA-256. It links an `armed` line to its outcome without
+logging the run id itself, which for an 11.13 completion announce embeds a child session key. The line
+carries no user id, session key, channel or message text. `scripts/steered-notice-report.mjs` reads such
+lines on stdin and prints daily counts in Los Angeles time (labelled PST or PDT) plus totals. It is
+read-only and uses no network or model. A line with the marker but no valid event is skipped and counted as
+`malformed`; the exit code is 0, or 2 on a usage error. The script exists on OCI only after the change that
+adds it is deployed. Wrapper `~/.nori-hygiene/check-steered-notices.sh [days]` runs on the owner's Mac and
+reads the OCI journal over SSH, like `check-token-burn.sh` (`NORI_REPO` defaults to the production checkout):
+
+```sh
+days="${1:-7}"
+ssh -F ~/.ssh/oci-rein-agent.conf rein-agent \
+  "sudo -n journalctl -u nori-slack --since '${days} days ago' --no-pager -o cat | node '${NORI_REPO:-/home/ubuntu/rein-agent}/scripts/steered-notice-report.mjs'"
+```
+
 Native children/background execution keep native admission and capability inheritance,
 reusing #66. Public SDK session classifiers distinguish native children; classification does
 not grant human control-tool authority. Ordinary chat and existing file/shell/message tools
