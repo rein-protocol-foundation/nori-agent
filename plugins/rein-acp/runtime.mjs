@@ -9,6 +9,10 @@ export const ACP_TOOLS = ['sessions_spawn', 'subagents'];
 export const ACP_HOST_TOOLS = [...ACP_TOOLS, 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'];
 const deny = blockReason => ({ block: true, blockReason });
 const reason = 'ACP requires current membership in the configured trusted private Slack channel.';
+/** #330: said in every controller prompt and every tool-time authorization refusal. */
+export const AUTHORIZATION_REFUSAL_RULE = 'A refused request must not be retried or investigated; after an authorization refusal, end the turn.';
+/** The Director's refusal text, shared with the dispatch guard (#330). */
+export const DIRECTOR_REFUSAL = reason;
 const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
 // The compact Tool Search dispatcher: `tool_call` through OpenClaw 2026.9, `dispatch_action` from 2026.11.
 // Both carry the same `{ id, args }` envelope. Kept local until the shared rein-acp envelope helper lands.
@@ -143,7 +147,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
     beforePromptBuild(_event, ctx) {
       if (!selected(ctx)) return;
       return { toolsAllow: human(ctx) ? ACP_HOST_TOOLS : [], prependContext:
-        `You coordinate trusted Slack ACP coding tasks. Use sessions_spawn with runtime="acp", agentId="${config.harnessAgentId}", mode="run", thread=false, streamTo="parent". ` +
+        `${AUTHORIZATION_REFUSAL_RULE} You coordinate trusted Slack ACP coding tasks. Use sessions_spawn with runtime="acp", agentId="${config.harnessAgentId}", mode="run", thread=false, streamTo="parent". ` +
         'After admission report the goal and accepted/queued status in the requester’s language. Keep the task ID for controls and provide it on request; do not call it completed. Report incoming child progress and the terminal result in the originating Slack thread. ' +
         'Use subagents action=list for current status, wait when requested, and cancel only when requested. Distinguish queued, running, succeeded, failed, timed out and cancelled using actual task evidence. ' +
         'A blocked or unavailable harness is a failure, never success. Delegate all file and shell work to ACP: local coding tools are declared for ACP capability inheritance but calls from this controller are blocked. ' +
@@ -165,7 +169,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
       if (!source || clock() - run.at > 3_600_000 || ctx.sessionKey !== source.sessionKey ||
           ctx.requester?.senderId !== source.senderId || ctx.requester?.channel !== source.channel ||
           ctx.requester?.accountId !== source.accountId || ctx.abortSignal?.aborted || !await permitted(source) || ctx.abortSignal?.aborted)
-        return deny(reason);
+        return deny(`${reason} ${AUTHORIZATION_REFUSAL_RULE}`);
       if (malformed) return deny('Call the tool through the dispatcher with only an id and nested args.');
       if (!wrapped && event.toolName === 'tool_search') return;
       if (event.toolName === 'subagents') {

@@ -1,6 +1,6 @@
 import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
-import { normalizeQueuedSlackTurn, promptHooksDenied, taskChannels } from './runtime.mjs';
+import { normalizeQueuedSlackTurn, promptHooksDenied, taskChannels, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED, modelCancelInstruction } from './run-control.mjs';
 import { isHeartbeatWake } from './waker.mjs';
@@ -81,6 +81,9 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       ]);
     } finally { clearTimeout(timer); }
   };
+  // The tool invocation's delivery target is the admitted channel (continuation's originAllowed rule).
+  const deliveryAllowed = (origin, chatId) => origin?.channel === 'slack' && origin.accountId === config.channel.accountId &&
+    taskChannels(config).some(channel => channel.channelId === chatId && origin.to?.toLowerCase() === `channel:${chatId}`.toLowerCase());
   const validTurn = (turn, ctx) => turn && clock() - turn.at < 3_600_000 && ctx.sessionKey === turn.source.sessionKey &&
     ctx.requester?.senderId === turn.source.senderId && ctx.requester?.channel === turn.source.channel &&
     ctx.requester?.accountId === turn.source.accountId && !ctx.abortSignal?.aborted;
@@ -150,7 +153,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       const createChannel = config.agentCreationChannelId;
       const creationHelp = createChannel && developmentSession({ ...config, additionalChannelIds: [createChannel] }, ctx)
         ? 'To create a persistent OpenClaw agent, use rein_task action=create_agent with agentId in this parent turn. The host shows the proposed addition for one-time approval and verifies the roster. Report its returned status. Skill installation is a separate operation. ' : '';
-      return { prependContext: `${creationHelp}${diagnosisHelp}${bindingHelp}${reviewWake}${fileReview}${developmentSession(config, ctx) ? 'Answer ordinary questions directly in this Slack thread. For a timed development task use native automations add with an isolated agentTurn message. Keep its job ID and adjust that same job with update in this thread. Use rein_continuation write_development_file for project files. For development without a named coding harness, delegate execution and verification to runtime=subagent agentId=nori-development in its sandbox. For a requested runtime config change show the exact proposed diff for separate administrator confirmation. ' : ''}${config.continuation ? 'Native continuation is enabled: use rein_continuation durable goals, review, stop/change and bounded supplements. Combined same-owner/audience replies may represent multiple flows; original thread delivery is not a per-flow guarantee. Legacy rein_task replacement instructions below apply to unmanaged tasks only. ' : ''}For background work follow the nori-task-loop skill. Research uses native sessions_spawn runtime="subagent", mode="run", cleanup="keep", with completionTarget omitted: retain default external original-thread delivery through parent review. When the user names Codex or Claude Code, keep that coding harness throughout the assignment. With continuation enabled, first call rein_continuation begin with goal, criteria and runtime="acp", then delegate with flow and instruction. Call sessions_spawn with task set to the short returned spawnTask, explicit runtime="acp" and the requested harness agentId. ${config.alternateHarness ? 'For Claude Code use agentId=claude.' : 'Claude Code is unavailable here; report this if requested.'} For Codex use agentId=${JSON.stringify(config.harnessAgentId)}, cwd=${JSON.stringify(config.cwd)}, mode="run", thread=false, streamTo="parent"; cwd is not an OS security boundary. Native tasks belong to the originating session/audience, not an individual speaker in a shared private channel. Resolve actual runId via rein_task status for canonical task ID. If native acceptance precedes task-record visibility, retain the actual accepted run/session receipt and explain that tracking is still being linked; resolve on the next authorized status request or completion, never respawn or invent an ID. Use rein_task stop/change for confirmed cancellation plus replacement; pending/failed cancellation forbids replacement. Report results against current criteria in the original authorized thread. Cancelled/old-scope outcomes must disclose available partial evidence and performed/uncertain actions, never complete the revised goal. Never describe synthetic or missing evidence as verified.` };
+      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${creationHelp}${diagnosisHelp}${bindingHelp}${reviewWake}${fileReview}${developmentSession(config, ctx) ? 'Answer ordinary questions directly in this Slack thread. For a timed development task use native automations add with an isolated agentTurn message. Keep its job ID and adjust that same job with update in this thread. Use rein_continuation write_development_file for project files. For development without a named coding harness, delegate execution and verification to runtime=subagent agentId=nori-development in its sandbox. For a requested runtime config change show the exact proposed diff for separate administrator confirmation. ' : ''}${config.continuation ? 'Native continuation is enabled: use rein_continuation durable goals, review, stop/change and bounded supplements. Combined same-owner/audience replies may represent multiple flows; original thread delivery is not a per-flow guarantee. Legacy rein_task replacement instructions below apply to unmanaged tasks only. ' : ''}For background work follow the nori-task-loop skill. Research uses native sessions_spawn runtime="subagent", mode="run", cleanup="keep", with completionTarget omitted: retain default external original-thread delivery through parent review. When the user names Codex or Claude Code, keep that coding harness throughout the assignment. With continuation enabled, first call rein_continuation begin with goal, criteria and runtime="acp", then delegate with flow and instruction. Call sessions_spawn with task set to the short returned spawnTask, explicit runtime="acp" and the requested harness agentId. ${config.alternateHarness ? 'For Claude Code use agentId=claude.' : 'Claude Code is unavailable here; report this if requested.'} For Codex use agentId=${JSON.stringify(config.harnessAgentId)}, cwd=${JSON.stringify(config.cwd)}, mode="run", thread=false, streamTo="parent"; cwd is not an OS security boundary. Native tasks belong to the originating session/audience, not an individual speaker in a shared private channel. Resolve actual runId via rein_task status for canonical task ID. If native acceptance precedes task-record visibility, retain the actual accepted run/session receipt and explain that tracking is still being linked; resolve on the next authorized status request or completion, never respawn or invent an ID. Use rein_task stop/change for confirmed cancellation plus replacement; pending/failed cancellation forbids replacement. Report results against current criteria in the original authorized thread. Cancelled/old-scope outcomes must disclose available partial evidence and performed/uncertain actions, never complete the revised goal. Never describe synthetic or missing evidence as verified.` };
     },
     async beforeToolCall(event, ctx) {
       const tool = unwrap(event), turn = turns.get(ctx.runId);
@@ -170,7 +173,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (selected(ctx) && developmentSession(config, ctx, turn)) {
         if (tool.name === 'sessions_yield' && turn?.kind === 'interactive' && validTurn(turn, ctx)) {
           if (await membership(turn.source) && validTurn(turn, ctx)) return;
-          return deny('Current trusted private-channel membership could not be verified.');
+          return deny(`Current trusted private-channel membership could not be verified. ${AUTHORIZATION_REFUSAL_RULE}`);
         }
         if (scheduling && ['automations','cron'].includes(tool.name) && turn?.kind === 'interactive' &&
             schedulingChannels.includes(turn.source.channelContext?.chat?.id ?? turn.source.chatId) && validTurn(turn, ctx)) {
@@ -200,7 +203,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         // Native background work retains host admission/inheritance; no fake online user is created.
         if (!acp) return;
       } else if (!validTurn(turn, ctx) || !await membership(turn.source) || !validTurn(turn, ctx))
-        return { block: true, blockReason: 'Current trusted private-channel membership could not be verified.' };
+        return { block: true, blockReason: `Current trusted private-channel membership could not be verified. ${AUTHORIZATION_REFUSAL_RULE}` };
       let params;
       // Only an eligible one-shot native spawn: the host defaults a thread-bound spawn to
       // session mode, and visible, collected or silent parent-only spawns are invalid and must stay rejected.
@@ -273,8 +276,11 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
           const call = calls.get(toolCallId); calls.delete(toolCallId);
           const current = async () => {
             ctx.assertInvocationCurrent();
+            // #330: channel trust does not rest on the session key alone: the tool's own delivery target must be
+            // the admitted turn's Slack channel, as continuation checks (originAllowed).
             if (!call || !validTurn(call.turn, call.ctx) || ctx.sessionKey !== call.turn.source.sessionKey ||
-                ctx.requesterSenderId !== call.turn.source.senderId || !await membership(call.turn.source)) throw Error('rein_task_authority_unavailable');
+                ctx.requesterSenderId !== call.turn.source.senderId || !deliveryAllowed(ctx.deliveryContext, call.turn.source.chatId) ||
+                !await membership(call.turn.source)) throw Error('rein_task_authority_unavailable');
             ctx.assertInvocationCurrent();
           };
           if (args.action === 'create_agent') {

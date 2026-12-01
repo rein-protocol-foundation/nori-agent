@@ -11,7 +11,7 @@ import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-st
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { isSubagentSessionKey, isAcpSessionKey } from 'openclaw/plugin-sdk/routing';
 import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
-import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp } from './runtime.mjs';
+import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp, DIRECTOR_REFUSAL } from './runtime.mjs';
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedTaskTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
@@ -20,6 +20,7 @@ import { createTaskFlowStore } from './flow-store.mjs';
 import { createSqliteFlowStore, flowStoreBackendUrlForRuntime } from './flow-store-sqlite.mjs';
 import { createWaker } from './waker.mjs';
 import { createSteeredRequests } from './steered-requests.mjs';
+import { createDispatchGuard, DISPATCH_GUARD_PRIORITY } from './dispatch-guard.mjs';
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { createNativeRunControl, createTaskRunControl } from './run-control.mjs';
 
@@ -113,6 +114,12 @@ export default definePluginEntry({
       // rein-router's participation fallback (199) or acknowledgements (-1000, which never claims) consumed;
       // native fast abort and fast approval end before both hooks. It only records and never claims.
       api.on('reply_dispatch', event => { steered.reachedDispatch(event); }, { priority: -1001, eligibleDispatchKinds: ['agent'] });
+      // #330: refuse a non-member's human message at dispatch, before OpenClaw stores it in the transcript.
+      // After participation (200/199), before the acknowledgement and steered-request observers.
+      const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'task', hasControlCommand,
+        message: 'Current trusted private-channel membership could not be verified.' });
+      api.on('reply_dispatch', dispatchGuard.replyDispatch, { priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: ['agent'],
+        timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
       // Opt-in; only the configured Slack controller agent, never native child sessions.
       const wakeGuard = createWakeGuard({ limit: config.wakeContextLimitTokens, logger: api.logger, admitsWake: waker.admits,
         applies: ctx => ctx.agentId === config.channel.agentId && !isSubagentSessionKey(ctx.sessionKey) && !isAcpSessionKey(ctx.sessionKey) });
@@ -148,6 +155,10 @@ export default definePluginEntry({
     }
     assertAcpRuntimeConfig(config, api.config);
     const runtime = createDirectorAcp({ config, authorize });
+    // #330: the Director's membership refusal also happens at dispatch, before the text is stored.
+    const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'director', hasControlCommand, message: DIRECTOR_REFUSAL });
+    api.on('reply_dispatch', dispatchGuard.replyDispatch, { priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: ['agent'],
+      timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('before_agent_run', runtime.beforeAgentRun, { priority: 200, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('before_prompt_build', runtime.beforePromptBuild);
     api.on('before_tool_call', runtime.beforeToolCall, { priority: 200, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });

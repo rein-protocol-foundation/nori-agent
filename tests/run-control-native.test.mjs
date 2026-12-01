@@ -322,7 +322,7 @@ test('rein_task stop and change ask for the exact native cancel, which the devel
   const owner = 'agent:main:slack:channel:cdev0001';
   const src = { ...human, sessionKey: owner, chatId: 'CDEV0001' };
   const runtime = createTaskLoop({ config: options, authorize: async () => true, runControl, timeoutMs: 10 });
-  const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey: owner, requesterSenderId: src.senderId, config: {}, assertInvocationCurrent() {} });
+  const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey: owner, requesterSenderId: src.senderId, deliveryContext: { ...origin, to: 'channel:' + src.chatId }, config: {}, assertInvocationCurrent() {} });
   const ctx = { runId: src.runId, agentId: 'main', sessionKey: owner, requester: { channel: 'slack', accountId: 'default', senderId: src.senderId } };
   let n = 0;
   const call = async args => {
@@ -563,7 +563,7 @@ function reinTask(runControl) {
   const options = { channel: config.channel, harnessAgentId: 'codex', cwd: '/tmp/task-loop', additionalChannelIds: ['CDEV0001'] };
   const owner = 'agent:main:slack:channel:cdev0001', src = { ...human, sessionKey: owner, chatId: 'CDEV0001' };
   const runtime = createTaskLoop({ config: options, authorize: async () => true, runControl, timeoutMs: 10 });
-  const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey: owner, requesterSenderId: src.senderId, config: {}, assertInvocationCurrent() {} });
+  const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey: owner, requesterSenderId: src.senderId, deliveryContext: { ...origin, to: 'channel:' + src.chatId }, config: {}, assertInvocationCurrent() {} });
   const ctx = { runId: src.runId, agentId: 'main', sessionKey: owner, requester: { channel: 'slack', accountId: 'default', senderId: src.senderId } };
   let n = 0;
   return { owner, src, runtime,
@@ -600,7 +600,7 @@ test('2026.9.5: a second change in one turn is still refused when the first had 
   const runtime = createTaskLoop({ config: { channel: config.channel, harnessAgentId: 'codex', cwd: '/tmp/task-loop' }, authorize: async () => true,
     tasks: { async: { runs: { fromToolContext: () => binding, bindSession: () => binding } }, runs: { fromToolContext: () => binding } },
     subagent: { waitForRun: async () => ({ status: 'timeout' }) }, timeoutMs: 10 });
-  const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey: owner, requesterSenderId: src.senderId, config: {}, assertInvocationCurrent() {} });
+  const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey: owner, requesterSenderId: src.senderId, deliveryContext: { ...origin, to: 'channel:' + src.chatId }, config: {}, assertInvocationCurrent() {} });
   const ctx = { runId: src.runId, agentId: 'main', sessionKey: owner, requester: { channel: 'slack', accountId: 'default', senderId: src.senderId } };
   await runtime.beforeAgentRun({}, src);
   const statuses = [];

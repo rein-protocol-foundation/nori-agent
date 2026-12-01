@@ -165,11 +165,11 @@ try {
   assert.ok(e.sent.some(s => s.background && s.to === 'channel:CFIXTURE1' && (rejectThread ? s.threadId == null : String(s.threadId) === '1000.001') && s.text.includes('TASK_LOOP_SHORTLIST_FINAL')));
   if (rejectThread) assert.ok(e.rejectedCompletionThread === '1000.001');
   assert.ok(!requests.some(r => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(currentInput(r.messages).tag)), 'denied requester must not reach inference');
-  // 2026.11.13 stores each channel message in the session transcript when it arrives, before
-  // before_agent_run can refuse it, so a refused message stays visible as history in later turns of that
-  // session. It never becomes the current request, and the host's refusal notice is stored with it.
-  for (const r of requests.filter(r => /TASK_LOOP_(NONMEMBER|REVOKED)_/.test(JSON.stringify(r.messages))))
-    assert.match(JSON.stringify(r.messages), /Current trusted private-channel membership could not be verified/);
+  // #330: 2026.11.13 stores a human message at reply admission, before before_agent_run. rein-acp now refuses
+  // a non-member at reply_dispatch, which ends the dispatch before that admission, so a refused message's
+  // text never reaches any later model request (not even as history).
+  const refusedText = requests.filter(r => /TASK_LOOP_(NONMEMBER|REVOKED)_/.test(JSON.stringify(r.messages)));
+  assert.equal(refusedText.length, 0, `refused text reached ${refusedText.length} later model requests`);
   assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
   const midturn = e.tools.filter(t => ['tool_call', 'dispatch_action'].includes(t.name) && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
   assert.equal(midturn.length, 2); assert.ok(midturn.every(t => /membership/i.test(t.error ?? '')), JSON.stringify(midturn));

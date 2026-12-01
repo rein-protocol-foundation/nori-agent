@@ -80,6 +80,44 @@ receive the same membership gate. Raw `sessions_history`, `sessions_list`, `sess
 the control tool. Missing current task-loop context fails closed; known host-admitted native
 children/background work retain their admission rather than acquiring a fictional online sender.
 
+**Refused messages are not stored (OpenClaw 2026.11.13, #330).** 11.13 saves a human message to the
+session transcript at reply admission (`reply-input-admission.ts`), before `before_agent_run` can refuse
+its turn. A non-member's or revoked member's text therefore used to stay in history and reach later
+model requests. rein-acp now makes the same membership check earlier, in a `reply_dispatch` guard
+(`plugins/rein-acp/dispatch-guard.mjs`, priority -999, agent dispatch only):
+- It covers the task channels (primary plus additional) for the task loop, and the one configured
+  channel for the Director.
+- A refused message is claimed with the same refusal text `before_agent_run` uses. The claim ends the
+  dispatch before admission, so only the refusal reply is stored. The non-member gets no run.
+- It fails closed: a membership check that throws or times out refuses, and so does a non-native sender
+  ID. Identity comes only from host fields. Commands (`CommandTurn`/`CommandSource`, the SDK's
+  `hasControlCommand`), bots, room events and internal input are left to the host as before.
+- All membership lookups go through one call (`checkMembership`), so a short-lived cache can be added
+  there behind one option later. There is no cache yet.
+- `before_agent_run` still refuses as the backstop, for example when membership is revoked between
+  dispatch and run, or for queued follow-ups.
+
+Order, from the claiming-hook rules in 11.13 (descending priority, first claim wins):
+1. rein-run-stop's `@Nori stop` claims in `before_dispatch` (1000). That ends the dispatch before
+   `reply_dispatch` runs.
+2. Slack participation (200) and the router's participation fallback (199). A message they keep silent
+   is never refused with a visible notice.
+3. The dispatch guard (-999).
+4. The acknowledgements observer (-1000) and the steered-request observer (-1001). Neither claims, so a
+   refused message is never recorded as a steered request.
+
+`tests/fixtures/router-split-composition-native.ts` pins this order against the real plugins.
+
+Every controller prompt (task loop, continuation, Director) starts with the rule: "A refused request must
+not be retried or investigated; after an authorization refusal, end the turn." Tool-time membership
+refusals repeat it.
+
+**Delivery target check.** `rein_task` checks the invocation's `deliveryContext`, not only the session
+key. The target must be a Slack `channel:<id>` on the configured account, and `<id>` must be the turn's
+admitted task channel. A missing or different target fails with `rein_task_authority_unavailable`. The
+Director makes no such check yet: on 11.13 its `before_tool_call` context carries no `deliveryContext`,
+so it still relies on the session key plus admission (#330 Q4).
+
 **Queued follow-ups (OpenClaw 2026.11.13).** A human message that arrives while the session has an
 active run is queued and runs later as a follow-up turn. That happens, for example, during an ACP
 progress relay turn, or after steering is refused with `model-fallback-changed`. The follow-up keeps
@@ -106,7 +144,8 @@ background runs carry no sender in their hook context (`verify-director-acp` pin
 
 **Which messages count.** Only a message that actually reached agent dispatch counts. rein-acp records
 it from a reply_dispatch observer at priority -1001, the lowest priority here, for agent dispatch only;
-the observer never claims. In 11.13, fast abort and fast approval run in `prepareDispatchOperation`,
+the observer never claims. A message the #330 dispatch guard refuses (-999) is claimed first and is
+never recorded. In 11.13, fast abort and fast approval run in `prepareDispatchOperation`,
 before both dispatch hooks. Then `before_dispatch` runs, and then `reply_dispatch`
 (`dispatch-from-config.choose-route.ts`). Each is a claiming hook that runs in descending priority and
 stops at the first claim. So these are never recorded:
@@ -298,9 +337,10 @@ The decoder now handles all four; `tests/slack-task-loop.test.mjs` covers them. 
   asserted on the settled change instead of the pending one.
 - **Message timing.** Each fixture message now waits for its own turn. A message that arrives during
   another turn is queued, and its reply goes out through outbound delivery.
-- **Refused messages.** 11.13 stores channel messages as they arrive, so a refused message stays in that
-  session's history, next to the host's refusal notice. It never becomes the current request; see the
-  verifier comment.
+- **Refused messages (#330).** 11.13 stores a human message at reply admission, before
+  `before_agent_run`. Before #330 a refused message therefore stayed in that session's history. The
+  dispatch guard now refuses it before admission. The verifier asserts that no later model request
+  contains the non-member's or revoked member's text, and that they get no run.
 
 `--reject-completion-thread` still reproduces the documented delivery gap below. On 11.13 the failed
 thread delivery is not retried at channel level.

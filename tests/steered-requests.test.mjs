@@ -296,10 +296,12 @@ test('#329 the dispatch observer has the lowest reply_dispatch priority of every
     }
   }
   const ours = priorities.filter(item => item.at === 'rein-acp/index.ts');
-  assert.deepEqual(ours.map(item => item.priority), [-1001]);
+  // rein-acp registers the #361 observer (-1001) and, since #330, the dispatch guard (-999); the observer is lowest.
+  assert.equal(Math.min(...ours.map(item => item.priority)), -1001);
+  assert.equal(ours.filter(item => item.priority === -1001).length, 1);
   // Slack participation (200), the router fallback (199) and acknowledgements (-1000) all run before it.
   assert.ok(priorities.length > 1);
-  for (const item of priorities.filter(item => item.at !== 'rein-acp/index.ts')) assert.ok(item.priority > -1001, JSON.stringify(item));
+  for (const item of priorities.filter(item => !(item.at === 'rein-acp/index.ts' && item.priority === -1001))) assert.ok(item.priority > -1001, JSON.stringify(item));
 });
 
 test('every relative module index.ts and its plugin modules import is listed in the package files', () => {
