@@ -1,5 +1,54 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· OpenClaw 2026.11.13 上的被拒输入、停止截断与投递目标（#330）
+
+#330（关联 #296），负责人 Claude Opus 5.5。**草稿 PR；未合并、未部署。真实环境验收待完成。**
+
+调查结论（基于 `v2026.11.13` 源码及网关探针；探针在验证脚手架中运行于 10:09–10:12 PST，之后已移除）：
+- 人工消息在回复准入时（`reply-input-admission.ts`）存储，早于 `before_agent_run`，因此被拒消息此前会留在历史中。
+- 在 `reply_dispatch` 认领会在准入前结束分发，只存储回复。
+- `before_prompt_build` 修改、转录改写和待处理输入撤回都不可行：前者只改单次分发的副本，后两者是宿主内部接口。
+- 排队的后续消息仅在其自身轮次被采纳时才存储（`queue/lifecycle.ts`）。
+- `before_agent_run` 的历史不含当前轮次；已存储的轮次在 `__openclaw.transport.messageId` 中带有 Slack 消息 ID。
+- 没有任何钩子能看到当前轮次的消息 ID：嵌入式运行器的 `before_prompt_build` 只有 `prompt` 和 `messages`。
+
+改动：
+- **条目 1：存储前拒绝。**
+  - `plugins/rein-acp/dispatch-guard.mjs` 在 `reply_dispatch`（优先级 -999）拒绝非成员，覆盖任务循环和 Director。它在 Slack 参与判断（200）和路由回退（199）之后、确认观察器（-1000）和转入请求观察器（-1001）之前运行。
+  - `before_agent_run` 仍作兜底。
+  - 每个控制器提示词及工具调用时的成员拒绝都带有规则："A refused request must not be retried or investigated; after an authorization refusal, end the turn."
+- **Q1：成员缓存。** 分发拒绝对已确认的成员资格复用 30 秒，键为（账号、频道、用户）。拒绝、错误和超时从不缓存；兜底和工具调用时的检查仍不缓存。
+  - 取舍：在缓存窗口内被撤销的成员仍能通过分发，其消息会被存储；兜底随后拒绝该轮次并清除该缓存项，因此只有第一条会被存储。
+  - 验证脚本证实了这一点：被撤销成员的第一条消息被存储，后两条在分发时被拒。
+- **条目 2：停止截断。** `plugins/rein-acp/stop-cutoff.mjs`（仅任务循环）取消已准入参与者发出停止词之前排队的人工轮次。
+  - Q5：rein-acp 在 `before_dispatch` 优先级 1001 用 `isAbortRequestText` 自行识别停止，与 rein-run-stop 不共享状态。
+  - 选项 `stopCutoff.scope` 与 `stopCutoff.cancelledTurn` 在 `runtime.mjs` 和插件 schema 中校验；未知值一律拒绝，不保留 `sender` 别名。
+  - 负责人决定（Q2、Q3）：`scope` 默认 `requester`，只取消停止者本人排队的轮次；另一取值为 `session`。
+  - `cancelledTurn` 默认 `notice`，回复一行「已被 stop 取消，如仍需要请重发」；另一取值为 `silent`。
+  - 这与按会话整体清空的原生快速中止不同：其他成员排队的轮次照常运行，可用工具。
+- **条目 3：投递目标。** `rein_task` 校验调用的 `deliveryContext` 是否为已准入的任务频道。
+- **Director。** 不做投递目标校验（Q4：11.13 的 `before_tool_call` 没有 `deliveryContext`），在 [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147) 为该上下文加入投递路由之前，仍依赖会话键加准入。
+
+验证（OpenClaw v2026.11.13，pin `4325eea`，Node 24.16.0）：
+- 条目 1 和 3（10:02–10:07 PST）：
+  - `pnpm check` 通过；
+  - `pnpm test`：2196 个测试，2164 通过，0 失败，32 跳过；
+  - `pnpm verify:slack-task-loop` 通过。在加入 Q1 缓存之前，它断言之后的模型请求都不含非成员或已撤销成员的文字；非成员没有获得运行。
+- 加入 Q1 和条目 2 后（10:22–10:24 PST）：
+  - `pnpm check` 通过；
+  - `pnpm test`：2209 个测试，2177 通过，0 失败，32 跳过；
+  - `pnpm verify:director-acp` 通过；
+  - `pnpm verify:slack-task-loop` 通过。它断言非成员的文字从不进入之后的模型请求，被撤销成员的修改和停止文字也不会；只有缓存窗口内的第一条被撤销消息可能被存储，被撤销成员没有获得运行。
+- 新增测试：
+  - `tests/dispatch-guard.test.mjs`：10 个测试，含缓存、在缓存窗口内被撤销的成员仍在 `before_agent_run` 被拒，以及该拒绝后清除缓存项。
+  - `tests/stop-cutoff.test.mjs`：10 个测试，覆盖每个选项的两个取值、非法值被拒（含 `sender`），负责人要求的三种情形——(a) B 照常运行并可用工具，(b) A 本人排队的轮次收到确切提示，(c) `session` 下两者都被取消——以及转入与合并轮次、停止者成员资格、空闲到期和接线。
+  - 原生组合测试（`tests/fixtures/router-split-composition-native.ts` 第 6–7 节）用真实钩子运行器，组合参与判断、路由回退、rein-run-stop、守卫和各观察器。
+- 尚无网关场景发送真实停止并带排队后续消息；该竞态依赖时序。
+
+待办：
+- 真实环境验收：非成员文字不进入之后的轮次，`@Nori stop` 后排队的修改被取消；
+- Director 的上游请求 [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147)（Q4）。
+
 ## 2026-12-01（PST）· 开发频道单独的单轮预算（#376）
 
 #376（关联 #265），负责人 Claude Opus 5.5。**已合并、已部署、已上线；剩一项验收待核对。** PR #377 于 19:26:22 PST 合并为 `6f555f3`，19:31:46 PST 部署完成。会话覆盖于 19:35:14–19:35:15 PST 通过计划内重启写入。详见[验收证据](acceptance-evidence.md#development-channel-per-run-budget-376--december-1-2026)。 owner 决定：开发频道 `C0CD97XD6CA` 使用单独的单轮预算，`main` 的全局预算（30 次工具调用 / 1.5M prompt token / exec-read 连续 20 次）不调高。合并前 owner 修改了数值：该频道只保留 token 上限，所有按次数计的限制都关闭。

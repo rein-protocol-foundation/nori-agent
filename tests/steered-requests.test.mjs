@@ -278,8 +278,8 @@ test('#329 index.ts wires the steered-request hooks and sends through the host S
   const source = readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8');
   for (const pattern of [/steered\.humanTurn\(ctx\)/, /steered\.runStarted\(ctx, \{ human: runtime\.turnKind\(ctx\.runId\) === 'interactive' \}\)/,
     // The observer: lowest-priority reply_dispatch for agent dispatch; it returns nothing, so it never claims.
-    /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); \}, \{ priority: -1001, eligibleDispatchKinds: \['agent'\] \}\)/,
-    /createSteeredRequests\(\{ config, logger: api\.logger, hasControlCommand,/, /steered\.runEnded\(ctx\); \}\);/,
+    /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); stopCutoff\.reachedDispatch\(event\); \}, \{ priority: -1001, eligibleDispatchKinds: \['agent'\] \}\)/,
+    /createSteeredRequests\(\{ config, logger: api\.logger, hasControlCommand,/, /steered\.runEnded\(ctx\); stopCutoff\.runEnded\(ctx\); \}\);/,
     /api\.on\('gateway_stop', async \(event, ctx\) => \{ steered\.stop\(\); await continuation\?\.gatewayStop\(event, ctx\); \}\)/, /outbound\.loadAdapter\('slack'\)/, /adapter\.sendPayload\(/])
     assert.match(source, pattern);
   // The notice never goes through the managed-report transport.

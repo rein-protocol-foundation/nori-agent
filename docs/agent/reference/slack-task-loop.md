@@ -92,8 +92,11 @@ model requests. rein-acp now makes the same membership check earlier, in a `repl
 - It fails closed: a membership check that throws or times out refuses, and so does a non-native sender
   ID. Identity comes only from host fields. Commands (`CommandTurn`/`CommandSource`, the SDK's
   `hasControlCommand`), bots, room events and internal input are left to the host as before.
-- All membership lookups go through one call (`checkMembership`), so a short-lived cache can be added
-  there behind one option later. There is no cache yet.
+- Membership cache (#330 Q1). This refusal reuses a confirmed membership for 30 s, keyed by (account,
+  channel, user). A refusal, an error or a timeout is never cached. `before_agent_run` and every
+  tool-time check stay uncached. So a member revoked inside the window still gets no turn, because the
+  backstop refuses it. That refusal also clears the sender's cache entry, so only their first message
+  inside the window can be stored; the next one is refused at dispatch again.
 - `before_agent_run` still refuses as the backstop, for example when membership is revoked between
   dispatch and run, or for queued follow-ups.
 
@@ -112,11 +115,79 @@ Every controller prompt (task loop, continuation, Director) starts with the rule
 not be retried or investigated; after an authorization refusal, end the turn." Tool-time membership
 refusals repeat it.
 
+### Stop cutoff (#330)
+
+`@Nori stop` (rein-run-stop) aborts the active run, but a plugin cannot clear the session's queued
+follow-ups or write the native abort cutoff. With queued follow-ups admitted as human turns (#324), a
+"change task X" queued before the stop still ran after it. rein-acp now cancels those turns itself
+(`plugins/rein-acp/stop-cutoff.mjs`, task loop only).
+
+How a stop is seen. rein-acp detects the stop itself with the same native `isAbortRequestText` check on
+mention-stripped text, with no shared state between plugins (#330 Q5):
+- A `before_dispatch` observer at priority 1001, just ahead of rein-run-stop's 1000, never claims. It
+  records a cutoff only for a group Slack message on the configured account, in a task-channel session
+  with an active run and recorded human messages.
+- It starts the stopper's membership check without delaying the stop.
+- If the same message reaches `reply_dispatch` (an observer at 10000, the highest), nobody claimed it as
+  a stop and the cutoff is discarded.
+- Native fast abort for command-authorized senders never reaches `before_dispatch` and keeps its native
+  cutoff.
+
+Which turns count as queued before the stop. The lowest-priority `reply_dispatch` observer records every
+human task-channel message that reached agent dispatch. On 11.13 a queued message is stored only when its
+own turn is adopted (`queue/lifecycle.ts`), and `before_agent_run`'s history excludes the current turn.
+The gateway probe on December 1, 2026 confirmed both, and that a stored turn carries its Slack message ID
+in `__openclaw.transport.messageId`. So when a turn starts:
+- The candidates are records from before the cutoff whose message ID is not yet in that history. Messages
+  that already ran, or were steered into the aborted run, are already stored and drop out.
+- A human turn takes its sender's oldest candidate, because follow-ups drain in order.
+- A collected turn without a sender takes all candidates. It is cancelled if any of them is in scope
+  (fail closed). With the `requester` scope that means it may also carry another member's queued
+  message.
+- Every human turn consumes its record, whether admitted or not. The cutoff ends 30 s after the session
+  goes idle, or after 30 minutes.
+
+What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
+would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
+review wake:
+- `toolsAllow: []`, and every tool call is blocked;
+- a prompt to reply exactly 「已被 stop 取消，如仍需要请重发」, or `NO_REPLY` in silent mode;
+- where 11.13 passes the run ID to `reply_payload_sending`, the reply is replaced with the exact notice,
+  or cancelled in silent mode.
+
+Fail closed:
+- The stopper must be a current member. If the check fails, throws or times out, there is no cutoff, so
+  nobody cancels others' work unverified.
+- An ambiguous turn is cancelled.
+- Records live in memory only, so a restart drops them.
+
+Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
+
+| Option | Values | Default |
+| --- | --- | --- |
+| `scope` | `requester`: only the queued turns of the member who sent the stop. `session`: every member's queued turns in the stopped session. | `requester` |
+| `cancelledTurn` | `notice`: no tools, one fixed line: 「已被 stop 取消，如仍需要请重发」. `silent`: no tools, no reply. | `notice` |
+
+**Owner decision (#330 Q2, Q3, December 1, 2026).** The defaults are `requester` and `notice`.
+
+**Different from native fast abort.** By default a stop cancels only the stopper's own queued turns.
+Other members' turns queued before the stop run as normal, with tools. Native fast abort, for
+command-authorized senders, clears the whole session's queue. Set `scope: "session"` for the native
+behavior. There is no `sender` alias, and unknown values are rejected.
+
+Limits:
+- The Director has no stop cutoff.
+- If 11.13 ever stored a steered message without its transport ID, the steering sender's next message
+  after the stop would be cancelled with the notice (fail closed).
+- A record whose message 11.13 dropped from the queue can still cancel that sender's next message until
+  the cutoff ends.
+
 **Delivery target check.** `rein_task` checks the invocation's `deliveryContext`, not only the session
 key. The target must be a Slack `channel:<id>` on the configured account, and `<id>` must be the turn's
 admitted task channel. A missing or different target fails with `rein_task_authority_unavailable`. The
 Director makes no such check yet: on 11.13 its `before_tool_call` context carries no `deliveryContext`,
-so it still relies on the session key plus admission (#330 Q4).
+so it still relies on the session key plus admission (#330 Q4) until upstream adds a delivery route to that
+context ([openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147)).
 
 **Queued follow-ups (OpenClaw 2026.11.13).** A human message that arrives while the session has an
 active run is queued and runs later as a follow-up turn. That happens, for example, during an ACP

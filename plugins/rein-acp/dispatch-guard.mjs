@@ -19,11 +19,18 @@
 // Fail closed: a membership check that fails, throws or times out refuses. Identity comes only from host
 // fields of the dispatched message; message text is never used except through the host's own command
 // classification, to leave commands alone.
+//
+// Membership cache (#330 Q1): this refusal only, 30 s, keyed by (account, channel, user), and only a confirmed
+// membership is cached; a refusal, error or timeout is never cached. before_agent_run (the backstop) and
+// every tool-time check stay uncached, so a member revoked inside the window is still refused before any
+// turn runs. When that backstop refuses a sender, index.ts calls forget(), so only the first message inside
+// the window can be stored; the next one is refused here again.
 import { DEVELOPMENT_AUTH_TIMEOUT_MS, developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { taskChannels, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
 export { AUTHORIZATION_REFUSAL_RULE };
 
 export const DISPATCH_GUARD_PRIORITY = -999;
+export const DISPATCH_MEMBERSHIP_CACHE_MS = 30_000;
 const nativeId = value => typeof value === 'string' && /^[A-Z][A-Z0-9]{5,31}$/.test(value);
 const commandTurn = (ctx, hasControlCommand) => {
   const declared = ctx?.CommandTurn?.kind ?? (ctx?.CommandSource === 'native' ? 'native' : ctx?.CommandSource === 'text' ? 'text-slash' : undefined);
@@ -35,14 +42,15 @@ const commandTurn = (ctx, hasControlCommand) => {
 /**
  * @param channels   'task' (task loop: primary plus additional channels) or 'director' (the one channel)
  * @param message    the refusal text the user sees (the same text before_agent_run uses)
- * @param checkMembership optional replacement for the authorizer call; a short-lived cache belongs here
+ * @param checkMembership optional replacement for the authorizer call
+ * @param cacheMs  how long a confirmed membership is reused at dispatch (0 disables the cache)
  */
 export function createDispatchGuard({ config, authorize, channels = 'task', message, hasControlCommand,
-  timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS, checkMembership } = {}) {
+  timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS, checkMembership, cacheMs = DISPATCH_MEMBERSHIP_CACHE_MS, clock = Date.now } = {}) {
   const channelEntries = channels === 'director' ? [config.channel] : taskChannels(config);
   const channelIds = channelEntries.map(entry => entry.channelId);
-  // The one authorizer call. A cache (#330 Q1) would wrap this function only.
-  const membership = checkMembership ?? (async source => {
+  // The one authorizer call; the cache below wraps it and nothing else.
+  const check = checkMembership ?? (async source => {
     let timer;
     try {
       return await Promise.race([
@@ -51,6 +59,19 @@ export function createDispatchGuard({ config, authorize, channels = 'task', mess
       ]);
     } finally { clearTimeout(timer); }
   });
+  const confirmed = new Map();
+  const membership = async source => {
+    const key = JSON.stringify([source.accountId, source.chatId, source.senderId]), now = clock();
+    const until = confirmed.get(key);
+    if (until !== undefined && now < until) return true;
+    confirmed.delete(key);
+    const member = await check(source) === true;
+    if (member && cacheMs > 0) {
+      if (confirmed.size >= 1024) for (const [entry, expiry] of confirmed) if (expiry <= now) confirmed.delete(entry);
+      if (confirmed.size < 1024) confirmed.set(key, now + cacheMs);
+    }
+    return member;
+  };
   /** The refusal text for a dispatched human message, or undefined when it may proceed (or is not ours). */
   async function refusal(event) {
     const ctx = event?.ctx, sessionKey = event?.sessionKey ?? ctx?.SessionKey;
@@ -68,6 +89,8 @@ export function createDispatchGuard({ config, authorize, channels = 'task', mess
   }
   return {
     refusal,
+    /** Drop a cached membership (the uncached backstop refused this sender). */
+    forget({ accountId, chatId, senderId } = {}) { confirmed.delete(JSON.stringify([accountId, chatId, senderId])); },
     /** reply_dispatch handler: claim a refused message with the refusal reply; otherwise decline. */
     async replyDispatch(event, context) {
       const text = await refusal(event);

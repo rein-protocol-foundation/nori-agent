@@ -1,5 +1,54 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Refused input, stop cutoff and delivery target on OpenClaw 2026.11.13 (#330)
+
+#330 (refs #296), owner Claude Opus 5.5. **Draft PR; not merged or deployed. Live acceptance pending.**
+
+Findings, from the 11.13 source at `v2026.11.13` and a gateway probe (verifier harness, 10:09–10:12 PST, probe since removed):
+- A human message is stored at reply admission (`reply-input-admission.ts`), before `before_agent_run`. A refused message therefore stayed in history.
+- A `reply_dispatch` claim ends the dispatch before that admission, so only the reply is stored.
+- `before_prompt_build` edits, transcript rewrite and pending-input withdrawal can't help. The first only changes a per-dispatch clone; the other two are host-internal.
+- A queued follow-up is stored only when its own turn is adopted (`queue/lifecycle.ts`).
+- `before_agent_run` history excludes the current turn. A stored turn carries its Slack message ID in `__openclaw.transport.messageId`.
+- No hook sees the current turn's message ID: `before_prompt_build` on the embedded runner gets only `prompt` and `messages`.
+
+Changes:
+- **Item 1: refusal before storage.**
+  - `plugins/rein-acp/dispatch-guard.mjs` refuses a non-member at `reply_dispatch` (priority -999) for the task loop and the Director. It runs after Slack participation (200) and the router fallback (199), and before the acknowledgement (-1000) and steered-request (-1001) observers.
+  - `before_agent_run` stays the backstop.
+  - Every controller prompt and tool-time membership refusal carries "A refused request must not be retried or investigated; after an authorization refusal, end the turn."
+- **Q1: membership cache.** The dispatch refusal reuses a confirmed membership for 30 s, keyed by (account, channel, user). Refusals, errors and timeouts are never cached. The backstop and tool-time checks stay uncached.
+  - Tradeoff: a member revoked inside the window passes dispatch, and their message is stored. The backstop then refuses the turn and clears that cache entry, so only the first such message is stored.
+  - The verifier showed this: the revoked member's first message was stored, and the next two were refused at dispatch.
+- **Item 2: stop cutoff.** `plugins/rein-acp/stop-cutoff.mjs`, task loop only, cancels human turns queued before an admitted participant's stop word.
+  - Q5: rein-acp detects the stop itself with `isAbortRequestText` at `before_dispatch` priority 1001. It shares no state with rein-run-stop.
+  - Options `stopCutoff.scope` and `stopCutoff.cancelledTurn` are validated in `runtime.mjs` and the plugin schema. Unknown values are rejected, with no `sender` alias.
+  - Owner decision (Q2, Q3): `scope` defaults to `requester`, meaning only the stopper's own queued turns; the other value is `session`.
+  - `cancelledTurn` defaults to `notice`, with the one line 「已被 stop 取消，如仍需要请重发」; the other value is `silent`.
+  - This differs from native fast abort, which is session-wide: other members' queued turns still run, with tools.
+- **Item 3: delivery target.** `rein_task` checks the invocation's `deliveryContext` against the admitted task channel.
+- **Director.** No delivery-target check (Q4: `before_tool_call` has no `deliveryContext` on 11.13). It relies on the session key plus admission until [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147) adds a delivery route to that context.
+
+Checks (OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0):
+- Items 1 and 3, 10:02–10:07 PST:
+  - `pnpm check` passed;
+  - `pnpm test`: 2196 tests, 2164 passed, 0 failed, 32 skipped;
+  - `pnpm verify:slack-task-loop` passed. Before the Q1 cache, it asserted that no later model request contains the non-member's or revoked member's text; the non-member got no run.
+- With Q1 and item 2, 10:22–10:24 PST:
+  - `pnpm check` passed;
+  - `pnpm test`: 2209 tests, 2177 passed, 0 failed, 32 skipped;
+  - `pnpm verify:director-acp` passed;
+  - `pnpm verify:slack-task-loop` passed. It asserts that a non-member's text never reaches a later model request, and that the revoked member's change and stop texts never do either. Only the first revoked message, inside the cache window, may be stored. The revoked member gets no run.
+- New tests:
+  - `tests/dispatch-guard.test.mjs`: 10 tests, including the cache, a member revoked inside the window being refused at `before_agent_run`, and the cache entry cleared after that refusal.
+  - `tests/stop-cutoff.test.mjs`: 10 tests covering both values of each option, rejected values (including `sender`), the owner's cases (a) B runs with tools, (b) A's own queued turn gets the exact notice and (c) `session` cancels both, steered and collected turns, the stopper's membership, idle expiry and the wiring.
+  - The native composition test (`tests/fixtures/router-split-composition-native.ts`, sections 6–7) runs the real hook runner with participation, the router fallback, rein-run-stop, the guard and the observers.
+- No gateway scenario sends a real stop with queued follow-ups yet; the race depends on timing.
+
+Remaining:
+- live acceptance: a non-member's text never reaches a later turn, and a queued change after `@Nori stop` is cancelled;
+- the Director's upstream request, [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147) (Q4).
+
 ## December 1, 2026 (PST) · Development channel per-run budget (#376)
 
 #376 (tracking #265), owner Claude Opus 5.5. **Merged, deployed and live; one acceptance item pending.** PR #377 merged as `6f555f3` at 19:26:22 PST and was deployed at 19:31:46 PST. The session override was written by a planned restart at 19:35:14–19:35:15 PST. See [acceptance evidence](acceptance-evidence.md#development-channel-per-run-budget-376--december-1-2026). Owner decision: the development channel `C0CD97XD6CA` gets its own per-run budget, and `main`'s global budget (30 tool calls / 1.5M prompt tokens / exec-read streak 20) is not raised. The owner revised the values before merge: the channel keeps only a token cap and every count limit is turned off.

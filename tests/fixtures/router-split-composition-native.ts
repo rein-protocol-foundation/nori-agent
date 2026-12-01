@@ -19,6 +19,7 @@ import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command
 import { createRunStop } from '../../plugins/rein-run-stop/run-stop.mjs';
 import { createSteeredRequests } from '../../plugins/rein-acp/steered-requests.mjs';
 import { createDispatchGuard } from '../../plugins/rein-acp/dispatch-guard.mjs';
+import { createStopCutoff, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY } from '../../plugins/rein-acp/stop-cutoff.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const stateDir = mkdtempSync(join(tmpdir(), 'router-split-'));
@@ -344,7 +345,7 @@ console.log('PASS: without the participation gate in the dispatch the router kee
 //    see a message participation silenced or rein-run-stop claimed, and must see one that reaches the agent.
 {
   const index = readFileSync(join(root, 'plugins/rein-acp/index.ts'), 'utf8');
-  const registered = /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); \}, \{ priority: (-?\d+), eligibleDispatchKinds: \[([^\]]*)\] \}\)/.exec(index);
+  const registered = /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); stopCutoff\.reachedDispatch\(event\); \}, \{ priority: (-?\d+), eligibleDispatchKinds: \[([^\]]*)\] \}\)/.exec(index);
   assert.ok(registered, 'rein-acp registers the reply_dispatch observer');
   const steered = createSteeredRequests({ config: { channel: { ...scope, botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }, additionalChannelIds: [] },
     send: async () => {}, setTimer: () => () => {} });
@@ -385,7 +386,7 @@ console.log('PASS: the steered-request observer sees only messages that reach th
   const index = readFileSync(join(root, 'plugins/rein-acp/index.ts'), 'utf8');
   const guardPriority = Number(/export const DISPATCH_GUARD_PRIORITY = (-?\d+);/.exec(readFileSync(join(root, 'plugins/rein-acp/dispatch-guard.mjs'), 'utf8'))![1]);
   assert.match(index, /api\.on\('reply_dispatch', dispatchGuard\.replyDispatch, \{ priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: \['agent'\]/);
-  const observerRegistration = /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); \}, \{ priority: (-?\d+)/.exec(index)!;
+  const observerRegistration = /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); stopCutoff\.reachedDispatch\(event\); \}, \{ priority: (-?\d+)/.exec(index)!;
   const acpConfig = { channel: { ...scope, botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }, additionalChannelIds: [] };
   const members = new Set(['UALICE01']);
   const guard = createDispatchGuard({ config: acpConfig, authorize: async (source: any) => members.has(source.senderId), channels: 'task',
@@ -430,5 +431,58 @@ console.log('PASS: the steered-request observer sees only messages that reach th
   assert.equal(replies.length, 1);
 }
 console.log('PASS: the dispatch guard refuses after participation and never pre-empts a command or a stop.');
+
+// 7. #330 item 2: rein-acp's stop cutoff sees "@Nori stop" in before_dispatch just ahead of rein-run-stop, never
+//    claims, and lets rein-run-stop answer. Without a claim (no rein-run-stop) the stop message reaches
+//    reply_dispatch, where rein-acp's highest-priority observer runs first and discards the cutoff.
+{
+  const index = readFileSync(join(root, 'plugins/rein-acp/index.ts'), 'utf8');
+  assert.match(index, /api\.on\('before_dispatch', \(event, ctx\) => \{ stopCutoff\.beforeDispatch\(event, ctx\); \}, \{ priority: STOP_CUTOFF_PRIORITY \}\)/);
+  assert.match(index, /api\.on\('reply_dispatch', event => \{ stopCutoff\.stopReachedDispatch\(event\); \}, \{ priority: STOP_SEEN_PRIORITY \}\)/);
+  const acpConfig = { channel: { ...scope, botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }, additionalChannelIds: [] };
+  const sessionKey = 'agent:main:slack:channel:cfixture1';
+  const make = () => createStopCutoff({ config: acpConfig, authorize: async () => true, isAbortRequestText: (text: string) => isAbortRequestText(text),
+    hasActiveRun: () => true, hasControlCommand: () => false });
+  const hooksFor = (cutoff: ReturnType<typeof createStopCutoff>) => [
+    { pluginId: 'rein-acp', hookName: 'before_dispatch', priority: STOP_CUTOFF_PRIORITY, handler: (event: any, ctx: any) => { cutoff.beforeDispatch(event, ctx); } },
+    { pluginId: 'rein-acp', hookName: 'reply_dispatch', priority: STOP_SEEN_PRIORITY, handler: (event: any) => { cutoff.stopReachedDispatch(event); } },
+    { pluginId: 'rein-acp', hookName: 'reply_dispatch', priority: -1001, eligibleDispatchKinds: ['agent'], handler: (event: any) => { cutoff.reachedDispatch(event); } },
+  ];
+  const queued = { ctx: { Provider: 'slack', Surface: 'slack', ChatType: 'channel', AccountId: 'default', GroupSpace: 'TFIXTURE1', NativeChannelId: 'CFIXTURE1',
+    ChatId: 'CFIXTURE1', AgentId: 'main', WasMentioned: true, CommandBody: 'change the research', MessageSid: '4000.001', SenderId: 'UBOB0001',
+    InboundAccessAuthorized: true, InboundEventKind: 'user_request', SessionKey: sessionKey }, sessionKey };
+  const stopEvent = { content: '<@UNORI001> stop', isGroup: true, channel: 'slack', sessionKey, senderId: 'UALICE01', messageId: '4000.002' };
+  const stopCtx = { channelId: 'slack', accountId: 'default', sessionKey, senderId: 'UALICE01', messageId: '4000.002' };
+  const hostCtx = () => ({ cfg: {}, dispatcher: { getQueuedCounts: () => ({ final: 0 }), sendFinalReply: () => true }, recordProcessed() {}, markIdle() {},
+    abortSignal: new AbortController().signal });
+  // With rein-run-stop: rein-acp (1001) observes, rein-run-stop (1000) claims and answers.
+  const cutoff = make();
+  const runStop = createRunStop({ channels: ['slack'], isAbortRequestText: (text: string) => isAbortRequestText(text),
+    resolveActiveSessionId: () => 'active-session', abortRun: () => true, defer: () => {}, log: () => {} });
+  const generation = register(['rein-router', PARTICIPATION_PLUGIN_ID], variant(config => { config.plugins.entries['rein-router'].config.decision.allowPaidJev = false; }),
+    { with: [...hooksFor(cutoff), { pluginId: 'rein-run-stop', hookName: 'before_dispatch', priority: 1000, handler: runStop.beforeDispatch }] });
+  generation.calls.splice(0);
+  assert.equal(await generation.runner.runReplyDispatch(queued as never, hostCtx() as never), undefined);
+  assert.equal(generation.calls[0], `reply_dispatch:rein-acp:${STOP_SEEN_PRIORITY}`);
+  assert.equal(generation.calls.at(-1), 'reply_dispatch:rein-acp:-1001');
+  generation.calls.splice(0);
+  const claimed = await generation.runner.runBeforeDispatch(stopEvent as never, stopCtx as never);
+  assert.equal(claimed?.handled, true);
+  assert.match(String(claimed?.text), /Stopping the current run/);
+  assert.deepEqual(generation.calls, [`before_dispatch:rein-acp:${STOP_CUTOFF_PRIORITY}`, 'before_dispatch:rein-run-stop:1000']);
+  assert.equal(cutoff.cutoffFor(sessionKey)?.messageId, '4000.002');
+  // Without rein-run-stop nobody claims the stop: it reaches reply_dispatch and the cutoff is discarded first.
+  const unclaimed = make();
+  const plain = register(['rein-router', PARTICIPATION_PLUGIN_ID], variant(config => { config.plugins.entries['rein-router'].config.decision.allowPaidJev = false; }),
+    { with: hooksFor(unclaimed) });
+  await plain.runner.runReplyDispatch(queued as never, hostCtx() as never);
+  assert.equal((await plain.runner.runBeforeDispatch(stopEvent as never, stopCtx as never))?.handled, undefined);
+  assert.ok(unclaimed.cutoffFor(sessionKey));
+  plain.calls.splice(0);
+  await plain.runner.runReplyDispatch({ ...queued, ctx: { ...queued.ctx, MessageSid: '4000.002', SenderId: 'UALICE01', CommandBody: '<@UNORI001> stop' } } as never, hostCtx() as never);
+  assert.equal(plain.calls[0], `reply_dispatch:rein-acp:${STOP_SEEN_PRIORITY}`);
+  assert.equal(unclaimed.cutoffFor(sessionKey), undefined);
+}
+console.log('PASS: the stop cutoff observes a stop ahead of rein-run-stop and is discarded when nobody claims it.');
 rmSync(stateDir, { recursive: true, force: true });
 console.log('PASS: router split composition.');

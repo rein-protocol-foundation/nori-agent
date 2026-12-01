@@ -37,6 +37,18 @@ export function taskChannels(config) {
   return [config.channel, ...(config.additionalChannelIds ?? []).map(channelId => ({ ...config.channel, channelId }))];
 }
 
+// #330 item 2: the stop cutoff's options, with the owner's defaults (Q2: requester, Q3: notice). Unknown keys or
+// values are rejected (fail closed); there are no aliases.
+export const STOP_CUTOFF_DEFAULTS = Object.freeze({ scope: 'requester', cancelledTurn: 'notice' });
+export function validateStopCutoff(raw) {
+  if (raw === undefined) return { ...STOP_CUTOFF_DEFAULTS };
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || Object.keys(raw).some(key => key !== 'scope' && key !== 'cancelledTurn'))
+    throw Error('rein_stop_cutoff_invalid');
+  const options = { ...STOP_CUTOFF_DEFAULTS, ...raw };
+  if (!['requester', 'session'].includes(options.scope) || !['notice', 'silent'].includes(options.cancelledTurn)) throw Error('rein_stop_cutoff_invalid');
+  return options;
+}
+
 export function validateAcpConfig(raw = {}) {
   if (raw.enabled !== true) return { enabled: false };
   const channel = raw.channel;
@@ -68,6 +80,8 @@ export function validateAcpConfig(raw = {}) {
   const wakeContextLimitTokens = raw.wakeContextLimitTokens;
   if (wakeContextLimitTokens !== undefined && (raw.taskLoop !== true || !Number.isSafeInteger(wakeContextLimitTokens) ||
       wakeContextLimitTokens < 16_384 || wakeContextLimitTokens > 2_000_000)) throw Error('rein_wake_context_limit_invalid');
+  if (raw.stopCutoff !== undefined && raw.taskLoop !== true) throw Error('rein_stop_cutoff_requires_task_loop');
+  const stopCutoff = raw.taskLoop === true ? validateStopCutoff(raw.stopCutoff) : undefined;
   let continuation;
   if (raw.continuation?.enabled === true) {
     if (raw.taskLoop !== true) throw Error('rein_continuation_requires_task_loop');
@@ -82,7 +96,7 @@ export function validateAcpConfig(raw = {}) {
     for (const [key, max] of Object.entries({ maxAttempts: 12, maxNoProgress: 12, maxRuntimeMs: 86_400_000, maxActiveFlows: 64 }))
       if (!Number.isSafeInteger(continuation[key]) || continuation[key] < 1 || continuation[key] > max) throw Error('rein_continuation_bounds_invalid');
   }
-  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(continuation ? { continuation } : {}) };
+  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), ...(continuation ? { continuation } : {}) };
 }
 
 /** OpenClaw 2026.10+ (Doctor) renames `allowPromptInjection` to `allowPromptModification`; either denial counts. */
