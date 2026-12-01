@@ -21,7 +21,12 @@ export const RUN_BUDGET_DEFAULTS = Object.freeze({
   // must answer; 0 disables. 20 sits just above the 7-day p99 (19) of normal Slack turns.
   maxConsecutiveExecRead: 20,
 });
-const EXEC_READ_TOOLS = new Set(['exec', 'read', 'process']);
+// Host inspection tools. `ls` is OpenClaw's directory listing; without it a model could reset the
+// streak by interleaving listings. `process` poll/log only waits on or reads a command `exec`
+// already started (a long build, a test run), so it neither counts nor resets the streak; the
+// `exec` that started it counted, and maxToolCalls still caps a long poll loop.
+const EXEC_READ_TOOLS = new Set(['exec', 'read', 'ls', 'process']);
+const isProcessWait = event => event?.toolName === 'process' && ['poll', 'log'].includes(event?.params?.action);
 
 const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls', 'maxConsecutiveExecRead'];
 const LIMIT_RANGES = { maxToolCalls: [1, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
@@ -122,8 +127,8 @@ export function createRunBudget(config, { observe = () => {}, onExhausted = () =
         if (budget.toolCalls >= limit.maxToolCalls) exhaust(run, 'tool-calls');
         else if (budget.frameworkErrorAt !== undefined &&
           budget.toolCalls - budget.frameworkErrorAt >= limit.toolCallsAfterToolFrameworkError) exhaust(run, 'tool-framework-error');
-        // The dispatch envelope itself is neutral; its catalog target passes this hook by name.
-        else if (!isDispatchEnvelope(event)) {
+        // The dispatch envelope and process waits are neutral; a dispatch's catalog target passes this hook by name.
+        else if (!isDispatchEnvelope(event) && !isProcessWait(event)) {
           if (EXEC_READ_TOOLS.has(event?.toolName)) {
             if (limit.maxConsecutiveExecRead > 0 && budget.execReadStreak >= limit.maxConsecutiveExecRead) exhaust(run, 'exec-read-streak');
             else budget.execReadStreak++;

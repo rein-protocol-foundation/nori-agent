@@ -721,7 +721,7 @@ step; a new message starts with fresh counters.
 | `maxPromptTokens` | 4,000,000 | The run's summed prompt tokens reach the limit. |
 | `toolCallsAfterToolFrameworkError` | 6 | A tool call failed OpenClaw's schema validation (zod or TypeBox, such as `too_big` or `invalid_type`), and 6 more tool calls have run since. An ordinary tool error does not count. |
 | `finalModelCalls` | 1 | Model calls still allowed once a limit has tripped. |
-| `maxConsecutiveExecRead` | 20 | The 21st consecutive `exec`/`read`/`process` call is blocked. Any other tool resets the streak; a Tool Search dispatch envelope is neutral (its target counts by name). `0` disables it, for example for `agents.nori-development`. |
+| `maxConsecutiveExecRead` | 20 | The 21st consecutive `exec`/`read`/`ls`/`process` call is blocked. Any other tool resets the streak. A Tool Search dispatch envelope is neutral (its target counts by name), and so is `process` `poll`/`log`, which only waits on or reads a command `exec` already started. `0` disables it, for example for `agents.nori-development`. |
 
 **Restart-resume holds (#326).** OpenClaw 2026.11 resumes every session that was still
 running when the gateway stopped, by sending it an internal `restart` event. There is no

@@ -229,6 +229,41 @@ test('consecutive exec/read streak stops host self-inspection; other tools reset
   assert.equal(RUN_BUDGET_DEFAULTS.maxConsecutiveExecRead, 20);
 });
 
+test('exec/read streak: ls counts, process poll/log is neutral, dispatched targets count by name', async () => {
+  const h = harness(config({ runBudget: { maxToolCalls: 1000, finalModelCalls: 1, maxConsecutiveExecRead: 3 } }));
+  const call = (toolName, params = {}, toolCallId) => h.r.beforeToolCall({ toolName, params, toolCallId }, ctx())
+    .then(blocked => { if (!blocked) h.r.afterToolCall({ toolName, params, runId: 'r1', toolCallId }, ctx()); return blocked; });
+  // A long build: one exec, then 40 polls and log reads of it, then one more inspection step.
+  assert.equal(await call('exec'), undefined);
+  for (let n = 0; n < 40; n++) assert.equal(await call('process', { action: n % 2 ? 'log' : 'poll', sessionId: 'p1' }), undefined);
+  assert.equal(await call('read'), undefined, 'process waits do not extend the streak');
+  // ls neither resets the streak nor escapes it.
+  assert.equal(await call('ls'), undefined);
+  assert.ok(await call('exec'), 'the fourth consecutive inspection step (exec, read, ls, exec) is blocked');
+
+  // Through the 2026.11 dispatcher: the envelope is neutral, each nested target counts by name.
+  const d = harness(config({ runBudget: { maxToolCalls: 1000, finalModelCalls: 1, maxConsecutiveExecRead: 3 } }));
+  const dispatched = async (target, n, params = {}) => {
+    assert.equal(await d.r.beforeToolCall({ toolName: 'dispatch_action', params: {}, toolCallId: `call_${n}` }, ctx()), undefined);
+    const blocked = await d.r.beforeToolCall({ toolName: target, params, toolCallId: `tool_call:call_${n}:${target}:${n}` }, ctx());
+    d.r.afterToolCall({ toolName: 'dispatch_action', params: {}, runId: 'r1', toolCallId: `call_${n}` }, ctx());
+    return blocked;
+  };
+  assert.equal(await dispatched('exec', 1), undefined);
+  assert.equal(await dispatched('process', 2, { action: 'poll' }), undefined);
+  assert.equal(await dispatched('read', 3), undefined);
+  assert.equal(await dispatched('exec', 4), undefined);
+  assert.ok(await dispatched('read', 5), 'the fourth dispatched inspection step is blocked');
+  // A non-inspection target resets it; process kill is not a wait and counts.
+  const e = harness(config({ runBudget: { maxToolCalls: 1000, finalModelCalls: 1, maxConsecutiveExecRead: 2 } }));
+  const ecall = (toolName, params = {}) => e.r.beforeToolCall({ toolName, params }, ctx());
+  assert.equal(await ecall('exec'), undefined);
+  assert.equal(await ecall('web_fetch'), undefined);
+  assert.equal(await ecall('exec'), undefined);
+  assert.equal(await ecall('process', { action: 'kill', sessionId: 'p1' }), undefined);
+  assert.ok(await ecall('exec'));
+});
+
 test('prompt-token cap stops a run whose context keeps growing', async () => {
   const h = harness(config({ runBudget: { maxPromptTokens: 100_000, maxToolCalls: 1000 } }));
   for (let step = 0; step < 50; step++) {
