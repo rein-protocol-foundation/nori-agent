@@ -7,6 +7,29 @@
 - [nori-oci-ops skill](../../../workspace/skills/nori-oci-ops/SKILL.md)：通用只读查询方法；主机、实例、卷、备份、监控与费用脚本。使用 Instance Principal，不存储 API key。
 - [OCI CLI 接入与权限验收](../../archive/agent/oci-cli-readonly-access-2026-11-07.md)：安装、IAM 作用域、查询和实际 Nori 工具调用证据。
 
+## Token 失控应急（OpenClaw 2026.11.13 起）
+
+适用场景：`~/.nori-hygiene/check-token-burn.sh` 报 ALERT，或者某个会话在连续调用模型、停不下来。这一节由 #296 在 2026-12-01 02:44 PST 的事件后加入。
+
+1. **先中止失控会话，不要直接停网关。**
+   - 测试账号在线程里发 “stop” 没有用：11.13 会把这条消息当作 follow-up 排队，原生快速中止只对 owner 生效（#313）。
+   - 在主机上以 `ubuntu` 用户运行：
+
+     ```sh
+     cd /home/ubuntu/rein-agent
+     OPENCLAW_CONFIG_PATH=$PWD/runtime/openclaw/openclaw.json OPENCLAW_STATE_DIR=$PWD/runtime/openclaw \
+       ./.toolchain/node_modules/.bin/node vendor/openclaw/openclaw.mjs gateway call sessions.abort \
+       --params '{"key":"<sessionKey>"}' --json
+     ```
+
+   - 返回 `"status":"aborted"` 后，观察 Magpie 的 `usage.jsonl` 约 1 分钟。会话里如果还有排队的输入，中止之后可能还会再起一轮。
+2. **仍然停不下来，再停网关**：`sudo systemctl stop nori-slack`。
+3. **重启前检查续跑标记。** 网关关闭时，11.13 会给仍有活跃 run 或排队输入的会话写入 `resumeAfterRestart` 标记，启动时对每个标记续跑一轮（`[restart-resume] startup restart resume` 日志）。
+   - 只读检查：`runtime/openclaw/agents/<agentId>/agent/openclaw-agent.sqlite` 的 `session_nodes.entry_json` 里有没有 `resumeAfterRestart`。
+   - 如果失控会话带着这个标记，重启后它会再跑一轮。清除标记的原生方法还没确认。在那之前，如果必须清除：先持 `sudo flock -n /var/lib/nori-updater/update.lock`，带日期备份该数据库（连同 `-wal` 文件），记下改动和回滚步骤，再从 `entry_json` 里删掉这一个键。
+4. **检查 continuation 的状态**（只读）：`runtime/openclaw/rein-acp/continuation.sqlite` 的 `flows` 表里有没有 `waiting` 的 Flow，`spawns` 表里有没有未结算的 run。终态 Flow 不会被唤醒（#282），waiting 的 Flow 最多只会被唤醒一次。
+5. **重启。** 重启后跑 `check-token-burn.sh 15` 和 `check-wake-282.sh`，并把时间（PST）、数字和做过的操作报告给主线程。
+
 ## 历史记录与 Memory
 
 - [运维 Memory 索引](oci-memory-index.md)：一个 Git 管理的 OCI 记忆文件，通过原生 `memory.search.extraPaths` 接入检索，与共享 skill 和私有运行记忆分离。
