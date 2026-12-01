@@ -131,7 +131,7 @@ Fifth review (`1e7b008`, changes requested; fixes in a separate commit, finished
   The source is used once, by its recovery or by a neutralised handoff. Tested, in both notice and silent mode: Alice's stalled cancelled turn is recovered and cancelled once, and Bob's later uncancelled stall gets its normal recovery. Also tested: a silent-cancelled turn that finished normally isn't the source of Alice's later real stall.
 - **N1, fixed.** Only a returned notice counts as delivered. A payload rein-acp cancels doesn't. Tested.
 - **N2, fixed.** The recovery window (60 min) is measured from when the cancelled turn ended. Tested with a 40-minute stall abort plus 15 minutes of compaction.
-- **N3, fixed.** The guidance-marker check is removed, because 11.13 puts the guidance into the inbound context, which hooks don't see. The counter-instruction now goes to the sender's first turn after the stalled cancel, once. Docs are corrected.
+- **N3, fixed.** The guidance-marker check is removed, because 11.13 puts the guidance into the inbound context, which hooks don't see. The counter-instruction now goes to the sender's first turn after the stalled cancel, once. Docs are corrected. This handoff stays a prompt-level fail-open limit; the upstream request for a hook that can veto stalled-turn recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
 - **N4, fixed.** The cancelled recovery's `routeReply` is enforced too. Tested.
 - **N5, fixed for direct turns.**
   - A direct cancelled turn that stalls between its user-turn write and prompt build is cancelled at recovery: its Slack ID first appears in history, covered by a verified in-scope cutoff. Tested.

@@ -292,7 +292,8 @@ Fail-open limits:
   cancelled.
 - A cancelled verdict pending re-adoption is kept for 5 minutes.
 - A stalled cancelled turn's guidance, handed to the sender's next real request, is countered only in
-  the prompt. That turn keeps its tools.
+  the prompt. That turn keeps its tools. The upstream request for a plugin hook that can veto stalled-turn
+  recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
 - A queued cancelled turn that stalls between its user-turn write and prompt build has no verdict, and its
   history entry is the host's hash, so its recovery runs with tools.
 
