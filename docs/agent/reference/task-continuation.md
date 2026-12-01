@@ -25,7 +25,8 @@ accepted native work or delete native state. Re-enable to discover retained flow
 it while relying on automatic continuation or stop-intent reconciliation.
 
 No native channel, owner session, tool policy, memory or execution engine is replaced. State lives
-only in public `tasks.async.managedFlows.stateJson`; native Task/Flow storage, session inventory,
+only in public `tasks.async.managedFlows.stateJson`, or in the plugin-owned sqlite FlowStore when
+`continuation.storage` is `sqlite` (below); native Task/Flow storage, session inventory,
 system events/targeted `background-task` wakes and `sessions_spawn` remain authoritative. The
 upstream keyed-store trust gate is neither used nor bypassed. No vendor changes, DBOS, scheduler,
 separate history store, synthetic owner inventory or replacement sessions are introduced.
@@ -44,6 +45,45 @@ behaviour is unchanged.
 
 `tests/continuation-adapters.test.mjs` holds the FlowStore contract (owner isolation,
 compare-and-set conflicts) that any later backend must also pass.
+
+### Plugin-owned sqlite FlowStore
+
+`continuation.storage: "sqlite"` moves Flow storage off native TaskFlow, which upstream removed
+after 2026.9.5. The default stays `"taskflow"`.
+
+- **Where:** `<stateDir>/rein-acp/continuation.sqlite`, opened through the public
+  `openclaw/plugin-sdk/sqlite-runtime` worker. The directory is `0700`, the file is `0600`, and
+  symlinks and hard links are refused. Retained summaries keep their own database.
+- **Writes:** each Flow row carries its own `revision`. `apply` checks it and updates in one
+  `BEGIN IMMEDIATE` transaction, so of several writers holding the same revision exactly one
+  applies; the others get `revision_conflict`. Field rules follow native managed TaskFlow:
+  - `setWaiting` reopens a Flow and clears `endedAt`;
+  - `finish` and `fail` set `endedAt` (default now) and clear `waitJson`;
+  - an omitted field keeps its stored value.
+- **Listing:** newest first, the same order native TaskFlow uses.
+- **Retention:** terminal rows expire 7 days after they end, matching native TaskFlow, and are
+  pruned at most hourly. Waiting Flows never expire.
+- **Import:** before the first operation, the store copies existing continuation Flows (controller
+  `rein/task-continuation`) from native TaskFlow for every session in the agent's inventory. It
+  keeps their `flowId`, `revision` and `stateJson`, skips rows past retention, never overwrites an
+  existing row and never writes to native TaskFlow. A marker row
+  (`meta.taskflow_import_v1`, with counts) stops later runs. If the import fails, no operation is
+  served, and the next operation retries it.
+- **Run links:** a plugin-owned Flow has no native run projection, so `linkRun` is absent and
+  attempts keep their exact run and child references. `linked` and
+  `linkage: "terminal_reference_only"` appear only on TaskFlow-backed Flows.
+
+**Rollback:** set `storage` back to `"taskflow"`. Flows imported or created in sqlite stay in the
+file. Native rows were never changed, so imported Flows are visible again, but Flows created after
+the switch are not. Rolling back the plugin code to before the adapters behaves the same way.
+
+**Verification:**
+- `tests/task-continuation-sqlite.test.mjs` runs the whole continuation suite on the sqlite store.
+  It skips only the two tests about native projection links.
+- `tests/flow-store-sqlite.test.mjs` covers the store contract, concurrency, restart, retention and
+  import.
+- `node scripts/verify-acp-settlement.mjs --flow-store=sqlite [--slack-report-restart]` exercises
+  the real pinned gateway.
 
 `rein_continuation` provides:
 

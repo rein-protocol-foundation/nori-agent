@@ -52,6 +52,9 @@ export function validateAcpConfig(raw = {}) {
         (typeof continuation.retainedSummaries !== 'object' || continuation.retainedSummaries === null ||
          typeof continuation.retainedSummaries.enabled !== 'boolean' ||
          Object.keys(continuation.retainedSummaries).some(key => key !== 'enabled'))) throw Error('rein_summary_config_invalid');
+    // Flow storage backend: native TaskFlow (default) or the plugin-owned sqlite store.
+    continuation.storage ??= 'taskflow';
+    if (!['taskflow', 'sqlite'].includes(continuation.storage)) throw Error('rein_continuation_storage_invalid');
     for (const [key, max] of Object.entries({ maxAttempts: 12, maxNoProgress: 12, maxRuntimeMs: 86_400_000, maxActiveFlows: 64 }))
       if (!Number.isSafeInteger(continuation[key]) || continuation[key] < 1 || continuation[key] > max) throw Error('rein_continuation_bounds_invalid');
   }
