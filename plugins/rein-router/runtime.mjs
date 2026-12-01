@@ -119,14 +119,23 @@ export function assertRuntimeConfig(config, host) {
         throw new Error('rein_router_runtime_invalid: direct messages require sender-scoped native bindings without session aliases');
     }
   }
-  // The scheduling channels live in rein-slack-scheduling (#264). The router still refuses to start on
-  // an unsafe trusted Slack configuration, as before the split, so a failed scheduling plugin can never
-  // leave the development route granted without these checks.
-  // Without an enabled scheduling owner, its default applies: the development channels only.
-  const scheduling = parseSlackScheduling(enabledSlackScheduling(host), config.developmentChannels, field => {
-    throw new Error(`rein_router_runtime_invalid: rein-slack-scheduling ${field}`);
-  });
-  assertTrustedSlackRuntime({ developmentChannels: config.developmentChannels, ...scheduling }, host, 'rein_router_runtime_invalid');
+  // The scheduling channels live in rein-slack-scheduling (#264). The router keeps checking the whole
+  // trusted Slack configuration. Its own development channels must pass, as before the split, or it
+  // refuses to start. A failure that comes only from the scheduling owner's config makes that plugin
+  // refuse to start too; the router then stays up so its fail-closed fallbacks refuse schedule creation
+  // and unverified wildcard turns, and reports the reason instead of throwing.
+  const developmentChannels = config.developmentChannels;
+  const code = 'rein_router_runtime_invalid';
+  try {
+    const scheduling = parseSlackScheduling(enabledSlackScheduling(host), developmentChannels, field => {
+      throw new Error(`${code}: rein-slack-scheduling ${field}`);
+    });
+    assertTrustedSlackRuntime({ developmentChannels, ...scheduling }, host, code);
+    return {};
+  } catch (error) {
+    assertTrustedSlackRuntime({ developmentChannels, trustedSlackChannels: developmentChannels, scheduleInPublicChannels: false }, host, code);
+    return { schedulingRefused: error instanceof Error ? error.message : code };
+  }
 }
 
 export function createRouter({ config: raw, decisions, clock = () => Date.now(), environment = process.env,

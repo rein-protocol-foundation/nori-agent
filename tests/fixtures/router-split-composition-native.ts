@@ -158,13 +158,17 @@ const cases: Array<[string, ReturnType<typeof register>, boolean]> = [
   ['scheduling configured but not loaded', register(['rein-router', PARTICIPATION_PLUGIN_ID]), true],
   ['scheduling entry config disabled', register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.enabled = false; })), true],
   ['scheduling registration fails', register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.unknown = true; })), true],
+  // A scheduling config both plugins check and refuse (a workspace scope without scheduleInPublicChannels):
+  // scheduling does not start, the router stays up and its fallbacks refuse.
+  ['scheduling config the router also refuses', register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { config.plugins.entries[SCHEDULING_PLUGIN_ID].config.scheduleInPublicChannels = false; })), true],
 ];
 for (const [name, generation, scoped] of cases) {
-  if (name === 'scheduling registration fails') assert.deepEqual(generation.failed, [SCHEDULING_PLUGIN_ID]);
+  if (['scheduling registration fails', 'scheduling config the router also refuses'].includes(name)) assert.deepEqual(generation.failed, [SCHEDULING_PLUGIN_ID], name);
   await refusesCreation(generation, name);
   if (scoped) await refusesWildcard(generation, name);
   else assert.notEqual((await generation.runner.runBeforeAgentRun({}, wildcardTurn() as never))?.decision.reason, 'rein_scheduler_membership_required', `${name}: no configured scope, native admission as before`);
 }
+assert.ok(warnings.some(message => message.startsWith('rein_router_scheduling_refused')), 'the router reports the refused scheduling config');
 console.log(`PASS: without the scheduling gate in the dispatch (${cases.map(([name]) => name).join('; ')}) the router refuses cron creation at 109, wrapped calls included, and unverified wildcard turns.`);
 
 // Hot reload: an older generation whose scheduling was never disposed does not help a newer generation

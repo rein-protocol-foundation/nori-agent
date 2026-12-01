@@ -36,9 +36,10 @@ export default definePluginEntry({
     const authorizeDevelopment = createSlackDevelopmentAuthorizer({ config });
     if (config.enabled) {
       // Also refuses an unsafe trusted Slack configuration, read from rein-slack-scheduling since #264.
-      assertRuntimeConfig(config, api.config);
+      const { schedulingRefused } = assertRuntimeConfig(config, api.config);
+      if (schedulingRefused) api.logger.warn(`rein_router_scheduling_refused ${schedulingRefused}; rein-slack-scheduling cannot start with this configuration, so rein-router refuses Slack schedule creation and unverified wildcard Slack turns.`);
       const deprecated = DEPRECATED_FIELDS.filter(field => Object.hasOwn(config, field));
-      if (deprecated.length) api.logger.warn(`rein_router_deprecated_config ${JSON.stringify(deprecated)} moved to rein-slack-participation and rein-slack-scheduling; rein-router ignores them`);
+      if (deprecated.length) api.logger.warn(`rein_router_deprecated_config ${JSON.stringify(deprecated)} moved to rein-slack-participation and rein-slack-scheduling; rein-router keeps them only for a rollback and for its fail-closed fallbacks`);
     }
     const usage = config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)
       ? createUsageLedger({ stateDir: api.runtime.state.resolveStateDir() }) : undefined;

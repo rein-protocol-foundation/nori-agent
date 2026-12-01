@@ -110,7 +110,8 @@ export function configureCommunityGateway({ internal, discord, consoleSettings, 
     // Reuse the internal Gateway route and auth settings; never merge session stores here.
     dashboard = { ...source, instances: [{ ...matches[0], label: 'Nori' }] };
   }
-  assertRuntimeConfig(validateRouterConfig(router), config);
+  // A candidate config must also pass the trusted Slack scheduling checks (rein-slack-scheduling, #264).
+  { const { schedulingRefused } = assertRuntimeConfig(validateRouterConfig(router), config); if (schedulingRefused) throw new Error(schedulingRefused); }
   return { config, consoleSettings: settings, environmentMapping,
     ...(dashboard ? { dashboardConfig: dashboard } : {}),
     // Native console synchronization creates/reuses the singleton key and publishes gateway.env.

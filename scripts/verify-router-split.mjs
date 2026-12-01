@@ -47,13 +47,13 @@ try {
   const report = JSON.parse(validation.stdout);
   assert.equal(report.valid, true, validation.stdout);
   console.log('PASS: pinned OpenClaw validates the migrated config (deprecated router fields and both new entries).');
+  // name:priority as registered by the real loader. rein-router's fail-closed fallbacks sit one step
+  // below the moved gates (109, 199) and stand down when the owning gate ran in the same dispatch.
   const expectedHooks = {
-    // Routing hooks plus the fail-closed fallbacks (cron creation, wildcard admission, deprecated
-    // participation channels), which stand down while the split plugins announce their gates.
-    'rein-router': ['after_tool_call', 'before_agent_run', 'before_agent_run', 'before_agent_run', 'before_model_resolve',
-      'before_tool_call', 'before_tool_call', 'llm_output', 'reply_dispatch'],
-    [PARTICIPATION_PLUGIN_ID]: ['llm_output', 'message_sent', 'reply_dispatch', 'reply_payload_sending'],
-    [SCHEDULING_PLUGIN_ID]: ['agent_end', 'before_agent_run', 'before_tool_call'],
+    'rein-router': ['after_tool_call:0', 'before_agent_run:100', 'before_agent_run:109', 'before_agent_run:300', 'before_model_resolve:100',
+      'before_tool_call:100', 'before_tool_call:109', 'llm_output:0', 'reply_dispatch:199'],
+    [PARTICIPATION_PLUGIN_ID]: ['llm_output:0', 'message_sent:0', 'reply_dispatch:200', 'reply_payload_sending:0'],
+    [SCHEDULING_PLUGIN_ID]: ['agent_end:0', 'before_agent_run:110', 'before_tool_call:110'],
   };
   for (const [id, hooks] of Object.entries(expectedHooks)) {
     const inspected = run(['plugins', 'inspect', id, '--runtime', '--json']);
@@ -63,7 +63,7 @@ try {
     assert.equal(details.plugin.imported, true, `${id} runtime module was not imported`);
     assert.notEqual(details.plugin.status, 'error', details.plugin.error);
     assert.deepEqual(details.diagnostics.filter(item => item.level === 'error'), [], id);
-    const registered = (details.typedHooks ?? details.hooks ?? []).map(hook => hook.name ?? hook.hookName).sort();
+    const registered = (details.typedHooks ?? details.hooks ?? []).map(hook => `${hook.name ?? hook.hookName}:${hook.priority ?? 0}`).sort();
     assert.deepEqual(registered, hooks, `${id} hooks`);
     console.log(`PASS: ${id} imported by the real loader with hooks ${registered.join(', ')}; no plugin errors.`);
   }
