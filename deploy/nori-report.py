@@ -30,6 +30,36 @@ def sync(path):
         os.close(fd)
 
 
+def clip(value, limit):
+    """Cut text to the backend's limit, counted in UTF-16 code units like JavaScript length.
+
+    Python slices count code points, so a 2000-character body with one astral character
+    (an emoji, for example) is 2001 units and fails the backend schema on every retry.
+    """
+    units = 0
+    for index, character in enumerate(value):
+        units += 2 if ord(character) > 0xFFFF else 1
+        if units > limit:
+            return value[:index]
+    return value
+
+
+def bounded(payload):
+    """Apply text limits to a stored payload. Unchanged when every field already fits.
+
+    A payload that needed clipping was refused before the backend stored it, so its
+    payload hash never existed and changing it cannot conflict with a saved record.
+    """
+    payload = dict(payload)
+    if 'pullRequests' in payload:
+        payload['pullRequests'] = [dict(pr, title=clip(pr['title'], 512), summary=clip(pr['summary'], 2000))
+                                   for pr in payload['pullRequests']]
+    if 'commits' in payload:
+        payload['commits'] = [dict(commit, subject=clip(commit['subject'], 1000))
+                              for commit in payload['commits']]
+    return payload
+
+
 def request(url, headers=None, payload=None):
     headers = {'User-Agent': 'Nori-Deployment-Reporter', **(headers or {})}
     body = None
@@ -51,7 +81,7 @@ def metadata(event, repository, github_headers, checkpoint=lambda: None, branch=
             if result.get('total_commits', 0) > 1000:
                 raise ValueError('deployment_range_too_large')
             cache['pages'][key] = {'total': result['total_commits'], 'commits': [
-                {'sha': c['sha'], 'subject': c['commit']['message'].splitlines()[0][:1000]}
+                {'sha': c['sha'], 'subject': clip(c['commit']['message'].splitlines()[0], 1000)}
                 for c in result['commits']]}
             checkpoint()
         commits.extend(cache['pages'][key]['commits'])
@@ -65,7 +95,7 @@ def metadata(event, repository, github_headers, checkpoint=lambda: None, branch=
         if sha not in cache['associations']:
             result = request(f'{base}/commits/{sha}/pulls?per_page=100', github_headers)
             cache['associations'][sha] = [
-                {'number': pr['number'], 'title': pr['title'][:512], 'summary': (pr.get('body') or '')[:2000]}
+                {'number': pr['number'], 'title': clip(pr['title'], 512), 'summary': clip(pr.get('body') or '', 2000)}
                 for pr in result if pr.get('merged_at') and
                 pr.get('merge_commit_sha') in included and pr.get('base', {}).get('ref') == branch]
             checkpoint()
@@ -111,7 +141,10 @@ def deliver(path, config, credentials):
                                 workspaceId=reporting['workspaceId'], channelId=reporting['channelId'],
                                 commits=commits, pullRequests=prs)
         save(path, event)
-    payload = event['payload']
+    payload = bounded(event['payload'])
+    if payload != event['payload']:
+        event['payload'] = payload
+        save(path, event)
     headers = {'X-Rein-Caller-Id': reporting['callerId'], 'Authorization': 'Bearer ' + credentials['backendCredential']}
     endpoint = reporting['backendUrl'].rstrip('/') + '/api/agent/deployments'
     if not endpoint.startswith('https://'):

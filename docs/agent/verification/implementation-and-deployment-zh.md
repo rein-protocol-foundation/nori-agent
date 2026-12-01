@@ -1,5 +1,31 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 纯文档合并不再构建和重启
+
+#287（跟踪 #265），负责人 Claude Opus 5.5。**PR 已开；OCI 控制器安装和线上纯文档验收待完成，经 #265 协调线程安排。**
+
+诊断（OCI 只读，12 月 1 日 02:05–02:25 PST）：
+- 仓库逻辑正确，但服务器从未运行它。`/opt/nori-updater/nori-update.py` 是 11 月 6 日（#42）安装的版本，不含 11 月 14 日 `5dca520` 加入的 `documentation_only`。控制器独立于 checkout 安装，合并不会安装它；运行手册已写明此边界，但安装步骤从未执行。
+- 11 月 30 日 18:26:31 PST 旧控制器构建 `7501adc`（相对 `f91b553` 只改三个 `docs/agent/**/*.md`），并在 18:28:51–18:28:57 PST 停止、启动 `nori-slack`。18:27:36 PST 的 `/tmp/qr281/run.sh` 在等待 `update.lock`，不是重启原因。
+- 向线上浅克隆 `git fetch` 新 SHA 后，`merge-base --is-ancestor` 仍能证明快进，`--no-ff` 合并提交也可以；已用本地浅克隆复现。
+- `nori-report` 失败（18:29:54 PST 起每分钟一次，至 02:22 PST 共 467 次）与文档判定无关：PR #283 正文 2000 个码点、2001 个 UTF-16 码元。报告器用 Python 切片截断，后端 zod `max(2000)` 按 JavaScript 长度计，因此持续 HTTP 400；后端在保存前拒绝，裁剪后重发安全。
+
+改动：
+- `deploy/nori-update.py`：每次发现新 main 打印 `{"decision": …}`，包含 mode（`documentation_sync` / `release`）、base、target、`runtimeRevision`、reason 与最多 10 个阻止快速同步的路径；`building` 状态保留 base、reason、paths。每次写状态时比较已安装控制器文件与部署 checkout 的 `deploy/` 副本，不一致时写入 `controllerDrift.stale`。
+- `deploy/nori-report.py`：标题、正文摘要、提交摘要按 UTF-16 码元截断；排队报告超限时发送前裁剪一次。
+- 运行手册 `auto-update-zh.md`、`updater-recovery-zh.md` 说明判定日志、漂移字段与截断规则。
+
+验证（12 月 1 日 02:25 PST）：`python3 -B -m unittest discover -s tests/fixtures -p 'nori_*tests.py'` 共 90 项通过。新测试使用真实 Git 与浅克隆：纯文档 `--no-ff` 合并只同步，不构建、不停启服务、不发报告；含代码的合并构建并列出 `scripts/runtime.py`；未部署代码之后的文档合并仍构建；`vendor/openclaw` 指针变化构建；漂移会报告并在一致后消失。报告裁剪在 OCI 卡住的 `a60b6551` 上只读验证：正文降为 2000 码元，标题不变。
+
+独立评审（Codex GPT-6.2 Astra High，12 月 1 日 02:36 PST）发现三处问题，均已在 02:40 PST 前修复：
+- `diff.ignoreSubmodules=all` 或 `.gitmodules` 的 `ignore` 设置可能隐藏 `vendor/openclaw` 指针变化。差异现已加 `--ignore-submodules=none`。新测试让线上 checkout 停在旧 pin 并设置 `ignore = all`，再以 `--no-ff` 合并新 pin，要求构建；去掉该参数时测试失败。OCI 线上 checkout 无 ignore 设置（已只读确认）。
+- 漂移检查只读取普通非符号链接文件，先比大小，读取量不超过已安装文件；该检查任何情况下都不会让状态写入失败，回滚途中也不会。
+- 漂移结果区分 `stale`、`missing`（启用报告时 reporter 为必需文件）与 `unreadable`，`action` 分别为重新安装或人工检查；线上目录暂缺时不报告。
+- 复查评审（02:39 PST）又发现两处，02:40 PST 修复（`d5a9139`）；第三次评审（Claude Opus 5.5 High，02:47 PST）确认两处修复正确，并按其测试建议改为在带超时的子进程中经 `controller_drift` 测试 FIFO 竞态，并直接断言读取上限：`lstat` 与 `open` 之间文件被换成 FIFO 可能阻塞，现以 `O_NOFOLLOW | O_NONBLOCK` 打开并校验描述符；必需的 reporter 两处都缺失，或存在不可读来源时，建议人工检查而非重新安装。
+- 修复后 fixture 测试共 97 项通过，`node scripts/check.mjs` 通过。
+
+下一步：评审合并后，经协调线程同意且无活跃事务时，持 `update.lock` 备份 `/opt/nori-updater`，并从部署 checkout 安装 `nori-update.py`、`nori_storage.py`、`nori-report.py`；确认 `status.json` 无 `controllerDrift`，待发报告 `a60b6551` 送达。再做一次线上纯文档合并，确认 journal 出现 `"mode": "documentation_sync"` 且 `nori-slack` 未停止。#282 修复部署前保持 main 冻结。
+
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上排队的 Slack 后续消息（#319 第 1 项，#296 生产拦截）
 
 #319 第 1 项和 #296 生产环境后续消息被拒问题，负责人 Claude Opus 5.5。**PR 已开，未合并、未部署。** #319 第 2 项（Slack task-loop 验证脚本）另开 PR。第 3 项（Bailian 探针）不在本次范围。

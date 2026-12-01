@@ -123,6 +123,9 @@ sudo systemctl enable --now nori-report.path nori-report.service
 ```
 
 后端记录部署时间、主机、提交范围、PR 编号/标题/正文摘要、提交摘要和 Slack 回执。
+标题、正文摘要和提交摘要按 UTF-16 码元截断（与后端 JavaScript 长度校验一致）。旧版按 Python
+字符截断，含 emoji 的 2000 字符摘要会被后端以 HTTP 400 持续拒绝；新版在发送前裁剪已排队的报告，
+这类报告此前从未被后端保存，修改后不会触发 `deployment_conflict`。
 GitHub PR 关联来自 API，支持 squash、merge 和 rebase；直接提交也保留在 commits 中。
 一次部署最多支持 1,000 个提交和 100 个 PR，超限保留队列并要求人工处理。
 Slack 展示 PR 标题与链接及完整 diff 链接；正文摘要保存于后端。

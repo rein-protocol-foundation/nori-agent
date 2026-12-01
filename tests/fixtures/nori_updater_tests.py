@@ -46,6 +46,9 @@ class FakeHost:
         if self.dirty:
             raise module.UpdateError('checkout_has_local_changes')
 
+    def documentation_check(self, previous, target, fetch=True):
+        return {'documentationOnly': False, 'reason': 'non_documentation_changes', 'paths': ['scripts/fixture.py']}
+
     def documentation_only(self, previous, target, fetch=True):
         return False
 
