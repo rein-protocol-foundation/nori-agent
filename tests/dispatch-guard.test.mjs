@@ -108,69 +108,127 @@ test('#330 rein_task checks the invocation\'s delivery target, not only the sess
     await assert.rejects(call(deliveryContext, id), /rein_task_authority_unavailable/, id);
 });
 
-test('#330 Q1: the dispatch refusal reuses a confirmed membership for 30 s per (account, channel, user), nothing else', async () => {
+test('#330 Q1: a confirmed membership is reused once within 30 s per (account, channel, user), never while a run is active', async () => {
   assert.equal(DISPATCH_MEMBERSHIP_CACHE_MS, 30_000);
-  let now = 0, calls = [], answer = true;
-  const g = guard({ clock: () => now, authorize: async source => { calls.push([source.accountId, source.chatId, source.senderId]); return answer; } });
+  let now = 0, calls = [], answer = true, running = false;
+  const g = guard({ clock: () => now, hasActiveRun: () => running,
+    authorize: async source => { calls.push([source.accountId, source.chatId, source.senderId]); return answer; } });
   assert.equal(await g.refusal(event()), undefined);
   assert.equal(await g.refusal(event({ MessageSid: '1000.003' })), undefined);
-  assert.equal(calls.length, 1, 'the second message in the window reuses the confirmed membership');
+  assert.equal(calls.length, 1, 'the second message reuses the confirmed membership');
+  assert.equal(await g.refusal(event({ MessageSid: '1000.004' })), undefined);
+  assert.equal(calls.length, 2, 'used once: the third message checks again');
+  // The uncached backstop admitted the sender's turn: one more reuse.
+  g.confirm({ channel: 'slack', messageProvider: 'slack', agentId: 'main', accountId: 'default', chatId: 'CFIXTURE1', senderId: 'UOUTSIDE1', trigger: 'user', sessionKey });
+  assert.equal(await g.refusal(event({ MessageSid: '1000.005' })), undefined);
+  assert.equal(calls.length, 2);
   // Another user or another channel is a separate key.
   await g.refusal(event({ SenderId: 'UBOB0001' }));
   await g.refusal(event({ NativeChannelId: 'CDEV0001', SessionKey: 'agent:main:slack:channel:cdev0001' }));
-  assert.deepEqual(calls.slice(1), [['default', 'CFIXTURE1', 'UBOB0001'], ['default', 'CDEV0001', 'UOUTSIDE1']]);
-  // After 30 s the next message checks again.
-  now = DISPATCH_MEMBERSHIP_CACHE_MS; answer = false;
-  assert.ok(await g.refusal(event()));
-  assert.equal(calls.length, 4);
-  // A refusal, an error or a timeout is never cached: every message checks again.
-  calls = [];
-  assert.ok(await g.refusal(event())); assert.ok(await g.refusal(event()));
+  assert.deepEqual(calls.slice(2), [['default', 'CFIXTURE1', 'UBOB0001'], ['default', 'CDEV0001', 'UOUTSIDE1']]);
+  // After 30 s an armed entry is not used.
+  await g.refusal(event()); now = DISPATCH_MEMBERSHIP_CACHE_MS + 1; calls = [];
+  await g.refusal(event()); assert.equal(calls.length, 1);
+  // While the session has an active run, a message may be steered into it (no backstop): always checked, never armed.
+  running = true; calls = [];
+  await g.refusal(event()); await g.refusal(event());
   assert.equal(calls.length, 2);
-  const failing = guard({ clock: () => now, authorize: async () => { calls.push('x'); throw Error('slack down'); } });
+  running = false; calls = [];
+  await g.refusal(event()); assert.equal(calls.length, 1, 'nothing was armed while the run was active');
+  // An unknown run state counts as active (the default, and a throwing probe).
+  const unknown = guard({ authorize: async () => { calls.push('u'); return true; } }), throwing = guard({ hasActiveRun: () => { throw Error('x'); },
+    authorize: async () => { calls.push('t'); return true; } });
+  calls = [];
+  await unknown.refusal(event()); await unknown.refusal(event()); await throwing.refusal(event()); await throwing.refusal(event());
+  assert.equal(calls.length, 4);
+  // A refusal, an error or a timeout is never cached.
+  answer = false; running = false; calls = [];
+  assert.ok(await g.refusal(event({ SenderId: 'UCAROL01' }))); assert.ok(await g.refusal(event({ SenderId: 'UCAROL01' })));
+  assert.equal(calls.length, 2);
+  const failing = guard({ hasActiveRun: () => false, authorize: async () => { calls.push('x'); throw Error('slack down'); } });
   assert.ok(await failing.refusal(event())); assert.ok(await failing.refusal(event()));
   assert.equal(calls.length, 4);
-  // cacheMs: 0 turns the cache off.
+  // cacheMs: 0 switches the cache off.
   calls = [];
-  const uncached = guard({ cacheMs: 0, authorize: async () => { calls.push('y'); return true; } });
-  await uncached.refusal(event()); await uncached.refusal(event());
+  const off = guard({ cacheMs: 0, hasActiveRun: () => false, authorize: async () => { calls.push('y'); return true; } });
+  await off.refusal(event()); await off.refusal(event());
   assert.equal(calls.length, 2);
 });
 
-test('#330 Q1: a member revoked inside the cache window passes the dispatch guard but is refused at before_agent_run', async () => {
+test('#330 Q1: within 30 s of revocation at most one message enters history, and that turn does not run', async () => {
   const current = new Set(['UALICE01']);
-  let checks = 0;
+  let checks = 0, running = false;
   const authorize = async source => { checks++; return current.has(source.senderId) && ['CFIXTURE1', 'CDEV0001'].includes(source.chatId); };
-  let now = 0;
-  const g = guard({ authorize, clock: () => now });
+  const g = guard({ authorize, hasActiveRun: () => running });
   const loop = createTaskLoop({ config, authorize, runControl: { backend: 'native', fromToolContext: () => ({}), forOwner: () => ({ resolve: async () => undefined }) } });
   const turn = runId => ({ runId, agentId: 'main', sessionKey, sessionId: 'session', channel: 'slack', accountId: 'default', chatId: 'CFIXTURE1',
     senderId: 'UALICE01', trigger: 'user', messageProvider: 'slack', channelContext: { chat: { id: 'CFIXTURE1' }, sender: { id: 'UALICE01' } } });
   assert.equal(await g.refusal(event({ SenderId: 'UALICE01' })), undefined);
   assert.notEqual((await loop.beforeAgentRun({}, turn('run-1')))?.outcome, 'block');
-  // Alice leaves the channel; 10 s later, inside the window, she sends again.
-  current.delete('UALICE01'); now = 10_000;
+  g.confirm(turn('run-1'));
+  // Alice leaves the channel; inside the window she sends again.
+  current.delete('UALICE01');
   const before = checks;
-  assert.equal(await g.refusal(event({ SenderId: 'UALICE01', MessageSid: '1000.009' })), undefined, 'the cached dispatch check lets the message through');
-  assert.equal(checks, before, 'no lookup at dispatch inside the window');
-  const refused = await loop.beforeAgentRun({}, turn('run-2'));
-  assert.equal(refused?.outcome, 'block', 'the uncached backstop refuses the turn');
-  assert.equal(checks, before + 1);
+  assert.equal(await g.refusal(event({ SenderId: 'UALICE01', MessageSid: '1000.009' })), undefined, 'one message passes on the cached membership');
+  assert.equal(checks, before);
+  // Before that turn is even refused, her next message is checked again and refused before storage.
+  assert.ok(await g.refusal(event({ SenderId: 'UALICE01', MessageSid: '1000.010' })));
+  // The turn of the one stored message does not run: the uncached backstop refuses it, and forgets.
+  assert.equal((await loop.beforeAgentRun({}, turn('run-2')))?.outcome, 'block');
+  g.forget(turn('run-2'));
+  assert.ok(await g.refusal(event({ SenderId: 'UALICE01', MessageSid: '1000.011' })));
   // Tool-time checks stay uncached too.
   const blocked = await loop.beforeToolCall({ toolName: 'sessions_list', params: {} },
     { runId: 'run-1', agentId: 'main', sessionKey, requester: { channel: 'slack', accountId: 'default', senderId: 'UALICE01' } });
   assert.equal(blocked?.block, true);
+  // With an active run (where a message could be steered in, past the backstop) nothing cached is used.
+  current.add('UALICE01');
+  assert.equal(await g.refusal(event({ SenderId: 'UALICE01' })), undefined);
+  g.confirm(turn('run-3'));
+  current.delete('UALICE01'); running = true;
+  assert.ok(await g.refusal(event({ SenderId: 'UALICE01', MessageSid: '1000.012' })), 'refused at dispatch while a run is active');
 });
 
-test('#330 Q1: after the backstop refuses a sender, the dispatch guard checks them again from the next message', async () => {
-  let member = true, calls = 0;
-  const g = guard({ authorize: async () => { calls++; return member; } });
-  assert.equal(await g.refusal(event({ SenderId: 'UALICE01' })), undefined);
-  member = false;
-  assert.equal(await g.refusal(event({ SenderId: 'UALICE01' })), undefined, 'cached inside the window');
-  g.forget({ accountId: 'default', chatId: 'CFIXTURE1', senderId: 'UALICE01' });
-  assert.ok(await g.refusal(event({ SenderId: 'UALICE01' })), 'refused before storage once forgotten');
-  assert.equal(calls, 2);
+test('#330 Q1: forget and confirm map a queued follow-up (task loop and Director) back to its channel', async () => {
+  for (const [agentId, channels, guardConfig] of [['main', 'task', config], ['director-control', 'director', validateAcpConfig({ enabled: true,
+    channel: { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'director-control', botTokenEnvVar: 'TOKEN' },
+    harnessAgentId: 'codex', cwd: '/tmp/director' })]]) {
+    let calls = 0;
+    const g = createDispatchGuard({ config: guardConfig, channels, message: 'refused', hasActiveRun: () => false,
+      authorize: async () => { calls++; return true; } });
+    // The exact 11.13 queued shape: lowercased session-key peer as chatId, no chat in channelContext (#324).
+    const queued = { runId: 'q', agentId, sessionKey: `agent:${agentId}:slack:channel:cfixture1:thread:1000.001`, channel: 'slack', messageProvider: 'slack',
+      accountId: 'default', chatId: 'cfixture1:thread:1000.001', senderId: 'UALICE01', trigger: 'user', channelContext: { sender: { id: 'UALICE01' } } };
+    const message = event({ AgentId: agentId, SenderId: 'UALICE01', SessionKey: queued.sessionKey });
+    g.confirm(queued);
+    assert.equal(await g.refusal(message), undefined);
+    assert.equal(calls, 0, `${channels}: confirm on the queued context armed the channel's key`);
+    g.confirm(queued); g.forget(queued);
+    assert.equal(await g.refusal(message), undefined);
+    assert.equal(calls, 1, `${channels}: forget on the queued context dropped the channel's key`);
+    // A non-human or another agent's context never arms anything (first use up the entry the last check armed).
+    await g.refusal(message);
+    assert.equal(calls, 1);
+    g.confirm({ ...queued, trigger: 'heartbeat' }); g.confirm({ ...queued, agentId: 'other', sessionKey: 'agent:other:slack:channel:cfixture1' });
+    await g.refusal(message);
+    assert.equal(calls, 2);
+  }
+  // Both index.ts registrations hand the guard the raw host context; the guard normalizes it.
   const source = readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8');
-  assert.equal([...source.matchAll(/if \(admitted\?\.outcome === 'block'\) \{? ?dispatchGuard\.forget\(ctx\)/g)].length, 2, 'task loop and Director');
+  assert.match(source, /if \(admitted\?\.outcome === 'block'\) \{ dispatchGuard\.forget\(hostContext\); return admitted; \}/);
+  assert.match(source, /if \(interactive\) dispatchGuard\.confirm\(hostContext\);/);
+  assert.match(source, /if \(admitted\?\.outcome === 'block'\) dispatchGuard\.forget\(ctx\); else dispatchGuard\.confirm\(ctx\);/);
+  assert.equal([...source.matchAll(/hasActiveRun: sessionKey => Boolean\(resolveActiveEmbeddedRunSessionId\(sessionKey\)\)/g)].length, 2);
+});
+
+test('#330 Q1: the cache can be switched off in the plugin config (dispatchMembershipCache: false)', () => {
+  const raw = { enabled: true, channel: { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'director-control', botTokenEnvVar: 'TOKEN' },
+    harnessAgentId: 'codex', cwd: '/tmp/director' };
+  assert.equal(validateAcpConfig(raw).dispatchMembershipCache, true);
+  assert.equal(validateAcpConfig({ ...raw, dispatchMembershipCache: false }).dispatchMembershipCache, false);
+  for (const bad of ['false', 0, null]) assert.throws(() => validateAcpConfig({ ...raw, dispatchMembershipCache: bad }), /rein_dispatch_membership_cache_invalid/);
+  const source = readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8');
+  assert.equal([...source.matchAll(/cacheMs: config\.dispatchMembershipCache \? undefined : 0/g)].length, 2, 'task loop and Director');
+  const schema = JSON.parse(readFileSync(new URL('../plugins/rein-acp/openclaw.plugin.json', import.meta.url), 'utf8')).configSchema.properties.dispatchMembershipCache;
+  assert.deepEqual([schema.type, schema.default], ['boolean', true]);
 });

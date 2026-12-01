@@ -81,6 +81,9 @@ export function validateAcpConfig(raw = {}) {
   if (wakeContextLimitTokens !== undefined && (raw.taskLoop !== true || !Number.isSafeInteger(wakeContextLimitTokens) ||
       wakeContextLimitTokens < 16_384 || wakeContextLimitTokens > 2_000_000)) throw Error('rein_wake_context_limit_invalid');
   if (raw.stopCutoff !== undefined && raw.taskLoop !== true) throw Error('rein_stop_cutoff_requires_task_loop');
+  // #330 Q1: the dispatch refusal's 30 s confirmed-membership cache; false switches it off.
+  if (raw.dispatchMembershipCache !== undefined && typeof raw.dispatchMembershipCache !== 'boolean') throw Error('rein_dispatch_membership_cache_invalid');
+  const dispatchMembershipCache = raw.dispatchMembershipCache !== false;
   const stopCutoff = raw.taskLoop === true ? validateStopCutoff(raw.stopCutoff) : undefined;
   let continuation;
   if (raw.continuation?.enabled === true) {
@@ -96,7 +99,7 @@ export function validateAcpConfig(raw = {}) {
     for (const [key, max] of Object.entries({ maxAttempts: 12, maxNoProgress: 12, maxRuntimeMs: 86_400_000, maxActiveFlows: 64 }))
       if (!Number.isSafeInteger(continuation[key]) || continuation[key] < 1 || continuation[key] > max) throw Error('rein_continuation_bounds_invalid');
   }
-  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), ...(continuation ? { continuation } : {}) };
+  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), dispatchMembershipCache, ...(continuation ? { continuation } : {}) };
 }
 
 /** OpenClaw 2026.10+ (Doctor) renames `allowPromptInjection` to `allowPromptModification`; either denial counts. */

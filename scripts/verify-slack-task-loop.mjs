@@ -173,7 +173,11 @@ try {
   const textIn = pattern => requests.filter(r => pattern.test(JSON.stringify(r.messages))).length;
   assert.equal(textIn(/TASK_LOOP_NONMEMBER_/), 0, 'a non-member\'s text never reaches a later model request');
   assert.equal(textIn(/TASK_LOOP_REVOKED_(CHANGE|STOP)/), 0, 'after the backstop refusal, a revoked member\'s text is refused before storage');
-  console.log(`Q1 cache window: the revoked member's first message is in ${textIn(/TASK_LOOP_REVOKED_READ/)} later model requests; change and stop in none.`);
+  // The one stored message never stands alone: every later request that carries it also carries its refusal.
+  const revokedRead = requests.filter(r => /TASK_LOOP_REVOKED_READ/.test(JSON.stringify(r.messages)));
+  assert.ok(revokedRead.every(r => /membership could not be verified/.test(JSON.stringify(r.messages))),
+    'every later request that contains the revoked member\'s stored message also contains its refusal notice');
+  console.log(`Q1 cache window: the revoked member's first message is in ${revokedRead.length} later model requests, each with its refusal; change and stop in none.`);
   assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
   const midturn = e.tools.filter(t => ['tool_call', 'dispatch_action'].includes(t.name) && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
   assert.equal(midturn.length, 2); assert.ok(midturn.every(t => /membership/i.test(t.error ?? '')), JSON.stringify(midturn));

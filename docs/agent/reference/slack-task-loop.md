@@ -92,17 +92,36 @@ model requests. rein-acp now makes the same membership check earlier, in a `repl
 - It fails closed: a membership check that throws or times out refuses, and so does a non-native sender
   ID. Identity comes only from host fields. Commands (`CommandTurn`/`CommandSource`, the SDK's
   `hasControlCommand`), bots, room events and internal input are left to the host as before.
-- Membership cache (#330 Q1). This refusal reuses a confirmed membership for 30 s, keyed by (account,
-  channel, user). A refusal, an error or a timeout is never cached. `before_agent_run` and every
-  tool-time check stay uncached. So a member revoked inside the window still gets no turn, because the
-  backstop refuses it. That refusal also clears the sender's cache entry, so only their first message
-  inside the window can be stored; the next one is refused at dispatch again.
+- Membership cache (#330 Q1). This refusal may reuse a confirmed membership within 30 s, keyed by
+  (account, channel, user). A refusal, an error or a timeout is never cached. `before_agent_run` and
+  every tool-time check stay uncached.
+  - **Within 30 seconds of revocation, at most one message enters history, and that turn does not run.**
+  - An entry is used once. It is re-armed only when the uncached backstop admits that sender's human
+    turn, and a backstop refusal drops it.
+  - The cache is bypassed while the session has an active embedded run
+    (`resolveActiveEmbeddedRunSessionId`). A message could then be steered into that run, which has no
+    `before_agent_run` backstop. An unknown run state counts as active.
+  - The guard maps a queued follow-up's context back to its channel itself, for the task loop and the
+    Director.
+  - The owner was informed of this tradeoff. `dispatchMembershipCache: false` in the plugin config
+    switches the cache off.
+- Room history is not filtered. The guard declines `room_event` and bot messages, and participation
+  keeps passive chatter silent. 11.13 can still put other senders' room text into a later prompt:
+  - `InboundHistory` carries up to `channels.slack.historyLimit` messages, default 50 on 11.13
+    (`DEFAULT_GROUP_HISTORY_LIMIT`);
+  - quoted context is governed by `contextVisibility`.
+
+  The repo's files set neither for Slack. The production config is not in the repo, and
+  `config/slack-task-loop.example.json` leaves both unset, so the 11.13 defaults apply. Set
+  `channels.slack.historyLimit: 0` and an allowlist `contextVisibility` to close this path.
 - `before_agent_run` still refuses as the backstop, for example when membership is revoked between
   dispatch and run, or for queued follow-ups.
 
 Order, from the claiming-hook rules in 11.13 (descending priority, first claim wins):
-1. rein-run-stop's `@Nori stop` claims in `before_dispatch` (1000). That ends the dispatch before
-   `reply_dispatch` runs.
+1. rein-acp's stop-cutoff observer (`before_dispatch` 1001, never claims), then rein-run-stop's `@Nori stop`
+   claim (`before_dispatch` 1000). The claim ends the dispatch before `reply_dispatch` runs.
+   rein-acp's stop-seen observer (`reply_dispatch` 10000, agent dispatch, never claims) runs first in
+   `reply_dispatch`.
 2. Slack participation (200) and the router's participation fallback (199). A message they keep silent
    is never refused with a visible notice.
 3. The dispatch guard (-999).
@@ -125,35 +144,56 @@ follow-ups or write the native abort cutoff. With queued follow-ups admitted as 
 How a stop is seen. rein-acp detects the stop itself with the same native `isAbortRequestText` check on
 mention-stripped text, with no shared state between plugins (#330 Q5):
 - A `before_dispatch` observer at priority 1001, just ahead of rein-run-stop's 1000, never claims. It
-  records a cutoff only for a group Slack message on the configured account, in a task-channel session
-  with an active run and recorded human messages.
+  adds a cutoff only for a group Slack message on the configured account, in a task-channel session
+  with an active embedded run and recorded human messages.
 - It starts the stopper's membership check without delaying the stop.
-- If the same message reaches `reply_dispatch` (an observer at 10000, the highest), nobody claimed it as
-  a stop and the cutoff is discarded.
+- Cutoffs are kept per session, one per stop. A later stop word never replaces or removes an earlier
+  one. A cutoff is removed only when its own stopper fails the membership check, or its own message
+  reaches `reply_dispatch`, meaning nobody claimed it as a stop. That is seen by an observer at 10000,
+  the highest priority, for agent dispatch.
 - Native fast abort for command-authorized senders never reaches `before_dispatch` and keeps its native
   cutoff.
+- `hasActiveRun` sees embedded runs only, so a CLI controller never records a cutoff.
 
 Which turns count as queued before the stop. The lowest-priority `reply_dispatch` observer records every
 human task-channel message that reached agent dispatch. On 11.13 a queued message is stored only when its
 own turn is adopted (`queue/lifecycle.ts`), and `before_agent_run`'s history excludes the current turn.
 The gateway probe on December 1, 2026 confirmed both, and that a stored turn carries its Slack message ID
 in `__openclaw.transport.messageId`. So when a turn starts:
-- The candidates are records from before the cutoff whose message ID is not yet in that history. Messages
-  that already ran, or were steered into the aborted run, are already stored and drop out.
+- At every controller turn start, with or without a cutoff, records whose message ID is in that turn's
+  history are consumed. Messages that already ran, or were steered into a run, never match again.
+- The candidates are unconsumed records from the stopped run's busy period and from before a cutoff.
+  The busy period runs from the start of the first run after 30 s of idle, allowing for the trigger
+  message's dispatch-to-run delay. Records older than that never match. That covers records truncated
+  or compacted out of history, and messages the host refused after `reply_dispatch`
+  (`acquireDispatchTurn`).
 - A human turn takes its sender's oldest candidate, because follow-ups drain in order.
 - A collected turn without a sender takes all candidates. It is cancelled if any of them is in scope
   (fail closed). With the `requester` scope that means it may also carry another member's queued
   message.
-- Every human turn consumes its record, whether admitted or not. The cutoff ends 30 s after the session
-  goes idle, or after 30 minutes.
+- The cutoff ends 30 s after the session goes idle, or after 30 minutes.
+
+When the verdict is made. On 11.13, `before_prompt_build` runs before `before_agent_run`: embedded
+`attempt-prompt-phase.ts` builds the prompt before the gate, and the CLI runner does the same. So the
+verdict is made in `before_prompt_build`, once per run ID, and an attempt retry gets the same verdict.
+`before_agent_run` decides only if no prompt build did.
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
 review wake:
-- `toolsAllow: []`, and every tool call is blocked;
-- a prompt to reply exactly 「已被 stop 取消，如仍需要请重发」, or `NO_REPLY` in silent mode;
-- where 11.13 passes the run ID to `reply_payload_sending`, the reply is replaced with the exact notice,
-  or cancelled in silent mode.
+- From `before_prompt_build`, the model sees only the cancellation prompt, gets `toolsAllow: []`, and
+  every tool call is blocked. The prompt asks for exactly 「已被 stop 取消，如仍需要请重发」, or `NO_REPLY`
+  in silent mode.
+- The reply is enforced in `reply_payload_sending` without depending on a run ID. The first final text
+  becomes exactly the notice and everything after it is cancelled; in silent mode everything is
+  cancelled. The turn is matched in this order:
+  1. by the run ID, when 11.13 passes one;
+  2. otherwise by the cancelled message's ID, which the inbound dispatcher context carries as
+     `messageId`;
+  3. otherwise, on `routeReply`, which carries the session key and requester but no message ID, by the
+     session's cancelled turn and its requester, until the next turn in that session starts.
+- A reply to another message, such as the stop acknowledgement, carries its own message ID and is
+  untouched.
 
 Fail closed:
 - The stopper must be a current member. If the check fails, throws or times out, there is no cutoff, so
@@ -175,12 +215,16 @@ Other members' turns queued before the stop run as normal, with tools. Native fa
 command-authorized senders, clears the whole session's queue. Set `scope: "session"` for the native
 behavior. There is no `sender` alias, and unknown values are rejected.
 
+Coverage: continuation (`rein_continuation`) is covered, because its turns are the controller agent's
+turns. The Director has no stop cutoff, the same as `main`.
+
 Limits:
 - The Director has no stop cutoff.
+- A CLI controller records no cutoff (`hasActiveRun` sees embedded runs only).
 - If 11.13 ever stored a steered message without its transport ID, the steering sender's next message
   after the stop would be cancelled with the notice (fail closed).
-- A record whose message 11.13 dropped from the queue can still cancel that sender's next message until
-  the cutoff ends.
+- A record whose message 11.13 dropped from the queue during the stopped run's busy period can still
+  cancel that sender's next message until the cutoff ends.
 
 **Delivery target check.** `rein_task` checks the invocation's `deliveryContext`, not only the session
 key. The target must be a Slack `channel:<id>` on the configured account, and `<id>` must be the turn's
@@ -410,8 +454,13 @@ The decoder now handles all four; `tests/slack-task-loop.test.mjs` covers them. 
   another turn is queued, and its reply goes out through outbound delivery.
 - **Refused messages (#330).** 11.13 stores a human message at reply admission, before
   `before_agent_run`. Before #330 a refused message therefore stayed in that session's history. The
-  dispatch guard now refuses it before admission. The verifier asserts that no later model request
-  contains the non-member's or revoked member's text, and that they get no run.
+  dispatch guard now refuses it before admission. The verifier asserts three things:
+  - no later model request contains the non-member's text;
+  - none contains the revoked member's change or stop text;
+  - every request that carries the revoked member's one possibly stored message also carries its refusal.
+
+  Neither person gets a run. In the verifier the revoked messages arrive while the research run is
+  active, so the cache is bypassed and none of them is stored.
 
 `--reject-completion-thread` still reproduces the documented delivery gap below. On 11.13 the failed
 thread delivery is not retried at channel level.

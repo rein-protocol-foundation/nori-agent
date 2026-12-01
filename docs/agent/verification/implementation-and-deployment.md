@@ -18,8 +18,9 @@ Changes:
   - `before_agent_run` stays the backstop.
   - Every controller prompt and tool-time membership refusal carries "A refused request must not be retried or investigated; after an authorization refusal, end the turn."
 - **Q1: membership cache.** The dispatch refusal reuses a confirmed membership for 30 s, keyed by (account, channel, user). Refusals, errors and timeouts are never cached. The backstop and tool-time checks stay uncached.
-  - Tradeoff: a member revoked inside the window passes dispatch, and their message is stored. The backstop then refuses the turn and clears that cache entry, so only the first such message is stored.
-  - The verifier showed this: the revoked member's first message was stored, and the next two were refused at dispatch.
+  - Within 30 seconds of revocation, at most one message enters history, and that turn does not run.
+  - After the review this became stricter: a cached entry is used once, and is re-armed only when the backstop admits that sender's turn. The cache is bypassed while the session has an active run.
+  - The owner was informed, and `dispatchMembershipCache: false` switches the cache off.
 - **Item 2: stop cutoff.** `plugins/rein-acp/stop-cutoff.mjs`, task loop only, cancels human turns queued before an admitted participant's stop word.
   - Q5: rein-acp detects the stop itself with `isAbortRequestText` at `before_dispatch` priority 1001. It shares no state with rein-run-stop.
   - Options `stopCutoff.scope` and `stopCutoff.cancelledTurn` are validated in `runtime.mjs` and the plugin schema. Unknown values are rejected, with no `sender` alias.
@@ -44,6 +45,33 @@ Checks (OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0):
   - `tests/stop-cutoff.test.mjs`: 10 tests covering both values of each option, rejected values (including `sender`), the owner's cases (a) B runs with tools, (b) A's own queued turn gets the exact notice and (c) `session` cancels both, steered and collected turns, the stopper's membership, idle expiry and the wiring.
   - The native composition test (`tests/fixtures/router-split-composition-native.ts`, sections 6–7) runs the real hook runner with participation, the router fallback, rein-run-stop, the guard and the observers.
 - No gateway scenario sends a real stop with queued follow-ups yet; the race depends on timing.
+
+Review fixes (independent review of `daf47a2`, 10:30–10:50 PST):
+1. **Fixed: the verdict now comes before the prompt.** On 11.13 `before_prompt_build` runs before `before_agent_run` (embedded `attempt-prompt-phase.ts`, and the CLI runner).
+   - The stop-cutoff verdict is now made in `before_prompt_build`, once per run ID, with `before_agent_run` as the fallback.
+   - The reply is enforced without depending on a run ID: by the run ID when present, otherwise by the cancelled message's ID (inbound `messageId`), or on `routeReply` by the session's cancelled turn and requester.
+   - Tests call the hooks in the host's order.
+2. **Fixed: cutoffs are kept per session, one per stop.** A cutoff is removed only when its own stopper fails membership, or its own message is not claimed. A test covers a member's stop followed by a non-member's stop word and an unclaimed stop word.
+3. **Fixed: the cache can't carry a message into a running turn.** It is bypassed while the session has an active embedded run, used once, re-armed only by an admitted backstop turn, and dropped by a refused one. Within 30 seconds of revocation, at most one message enters history, and that turn does not run.
+4. **Fixed: stale records can't match.**
+   - Records seen in history are consumed at every controller turn.
+   - Candidates are limited to the stopped run's busy period: from 30 s of idle, allowing for the trigger message's latency.
+5. **Fixed: verifier assertion.** Every later request that contains the revoked member's stored message must also contain its refusal. In the verifier the revoked messages arrive while the research run is active, so the cache is bypassed and none is stored (0 requests); the one-stored-message path is covered by `tests/dispatch-guard.test.mjs`.
+6. **Fixed: queued Director context.** `forget` and `confirm` now normalize a queued follow-up's context inside the guard, for the task loop and the Director. A test passes the raw 11.13 queued shape for both.
+7. **Answered: room history.** The repo's files set neither `channels.slack.historyLimit` nor `contextVisibility`. The production config isn't in the repo, so 11.13 defaults apply, including a 50-message group history. Documented as an unfiltered path.
+8. **Documented:**
+   - continuation is covered through the controller agent;
+   - the Director has no stop cutoff;
+   - a CLI controller records no cutoff, because `hasActiveRun` sees embedded runs only.
+9. **Fixed:** the stop-seen `reply_dispatch` observer now has `eligibleDispatchKinds: ['agent']`.
+
+Also fixed: a brittle source-shape test in `tests/restart-resume-gates.test.mjs` that searched a fixed window after the first `});`.
+
+Checks after the fixes, on the head rebased onto `main` `10ba52f` (#364, #365), 10:51–10:53 PST:
+- `pnpm check` passed.
+- `pnpm test`: 2219 tests, 2187 passed, 0 failed, 32 skipped.
+- `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed.
+- `tests/stop-cutoff.test.mjs` now has 14 tests, and `tests/dispatch-guard.test.mjs` has 11.
 
 Remaining:
 - live acceptance: a non-member's text never reaches a later turn, and a queued change after `@Nori stop` is cancelled;

@@ -115,7 +115,7 @@ export default definePluginEntry({
       const stopCutoff = createStopCutoff({ config, options: config.stopCutoff, authorize, hasControlCommand, logger: api.logger,
         isAbortRequestText: text => isAbortRequestText(text), hasActiveRun: sessionKey => resolveActiveEmbeddedRunSessionId(sessionKey) });
       api.on('before_dispatch', (event, ctx) => { stopCutoff.beforeDispatch(event, ctx); }, { priority: STOP_CUTOFF_PRIORITY });
-      api.on('reply_dispatch', event => { stopCutoff.stopReachedDispatch(event); }, { priority: STOP_SEEN_PRIORITY });
+      api.on('reply_dispatch', event => { stopCutoff.stopReachedDispatch(event); }, { priority: STOP_SEEN_PRIORITY, eligibleDispatchKinds: ['agent'] });
       // One reply_payload_sending handler: a stop-cancelled turn first, then continuation's reviewed replies.
       api.on('reply_payload_sending', async (event, ctx) => stopCutoff.replyPayloadSending(event, ctx) ?? await continuation?.reviewedReplySending(event, ctx));
       // One gateway_stop handler: steered-request notices are memory-only and end with the gateway.
@@ -129,6 +129,7 @@ export default definePluginEntry({
       // #330: refuse a non-member's human message at dispatch, before OpenClaw stores it in the transcript.
       // After participation (200/199), before the acknowledgement and steered-request observers.
       const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'task', hasControlCommand,
+        hasActiveRun: sessionKey => Boolean(resolveActiveEmbeddedRunSessionId(sessionKey)), cacheMs: config.dispatchMembershipCache ? undefined : 0,
         message: 'Current trusted private-channel membership could not be verified.' });
       api.on('reply_dispatch', dispatchGuard.replyDispatch, { priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: ['agent'],
         timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
@@ -144,27 +145,31 @@ export default definePluginEntry({
         // Before any authority or inventory work: an oversized background wake never reaches a model.
         const oversized = wakeGuard?.(event, ctx);
         if (oversized) return oversized;
-        // A turn queued before a stop in its session is narrowed to no tools (#330); membership is still checked.
+        // Fallback for the stop-cutoff verdict (#330): 11.13 runs before_prompt_build first, which normally decided it.
         if (ctx.agentId === config.channel.agentId) await stopCutoff.beforeAgentRun(event, ctx);
         const admitted = await runtime.beforeAgentRun(event, ctx);
         // The uncached backstop refused this sender: the dispatch guard checks them again from the next message (#330 Q1).
-        if (admitted?.outcome === 'block') { dispatchGuard.forget(ctx); return admitted; }
+        if (admitted?.outcome === 'block') { dispatchGuard.forget(hostContext); return admitted; }
         if (ctx.agentId === config.channel.agentId) {
-          steered.runStarted(ctx, { human: runtime.turnKind(ctx.runId) === 'interactive' });
+          const interactive = runtime.turnKind(ctx.runId) === 'interactive';
+          steered.runStarted(ctx, { human: interactive });
           stopCutoff.runStarted(ctx);
+          // The uncached backstop admitted this sender's turn: their next message may reuse it once at dispatch.
+          if (interactive) dispatchGuard.confirm(hostContext);
         }
         await continuation?.beforeAgentRun(event, ctx);
         return admitted;
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 4 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS * 2 + 1000 });
       api.on('before_prompt_build', async (event, ctx) => {
-        const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, ctx);
-        // A stop-cancelled turn gets only its cancellation instruction and no tools.
-        const cancelled = stopCutoff.beforePromptBuild(ctx);
+        // #330: on 11.13 this runs before before_agent_run, so the stop-cutoff verdict is made here, once per run.
+        // A turn queued before a stop gets only its cancellation instruction and no tools.
+        const cancelled = ctx.agentId === config.channel.agentId ? await stopCutoff.beforePromptBuild(event, ctx) : undefined;
         if (cancelled) return cancelled;
+        const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, ctx);
         // A stale continuation review wake (#350) also narrows the tool surface to none.
         return extra ? { ...base, ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
           prependContext: [base?.prependContext, extra.prependContext].filter(Boolean).join('\n') } : base;
-      });
+      }, { timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 2000 });
       api.on('before_tool_call', async (event, ctx) => {
         const stopped = stopCutoff.beforeToolCall(ctx);
         if (stopped) return stopped;
@@ -179,13 +184,15 @@ export default definePluginEntry({
     assertAcpRuntimeConfig(config, api.config);
     const runtime = createDirectorAcp({ config, authorize });
     // #330: the Director's membership refusal also happens at dispatch, before the text is stored.
-    const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'director', hasControlCommand, message: DIRECTOR_REFUSAL });
+    const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'director', hasControlCommand, message: DIRECTOR_REFUSAL,
+      hasActiveRun: sessionKey => Boolean(resolveActiveEmbeddedRunSessionId(sessionKey)), cacheMs: config.dispatchMembershipCache ? undefined : 0 });
     api.on('reply_dispatch', dispatchGuard.replyDispatch, { priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: ['agent'],
       timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('before_agent_run', async (event, ctx) => {
       const admitted = await runtime.beforeAgentRun(event, ctx);
-      // The uncached backstop refused this sender: the dispatch guard checks them again from the next message (#330 Q1).
-      if (admitted?.outcome === 'block') dispatchGuard.forget(ctx);
+      // The guard maps a queued follow-up's context to its channel itself. A backstop refusal drops any cached
+      // membership; an admitted human turn (the Director refuses every human it cannot verify) re-arms it once.
+      if (admitted?.outcome === 'block') dispatchGuard.forget(ctx); else dispatchGuard.confirm(ctx);
       return admitted;
     }, { priority: 200, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('before_prompt_build', runtime.beforePromptBuild);

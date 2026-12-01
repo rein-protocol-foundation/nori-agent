@@ -20,13 +20,17 @@
 // fields of the dispatched message; message text is never used except through the host's own command
 // classification, to leave commands alone.
 //
-// Membership cache (#330 Q1): this refusal only, 30 s, keyed by (account, channel, user), and only a confirmed
-// membership is cached; a refusal, error or timeout is never cached. before_agent_run (the backstop) and
-// every tool-time check stay uncached, so a member revoked inside the window is still refused before any
-// turn runs. When that backstop refuses a sender, index.ts calls forget(), so only the first message inside
-// the window can be stored; the next one is refused here again.
+// Membership cache (#330 Q1): this refusal only, 30 s, keyed by (account, channel, user). Only a confirmed
+// membership is cached; a refusal, error or timeout never is. before_agent_run (the backstop) and every
+// tool-time check stay uncached. Within 30 seconds of revocation, at most one message enters history, and
+// that turn does not run:
+// - a cached membership is used once: the next message checks again unless the uncached backstop admitted
+//   the sender's turn in between (confirm()), and a backstop refusal drops it (forget());
+// - while the session has an active run the cache is bypassed, because a message may then be steered into
+//   that run, which has no before_agent_run backstop.
+// Set cacheMs to 0 to switch the cache off.
 import { DEVELOPMENT_AUTH_TIMEOUT_MS, developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
-import { taskChannels, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
+import { taskChannels, normalizeQueuedSlackTurn, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
 export { AUTHORIZATION_REFUSAL_RULE };
 
 export const DISPATCH_GUARD_PRIORITY = -999;
@@ -43,10 +47,12 @@ const commandTurn = (ctx, hasControlCommand) => {
  * @param channels   'task' (task loop: primary plus additional channels) or 'director' (the one channel)
  * @param message    the refusal text the user sees (the same text before_agent_run uses)
  * @param checkMembership optional replacement for the authorizer call
- * @param cacheMs  how long a confirmed membership is reused at dispatch (0 disables the cache)
+ * @param cacheMs  how long a confirmed membership may be reused once at dispatch (0 disables the cache)
+ * @param hasActiveRun (sessionKey) => true while the session has an active run: the cache is bypassed then
  */
 export function createDispatchGuard({ config, authorize, channels = 'task', message, hasControlCommand,
-  timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS, checkMembership, cacheMs = DISPATCH_MEMBERSHIP_CACHE_MS, clock = Date.now } = {}) {
+  timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS, checkMembership, cacheMs = DISPATCH_MEMBERSHIP_CACHE_MS, clock = Date.now,
+  hasActiveRun = () => true } = {}) {
   const channelEntries = channels === 'director' ? [config.channel] : taskChannels(config);
   const channelIds = channelEntries.map(entry => entry.channelId);
   // The one authorizer call; the cache below wraps it and nothing else.
@@ -60,17 +66,30 @@ export function createDispatchGuard({ config, authorize, channels = 'task', mess
     } finally { clearTimeout(timer); }
   });
   const confirmed = new Map();
-  const membership = async source => {
-    const key = JSON.stringify([source.accountId, source.chatId, source.senderId]), now = clock();
-    const until = confirmed.get(key);
-    if (until !== undefined && now < until) return true;
+  const keyOf = (accountId, chatId, senderId) => JSON.stringify([accountId, chatId, senderId]);
+  const arm = key => {
+    if (cacheMs <= 0) return;
+    const now = clock();
+    if (confirmed.size >= 1024) for (const [entry, expiry] of confirmed) if (expiry <= now) confirmed.delete(entry);
+    if (confirmed.size < 1024) confirmed.set(key, now + cacheMs);
+  };
+  const membership = async (source, sessionKey) => {
+    const key = keyOf(source.accountId, source.chatId, source.senderId), until = confirmed.get(key);
+    // Used once: the entry is gone until the backstop admits this sender's turn again.
     confirmed.delete(key);
+    let running = true;
+    try { running = hasActiveRun(sessionKey) !== false; } catch { running = true; }
+    if (!running && until !== undefined && clock() < until) return true;
     const member = await check(source) === true;
-    if (member && cacheMs > 0) {
-      if (confirmed.size >= 1024) for (const [entry, expiry] of confirmed) if (expiry <= now) confirmed.delete(entry);
-      if (confirmed.size < 1024) confirmed.set(key, now + cacheMs);
-    }
+    if (member && !running) arm(key);
     return member;
+  };
+  // The backstop's context, with a queued follow-up's session-key peer mapped back to its channel.
+  const backstopKey = hostContext => {
+    const ctx = normalizeQueuedSlackTurn(config, hostContext ?? {}, channelIds);
+    return ctx?.channel === 'slack' && ctx.agentId === config.channel.agentId && ctx.trigger === 'user' &&
+      (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user') && channelIds.includes(ctx.chatId) && nativeId(ctx.senderId)
+      ? keyOf(ctx.accountId, ctx.chatId, ctx.senderId) : undefined;
   };
   /** The refusal text for a dispatched human message, or undefined when it may proceed (or is not ours). */
   async function refusal(event) {
@@ -84,13 +103,15 @@ export function createDispatchGuard({ config, authorize, channels = 'task', mess
     const source = { runId: `dispatch:${ctx.MessageSid ?? ctx.MessageSidFull ?? 'unknown'}`, agentId: config.channel.agentId, sessionKey,
       channel: 'slack', accountId: ctx.AccountId, senderId: ctx.SenderId, chatId: ctx.NativeChannelId, trigger: 'user', messageProvider: 'slack',
       channelContext: { chat: { id: ctx.NativeChannelId }, sender: { id: ctx.SenderId } } };
-    if (!nativeId(ctx.SenderId) || !developmentChannelFor({ developmentChannels: channelEntries }, source) || !await membership(source)) return message;
+    if (!nativeId(ctx.SenderId) || !developmentChannelFor({ developmentChannels: channelEntries }, source) || !await membership(source, sessionKey)) return message;
     return undefined;
   }
   return {
     refusal,
-    /** Drop a cached membership (the uncached backstop refused this sender). */
-    forget({ accountId, chatId, senderId } = {}) { confirmed.delete(JSON.stringify([accountId, chatId, senderId])); },
+    /** The uncached backstop refused this sender's turn: drop any cached membership. */
+    forget(hostContext) { const key = backstopKey(hostContext); if (key) confirmed.delete(key); },
+    /** The uncached backstop admitted this sender's human turn: their next message may reuse that once. */
+    confirm(hostContext) { const key = backstopKey(hostContext); if (key) arm(key); },
     /** reply_dispatch handler: claim a refused message with the refusal reply; otherwise decline. */
     async replyDispatch(event, context) {
       const text = await refusal(event);

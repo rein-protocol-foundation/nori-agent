@@ -438,14 +438,14 @@ console.log('PASS: the dispatch guard refuses after participation and never pre-
 {
   const index = readFileSync(join(root, 'plugins/rein-acp/index.ts'), 'utf8');
   assert.match(index, /api\.on\('before_dispatch', \(event, ctx\) => \{ stopCutoff\.beforeDispatch\(event, ctx\); \}, \{ priority: STOP_CUTOFF_PRIORITY \}\)/);
-  assert.match(index, /api\.on\('reply_dispatch', event => \{ stopCutoff\.stopReachedDispatch\(event\); \}, \{ priority: STOP_SEEN_PRIORITY \}\)/);
+  assert.match(index, /api\.on\('reply_dispatch', event => \{ stopCutoff\.stopReachedDispatch\(event\); \}, \{ priority: STOP_SEEN_PRIORITY, eligibleDispatchKinds: \['agent'\] \}\)/);
   const acpConfig = { channel: { ...scope, botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }, additionalChannelIds: [] };
   const sessionKey = 'agent:main:slack:channel:cfixture1';
   const make = () => createStopCutoff({ config: acpConfig, authorize: async () => true, isAbortRequestText: (text: string) => isAbortRequestText(text),
     hasActiveRun: () => true, hasControlCommand: () => false });
   const hooksFor = (cutoff: ReturnType<typeof createStopCutoff>) => [
     { pluginId: 'rein-acp', hookName: 'before_dispatch', priority: STOP_CUTOFF_PRIORITY, handler: (event: any, ctx: any) => { cutoff.beforeDispatch(event, ctx); } },
-    { pluginId: 'rein-acp', hookName: 'reply_dispatch', priority: STOP_SEEN_PRIORITY, handler: (event: any) => { cutoff.stopReachedDispatch(event); } },
+    { pluginId: 'rein-acp', hookName: 'reply_dispatch', priority: STOP_SEEN_PRIORITY, eligibleDispatchKinds: ['agent'], handler: (event: any) => { cutoff.stopReachedDispatch(event); } },
     { pluginId: 'rein-acp', hookName: 'reply_dispatch', priority: -1001, eligibleDispatchKinds: ['agent'], handler: (event: any) => { cutoff.reachedDispatch(event); } },
   ];
   const queued = { ctx: { Provider: 'slack', Surface: 'slack', ChatType: 'channel', AccountId: 'default', GroupSpace: 'TFIXTURE1', NativeChannelId: 'CFIXTURE1',

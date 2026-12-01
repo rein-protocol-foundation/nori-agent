@@ -11,6 +11,7 @@
     "properties": {
       "enabled": { "type": "boolean", "default": false },
       "taskLoop": { "type": "boolean", "default": false, "description": "Use additive native task controls without the legacy restricted controller policy. Local pilot only; preserve existing native tools and bindings." },
+      "dispatchMembershipCache": { "type": "boolean", "default": true, "description": "#330: the dispatch membership refusal may reuse a confirmed membership once within 30 s (never while the session has an active run). Within 30 seconds of revocation, at most one message enters history, and that turn does not run. false switches the cache off." },
       "stopCutoff": { "type": "object", "additionalProperties": false, "description": "Task loop only (#330): after an admitted participant's stop word (rein-run-stop), human turns queued in that session before the stop are cancelled.", "properties": {
         "scope": { "type": "string", "enum": ["requester", "session"], "default": "requester", "description": "requester: only the stopper's own queued turns (unlike native fast abort, which is session-wide); session: every member's queued turns in the stopped session." },
         "cancelledTurn": { "type": "string", "enum": ["notice", "silent"], "default": "notice", "description": "notice: the cancelled turn replies one fixed line (已被 stop 取消，如仍需要请重发) with no tools; silent: no tools and no reply." } } },

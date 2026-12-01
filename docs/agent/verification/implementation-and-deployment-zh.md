@@ -18,8 +18,9 @@
   - `before_agent_run` 仍作兜底。
   - 每个控制器提示词及工具调用时的成员拒绝都带有规则："A refused request must not be retried or investigated; after an authorization refusal, end the turn."
 - **Q1：成员缓存。** 分发拒绝对已确认的成员资格复用 30 秒，键为（账号、频道、用户）。拒绝、错误和超时从不缓存；兜底和工具调用时的检查仍不缓存。
-  - 取舍：在缓存窗口内被撤销的成员仍能通过分发，其消息会被存储；兜底随后拒绝该轮次并清除该缓存项，因此只有第一条会被存储。
-  - 验证脚本证实了这一点：被撤销成员的第一条消息被存储，后两条在分发时被拒。
+  - 撤销后 30 秒内最多一条消息进历史，这一轮不会运行。
+  - 评审后进一步收紧：缓存项只用一次，只有兜底准入该发送者的轮次时才重新生效；会话有活动运行时完全绕过缓存。
+  - 已告知负责人；`dispatchMembershipCache: false` 可关闭缓存。
 - **条目 2：停止截断。** `plugins/rein-acp/stop-cutoff.mjs`（仅任务循环）取消已准入参与者发出停止词之前排队的人工轮次。
   - Q5：rein-acp 在 `before_dispatch` 优先级 1001 用 `isAbortRequestText` 自行识别停止，与 rein-run-stop 不共享状态。
   - 选项 `stopCutoff.scope` 与 `stopCutoff.cancelledTurn` 在 `runtime.mjs` 和插件 schema 中校验；未知值一律拒绝，不保留 `sender` 别名。
@@ -44,6 +45,33 @@
   - `tests/stop-cutoff.test.mjs`：10 个测试，覆盖每个选项的两个取值、非法值被拒（含 `sender`），负责人要求的三种情形——(a) B 照常运行并可用工具，(b) A 本人排队的轮次收到确切提示，(c) `session` 下两者都被取消——以及转入与合并轮次、停止者成员资格、空闲到期和接线。
   - 原生组合测试（`tests/fixtures/router-split-composition-native.ts` 第 6–7 节）用真实钩子运行器，组合参与判断、路由回退、rein-run-stop、守卫和各观察器。
 - 尚无网关场景发送真实停止并带排队后续消息；该竞态依赖时序。
+
+评审修复（针对 `daf47a2` 的独立评审，10:30–10:50 PST）：
+1. **已修复：裁决提前到提示词构建之前。** 11.13 中 `before_prompt_build` 先于 `before_agent_run` 运行（嵌入式 `attempt-prompt-phase.ts` 与 CLI 运行器均如此）。
+   - 停止截断的裁决改在 `before_prompt_build` 中按 runId 只做一次，`before_agent_run` 作兜底。
+   - 回复的强制改写不依赖 runId：有 runId 时按 runId；否则按被取消消息的 ID（入站 `messageId`）；在 `routeReply` 上则按会话中被取消的轮次及其请求人。
+   - 测试按宿主顺序调用钩子。
+2. **已修复：截断按会话、按每次停止分别保存。** 截断只在其停止者未通过成员校验，或其自身消息未被认领时才删除。新增测试覆盖：成员停止后，又有非成员停止词和未被认领的停止词。
+3. **已修复：缓存不会把消息带进正在运行的轮次。** 会话有活动嵌入式运行时绕过缓存；缓存项只用一次，只由兜底准入的轮次重新生效，被兜底拒绝的轮次会清除它。撤销后 30 秒内最多一条消息进历史，这一轮不会运行。
+4. **已修复：过期记录不会被误匹配。**
+   - 每个控制器轮次开始时，消耗历史中已出现的记录。
+   - 候选限定在被停止运行的忙碌期内：从空闲 30 秒算起，并为触发消息的延迟留出余量。
+5. **已修复：验证脚本断言。** 之后每个包含被撤销成员已存储消息的请求，必须同时包含其拒绝提示。验证脚本中被撤销的消息到达时研究运行仍在进行，因此缓存被绕过，没有消息被存储（0 个请求）；只存储一条消息的情形由 `tests/dispatch-guard.test.mjs` 覆盖。
+6. **已修复：Director 的排队上下文。** `forget` 与 `confirm` 现在在守卫内部规范化排队后续消息的上下文，适用于任务循环和 Director。测试对两者都传入 11.13 原始排队形态。
+7. **已答复：房间历史。** 仓库文件既未设置 `channels.slack.historyLimit`，也未设置 `contextVisibility`。生产配置不在仓库中，因此沿用 11.13 默认值，含 50 条群组历史。已记录为未过滤的路径。
+8. **已写入文档：**
+   - continuation 通过控制器 agent 覆盖；
+   - Director 没有停止截断；
+   - CLI 控制器不会记录截断，因为 `hasActiveRun` 只能看到嵌入式运行。
+9. **已修复：** 停止识别的 `reply_dispatch` 观察器增加 `eligibleDispatchKinds: ['agent']`。
+
+另修复：`tests/restart-resume-gates.test.mjs` 中一个脆弱的源码形态测试，它在第一个 `});` 之后的固定窗口内查找。
+
+修复后的验证（已变基到 `main` `10ba52f`（#364、#365），10:51–10:53 PST）：
+- `pnpm check` 通过。
+- `pnpm test`：2219 个测试，2187 通过，0 失败，32 跳过。
+- `pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。
+- `tests/stop-cutoff.test.mjs` 现有 14 个测试，`tests/dispatch-guard.test.mjs` 现有 11 个。
 
 待办：
 - 真实环境验收：非成员文字不进入之后的轮次，`@Nori stop` 后排队的修改被取消；
