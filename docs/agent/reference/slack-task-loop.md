@@ -148,6 +148,23 @@ person would also get the resend notice. This is not configured, and it is docum
 Notices are limited to one per person per run. Records are memory-only and expire after an hour
 (pending notices after 30 minutes); `gateway_stop` cancels them, and a restart loses them.
 
+**Counting notices (#363 observation week).** Each notice event writes one `logger.info` line:
+`rein_steered_notice {"event":"armed|sent|cancelled|expired|failed","runId":"…","at":<epoch ms>,"reason":"…"}`.
+- `armed`: a pending notice is created.
+- `sent`: the notice was posted.
+- `cancelled`: the notice was withdrawn, with reason `own_turn`, `batch` or `gateway_stop`.
+- `expired`: the 30-minute cap ran out (`max_wait`).
+- `failed`: the send raised an error (`send_error`).
+
+The line carries no user id, session key, channel or message text. `scripts/steered-notice-report.mjs` reads
+such lines on stdin and prints daily counts in Los Angeles time plus totals. It is read-only, uses no network
+or model, and exits 0, or 2 on a usage or parse error. Wrapper for
+`~/.nori-hygiene/check-steered-notices.sh [days]` (set `NORI_REPO` to the deployed checkout):
+
+```sh
+journalctl -u nori-slack --since "${1:-7} days ago" --no-pager -o cat | node "${NORI_REPO:-/opt/nori-agent}/scripts/steered-notice-report.mjs"
+```
+
 Native children/background execution keep native admission and capability inheritance,
 reusing #66. Public SDK session classifiers distinguish native children; classification does
 not grant human control-tool authority. Ordinary chat and existing file/shell/message tools

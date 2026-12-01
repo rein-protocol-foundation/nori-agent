@@ -1,5 +1,19 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 为 #363 观察周统计 #361 的重发提示
+
+#363（关联 #329、#296），负责人 Claude Opus 5.5。**PR 已开，在 #361 合并前叠在其上；未合并、未部署。** 生产环境已于 09:46:53 PST 关闭协作转入，因此 #361 的提示现在只覆盖请求人被转入自己 run 的情况。
+
+改动：
+- `plugins/rein-acp/steered-requests.mjs` 为每个提示事件记录一行：`rein_steered_notice {"event":"armed|sent|cancelled|expired|failed","runId":…,"at":…,"reason":…}`。
+  - 取消原因为 `own_turn`、`batch` 和 `gateway_stop`；`expired` 带 `max_wait`，`failed` 带 `send_error`。
+  - 日志行不含用户 id、会话键、频道或消息文本；原有的警告行也不再写出发送者。
+  - 只增加日志：行为不变，#361 原有测试原样通过。
+- 新增 `scripts/steered-notice-report.mjs`：只读。从标准输入读取这些行，按 PST 日期输出计数（armed、sent、按原因分列的 cancelled、expired、failed）及合计。退出码为 0，用法或解析错误时为 2。`~/.nori-hygiene/check-steered-notices.sh [days]` 的包装脚本写在 `slack-task-loop.md` 中，本 PR 不负责安装。
+- 新增 `tests/steered-notice-log.test.mjs`（5 项测试）：每个事件恰好一行；任何一行都不含 id、会话键、频道或文本；报告脚本在合成 journal 输入上运行（PST 日期边界、合计、退出码）。
+
+验证（09:49–09:51 PST，OpenClaw v2026.11.13，固定版本 `4325eea`，Node 24.16.0）：`pnpm check` 通过；`pnpm test` 共 2194 项，2162 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 通过。
+
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上被转入的人工请求（#329）
 
 #329（关联 #296），负责人 Claude Opus 5.5。**PR 已开；未合并、未部署。真实环境验收待完成。**

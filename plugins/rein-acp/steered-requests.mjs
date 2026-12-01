@@ -54,11 +54,17 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
     }
     for (const [runId, run] of runs) if (now - run.at >= KEEP_MS) { runs.delete(runId); active.get(run.sessionKey)?.delete(runId); }
   };
-  const drop = (id, reason) => {
+  // #363 observation: one line per notice event, for counting. It carries the run id, the time and a reason;
+  // never a user id, session key, channel or message text.
+  const note = (event, item, reason) => logger?.info?.(`rein_steered_notice ${JSON.stringify({ event, runId: item.runId, at: clock(),
+    ...(reason ? { reason } : {}) })}`);
+  // Remove a pending notice; `event` logs why (cancelled with a reason, or expired). Sending removes it silently.
+  const drop = (id, event, reason) => {
     const item = pending.get(id);
     if (!item) return;
     pending.delete(id); item.cancelQuiet?.(); item.cancelMax?.();
-    if (reason) logger?.warn?.(`Steered request from ${item.senderId}: ${reason}`);
+    if (event) note(event, item, reason);
+    if (event === 'expired') logger?.warn?.('Steered request: no idle window before the deadline; no notice was sent.');
   };
   const deliver = async id => {
     const item = pending.get(id);
@@ -67,7 +73,11 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
     try {
       await send({ channelId: item.channelId, thread: item.thread, accountId: config.channel.accountId,
         text: `<@${item.senderId}> your message arrived while I was finishing a background update, so it wasn't handled. Please send it again.` });
-    } catch (error) { logger?.warn?.(`Steered-request notice for ${item.senderId} failed: ${error.message}`); }
+      note('sent', item);
+    } catch (error) {
+      note('failed', item, 'send_error');
+      logger?.warn?.(`Steered-request notice failed: ${error.message}`);
+    }
   };
   // Arm each pending notice of an idle session; a new run in the session disarms it.
   const armQuiet = sessionKey => {
@@ -97,12 +107,12 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
     /** A human-shaped turn reached before_agent_run (admitted or refused): that person's message got its own turn. */
     humanTurn(ctx) {
       if (typeof ctx?.sessionKey !== 'string') return;
-      if (humanShaped(ctx)) { drop(key(ctx.sessionKey, ctx.senderId)); return; }
+      if (humanShaped(ctx)) { drop(key(ctx.sessionKey, ctx.senderId), 'cancelled', 'own_turn'); return; }
       // 11.13 drains queued follow-ups from several senders as one collected turn without a sender
       // (queue/drain.ts resolveCollectedRun). It may carry any pending person's message, so it cancels every
       // pending notice in that session: a fail-safe miss rather than a false notice.
       if (ctx.trigger === 'user' && !ctx.inputProvenance && ctx.senderId === undefined)
-        for (const [id, item] of [...pending]) if (item.sessionKey === ctx.sessionKey) drop(id);
+        for (const [id, item] of [...pending]) if (item.sessionKey === ctx.sessionKey) drop(id, 'cancelled', 'batch');
     },
     /** An admitted run of the controller agent started; `human` is a current trusted human turn. */
     runStarted(ctx, { human }) {
@@ -132,9 +142,11 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
       for (const [senderId, message] of senders) {
         const id = key(run.sessionKey, senderId);
         if (pending.has(id)) { pending.get(id).runIds.add(ctx.runId); continue; }
-        const item = { sessionKey: run.sessionKey, senderId, channelId: message.channelId, thread: message.thread, runIds: new Set([ctx.runId]) };
-        item.cancelMax = setTimer(() => drop(id, 'no idle window before the deadline; no notice was sent'), STEERED_NOTICE_MAX_MS);
+        const item = { sessionKey: run.sessionKey, senderId, channelId: message.channelId, thread: message.thread,
+          runId: ctx.runId, runIds: new Set([ctx.runId]) };
+        item.cancelMax = setTimer(() => drop(id, 'expired', 'max_wait'), STEERED_NOTICE_MAX_MS);
         pending.set(id, item);
+        note('armed', item);
       }
       return "A person's message arrived while this background update was running, and task control cannot " +
         'run inside a background update. Do not retry and do not report this refusal: if that message does not get its own ' +
@@ -151,7 +163,7 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
       armQuiet(run.sessionKey);
     },
     /** gateway_stop: cancel every timer; pending notices are lost (in memory only). */
-    stop() { for (const id of [...pending.keys()]) drop(id); },
+    stop() { for (const id of [...pending.keys()]) drop(id, 'cancelled', 'gateway_stop'); },
     /** Test and diagnostics view. */
     pendingCount: () => pending.size,
   };

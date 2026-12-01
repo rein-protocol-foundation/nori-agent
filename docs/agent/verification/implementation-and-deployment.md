@@ -1,5 +1,19 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Counting #361 resend notices for the #363 observation week
+
+#363 (refs #329, #296), owner Claude Opus 5.5. **PR open, stacked on #361 until it merges; not merged or deployed.** Collaborative steering was turned off in production at 09:46:53 PST, so #361's notice now covers only a requester steered into their own run.
+
+Change:
+- `plugins/rein-acp/steered-requests.mjs` logs one line per notice event: `rein_steered_notice {"event":"armed|sent|cancelled|expired|failed","runId":…,"at":…,"reason":…}`.
+  - Cancel reasons are `own_turn`, `batch` and `gateway_stop`; `expired` carries `max_wait`, and `failed` carries `send_error`.
+  - Lines carry no user id, session key, channel or message text. The existing warning lines no longer name the sender either.
+  - Logging only: behaviour is unchanged, and the existing #361 tests pass unchanged.
+- New `scripts/steered-notice-report.mjs`: read-only. It reads the lines on stdin and prints daily counts in PST (armed, sent, cancelled by reason, expired, failed) and totals. It exits 0, or 2 on a usage or parse error. The wrapper for `~/.nori-hygiene/check-steered-notices.sh [days]` is in `slack-task-loop.md`; it is not installed by this PR.
+- New `tests/steered-notice-log.test.mjs` (5 tests): each event is exactly one line, no line names an id, session key, channel or text, and the report runs on synthetic journal input (PST day boundary, totals, exit codes).
+
+Checks (09:49–09:51 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0): `pnpm check` passed; `pnpm test` 2194 tests, 2162 passed, 0 failed, 32 skipped; `pnpm verify:slack-task-loop` passed.
+
 ## December 1, 2026 (PST) · Steered human requests on OpenClaw 2026.11.13 (#329)
 
 #329 (refs #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live acceptance pending.**
