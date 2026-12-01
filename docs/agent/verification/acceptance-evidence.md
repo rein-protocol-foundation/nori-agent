@@ -1,5 +1,26 @@
 # Acceptance evidence
 
+## Quota exhaustion fails fast · November 30, 2026
+
+#281, owner Claude Opus 5.5. **Live acceptance passed.** [PR #286](https://github.com/rein-protocol-foundation/nori-agent/pull/286) (`0c1507e`) makes the Router present a Magpie quota-exhaustion 429 as a long usage-limit window. Before the fix, OpenClaw retried the same model for up to the full Magpie rest, and every turn timed out its 630-second lane with no reply. That happened from 14:31 PST on November 30.
+
+Automated evidence: `tests/subscription-quota-native.test.mjs` runs the pinned OpenClaw classifier and retry controller.
+- The live November 30 error, unpatched, reproduces `delayMs=2969000`.
+- With the fix, the retry is declined in under 1 second, with or without a fallback.
+- A 2-second throttle still retries after 2000 ms.
+- Every upstream billing corpus message, placed in the message or the body, stays `billing` (316 variants).
+- A digest pins the mirrored upstream source.
+
+Live evidence, all times PST on November 30, 2026, against the exhausted Bailian Token Plan (quota resets 2026-12-11 08:00 PST):
+
+| Step | Time | Result |
+| --- | --- | --- |
+| Pre-deploy transport probe (temporary Magpie key scoped to the Bailian member, removed afterwards) | 18:33 | Magpie 429 in 653 ms with `Retry-After: 912416 seconds`. Unpatched controller: `delayMs=912416000`. Patched: declined in 0 ms, `rate_limit`. |
+| Deploy `0c1507e` | 19:27:06 | One nori-slack restart. Since then: no `[OpenClaw session event]` wakes, `settle_wake_failed=0`, 15-minute token burn OK. |
+| `[验收测试 #281]` gateway turn, session `agent:main:qr281-acceptance-20261130`, manual Bailian route `m-3c6fff6faa8896558466`, no delivery | 19:28:29 → 19:28:35 | Magpie 429 in 1.4 s. Then `embedded run failover decision … decision=surface_error reason=rate_limit retry=0`, then `model fallback decision … reason=rate_limit next=none`. The caller got "⚠️ subscription quota limit reached; automatic quota refresh required (included allowance exhausted)" about 6 s after the gateway accepted the turn. No `transient same-model retry`, no `command_lane_task_timeout`. Token burn after the test: 1 call, 0 tokens. |
+
+Not covered: a configured `fallbackRoutes` chain running after the normalized error. The live policy has none, and adding one is a paid-usage decision for the owner. Revert #280's `general`/`research` stopgap only after the Token Plan resets and one live Bailian reply succeeds.
+
 ## Discord Community reply guidance · November 30, 2026
 
 #259, owner Claude. **Live acceptance passed.** [PR #268](https://github.com/rein-protocol-foundation/nori-agent/pull/268) (`7e44bc4`) moves the Discord Community prompt content out of rein-router. Before the change, the router appended the public guide to every Discord `nori-community` system prompt. For organization or "what did you just do" questions, it also appended the guide to the latest user message in the provider payload. The compact facts now live in the always-loaded Community `AGENTS.md`, and the skill holds the longer reference. `lark-community` also routes to `nori-community`, so the same channel-neutral rules now apply there.

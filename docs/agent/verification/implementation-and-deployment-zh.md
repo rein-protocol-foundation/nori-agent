@@ -2,7 +2,7 @@
 
 ## 2026-11-30（PST）· 额度用尽不再把一轮对话卡在同一模型上
 
-#281（跟踪 #265），负责人 Claude Opus 5.5。**修复已在本地和线上真实额度下验证，尚未部署**：#284 落地前 main 冻结，nori-slack 重启要等 #282 放行。
+#281（跟踪 #265），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #286 经独立评审、CI 全绿后，于 19:24:38 PST squash 合并为 `0c1507e`，是 #284 解冻后的第一个合并。更新器在 19:27:06 PST 重启 nori-slack 一次完成部署；详见[验收证据](acceptance-evidence.md#quota-exhaustion-fails-fast--november-30-2026)。
 
 原因：某个成员额度用尽后，Magpie 返回 429，`Retry-After` 设为它自己休息结束的时间。百炼的报错是 "token-plan 1-month quota has been exhausted"，rein-router 的包含额度规则和 OpenClaw 的长窗口规则都没匹配上。没有配置模型回退时，OpenClaw 会原地等这个时长再重试同一模型（11-30 下午 PST 是 28–49 分钟），直到 630 秒的 lane 超时。之后的对话都没有回复：网关日志里第一次 `command_lane_task_timeout` 出现在 14:31:52 PST，#281 把故障记为约 14:42 PST 开始。
 
@@ -13,7 +13,7 @@
 - `tests/subscription-quota-native.test.mjs` 用锁定版本的 OpenClaw 分类器和重试控制器来跑。把 11-30 的线上报错原样输入，未修复时复现 `delayMs=2969000`；修复后不到 1 秒就拒绝重试，配不配回退都一样。2 秒的短时限流仍在 2000 ms 后重试。
 - OCI 线上探测（18:33 PST）：在更新器锁内进行，临时 Magpie key 只开放 `bailian-token-plan/deepseek-v4.1-flash`，用完已删除，key 列表与备份一致。OpenClaw 自带的传输层从线上 Magpie 拿到 429，用时 653 ms，`Retry-After: 912416 seconds`（到 12-11 08:00 PST）。未修复时控制器会等 912416000 ms；修复后 0 ms 拒绝重试，原因为 `rate_limit`。
 
-待验收：解冻后合并，随 #282 的那一次重启部署；然后在百炼路由上发一条 `[验收测试 #281]`，抓取网关日志，确认没有 `transient same-model retry` 和 `command_lane_task_timeout`。#280 的临时改路由，要等 Token Plan 重置（2026-12-11 08:00 PST）且百炼线上回复成功后再回滚，或者等 owner 批准一条 `fallbackRoutes` 回退。
+剩余事项：#280 临时改路由（`general`、`research`）要等 Token Plan 重置（2026-12-11 08:00 PST）且百炼线上回复成功后再回滚，或等 owner 批准一条 `fallbackRoutes` 回退。回滚由 #281 负责。
 
 ## 2026-12-01 · 模型目录刷新：quick 用 Gemini 3.8 Flash，code 用 GPT 6.2
 
