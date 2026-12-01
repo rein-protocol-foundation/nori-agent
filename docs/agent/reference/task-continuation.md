@@ -190,6 +190,25 @@ present nothing changes.
   expires after 5 minutes:
   - the host merges two of our wakes into one turn, leaving one record unused;
   - a `plugin` turn queued before a wake runs after it and takes the wake.
+
+  **Stale review wakes (#350).** The review wake (`rein-continuation-review`) is queued when an ACP run
+  settles. The completion turn may review and report the Flow first, and on 11.13 the wake can then run
+  minutes later, behind ACP relay follow-ups. Two layers keep it silent:
+  - **Before it runs.** Each Waker record keeps its `SessionEventReceipt`, `contextKey` and Flow ids.
+    A Flow write that records the latest attempt's review, ends the Flow, or creates its Slack report
+    withdraws that Flow's pending review wakes with `receipt.cancel()`. On 11.13 this aborts an
+    occurrence the host has not started, and the record is then released. A wake whose turn already
+    started cannot be withdrawn and stays claimable.
+  - **When it runs.** The admitted turn reports the record it consumed (`wakeOf(runId)`). A review
+    wake whose named Flows are all reviewed, terminal or reported (and whose prompt names them) is
+    stale:
+    - its prompt asks for exactly `NO_REPLY`, with no tools;
+    - every tool call is blocked;
+    - `reply_payload_sending` and `message_sending` cancel every payload of that run.
+
+  No `before_agent_run` block is used, because 11.13 would post a "could not be sent" notice. A review
+  wake for a Flow that is not yet reviewed runs normally. #282 still applies: a completed Flow never
+  wakes, and a waiting Flow wakes at most once.
 - **Evidence for lifecycle-settled runs.** A settled lifecycle event carries no reply or error
   text. When an event settles a run before any `agent.wait` lookup, later lookups read
   `agent.wait` and save the reply or error text into the ledger.

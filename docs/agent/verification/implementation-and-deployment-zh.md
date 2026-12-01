@@ -1,5 +1,40 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 过期的续跑复核唤醒保持静默（#350）
+
+#350（关联 #344、#296），负责人 Claude Opus 5.5。**PR 已开；未合并、未部署。真实环境复验待完成。**
+
+原因：在 11.13 上，ACP run 结算时 `saveLifecycleFact` 排入的 `rein-continuation-review` 唤醒到 06:47:18 才运行。而完成轮次早已复核该 Flow，并在 06:45:33 发出了报告。没有任何环节重新检查 Flow，于是模型复述了结果，并在 06:47:26 再次发出。
+
+#299 的保护（`reviewedReplySending`）按设计匹配不到这个轮次：它只拦截记录复核的那个 run 的后续输出，而唤醒是另一个 run。在 11.13 上，路由式会话事件分发器确实会带着唤醒的 runId 运行 `reply_payload_sending`，所以按 run 拦截能作用到这条回复。
+
+#306（`reportedFollowUpSending`）为何也没拦住，没有生产日志就无法确定。从源码看：
+- 11.13 的会话事件回复会经过 `message_sending`，`conversationId` 为 `channel:<id>`；
+- 它们不触发 `message_received`，因为 `internalEventExecution` 关闭了它。
+
+这指向该保护自身的前提条件：会话中还有另一个未出报告的进行中 Flow，或报告前后有人工活动或人工轮次结束。下面两层改动都不依赖 #306 即可覆盖这种情况。
+
+改动：
+- **派发之前。** Waker 为每次唤醒保存 `SessionEventReceipt`、`contextKey` 和 Flow id，并新增 `cancelWakes({ sessionKey, contextKey, flowId })`。只要某次 Flow 写入记录了最新尝试的复核、使 Flow 结束或生成报告，就通过 `receipt.cancel()` 撤回该 Flow 尚未运行的复核唤醒。在 11.13 上，这会中止宿主尚未启动的事件，并释放准入记录。已经开始运行的唤醒无法撤回，仍可被认领。
+- **运行之时。** `wakeOf(runId)` 返回某个 `plugin` 轮次所消耗的唤醒。若复核唤醒所列的 Flow 均已复核、已结束或已出报告（且提示中点名了这些 Flow），该轮次即标为过期：
+  - 提示要求只回复 `NO_REPLY`，并设 `toolsAllow: []`；
+  - 所有工具调用都被拦截；
+  - `reply_payload_sending` 和 `message_sending` 取消该 run 的所有输出。
+
+  不使用 `before_agent_run` 拦截，否则会发出"could not be sent"提示。`index.ts` 会传递过期轮次的 `toolsAllow`。
+- **不变部分。** 针对尚未复核的 Flow 的复核唤醒照常运行。#282 的规则（已完成的 Flow 不再唤醒；等待中的 Flow 最多唤醒一次）和 #314/#317 的准入规则（`plugin` 轮次只有消耗我们的记录才算唤醒）均保持不变。
+
+验证（06:55–06:58 PST，OpenClaw v2026.11.13，固定版本 `4325eea`，Node 24.16.0）：
+- `pnpm check` 通过。`pnpm test`：共 2127 项，2095 通过，0 失败，32 跳过。
+- 新增测试，每项都在 taskflow、sqlite 和原生 RunControl 三套续跑测试中运行：
+  - 完成轮次中的复核撤回已排队的唤醒：只发出一次，唤醒不再被准入；
+  - 已开始运行的唤醒保持静默：`NO_REPLY`、无工具、所有工具被拦截、`reply_payload_sending` 和 `message_sending` 被取消、只发出一次，其他 run 不受影响；
+  - 复核之前到达的唤醒仍会正常复核并只报告一次。
+- 另有一项 Waker 测试覆盖 `cancelWakes` 和 `wakeOf`。
+- `pnpm verify:plugin`、`pnpm verify:slack-task-loop`，以及 `verify-acp-settlement.mjs --flow-store=sqlite`（带与不带 `--slack-report-restart`）均通过。
+
+待完成：真实环境复验（一次真实 Codex 委派只送达一次、0 条 router 提示），以及用生产日志确认 #306 漏掉的是哪个前提条件。
+
 ## 2026-12-01（PST）· #263 抽取共享 Slack 信任包与 Foundation 后端包
 
 #263（追踪 #265），负责人 Claude Opus 5.5。**已合并、部署并通过验收，#263 已关闭。**

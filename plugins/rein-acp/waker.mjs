@@ -49,24 +49,48 @@ export function createWaker(system, { logger, clock = Date.now } = {}) {
       const known = verdicts.get(ctx.runId);
       if (known) return known.sessionKey === ctx.sessionKey && known.admitted;
       const records = pending.get(ctx.sessionKey), admitted = !!records?.length;
-      if (admitted) { records.shift(); if (!records.length) pending.delete(ctx.sessionKey); }
-      verdicts.set(ctx.runId, { sessionKey: ctx.sessionKey, admitted, at: now });
+      const wake = admitted ? records.shift() : undefined;
+      if (admitted && !records.length) pending.delete(ctx.sessionKey);
+      verdicts.set(ctx.runId, { sessionKey: ctx.sessionKey, admitted, at: now, wake });
       return admitted;
+    },
+    /** The wake a plugin turn consumed in admits(): its contextKey and Flow ids, or undefined. */
+    wakeOf(runId) {
+      const wake = verdicts.get(runId)?.wake;
+      return wake && { contextKey: wake.contextKey, flowIds: [...wake.flowIds] };
+    },
+    /**
+     * Withdraw pending session-event wakes that no longer have work: same session, same contextKey,
+     * naming flowId. A wake the host still holds is cancelled through its receipt and released; one
+     * that already started a turn cannot be withdrawn (receipt.cancel() returns false) and stays
+     * claimable, so that turn is still recognised and the caller rechecks it when it runs.
+     * Returns how many were withdrawn.
+     */
+    cancelWakes({ sessionKey, contextKey, flowId }) {
+      let withdrawn = 0;
+      for (const record of [...(pending.get(sessionKey) ?? [])]) {
+        if (record.contextKey !== contextKey || !record.flowIds.includes(flowId) || typeof record.receipt?.cancel !== 'function') continue;
+        let cancelled = false;
+        try { cancelled = record.receipt.cancel() === true; } catch { cancelled = false; }
+        if (cancelled) { release(sessionKey, record); withdrawn++; }
+      }
+      return withdrawn;
     },
     /** Which host path the next wake() would use. */
     mode: () => typeof system?.requestHeartbeat === 'function' ? 'heartbeat'
       : typeof system?.enqueueSessionEvent === 'function' ? 'session_event' : 'none',
-    wake({ agentId, sessionKey, contextKey, deliveryContext, message }) {
+    wake({ agentId, sessionKey, contextKey, deliveryContext, message, flowIds = [] }) {
       if (typeof system?.requestHeartbeat !== 'function' && typeof system?.enqueueSessionEvent === 'function') {
         // A synchronous refusal throws to the caller, as the heartbeat path does. Admission and
         // the woken turn's outcome resolve later; a refusal or failure there is logged once.
         const now = clock();
         prune(now);
-        const record = { at: now };
+        const record = { at: now, contextKey, flowIds: [...flowIds] };
         pending.set(sessionKey, [...(pending.get(sessionKey) ?? []), record]);
         let receipt;
         try { receipt = system.enqueueSessionEvent(message, { agentId, sessionKey, contextKey, deliveryContext }); }
         catch (error) { release(sessionKey, record); throw error; }
+        record.receipt = receipt;
         let reported = false;
         const failed = reason => {
           if (reported) return;

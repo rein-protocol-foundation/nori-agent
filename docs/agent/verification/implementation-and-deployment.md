@@ -1,5 +1,40 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Silent stale continuation review wakes (#350)
+
+#350 (refs #344, #296), owner Claude Opus 5.5. **PR open; not merged or deployed. Live re-acceptance pending.**
+
+Cause: on 11.13 the `rein-continuation-review` wake, queued by `saveLifecycleFact` when the ACP run settled, ran at 06:47:18. That was after the completion turn had already reviewed the Flow and delivered its report at 06:45:33. Nothing rechecked the Flow, so the model restated the result, and it was posted again at 06:47:26.
+
+The #299 guard (`reviewedReplySending`) cannot match that turn by design: it only cancels further output of the run that recorded the review, and the wake is a different run. On 11.13 the routed session-event dispatcher does run `reply_payload_sending` with the wake's runId, so a per-run cancel can reach that reply.
+
+Why #306 (`reportedFollowUpSending`) also let it through is not established without production logs. From the source:
+- 11.13 sends session-event replies through `message_sending` with `conversationId` = `channel:<id>`;
+- it does not emit `message_received` for them, because `internalEventExecution` turns that off.
+
+That points at the guard's own preconditions: another open Flow in the session without a report, or recent human activity or a human turn ending near the report. Both layers below cover this case without relying on #306.
+
+Change:
+- **Before dispatch.** The Waker keeps each wake's `SessionEventReceipt`, `contextKey` and Flow ids, and gains `cancelWakes({ sessionKey, contextKey, flowId })`. A continuation Flow write that records the latest attempt's review, ends the Flow, or creates its report withdraws that Flow's pending review wakes through `receipt.cancel()`. On 11.13 this aborts an occurrence the host has not started, and the admission record is released. A wake whose turn already started cannot be withdrawn and stays claimable.
+- **At run time.** `wakeOf(runId)` reports the wake a `plugin` turn consumed. A review wake whose named Flows are all reviewed, terminal or reported (and whose prompt names them) is marked stale:
+  - the prompt asks for exactly `NO_REPLY` with `toolsAllow: []`;
+  - every tool call is blocked;
+  - `reply_payload_sending` and `message_sending` cancel every payload of that run.
+
+  There is no `before_agent_run` block, which would post "could not be sent". `index.ts` passes the stale turn's `toolsAllow` through.
+- **Unchanged.** A review wake for a Flow that is not yet reviewed runs as before. The #282 rules (a completed Flow never wakes; a waiting Flow wakes at most once) and the #314/#317 admission rule (a `plugin` turn counts only by consuming our record) are unchanged.
+
+Checks (06:55–06:58 PST, OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0):
+- `pnpm check` passed. `pnpm test`: 2127 tests, 2095 passed, 0 failed, 32 skipped.
+- New tests, each run against the taskflow, sqlite and native RunControl continuation suites:
+  - the review in the completion turn withdraws the queued wake: exactly one delivery, and the wake is no longer admitted;
+  - a wake that already started stays silent: `NO_REPLY` with no tools, every tool blocked, `reply_payload_sending` and `message_sending` cancelled, exactly one delivery, other runs unaffected;
+  - a wake before any review still reviews and reports once.
+- One Waker test covers `cancelWakes` and `wakeOf`.
+- `pnpm verify:plugin`, `pnpm verify:slack-task-loop`, and `verify-acp-settlement.mjs --flow-store=sqlite` with and without `--slack-report-restart` passed.
+
+Remaining: live re-acceptance (one real Codex delegation delivered exactly once, 0 router notices), and production logs to confirm which #306 precondition was missed.
+
 ## December 1, 2026 (PST) · #263 shared Slack trust and Foundation backend packages
 
 #263 (tracking #265), owner Claude Opus 5.5. **Merged, deployed and accepted. #263 closed.**
