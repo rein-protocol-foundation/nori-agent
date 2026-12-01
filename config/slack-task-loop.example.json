@@ -9,7 +9,7 @@
     "entries": {
       "rein-acp": {
         "enabled": true,
-        "hooks": { "allowConversationAccess": true, "allowPromptInjection": true },
+        "hooks": { "allowConversationAccess": true, "allowPromptModification": true },
         "config": {
           "enabled": true,
           "taskLoop": true,

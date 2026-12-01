@@ -71,10 +71,10 @@ rein_status 与 rein_member_status。查询每次校验 Community Member 关联�
 
 ## 部署、验证与回滚
 
-线上插件安装在 runtime/host-guard/（截至 2026-12-01；计划中的改为从检出加载见下文部署段落），由 Slack 私有配置的 plugins.load.paths 加载，
+自 2026-12-01 02:21 PST 起，线上从检出中的 plugins/rein-host-guard 加载（不再加载 runtime/host-guard/ 副本），由 Slack 私有配置的 plugins.load.paths 加载，
 同时加入 plugins.allow 和启用 entry。配置包含绝对路径的 protectedPaths 与 defaultCwd；
 before_tool_call 不需要任何 hooks 授权，entry 中不再配置 allowConversationAccess 和
-allowPromptInjection。不要覆盖私有配置为示例配置。
+allowPromptModification（原名 allowPromptInjection）。不要覆盖私有配置为示例配置。
 
 ### 运维指引：原生 Slack 频道 systemPrompt
 
@@ -205,8 +205,8 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
 `systemPrompt` 提供。按上文用 `configure-trusted-slack-guidance.mjs` 安装更新后的模板；它热加载，与护栏代码相互独立。
 
 原 Slack 配置及 controller AGENTS 存于私有 runtime/host-permission-backups/。
-网关加载 runtime/host-guard 副本期间，runtime 会被自动更新器保留，**合并插件源码不会自动更新这份运行副本**。
-后续升级须先备份运行副本，复制审核过的插件文件，验证配置，重启 Slack 并检查健康。
+护栏现在随检出部署，合并后更新器重启即生效。如果以后某台主机改回加载 runtime/host-guard 副本，**合并插件源码不会自动更新那份副本**：
+须先备份，复制审核过的插件文件，验证配置，重启 Slack 并检查健康。
 不得提交私有配置、运行日志、对话或凭据。
 
 指引回滚：持更新器锁，恢复备份中的 `channels.slack.channels` 提示词，以及含旧 prompt hook 的

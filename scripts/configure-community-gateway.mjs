@@ -24,8 +24,8 @@ export function configureCommunityGateway({ internal, discord, consoleSettings, 
       dmUserIds.some(id => !/^\d{17,20}$/.test(id))) fail('test_dm_allowlist_required');
   const prior = structuredClone(internal), cfg = structuredClone(internal);
   cfg.agents.defaults ??= {};
-  cfg.agents.defaults.heartbeat ??= {};
-  cfg.agents.defaults.heartbeat.target ??= 'owner';
+  // OpenClaw 2026.11 retired agents.defaults.heartbeat: automation delivery defaults to the owner,
+  // so nothing is added. An existing heartbeat block is left for `openclaw doctor --fix` to migrate.
   const mainOperations = cfg.plugins?.entries?.['rein-operations'];
   const discordOperations = discord.plugins?.entries?.['rein-operations'];
   if (mainOperations?.enabled !== true || discordOperations?.enabled !== true ||

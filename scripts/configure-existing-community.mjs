@@ -20,8 +20,8 @@ export function configureExistingCommunity({ original, workspace, sandbox, dmUse
     'rein_events_search', 'rein_event_get', 'rein_identity_bind_start', 'rein_identity_bind_status',
     'rein_identity_bind_complete', 'rein_status'];
   cfg.agents ??= {}; cfg.agents.defaults ??= {};
-  cfg.agents.defaults.heartbeat ??= {};
-  cfg.agents.defaults.heartbeat.target ??= 'owner';
+  // OpenClaw 2026.11 retired agents.defaults.heartbeat: automation delivery defaults to the owner,
+  // so nothing is added. An existing heartbeat block is left for `openclaw doctor --fix` to migrate.
   // This standalone Gateway has only the Community agent. Its public seed is provisioned
   // before activation; runtime bootstrap must not try to create files in the immutable seed.
   cfg.agents.defaults.skipBootstrap = true;
