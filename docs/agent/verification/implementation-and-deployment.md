@@ -1,5 +1,38 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · #263 shared Slack trust and Foundation backend packages
+
+#263 (tracking #265), owner Claude Opus 5.5. **Merged, deployed and accepted. #263 closed.**
+
+**Change.** PR #345 was merged as `e5117b8` at 05:45:44 and deployed at 05:50:58. It adds two packages:
+- `packages/slack-trust`, taken from rein-router: `slack-development`, `cron-ingress`, `scheduled-development` and `slack-queued-turn`.
+- `packages/foundation-backend`, taken from rein-operations: `backend-config`, `-transport`, `-runtime`, `-db-adapter` and the foundation-db reader/writer.
+
+All 10 files are 100% renames. Each package has explicit `exports`, and consumers declare it as a `workspace:*` dependency. The four reads of another plugin's configuration now go through one `host-config` resolver per package. They read the same `rein-router` / `rein-operations` entries, so live configuration needed no migration. `scripts/plugin-boundaries.mjs`, run by `pnpm check`, rejects four things:
+- a cross-plugin import, by relative path or package name;
+- a read of another plugin's `plugins.entries['<id>']`;
+- an undeclared workspace package;
+- an import that escapes a package.
+
+Run against `fab4181`, it reports the 17 sites #263 listed.
+
+**Checks**
+- The full unit suite: 2109 tests, 0 failures, 32 skipped (the same skips as main).
+- `verify:plugin`, `verify:director-acp`, `verify:slack-task-loop`, `verify:partnership-workflow` and `eval:subscriptions` all pass.
+- Clean-clone proof of the production install path. `pnpm install --frozen-lockfile` gives relative workspace links. The real loader reports `imported=true status=loaded` for all five consumer plugins.
+- CI `check` and `integration` are green on `b8002b0`.
+- The independent Opus 5.5 High review approved with nits; findings 1–3 were fixed in `b8002b0`. The coordinator review approved.
+- After deployment, the coordinator saw `loadFailedCount=0` and `registerFailedCount=0` for the consumer plugins, and no `ERR_MODULE_NOT_FOUND`.
+
+**Live acceptance, 05:52–05:56:** three items passed, `/partnership` passed through its tool path, and cron was skipped. Details are in [acceptance evidence](acceptance-evidence.md#shared-slack-trust-and-foundation-backend-packages--december-1-2026). Token burn: 0 before, 1,578,067 over 15 minutes after, OK. Wake check HEALTHY.
+
+**Owner follow-ups, recorded by the coordinator**
+- No public Slack channel contains only test members.
+- Test accounts are not native owners, so `automations` and `/partnership` cannot be accepted live with them.
+- Nori described `partnership_unavailable` as "the partnership service is not enabled".
+
+Token usage for this task: input 47,655,063 / cache 47,345,392 (subset of input) / output 121,510 / total 47,776,573, as of 05:56 PST, excluding the final reply. Source: this task's Claude Code transcript (Opus 5.5), main thread only. The delegated Opus 5.5 High review ran in its own T3 thread and is not included.
+
 ## December 1, 2026 (PST) · #282 closed: yielded ACP completions settle once
 
 #282 and #285 (tracking #265), owner Claude Opus 5.5. **Closed: all acceptance items pass.**
