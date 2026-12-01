@@ -19,11 +19,13 @@ const ENVELOPE_KEYS = ['id', 'args'];
 const strictEnvelope = envelope => envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) &&
   Object.keys(envelope).every(key => ENVELOPE_KEYS.includes(key));
 
-// A Slack message queued behind an active turn in the same session (OpenClaw 2026.11.13: for example
-// behind an ACP progress relay turn) runs as a follow-up whose host template omits NativeChannelId.
-// Its hook context then reports the raw peer from the session key (including any thread suffix) as
-// chatId, without channelContext.chat. Accept only that exact SDK representation for one of the
-// given configured channels: the session key must be exactly that channel's Slack session.
+// A Slack message queued behind an active turn in the same session runs as a follow-up whose host
+// template omits NativeChannelId (OpenClaw 2026.11.13: behind an ACP progress relay turn, or after
+// steering is refused with model-fallback-changed). Its hook context keeps trigger "user", no input
+// provenance and the sender, but reports the lowercased session-key peer, with any ":thread:<ts>"
+// suffix, as chatId, and channelContext without chat. Accept only that exact SDK representation for
+// one of the given configured channels: the session key must be exactly that channel's Slack session.
+// This only names the channel; callers still check current membership through authorize().
 export function normalizeQueuedSlackTurn(config, ctx, channelIds = []) {
   if (!human(ctx) || ctx.channel !== 'slack' || ctx.messageProvider !== 'slack' ||
       ctx.agentId !== config.channel.agentId || ctx.accountId !== config.channel.accountId ||

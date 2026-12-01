@@ -11,7 +11,7 @@ import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { isSubagentSessionKey, isAcpSessionKey } from 'openclaw/plugin-sdk/routing';
 import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '../rein-router/slack-development.mjs';
 import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp } from './runtime.mjs';
-import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedDevelopmentTurn } from './task-loop.mjs';
+import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedTaskTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
 import { createWakeGuard } from './wake-guard.mjs';
@@ -99,7 +99,9 @@ export default definePluginEntry({
       const wakeGuard = createWakeGuard({ limit: config.wakeContextLimitTokens, logger: api.logger, admitsWake: waker.admits,
         applies: ctx => ctx.agentId === config.channel.agentId && !isSubagentSessionKey(ctx.sessionKey) && !isAcpSessionKey(ctx.sessionKey) });
       api.on('before_agent_run', async (event, hostContext) => {
-        const ctx = normalizeQueuedDevelopmentTurn(config, hostContext);
+        // A queued Slack follow-up (OpenClaw 2026.11.13) reports the session-key peer as chatId; both the
+        // task loop and continuation must see the channel it belongs to. Membership is still checked.
+        const ctx = normalizeQueuedTaskTurn(config, hostContext);
         // Before any authority or inventory work: an oversized background wake never reaches a model.
         const oversized = wakeGuard?.(event, ctx);
         if (oversized) return oversized;

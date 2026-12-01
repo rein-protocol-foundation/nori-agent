@@ -17,8 +17,9 @@ const result = details => {
 };
 const text = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
 
-// Development channels only; the primary task channel keeps its existing admission.
-export const normalizeQueuedDevelopmentTurn = (config, ctx) => normalizeQueuedSlackTurn(config, ctx, config.additionalChannelIds);
+// Every configured task channel: the primary one and the additional (development) ones. OpenClaw
+// 2026.11.13 runs a human message that arrives during an active run as a queued follow-up, in any channel.
+export const normalizeQueuedTaskTurn = (config, ctx) => normalizeQueuedSlackTurn(config, ctx, taskChannels(config).map(channel => channel.channelId));
 
 // Check both the host session key and admitted source. Completion/heartbeat turns
 // can have no user requester but must keep the originating channel's restrictions.
