@@ -635,10 +635,10 @@ accounts, member keys and their rests. OpenClaw only executes that plan: do not 
 When an upstream member is out of its allowance, Magpie rests it and answers later requests
 itself with HTTP 429, the vendor's refusal plus `(out of its allowance: not asked again before
 HH:MM)`, and a `Retry-After` set to the end of its rest. The rest ends at its own interval or at
-a reset the vendor names. On November 30 the Bailian rest ended at 23:21 UTC. On December 1 a
-fresh refusal named December 11 16:00 UTC (`Retry-After: 912416 seconds`). OpenClaw honors any
+a reset the vendor names. On November 30 (PST) the Bailian rest ended at 15:21 PST; that evening a
+fresh refusal named December 11 08:00 PST (`Retry-After: 912416 seconds`). OpenClaw honors any
 429 retry floor when no model fallback is configured. Without normalization, a turn on November
-30 waited 28–49 minutes on the same model, and its 630-second lane timed out first (#281). The
+30 (PST) waited 28–49 minutes on the same model, and its 630-second lane timed out first (#281). The
 transport therefore also presents any other 429 whose `Retry-After` is longer than
 60 seconds, or which carries Magpie's out-of-allowance annotation without one, as
 `429 upstream usage limit window`. 60 seconds is OpenClaw's own short rate-limit window and its
@@ -667,7 +667,7 @@ rule. It needs the owner's explicit approval and a separate change.
 
 The #280 stopgap moved `general` and `research` off Bailian while its Token Plan was exhausted.
 `quick` stays on Gemini 3.8 Flash by the owner's choice. Revert `general` and `research` only when
-both of these hold: the Token Plan quota has reset (2026-12-11 16:00 UTC) or a replacement
+both of these hold: the Token Plan quota has reset (2026-12-11 08:00 PST) or a replacement
 allowance is confirmed, and one live Bailian reply has succeeded. This fix makes an exhausted route
 fail fast, but it still does not answer the turn. Moving production routes back to an exhausted
 plan would return an error for every message, unless the owner first approves a fallback for them.
