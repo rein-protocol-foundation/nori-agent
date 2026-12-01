@@ -59,6 +59,9 @@ for (const [label, text] of [
   ['Magpie-rested throttle with a long Retry-After', '429: {"error":{"message":"Resource has been exhausted"}}; Retry-After: 900 seconds'],
   ['allowance rest annotation without a Retry-After', '429 Provider X: try later (out of its allowance: not asked again before 7:05)'],
   ['long Retry-After just above the short window', '429 Too Many Requests; Retry-After: 61 seconds'],
+  ['fractional long Retry-After from an HTTP date', '429 Too Many Requests; Retry-After: 900.25 seconds'],
+  ['unrepresentable Retry-After', '429 Too Many Requests; Retry-After: Infinity seconds'],
+  ['rate limit naming an api key', '429 rate limit for api key exceeded; Retry-After: 900 seconds'],
 ]) test(`presents a long upstream retry window as a usage-limit window: ${label}`, () => {
   const original = message(text, { errorCode: '429', errorType: undefined });
   const normalized = normalizeQuotaWindowError(original);
@@ -76,7 +79,13 @@ for (const [label, text, overrides] of [
   ['Retry-After at the short-window bound', '429 rate limit exceeded (requests per minute); Retry-After: 60 seconds'],
   ['429 with no retry window', '429 Too Many Requests'],
   ['long window with credit exhaustion', '429 Insufficient credits; Retry-After: 3600 seconds'],
-  ['long window with gateway key failure', '429 gateway key rejected; Retry-After: 3600 seconds'],
+  ['fractional short Retry-After beside the rest annotation', '429 busy (out of its allowance: not asked again before 7:05); Retry-After: 1.5 seconds'],
+  ['long window with balance exhaustion', '429 余额不足; Retry-After: 3600 seconds'],
+  ['long window with arrears', '429 欠费 (out of its allowance: not asked again before 7:05)'],
+  ['long window with a spend limit', '429 monthly spend limit reached; Retry-After: 3600 seconds'],
+  ['long window with insufficient_quota', '429 insufficient_quota: You exceeded your current quota; Retry-After: 3600 seconds'],
+  ['long window with extra usage', '429 You are out of extra usage; Retry-After: 3600 seconds'],
+  ['long window with budget exhaustion', '429 out of budget; Retry-After: 86400 seconds'],
   ['402 with a long Retry-After', '402 Payment Required; Retry-After: 3600 seconds', { errorCode: '402' }],
   ['server error with a long Retry-After', '503 Service Unavailable; Retry-After: 3600 seconds', { errorCode: '503' }],
   ['Retry-After text that is not the projected suffix', '429 retry-after: 3600 seconds, said the body'],

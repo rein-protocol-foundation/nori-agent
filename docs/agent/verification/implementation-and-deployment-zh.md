@@ -4,12 +4,12 @@
 
 #281（跟踪 #265），负责人 Claude Opus 5.5。**修复已在本地和线上真实额度下验证，尚未部署**：#284 落地前 main 冻结，nori-slack 重启要等 #282 放行。
 
-原因：某个成员额度用尽后，Magpie 返回 429，`Retry-After` 设为它自己休息结束的时间。百炼的报错是 "token-plan 1-month quota has been exhausted"，rein-router 的包含额度规则和 OpenClaw 的长窗口规则都没匹配上。没有配置模型回退时，OpenClaw 会原地等这个时长再重试同一模型（11-30 当天是 28–49 分钟），直到 630 秒的 lane 超时。约 22:31 UTC 起，Slack 和 Lark 的每一轮对话都没有回复。
+原因：某个成员额度用尽后，Magpie 返回 429，`Retry-After` 设为它自己休息结束的时间。百炼的报错是 "token-plan 1-month quota has been exhausted"，rein-router 的包含额度规则和 OpenClaw 的长窗口规则都没匹配上。没有配置模型回退时，OpenClaw 会原地等这个时长再重试同一模型（11-30 当天是 28–49 分钟），直到 630 秒的 lane 超时。之后的对话都没有回复：网关日志里第一次 `command_lane_task_timeout` 出现在 22:31:52 UTC，#281 把故障记为约 22:42 开始。
 
-改动：`plugins/rein-router/quota.mjs` 识别 Token Plan 额度用尽。其他 429 只要 `Retry-After` 超过 60 秒，或者带有 Magpie 的额度休息标注但没有 `Retry-After`，也标为用量限制窗口。这样 OpenClaw 不再原地等待，直接走 Router 的 `fallbackRoutes`；没有配置回退时，几秒内给出限流提示。短时限流、402、计费、credit 和网关 key 错误不受影响。路由归属以及 #280 何时回滚，见[统一订阅接入](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion)。
+改动：`plugins/rein-router/quota.mjs` 识别 Token Plan 额度用尽。其他 429 只要 `Retry-After` 超过 60 秒，或者带有 Magpie 的额度休息标注但没有 `Retry-After`，也标为用量限制窗口。这样 OpenClaw 不再原地等待，直接走 Router 的 `fallbackRoutes`；没有配置回退时，几秒内给出归一化后的提示。短时限流、402，以及带有 OpenClaw 计费特征的报错都保持原生处理；计费这一类另有上游计费语料测试兜底。路由归属以及 #280 何时回滚，见[统一订阅接入](../reference/unified-subscription-access.md#route-ownership-and-quota-exhaustion)。
 
 验证：
-- 本地完整测试：1655 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
+- 本地完整测试：1668 通过，0 失败，基于已构建的上游 `4a11f89e`。`scripts/check.mjs` 通过。
 - `tests/subscription-quota-native.test.mjs` 用锁定版本的 OpenClaw 分类器和重试控制器来跑。把 11-30 的线上报错原样输入，未修复时复现 `delayMs=2969000`；修复后不到 1 秒就拒绝重试，配不配回退都一样。2 秒的短时限流仍在 2000 ms 后重试。
 - OCI 线上探测（02:33 UTC）：在更新器锁内进行，临时 Magpie key 只开放 `bailian-token-plan/deepseek-v4.1-flash`，用完已删除，key 列表与备份一致。OpenClaw 自带的传输层从线上 Magpie 拿到 429，用时 653 ms，`Retry-After: 912416 seconds`（到 12-11）。未修复时控制器会等 912416000 ms；修复后 0 ms 拒绝重试，原因为 `rate_limit`。
 

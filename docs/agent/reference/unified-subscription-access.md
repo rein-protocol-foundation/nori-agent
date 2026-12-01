@@ -644,13 +644,19 @@ transport therefore also presents any other 429 whose `Retry-After` is longer th
 `429 upstream usage limit window`. 60 seconds is OpenClaw's own short rate-limit window and its
 default `retry.provider.maxRetryDelayMs`.
 
-OpenClaw treats both normalized forms as long usage-limit windows. It does not wait for the same
-model, and a rate limit does not cool down the shared gateway key. The configured
-`fallbackRoutes` run next. With an empty list the turn fails within seconds and shows OpenClaw's
-rate-limit notice. Throttles of 60 seconds or less keep their bounded same-model retry. 402s,
-other statuses, and billing, credit or gateway-key failures keep their native handling.
-`tests/subscription-quota-native.test.mjs` runs these cases through the pinned OpenClaw
-classifier and retry controller.
+OpenClaw treats both normalized forms as long usage-limit windows (`rate_limit`). It does not
+wait for the same model, and a rate limit does not cool down the shared gateway key. With an
+empty `fallbackRoutes` list the turn ends within seconds and shows the normalized text
+("subscription quota limit reached…" or "upstream usage limit window…"). A configured
+`fallbackRoutes` list is OpenClaw's model-fallback list, so it should run next. The tests cover
+the retry decision only, not the fallback runner. Throttles of 60 seconds or less keep their
+bounded same-model retry. A 429 with a `Retry-After` of 61 seconds up to the lane budget used to
+be waited out and could succeed; it now fails at once unless a fallback is configured. 402s,
+other statuses and any message with OpenClaw's billing evidence keep their native handling.
+Billing stays final and still cools down the shared key. `tests/subscription-quota-native.test.mjs`
+runs these cases through the pinned OpenClaw classifier and retry controller. It also checks that
+every message in the pinned upstream billing corpus stays `billing` when it arrives as a
+long-window 429.
 
 Magpie's own failover runs inside the gateway: a request moves to the next account or key of the
 same member, and then to a provider's `fallback` list. The Router excludes every model of a
