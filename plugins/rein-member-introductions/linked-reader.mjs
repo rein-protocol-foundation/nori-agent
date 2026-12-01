@@ -101,7 +101,7 @@ export function createLinkedIntroductionReader({ config, profile, runtime, token
           const messages = [];
           let verifySourceBeforeRelease = async () => {};
           if (sourceUsers.length) {
-            const token = tokenForContext(ctx);
+            const token = await tokenForContext(ctx);
             if (typeof token !== 'string' || !token) throw new Error('token unavailable');
             async function get(path, missing = false) {
               assertCurrent();
