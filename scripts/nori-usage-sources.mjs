@@ -139,6 +139,9 @@ async function applyNativeReported(rows, options) {
 }
 
 function metadata(json, compressed, size, createdAt, sessionId, seq) {
+  // OpenClaw 2026.11 cold storage keeps the row with both payload columns NULL; the event itself
+  // lives in the session's cold archive, which collectArchives reads (and stub coverage is checked).
+  if (json === null && compressed === null) return null;
   let body;
   if (typeof json === 'string') {
     if (Buffer.byteLength(json) > MAX_EVENT) throw new Error('Transcript event exceeds bound');
@@ -194,7 +197,7 @@ function archiveText(bytes, digest, compressed) {
 }
 async function collectArchives(database, file, root, context) {
   const tables = new Set(database.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
-  const entry = context.entry; let bytesRead = 0, scanned = 0;
+  const entry = context.entry; let bytesRead = 0, scanned = 0; const coldSessions = new Set();
   const consume = (eventJson, sessionId, seq, createdAt) => {
     if (++scanned > MAX_ROWS || Buffer.byteLength(eventJson) > MAX_EVENT) throw new Error('Archive events exceed bounds');
     const projected = metadata(eventJson, null, null, createdAt, sessionId, seq);
@@ -260,10 +263,11 @@ async function collectArchives(database, file, root, context) {
           } else if (!['identity', 'active', 'index', 'fts'].includes(item.kind)) throw new Error('Unsupported cold archive record');
         }
         if (!header || events !== archive.event_count || rawBytes + Math.max(0, events - 1) !== archive.raw_bytes || previous !== archive.last_seq) throw new Error('Cold archive event accounting mismatch');
-        entry.archives = (entry.archives ?? 0) + 1;
+        entry.archives = (entry.archives ?? 0) + 1; coldSessions.add(archive.session_id);
       } catch { issue(entry, 'Cold transcript archive unavailable or invalid'); entry.invalid++; }
     }
   }
+  return coldSessions;
 }
 async function collectProfile(source, config, bounds, accept, seenFiles) {
   const entry = sourceEntry(source, 'openclaw');
@@ -296,7 +300,10 @@ async function collectProfile(source, config, bounds, accept, seenFiles) {
           if (!result.metadata) continue;
           acceptProfileMetadata(JSON.parse(result.metadata), { source, config, agentId: agent.agent_id, entry, bounds, accept });
         }
-        await collectArchives(database, file, root, { source, config, agentId: agent.agent_id, entry, bounds, accept });
+        const stubSessions = database.prepare('SELECT DISTINCT session_id FROM transcript_events WHERE event_json IS NULL AND event_zstd IS NULL LIMIT 1001').all().map(row => row.session_id);
+        if (stubSessions.length > 1000) throw new Error('Cold stub inventory exceeds bound');
+        const coldSessions = await collectArchives(database, file, root, { source, config, agentId: agent.agent_id, entry, bounds, accept });
+        if (stubSessions.some(sessionId => !coldSessions.has(sessionId))) { entry.invalid++; issue(entry, 'Cold-storage transcript rows lack a readable cold archive'); }
       } catch { issue(entry, 'Agent usage storage unavailable or exceeds bounds'); }
       finally { database?.close(); }
     }
@@ -471,7 +478,7 @@ export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = 
   const gateway = await readNativeUsageRows({ bounds, magpieUrl, fetchImpl, via: 'through' });
   const gatewayResponseIds = gateway.filter(row => row.response_id && !row.source).map(row => ({ provider: row.provider, responseId: row.response_id }));
   const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, readNativePrices: false, now });
-  if (!result.coverage.complete) throw new Error('Incomplete owned usage coverage; refresh refused');
+  if (!result.coverage.complete) throw Object.assign(new Error('Incomplete owned usage coverage; refresh refused'), { safeSummary: coverageSummary(result.coverage) });
   // Check immutable accounting payload BEFORE POST: the native API correctly skips an existing RID,
   // but intentionally does not overwrite a conflicting record under that same RID.
   await applyNativeReported(result.rows, { bounds, magpieUrl, fetchImpl });
@@ -491,6 +498,18 @@ export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = 
   result.coverage.pricing = 'native-reported'; result.coverage.native = native;
   return { ...result, refresh: { accepted, skipped, namespace: 'nori-usage:', mutation: 'Native append-only reported usage; no provider/rate changes' } };
 }
+// Failure text for the scheduler's alert: only this module's fixed messages, configured source ids,
+// statuses and fixed reason strings. Never paths, payloads, provider replies or credentials.
+const SAFE_FAILURES = new Set(['Incomplete owned usage coverage; refresh refused', 'Native imported usage is not fully readable',
+  'Invalid native import acknowledgement', 'Conflicting native reported usage identity', 'Duplicate native reported usage identity']);
+export function coverageSummary(coverage) {
+  return (coverage?.sources ?? []).filter(entry => entry.status !== 'complete')
+    .map(entry => `${String(entry.id ?? 'source').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40)}=${entry.status}${entry.reason ? ` (${entry.reason})` : ''}`).join('; ');
+}
+export function safeFailure(error) {
+  const known = SAFE_FAILURES.has(error?.message) ? `: ${error.message}` : '; inspect source configuration and coverage';
+  return `Nori usage export failed${known}${error?.safeSummary ? ` [${error.safeSummary}]` : ''}.`;
+}
 async function main(args) {
   const action = args.shift();
   if (!['export', 'refresh'].includes(action)) throw new Error('Expected export or refresh subcommand');
@@ -507,5 +526,5 @@ async function main(args) {
   else console.log(output.trimEnd());
 }
 if ((process.argv[1] === '-' && import.meta.url.endsWith('/[eval1]')) || (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)) {
-  main(process.argv.slice(2)).catch(() => { console.error('Nori usage export failed; inspect source configuration and coverage.'); process.exitCode = 1; });
+  main(process.argv.slice(2)).catch(error => { console.error(safeFailure(error)); process.exitCode = 1; });
 }

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import test from 'node:test';
-import { collectNoriUsageSources, exportNoriUsage, refreshNoriUsage } from '../scripts/nori-usage-sources.mjs';
+import { collectNoriUsageSources, coverageSummary, exportNoriUsage, refreshNoriUsage, safeFailure } from '../scripts/nori-usage-sources.mjs';
 import { calendarDayBounds, collectMagpieUsage } from '../scripts/daily-agent-receipt.mjs';
 
 const bounds = calendarDayBounds({ date: '2026-11-05' });
@@ -384,4 +384,38 @@ test('receipt opt-in combines only native-owned supplement and gateway; served a
   assert.equal(result.coverage.supplemental.complete, true);
   assert.equal(result.models.some(row => row.model === 'deepseek-v4.1-flash'), true);
   assert.doesNotMatch(JSON.stringify(result), /nori-usage:|SENSITIVE-BODY|stable-session/);
+});
+
+// #379: OpenClaw 2026.11 cold storage keeps each archived event as a transcript_events row with both
+// payload columns NULL; the payload lives in the session's cold archive.
+test('OpenClaw 2026.11 cold-storage stub rows are covered by their cold archive and counted once', async t => {
+  const root = fixture(t); profile(root, { main: [event('hot')] });
+  const database = new DatabaseSync(join(root, 'agents/main/agent/openclaw-agent.sqlite')); addArchiveTables(database);
+  coldArchive(database, root, 'cold-session', [event('archived-1'), event('archived-2')], 'file');
+  for (const seq of [1, 2]) database.prepare('INSERT INTO transcript_events VALUES (?,?,?,?,?,?,?)').run('cold-session', seq, null, Date.parse(time), null, null, null);
+  database.close();
+  const result = await collectNoriUsageSources({ config: { profiles: [{ id: 'slack', root }] }, bounds, readNativePrices: false });
+  assert.equal(result.coverage.complete, true, JSON.stringify(result.coverage.sources));
+  assert.equal(result.rows.length, 3, 'one hot event plus two archived events, stubs add nothing');
+  assert.equal(result.coverage.sources[0].archives, 1);
+});
+
+test('cold-storage stubs without a readable cold archive are an explicit gap, and refresh says which source', async t => {
+  const root = fixture(t); profile(root, { main: [event('hot')] });
+  const database = new DatabaseSync(join(root, 'agents/main/agent/openclaw-agent.sqlite')); addArchiveTables(database);
+  database.prepare('INSERT INTO transcript_events VALUES (?,?,?,?,?,?,?)').run('lost-session', 1, null, Date.parse(time), null, null, null);
+  database.close();
+  const config = { profiles: [{ id: 'slack', root }] }, native = nativeService();
+  const result = await collectNoriUsageSources({ config, bounds, readNativePrices: false });
+  assert.equal(result.coverage.complete, false);
+  assert.equal(result.coverage.sources[0].reason, 'Cold-storage transcript rows lack a readable cold archive');
+  const error = await refreshNoriUsage({ config, bounds, fetchImpl: native.fetchImpl }).then(() => assert.fail('must refuse'), e => e);
+  assert.equal(native.requests.some(request => request.method === 'POST'), false);
+  assert.equal(safeFailure(error), 'Nori usage export failed: Incomplete owned usage coverage; refresh refused [slack=partial (Cold-storage transcript rows lack a readable cold archive)].');
+});
+
+test('failure text names only fixed messages, source ids, statuses and reasons', () => {
+  assert.equal(safeFailure(new Error('ENOENT: /home/ubuntu/secret.json')), 'Nori usage export failed; inspect source configuration and coverage.');
+  assert.equal(coverageSummary({ sources: [{ id: 'ok', status: 'complete' }, { id: 'a/../b c', status: 'partial', reason: 'Invalid usage metadata' }] }),
+    'a..bc=partial (Invalid usage metadata)');
 });

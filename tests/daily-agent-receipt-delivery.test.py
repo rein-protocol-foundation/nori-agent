@@ -258,5 +258,23 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.commands, [])
 
 
+class FailureTextTests(unittest.TestCase):
+    # #379: the scheduler's failure alert shows the sender's stderr, so it must name the stage and the
+    # sanitized per-source cause, and never pass through anything else a subprocess printed.
+    def test_refresh_failure_carries_the_exporters_sanitized_line(self):
+        line = ('Nori usage export failed: Incomplete owned usage coverage; refresh refused '
+                '[slack=unavailable (Agent usage storage unavailable or exceeds bounds)].')
+        config = {'refreshSources': True, 'sourcesConfig': '/private/sources.json', 'nodeExecutable': '/node'}
+        run = lambda *a, **k: subprocess.CompletedProcess(a[0], 1, '', 'debug noise\n' + line + '\n')
+        with self.assertRaises(RuntimeError) as caught:
+            delivery.refresh_reported_usage(config, dt.date(2026, 11, 30), 'America/Los_Angeles', run)
+        self.assertEqual(str(caught.exception), 'Native usage refresh failed; no receipt was sent. ' + line)
+
+    def test_unsanitized_subprocess_output_is_never_passed_through(self):
+        for stderr in ['Error: ENOENT /home/ubuntu/rein-agent/runtime/secret.json', 'xoxb-SECRET',
+                       'Nori usage export failed: <script> [x=y].', '']:
+            self.assertEqual(delivery.usage_failure_detail(stderr), '', stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
