@@ -5,15 +5,20 @@ import { isDispatchEnvelope } from './tool-search-dispatch.mjs';
 // tool failure with dozens of distinct exec calls passes it while the prompt
 // grows each step. On 2026-11-30 one Slack turn made 67 calls and used 7.95M
 // tokens that way. These limits are per run (one inbound message / task turn),
-// never per session, and every limit can be raised per agent or per session-key prefix.
+// never per session, and every limit can be set per agent or per session-key prefix.
+//
+// The three count limits (maxToolCalls, toolCallsAfterToolFrameworkError, maxConsecutiveExecRead)
+// take 0 as their one "off" value, at every layer (defaults, agents, sessions); null is invalid.
+// maxPromptTokens cannot be turned off short of `enabled: false`.
+export const RUN_BUDGET_OFF = 0;
 export const RUN_BUDGET_DEFAULTS = Object.freeze({
   enabled: true,
-  // A tool call is admitted only while the run has made fewer than this many.
+  // A tool call is admitted only while the run has made fewer than this many; 0 disables.
   maxToolCalls: 80,
   // Prompt tokens (input + cache read + cache write) summed over the run's model calls.
   maxPromptTokens: 4_000_000,
   // After a compact-catalog or tool-schema failure, this many more tool calls are
-  // allowed (enough to retry or pick another tool), then the run must answer.
+  // allowed (enough to retry or pick another tool), then the run must answer; 0 disables.
   toolCallsAfterToolFrameworkError: 6,
   // Model calls still allowed after a limit trips, so the model can tell the user.
   finalModelCalls: 1,
@@ -29,7 +34,7 @@ const EXEC_READ_TOOLS = new Set(['exec', 'read', 'ls', 'process']);
 const isProcessWait = event => event?.toolName === 'process' && ['poll', 'log'].includes(event?.params?.action);
 
 const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls', 'maxConsecutiveExecRead'];
-const LIMIT_RANGES = { maxToolCalls: [1, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
+const LIMIT_RANGES = { maxToolCalls: [0, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
   toolCallsAfterToolFrameworkError: [0, 10_000], finalModelCalls: [0, 3], maxConsecutiveExecRead: [0, 10_000] };
 const AGENT_ID = /^[a-z][a-z0-9_-]*$/;
 // A session-key prefix: `agent:<agentId>:` followed by segments, no whitespace or trailing `:`.
@@ -155,13 +160,13 @@ export function createRunBudget(config, { observe = () => {}, onExhausted = () =
       if (!config.enabled || !run) return undefined;
       const budget = state(run), limit = limitsFor(run);
       if (!budget.exhausted) {
-        if (budget.toolCalls >= limit.maxToolCalls) exhaust(run, 'tool-calls');
-        else if (budget.frameworkErrorAt !== undefined &&
+        if (limit.maxToolCalls !== RUN_BUDGET_OFF && budget.toolCalls >= limit.maxToolCalls) exhaust(run, 'tool-calls');
+        else if (limit.toolCallsAfterToolFrameworkError !== RUN_BUDGET_OFF && budget.frameworkErrorAt !== undefined &&
           budget.toolCalls - budget.frameworkErrorAt >= limit.toolCallsAfterToolFrameworkError) exhaust(run, 'tool-framework-error');
         // The dispatch envelope and process waits are neutral; a dispatch's catalog target passes this hook by name.
         else if (!isDispatchEnvelope(event) && !isProcessWait(event)) {
           if (EXEC_READ_TOOLS.has(event?.toolName)) {
-            if (limit.maxConsecutiveExecRead > 0 && budget.execReadStreak >= limit.maxConsecutiveExecRead) exhaust(run, 'exec-read-streak');
+            if (limit.maxConsecutiveExecRead !== RUN_BUDGET_OFF && budget.execReadStreak >= limit.maxConsecutiveExecRead) exhaust(run, 'exec-read-streak');
             else budget.execReadStreak++;
           } else budget.execReadStreak = 0;
         }

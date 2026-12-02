@@ -299,7 +299,7 @@ provider billing service.
 | `adminSenders` | Trusted `(channel, accountId, senderId)` tuples from native OpenClaw ingress. `accountId` is the OpenClaw channel account, not a model account. Never derive administrator status from message text or display name. |
 | `decision` | `timeoutMs: 3000`, `minProbability: 0.8`, `maxPromptChars: 4000`, `allowPaidJev: false` by default. Hosted Jev requires its own explicit opt-in. |
 | `participation`, `participationPolicySource`, `trustedSlackChannels`, `scheduleInPublicChannels` | Deprecated (#264). Moved to the `rein-slack-participation` and `rein-slack-scheduling` plugins. Still accepted unchanged and kept by Console publishes so the previous release keeps working after a rollback; the current router ignores them and logs `rein_router_deprecated_config`. |
-| `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`, `maxConsecutiveExecRead: 20`. `agents.<agentId>` overrides any limit for one agent, and `sessions.<session-key prefix>` for one channel or thread (session > agent > defaults); `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
+| `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`, `maxConsecutiveExecRead: 20`. `0` turns off one of the three count limits. `agents.<agentId>` overrides any limit for one agent, and `sessions.<session-key prefix>` for one channel or thread (session > agent > defaults); `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
 
 The selected label must name a declared, verified route and meet the configured probability
 threshold. Low confidence, unavailable decisions and attachments use the capable default rather
@@ -787,24 +787,36 @@ step; a new message starts with fresh counters.
 
 | Limit | Default | When it trips |
 | --- | --- | --- |
-| `maxToolCalls` | 80 | The 81st tool call in the run is blocked. |
+| `maxToolCalls` | 80 | The 81st tool call in the run is blocked. `0` disables it. |
 | `maxPromptTokens` | 4,000,000 | The run's summed prompt tokens reach the limit. |
-| `toolCallsAfterToolFrameworkError` | 6 | A tool call failed OpenClaw's schema validation (zod or TypeBox, such as `too_big` or `invalid_type`), and 6 more tool calls have run since. An ordinary tool error does not count. |
+| `toolCallsAfterToolFrameworkError` | 6 | A tool call failed OpenClaw's schema validation (zod or TypeBox, such as `too_big` or `invalid_type`), and 6 more tool calls have run since. An ordinary tool error does not count. `0` disables it (before #376, `0` blocked the next tool call; no live config used that). |
 | `finalModelCalls` | 1 | Model calls still allowed once a limit has tripped. |
 | `maxConsecutiveExecRead` | 20 | The 21st consecutive `exec`/`read`/`ls`/`process` call is blocked. Any other tool resets the streak. A Tool Search dispatch envelope is neutral (its target counts by name), and so is `process` `poll`/`log`, which only waits on or reads a command `exec` already started. `0` disables it, for example for `agents.nori-development`. |
 
-**Per-session overrides (#376).** `runBudget.sessions` raises or lowers the limits for one
-session-key prefix without changing the agent's budget. It is used, for example, to give the
-development channel a wider budget than the rest of `main`:
+**Turning a count limit off.** `0` is the only off value for the three count limits (`maxToolCalls`, `toolCallsAfterToolFrameworkError`, `maxConsecutiveExecRead`). It means the same thing in the defaults, in `agents.<agentId>` and in `sessions.<prefix>`; `null` is rejected. A lower layer can turn a limit off or back on: `0` in a session entry disables a limit the agent sets, and a positive value enables one the agent turned off. `maxPromptTokens` has no off value (minimum 10,000); only `enabled: false` removes it. When the token cap trips, the run ends the same way as before: `finalModelCalls`, then the local stop reply and the restart-resume hold below.
+
+**Per-session overrides (#376).** `runBudget.sessions` sets the limits for one session-key
+prefix without changing the agent's budget. The development channel uses it to drop every count
+limit and keep only a token cap, while the rest of `main` keeps its budget:
 
 ```json
 "runBudget": {
-  "maxToolCalls": 30, "maxPromptTokens": 1500000,
+  "maxToolCalls": 30, "maxPromptTokens": 1500000, "maxConsecutiveExecRead": 20,
   "sessions": {
-    "agent:main:slack:channel:c0cd97xd6ca": { "maxToolCalls": 80, "maxPromptTokens": 4000000, "maxConsecutiveExecRead": 40 }
+    "agent:main:slack:channel:c0cd97xd6ca": {
+      "maxPromptTokens": 20000000,
+      "maxToolCalls": 0, "toolCallsAfterToolFrameworkError": 0, "maxConsecutiveExecRead": 0
+    }
   }
 }
 ```
+
+- **What the token cap counts.** 20,000,000 is the prompt tokens summed over one run's model
+  calls: input, **cache read** and cache write, as reported by each model reply. A long run on a
+  large, mostly cached context reaches it mostly through cache reads.
+- **What it does not count.** ACP harness runs, such as Codex through acpx, make their model calls in
+  their own process with their own provider. They do not pass through the model stream rein-router
+  wraps, so their tokens are not counted here, and **no per-run limit protects them** today.
 
 - **Matching.** Matching uses the run's `sessionKey` and follows rein-host-guard `exemptSessionKeys`. Keys are compared lowercased. A run matches when its key equals the prefix, or starts with the prefix followed by `:`. The channel key above therefore also covers its threads (`…:c0cd97xd6ca:thread:<ts>`), but not `…:c0cd97xd6cax`. When several prefixes match, the longest wins.
 - **Precedence.** Precedence applies per field: session override > `agents.<agentId>` > defaults. A field the session entry leaves out comes from the agent override. Fields are not merged across matching session prefixes: only the longest one applies, so an empty thread entry hides its channel entry.
