@@ -18,7 +18,7 @@
 | Token and wake | Before the slot, the 30-minute window showed ALERT (5.0M). The coordinator and the main thread attributed it to the owner's own 19:49 request in `#nori-development`, which a development subagent ran into its 4M budget brake by 20:01; it had ended before the deploy. After the slot (15 min): 5 calls, 168,712 tokens, OK. Wake: 0 resume turns, HEALTHY. | Pass |
 
 **Known limits, recorded:**
-- **Stalled-turn recovery.** If a cancelled turn stalls before producing output, 11.13's stalled-turn recovery can continue it with tools. Handled in draft PR #374; upstream openclaw/openclaw#210257.
+- **Stalled-turn recovery.** If a cancelled turn stalls before producing output, 11.13's stalled-turn recovery can continue it with tools. Tracked in #382, fixed in draft PR #374; upstream openclaw/openclaw#210257. #330 was closed after this acceptance.
 - **Room history (#371).** Native Slack room history can still bring a refused message's text, and other non-member text, into later prompts. The owner accepted this risk.
 - **Owner stop vs member stop.** The owner's stop is native and session-wide. The owner's `requester` decision applies only to stops from other members ([run-stop](../reference/run-stop.md)).
 - **Harness as "someone else".** Bot senders are skipped by stop detection and the cutoff, so the harness can only show that bot senders aren't hit. That other real members are spared under `requester` rests on the synthetic tests.
