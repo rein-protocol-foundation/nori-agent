@@ -76,7 +76,7 @@ Following that principle, the development-session tool policy admits, besides ta
   - **Never included:** a payload, command, message, environment or delivery target. Event-triggered jobs omit even their schedule.
   - **Free text that does appear:** a job's last recorded result summary (`lastMeaningfulResult`, up to 2,000 characters written by that job's agent), its last run error, and delivery error text. For a command job the run error is a fixed phrase (`command exited with code N`, or a spawn failure such as `spawn <program> ENOENT`), never command output or arguments.
   - **`status`** returns the scheduler state, job count and next wake, including the scheduler store path.
-  - **Live check:** rein-slack-scheduling runs its own cron ingress. If the development channel were admitted only through the `*` workspace entry, that ingress could still refuse `list`; check this at acceptance.
+  - **Both cron ingresses admit them.** rein-slack-scheduling runs its own cron ingress (`packages/slack-trust/cron-ingress.mjs`). In the live setup, `main` in the development channel matches only the `*` workspace entry, and the channel has the `nori-development` worker. So that ingress used to keep even `list`/`status` to the thread's own jobs. It now admits them for a current member of a channel with a development worker, after the usual membership check, with native parameters only. `get`, `runs` and every control still require a job owned by the thread.
 - **Native `get`/`runs` keep the cron ingress thread rule,** because they return the full job, including its payload.
 
 `exec`, `read` and every other host tool stay with the sandbox. Removing `selfStatus` unregisters the tool.

@@ -43,6 +43,38 @@ test('naming the configured sandbox schedules under the main thread owner', asyn
   event.params.job.agentId = worker.agentId;
   assert.equal((await gate.beforeToolCall(event, tool(other))).block, true);
 });
+test('#380: a development channel member reads the scheduler list/status Gateway-wide; other reads and controls keep the thread rule', async () => {
+  const worker = { ...channel, agentId: 'nori-development' };
+  let members = true;
+  const gate = createCronIngress({ channels: [{ ...channel, channelId: '*' }], developmentChannels: [worker],
+    authorize: async () => members, readJobs: async () => [] });
+  const call = (ctx, params, wrapped = false) => gate.beforeToolCall(wrapped
+    ? { toolName: 'dispatch_action', params: { id: 'openclaw:core:automations', args: params } } : { toolName: 'automations', params }, tool(ctx));
+  // In the channel and in a thread, for a current member.
+  for (const sessionKey of [source.sessionKey, source.sessionKey + ':thread:1234.001']) {
+    const ctx = { ...source, runId: 'r-' + sessionKey.length, sessionKey };
+    gate.observe({}, ctx);
+    for (const params of [{ action: 'list' }, { action: 'status' }, { action: 'list', includeDisabled: true, limit: 20, offset: 0, agentId: 'main' }]) {
+      assert.equal(await call(ctx, params), undefined, `${sessionKey} ${JSON.stringify(params)}`);
+      assert.equal(await call(ctx, params, true), undefined, `${sessionKey} dispatch ${JSON.stringify(params)}`);
+    }
+    for (const params of [{ action: 'list', gatewayUrl: 'ws://127.0.0.1:1' }, { action: 'list', gatewayToken: 'x' }, { action: 'status', timeoutMs: 1 },
+      { action: 'get', jobId: 'someone-elses' }, { action: 'runs', jobId: 'someone-elses' }, { action: 'remove', jobId: 'x' }, { action: 'run', jobId: 'x' }, { action: 'wake' }])
+      assert.equal((await call(ctx, params))?.block, true, `${sessionKey} ${JSON.stringify(params)}`);
+  }
+  // Not a current member: refused.
+  const ctx = { ...source, runId: 'r-nonmember', sessionKey: source.sessionKey + ':thread:1234.009' };
+  gate.observe({}, ctx);
+  members = false;
+  assert.equal((await call(ctx, { action: 'list' }))?.block, true, 'membership is still verified');
+  members = true;
+  // A workspace channel without a development worker keeps the thread rule for list.
+  const plain = createCronIngress({ channels: [{ ...channel, channelId: '*' }], developmentChannels: [], authorize: async () => true, readJobs: async () => [] });
+  const other = { ...source, runId: 'r-plain', sessionKey: source.sessionKey + ':thread:1234.002' };
+  plain.observe({}, other);
+  assert.equal((await plain.beforeToolCall({ toolName: 'automations', params: { action: 'list' } }, tool(other)))?.block, true);
+});
+
 test('current native description preserves original creator on update; missing records fail closed', async () => {
   const gate = createCronIngress({ channels: [channel], authorize: async () => true,
     readJobs: async () => [{ id: 'job', owner: {agentId:source.agentId,accountId:source.accountId,sessionKey:source.sessionKey}, description: '[Nori creation v1 user=UALICE01]\nOriginal' }] });
