@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, developmentChannelFor } from '../packages/slack-trust/slack-development.mjs';
+import { createPrivateScheduleAuthorizer, createSlackDevelopmentAuthorizer, createSlackScheduleAuthorizer, developmentChannelFor } from '../packages/slack-trust/slack-development.mjs';
 import { createRouter, assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
 import { buildOpenClawFragment, validateRouterConfig } from '../plugins/rein-router/policy.mjs';
 import { validateSchedulingConfig } from '../plugins/rein-slack-scheduling/config.mjs';
@@ -92,6 +92,7 @@ test('public channel schedule membership is opt-in and separate from development
   const options = { config: { ...config, scheduleInPublicChannels: true }, env: { SLACK_TEST_TOKEN: 'xoxb-fixture-token' },
     fetchImpl: async url => Response.json({ ok: true, ...payloads[url.split('/').at(-1)] }) };
   assert.equal(await createSlackScheduleAuthorizer(options)(context), true);
+  assert.equal(await createPrivateScheduleAuthorizer(options)(context), false, '#380: the private variant ignores scheduleInPublicChannels');
   assert.equal(await createSlackDevelopmentAuthorizer(options)(context), false);
   assert.equal(await createSlackScheduleAuthorizer({ ...options, config })(context), false);
   payloads['conversations.members'].members = [];

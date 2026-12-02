@@ -33,7 +33,7 @@ const credentialPath = value => typeof value === 'string' && value.split(/[\\/]+
 // and only as a dispatch envelope's target, never as a direct tool's name.
 export function developmentReadOnly(tool, dispatched = false) {
   const name = dispatched && typeof tool.name === 'string' ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name;
-  if (['automations', 'cron'].includes(name)) return SCHEDULER_READ_ACTIONS.includes(tool.params?.action) &&
+  if (['automations', 'cron'].includes(name)) return SCHEDULER_READ_ACTIONS.includes(typeof tool.params?.action === 'string' ? tool.params.action.trim() : tool.params?.action) &&
     Object.keys(tool.params).every(key => SCHEDULER_READ_KEYS.includes(key));
   if (name === 'skills_read') return !credentialPath(tool.params?.relativePath) && !credentialPath(tool.params?.relative_path);
   return DEVELOPMENT_READ_TOOLS.includes(name);
@@ -84,7 +84,7 @@ export function assertTaskLoopRuntimeConfig(config, host) {
 
 /** Native records remain authoritative. This module retains only current tool-invocation custody.
  * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
-export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
+export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, cronReplies, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
   const turns = new Map(), calls = new Map(), reports = new Map();
   // Native RunControl only: runs that rein_task stop/change left for the model to cancel, by owner session.
   const modelCancels = new Map();
@@ -342,6 +342,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
             const jobs = inspectCron(args.jobs);
             await current();
             if (!permitted() || turns.get(call.ctx.runId) !== call.turn) throw Error('cron_diagnosis_denied');
+            cronReplies?.record(call.turn.source, jobs);
             return result({ status: 'inspected', jobs });
           }
           if (args.action === 'bind_credential') {

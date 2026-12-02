@@ -33,7 +33,10 @@ const sameRun = (source, ctx) => source && source.agentId === ctx.agentId && sou
   source.accountId === ctx.requester?.accountId && ctx.requester?.channel === 'slack' &&
   sameConversation(source, ctx.channelId);
 
-export function createCronIngress({ channels: channelsInput, authorize, readJobs, developmentChannels: developmentInput = [], requireWorkspaceSource = false, hasExistingNativeControls = () => false, clock = Date.now, deadlineMs = 8500 }) {
+const DEVELOPMENT_READ_ACTIONS = ['list', 'status'];
+const DEVELOPMENT_READ_KEYS = ['action', 'includeDisabled', 'limit', 'offset', 'agentId'];
+
+export function createCronIngress({ channels: channelsInput, authorize, authorizeDevelopmentRead = authorize, readJobs, developmentChannels: developmentInput = [], requireWorkspaceSource = false, hasExistingNativeControls = () => false, clock = Date.now, deadlineMs = 8500 }) {
   // Either list may be a function, read on every call, so it follows the host's current config.
   const channelList = () => (typeof channelsInput === 'function' ? channelsInput() : channelsInput) ?? [];
   const developmentList = () => (typeof developmentInput === 'function' ? developmentInput() : developmentInput) ?? [];
@@ -77,7 +80,17 @@ export function createCronIngress({ channels: channelsInput, authorize, readJobs
       const nativeControls = !requireWorkspaceSource && !worker && source && hasExistingNativeControls(source);
       if ((!scoped || nativeControls) && !['add', 'update'].includes(action)) return;
       if (!scoped && action === 'update' && record(params.job) && Object.keys(params.job).length === 1 && params.job.enabled === false) return;
-      if (!sameRun(source, ctx) || ctx.abortSignal?.aborted || !await authorize(source) || ctx.abortSignal?.aborted) return deny();
+      // #380 owner principle for a development channel (a scheduled channel with a configured development worker):
+      // permission disputes default to allow. A current member of that private channel may read the scheduler's compact
+      // list and status without the thread restriction (OpenClaw decides the scope; no payload, command or delivery
+      // target), with native parameters only: gateway overrides could change identity or fall back to the full listing.
+      // get/runs and every control keep the thread rule below. The read needs private-channel membership, so a channel
+      // turned public stops this read even where public scheduling is enabled.
+      const developmentRead = scoped && worker && DEVELOPMENT_READ_ACTIONS.includes(action) &&
+        Object.keys(params).every(key => DEVELOPMENT_READ_KEYS.includes(key));
+      if (!sameRun(source, ctx) || ctx.abortSignal?.aborted ||
+          !await (developmentRead ? authorizeDevelopmentRead : authorize)(source) || ctx.abortSignal?.aborted) return deny();
+      if (developmentRead) return;
       let current;
       if (scoped) {
         if (!ownerThread(source)) return deny();

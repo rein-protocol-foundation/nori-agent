@@ -453,6 +453,10 @@ Local policy tests exercise the owner, channel, membership, run lifetime, change
 
 The native CLI created the test agent, returned the same ID on a fresh request and preserved the original configuration on duplicate and directory-conflict requests. The separate task-loop regression passed against the pinned loader and a local gateway with synthetic transports.
 
+## Cron diagnosis final reply · December 1, 2026 (PST)
+
+US14/US15, owner Codex. The production incident returned the requested fields to the model but delivered only a subsequent completion summary. The regression covers direct and dispatched tools, the second final candidate, recovered jobs, unavailable history and scope changes. Production acceptance requires reading the reply in the original development thread and comparing it with the scheduler receipt. Production readback on December 1 at 22:07 PST failed on #386. The Slack message and its blocks omitted the receipt even though the authorized lookup succeeded. The follow-up puts the receipt into the existing final text at dispatch.
+
 ## Development-channel cron diagnosis · November 25, 2026
 
 US14/US15, owner Codex. Before the repair, production diagnosis failed. The operator's Slack thread requested the reasons for two daily job failures. Nori acknowledged and returned hypotheses and commands for the operator. It did not retrieve either receipt. The live channel binds to `main`; its task-loop policy routes development execution to the SSH sandbox and scopes scheduler reads to the requesting thread. Both named jobs run as `main` outside that thread.
