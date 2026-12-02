@@ -153,7 +153,7 @@ const rows=evidence();const review=rows.tools.find(t=>t.name==='rein_continuatio
 if(restartReport){
   const stopped=new Promise(r=>child.once('exit',r));process.kill(-child.pid,'SIGKILL');await stopped;
   const recorded=()=>JSON.parse(readFileSync(join(temp,'workspace/slack-messages.json'),'utf8'));
-  assert.equal(recorded().length,1);assert.equal(recorded()[0].text,'The reviewed result is ready.');
+  assert.equal(recorded().length,1);assert.equal(recorded()[0].markdown_text,'The reviewed result is ready.');
   child=spawn(process.execPath,[join(upstream,'openclaw.mjs'),'gateway','run','--allow-unconfigured'],
     {cwd:upstream,env:{...env,REPORT_RECOVERY:'1'},detached:true,stdio:['ignore','pipe','pipe']});
   child.stdout.on('data',capture);child.stderr.on('data',capture);

@@ -1,0 +1,10 @@
+{
+  "id": "rein-reply-presentation",
+  "name": "Nori native reply formatting",
+  "activation": { "onStartup": true },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "files": ["index.ts", "runtime.mjs", "development-credentials.mjs", "task-loop.mjs", "slack-report-delivery.mjs", "cron-diagnostics.mjs", "self-status.mjs", "agent-creation.mjs", "continuation.mjs", "flow-store.mjs", "flow-store-sqlite.mjs", "flow-store-backend.mjs", "waker.mjs", "run-control.mjs", "tool-envelope.mjs", "steered-requests.mjs", "dispatch-guard.mjs", "stop-cutoff.mjs", "wake-guard.mjs", "retained-summaries.mjs", "retained-summaries-backend.mjs", "openclaw.plugin.json"],
-  "dependencies": { "@rein-protocol/slack-trust": "workspace:*" },
+  "dependencies": { "@rein-protocol/reply-presentation": "workspace:*", "@rein-protocol/slack-trust": "workspace:*" },
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" },
   "openclaw": { "extensions": ["./index.ts"], "compat": { "pluginApi": ">=2026.9.5", "minGatewayVersion": "2026.9.5" } }

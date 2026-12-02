@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2 · December 1, 2026 (PST). Owner Codex. Three-channel reply formatting has synthetic provider evidence. Mobile and desktop acceptance remains open. [Verification](acceptance-evidence.md#native-reply-formatting)
+
 R01 / UC09 · December 1, 2026 (PST). Owner Codex. The community event description and newcomer guidance passed local verification. The current plan covers Zoom guest talks, in-person talks and Q&As, and informal coffee chats. Live acceptance is pending. [Evidence](acceptance-evidence.md#community-event-formats)
 
 Photon iMessage routing · December 1, 2026. Owner Codex. Sender-scoped community DMs passed synthetic admission checks. Live reply verification is pending.
