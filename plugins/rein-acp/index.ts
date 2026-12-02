@@ -1,6 +1,6 @@
 import { nativeAgentCreation } from './agent-creation.mjs';
 import { join } from 'node:path';
-import { inspectCronJobs, listCronJobs } from './cron-diagnostics.mjs';
+import { cronDiagnosisPresentation, inspectCronJobs, listCronJobs } from './cron-diagnostics.mjs';
 import { createSelfStatus } from './self-status.mjs';
 import { readFileWithinRoot, writeFileWithinRoot } from 'openclaw/plugin-sdk/file-access-runtime';
 import { openSqliteWorkerStore } from 'openclaw/plugin-sdk/sqlite-runtime';
@@ -97,6 +97,12 @@ export default definePluginEntry({
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
         confirmedReplacement: runtime.confirmedReplacement, logger: api.logger, retainedSummaries }) : undefined;
       api.registerTool(runtime.toolFactory, { names: ['rein_task'], optional: true });
+      if (config.cronDiagnosticsChannelId) {
+        api.on('before_agent_finalize', (event, ctx) => {
+          if (ctx.agentId === config.channel.agentId && runtime.turnKind(event.runId) === 'interactive')
+            return cronDiagnosisPresentation(event);
+        });
+      }
       if (config.selfStatus) {
         // #380: read-only self-status for the channel agent in its development channels and owner main session.
         const cron = { database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),

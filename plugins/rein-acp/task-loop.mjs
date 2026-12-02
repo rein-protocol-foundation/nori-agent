@@ -342,7 +342,10 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
             const jobs = inspectCron(args.jobs);
             await current();
             if (!permitted() || turns.get(call.ctx.runId) !== call.turn) throw Error('cron_diagnosis_denied');
-            return result({ status: 'inspected', jobs });
+            const inspected = result({ status: 'inspected', jobs });
+            // Host-only correlation metadata stays out of the model-facing tool text.
+            inspected.details = { ...inspected.details, diagnosisRunId: call.ctx.runId };
+            return inspected;
           }
           if (args.action === 'bind_credential') {
             const target = config.developmentCodex;
