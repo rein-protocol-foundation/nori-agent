@@ -2,11 +2,15 @@
 
 SA2 · December 1, 2026 (PST). Owner Codex. Three-channel reply formatting has synthetic provider evidence. Mobile and desktop acceptance remains open. [Verification](acceptance-evidence.md#native-reply-formatting)
 
+R01 / UC09 · December 1, 2026 (PST). Owner Codex. The community event description and newcomer guidance passed local verification. The current plan covers Zoom guest talks, in-person talks and Q&As, and informal coffee chats. Live acceptance is pending. [Evidence](acceptance-evidence.md#community-event-formats)
+
 Photon iMessage routing · December 1, 2026. Owner Codex. Sender-scoped community DMs passed synthetic admission checks. Live reply verification is pending.
 
 SA2 · November 29, 2026. Owner Codex. [PR #255](https://github.com/rein-protocol-foundation/nori-agent/pull/255) adds opt-in, explicit-mention-only Lark development delegation. Synthetic verification passed; rollout and manual acceptance remain pending. This configuration repair does not advance the product milestone. [Evidence](acceptance-evidence.md#lark-internal-development--november-29-2026)
 
 SA2 · November 27, 2026. Owner Codex. Persistent OpenClaw agent creation from the private development channel passed local verification. Production acceptance remains open. [Evidence](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)
+
+US14/US15 · December 1, 2026 (PST). Owner Codex. Cron diagnosis now carries its tool receipt into the selected Slack final. Production acceptance follows deployment. The #386 Slack readback failed. Follow-up verification targets the actual outgoing final text.
 
 US14/US15 · November 25, 2026. Owner Codex. **Production diagnosis passed.** In a new private development thread, the native Slack owner received verified failure reasons and latest run status for both daily jobs. [Incident and acceptance criteria](acceptance-evidence.md#development-channel-cron-diagnosis--november-25-2026)
 
@@ -18,7 +22,7 @@ SA2 · November 21, 2026. Owner Codex. The [November 20 status review](../../arc
 
 Discord onboarding UC09 · Owner Codex. Chinese organization explainer and evidence follow-up passed in the live #ask-nori channel on OCI release `a2b3bca`. [Evidence](acceptance-evidence.md#discord-onboarding-uc09--november-21-2026-utc).
 
-Rein’s community roadmap, version 1: [English](../requirements/foundation-community-roadmap.md) · [中文](../requirements/foundation-community-roadmap-zh.md).
+Rein’s community roadmap, version 2: [English](../requirements/foundation-community-roadmap.md) · [中文](../requirements/foundation-community-roadmap-zh.md).
 
 ## 2026-11-20 UTC — Lark routing
 

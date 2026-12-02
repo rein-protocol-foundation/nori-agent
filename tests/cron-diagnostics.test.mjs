@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectCronJobs } from '../plugins/rein-acp/cron-diagnostics.mjs';
+import { createCronDiagnosisReplies, inspectCronJobs } from '../plugins/rein-acp/cron-diagnostics.mjs';
 import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
 
 test('read-only diagnostic matches the specific operator job, store and failed run after recovery', t => {
@@ -37,7 +37,8 @@ test('only a current named owner in the configured private channel can inspect c
     [channel, ['slack:' + senderId], true, true], ['CTEST001', ['slack:' + senderId], true, false],
     [channel, ['*'], true, false], [channel, ['slack:' + senderId], false, false],
   ]) {
-    const runtime = createTaskLoop({ config, authorize: async () => member, inspectCron: jobs => { reads++; return jobs; } });
+    const cronReplies = createCronDiagnosisReplies();
+    const runtime = createTaskLoop({ config, cronReplies, authorize: async () => member, inspectCron: jobs => { reads++; return jobs.map(name => ({ name, latest: null })); } });
     const src = { trigger: 'user', agentId: 'main', accountId: 'default', channel: 'slack', chatId, senderId,
       runId: 'r', sessionId: 's', sessionKey: 'agent:main:slack:channel:' + chatId.toLowerCase() + ':thread:100.01' };
     const args = { action: 'cron_diagnosis', jobs: ['daily'] };
@@ -46,8 +47,46 @@ test('only a current named owner in the configured private channel can inspect c
       requester: { channel: 'slack', accountId: 'default', senderId } });
     const tool = runtime.toolFactory.create({ ...src, requesterSenderId: senderId, deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:' + chatId }, assertInvocationCurrent() {},
       getRuntimeConfig: () => ({ commands: { ownerAllowFrom: owners }, plugins: { entries: { 'rein-acp': { config } } } }) });
-    if (succeeds) assert.equal((await tool.execute('call', args)).details.status, 'inspected');
+    if (succeeds) {
+      const inspected = await tool.execute('call', args);
+      assert.equal(inspected.details.status, 'inspected');
+      runtime.agentEnd({}, src);
+      const final = cronReplies.replyPayloadSending({ runId: src.runId, kind: 'final', payload: { text: '查询已完成' } },
+        { ...src, channelId: 'slack' });
+      assert.match(final.payload.text, /daily · 尚无已完成的运行记录/);
+    }
     else if (!gate?.block) await assert.rejects(tool.execute('call', args));
   }
   assert.equal(reads, 1);
+});
+
+test('the ordinary final Slack message retains authorized receipts across completion checks', () => {
+  let now = 1000;
+  const replies = createCronDiagnosisReplies({ clock: () => now });
+  const source = { runId: 'r', sessionKey: 'thread', senderId: 'owner', accountId: 'default' };
+  const job = { name: 'daily', latest: { status: 'error', startedAt: '2026-12-01T15:30:00.008Z' },
+    latestFailure: { startedAt: '2026-12-01T15:30:00.008Z', recordedReasons: ['command exited with code 1'] } };
+  replies.record(source, [job]);
+  const event = { kind: 'final', runId: 'r', payload: { text: '查询已完成', mediaUrl: 'fixture.png' } };
+  const ctx = { ...source, channelId: 'slack' };
+  const result = replies.replyPayloadSending(event, ctx);
+  assert.match(result.payload.text, /daily.*07:30:00 PST.*error.*command exited with code 1.*查询已完成/s);
+  assert.equal(result.payload.mediaUrl, event.payload.mediaUrl);
+  assert.equal(replies.replyPayloadSending({ ...event, ...result }, ctx), undefined);
+  for (const mismatch of [{ sessionKey: 'other' }, { senderId: 'other' }, { accountId: 'other' }, { channelId: 'discord' }])
+    assert.equal(replies.replyPayloadSending(event, { ...ctx, ...mismatch }), undefined);
+  assert.equal(replies.replyPayloadSending({ ...event, runId: 'later' }, ctx), undefined);
+  assert.equal(replies.replyPayloadSending({ ...event, kind: 'block' }, ctx), undefined);
+  assert.equal(replies.replyPayloadSending({ ...event, payload: { text: 'NO_REPLY' } }, ctx), undefined);
+  replies.record(source, [{ ...job, latest: { status: 'ok', startedAt: '2026-12-02T15:30:00Z' } },
+    { name: 'other', status: 'unavailable' }]);
+  assert.match(replies.replyPayloadSending(event, ctx).payload.text, /状态 ok.*最近失败.*command exited with code 1.*other/s);
+  replies.agentEnd({ messages: [{ role: 'user', __openclaw: { transport: { messageId: 'm' } } },
+    { role: 'toolResult', toolName: 'rein_task', __openclaw: { runId: 'r' }, details: { status: 'inspected' } }] }, source);
+  const withoutRun = { ...event, runId: undefined }, original = { ...ctx, runId: undefined, messageId: 'm' };
+  assert.match(replies.replyPayloadSending(withoutRun, original).payload.text, /开始时间/);
+  assert.equal(replies.replyPayloadSending(withoutRun, { ...original, messageId: 'later' }), undefined);
+  assert.equal(replies.replyPayloadSending(withoutRun, { ...original, senderId: 'other' }), undefined);
+  now += 3_600_000;
+  assert.equal(replies.replyPayloadSending(event, ctx), undefined);
 });

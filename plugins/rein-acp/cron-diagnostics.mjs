@@ -63,3 +63,96 @@ export function inspectCronJobs({ database, store, agentId }, names) {
     throw Error('cron_receipt_store_unavailable');
   } finally { db?.close(); }
 }
+
+/**
+ * #380: the agent's own operator jobs for a read-only overview. Name, enablement, schedule and the
+ * native run state only; never the job payload, command line, delivery target or error text.
+ */
+export function listCronJobs({ database, store, agentId }, limit = 50) {
+  let db;
+  try {
+    db = new DatabaseSync(database, { readOnly: true, timeout: 1500 });
+    const rows = db.prepare(`SELECT name, enabled, json_extract(job_json, '$.schedule') AS schedule, state_json AS state
+      FROM cron_jobs WHERE store_key = ? AND agent_id = ? AND owner_agent_id IS NULL
+      AND json_extract(job_json, '$.owner') IS NULL AND json_extract(job_json, '$.sessionKey') IS NULL
+      AND json_extract(job_json, '$.sessionTarget') IN ('isolated','main')
+      ORDER BY sort_order, name LIMIT ?`).all(store, agentId, limit);
+    return rows.map(row => {
+      const schedule = JSON.parse(row.schedule ?? 'null') ?? {}, state = JSON.parse(row.state ?? 'null') ?? {};
+      const pick = (source, keys) => Object.fromEntries(keys.filter(key => ['string', 'number'].includes(typeof source[key])).map(key => [key, source[key]]));
+      return { name: row.name, enabled: Boolean(row.enabled), schedule: pick(schedule, ['kind', 'expr', 'tz', 'everyMs', 'at']),
+        lastStatus: typeof state.lastStatus === 'string' ? state.lastStatus : null,
+        consecutiveErrors: Number.isSafeInteger(state.consecutiveErrors) ? state.consecutiveErrors : 0,
+        lastRunAtMs: Number.isSafeInteger(state.lastRunAtMs) ? state.lastRunAtMs : null,
+        nextRunAtMs: Number.isSafeInteger(state.nextRunAtMs) ? state.nextRunAtMs : null };
+    });
+  } catch {
+    throw Error('cron_receipt_store_unavailable');
+  } finally { db?.close(); }
+}
+
+const localTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hourCycle: 'h23', timeZoneName: 'short' });
+
+function receiptText(job) {
+  if (job.status === 'unavailable') return job.name + ' · 无可读取的运行记录';
+  if (!job.latest) return job.name + ' · 尚无已完成的运行记录';
+  const lines = [job.name, '开始时间 ' + localTime.format(new Date(job.latest.startedAt)), '状态 ' + job.latest.status];
+  if (job.latestFailure) {
+    if (job.latest.startedAt !== job.latestFailure.startedAt) {
+      lines.push('最近失败 ' + localTime.format(new Date(job.latestFailure.startedAt)));
+    }
+    lines.push('调度器错误 ' + job.latestFailure.recordedReasons.join(' / '));
+  }
+  return lines.join('\n');
+}
+
+// The native Slack dispatcher may deliver after agent_end. Keep only the small,
+// sanitized receipt under the exact authorized run and thread, including for retries.
+export function createCronDiagnosisReplies({ clock = Date.now } = {}) {
+  const runs = new Map();
+  const keepMs = 60 * 60_000;
+  return {
+    record(source, jobs) {
+      if (!source.runId || !source.sessionKey) return;
+      const now = clock();
+      for (const [id, entry] of runs) if (now - entry.at >= keepMs) runs.delete(id);
+      if (!runs.has(source.runId) && runs.size >= 256) runs.delete(runs.keys().next().value);
+      const entry = runs.get(source.runId) ?? { sessionKey: source.sessionKey, accountId: source.accountId,
+        senderId: source.senderId, jobs: new Map() };
+      entry.at = now;
+      for (const job of jobs) entry.jobs.set(job.name, receiptText(job));
+      runs.set(source.runId, entry);
+    },
+    agentEnd(event, ctx) {
+      const entry = runs.get(ctx.runId);
+      if (!entry || entry.sessionKey !== ctx.sessionKey || !Array.isArray(event.messages)) return;
+      const lastUser = event.messages.findLastIndex(message => message?.role === 'user');
+      if (lastUser < 0) return;
+      // Bind only a user input followed by this run's real diagnostic tool result.
+      const inspected = event.messages.slice(lastUser + 1).some(message => {
+        if (message?.role !== 'toolResult' || message.isError || message.__openclaw?.runId !== ctx.runId) return false;
+        if (message.toolName === 'rein_task') return message.details?.status === 'inspected';
+        return ['dispatch_action', 'tool_call'].includes(message.toolName) &&
+          message.details?.tool?.id === 'openclaw:rein-acp:rein_task' && message.details?.result?.details?.status === 'inspected';
+      });
+      if (inspected) entry.messageId = event.messages[lastUser].__openclaw?.transport?.messageId;
+
+    },
+    replyPayloadSending(event, ctx) {
+      const runId = event.runId ?? ctx.runId;
+      const run = runId ? runs.get(runId) : ctx.messageId && [...runs.values()].find(entry =>
+        entry.sessionKey === ctx.sessionKey && entry.messageId === ctx.messageId && entry.senderId === ctx.senderId);
+      const payload = event.payload;
+      if (!run || clock() - run.at >= keepMs || event.kind !== 'final' || ctx.channelId !== 'slack' ||
+          run.sessionKey !== (ctx.sessionKey ?? event.sessionKey) || run.accountId !== ctx.accountId ||
+          (ctx.messageId && run.messageId && ctx.messageId !== run.messageId) ||
+          (ctx.senderId && run.senderId !== ctx.senderId) || payload?.isError || !payload?.text?.trim() ||
+          payload.text.trim() === 'NO_REPLY' || payload.interactive || payload.channelData) return;
+      const receipt = [...run.jobs.values()].join('\n\n');
+      if (!receipt || payload.text.includes(receipt)) return;
+      return { payload: { ...payload, text: receipt + '\n\n' + payload.text } };
+    },
+  };
+}
