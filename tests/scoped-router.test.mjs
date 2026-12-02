@@ -335,10 +335,15 @@ test('Lark candidate binds two distinct accounts without altering Slack or Disco
   assert.equal(feishu.dmPolicy, 'disabled');
   assert.equal(feishu.historyLimit, 0);
   assert.equal(feishu.typingIndicator, true);
-  assert.deepEqual(candidate.config.plugins.load, original.plugins.load);
-  assert.deepEqual(candidate.config.plugins.allow, [...new Set([...(original.plugins.allow ?? []), 'feishu'])]);
+  assert.equal(feishu.renderMode, 'card');
+  assert.deepEqual(feishu.streaming, { mode: 'partial' });
+  assert.deepEqual(candidate.config.messages.responseUsage, { feishu: 'full' });
+  assert.deepEqual(candidate.config.plugins.load.paths.slice(0, -1), original.plugins.load.paths);
+  assert.match(candidate.config.plugins.load.paths.at(-1), /\/plugins\/rein-reply-presentation$/);
+  assert.deepEqual(candidate.config.plugins.allow,
+    [...new Set([...(original.plugins.allow ?? []), 'feishu', 'rein-reply-presentation'])]);
   assert.deepEqual(Object.keys(candidate.config.plugins.entries).sort(),
-    [...new Set([...Object.keys(original.plugins.entries), 'feishu'])].sort());
+    [...new Set([...Object.keys(original.plugins.entries), 'feishu', 'rein-reply-presentation'])].sort());
   assert.equal(feishu.requireMention, true);
   assert.deepEqual(feishu.accounts['lark-community'].groupAllowFrom, community.groupIds);
   assert.deepEqual(feishu.accounts['lark-internal'].groupAllowFrom, internal.groupIds);

@@ -1,6 +1,7 @@
 // Transitional native configuration: retain the existing Discord database owner and histories.
 import { configureDiscordVoiceIdentity } from './configure-discord-voice-identity.mjs';
 import { configureCommunitySessionMemory } from './configure-community-session-memory.mjs';
+import { configureReplyPresentation } from './configure-reply-presentation.mjs';
 import { COMMUNITY_REQUEST_LIMITS } from './configure-community-gateway.mjs';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
 import { assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
@@ -58,7 +59,7 @@ export function configureExistingCommunity({ original, workspace, sandbox, dmUse
   config.plugins.allow = [...new Set([...(config.plugins.allow ?? []), 'memory-core'])];
   // A candidate config must also pass the trusted Slack scheduling checks (rein-slack-scheduling, #264).
   { const { schedulingRefused } = assertRuntimeConfig(validateRouterConfig(router), config); if (schedulingRefused) throw new Error(schedulingRefused); }
-  return { config, databaseOwnerUnchanged: 'main', activationReady: false,
+  return { config: configureReplyPresentation(config, { channels: ['discord'] }), databaseOwnerUnchanged: 'main', activationReady: false,
     required: ['Immutable public seed verified as service user', 'Dedicated singleton model key',
       'Locked backup and single-service restart', 'Real DM/public/restart acceptance'] };
 }

@@ -1,5 +1,23 @@
 # Acceptance evidence
 
+## Native reply formatting
+
+SA2 · December 1, 2026 (PST). Owner Codex. On OpenClaw 2026.11.13 the synthetic native-send test runs the outgoing hook, Slack mrkdwn renderer, Discord renderer and Feishu Markdown card sender. A stubbed Feishu SDK verifies one interactive reply to the original parent. Screenshot-shaped escaped paragraphs, literal code, portable headings, task lists and references are covered. Managed Slack report tests cover one POST, fallback, thread identity, ambiguous receipts and retries. The final focused run passed 156 checks. The SQLite gateway restart fixture recovered the lost Slack acknowledgement with one delivered report. The candidate profile passed the pinned configuration validator. An earlier full local run passed 2,222 checks, skipped 32 and failed five. Each failure subsequently passed in a focused rerun, including the timing-sensitive host-guard probe on native ARM Node. Mobile visual acceptance and live streaming checks remain pending. [Acceptance steps](../reference/reply-presentation.md#acceptance-in-clients)
+
+On December 2, 2026 (PST), Codex captured the same synthetic reading-club checklist in the three signed-in desktop Chrome clients. The checkout at `ccb74c6` ran the outgoing message hook and pinned channel renderers. The existing bots sent the generated Slack and Discord text and the generated Lark interactive card through the provider APIs. All three clients displayed the heading, Chinese emphasis, two checklist items, a named link and a code block. The literal `**` and `\n` appear inside the code sample. These screenshots cover the delivered message body. Model generation, live progress, context-usage footers and production gateway routing were outside this visual check.
+
+| Slack test channel | Discord bot DM | Lark test group |
+| --- | --- | --- |
+| ![Slack checklist with a bold heading, link and code block](../../images/reply-presentation/slack.jpg) | ![Discord checklist with a heading, link and fenced code](../../images/reply-presentation/discord.jpg) | ![Lark interactive Markdown card with a checklist and code block](../../images/reply-presentation/lark.jpg) |
+
+## Community event formats
+
+R01 / UC09 · December 1, 2026 (PST). Owner Codex. The organizer clarified the Foundation’s event formats. The current reply rubric uses a general event question followed by a request for an upcoming listing. The November 21 UC09 and November 30 #259 results below describe the earlier guidance.
+
+Local verification passed for the scaffold and all 40 tests across community public replies, workspace preparation and Discord onboarding. The tests stage the instructions used by the community assistant and score synthetic replies. A reply that volunteers the retired activity as planned fails the current rubric. The original #259 dataset remains available for reproducing historical scores.
+
+Production workspace activation and live reply checks are pending. After a release, verify the active community workspace and shared skill in a fresh conversation, then check how Nori answers a follow-up that cites an old conversation.
+
 ## Refused input, stop cutoff and delivery target (#330) · December 1, 2026
 
 #330 (tracking #265), owner Claude Opus 5.5.

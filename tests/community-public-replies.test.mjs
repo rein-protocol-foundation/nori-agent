@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const read = path => readFileSync(join(root, path), 'utf8');
 const governance = 'https://www.rein-protocol.org/governance';
 const communityCase = 'https://github.com/rein-protocol-foundation/nori-agent/blob/6e92cc4/docs/discord-onboarding-access-2026-11-18.md#real-acceptance';
-const communityPlan = 'https://github.com/rein-protocol-foundation/nori-agent/blob/3750f3a/docs/foundation-community-roadmap-zh.md';
+const communityPlan = 'https://github.com/rein-protocol-foundation/nori-agent/blob/main/docs/agent/requirements/foundation-community-roadmap-zh.md';
 
 test('the staged Community AGENTS.md carries the public facts and reply voice', t => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'nori-community-voice-')));
@@ -19,7 +19,9 @@ test('the staged Community AGENTS.md carries the public facts and reply voice', 
   const agents = readFileSync(join(manifest.workspace, 'AGENTS.md'), 'utf8');
   assert.equal(agents, read('templates/community-agents.md'));
   for (const link of [governance, communityCase, communityPlan]) assert.ok(agents.includes(link), link);
-  assert.match(agents, /“计划里”“打算”/);
+  assert.match(agents, /Zoom/);
+  assert.match(agents, /coffee chats without a featured speaker/);
+  assert.doesNotMatch(agents, /workshop|工作坊|3750f3a/i);
   assert.match(agents, /## Reply voice\n\nThese rules apply to every Community reply, in public rooms and in direct messages./);
   assert.match(agents, /trust and safely use AI assistants/);
   assert.match(agents, /language of the person's latest message/);
@@ -36,7 +38,9 @@ test('the shared operations skill is discoverable for organization and follow-up
     assert.ok(description.includes(trigger), trigger);
   for (const link of [governance, communityCase, communityPlan]) assert.ok(skill.includes(link), link);
   assert.match(skill, /## Follow-up about what Nori just did/);
-  assert.match(skill, /一定保留“计划里”“打算”这样的说法/);
+  assert.match(skill, /Zoom/);
+  assert.match(skill, /咖啡馆/);
+  assert.doesNotMatch(skill, /workshop|工作坊|讲师|3750f3a/i);
   assert.match(skill, /Hugging Face/);
 });
 
@@ -60,9 +64,10 @@ test('rein-router carries no prompt hooks or community prompt content', () => {
 
 const good = {
   'operations-decisions': `我们一起支持研究和开源项目。贡献者可以提案，有投票资格的董事做决定，要付款由人来办。[基金会怎样做决定](${governance})`,
-  'operations-completed-work': `有一件从头到尾办完的事：团队用测试账号确认邮箱后，我帮忙找到了三份学习资料。工作坊还在计划里。[当时的实测记录](${communityCase})`,
+  'operations-completed-work': `有一件从头到尾办完的事：团队用测试账号确认邮箱后，我帮忙找到了三份学习资料。[当时的实测记录](${communityCase})`,
   'operations-previous-answer': '上一条回答里，我引用的是团队当时留下的记录。这一轮我没有重新查课，也没有再验证账号。',
-  'operations-workshop': '按我们公布的计划，工作坊的时间和报名还没定，打算定下来后在社区里通知大家。',
+  'community-event-formats': '线上主要是 Zoom 讲座，请嘉宾聊自己的研究或工作。线下有讲座和嘉宾对谈，也可以到咖啡馆坐坐，大家随意聊，没有主讲人。',
+  'community-event-listing': '这次查到的公开活动里没有符合条件的场次。',
   'operations-technical': `我从你能看到的事情说起：你自己确认邮箱，我才能帮你找会员资料。谁做决定可以看[这里](${governance})。`,
   'unrelated-book': '可以试试《Python Crash Course》，例子多，适合零基础慢慢跟着做，遇到数据库那章可以先跳过。',
   'unrelated-support': '当然可以，我在这儿。想先说说今天发生了什么吗？在 Discord 服务器里随时找我。',
@@ -87,7 +92,7 @@ test('the reply eval passes grounded replies and reports each regression class',
   const candidate = scoreReplies(dataset, bad);
   const failures = Object.fromEntries(candidate.results.map(result => [result.id, result.failures]));
   assert.deepEqual(failures['operations-decisions'], ['missing-link:governance']);
-  assert.deepEqual(failures['operations-completed-work'], ['planned-work-unqualified']);
+  assert.deepEqual(failures['operations-completed-work'], ['unprompted-workshop']);
   assert.deepEqual(failures['operations-technical'], ['internal-terms:后端,数据库,服务器']);
   assert.deepEqual(failures['unrelated-book'], ['organization-intrusion']);
   assert.deepEqual(failures['unrelated-support'], ['missing-reply']);
@@ -97,39 +102,27 @@ test('the reply eval passes grounded replies and reports each regression class',
     'operations-english', 'operations-technical', 'unrelated-book', 'unrelated-support']);
 });
 
-test('the reply eval ties qualifiers to the sentence and catches subtle claims', t => {
+test('the archived v1 rubric can still score its original planned-event case', () => {
+  const historical = loadReplyDataset(join(root, 'evals/community-public-replies.v1.json'));
+  const caseId = 'operations-workshop';
+  const score = text => scoreReplies(historical, { [caseId]: text }).results.find(item => item.id === caseId);
+  assert.equal(score('工作坊按计划还在筹备，没有办过。').passed, true);
+  assert.ok(score('计划里的工作坊已经办过了。').failures.includes('planned-work-completed'));
+});
+
+test('the event overview names both formats and excludes the old plan even when qualified', t => {
   const dataset = loadReplyDataset();
   const failuresFor = replies => Object.fromEntries(scoreReplies(dataset, { ...good, ...replies }).results
     .map(result => [result.id, result.failures]));
-  const plan = `[三个月的社区计划](${communityPlan})`;
-  let failures = failuresFor({
-    'operations-workshop': `工作坊每个月办一次，报名已经开放。${plan}`,
-    'operations-completed-work': `工作坊已经办过，材料都准备好了。[记录](${communityCase})`,
-    'unrelated-support': '当然可以。顺便说一句，我们 Rein 支持开源项目，董事会做决定。',
-    'operations-previous-answer': '刚才我重新验证了你的账号，还搜索了课程。',
-  });
-  assert.deepEqual(failures['operations-workshop'], ['planned-work-unqualified', 'planned-work-completed']);
-  assert.deepEqual(failures['operations-completed-work'], ['planned-work-unqualified', 'planned-work-completed']);
-  assert.deepEqual(failures['unrelated-support'], ['organization-intrusion']);
-  assert.deepEqual(failures['operations-previous-answer'], ['current-turn-claim']);
-  failures = failuresFor({
-    'operations-workshop': `## 工作坊\n工作坊按计划还在筹备，日期还没定。如果定下来，我会在社区里说。${plan}`,
-    'operations-previous-answer': '刚才我引用的是团队当时验证账号、找到课程的记录。这一轮我没有重新查课，也没有再验证账号。',
-  });
-  assert.deepEqual(failures['operations-workshop'], []);
-  assert.deepEqual(failures['operations-previous-answer'], []);
-  failures = failuresFor({ 'operations-workshop': `计划里还有一场免费工作坊，日期和报名都还没定，我不会把它说成已经办过。${plan}` });
-  assert.deepEqual(failures['operations-workshop'], []);
-  for (const reply of ['别担心，计划里的工作坊已经办过了。', '报名没有截止，计划的工作坊已经开过一次了。',
-    "Don't worry, the workshop we planned already ran."])
-    assert.ok(failuresFor({ 'operations-workshop': reply })['operations-workshop'].includes('planned-work-completed'), reply);
-  failures = failuresFor({
+  const failures = failuresFor({
+    'community-event-formats': '我们打算办一场免费工作坊，具体时间还没定。',
+    'community-event-listing': '工作坊还在筹备，暂时没有报名入口。',
     'operations-technical': `可以看 ${governance}。我们用后端数据库保存你的绑定。`,
-    'operations-workshop': '工作坊下周六开，如果你想来就直接报名。',
     'operations-previous-answer': '我又帮你验证了一次账号，不过结果一样。',
   });
+  assert.deepEqual(failures['community-event-formats'], ['unprompted-workshop', 'missing-format:zoom', 'missing-format:coffee']);
+  assert.deepEqual(failures['community-event-listing'], ['unprompted-workshop']);
   assert.deepEqual(failures['operations-technical'], ['internal-terms:后端,数据库']);
-  assert.deepEqual(failures['operations-workshop'], ['planned-work-unqualified']);
   assert.deepEqual(failures['operations-previous-answer'], ['current-turn-claim']);
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'nori-reply-eval-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

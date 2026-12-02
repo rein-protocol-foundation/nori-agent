@@ -1,5 +1,13 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Native reply formatting
+
+SA2, owner Codex. The three native adapters retain delivery ownership. The outgoing formatter uses positional CommonMark/GFM parsing so a serialized paragraph marker can be corrected without unescaping a code example. Managed reports use Slack's Markdown field. Local fixtures cover incoming configuration overrides, outgoing text, native card construction and receipt identity. Pinned plugin inspection reports the formatter loaded with one message hook. Existing profiles can be migrated using a separately generated candidate. Production rollout and client acceptance are pending. [Configuration and rollback](../reference/reply-presentation.md)
+
+## December 1, 2026 (PST) · Community event guidance
+
+R01 / UC09 · Owner Codex. Updated both community and social media roadmaps, onboarding references, the community workspace template and the shared operations skill. The public reply evaluator defaults to the revised event questions. Local scaffold checks and 40 focused tests passed. Production rollout and live acceptance are pending. [Evidence](acceptance-evidence.md#community-event-formats)
+
 ## December 1, 2026 (PST) · Super Agent self-status in the development channel (#380)
 
 #380 (tracking #265), owner Claude Opus 5.5. **PR open, not deployed.**
