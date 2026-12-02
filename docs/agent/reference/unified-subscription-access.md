@@ -807,13 +807,13 @@ development channel a wider budget than the rest of `main`:
 ```
 
 - **Matching.** Matching uses the run's `sessionKey` and follows rein-host-guard `exemptSessionKeys`. Keys are compared lowercased. A run matches when its key equals the prefix, or starts with the prefix followed by `:`. The channel key above therefore also covers its threads (`…:c0cd97xd6ca:thread:<ts>`), but not `…:c0cd97xd6cax`. When several prefixes match, the longest wins.
-- **Precedence.** Precedence applies per field: session override > `agents.<agentId>` > defaults. A field the session entry leaves out comes from the agent override.
-- **Validation.**
+- **Precedence.** Precedence applies per field: session override > `agents.<agentId>` > defaults. A field the session entry leaves out comes from the agent override. Fields are not merged across matching session prefixes: only the longest one applies, so an empty thread entry hides its channel entry.
+- **Validation.** The manifest schema checks the key form, the entry count and the fields; the router itself also rejects case-insensitive duplicates when it loads. Before a config write, run the router's own validation (`validateRunBudget`) as well as `openclaw config validate`.
   - A key must have the form `agent:<agentId>:<segment>…`, with no whitespace, no empty segment and no trailing `:`.
   - Keys that differ only in case are rejected as duplicates.
   - At most 64 entries are allowed.
   - An entry takes only the limit fields above.
-- **Known limitation: subagents.** OpenClaw 2026.11.13 exposes a subagent's parent session (`requesterSessionKey`) only to the `subagent_spawned` and `subagent_delivery_target` hooks. The run-level hook contexts the budget uses (`before_agent_run`, `before_tool_call`, `llm_output`) carry only the child key `agent:<agentId>:subagent:<id>`. A subagent started from the development channel therefore runs on the agent budget, not the channel override. A prefix such as `agent:main:subagent` would raise the budget for every `main` subagent, so it is not configured.
+- **Known limitation: subagents.** OpenClaw 2026.11.13 exposes a subagent's parent session (`requesterSessionKey`) only to the `subagent_*` lifecycle hooks (`spawned`, `progress`, `ended`, `delivery_target`). The budget reads the router run record's `sessionKey`, taken from `before_model_resolve`/`before_agent_run`, whose context carries only the child key `agent:<agentId>:subagent:<id>`. A subagent started from the development channel therefore runs on the agent budget, not the channel override. A prefix such as `agent:main:subagent` would raise the budget for every `main` subagent, so it is not configured. A possible follow-up: the lifecycle hook context also carries the child `runId`, which is the router's run key, so `subagent_spawned` could map a child run to its parent session.
 
 **Restart-resume holds (#326).** OpenClaw 2026.11 resumes every session that was still
 running when the gateway stopped, by sending it an internal `restart` event. There is no

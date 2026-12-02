@@ -131,8 +131,8 @@ export function budgetBlockReason(reason, budget) {
 
 /** Per-run counters live on the router's run record and are dropped with it. */
 export function createRunBudget(config, { observe = () => {}, onExhausted = () => {} } = {}) {
-  // Precedence: session override > agent override > defaults. A run's session key is fixed at its
-  // first hook (the router's run record), so one run never switches limits midway.
+  // Precedence: session override > agent override > defaults. The run record keeps the first
+  // session key it sees (markRun), so a run never switches limits once its key is known.
   const limitsFor = run => ({ ...config, ...(config.agents?.[run.agentId] ?? {}),
     ...(sessionOverrideFor(config.sessions, run.sessionKey) ?? {}) });
   const createState = () => ({ toolCalls: 0, promptTokens: 0, modelCalls: 0, pendingDispatches: 0,

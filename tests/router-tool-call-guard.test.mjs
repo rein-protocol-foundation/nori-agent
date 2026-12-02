@@ -338,16 +338,22 @@ test('precedence is session override > agent override > defaults, per field', as
   let allowed = 0;
   for (let step = 0; step < 6; step++) { await h.callModel(); if (!await h.callTool('exec')) allowed++; }
   assert.equal(allowed, 3, 'maxConsecutiveExecRead falls back to the agent override');
+  // Only the longest matching prefix applies; its missing fields never come from a shorter prefix.
+  const nested = validateRunBudget({ sessions: { [DEV]: { maxToolCalls: 80 }, [`${DEV}:thread:1.1`]: {} } });
+  assert.deepEqual(sessionOverrideFor(nested.sessions, `${DEV}:thread:1.1`), {}, 'an empty thread entry hides the channel entry');
 });
 
 test('Router Console publication keeps the host runBudget and its omission', () => {
   const fragment = () => buildOpenClawFragment(config(), '/fixture/router');
   const host = buildOpenClawFragment(config(), '/fixture/router');
   host.plugins.entries['rein-router'].config = { ...config(),
-    runBudget: { agents: { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } } } };
+    runBudget: { agents: { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } },
+      sessions: { 'Agent:Main:Slack:Channel:C0CD97XD6CA': { maxToolCalls: 80, maxConsecutiveExecRead: 40 } } } };
   const merged = mergeRouterFragment(host, fragment(), { pluginPath: '/fixture/router' });
   assert.deepEqual(merged.plugins.entries['rein-router'].config.runBudget.agents,
     { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } });
+  assert.deepEqual(merged.plugins.entries['rein-router'].config.runBudget.sessions,
+    { 'agent:main:slack:channel:c0cd97xd6ca': { maxToolCalls: 80, maxConsecutiveExecRead: 40 } }, 'sessions survive publication, keys lowercased');
   const bare = buildOpenClawFragment(config(), '/fixture/router');
   bare.plugins.entries['rein-router'].config = config();
   const omitted = mergeRouterFragment(bare, fragment(), { pluginPath: '/fixture/router' });
