@@ -33,8 +33,8 @@ export const RUN_BUDGET_DEFAULTS = Object.freeze({
 const EXEC_READ_TOOLS = new Set(['exec', 'read', 'ls', 'process']);
 const isProcessWait = event => event?.toolName === 'process' && ['poll', 'log'].includes(event?.params?.action);
 
-const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls', 'maxConsecutiveExecRead'];
-const LIMIT_RANGES = { maxToolCalls: [0, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
+export const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls', 'maxConsecutiveExecRead'];
+export const LIMIT_RANGES = { maxToolCalls: [0, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
   toolCallsAfterToolFrameworkError: [0, 10_000], finalModelCalls: [0, 3], maxConsecutiveExecRead: [0, 10_000] };
 const AGENT_ID = /^[a-z][a-z0-9_-]*$/;
 // A session-key prefix: `agent:<agentId>:` followed by segments, no whitespace or trailing `:`.

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRouter } from '../plugins/rein-router/runtime.mjs';
 import { validateRouterConfig, buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
 import { mergeRouterFragment } from '../plugins/rein-router/catalog-sync.mjs';
 import { createToolCallIdAliases, aliasAssistantMessage, restoreToolCallIdsInPayload,
   TOOL_CALL_ID_PASSTHROUGH_MAX } from '../plugins/rein-router/tool-call-ids.mjs';
-import { RUN_BUDGET_DEFAULTS, RUN_BUDGET_OFF, isToolFrameworkError, sessionOverrideFor, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
+import { LIMIT_FIELDS, LIMIT_RANGES, RUN_BUDGET_DEFAULTS, RUN_BUDGET_OFF, isToolFrameworkError, sessionOverrideFor, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
 
 // OpenClaw caps nested tool activity correlation ids (parentToolCallId) at 1,024 chars.
 const OPENCLAW_CORRELATION_ID_MAX = 1024;
@@ -372,6 +373,7 @@ test('count limits set to 0 never trip at the defaults, agent or session layer; 
     const h = harness(config(overrides), 'r1', { sessionKey: `${DEV}:thread:1.1` });
     await h.callModel();
     assert.equal(await h.callTool('tool_call', incident), undefined, layer);
+    assert.ok(h.observed.some(entry => entry.event === 'tool-framework-error'), `${layer}: the schema error was recorded`);
     let allowed = 0, firstBlock, exhaustedAt, final;
     for (let step = 0; step < 400; step++) {
       ({ final } = await h.callModel());
@@ -385,11 +387,29 @@ test('count limits set to 0 never trip at the defaults, agent or session layer; 
     assert.equal(h.modelCalls(), exhaustedAt + RUN_BUDGET_DEFAULTS.finalModelCalls, `${layer}: one final model call, then the local stop`);
     assert.match(final.content[0].text, /stopped working on this request/, layer);
   }
-  // A lower layer can turn a limit back on: session 3 over agent 0 over defaults 0.
-  const h = harness(config({ runBudget: { ...off, agents: { main: off }, sessions: { [DEV]: { maxToolCalls: 3 } } } }), 'r1', { sessionKey: DEV });
-  let allowed = 0;
-  for (let step = 0; step < 6; step++) { await h.callModel(); if (!await h.callTool('web_fetch')) allowed++; }
-  assert.equal(allowed, 3);
+  // A lower layer can turn each limit back on: session N over agent 0 over defaults 0.
+  const reenabled = async (field, value, steps) => {
+    const h = harness(config({ runBudget: { ...off, agents: { main: off }, sessions: { [DEV]: { [field]: value } } } }), 'r1', { sessionKey: DEV });
+    await h.callModel();
+    await h.callTool('tool_call', incident);
+    let allowed = 0, blocked;
+    for (const name of steps) { await h.callModel(); blocked = await h.callTool(name); if (blocked) break; allowed++; }
+    return { allowed, reason: h.observed.find(entry => entry.event === 'exhausted')?.reason };
+  };
+  assert.deepEqual(await reenabled('maxToolCalls', 3, Array(8).fill('web_fetch')), { allowed: 2, reason: 'tool-calls' }, 'the schema-error call counted as the first');
+  assert.deepEqual(await reenabled('toolCallsAfterToolFrameworkError', 2, Array(8).fill('web_fetch')), { allowed: 2, reason: 'tool-framework-error' });
+  assert.deepEqual(await reenabled('maxConsecutiveExecRead', 3, Array(8).fill('exec')), { allowed: 3, reason: 'exec-read-streak' });
+});
+
+test('the manifest schema and the runtime accept the same range for every limit at every layer', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../plugins/rein-router/openclaw.plugin.json', import.meta.url), 'utf8'));
+  const budget = manifest.configSchema.properties.runBudget.properties;
+  const layers = { defaults: budget, agents: budget.agents.additionalProperties.properties, sessions: budget.sessions.additionalProperties.properties };
+  for (const [layer, properties] of Object.entries(layers)) {
+    assert.deepEqual(Object.keys(properties).filter(key => LIMIT_FIELDS.includes(key)).sort(), [...LIMIT_FIELDS].sort(), layer);
+    for (const field of LIMIT_FIELDS)
+      assert.deepEqual([properties[field].type, properties[field].minimum, properties[field].maximum], ['integer', ...LIMIT_RANGES[field]], `${layer}.${field}`);
+  }
 });
 
 test('Router Console publication keeps the host runBudget and its omission', () => {

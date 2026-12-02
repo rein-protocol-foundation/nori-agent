@@ -817,6 +817,12 @@ limit and keep only a token cap, while the rest of `main` keeps its budget:
 - **What it does not count.** ACP harness runs, such as Codex through acpx, make their model calls in
   their own process with their own provider. They do not pass through the model stream rein-router
   wraps, so their tokens are not counted here, and **no per-run limit protects them** today.
+- **Only brake.** With the count limits off, the token cap is the channel's only per-run brake. It is checked
+  between model calls, from each reply's reported usage, so tool calls nested inside one model call (code mode)
+  are bounded only by OpenClaw's own timeout. After deploying, confirm that development-channel runs report growing
+  prompt tokens.
+- **Rollback order.** A router from before #376 rejects `sessions` and `maxToolCalls: 0`. To roll back the
+  plugin, first remove the `sessions` entry and any count-limit `0` (other than `maxConsecutiveExecRead`), then revert the code.
 
 - **Matching.** Matching uses the run's `sessionKey` and follows rein-host-guard `exemptSessionKeys`. Keys are compared lowercased. A run matches when its key equals the prefix, or starts with the prefix followed by `:`. The channel key above therefore also covers its threads (`…:c0cd97xd6ca:thread:<ts>`), but not `…:c0cd97xd6cax`. When several prefixes match, the longest wins.
 - **Precedence.** Precedence applies per field: session override > `agents.<agentId>` > defaults. A field the session entry leaves out comes from the agent override. Fields are not merged across matching session prefixes: only the longest one applies, so an empty thread entry hides its channel entry.
