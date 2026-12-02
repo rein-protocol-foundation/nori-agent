@@ -1001,6 +1001,8 @@ Human guides and archived human material now use the human directories. The word
 
 US14/US15, owner Codex. An authorized cron inspection marks its tool details with the current run. The native finalization hook renders those receipts alongside the selected final answer and leaves follow-up work and delivery to OpenClaw. Reverting the plugin change restores the old presentation. Live thread verification follows the merge-triggered deployment.
 
+At 22:07 PST the #386 live check failed. The follow-up moves the receipt to the native outgoing text after cancellation checks and binds it to the original run and thread.
+
 ## November 25, 2026 · Development-channel cron diagnosis
 
 US14/US15, owner Codex. Read-only operator investigation confirmed a gap between the development channel's accepted task and its access to operator-owned job receipts. The two reported runs were diagnosed separately. PR #251 deployed to OCI as `2495cae`. Set only `plugins.entries.rein-acp.config.cronDiagnosticsChannelId` to the existing private development channel. Hot reload reported retained plugin work. A controlled shared gateway restart restored readiness and the Slack socket. The new thread and its native tool result confirmed both diagnoses. Remove the optional setting to disable access. [Evidence and closure criteria](acceptance-evidence.md#development-channel-cron-diagnosis--november-25-2026)

@@ -6,7 +6,7 @@ SA2 · November 29, 2026. Owner Codex. [PR #255](https://github.com/rein-protoco
 
 SA2 · November 27, 2026. Owner Codex. Persistent OpenClaw agent creation from the private development channel passed local verification. Production acceptance remains open. [Evidence](acceptance-evidence.md#development-channel-agent-creation--november-27-2026)
 
-US14/US15 · December 1, 2026 (PST). Owner Codex. Cron diagnosis now carries its tool receipt into the selected Slack final. Production acceptance follows deployment.
+US14/US15 · December 1, 2026 (PST). Owner Codex. Cron diagnosis now carries its tool receipt into the selected Slack final. Production acceptance follows deployment. The #386 Slack readback failed. Follow-up verification targets the actual outgoing final text.
 
 US14/US15 · November 25, 2026. Owner Codex. **Production diagnosis passed.** In a new private development thread, the native Slack owner received verified failure reasons and latest run status for both daily jobs. [Incident and acceptance criteria](acceptance-evidence.md#development-channel-cron-diagnosis--november-25-2026)
 
