@@ -11,6 +11,13 @@ const ACP_PARAMS = new Set(['task', 'label', 'runtime', 'agentId', 'cwd', 'mode'
 const terminal = value => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(value);
 const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
 const unwrap = unwrapToolEvent;
+// #380: read-only self-inspection the channel agent may use in a development session, besides task control:
+// its own status tool (which also lists its operator jobs), the tool catalog search and the skills catalog
+// search. Native scheduler reads keep the cron ingress rules: an owner account's list/status would show
+// Gateway-wide jobs, so a development thread inspects only the jobs it owns. exec, read, write and every
+// other host tool stay with the sandbox.
+const DEVELOPMENT_READ_TOOLS = ['rein_self_status', 'tool_search', 'skills_search'];
+export const developmentReadOnly = tool => DEVELOPMENT_READ_TOOLS.includes(tool.name);
 const result = details => {
   const observation = { ok: !['unavailable', 'cancellation_failed', 'change_already_requested'].includes(details.status), ...details };
   return { content: [{ type: 'text', text: JSON.stringify(observation) }], details: observation };
@@ -185,7 +192,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
           if ((tool.params?.runtime ?? 'subagent') !== 'subagent' || tool.params?.agentId !== 'nori-development')
             return deny('Development execution requires the nori-development sandbox.');
         } else if (!['sessions_spawn', 'rein_continuation', 'rein_task', 'rein_route_status', 'tool_describe'].includes(tool.name) &&
-            !await modelCancelAllowed(tool, ctx)) {
+            !developmentReadOnly(tool) && !await modelCancelAllowed(tool, ctx)) {
           return deny('Use write_development_file for project files and delegate execution to the development sandbox or an approved ACP harness.');
         }
       }

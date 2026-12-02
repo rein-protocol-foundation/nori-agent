@@ -72,6 +72,21 @@
 - **对 @ 类验收的要求。** 用来做 @ 类验收的测试频道，需要一个显式条目，带 `allowBots: "mentions"`，`users` 只放测试账号。`#rein-agent-test` 和 `#rein-board-test` 已经这样配置。`#nori-test-public`（C0CNGBCMJBC）和 `#nori-test-participation`（C0CNJE4LBMF）保留下来以后用，需要时按同样方式加显式条目。
 - **参与对话无法用 harness 验收。** participation 按设计忽略 bot 消息（`SenderIsBot`，原因记为 `bot-or-self`）。要验收，需要测试账号在 Slack 客户端以真人身份发消息。按 owner 的规定，不能在 owner 的 Chrome 里切换账号，所以这一项记为跳过，由 CI 覆盖。
 
+## 运维临时文件与沙箱可读范围（#380）
+
+开发沙箱（`nori-development`，SSH 后端）以宿主上的 Unix 用户 `nori-dev` 身份运行，能读到宿主 `/tmp` 里所有人可读的文件。2026-12-01 排查时发现它能读 5,684 个别人留下的文件，其中有完整仓库副本（含插件源码）、issue 和 Linear 导出、运行时转储，以及 root 的配置候选。这次已对高风险项执行可回滚的 `chmod -R o-rwx`，备份在 `/var/lib/nori-updater/config-backups/tmp-lockdown-*`。
+
+**规则：**
+- **运维临时文件只给自己看。** 在宿主上开始任何运维或 agent 会话时先执行 `umask 077`。优先用 `d=$(mktemp -d)` 建 0700 的私有目录，不用固定的 `/tmp/<名字>`。仓库副本、配置、导出和运行时转储不要放在所有人可读的位置。
+- **任务结束就清理。** 任务关闭时删除自己的临时文件，并在交接里写明。
+- **暴露检查（只读）。** 部署和线上测试后，和 token、wake 检查一起跑：
+
+  ```sh
+  sudo -u nori-dev find /tmp -xdev -type f -readable -not -user nori-dev
+  ```
+
+  正常结果只应有 Codex 沙箱的 `codex-bwrap-synthetic-mount-targets-*/lock`。看到仓库副本、配置、导出、转储或像凭证的文件名，就记为告警：先对它执行 `chmod o-rwx`（先备份原 mode），再找属主确认。不读文件内容。
+
 ## 历史记录与 Memory
 
 - [运维 Memory 索引](oci-memory-index.md)：一个 Git 管理的 OCI 记忆文件，通过原生 `memory.search.extraPaths` 接入检索，与共享 skill 和私有运行记忆分离。

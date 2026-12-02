@@ -1,5 +1,26 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Super Agent self-status in the development channel (#380)
+
+#380 (tracking #265), owner Claude Opus 5.5. **PR open, not deployed.**
+- **Background.** On 2026-12-01 at 19:49 PST the owner asked Nori in the development channel for yesterday's token usage, without regenerating anything. Nori's host tools are blocked there, so it delegated to the `nori-development` sandbox. The sandbox could not read the receipt directory, searched the host, and hit the 4M run budget at 20:00:43.
+- **Owner decision.** Option (a): a read-only self-status tool for the channel agent, plus `tool_search` and `skills_search` in the development-session policy. The sandbox mount (b) and read/ls for main (c-lite) were rejected.
+- **Change.** `rein_self_status` in rein-acp has three actions: `usage_summary` (daily gateway usage aggregates), `receipt_status` (recorded receipt state; job failure reasons for owners only; never regenerates) and `self_overview` (workspace entries, skills, operator jobs). It reads fixed configured sources, takes no path argument, caps its output, and exists only in development-channel sessions and `agent:main:main`. See [Self-status](../reference/slack-development.md#self-status-380).
+- **Policy.** The development-session policy admits `rein_self_status`, `tool_search` and `skills_search`; `exec`, `read`, `skills_read` and other host tools stay blocked. Native `automations list`/`status` stays blocked in development threads, because it would show Gateway-wide jobs; the agent's operator jobs come from `self_overview` instead.
+- **Runbook.** `oci-operations.md` gains the operator-scratch rules (`umask 077`, `mktemp -d`, cleanup) and a read-only `/tmp` exposure check.
+- **Tests.** `tests/self-status.test.mjs` covers:
+  - config validation;
+  - eligibility, including look-alike channel IDs and subagents;
+  - Los Angeles day boundaries and the yesterday default;
+  - ledger redaction;
+  - receipt state, image containment including symlinks, and owner-only failure reasons;
+  - the #380 case (no receipt for 11-30);
+  - credential-name filtering;
+  - output capping;
+  - `listCronJobs` scoping without payloads;
+  - the development-session policy.
+- **Deployment (pending).** Needs `plugins.entries.rein-acp.config.selfStatus` and `rein_self_status` in `agents.entries.main.tools.alsoAllow`, written with the F3 `userTimezone` change in one planned restart.
+
 ## December 1, 2026 (PST) · Escaped line breaks in a continuation report (#380 F2)
 
 #380 (tracking #265), owner Claude Opus 5.5. **PR #384 open, not deployed.** On 2026-12-01 at 20:01:24 PST the development channel's report was delivered, but every line break showed as a literal `\n`, because the model escaped them twice in `finalReply`. rein-acp now restores real line breaks before storing and posting the report, but only when the text has none of its own and its escaped breaks show markdown structure. Paths, LaTeX, JSON strings, regexes and inline code stay as written; a fence escaped with the rest is restored. Tests: `tests/task-continuation.test.mjs` replays the incident text through the Slack report path and covers those cases. An independent Opus 5.5 High review found nothing blocking; its points (escaped fences, the structure gate, escaped backslashes, trimming) were fixed before merge.

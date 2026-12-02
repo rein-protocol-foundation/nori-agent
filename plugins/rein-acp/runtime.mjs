@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
 import { configuredDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
+import { validateSelfStatusConfig } from './self-status.mjs';
 
 export const ACP_TOOLS = ['sessions_spawn', 'subagents'];
 // Native ACP admission requires these capabilities in the inherited tool surface.
@@ -99,7 +100,9 @@ export function validateAcpConfig(raw = {}) {
     for (const [key, max] of Object.entries({ maxAttempts: 12, maxNoProgress: 12, maxRuntimeMs: 86_400_000, maxActiveFlows: 64 }))
       if (!Number.isSafeInteger(continuation[key]) || continuation[key] < 1 || continuation[key] > max) throw Error('rein_continuation_bounds_invalid');
   }
-  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), dispatchMembershipCache, ...(continuation ? { continuation } : {}) };
+  // #380: read-only self-status for the channel agent; absent means the tool is not registered.
+  const selfStatus = validateSelfStatusConfig(raw.selfStatus);
+  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(selfStatus ? { selfStatus } : {}), ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), dispatchMembershipCache, ...(continuation ? { continuation } : {}) };
 }
 
 /** OpenClaw 2026.10+ (Doctor) renames `allowPromptInjection` to `allowPromptModification`; either denial counts. */
