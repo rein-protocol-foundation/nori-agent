@@ -1,5 +1,28 @@
 # Acceptance evidence
 
+## Refused input, stop cutoff and delivery target (#330) · December 1, 2026
+
+#330 (tracking #265), owner Claude Opus 5.5.
+- **Release:** PR #368 (`8f1caca`), merged at 20:11:46 PST and deployed at 20:15:00 PST. The updater was inactive at 20:17:11.
+- **Slot:** 20:17–20:35 PST, assigned by the coordinator. Every item finished by 20:20. No config was changed.
+- **Messages:** posted by the owner through the Chrome bridge in `#rein-agent-test`, each with the `[验收测试 #330]` prefix. The first bridge attempt stopped at Slack's "Enable notifications" prompt and posted nothing. It was retried in a new bridge thread.
+
+| Item | Observed | Result |
+| --- | --- | --- |
+| Plugin load | OCI at `8f1caca`. rein-acp: `loadFailedCount=0`, `registerFailedCount=0`. 22 plugins loaded. No rein-acp error or invalid-config line. | Pass |
+| A human member's turn is unaffected | Owner at 20:18:15 PST (`1796185095.440529`): 请只回复：C-OK. Nori replied `C-OK` in the thread at 20:18:33. | Pass |
+| `rein_task` delivery target, positive | Owner at 20:18:52 PST (`1796185132.312619`) asked for `rein_task` `status` of `acceptance-330-none`. The transcript shows the tool returned `{"ok":false,"status":"unavailable","message":"Task is unavailable in this authorized session."}`. That is the task-not-found branch (`task-loop.mjs:332`), which runs after the authority and `deliveryContext.to` check (`:280-283`). No `rein_task_authority_unavailable`. Nori replied at 20:19:33. | Pass |
+| `rein_task` delivery target, negative | The host derives `deliveryContext.to`, so a live turn can't forge it. | Covered by `tests/dispatch-guard.test.mjs` |
+| Non-member refused before storage | Can't be built live: `#rein-agent-test` is private, so a non-member can't post, and test-harness messages are bot senders, which the guard skips by design. Synthetic run on `main` `8f1caca` with the real 11.13 gateway (dist 2026.11.13 @ `4325eea`, 20:14 PST): `verify:slack-task-loop` and `verify:director-acp` passed, and `dispatch-guard` plus `stop-cutoff` passed 35/35. The run's evidence was recomputed: 6 refusals sent (non-member and revoked READ/CHANGE/STOP); refused text in 0 of 103 later model requests and in 0 gateway state files, while the member's message is in 2. F6: the direct turn's write (order 1) precedes that session's first prompt build (order 2). | Pass (synthetic) |
+| Stop cancels only the stopper's own queued turns | Can't be built live. The owner's stop is handled by native fast abort in `prepareDispatchOperation`, before plugin `before_dispatch` (`dispatch-from-config.prepare-operation.ts:128` vs `choose-route.ts:561`), so it is native and session-wide. Harness stops are bot senders, which the cutoff skips. There is no non-owner human test account. Covered by `tests/stop-cutoff.test.mjs` (24 tests: `requester` and `session` scope, the notice text, queued and collected turns) and the hook-order composition fixture. | Covered synthetically |
+| Token and wake | Before the slot, the 30-minute window showed ALERT (5.0M). The coordinator and the main thread attributed it to the owner's own 19:49 request in `#nori-development`, which a development subagent ran into its 4M budget brake by 20:01; it had ended before the deploy. After the slot (15 min): 5 calls, 168,712 tokens, OK. Wake: 0 resume turns, HEALTHY. | Pass |
+
+**Known limits, recorded:**
+- **Stalled-turn recovery.** If a cancelled turn stalls before producing output, 11.13's stalled-turn recovery can continue it with tools. Handled in draft PR #374; upstream openclaw/openclaw#210257.
+- **Room history (#371).** Native Slack room history can still bring a refused message's text, and other non-member text, into later prompts. The owner accepted this risk.
+- **Owner stop vs member stop.** The owner's stop is native and session-wide. The owner's `requester` decision applies only to stops from other members ([run-stop](../reference/run-stop.md)).
+- **Harness as "someone else".** Bot senders are skipped by stop detection and the cutoff, so the harness can only show that bot senders aren't hit. That other real members are spared under `requester` rests on the synthetic tests.
+
 ## Development channel per-run budget (#376) · December 1, 2026
 
 #376 (tracking #265), owner Claude Opus 5.5.

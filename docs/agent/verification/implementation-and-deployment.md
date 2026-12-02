@@ -2,7 +2,7 @@
 
 ## December 1, 2026 (PST) · Refused input, stop cutoff and delivery target on OpenClaw 2026.11.13 (#330)
 
-#330 (refs #296), owner Claude Opus 5.5. **Draft PR; not merged or deployed. Live acceptance pending.**
+#330 (refs #296), owner Claude Opus 5.5. **PR #368 merged at 20:11:46 PST (`8f1caca`) and deployed at 20:15:00 PST. Live acceptance passed 20:17–20:20 PST, with the stop cutoff covered synthetically because it can't be built live; see [acceptance evidence](acceptance-evidence.md#refused-input-stop-cutoff-and-delivery-target-330--december-1-2026). Stalled-turn recovery handling moved to draft PR #374.**
 
 Findings, from the 11.13 source at `v2026.11.13` and a gateway probe (verifier harness, 10:09–10:12 PST, probe since removed):
 - A human message is stored at reply admission (`reply-input-admission.ts`), before `before_agent_run`. A refused message therefore stayed in history.

@@ -47,7 +47,15 @@ Limits compared with native stop:
   SDK does not expose them. In task-loop channels, rein-acp cancels the stopper's own queued human
   turns itself by default (#330, [stop cutoff](slack-task-loop.md#stop-cutoff-330)).
   Such a turn gets no tools, and its reply becomes 「已被 stop 取消，如仍需要请重发」. Unlike
-  native fast abort, other members' queued turns still run unless `scope: "session"` is set. Elsewhere, a message queued before the stop
+  native fast abort, other members' queued turns still run unless `scope: "session"` is set.
+  **Owner stops and member stops therefore differ, by design.** A stop from a sender in
+  `commands.allowFrom` (in production, only the owner) is handled by native fast abort in
+  `prepareDispatchOperation`, before any plugin `before_dispatch` hook, so rein-acp never sees it. Its
+  native abort cutoff skips every input queued in the session before the stop, from anyone. The
+  owner's `requester` decision for #330 applies only to stops from other members, which reach rein-run-stop.
+  A stop from a bot admitted through `allowBots` (for example the Slack test harness) still aborts the
+  run here, but records no rein-acp cutoff, because the cutoff ignores bot senders.
+  Elsewhere, a message queued before the stop
   can still start a new run afterwards. A run that starts within the abort window is the one stopped.
   Send stop again if needed.
 - It reports "Stopping", not "aborted": a run that is compacting or finalizing may refuse the abort.
