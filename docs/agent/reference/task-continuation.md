@@ -634,6 +634,14 @@ before posting. A successful review stays waiting until Slack returns a channel
 and message timestamp, or the controller finds the matching bot message in Slack.
 A blocked review keeps its blocked outcome after the report is delivered.
 
+A `finalReply` that a model escaped twice is stored and posted with real line breaks (#380). This
+applies only when the reply has no real line break and its escaped ones show clear structure: an
+escaped blank line, or an escaped line break before a list or heading marker. A one-line answer that
+mentions `C:\new`, `\nabla`, a JSON string or a regex is left alone, as is a reply that already has
+a real line break. An escaped backslash before `n` is not a line break. Inline code is kept as
+written; a code fence that opens with an escaped line break was escaped with the rest and is
+restored too. A reply that is empty after this is refused like a missing `finalReply`.
+
 On an explicit thread rejection the controller saves a top-level route for the
 same channel before posting. A timeout leaves the attempted route and UUID in
 the Flow. Startup and periodic reconciliation read Slack replies or channel
