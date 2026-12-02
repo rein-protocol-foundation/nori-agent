@@ -518,19 +518,54 @@ test('#330 N4: the cancelled recovery\'s routeReply is enforced too', async () =
     { payload: { text: STOP_CUTOFF_NOTICE } });
 });
 
-test('#330 N5: a direct cancelled turn that stalls before its prompt build is still cancelled at recovery', async () => {
+test('#330 C1: a steered pre-stop record and a stalled post-stop request do not cancel that request\'s recovery', async () => {
+  for (const cancelledTurn of ['notice', 'silent']) {
+    const h = harness({ options: { cancelledTurn } });
+    h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
+    // Alice's pre-stop 1000.030 is steered into Carol's run: written, never consumed by a turn of its own.
+    h.dispatched('UALICE01', '1000.030');
+    h.stop('UALICE01', '1000.040'); h.end('run-c');
+    // Her post-stop 1000.050 is written, then stalls before its prompt build; its recovery is her answer.
+    h.dispatched('UALICE01', '1000.050');
+    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.030', '1000.050'] }), false, cancelledTurn);
+    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }), undefined);
+  }
+});
+
+test('#330 A2: after a cancelled turn without a notice, a later same-sender request that stalls before prompt build recovers normally', async () => {
+  for (const cancelledTurn of ['notice', 'silent']) {
+    const h = harness({ options: { cancelledTurn } });
+    await h.busy();
+    h.stop('UALICE01', '1000.040'); h.end('run-c');
+    // Her cancelled turn X ends without a returned notice (always so in silent mode).
+    assert.equal(await h.turn('run-x', 'UALICE01'), true);
+    h.end('run-x');
+    // Her post-stop 1000.070 is written and stalls before its prompt build; the last started run is still X.
+    h.dispatched('UALICE01', '1000.070');
+    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.070'] }), false, cancelledTurn);
+    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }), undefined);
+  }
+});
+
+test('#330 N-a: a recovery without a sender fails closed against a stalled cancelled turn', async () => {
+  const h = harness();
+  await stalledCancel(h);
+  assert.equal(await h.turn('run-r', undefined, { collected: true, provenance: recovery }), true);
+  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }).block, true);
+  // No stalled cancelled source: a senderless recovery runs.
+  const plain = harness();
+  plain.dispatched('UALICE01', '1000.010'); await plain.turn('run-a', 'UALICE01', { ran: [] }); plain.end('run-a');
+  assert.equal(await plain.turn('run-r', undefined, { collected: true, provenance: recovery }), false);
+});
+
+test('#330 N-c: the handoff counter-instruction does not depend on agent_end', async () => {
   const h = harness();
   await h.busy();
-  h.stop('UALICE01', '1000.040'); h.end('run-c');
-  // Alice's direct pre-stop 1000.030 is written (stored) but stalls before any prompt build: no verdict.
-  // Its recovery's history now shows that Slack ID for the first time, covered by her cutoff.
-  assert.equal(await h.turn('run-ra', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.030'] }), true);
-  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-ra' }).block, true);
-  // Not for another sender's stored record (requester scope: Bob did not stop).
-  const b = harness();
-  await b.busy();
-  b.stop('UALICE01', '1000.040'); b.end('run-c');
-  assert.equal(await b.turn('run-rb', 'UBOB0001', { provenance: recovery, ran: ['1000.010', '1000.020'] }), false);
+  h.stop('UALICE01', '1000.040'); h.dispatched('UALICE01', '1000.050'); h.end('run-c');
+  assert.equal(await h.turn('run-a', 'UALICE01'), true);
+  // agent_end for the stalled cancelled turn is never observed.
+  assert.equal(await h.turn('run-a2', 'UALICE01'), false);
+  assert.match(h.builds.get('run-a2').prependContext, /cancelled by a stop/);
 });
 
 test('#330 handoff: the sender\'s next real request is neutralised once, keeps its tools; others are untouched', async () => {

@@ -190,32 +190,27 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     // A new turn in the session: an earlier cancelled turn's reply (routeReply, no runId) is no longer awaited.
     if (awaitingReply.get(sessionKey)?.runId !== ctx.runId) awaitingReply.delete(sessionKey);
     // The stalled cancelled turn a recovery (or handoff) can come from: the session's most recently started run,
-    // cancelled, with no notice delivered, not yet used, and of this sender (11.13 keeps the source's sender).
+    // cancelled, with no notice delivered and not yet used. 11.13 keeps the source's sender on the recovery; a
+    // recovery without a sender matches any such source (fail closed).
     const recoverable = senderId => {
       const run = cancelled.get(lastStarted.get(sessionKey));
-      return run && run.runId !== ctx.runId && !run.delivered && !run.recovered && !run.recovery && run.senderIds.has(senderId) &&
-        now - (run.endedAt ?? run.at) < STOP_CUTOFF_RECOVERY_MS ? run : undefined;
+      return run && run.runId !== ctx.runId && !run.delivered && !run.recovered && !run.recovery &&
+        (senderId === undefined || run.senderIds.has(senderId)) && now - (run.endedAt ?? run.at) < STOP_CUTOFF_RECOVERY_MS ? run : undefined;
     };
     if (ctx.inputProvenance?.kind === 'internal_system' && ctx.inputProvenance?.sourceTool === STALLED_RECOVERY_SOURCE) {
+      // The source's own record was consumed at its verdict. A same-sender record newly stored now means a later
+      // write by that sender (e.g. a post-stop request that stalled before prompt build): the stalled turn is not
+      // the cancelled source, so its recovery runs.
+      if (ctx.senderId !== undefined && newlyStored.some(item => item.senderId === ctx.senderId)) return false;
       const source = recoverable(ctx.senderId);
-      let mode = source?.mode;
-      if (source) source.recovered = true;
-      else {
-        // A cancelled turn can stall between its user-turn write and prompt build (no verdict yet): its own
-        // Slack ID first appears in history now. Direct turns only; a queued one is stored under a hash.
-        const live = newlyStored.some(item => item.senderId === ctx.senderId) ? cutoffs.get(sessionKey) ?? [] : [];
-        const valid = [];
-        for (const [index, ok] of (await Promise.all(live.map(cutoff => cutoff.member))).entries()) if (ok) valid.push(live[index]);
-        if (!newlyStored.some(item => item.senderId === ctx.senderId && valid.some(cutoff => covered(item, cutoff) &&
-          (options.scope === 'session' || (options.scope === 'requester' && item.senderId === cutoff.stopper))))) return false;
-        mode = options.cancelledTurn;
-      }
-      const run = { runId: ctx.runId, sessionKey, at: now, mode, replied: false, recovery: true,
-        senderIds: new Set([ctx.senderId]), messageIds: [], taken: [] };
+      if (!source) return false;
+      source.recovered = true;
+      const run = { runId: ctx.runId, sessionKey, at: now, mode: source.mode, replied: false, recovery: true,
+        senderIds: new Set(ctx.senderId === undefined ? source.senderIds : [ctx.senderId]), messageIds: [], taken: [] };
       cancelled.set(ctx.runId, run);
       // Its routeReply (session and requester, no message ID) is enforced like the cancelled turn's.
       awaitingReply.set(sessionKey, run);
-      log('recovery_cancelled', { sessionKey, runId: ctx.runId, source: source?.runId ?? 'pre_prompt_stall' });
+      log('recovery_cancelled', { sessionKey, runId: ctx.runId, source: source.runId });
       return true;
     }
     const human = humanShaped(ctx), collected = collectedTurn(ctx);
@@ -223,8 +218,9 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     // 11.13 may hand the recovery guidance to the sender's next queued request instead (into its inbound
     // context, which hooks do not see): that turn is a real request and keeps its tools, but is told once not
     // to continue the cancelled one.
+    // Turns in a session are serialized, so the source is not running while this turn builds its prompt.
     const handoff = human ? recoverable(ctx.senderId) : undefined;
-    if (handoff?.ended) { handoff.recovered = true; neutralise.add(ctx.runId); }
+    if (handoff) { handoff.recovered = true; neutralise.add(ctx.runId); }
     advanceFloor(sessionKey, now);
     // Every human turn consumes its own record, cutoff or not: the exact one when the host wrote its Slack ID,
     // otherwise the sender's oldest (follow-ups drain in order). A same-sender collected prompt

@@ -140,6 +140,17 @@ Fifth review (`1e7b008`, changes requested; fixes in a separate commit, finished
 
 Checks: 14:16–14:18 PST. `pnpm check` passed. `pnpm test`: 2235 tests, 2203 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 30 tests.
 
+Sixth review (`cdc24f6`, a recovery-run blocker; the coordinator chose to simplify; fixes in a separate commit, finished 17:19 PST):
+1. **Fixed: the pre-prompt-stall history path is removed.** It cancelled a recovery when any covered same-sender record first appeared in history, without checking that the record was the stalled turn's own message. In C1, Alice's steered pre-stop `.030` cancelled the recovery of her post-stop `.050`. A cancelled turn that stalls between its user-turn write and prompt build, direct or queued, is now a fail-open limit; it affects only the stopper's own request.
+2. **Fixed: the `lastStarted` match is guarded.** If a record of the recovery's sender first appears in history, the recovery isn't cancelled. The source's own record was consumed at its verdict, so a newly stored one means a later write. This fixes A2: Alice's cancelled X ends without a notice, then her post-stop `.070` stalls before prompt build while `lastStarted` is still X.
+3. **Tests:** C1 and A2, in notice and silent mode, assert that the legitimate request is not cancelled.
+4. Non-blocking:
+   - **N-a, fixed:** a recovery without a sender fails closed against a stalled cancelled turn. Tested.
+   - **N-b, documented:** in silent mode the counter-instruction follows every silent-cancelled turn of that sender (the docs say "after a cancelled turn that delivered no notice"); it is harmless without a stall.
+   - **N-c, fixed:** the handoff no longer waits for `agent_end`, because turns are serialized. Tested.
+
+Checks: 17:17–17:19 PST, before the rebase. `pnpm check` passed. `pnpm test`: 2238 tests, 2206 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 33 tests. On the head rebased onto `main` `4b54df8` (#373), 17:20–17:22 PST: `pnpm check` passed; `pnpm test`: 2239 tests, 2207 passed, 0 failed, 32 skipped; both verifiers passed.
+
 **Owner decision on [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) (2026-12-01 PST): keep the current configuration.** Production keeps 11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`) as an accepted known risk.
 - The original text of a refused message, and any non-member text in the channel or thread, can still reach later prompts through native room history. It arrives without the refusal notice.
 - #368 closes only the transcript path.
