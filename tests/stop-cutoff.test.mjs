@@ -623,24 +623,6 @@ test('#330 review: a cancelled turn that stalls after its verdict, before before
   }
 });
 
-test('#330 review: any run between the stall and the recovery does not unmatch it when X\'s own message is newest for its sender', async () => {
-  for (const cancelledTurn of ['notice', 'silent']) {
-    const h = harness({ options: { cancelledTurn } });
-    await h.busy();
-    h.stop('UALICE01', '1000.040'); h.end('run-c');
-    assert.equal(await h.turn('run-x', 'UALICE01'), true); // X takes Alice's 1000.030
-    h.end('run-x');
-    // Under queue mode "interrupt" Bob's own request runs before X's recovery and becomes lastStarted.
-    h.dispatched('UBOB0001', '1000.060');
-    assert.equal(await h.turn('run-b', 'UBOB0001', { ran: ['1000.010', '1000.030'] }), false);
-    h.end('run-b');
-    // X's recovery: Bob's 1000.060 is the newest message overall, Alice's 1000.030 the newest of hers.
-    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.030', '1000.060'] }), true, cancelledTurn);
-    // Bob's own later stall recovers normally (his newest message is not a cancelled run's).
-    assert.equal(await h.turn('run-rb', 'UBOB0001', { provenance: recovery, ran: ['1000.010', '1000.030', '1000.060'] }), false, cancelledTurn);
-  }
-});
-
 test('#330 review: the source must be the last started run, not merely the latest cancelled one', async () => {
   const h = harness();
   await h.busy();
@@ -667,19 +649,6 @@ test('#330 review: a used handoff is not offered again after its turn was refuse
   assert.equal(await h.turn('run-a3', 'UALICE01', { start: false }), false);
   assert.equal(h.builds.get('run-a3'), undefined);
   assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010'] }), false);
-});
-
-test('#330 review: a cancelled recovery re-adopted under a new runId before it started is cancelled again', async () => {
-  const h = harness();
-  await h.busy();
-  h.stop('UALICE01', '1000.040'); h.end('run-c');
-  assert.equal(await h.turn('run-x', 'UALICE01'), true);
-  h.end('run-x');
-  assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010'], start: false }), true);
-  assert.equal(await h.turn('run-r2', 'UALICE01', { provenance: recovery, ran: ['1000.010'] }), true);
-  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r2' }).block, true);
-  // Once a recovery started, a later recovery-shaped run is not reused.
-  assert.equal(await h.turn('run-r3', 'UALICE01', { provenance: recovery, ran: ['1000.010'] }), false);
 });
 
 test('#330 N-a: a recovery without a sender fails closed against a stalled cancelled turn', async () => {
