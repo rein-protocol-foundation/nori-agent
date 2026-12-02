@@ -69,8 +69,14 @@ secret from a job payload may be returned.
 
 Following that principle, the development-session tool policy admits, besides task control:
 - **Self-status and catalogs:** `rein_self_status`, `tool_search` and `skills_search`.
-- **`skills_read`:** whole skills. A `relativePath` companion file is refused when any path segment has a credential-like name, using the same pattern as `self_overview`. Host-guard read protection is exempt in this channel, so this check is the boundary.
-- **Native `automations`/`cron` with `list` or `status`:** both run before the scheduling ingress. They show Gateway-wide jobs, including other owners' jobs, in OpenClaw's compact form: name, owner, schedule and run state. They never show a payload, command, message or delivery target. Event-triggered jobs omit even their schedule. For a command job, `lastRunError` is a fixed phrase (`command exited with code N`), never command output.
+- **`skills_read`:** whole skills. Host-guard read protection is exempt in this channel, so this policy is the credential boundary for companion files (`relativePath`): a path is refused if any segment starts with a dot, or mentions a credential anywhere in its name. That covers `secret`, `credential`, `token`, `api_key`, `service_account`, `client_secret`, `oauth`, `auth.json`, `netrc`, `npmrc`, `htpasswd`, `*.pem`/`*.key`/`*.env` and their backup copies. A few harmless names are refused too (for example `tokenizer-notes.md`). OpenClaw itself keeps the read inside the skill directory and rejects symlinks and hardlinks.
+- **Native `automations`/`cron` with `list` or `status`:** both run before the scheduling ingress.
+  - **Parameters:** only their native parameters (`includeDisabled`, `limit`, `offset`, `agentId`). Gateway overrides would change the caller's identity, or, against an old gateway, fall back to the full listing.
+  - **What the list contains:** Gateway-wide jobs, including other owners' jobs, in OpenClaw's compact form. Name, owner (its session key includes channel and thread IDs), schedule and run state.
+  - **Never included:** a payload, command, message, environment or delivery target. Event-triggered jobs omit even their schedule.
+  - **Free text that does appear:** a job's last recorded result summary (`lastMeaningfulResult`, up to 2,000 characters written by that job's agent), its last run error, and delivery error text. For a command job the run error is a fixed phrase (`command exited with code N`, or a spawn failure such as `spawn <program> ENOENT`), never command output or arguments.
+  - **`status`** returns the scheduler state, job count and next wake, including the scheduler store path.
+  - **Live check:** rein-slack-scheduling runs its own cron ingress. If the development channel were admitted only through the `*` workspace entry, that ingress could still refuse `list`; check this at acceptance.
 - **Native `get`/`runs` keep the cron ingress thread rule,** because they return the full job, including its payload.
 
 `exec`, `read` and every other host tool stay with the sandbox. Removing `selfStatus` unregisters the tool.

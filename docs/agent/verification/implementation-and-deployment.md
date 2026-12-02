@@ -9,8 +9,8 @@
 - **Owner principle.** In the development channel, permission disputes default to allow; only credentials and destructive operations are blocked. The goal is that Nori can iterate on its own harness.
 - **Policy.** The development-session policy admits:
   - `rein_self_status`, `tool_search` and `skills_search`;
-  - `skills_read`, refusing credential-like companion paths;
-  - native `automations`/`cron` `list` and `status`: Gateway-wide jobs in OpenClaw's compact form, with no payload, command or delivery target; command errors are a fixed exit-code phrase.
+  - `skills_read`, refusing companion paths with a dot segment or any credential-like segment;
+  - native `automations`/`cron` `list` and `status`, with native parameters only. They return Gateway-wide jobs in OpenClaw's compact form: no payload, command, environment or delivery target. They do include each job's last result summary, error text and owner session key.
 
   Native `get`/`runs`, which return full payloads, keep the thread rule. `exec`, `read` and other host tools stay with the sandbox.
 - **Runbook.** `oci-operations.md` gains the operator-scratch rules (`umask 077`, `mktemp -d`, cleanup) and a read-only `/tmp` exposure check.

@@ -21,12 +21,20 @@ const unwrap = unwrapToolEvent;
 // exec, read, write and every other host tool stay with the sandbox.
 const DEVELOPMENT_READ_TOOLS = ['rein_self_status', 'tool_search', 'skills_search', 'skills_read'];
 const SCHEDULER_READ_ACTIONS = ['list', 'status'];
-const credentialPath = value => typeof value === 'string' && value.split(/[\\/]+/).some(segment => SENSITIVE_NAME.test(segment));
+// Only the native list/status parameters; gateway overrides (gatewayUrl, gatewayToken, timeoutMs) would change identity
+// or, against an old gateway, fall back to the full listing with payloads.
+const SCHEDULER_READ_KEYS = ['action', 'includeDisabled', 'limit', 'offset', 'agentId'];
+// Host-guard read protection is exempt in this channel, so this is the credential boundary for skill companion files:
+// no dot-files or dot-directories, and no segment that mentions a credential, by substring (backup copies included).
+const CREDENTIAL_SEGMENT = /secret|credential|passw|token|api[-_]?key|service[-_]?account|client[-_]?secret|oauth|^auth\b|auth[-_.]?(?:profiles?|tokens?|config|json)|netrc|npmrc|pypirc|htpasswd|private[-_]?key|keystore|\.(?:pem|key|p12|pfx|kdbx|jks|env)(?:\.|~|$)|^id_(?:rsa|ed25519|ecdsa|dsa)|openclaw[^/]*\.json|providers\.json|logins\.json|\.sqlite|\.db(?:\.|~|$)/i;
+const credentialPath = value => typeof value === 'string' && value.split(/[\\/]+/).some(segment =>
+  segment.startsWith('.') || CREDENTIAL_SEGMENT.test(segment) || SENSITIVE_NAME.test(segment));
 // Tool Search returns a plugin tool by its catalog id (openclaw:<plugin>:<name>); only this plugin's own id is accepted,
 // and only as a dispatch envelope's target, never as a direct tool's name.
 export function developmentReadOnly(tool, dispatched = false) {
   const name = dispatched && typeof tool.name === 'string' ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name;
-  if (['automations', 'cron'].includes(name)) return SCHEDULER_READ_ACTIONS.includes(tool.params?.action);
+  if (['automations', 'cron'].includes(name)) return SCHEDULER_READ_ACTIONS.includes(tool.params?.action) &&
+    Object.keys(tool.params).every(key => SCHEDULER_READ_KEYS.includes(key));
   if (name === 'skills_read') return !credentialPath(tool.params?.relativePath) && !credentialPath(tool.params?.relative_path);
   return DEVELOPMENT_READ_TOOLS.includes(name);
 }

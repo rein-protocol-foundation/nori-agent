@@ -271,3 +271,39 @@ test('rein-acp accepts selfStatus only with the task loop, and validates it', as
   assert.throws(() => validateAcpConfig({ ...base, selfStatus }), /rein_self_status_requires_task_loop/);
   assert.throws(() => validateAcpConfig({ ...base, taskLoop: true, selfStatus: { ...selfStatus, workspaceDir: 'ws' } }), /rein_self_status_config_invalid/);
 });
+
+test('skill companion files: dot-files and any credential-like segment are refused, ordinary companions are readable', async () => {
+  const { developmentReadOnly } = await import('../plugins/rein-acp/task-loop.mjs');
+  const read = relativePath => developmentReadOnly({ name: 'skills_read', params: { name: 'x', relativePath } });
+  for (const path of ['google-service-account.json', 'application_default_credentials.json', 'client_secret_1.apps.googleusercontent.com.json',
+    'credentials', 'credentials.yaml', '.aws/credentials', '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.envrc', '.token', 'token.txt',
+    'api_key.txt', 'secret.txt', 'secrets.json', 'secrets.yaml', '.secrets', 'oauth.json', 'auth.json', 'auth-profiles.json.bak',
+    'providers.json.bak', '.htpasswd', 'keys/deploy.pem', 'x/id_ed25519', 'state.sqlite-wal', 'prod.env', 'nested/.hidden/readme.md'])
+    assert.equal(read(path), false, path);
+  for (const path of ['references/guide.md', 'scripts/run.py', 'assets/logo.png', 'templates/report.md', 'SKILL.md', 'config.json', 'docs/author-notes.md'])
+    assert.equal(read(path), true, path);
+  assert.equal(developmentReadOnly({ name: 'skills_read', params: { name: 'x' } }), true, 'the skill itself');
+});
+
+test('native scheduler list/status pass before the scheduling ingress with native parameters only; other actions still reach it', async () => {
+  const ingress = [];
+  const config = { channel: { channelId: 'CTEST001', accountId: 'default', agentId: 'main', workspaceId: 'TWORK0001' }, additionalChannelIds: [DEV] };
+  const runtime = createTaskLoop({ config, authorize: async () => true, schedulingChannels: [DEV],
+    scheduling: { observe() {}, beforeToolCall: async event => { ingress.push(event.params?.action ?? event.params?.args?.action); return { block: true, blockReason: 'ingress' }; } } });
+  const src = { runId: 'dev-run', agentId: 'main', sessionKey: DEV_THREAD, sessionId: 's', channel: 'slack', accountId: 'default',
+    chatId: DEV, senderId: 'UOWNER01', trigger: 'user' };
+  await runtime.beforeAgentRun({}, src);
+  const ctx = { runId: src.runId, agentId: 'main', sessionKey: src.sessionKey, requester: { channel: 'slack', accountId: 'default', senderId: src.senderId }, toolCallId: 'c' };
+  const call = (toolName, params) => runtime.beforeToolCall({ toolName, params }, ctx);
+  const dispatch = (id, args) => runtime.beforeToolCall({ toolName: 'dispatch_action', params: { id, args } }, ctx);
+  for (const params of [{ action: 'list' }, { action: 'status' }, { action: 'list', includeDisabled: true, limit: 10, offset: 0, agentId: 'main' }]) {
+    assert.equal(await call('automations', params), undefined, JSON.stringify(params));
+    assert.equal(await dispatch('openclaw:core:automations', params), undefined, `dispatch ${JSON.stringify(params)}`);
+  }
+  assert.deepEqual(ingress, [], 'list/status never reach the ingress');
+  for (const params of [{ action: 'get', jobId: 'j' }, { action: 'runs', jobId: 'j' }, { action: 'add', job: {} }, { action: 'list', gatewayUrl: 'ws://127.0.0.1:1' },
+    { action: 'list', gatewayToken: 'x' }, { action: 'LIST' }, { action: ' list' }])
+    assert.equal((await call('automations', params))?.block, true, JSON.stringify(params));
+  assert.equal((await dispatch('openclaw:core:automations', { action: 'runs', jobId: 'j' }))?.block, true);
+  assert.ok(ingress.includes('get') && ingress.includes('runs') && ingress.includes('add'), `other actions reach the ingress: ${ingress}`);
+});

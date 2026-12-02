@@ -14,8 +14,8 @@
 - **owner 原则。** 开发频道的权限争议默认放行，只拦凭证和破坏性操作。目标是让 Nori 能自我迭代 harness。
 - **策略。** 开发会话策略放行：
   - `rein_self_status`、`tool_search` 和 `skills_search`；
-  - `skills_read`，但拒绝凭证类文件名的附带文件路径；
-  - 原生 `automations`/`cron` 的 `list` 和 `status`：以 OpenClaw 的精简形式显示整个网关的任务，不含 payload、命令和投递目标；命令类任务的错误只是固定的退出码文字。
+  - `skills_read`，但附带文件路径里只要有以点开头的段或任何像凭证的段就拒绝；
+  - 原生 `automations`/`cron` 的 `list` 和 `status`，只接受原生参数。返回的是 OpenClaw 精简形式的整个网关任务列表：不含 payload、命令、环境变量和投递目标，但会包含每个任务最近一次的结果摘要、错误文字和 owner 会话键。
 
   会返回完整 payload 的原生 `get`/`runs` 仍按线程规则。`exec`、`read` 等宿主工具仍交给沙箱。
 - **runbook。** `oci-operations.md` 新增运维临时文件规则（`umask 077`、`mktemp -d`、及时清理）和只读的 `/tmp` 暴露检查。
