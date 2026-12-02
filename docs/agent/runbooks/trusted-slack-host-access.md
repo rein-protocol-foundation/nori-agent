@@ -123,7 +123,9 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
 - **Credentials are never exempt.** Since #396 the development channel runs host tools directly, so
   an optional `credentials` block inside `readProtection` is checked in every session, exempt ones
   included. It takes `paths`, `globs` and `names` like the outer block, and its refusals also cover
-  process-environment dumps (`env`, `printenv`, `/proc/*/environ`, `systemctl show-environment`).
+  process-environment dumps (`env`, `printenv`, `/proc/*/environ`, `systemctl show-environment`) and
+  commands that print a stored credential (`gh auth token`, `gh auth status --show-token`,
+  `git credential fill`).
   The gateway journal and unit properties stay diagnostics, readable in the exempt sessions.
   Production value:
 

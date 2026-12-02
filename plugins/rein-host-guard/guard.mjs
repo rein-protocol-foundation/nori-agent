@@ -234,6 +234,14 @@ const gitInvocations = text => {
   return found;
 };
 
+// Commands that print a stored credential without naming its file (credential guard only).
+const CREDENTIAL_PRINT = new RegExp([
+  String.raw`${CMD}gh\s+auth\s+token\b`,
+  String.raw`${CMD}gh\s+auth\s+status\b[^;&|\n]{0,200}(?:\s-[a-zA-Z]*t\b|--show-token)`,
+  String.raw`${CMD}git\s+credential(?:-[a-z]+)?\s+(?:fill|get)\b`,
+].join('|'));
+const printsCredential = text => /\b(?:gh|git)\b/.test(text) && CREDENTIAL_PRINT.test(text);
+
 // Linear prefilter: the full pattern only runs when one of its command words is present.
 const ENVIRONMENT_WORDS = /env|export|declare|typeset|\bset\b|compgen|\bps\b|journalctl|systemctl/;
 const dumpsEnvironment = (text, journal = true) => ENVIRONMENT_WORDS.test(text) &&
@@ -269,7 +277,8 @@ const strings = value => typeof value === 'string' ? [value]
   : Array.isArray(value) ? value.flatMap(strings) : [];
 
 export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true) {
-  const dumps = text => dumpsEnvironment(text, journal);
+  // The credential guard (journal=false) also refuses commands that print a stored credential.
+  const dumps = text => dumpsEnvironment(text, journal) || (!journal && printsCredential(text));
   for (const value of [...paths, ...globs, ...walkablePaths])
     if (!path.isAbsolute(value)) throw new Error(`rein-host-guard: readProtection path must be absolute: ${value}`);
   if (names.some(name => name.includes('/'))) throw new Error('rein-host-guard: readProtection names are basenames');

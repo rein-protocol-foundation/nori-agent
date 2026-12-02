@@ -128,7 +128,8 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   cron 的 `command` 负载不经模型工具，不受影响。
 - **凭据不豁免**：#396 起开发频道直接使用宿主工具，因此 `readProtection` 中可选的 `credentials` 配置块
   在所有会话中检查，豁免会话也不例外。它与外层一样接受 `paths`、`globs`、`names`，并拦截打印进程环境变量的
-  命令（`env`、`printenv`、`/proc/*/environ`、`systemctl show-environment`）。网关日志与 unit 属性仍属诊断信息，
+  命令（`env`、`printenv`、`/proc/*/environ`、`systemctl show-environment`），以及打印已存凭据的命令（`gh auth token`、
+  `gh auth status --show-token`、`git credential fill`）。网关日志与 unit 属性仍属诊断信息，
   豁免会话可读。线上值：目录 `~/.ssh`、`~/.config/gh`、`~/.codex`、`R/secrets`、`R/private`、`R/runtime/magpie`、
   `/etc/nori-codex-development`、`/var/lib/nori-updater/config-backups`；路径模式 `R/runtime/**/*.env`、`R/runtime/**/*.key`、
   `R/runtime/**/*.json`、`R/runtime/**/*.json.*`、`R/runtime/**/*.sqlite*`；文件名 `.env`、`.env.local`、`.env.production`、

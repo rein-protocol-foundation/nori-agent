@@ -395,12 +395,16 @@ test('credential protection applies to exempt sessions too, while diagnostics st
     ['read', { path: `${app}/runtime/openclaw/openclaw.json` }], ['exec', { command: `cat ${app}/runtime/openclaw/openclaw.json.last-good` }],
     ['exec', { command: `jq . ${app}/runtime/openclaw/config-backups/openclaw.json.before-p3-20261201PST` }],
     ['read', { path: `${app}/runtime/director-acp-production/candidate.json` }], ['read', { path: '/srv/nori/elsewhere/openclaw.json' }],
-    ['exec', { command: `sqlite3 ${app}/runtime/openclaw/state/openclaw.sqlite .dump` }], ['exec', { command: `grep -r token ${app}/runtime` }]]) {
+    ['exec', { command: `sqlite3 ${app}/runtime/openclaw/state/openclaw.sqlite .dump` }], ['exec', { command: `grep -r token ${app}/runtime` }],
+    // Printing the gh token without naming its file.
+    ['exec', { command: 'gh auth token' }], ['exec', { command: 'echo $(gh auth token)' }], ['exec', { command: 'gh auth status --show-token' }],
+    ['exec', { command: 'gh auth status -t' }], ['exec', { command: 'printf "host=github.com\n" | git credential fill' }]]) {
     assert.ok(refused(withCredentials({ toolName, params }, development)), `${toolName} ${JSON.stringify(params)}`);
     assert.ok(refused(withCredentials({ toolName, params }, channel)), `ordinary channel: ${toolName} ${JSON.stringify(params)}`);
   }
   // Ordinary repository work, including pushing with the configured key, is not a credential read.
   for (const command of ['git clone git@github.com:example/site.git /srv/nori/dev-checkouts/site', 'git push -u origin codex/add-person',
+    'gh auth status', 'gh pr view 12 --json state', 'gh api user --jq .login',
     'gh pr create --title "Add a person" --body "Checks: validate, lint, test"', 'npm run validate:people', 'cat .env.example'])
     assert.equal(withCredentials({ toolName: 'exec', params: { command, workdir: '/srv/nori/dev-checkouts/site' } }, development), undefined, command);
   // The development session keeps its diagnostic exemption for runtime state that is not a credential,
@@ -413,4 +417,5 @@ test('credential protection applies to exempt sessions too, while diagnostics st
   assert.ok(blocked(withCredentials({ toolName: 'read', params: { path: `${app}/runtime/openclaw/logs/gateway.log` } }, channel)));
   // Without a credentials section the guard behaves as before.
   assert.equal(guard({ toolName: 'exec', params: { command: 'cat ~/.ssh/id_ed25519' } }, development), undefined);
+  assert.equal(guard({ toolName: 'exec', params: { command: 'gh auth token' } }, development), undefined);
 });
