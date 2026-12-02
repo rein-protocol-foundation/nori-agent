@@ -321,10 +321,11 @@ Fail-open limits:
   the front. Only queue mode `interrupt` or a reset lets a turn jump ahead. A same-sender turn that starts
   first takes the handoff.
 
-Fail-closed wrong cancel, at most once (**B1**): a cancelled turn X can be aborted after its verdict and
+Double-fault wrong cancel, fail-closed, at most once: a cancelled turn X can be aborted after its verdict and
 before `before_agent_run`, where 11.13 emits no `agent_end`. If the same sender's post-stop direct message
 then stalls before its prompt build within 60 minutes, that message's recovery is wrongly cancelled, once.
-The sender gets the notice and can resend. It takes two failures in a row.
+In notice mode the sender gets the notice and can resend; in silent mode, nothing is sent. It takes two
+failures in a row.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 

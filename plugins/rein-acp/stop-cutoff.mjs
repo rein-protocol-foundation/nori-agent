@@ -57,9 +57,10 @@
 // openclaw/openclaw#210257); a cancelled direct turn that stalls between its user-turn write and prompt build has no
 // verdict and is recovered with tools (queued turns never arm a recovery on 11.13: only a direct turn's own dispatch
 // does, agent-runner-run.ts); under queue mode "interrupt" or a reset, any run that starts between the stall and the
-// front-queued recovery unmatches it, and the recovery runs with tools. Fail-closed wrong cancel, at most once: a
-// cancelled turn aborted after its verdict and before before_agent_run (no agent_end) stays the source, so the same
-// sender's post-stop direct message that stalls before its prompt build within 60 min has its recovery cancelled.
+// front-queued recovery unmatches it, and the recovery runs with tools. Double-fault wrong cancel (fail-closed, at
+// most once): a cancelled turn aborted after its verdict and before before_agent_run (no agent_end) stays the source,
+// so the same sender's post-stop direct message that stalls before its prompt build within 60 min has its recovery
+// cancelled. In notice mode the sender gets the notice and can resend; in silent mode, nothing is sent.
 import { DEVELOPMENT_AUTH_TIMEOUT_MS, developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { taskChannels, STOP_CUTOFF_DEFAULTS } from './runtime.mjs';
 

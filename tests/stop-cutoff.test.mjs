@@ -609,6 +609,21 @@ test('#330 B-1: a same-sender message steered into the stalled cancelled turn do
   assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.070'] }), true);
 });
 
+test('#330 B-1: only the recovery sender\'s own later record exempts it; another member\'s does not', async () => {
+  for (const cancelledTurn of ['notice', 'silent']) {
+    const h = harness({ options: { cancelledTurn } });
+    await h.busy();
+    h.stop('UALICE01', '1000.040'); h.end('run-c');
+    assert.equal(await h.turn('run-x', 'UALICE01'), true);
+    h.end('run-x');
+    // Bob's message, dispatched after Alice's cancelled X ended, first appears in X's recovery history.
+    h.dispatched('UBOB0001', '1000.060');
+    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.060'] }), true, cancelledTurn);
+    assert.deepEqual(h.builds.get('run-r').toolsAllow, []);
+    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }).block, true);
+  }
+});
+
 test('#330 review: a cancelled turn that stalls after its verdict, before before_agent_run, still has its recovery cancelled', async () => {
   for (const cancelledTurn of ['notice', 'silent']) {
     const h = harness({ options: { cancelledTurn } });

@@ -43,7 +43,7 @@ Option Y (re-review of `0eb7edc`: two wrong-cancel blockers; the coordinator end
 
   Each kept guard still fails a test when mutated.
 - **Known limits:**
-  1. **B1, fail-closed, at most once.** A cancelled turn X is aborted after its verdict and before `before_agent_run` (11.13 emits no `agent_end` there). If the same sender's post-stop direct message then stalls before its prompt build within 60 minutes, its recovery is wrongly cancelled once. The sender gets the notice and can resend; it takes two failures in a row.
+  1. **Double-fault wrong cancel, fail-closed, at most once.** A cancelled turn X is aborted after its verdict and before `before_agent_run` (11.13 emits no `agent_end` there). If the same sender's post-stop direct message then stalls before its prompt build within 60 minutes, its recovery is wrongly cancelled once. In notice mode the sender gets the notice and can resend; in silent mode, nothing is sent. It takes two failures in a row.
   2. **Interleaving.** If any run starts between a stalled cancelled turn and its recovery, the recovery isn't matched and runs with tools (fail-open). It's safe under the default queue modes, because the recovery is queued at the front; only `interrupt` mode or a reset lets a turn jump ahead.
 
 Checks: 2026-12-02 02:51–02:53 PST, OpenClaw v2026.11.13, pin `4325eea`. `pnpm check` passed. `pnpm test`: 2295 tests, 2263 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs`: 37 tests.
