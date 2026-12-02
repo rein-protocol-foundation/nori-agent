@@ -148,6 +148,7 @@ test('#330 owner decision: the default "requester" scope cancels only the stoppe
     assert.deepEqual(h.cutoff.replyPayloadSending({ runId: 'run-a', kind: 'final', payload: { text: 'Changing it now' } }, {}),
       { payload: { text: '已被 stop 取消，如仍需要请重发' } });
     assert.equal(h.cutoff.replyPayloadSending({ runId: 'run-a', kind: 'final', payload: { text: 'more' } }, {}).cancel, true, 'one notice only');
+    assert.equal(h.cutoff.replyPayloadSending({ runId: 'run-a', kind: 'block', payload: { text: 'partial' } }, {}).cancel, true, 'a block payload is cancelled');
   }
 });
 

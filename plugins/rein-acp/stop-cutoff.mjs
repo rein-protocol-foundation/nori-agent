@@ -55,7 +55,7 @@
 // the first turn after idle (over BUSY_START_SLACK_MS) drops records dispatched meanwhile below the floor; a stalled
 // cancelled turn that stalls before producing output can be continued with tools by 11.13's stalled-turn recovery
 // (a dedicated recovery run, or a guidance handoff to the same sender's next queued request); handled in the
-// follow-up PR, upstream openclaw/openclaw#210257. Under scope "requester" this affects only the stopper's own request.
+// follow-up PR #374, upstream openclaw/openclaw#210257. Under scope "requester" this affects only the stopper's own request.
 import { DEVELOPMENT_AUTH_TIMEOUT_MS, developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { taskChannels, STOP_CUTOFF_DEFAULTS } from './runtime.mjs';
 

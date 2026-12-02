@@ -221,7 +221,7 @@ verdict instead of consuming another record (fail closed). A collected turn reus
 pending verdict, never another sender's. When a collected prompt reuses a verdict, it also consumes the
 queued records it drained.
 
-Stalled-turn recovery is not handled here; it is split into a follow-up PR (see the fail-open limits).
+Stalled-turn recovery is not handled here; it is split into the follow-up PR [#374](https://github.com/rein-protocol-foundation/nori-agent/pull/374) (see the fail-open limits).
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
@@ -270,7 +270,7 @@ Fail-open limits:
   - a dedicated recovery run;
   - a guidance handoff to the same sender's next queued request.
 
-  This is handled in the follow-up PR. The upstream request for a plugin hook that can veto stalled-turn
+  This is handled in the follow-up PR [#374](https://github.com/rein-protocol-foundation/nori-agent/pull/374). The upstream request for a plugin hook that can veto stalled-turn
   recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257). Under
   `scope: "requester"` it affects only the stopper's own request.
 

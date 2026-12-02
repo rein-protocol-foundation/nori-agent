@@ -159,11 +159,11 @@ Checks: 17:17–17:19 PST, before the rebase. `pnpm check` passed. `pnpm test`: 
 - **Everything else stays:**
   - the dispatch refusal, and the 30 s cache with its active-run bypass and `dispatchMembershipCache`;
   - per-stopper cutoffs, the verdict at prompt build, the pending verdict for re-adoption, the 30-minute idle bound and the collected-turn rules;
-  - a returned notice as the only "delivered" (N1);
+  - the `delivered` field, set only by a returned notice (N1), is kept for #374. #368 has no reader of it and no test for it;
   - the `rein_task` `deliveryContext` check, the #371 docs and the F6 verifier assertions.
 - **New fail-open limit:** if a cancelled turn stalls before producing output, OpenClaw 11.13's stalled-turn recovery can continue the cancelled request with tools, through a dedicated recovery run or a guidance handoff to the same sender's next queued request. This is handled in the follow-up PR; the upstream request is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257). Under `scope: "requester"` it affects only the stopper's own request.
 
-Checks: 17:32–17:34 PST. `pnpm check` passed. `pnpm test`: 2230 tests, 2198 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 24 tests; the recovery tests moved to the follow-up.
+Checks: 17:32–17:34 PST. `pnpm check` passed. `pnpm test`: 2230 tests, 2198 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 24 tests; the 9 recovery tests moved to #374.
 
 **Owner decision on [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) (2026-12-01 PST): keep the current configuration.** Production keeps 11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`) as an accepted known risk.
 - The original text of a refused message, and any non-member text in the channel or thread, can still reach later prompts through native room history. It arrives without the refusal notice.

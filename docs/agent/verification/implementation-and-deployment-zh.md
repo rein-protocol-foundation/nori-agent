@@ -159,11 +159,11 @@
 - **其余全部保留：**
   - 分发拒绝，以及带活动运行绕过和 `dispatchMembershipCache` 开关的 30 秒缓存；
   - 按停止者区分的截断、提示词构建时的裁决、重新采纳时的挂起裁决、30 分钟空闲界限，以及合并轮次规则；
-  - 只有实际返回的提示才算已送出（N1）；
+  - `delivered` 字段（只由实际返回的提示设置，N1）为 #374 保留；#368 中没有读取它的代码，也没有针对它的测试；
   - `rein_task` 的 `deliveryContext` 校验、#371 相关文档，以及 F6 验证脚本断言。
 - **新的放行限制：** 已取消轮次若在产出任何内容前卡住，OpenClaw 11.13 的卡住轮次恢复（专门的恢复运行，或把指引交给同一发送者的下一个排队请求）可能带着工具继续已取消的请求。此问题在后续 PR 中处理；上游请求为 [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257)。在 `scope: "requester"` 下只影响停止者本人的请求。
 
-验证：17:32–17:34 PST。`pnpm check` 通过；`pnpm test`：2230 个测试，2198 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 24 个测试，恢复相关测试已移至后续 PR。
+验证：17:32–17:34 PST。`pnpm check` 通过；`pnpm test`：2230 个测试，2198 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 24 个测试，9 个恢复相关测试已移至 #374。
 
 **负责人对 [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) 的决定（2026-12-01 PST）：保持现有配置。** 生产环境保留 11.13 默认值（`channels.slack.historyLimit` 50、`contextVisibility: "all"`），作为已接受的已知风险。
 - 被拒消息的原文，以及频道或线程中的任何非成员文字，仍可能通过原生房间历史进入之后的提示词，且不带拒绝提示。
