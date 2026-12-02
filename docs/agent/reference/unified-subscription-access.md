@@ -299,7 +299,7 @@ provider billing service.
 | `adminSenders` | Trusted `(channel, accountId, senderId)` tuples from native OpenClaw ingress. `accountId` is the OpenClaw channel account, not a model account. Never derive administrator status from message text or display name. |
 | `decision` | `timeoutMs: 3000`, `minProbability: 0.8`, `maxPromptChars: 4000`, `allowPaidJev: false` by default. Hosted Jev requires its own explicit opt-in. |
 | `participation`, `participationPolicySource`, `trustedSlackChannels`, `scheduleInPublicChannels` | Deprecated (#264). Moved to the `rein-slack-participation` and `rein-slack-scheduling` plugins. Still accepted unchanged and kept by Console publishes so the previous release keeps working after a rollback; the current router ignores them and logs `rein_router_deprecated_config`. |
-| `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`, `maxConsecutiveExecRead: 20`. `agents.<agentId>` overrides any limit; `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
+| `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`, `maxConsecutiveExecRead: 20`. `agents.<agentId>` overrides any limit for one agent, and `sessions.<session-key prefix>` for one channel or thread (session > agent > defaults); `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
 
 The selected label must name a declared, verified route and meet the configured probability
 threshold. Low confidence, unavailable decisions and attachments use the capable default rather
@@ -792,6 +792,28 @@ step; a new message starts with fresh counters.
 | `toolCallsAfterToolFrameworkError` | 6 | A tool call failed OpenClaw's schema validation (zod or TypeBox, such as `too_big` or `invalid_type`), and 6 more tool calls have run since. An ordinary tool error does not count. |
 | `finalModelCalls` | 1 | Model calls still allowed once a limit has tripped. |
 | `maxConsecutiveExecRead` | 20 | The 21st consecutive `exec`/`read`/`ls`/`process` call is blocked. Any other tool resets the streak. A Tool Search dispatch envelope is neutral (its target counts by name), and so is `process` `poll`/`log`, which only waits on or reads a command `exec` already started. `0` disables it, for example for `agents.nori-development`. |
+
+**Per-session overrides (#376).** `runBudget.sessions` raises or lowers the limits for one
+session-key prefix without changing the agent's budget. It is used, for example, to give the
+development channel a wider budget than the rest of `main`:
+
+```json
+"runBudget": {
+  "maxToolCalls": 30, "maxPromptTokens": 1500000,
+  "sessions": {
+    "agent:main:slack:channel:c0cd97xd6ca": { "maxToolCalls": 80, "maxPromptTokens": 4000000, "maxConsecutiveExecRead": 40 }
+  }
+}
+```
+
+- **Matching.** Matching uses the run's `sessionKey` and follows rein-host-guard `exemptSessionKeys`. Keys are compared lowercased. A run matches when its key equals the prefix, or starts with the prefix followed by `:`. The channel key above therefore also covers its threads (`…:c0cd97xd6ca:thread:<ts>`), but not `…:c0cd97xd6cax`. When several prefixes match, the longest wins.
+- **Precedence.** Precedence applies per field: session override > `agents.<agentId>` > defaults. A field the session entry leaves out comes from the agent override.
+- **Validation.**
+  - A key must have the form `agent:<agentId>:<segment>…`, with no whitespace, no empty segment and no trailing `:`.
+  - Keys that differ only in case are rejected as duplicates.
+  - At most 64 entries are allowed.
+  - An entry takes only the limit fields above.
+- **Known limitation: subagents.** OpenClaw 2026.11.13 exposes a subagent's parent session (`requesterSessionKey`) only to the `subagent_spawned` and `subagent_delivery_target` hooks. The run-level hook contexts the budget uses (`before_agent_run`, `before_tool_call`, `llm_output`) carry only the child key `agent:<agentId>:subagent:<id>`. A subagent started from the development channel therefore runs on the agent budget, not the channel override. A prefix such as `agent:main:subagent` would raise the budget for every `main` subagent, so it is not configured.
 
 **Restart-resume holds (#326).** OpenClaw 2026.11 resumes every session that was still
 running when the gateway stopped, by sending it an internal `restart` event. There is no

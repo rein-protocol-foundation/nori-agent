@@ -32,6 +32,21 @@
           "toolCallsAfterToolFrameworkError": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 6, "description": "Further tool calls allowed after a tool-schema error in the run." },
           "finalModelCalls": { "type": "integer", "minimum": 0, "maximum": 3, "default": 1, "description": "Model calls still allowed after a limit trips, so the model can answer the user." },
           "maxConsecutiveExecRead": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 20, "description": "Consecutive exec/read/ls/process calls one run may make before it must answer (process poll/log is neutral); 0 disables." },
+          "sessions": {
+            "type": "object", "maxProperties": 64,
+            "description": "Per-session overrides keyed by a session-key prefix (for example agent:main:slack:channel:c0cd97xd6ca). A key matches the exact session key or any key that continues with ':' (threads), case-insensitively; the longest match wins. Precedence: session > agent > defaults.",
+            "propertyNames": { "pattern": "^[Aa][Gg][Ee][Nn][Tt]:[A-Za-z][A-Za-z0-9_-]*(:[^\\s:]+)+$", "maxLength": 512 },
+            "additionalProperties": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "maxToolCalls": { "type": "integer", "minimum": 1, "maximum": 10000 },
+                "maxPromptTokens": { "type": "integer", "minimum": 10000, "maximum": 1000000000 },
+                "toolCallsAfterToolFrameworkError": { "type": "integer", "minimum": 0, "maximum": 10000 },
+                "finalModelCalls": { "type": "integer", "minimum": 0, "maximum": 3 },
+                "maxConsecutiveExecRead": { "type": "integer", "minimum": 0, "maximum": 10000 }
+              }
+            }
+          },
           "agents": {
             "type": "object", "description": "Per-agent overrides of the limits above.",
             "additionalProperties": {

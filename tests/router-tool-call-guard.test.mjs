@@ -5,7 +5,7 @@ import { validateRouterConfig, buildOpenClawFragment } from '../plugins/rein-rou
 import { mergeRouterFragment } from '../plugins/rein-router/catalog-sync.mjs';
 import { createToolCallIdAliases, aliasAssistantMessage, restoreToolCallIdsInPayload,
   TOOL_CALL_ID_PASSTHROUGH_MAX } from '../plugins/rein-router/tool-call-ids.mjs';
-import { RUN_BUDGET_DEFAULTS, isToolFrameworkError, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
+import { RUN_BUDGET_DEFAULTS, isToolFrameworkError, sessionOverrideFor, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
 
 // OpenClaw caps nested tool activity correlation ids (parentToolCallId) at 1,024 chars.
 const OPENCLAW_CORRELATION_ID_MAX = 1024;
@@ -147,10 +147,10 @@ test('tool-framework errors are schema rejections, not ordinary tool failures', 
 });
 
 // Drive the router hooks the way OpenClaw does for one run: model call -> tool calls -> model call ...
-function harness(c = config(), runId = 'r1') {
+function harness(c = config(), runId = 'r1', extra = {}) {
   const observed = [];
   const r = makeRouter(c, observed);
-  assert.equal(r.beforeAgentRun({}, ctx({ runId })).outcome, 'pass');
+  assert.equal(r.beforeAgentRun({}, ctx({ runId, ...extra })).outcome, 'pass');
   let modelCalls = 0;
   const wrapped = r.wrapStreamFn({ agentId: 'main', streamFn: async () => {
     modelCalls++;
@@ -160,8 +160,8 @@ function harness(c = config(), runId = 'r1') {
   } });
   const callModel = async () => drain(await wrapped(model, { payload: { messages: [] } }, { apiKey: KEY, sessionId: 's1' }));
   const callTool = async (toolName = 'exec', error) => {
-    const blocked = await r.beforeToolCall({ toolName, params: {} }, ctx({ runId }));
-    if (!blocked) r.afterToolCall({ toolName, params: {}, runId, ...(error ? { error } : {}) }, ctx({ runId }));
+    const blocked = await r.beforeToolCall({ toolName, params: {} }, ctx({ runId, ...extra }));
+    if (!blocked) r.afterToolCall({ toolName, params: {}, runId, ...(error ? { error } : {}) }, ctx({ runId, ...extra }));
     return blocked;
   };
   return { r, observed, callModel, callTool, modelCalls: () => modelCalls };
@@ -297,6 +297,47 @@ test('limits are per run and per agent; disabled budget and auxiliary completion
   } });
   await drain(await simple(model, { payload: { messages: [] } }, { apiKey: KEY, sessionId: 's1' }));
   assert.equal(auxCalls, 1, 'compaction and other auxiliary completions still run');
+});
+
+test('session-key prefix overrides: exact or followed by ":", longest match, never a look-alike', () => {
+  const DEV = 'agent:main:slack:channel:c0cd97xd6ca';
+  const c = validateRunBudget({ maxToolCalls: 30, sessions: { [DEV]: { maxToolCalls: 80 }, [`${DEV}:thread:1.1`]: { maxToolCalls: 5 },
+    'Agent:Main:Slack:Channel:CUPPER001': { maxToolCalls: 7 } } });
+  assert.equal(sessionOverrideFor(c.sessions, DEV).maxToolCalls, 80, 'exact key');
+  assert.equal(sessionOverrideFor(c.sessions, `${DEV}:thread:1796150463.556519`).maxToolCalls, 80, 'prefix followed by ":"');
+  assert.equal(sessionOverrideFor(c.sessions, `${DEV}:thread:1.1`).maxToolCalls, 5, 'the longest matching prefix wins');
+  assert.equal(sessionOverrideFor(c.sessions, 'AGENT:MAIN:SLACK:CHANNEL:C0CD97XD6CA').maxToolCalls, 80, 'case-insensitive');
+  assert.equal(sessionOverrideFor(c.sessions, 'agent:main:slack:channel:cupper001').maxToolCalls, 7, 'configured keys are normalized to lower case');
+  for (const other of [`${DEV}x`, `${DEV}X:thread:1`, `${DEV}_2`, 'agent:main:slack:channel:c0cd97xd6c', 'agent:main:subagent:abc', 'agent:main:slack:channel:c0c4l0yn814', '', undefined])
+    assert.equal(sessionOverrideFor(c.sessions, other), undefined, String(other));
+  assert.equal(validateRunBudget({}).sessions, undefined, 'omitted stays omitted');
+  for (const bad of [{ sessions: [] }, { sessions: { 'main:slack': {} } }, { sessions: { 'agent:main': {} } }, { sessions: { [`${DEV}:`]: {} } },
+    { sessions: { 'agent:main:slack channel': {} } }, { sessions: { [` ${DEV}`]: {} } }, { sessions: { [DEV]: { maxToolCalls: 0 } } },
+    { sessions: { [DEV]: { agents: {} } } }, { sessions: { [DEV]: {}, [DEV.toUpperCase()]: {} } },
+    { sessions: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`agent:main:x:${i}`, {}])) }])
+    assert.throws(() => validateRunBudget(bad), /router_config_invalid: runBudget\.sessions/, JSON.stringify(bad).slice(0, 80));
+});
+
+test('precedence is session override > agent override > defaults, per field', async () => {
+  const DEV = 'agent:main:slack:channel:c0cd97xd6ca';
+  const runBudget = { maxToolCalls: 3, maxConsecutiveExecRead: 2, agents: { main: { maxToolCalls: 4, maxConsecutiveExecRead: 3 } },
+    sessions: { [DEV]: { maxToolCalls: 8 } } };
+  const allowedIn = async sessionKey => {
+    const h = harness(config({ runBudget: { ...runBudget, finalModelCalls: 1 } }), 'r1', sessionKey ? { sessionKey } : {});
+    let allowed = 0;
+    for (const name of Array(12).fill(0).map((_, i) => i % 2 ? 'web_fetch' : 'exec')) { await h.callModel(); if (!await h.callTool(name)) allowed++; }
+    return allowed;
+  };
+  assert.equal(await allowedIn(`${DEV}:thread:1.1`), 8, 'the session override raises maxToolCalls for the development channel thread');
+  assert.equal(await allowedIn(DEV), 8, 'and for its channel session');
+  assert.equal(await allowedIn('agent:main:slack:channel:c0c4l0yn814'), 4, 'other channels keep the agent override');
+  assert.equal(await allowedIn(`${DEV}x`), 4, 'a look-alike channel id does not match');
+  assert.equal(await allowedIn('agent:main:subagent:abc'), 4, 'a subagent child does not inherit the parent channel override');
+  // Fields the session override leaves out come from the agent override: the streak limit stays 3 there.
+  const h = harness(config({ runBudget: { ...runBudget, maxToolCalls: 100, sessions: { [DEV]: { maxToolCalls: 100 } } } }), 'r1', { sessionKey: DEV });
+  let allowed = 0;
+  for (let step = 0; step < 6; step++) { await h.callModel(); if (!await h.callTool('exec')) allowed++; }
+  assert.equal(allowed, 3, 'maxConsecutiveExecRead falls back to the agent override');
 });
 
 test('Router Console publication keeps the host runBudget and its omission', () => {

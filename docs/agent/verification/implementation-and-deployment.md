@@ -1,5 +1,20 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Development channel per-run budget (#376)
+
+#376 (tracking #265), owner Claude Opus 5.5. **PR open, not deployed.** Owner decision: the development channel `C0CD97XD6CA` gets a wider per-run budget, and `main`'s global budget (30 tool calls / 1.5M prompt tokens / exec-read streak 20) is not raised.
+- **Change:** rein-router `runBudget.sessions` adds overrides keyed by session-key prefix. A key matches exactly, or when followed by `:`, using the same rule as host-guard `exemptSessionKeys`. The longest prefix wins. Precedence per field is session > agent > defaults. See [Per-session overrides](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget).
+- **Planned live value:** `agent:main:slack:channel:c0cd97xd6ca` → 80 tool calls / 4M prompt tokens / `maxConsecutiveExecRead` 40. Other channels, Lark, cron and subagents keep `main`'s budget. It will be written by a planned restart (stop → write → start) from base config sha `2efc1ca3`, then baseline, token-burn and wake checks.
+- **Known limitation:** a subagent's parent session is visible only to the `subagent_spawned` and `subagent_delivery_target` hooks in OpenClaw 2026.11.13, not to the run-level hooks the budget uses. Subagents started from the development channel keep `main`'s budget.
+- **Tests:** `tests/router-tool-call-guard.test.mjs` covers:
+  - an exact key;
+  - a thread key (prefix + `:`);
+  - case-insensitive matching;
+  - the longest prefix winning;
+  - no match for `c0cd97xd6cax`, a shorter id, another channel or a subagent;
+  - precedence in a real run, including a field falling back to the agent override;
+  - ten validation rejects.
+
 ## December 1, 2026 · Photon direct-message routing
 
 Owner Codex. The community routing policy had no Photon origin. Enroll the allowlisted project in the gateway and router console after the code deploys. Verify a real sender receives a model response. Restore both configuration backups to withdraw the origin.
