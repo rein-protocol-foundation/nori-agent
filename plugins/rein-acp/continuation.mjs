@@ -8,6 +8,21 @@ import { createWaker, isHeartbeatWake } from './waker.mjs';
 import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED } from './run-control.mjs';
 
+// #380: a model sometimes double-escapes newlines in finalReply, and Slack then shows literal "\n".
+// Only a reply with no real line break and clear markdown structure (an escaped blank line, or an
+// escaped line break before a list or heading marker) is rewritten, so a one-line answer that
+// mentions `C:\new`, `\nabla`, a JSON string or a regex stays intact. An even run of backslashes is
+// an escaped backslash, not a line break. Inline code is kept; a fence that opens with an escaped
+// line break was escaped with everything else and is restored too.
+const ESCAPED_BREAK = /(?<!\\)((?:\\\\)*)\\(?:r\\)?n/g;
+const ESCAPED_STRUCTURE = /(?<!\\)(?:\\\\)*\\n(?:\\r)?(?:\\n|\s*(?:[-*•>#]|\d{1,3}[.)])\s)/;
+export function unescapeFinalReply(text) {
+  if (typeof text !== 'string' || /[\r\n]/.test(text) || !ESCAPED_STRUCTURE.test(text)) return text;
+  const restore = part => part.replace(ESCAPED_BREAK, '$1\n');
+  return text.split(/(```[\s\S]*?```|`[^`]*`)/).map((part, index) =>
+    index % 2 === 0 || /^```[\w+-]*\\n/.test(part) ? restore(part) : part).join('');
+}
+
 const CONTROLLER = FLOW_CONTROLLER;
 const observerConflict = Symbol('continuationObserverConflict');
 const terminalRun = status => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(status);
@@ -271,7 +286,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   async function submitReport(flow, state, mode, task, args, reviewRun) {
     if (!reportTransport) return persist(flow, state, mode, task);
     if (!string(args.finalReply)) throw Error('rein_slack_final_reply_required: supply the complete user-facing answer in finalReply.');
-    state.slackReport = { id: randomUUID(), createdAt: clock(), text: args.finalReply.trim(),
+    const text = unescapeFinalReply(args.finalReply.trim()).trim();
+    if (!string(text)) throw Error('rein_slack_final_reply_required: supply the complete user-facing answer in finalReply.');
+    if (text !== args.finalReply.trim()) logger?.info?.(`Continuation ${flow.flowId} finalReply: escaped line breaks restored`);
+    state.slackReport = { id: randomUUID(), createdAt: clock(), text,
       thread: flow.requesterOrigin.threadId || null, reviewRun, terminalPhase: state.phase, outcome: mode };
     state.phase = 'awaiting_slack_receipt';
     flow = await persist(flow, state, 'setWaiting', task);

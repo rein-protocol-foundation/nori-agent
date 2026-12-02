@@ -1,8 +1,8 @@
 # Nori-Agent development, verification and deployment record
 
-## December 1, 2026 (PST) · Preserve the cron diagnosis in the selected Slack answer
+## December 1, 2026 (PST) · Escaped line breaks in a continuation report (#380 F2)
 
-US14/US15, owner Codex. An authorized cron inspection marks its tool details with the current run. The native finalization hook renders those receipts alongside the selected final answer and leaves follow-up work and delivery to OpenClaw. Reverting the plugin change restores the old presentation. Live thread verification follows the merge-triggered deployment.
+#380 (tracking #265), owner Claude Opus 5.5. **PR #384 open, not deployed.** On 2026-12-01 at 20:01:24 PST the development channel's report was delivered, but every line break showed as a literal `\n`, because the model escaped them twice in `finalReply`. rein-acp now restores real line breaks before storing and posting the report, but only when the text has none of its own and its escaped breaks show markdown structure. Paths, LaTeX, JSON strings, regexes and inline code stay as written; a fence escaped with the rest is restored. Tests: `tests/task-continuation.test.mjs` replays the incident text through the Slack report path and covers those cases. An independent Opus 5.5 High review found nothing blocking; its points (escaped fences, the structure gate, escaped backslashes, trimming) were fixed before merge.
 
 ## December 1, 2026 (PST) · Refused input, stop cutoff and delivery target on OpenClaw 2026.11.13 (#330)
 
@@ -958,6 +958,10 @@ Owner: Codex. Added bilingual contribution rules, a map of all 12 plugin and sha
 Separated maintainer guides from Agent requirements, verification and reference. Archived material retains its audience. Scaffold CI checks the 2,500-word limit on human-facing pages.
 
 Human guides and archived human material now use the human directories. The word limit also covers root Markdown. The original Foundation blueprint remains hash-verified in the archive.
+
+## December 1, 2026 (PST) · Preserve the cron diagnosis in the selected Slack answer
+
+US14/US15, owner Codex. An authorized cron inspection marks its tool details with the current run. The native finalization hook renders those receipts alongside the selected final answer and leaves follow-up work and delivery to OpenClaw. Reverting the plugin change restores the old presentation. Live thread verification follows the merge-triggered deployment.
 
 ## November 25, 2026 · Development-channel cron diagnosis
 
