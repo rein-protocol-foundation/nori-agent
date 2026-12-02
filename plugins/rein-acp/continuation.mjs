@@ -8,6 +8,16 @@ import { createWaker, isHeartbeatWake } from './waker.mjs';
 import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED } from './run-control.mjs';
 
+// #380: a model sometimes double-escapes newlines in finalReply, and Slack then shows literal "\\n".
+// Only a reply with no real line break at all is rewritten, and inline or fenced code is kept as
+// written, so an answer that shows `\\n` in code stays intact.
+export function unescapeFinalReply(text) {
+  if (typeof text !== 'string' || /[\r\n]/.test(text) || !text.includes('\\n')) return text;
+  return text.split(/(```[\s\S]*?```|`[^`]*`)/).map((part, index) =>
+    index % 2 ? part : part.replace(/\\r\\n|\\n/g, '\n')).join('');
+}
+
+
 const CONTROLLER = FLOW_CONTROLLER;
 const observerConflict = Symbol('continuationObserverConflict');
 const terminalRun = status => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(status);
@@ -271,7 +281,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
   async function submitReport(flow, state, mode, task, args, reviewRun) {
     if (!reportTransport) return persist(flow, state, mode, task);
     if (!string(args.finalReply)) throw Error('rein_slack_final_reply_required: supply the complete user-facing answer in finalReply.');
-    state.slackReport = { id: randomUUID(), createdAt: clock(), text: args.finalReply.trim(),
+    const text = unescapeFinalReply(args.finalReply.trim());
+    if (text !== args.finalReply.trim()) logger?.info?.(`Continuation ${flow.flowId} finalReply: escaped line breaks restored`);
+    state.slackReport = { id: randomUUID(), createdAt: clock(), text,
       thread: flow.requesterOrigin.threadId || null, reviewRun, terminalPhase: state.phase, outcome: mode };
     state.phase = 'awaiting_slack_receipt';
     flow = await persist(flow, state, 'setWaiting', task);

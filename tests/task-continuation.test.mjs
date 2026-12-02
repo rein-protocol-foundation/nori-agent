@@ -1,6 +1,6 @@
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
-import { createTaskContinuation } from '../plugins/rein-acp/continuation.mjs';
+import { createTaskContinuation, unescapeFinalReply } from '../plugins/rein-acp/continuation.mjs';
 import { link, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1643,6 +1643,28 @@ test('review finishes with a Slack receipt for the original thread', async () =>
   assert.equal(sends.length, 1);
   assert.equal(sends[0].text, review.finalReply);
   assert.deepEqual(done.delivery, { channel: src.chatId, thread: origin.threadId, ts: '12.123' });
+});
+
+test('#380: a finalReply with only escaped line breaks reaches Slack with real ones; code and real line breaks are kept', async () => {
+  // The 2026-12-01 report: every line break arrived as a literal backslash-n, with inline code in the text.
+  const incident = '已在本地排查已生成的 Token 消耗报告：\\n\\n1. **本地未发现报告**：检索了工作区。\\n2. **原因**：任务（`nori-daily-agent-receipt`）每天运行。\\r\\n结束。';
+  assert.equal(unescapeFinalReply(incident),
+    '已在本地排查已生成的 Token 消耗报告：\n\n1. **本地未发现报告**：检索了工作区。\n2. **原因**：任务（`nori-daily-agent-receipt`）每天运行。\n结束。');
+  for (const kept of [
+    'Split lines with `\\n` in JavaScript.',                 // inline code that shows the escape
+    'Run:\\n```\nprintf "a\\nb"\n```',                         // has a real line break: left alone
+    'Line one\nLine two mentions \\n literally.',              // real line breaks: left alone
+    'No escapes at all.',
+  ]) assert.equal(unescapeFinalReply(kept), kept, kept);
+  assert.equal(unescapeFinalReply('Before\\n```js\nx\\n```\\nafter'), 'Before\\n```js\nx\\n```\\nafter', 'a fenced block makes the text multi-line');
+  assert.equal(unescapeFinalReply('A\\n`code\\n`\\nB'), 'A\n`code\\n`\nB', 'escapes inside inline code stay');
+  const sends = [];
+  const { f, review } = await reviewedSlackFlow({ post: async args => { sends.push(args); return { ts: '12.124' }; } });
+  const done = await f.call({ ...review, finalReply: incident });
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].text, unescapeFinalReply(incident), 'Slack receives real line breaks');
+  assert.ok(!sends[0].text.includes('\\n'));
+  assert.equal(done.slackReport?.text ?? f.flows.get(done.flowId).slackReport.text, sends[0].text, 'the stored report matches what was sent, so a retry resends the same text');
 });
 
 test('restart reconciles a lost thread acknowledgement without sending the report again', async () => {

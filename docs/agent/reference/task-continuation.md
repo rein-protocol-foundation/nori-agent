@@ -634,6 +634,11 @@ before posting. A successful review stays waiting until Slack returns a channel
 and message timestamp, or the controller finds the matching bot message in Slack.
 A blocked review keeps its blocked outcome after the report is delivered.
 
+A `finalReply` that contains no real line break but does contain escaped ones (a literal
+backslash-`n`, as a model sometimes writes) is stored and posted with real line breaks (#380).
+Inline and fenced code are left as written, and a reply that already has a real line break is
+never changed, so an answer that shows `\n` in code stays intact.
+
 On an explicit thread rejection the controller saves a top-level route for the
 same channel before posting. A timeout leaves the attempted route and UUID in
 the Flow. Startup and periodic reconciliation read Slack replies or channel
