@@ -1,5 +1,22 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Stalled-turn recovery after a stop cutoff (#330 follow-up to #368)
+
+#330 follow-up, owner Claude Opus 5.5. **Draft PR against `main`, after #368 merged (`8f1caca`); not merged or deployed.** It restores the stalled-turn recovery handling that the final review of `d9f2f94` split out of #368, with that review's fix. The upstream request for a veto hook is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
+- **Restored:**
+  - a dedicated `stalled-turn-recovery` run of a stalled cancelled turn is cancelled. Its source must be the session's most recently started run, cancelled, with no notice delivered, unused, of the recovery's sender, and within 60 min of ending; a senderless recovery fails closed;
+  - the handoff counter-instruction;
+  - the recovery's reply enforcement;
+  - the tests.
+- **B-1, fixed:** the source is matched first. Only a same-sender record dispatched after the source ended exempts the recovery; a record steered into the source itself doesn't. With no known end, the recovery is cancelled. Tested in notice and silent mode.
+- **Documented:**
+  - the queued variant of A2 is a fail-closed wrong cancel;
+  - the ordering race isn't reachable under the default queue modes, because a new message is enqueued behind the front-queued recovery. Under `interrupt` or a reset it is a fail-open limit.
+
+Rebased onto `main` `b7eca87` on 2026-12-02 (#383–#386, #391–#393). The rein-acp changes since `8f1caca` leave the stop cutoff's ordering intact. The stop-cutoff block comes first in `before_tool_call`, `before_prompt_build` and `reply_payload_sending`, ahead of the new cron-receipt reply and the self-status and scheduler read admissions. A cancelled or recovery-cancelled turn can therefore neither use `rein_self_status`, scheduler list/status or `cron_diagnosis`, nor get a cron receipt prepended to its notice. None of the changes adds a human-shaped, collected or `stalled-turn-recovery` turn kind. C1 gained a variant with a stalled cancelled source, and A2 a counterfactual, so both exercise the B-1 rule rather than passing because no source exists.
+
+Checks: 2026-12-02 02:20–02:23 PST, OpenClaw v2026.11.13, pin `4325eea`. `pnpm check` passed. `pnpm test`: 2270 tests, 2238 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs`: 34 tests.
+
 ## December 1, 2026 (PST) · Native reply formatting
 
 SA2, owner Codex. The three native adapters retain delivery ownership. The outgoing formatter uses positional CommonMark/GFM parsing so a serialized paragraph marker can be corrected without unescaping a code example. Managed reports use Slack's Markdown field. Local fixtures cover incoming configuration overrides, outgoing text, native card construction and receipt identity. Pinned plugin inspection reports the formatter loaded with one message hook. Existing profiles can be migrated using a separately generated candidate. Production rollout and client acceptance are pending. [Configuration and rollback](../reference/reply-presentation.md)
