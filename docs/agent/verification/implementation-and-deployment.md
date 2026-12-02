@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Community event guidance
+
+R01 / UC09 · Owner Codex. Updated both community and social media roadmaps, onboarding references, the community workspace template and the shared operations skill. The public reply evaluator defaults to the revised event questions. Local scaffold checks and 40 focused tests passed. Production rollout and live acceptance are pending. [Evidence](acceptance-evidence.md#community-event-formats)
+
 ## December 1, 2026 (PST) · Super Agent self-status in the development channel (#380)
 
 #380 (tracking #265), owner Claude Opus 5.5. **PR open, not deployed.**
