@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRouter } from '../plugins/rein-router/runtime.mjs';
 import { validateRouterConfig, buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
 import { mergeRouterFragment } from '../plugins/rein-router/catalog-sync.mjs';
 import { createToolCallIdAliases, aliasAssistantMessage, restoreToolCallIdsInPayload,
   TOOL_CALL_ID_PASSTHROUGH_MAX } from '../plugins/rein-router/tool-call-ids.mjs';
-import { RUN_BUDGET_DEFAULTS, isToolFrameworkError, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
+import { LIMIT_FIELDS, LIMIT_RANGES, RUN_BUDGET_DEFAULTS, RUN_BUDGET_OFF, isToolFrameworkError, sessionOverrideFor, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
 
 // OpenClaw caps nested tool activity correlation ids (parentToolCallId) at 1,024 chars.
 const OPENCLAW_CORRELATION_ID_MAX = 1024;
@@ -132,7 +133,7 @@ test('run budget config: defaults, per-agent overrides and strict validation', (
   assert.equal(custom.maxToolCalls, 40);
   assert.deepEqual(custom.agents['nori-development'], { maxToolCalls: 200, maxPromptTokens: 8_000_000 });
   assert.equal(validateRunBudget({ enabled: false }).enabled, false);
-  for (const bad of [{ maxToolCalls: 0 }, { maxPromptTokens: 5 }, { finalModelCalls: 9 }, { unknown: 1 },
+  for (const bad of [{ maxToolCalls: null }, { maxPromptTokens: 5 }, { finalModelCalls: 9 }, { unknown: 1 },
     { agents: { 'Bad Agent': {} } }, { agents: { main: { enabled: false } } }, { enabled: 'yes' }, []])
     assert.throws(() => validateRunBudget(bad), /router_config_invalid/);
   assert.throws(() => validateRouterConfig(config({ runBudget: { maxToolCalls: -1 } })), /runBudget/);
@@ -147,10 +148,10 @@ test('tool-framework errors are schema rejections, not ordinary tool failures', 
 });
 
 // Drive the router hooks the way OpenClaw does for one run: model call -> tool calls -> model call ...
-function harness(c = config(), runId = 'r1') {
+function harness(c = config(), runId = 'r1', extra = {}) {
   const observed = [];
   const r = makeRouter(c, observed);
-  assert.equal(r.beforeAgentRun({}, ctx({ runId })).outcome, 'pass');
+  assert.equal(r.beforeAgentRun({}, ctx({ runId, ...extra })).outcome, 'pass');
   let modelCalls = 0;
   const wrapped = r.wrapStreamFn({ agentId: 'main', streamFn: async () => {
     modelCalls++;
@@ -160,8 +161,8 @@ function harness(c = config(), runId = 'r1') {
   } });
   const callModel = async () => drain(await wrapped(model, { payload: { messages: [] } }, { apiKey: KEY, sessionId: 's1' }));
   const callTool = async (toolName = 'exec', error) => {
-    const blocked = await r.beforeToolCall({ toolName, params: {} }, ctx({ runId }));
-    if (!blocked) r.afterToolCall({ toolName, params: {}, runId, ...(error ? { error } : {}) }, ctx({ runId }));
+    const blocked = await r.beforeToolCall({ toolName, params: {} }, ctx({ runId, ...extra }));
+    if (!blocked) r.afterToolCall({ toolName, params: {}, runId, ...(error ? { error } : {}) }, ctx({ runId, ...extra }));
     return blocked;
   };
   return { r, observed, callModel, callTool, modelCalls: () => modelCalls };
@@ -299,14 +300,129 @@ test('limits are per run and per agent; disabled budget and auxiliary completion
   assert.equal(auxCalls, 1, 'compaction and other auxiliary completions still run');
 });
 
+test('session-key prefix overrides: exact or followed by ":", longest match, never a look-alike', () => {
+  const DEV = 'agent:main:slack:channel:c0cd97xd6ca';
+  const c = validateRunBudget({ maxToolCalls: 30, sessions: { [DEV]: { maxToolCalls: 80 }, [`${DEV}:thread:1.1`]: { maxToolCalls: 5 },
+    'Agent:Main:Slack:Channel:CUPPER001': { maxToolCalls: 7 } } });
+  assert.equal(sessionOverrideFor(c.sessions, DEV).maxToolCalls, 80, 'exact key');
+  assert.equal(sessionOverrideFor(c.sessions, `${DEV}:thread:1796150463.556519`).maxToolCalls, 80, 'prefix followed by ":"');
+  assert.equal(sessionOverrideFor(c.sessions, `${DEV}:thread:1.1`).maxToolCalls, 5, 'the longest matching prefix wins');
+  assert.equal(sessionOverrideFor(c.sessions, 'AGENT:MAIN:SLACK:CHANNEL:C0CD97XD6CA').maxToolCalls, 80, 'case-insensitive');
+  assert.equal(sessionOverrideFor(c.sessions, 'agent:main:slack:channel:cupper001').maxToolCalls, 7, 'configured keys are normalized to lower case');
+  for (const other of [`${DEV}x`, `${DEV}X:thread:1`, `${DEV}_2`, 'agent:main:slack:channel:c0cd97xd6c', 'agent:main:subagent:abc', 'agent:main:slack:channel:c0c4l0yn814', '', undefined])
+    assert.equal(sessionOverrideFor(c.sessions, other), undefined, String(other));
+  assert.equal(validateRunBudget({}).sessions, undefined, 'omitted stays omitted');
+  for (const bad of [{ sessions: [] }, { sessions: { 'main:slack': {} } }, { sessions: { 'agent:main': {} } }, { sessions: { [`${DEV}:`]: {} } },
+    { sessions: { 'agent:main:slack channel': {} } }, { sessions: { [` ${DEV}`]: {} } }, { sessions: { [DEV]: { maxToolCalls: null } } },
+    { sessions: { [DEV]: { agents: {} } } }, { sessions: { [DEV]: {}, [DEV.toUpperCase()]: {} } },
+    { sessions: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`agent:main:x:${i}`, {}])) }])
+    assert.throws(() => validateRunBudget(bad), /router_config_invalid: runBudget\.sessions/, JSON.stringify(bad).slice(0, 80));
+});
+
+test('precedence is session override > agent override > defaults, per field', async () => {
+  const DEV = 'agent:main:slack:channel:c0cd97xd6ca';
+  const runBudget = { maxToolCalls: 3, maxConsecutiveExecRead: 2, agents: { main: { maxToolCalls: 4, maxConsecutiveExecRead: 3 } },
+    sessions: { [DEV]: { maxToolCalls: 8 } } };
+  const allowedIn = async sessionKey => {
+    const h = harness(config({ runBudget: { ...runBudget, finalModelCalls: 1 } }), 'r1', sessionKey ? { sessionKey } : {});
+    let allowed = 0;
+    for (const name of Array(12).fill(0).map((_, i) => i % 2 ? 'web_fetch' : 'exec')) { await h.callModel(); if (!await h.callTool(name)) allowed++; }
+    return allowed;
+  };
+  assert.equal(await allowedIn(`${DEV}:thread:1.1`), 8, 'the session override raises maxToolCalls for the development channel thread');
+  assert.equal(await allowedIn(DEV), 8, 'and for its channel session');
+  assert.equal(await allowedIn('agent:main:slack:channel:c0c4l0yn814'), 4, 'other channels keep the agent override');
+  assert.equal(await allowedIn(`${DEV}x`), 4, 'a look-alike channel id does not match');
+  assert.equal(await allowedIn('agent:main:subagent:abc'), 4, 'a subagent child does not inherit the parent channel override');
+  // Fields the session override leaves out come from the agent override: the streak limit stays 3 there.
+  const h = harness(config({ runBudget: { ...runBudget, maxToolCalls: 100, sessions: { [DEV]: { maxToolCalls: 100 } } } }), 'r1', { sessionKey: DEV });
+  let allowed = 0;
+  for (let step = 0; step < 6; step++) { await h.callModel(); if (!await h.callTool('exec')) allowed++; }
+  assert.equal(allowed, 3, 'maxConsecutiveExecRead falls back to the agent override');
+  // Only the longest matching prefix applies; its missing fields never come from a shorter prefix.
+  const nested = validateRunBudget({ sessions: { [DEV]: { maxToolCalls: 80 }, [`${DEV}:thread:1.1`]: {} } });
+  assert.deepEqual(sessionOverrideFor(nested.sessions, `${DEV}:thread:1.1`), {}, 'an empty thread entry hides the channel entry');
+});
+
+test('0 is the one off value for the three count limits, at every layer; null and a zero token cap are invalid', () => {
+  assert.equal(RUN_BUDGET_OFF, 0);
+  const COUNTS = ['maxToolCalls', 'toolCallsAfterToolFrameworkError', 'maxConsecutiveExecRead'];
+  const off = Object.fromEntries(COUNTS.map(field => [field, 0]));
+  const DEV = 'agent:main:slack:channel:c0cd97xd6ca';
+  const v = validateRunBudget({ ...off, agents: { main: off }, sessions: { [DEV]: { ...off, maxPromptTokens: 20_000_000 } } });
+  for (const field of COUNTS) assert.deepEqual([v[field], v.agents.main[field], v.sessions[DEV][field]], [0, 0, 0], field);
+  const layers = value => [{ [value[0]]: value[1] }, { agents: { main: { [value[0]]: value[1] } } }, { sessions: { [DEV]: { [value[0]]: value[1] } } }];
+  for (const field of [...COUNTS, 'maxPromptTokens'])
+    for (const bad of [...layers([field, null]), ...layers([field, -1]), ...layers([field, 0.5])])
+      assert.throws(() => validateRunBudget(bad), /router_config_invalid/, `${field} ${JSON.stringify(bad)}`);
+  for (const bad of layers(['maxPromptTokens', 0])) assert.throws(() => validateRunBudget(bad), /router_config_invalid/, 'the token cap has no off value');
+});
+
+test('count limits set to 0 never trip at the defaults, agent or session layer; the token cap and the final call still apply', async () => {
+  const DEV = 'agent:main:slack:channel:c0cd97xd6ca';
+  const off = { maxToolCalls: 0, toolCallsAfterToolFrameworkError: 0, maxConsecutiveExecRead: 0 };
+  const strict = { maxToolCalls: 3, toolCallsAfterToolFrameworkError: 1, maxConsecutiveExecRead: 2 };
+  const incident = '[{"code":"too_big","maximum":1024,"path":["details","parentToolCallId"],"message":"Too big: expected string to have <=1024 characters"}]';
+  const cases = {
+    defaults: { runBudget: { ...off, maxPromptTokens: 20_000_000 } },
+    agent: { runBudget: { ...strict, maxPromptTokens: 20_000_000, agents: { main: off } } },
+    // The planned live shape: main keeps its strict budget, the development channel only a token cap.
+    session: { runBudget: { ...strict, maxPromptTokens: 1_500_000, agents: { main: strict }, sessions: { [DEV]: { ...off, maxPromptTokens: 20_000_000 } } } },
+  };
+  for (const [layer, overrides] of Object.entries(cases)) {
+    const h = harness(config(overrides), 'r1', { sessionKey: `${DEV}:thread:1.1` });
+    await h.callModel();
+    assert.equal(await h.callTool('tool_call', incident), undefined, layer);
+    assert.ok(h.observed.some(entry => entry.event === 'tool-framework-error'), `${layer}: the schema error was recorded`);
+    let allowed = 0, firstBlock, exhaustedAt, final;
+    for (let step = 0; step < 400; step++) {
+      ({ final } = await h.callModel());
+      if (final.stopReason === 'stop') break;
+      const blocked = await h.callTool('exec');
+      if (blocked) { firstBlock ??= blocked; exhaustedAt ??= h.modelCalls(); } else allowed++;
+    }
+    assert.ok(allowed > 100, `${layer}: ${allowed} exec calls in a row after a schema error`);
+    assert.match(firstBlock.blockReason, /per-request token limit/, layer);
+    assert.deepEqual(h.observed.filter(entry => entry.event === 'exhausted').map(entry => entry.reason), ['prompt-tokens'], layer);
+    assert.equal(h.modelCalls(), exhaustedAt + RUN_BUDGET_DEFAULTS.finalModelCalls, `${layer}: one final model call, then the local stop`);
+    assert.match(final.content[0].text, /stopped working on this request/, layer);
+  }
+  // A lower layer can turn each limit back on: session N over agent 0 over defaults 0.
+  const reenabled = async (field, value, steps) => {
+    const h = harness(config({ runBudget: { ...off, agents: { main: off }, sessions: { [DEV]: { [field]: value } } } }), 'r1', { sessionKey: DEV });
+    await h.callModel();
+    await h.callTool('tool_call', incident);
+    let allowed = 0, blocked;
+    for (const name of steps) { await h.callModel(); blocked = await h.callTool(name); if (blocked) break; allowed++; }
+    return { allowed, reason: h.observed.find(entry => entry.event === 'exhausted')?.reason };
+  };
+  assert.deepEqual(await reenabled('maxToolCalls', 3, Array(8).fill('web_fetch')), { allowed: 2, reason: 'tool-calls' }, 'the schema-error call counted as the first');
+  assert.deepEqual(await reenabled('toolCallsAfterToolFrameworkError', 2, Array(8).fill('web_fetch')), { allowed: 2, reason: 'tool-framework-error' });
+  assert.deepEqual(await reenabled('maxConsecutiveExecRead', 3, Array(8).fill('exec')), { allowed: 3, reason: 'exec-read-streak' });
+});
+
+test('the manifest schema and the runtime accept the same range for every limit at every layer', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../plugins/rein-router/openclaw.plugin.json', import.meta.url), 'utf8'));
+  const budget = manifest.configSchema.properties.runBudget.properties;
+  const layers = { defaults: budget, agents: budget.agents.additionalProperties.properties, sessions: budget.sessions.additionalProperties.properties };
+  for (const [layer, properties] of Object.entries(layers)) {
+    assert.deepEqual(Object.keys(properties).filter(key => LIMIT_FIELDS.includes(key)).sort(), [...LIMIT_FIELDS].sort(), layer);
+    for (const field of LIMIT_FIELDS)
+      assert.deepEqual([properties[field].type, properties[field].minimum, properties[field].maximum], ['integer', ...LIMIT_RANGES[field]], `${layer}.${field}`);
+  }
+});
+
 test('Router Console publication keeps the host runBudget and its omission', () => {
   const fragment = () => buildOpenClawFragment(config(), '/fixture/router');
   const host = buildOpenClawFragment(config(), '/fixture/router');
   host.plugins.entries['rein-router'].config = { ...config(),
-    runBudget: { agents: { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } } } };
+    runBudget: { agents: { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } },
+      sessions: { 'Agent:Main:Slack:Channel:C0CD97XD6CA': { maxToolCalls: 80, maxConsecutiveExecRead: 40 } } } };
   const merged = mergeRouterFragment(host, fragment(), { pluginPath: '/fixture/router' });
   assert.deepEqual(merged.plugins.entries['rein-router'].config.runBudget.agents,
     { 'nori-development': { maxToolCalls: 160, maxPromptTokens: 8_000_000 } });
+  assert.deepEqual(merged.plugins.entries['rein-router'].config.runBudget.sessions,
+    { 'agent:main:slack:channel:c0cd97xd6ca': { maxToolCalls: 80, maxConsecutiveExecRead: 40 } }, 'sessions survive publication, keys lowercased');
   const bare = buildOpenClawFragment(config(), '/fixture/router');
   bare.plugins.entries['rein-router'].config = config();
   const omitted = mergeRouterFragment(bare, fragment(), { pluginPath: '/fixture/router' });

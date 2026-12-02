@@ -5,15 +5,20 @@ import { isDispatchEnvelope } from './tool-search-dispatch.mjs';
 // tool failure with dozens of distinct exec calls passes it while the prompt
 // grows each step. On 2026-11-30 one Slack turn made 67 calls and used 7.95M
 // tokens that way. These limits are per run (one inbound message / task turn),
-// never per session, and every limit can be raised per agent.
+// never per session, and every limit can be set per agent or per session-key prefix.
+//
+// The three count limits (maxToolCalls, toolCallsAfterToolFrameworkError, maxConsecutiveExecRead)
+// take 0 as their one "off" value, at every layer (defaults, agents, sessions); null is invalid.
+// maxPromptTokens cannot be turned off short of `enabled: false`.
+export const RUN_BUDGET_OFF = 0;
 export const RUN_BUDGET_DEFAULTS = Object.freeze({
   enabled: true,
-  // A tool call is admitted only while the run has made fewer than this many.
+  // A tool call is admitted only while the run has made fewer than this many; 0 disables.
   maxToolCalls: 80,
   // Prompt tokens (input + cache read + cache write) summed over the run's model calls.
   maxPromptTokens: 4_000_000,
   // After a compact-catalog or tool-schema failure, this many more tool calls are
-  // allowed (enough to retry or pick another tool), then the run must answer.
+  // allowed (enough to retry or pick another tool), then the run must answer; 0 disables.
   toolCallsAfterToolFrameworkError: 6,
   // Model calls still allowed after a limit trips, so the model can tell the user.
   finalModelCalls: 1,
@@ -28,10 +33,15 @@ export const RUN_BUDGET_DEFAULTS = Object.freeze({
 const EXEC_READ_TOOLS = new Set(['exec', 'read', 'ls', 'process']);
 const isProcessWait = event => event?.toolName === 'process' && ['poll', 'log'].includes(event?.params?.action);
 
-const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls', 'maxConsecutiveExecRead'];
-const LIMIT_RANGES = { maxToolCalls: [1, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
+export const LIMIT_FIELDS = ['maxToolCalls', 'maxPromptTokens', 'toolCallsAfterToolFrameworkError', 'finalModelCalls', 'maxConsecutiveExecRead'];
+export const LIMIT_RANGES = { maxToolCalls: [0, 10_000], maxPromptTokens: [10_000, 1_000_000_000],
   toolCallsAfterToolFrameworkError: [0, 10_000], finalModelCalls: [0, 3], maxConsecutiveExecRead: [0, 10_000] };
 const AGENT_ID = /^[a-z][a-z0-9_-]*$/;
+// A session-key prefix: `agent:<agentId>:` followed by segments, no whitespace or trailing `:`.
+// It matches the exact key or any key that continues with `:` (threads, sub-scopes), case-insensitively,
+// like rein-host-guard's `exemptSessionKeys`.
+const SESSION_PREFIX = /^agent:[a-z][a-z0-9_-]*(?::[^\s:]+)+$/;
+const MAX_SESSION_OVERRIDES = 64;
 
 // Argument/result schema rejections from OpenClaw's tool framework (zod or TypeBox).
 const SCHEMA_ERROR = /"code"\s*:\s*"(?:too_big|too_small|invalid_type|invalid_union|unrecognized_keys|invalid_format)"|\bToo (?:big|small): expected\b|\bValidation failed for tool\b|\bInvalid tool (?:arguments|parameters)\b/;
@@ -64,7 +74,7 @@ function limits(raw, field, base) {
 /** Normalize `runBudget`; absent means enabled with the defaults above. */
 export function validateRunBudget(raw) {
   if (raw === undefined) return { ...RUN_BUDGET_DEFAULTS, agents: {} };
-  plainObject(raw, 'runBudget', ['enabled', ...LIMIT_FIELDS, 'agents']);
+  plainObject(raw, 'runBudget', ['enabled', ...LIMIT_FIELDS, 'agents', 'sessions']);
   if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') invalid('runBudget.enabled');
   const base = limits(raw, 'runBudget', RUN_BUDGET_DEFAULTS);
   const agents = {};
@@ -76,7 +86,30 @@ export function validateRunBudget(raw) {
       agents[agentId] = limits(entry, `runBudget.agents.${agentId}`, {});
     }
   }
-  return { ...base, enabled: raw.enabled ?? true, agents };
+  const sessions = {};
+  if (raw.sessions !== undefined) {
+    if (!raw.sessions || typeof raw.sessions !== 'object' || Array.isArray(raw.sessions) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(raw.sessions)) ||
+        Object.keys(raw.sessions).length > MAX_SESSION_OVERRIDES) invalid('runBudget.sessions');
+    for (const [key, entry] of Object.entries(raw.sessions)) {
+      const prefix = key.trim().toLowerCase();
+      if (prefix !== key.toLowerCase() || prefix.length > 512 || !SESSION_PREFIX.test(prefix) || Object.hasOwn(sessions, prefix))
+        invalid('runBudget.sessions');
+      plainObject(entry, 'runBudget.sessions', LIMIT_FIELDS);
+      sessions[prefix] = limits(entry, 'runBudget.sessions', {});
+    }
+  }
+  return { ...base, enabled: raw.enabled ?? true, agents, ...(raw.sessions !== undefined ? { sessions } : {}) };
+}
+
+/** The longest configured session prefix that equals `sessionKey` or is followed by `:` in it. */
+export function sessionOverrideFor(sessions, sessionKey) {
+  const key = typeof sessionKey === 'string' ? sessionKey.trim().toLowerCase() : '';
+  if (!key || !sessions) return undefined;
+  let best;
+  for (const prefix of Object.keys(sessions))
+    if ((key === prefix || key.startsWith(prefix + ':')) && (!best || prefix.length > best.length)) best = prefix;
+  return best === undefined ? undefined : sessions[best];
 }
 
 /** A thrown tool error that OpenClaw's schema validation produced, not the tool's own failure. */
@@ -103,7 +136,10 @@ export function budgetBlockReason(reason, budget) {
 
 /** Per-run counters live on the router's run record and are dropped with it. */
 export function createRunBudget(config, { observe = () => {}, onExhausted = () => {} } = {}) {
-  const limitsFor = agentId => ({ ...config, ...(config.agents?.[agentId] ?? {}) });
+  // Precedence: session override > agent override > defaults. The run record keeps the first
+  // session key it sees (markRun), so a run never switches limits once its key is known.
+  const limitsFor = run => ({ ...config, ...(config.agents?.[run.agentId] ?? {}),
+    ...(sessionOverrideFor(config.sessions, run.sessionKey) ?? {}) });
   const createState = () => ({ toolCalls: 0, promptTokens: 0, modelCalls: 0, pendingDispatches: 0,
     frameworkErrorAt: undefined, execReadStreak: 0, exhausted: undefined, finalCallsUsed: 0, stopped: false });
   const state = run => run.budget ??= createState();
@@ -122,15 +158,15 @@ export function createRunBudget(config, { observe = () => {}, onExhausted = () =
     /** before_tool_call: returns a block result once a limit has tripped. */
     beforeToolCall(run, event) {
       if (!config.enabled || !run) return undefined;
-      const budget = state(run), limit = limitsFor(run.agentId);
+      const budget = state(run), limit = limitsFor(run);
       if (!budget.exhausted) {
-        if (budget.toolCalls >= limit.maxToolCalls) exhaust(run, 'tool-calls');
-        else if (budget.frameworkErrorAt !== undefined &&
+        if (limit.maxToolCalls !== RUN_BUDGET_OFF && budget.toolCalls >= limit.maxToolCalls) exhaust(run, 'tool-calls');
+        else if (limit.toolCallsAfterToolFrameworkError !== RUN_BUDGET_OFF && budget.frameworkErrorAt !== undefined &&
           budget.toolCalls - budget.frameworkErrorAt >= limit.toolCallsAfterToolFrameworkError) exhaust(run, 'tool-framework-error');
         // The dispatch envelope and process waits are neutral; a dispatch's catalog target passes this hook by name.
         else if (!isDispatchEnvelope(event) && !isProcessWait(event)) {
           if (EXEC_READ_TOOLS.has(event?.toolName)) {
-            if (limit.maxConsecutiveExecRead > 0 && budget.execReadStreak >= limit.maxConsecutiveExecRead) exhaust(run, 'exec-read-streak');
+            if (limit.maxConsecutiveExecRead !== RUN_BUDGET_OFF && budget.execReadStreak >= limit.maxConsecutiveExecRead) exhaust(run, 'exec-read-streak');
             else budget.execReadStreak++;
           } else budget.execReadStreak = 0;
         }
@@ -166,13 +202,13 @@ export function createRunBudget(config, { observe = () => {}, onExhausted = () =
       const tokens = ['input', 'cacheRead', 'cacheWrite'].reduce((sum, key) =>
         sum + (Number.isSafeInteger(usage?.[key]) && usage[key] > 0 ? usage[key] : 0), 0);
       budget.promptTokens += tokens;
-      if (budget.promptTokens >= limitsFor(run.agentId).maxPromptTokens) exhaust(run, 'prompt-tokens');
+      if (budget.promptTokens >= limitsFor(run).maxPromptTokens) exhaust(run, 'prompt-tokens');
     },
     /** Before each model call: `undefined` admits it, a string is the reason to stop instead. */
     admitModelCall(run) {
       if (!config.enabled || !run) return undefined;
       const budget = state(run);
-      if (budget.exhausted && (budget.stopped || budget.finalCallsUsed >= limitsFor(run.agentId).finalModelCalls)) {
+      if (budget.exhausted && (budget.stopped || budget.finalCallsUsed >= limitsFor(run).finalModelCalls)) {
         if (!budget.stopped) observe({ event: 'stopped', reason: budget.exhausted, agentId: run.agentId,
           toolCalls: budget.toolCalls, promptTokens: budget.promptTokens, modelCalls: budget.modelCalls });
         budget.stopped = true;

@@ -54,6 +54,17 @@ test('a run budget exhaustion reports the session to the hold, without logging i
   assert.ok(!JSON.stringify(observed).includes('channel:c1'), 'the log observation carries no session key');
 });
 
+test('a token-cap exhaustion with every count limit off still reports the session to the hold', () => {
+  const exhausted = [];
+  const budget = createRunBudget(validateRunBudget({ sessions: { 'agent:main:slack:channel:c1': {
+    maxPromptTokens: 10_000, maxToolCalls: 0, toolCallsAfterToolFrameworkError: 0, maxConsecutiveExecRead: 0 } } }),
+  { onExhausted: e => exhausted.push(e) });
+  const run = { agentId: 'main', sessionKey: 'agent:main:slack:channel:c1:thread:1.1' };
+  budget.recordModelResult(run, { usage: { input: 4_000, cacheRead: 6_000, cacheWrite: 0 } });
+  assert.deepEqual(exhausted, [{ sessionKey: 'agent:main:slack:channel:c1:thread:1.1', agentId: 'main', reason: 'prompt-tokens' }],
+    'cache reads count toward the cap, and the hold gets the session');
+});
+
 test('a corrupt holds file is logged by the gateway and refused by the operator CLI', t => {
   const dir = temp(t); const warnings = [];
   const holds = createRestartResumeHolds({ stateDir: dir, logger: { warn: m => warnings.push(m) } });

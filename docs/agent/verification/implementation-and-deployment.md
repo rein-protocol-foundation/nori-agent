@@ -1,5 +1,32 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Development channel per-run budget (#376)
+
+#376 (tracking #265), owner Claude Opus 5.5. **PR open, not deployed.** Owner decision: the development channel `C0CD97XD6CA` gets its own per-run budget, and `main`'s global budget (30 tool calls / 1.5M prompt tokens / exec-read streak 20) is not raised. The owner revised the values before merge: the channel keeps only a token cap and every count limit is turned off.
+- **Change:** rein-router `runBudget.sessions` adds overrides keyed by session-key prefix. A key matches exactly, or when followed by `:`, using the same rule as host-guard `exemptSessionKeys`. The longest prefix wins. Precedence per field is session > agent > defaults. See [Per-session overrides](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget).
+- **Off value:** `0` turns off each of the three count limits (`maxToolCalls`, `toolCallsAfterToolFrameworkError`, `maxConsecutiveExecRead`), with the same meaning in defaults, agent and session entries; `null` is rejected. `maxToolCalls` previously required at least 1. `toolCallsAfterToolFrameworkError: 0` previously meant "block the next tool call"; the live config never used it (read-only check, live sha `8dac86c3`, 12-01 PST). The token cap has no off value. Token-cap exhaustion still ends the run with `finalModelCalls`, then the local stop reply and the restart-resume hold.
+- **Planned live value:** `agent:main:slack:channel:c0cd97xd6ca` → `maxPromptTokens` 20,000,000 and `0` for the three count limits. The cap is the run's summed prompt tokens, including cache reads. ACP/Codex usage is not counted and has no per-run protection. Other channels, Lark, cron and subagents keep `main`'s budget. It will be written by a planned restart (stop → write → start) in a slot the coordinator assigns, then baseline, token-burn and wake checks.
+- **Known limitation:** a subagent's parent session is visible only to the `subagent_*` lifecycle hooks in OpenClaw 2026.11.13, not to the `before_model_resolve`/`before_agent_run` context the budget's session key comes from. Subagents started from the development channel keep `main`'s budget.
+- **Tests:** `tests/router-tool-call-guard.test.mjs` covers:
+  - an exact key;
+  - a thread key (prefix + `:`);
+  - case-insensitive matching;
+  - the longest prefix winning;
+  - no match for `c0cd97xd6cax`, a shorter id, another channel or a subagent;
+  - precedence in a real run, including a field falling back to the agent override;
+  - ten validation rejects;
+  - the longest prefix applying whole, with no field merge across prefixes;
+  - Router Console publication keeping `sessions`;
+  - `0` turning each count limit off at the defaults, agent and session layer, with 100+ consecutive `exec` calls after a schema error and the token cap, one final model call and the local stop still applying;
+  - a lower layer turning a limit back on;
+  - `null`, negative and fractional values, and a zero token cap, rejected at every layer;
+  - the manifest and runtime ranges matching for every limit at every layer;
+  - token-cap exhaustion (cache reads included) with all counts off still setting the restart-resume hold (`tests/restart-resume-holds.test.mjs`).
+  A mutation check (removing each `0` guard) fails these tests. The pinned OpenClaw's `config validate` accepts the planned value and rejects `maxPromptTokens: 0` and `maxToolCalls: null`.
+- **Review:** independent Opus 5.5 High review of the first version found nothing blocking; its low-severity doc and test points were fixed. A second independent review of the off-value change found nothing blocking; its test and doc points were fixed. Two points carry into deployment:
+  - **Token counting:** with counts off, the token cap is the channel's only brake. After deploy, confirm that development-channel runs report growing prompt tokens.
+  - **Rollback order:** remove `sessions` and the count-limit zeros before reverting the plugin, because a pre-#376 router rejects them.
+
 ## December 1, 2026 · Photon direct-message routing
 
 Owner Codex. The community routing policy had no Photon origin. Enroll the allowlisted project in the gateway and router console after the code deploys. Verify a real sender receives a model response. Restore both configuration backups to withdraw the origin.

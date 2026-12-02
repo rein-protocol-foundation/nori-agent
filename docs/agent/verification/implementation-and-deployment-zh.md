@@ -1,5 +1,32 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 开发频道单独的单轮预算（#376）
+
+#376（关联 #265），负责人 Claude Opus 5.5。**PR 已开，尚未部署。** owner 决定：开发频道 `C0CD97XD6CA` 使用单独的单轮预算，`main` 的全局预算（30 次工具调用 / 1.5M prompt token / exec-read 连续 20 次）不调高。合并前 owner 修改了数值：该频道只保留 token 上限，所有按次数计的限制都关闭。
+- **改动：** rein-router 的 `runBudget.sessions` 新增按会话键前缀的覆盖项。匹配规则与 host-guard 的 `exemptSessionKeys` 相同：精确匹配，或前缀后紧跟 `:`。多个前缀都匹配时取最长的一个。按字段计算优先级：会话覆盖 > agent 覆盖 > 默认值。详见[按会话覆盖](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget)。
+- **关闭值：** 三项按次数计的限制（`maxToolCalls`、`toolCallsAfterToolFrameworkError`、`maxConsecutiveExecRead`）都用 `0` 表示关闭，在默认值、agent 覆盖、会话覆盖三层含义相同；`null` 会被拒绝。`maxToolCalls` 以前最小为 1。`toolCallsAfterToolFrameworkError: 0` 以前表示"下一次工具调用就拦截"，线上配置从未用过（12-01 PST 只读核对，线上 sha `8dac86c3`）。token 上限没有关闭值。token 上限触发后的收尾不变：`finalModelCalls`，然后本地停止回复，以及重启续跑拦截。
+- **计划线上值：** `agent:main:slack:channel:c0cd97xd6ca` → `maxPromptTokens` 20,000,000，三项次数限制均为 `0`。20M 是这次运行累计的 prompt token，**包含缓存读取**。ACP/Codex 的消耗不计入，目前也没有单轮保护。其他频道、Lark、cron 和子 agent 仍用 `main` 的预算。上线方式是计划内重启（stop → write → start），时段由协调者分配。之后做基线、token 消耗和唤醒检查。
+- **已知限制：** 在 OpenClaw 2026.11.13 中，子 agent 的父会话只有 `subagent_*` 生命周期 hook 能看到。预算的会话键来自 `before_model_resolve`/`before_agent_run`，那里看不到父会话，所以从开发频道启动的子 agent 仍用 `main` 的预算。
+- **测试：** `tests/router-tool-call-guard.test.mjs` 覆盖：
+  - 精确匹配；
+  - 线程键（前缀加 `:`）；
+  - 不区分大小写；
+  - 最长前缀优先；
+  - 不误匹配 `c0cd97xd6cax`、更短的 id、其他频道和子 agent；
+  - 真实运行中的优先级，包括未设置的字段回落到 agent 覆盖；
+  - 10 种非法配置被拒绝；
+  - 只用最长前缀的整条覆盖，不跨前缀合并字段；
+  - Router Console 发布时保留 `sessions`；
+  - 在默认值、agent、会话三层分别设 `0` 都能关闭各项次数限制：schema 报错后连续 100 次以上 `exec` 不被拦截，token 上限、一次收尾模型调用和本地停止照常生效；
+  - 下层可以重新打开某项限制；
+  - 每一层都拒绝 `null`、负数、小数和为 0 的 token 上限；
+  - 每一层每个字段的 manifest 范围与运行时范围一致；
+  - 次数限制全部关闭时，token 上限触发（含缓存读取）仍会设置重启续跑拦截（`tests/restart-resume-holds.test.mjs`）。
+  变异检查（逐个去掉 `0` 判断）会让这些测试失败。锁定版本 OpenClaw 的 `config validate` 接受计划值，拒绝 `maxPromptTokens: 0` 和 `maxToolCalls: null`。
+- **评审：** 第一版经 Opus 5.5 High 独立评审，没有阻塞项，几处低优先级的文档和测试问题已修复。关闭值的改动另做了一次独立评审，没有阻塞项，其中的测试和文档问题已修复。有两点带到部署：
+  - **token 计数：** 次数限制关闭后，token 上限是该频道唯一的刹车。部署后要确认开发频道的运行确实在累计 prompt token。
+  - **回滚顺序：** #376 之前的 router 不接受 `sessions` 和这些次数限制的 0 值，所以回滚插件前要先删掉 `sessions` 和这些 0 值。
+
 ## 2026-12-01 · Photon 私聊路由
 
 负责人 Codex。社区路由策略缺少 Photon 来源。代码部署后，在网关和路由控制台登记白名单项目，再验证真实用户收到模型回复。恢复两份配置备份即可撤回该来源。
