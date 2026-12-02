@@ -1,0 +1,309 @@
+// #380: read-only self-status for the Super Agent (synthetic files only).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createSelfStatus, localDate, summarizeUsage, validateSelfStatusConfig } from '../plugins/rein-acp/self-status.mjs';
+import { listCronJobs } from '../plugins/rein-acp/cron-diagnostics.mjs';
+import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
+
+const DEV = 'CDEV00001';
+const DEV_THREAD = `agent:main:slack:channel:${DEV.toLowerCase()}:thread:1796183337.468799`;
+// 2026-12-01 19:49 PST, the time of the #380 request: "yesterday" is 2026-11-30 in Los Angeles.
+const NOW = Date.parse('2026-12-02T03:49:00Z');
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'self-status-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = Object.fromEntries(['state', 'media', 'workspace', 'skills', 'outside'].map(name => [name, join(root, name)]));
+  for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
+  const ledger = join(root, 'usage.jsonl');
+  const row = (t, extra = {}) => JSON.stringify({ t, agent: 'OpenAI', provider: 'google', model: 'models/gemini-3.8-flash',
+    in: 1000, out: 50, cache_read: 9000, cache_write: 0, status: 200, session: 'SESSION-SECRET-ID', callerKeyName: 'Router Console KEY',
+    response_id: 'RESPONSE-ID', ...extra });
+  writeFileSync(ledger, [
+    row('2026-11-30T07:59:59Z'),                       // 11-29 23:59:59 PST
+    row('2026-11-30T08:00:00Z'),                       // 11-30 00:00 PST
+    row('2026-12-01T07:59:59Z', { status: 500, provider: 'bailian', model: 'qwen' }), // 11-30 23:59:59 PST
+    row('2026-12-01T08:00:00Z'),                       // 12-01 00:00 PST
+    // Not gateway calls, as the daily receipt counts them: reported or log rows, rejected, provider-less failures.
+    row('2026-11-30T20:00:00.123456789Z', { source: 'reported', in: 999999 }),
+    row('2026-11-30T20:00:01Z', { rejected: true, in: 999999 }),
+    row('2026-11-30T20:00:02Z', { provider: '', status: 502, in: 999999 }),
+    // An auto request is labelled by the served model; an err counts as failed even with status 200.
+    row('2026-11-30T21:00:00Z', { model: 'auto', served: 'models/gemini-3.8-pro', err: 'stream ended' }),
+    'not json',
+  ].join('\n') + '\n');
+  const config = validateSelfStatusConfig({ usageLedger: ledger, receiptStateDir: dirs.state, receiptMediaDir: dirs.media,
+    receiptJob: 'nori-daily-agent-receipt', workspaceDir: dirs.workspace, skillsDirs: [dirs.skills] });
+  const calls = { inspect: 0 };
+  const make = ({ owner = false } = {}) => createSelfStatus({ config, agentId: 'main', developmentChannelIds: [DEV], clock: () => NOW,
+    isOwner: () => owner,
+    sources: {
+      listCron: () => [{ name: 'nori-daily-agent-receipt', enabled: true, schedule: { kind: 'cron', expr: '30 7 * * *', tz: 'America/Los_Angeles' },
+        lastStatus: 'error', consecutiveErrors: 1, lastRunAtMs: Date.parse('2026-12-01T15:30:00Z'), nextRunAtMs: Date.parse('2026-12-02T15:30:00Z') }],
+      inspectCron: names => { calls.inspect++; return names.map(name => ({ name, enabled: true, latestFailure: { status: 'error', recordedReasons: ['command exited with code 1'] } })); },
+    } });
+  const ctx = (extra = {}) => ({ agentId: 'main', sessionKey: DEV_THREAD, assertInvocationCurrent() {}, ...extra });
+  const call = async (status, args, c = ctx()) => {
+    const tool = status.toolFactory.create(c);
+    const result = await tool.execute('call-1', args);
+    return result.details;
+  };
+  return { root, dirs, config, make, ctx, call, calls };
+}
+
+test('config: absolute fixed roots only, a valid time zone, no unknown keys', () => {
+  const base = { usageLedger: '/a/usage.jsonl', receiptStateDir: '/a/state', receiptMediaDir: '/a/media', receiptJob: 'job', workspaceDir: '/a/ws' };
+  assert.equal(validateSelfStatusConfig(undefined), undefined);
+  assert.equal(validateSelfStatusConfig(base).timeZone, 'America/Los_Angeles');
+  for (const bad of [{ ...base, usageLedger: 'usage.jsonl' }, { ...base, workspaceDir: '/a/../etc' }, { ...base, receiptJob: '' },
+    { ...base, timeZone: 'Mars/Olympus' }, { ...base, skillsDirs: Array(9).fill('/s') }, { ...base, skillsDirs: ['rel'] },
+    { ...base, path: '/etc' }, { ...base, receiptJob: undefined }, []])
+    assert.throws(() => validateSelfStatusConfig(bad), /rein_self_status_config_invalid/, JSON.stringify(bad));
+});
+
+test('the tool exists only for the channel agent in its development channel and its owner main session', t => {
+  const { make, ctx } = fixture(t);
+  const status = make();
+  for (const sessionKey of [DEV_THREAD, `agent:main:slack:channel:${DEV.toLowerCase()}`, 'agent:main:main', 'AGENT:MAIN:MAIN'])
+    assert.equal(status.toolFactory.create(ctx({ sessionKey })).name, 'rein_self_status', sessionKey);
+  for (const c of [ctx({ sessionKey: `agent:main:slack:channel:${DEV.toLowerCase()}x:thread:1` }), ctx({ sessionKey: 'agent:main:slack:channel:cpublic01' }),
+    ctx({ sessionKey: 'agent:main:subagent:abc' }), ctx({ sessionKey: 'agent:main:discord:channel:1' }), ctx({ agentId: 'nori-community' }),
+    ctx({ agentId: 'nori-development', sessionKey: `agent:nori-development:slack:channel:${DEV.toLowerCase()}` }), ctx({ sessionKey: undefined }),
+    ctx({ assertInvocationCurrent: undefined })])
+    assert.equal(status.toolFactory.create(c), null, JSON.stringify(c));
+});
+
+test('a stale invocation is refused before and after the read', async t => {
+  const { make, ctx } = fixture(t);
+  let current = true;
+  const tool = make().toolFactory.create(ctx({ assertInvocationCurrent() { if (!current) throw Error('invocation_not_current'); } }));
+  current = false;
+  await assert.rejects(tool.execute('call-1', { action: 'self_overview' }), /invocation_not_current/);
+});
+
+test('usage_summary: Los Angeles days, defaults to yesterday, aggregates only', async t => {
+  const { make, call } = fixture(t);
+  const summary = await call(make(), { action: 'usage_summary' });
+  assert.equal(localDate(NOW, 'America/Los_Angeles'), '2026-12-01');
+  assert.deepEqual([summary.from, summary.to], ['2026-11-30', '2026-11-30'], 'yesterday in Los Angeles, not UTC');
+  assert.deepEqual(summary.days, [{ date: '2026-11-30', calls: 3, failed: 2, input: 3000, cacheRead: 27000, cacheWrite: 0, output: 150, promptTokens: 30000 }]);
+  assert.deepEqual(summary.models.map(m => m.model), ['google/models/gemini-3.8-flash', 'bailian/qwen', 'google/models/gemini-3.8-pro']);
+  assert.equal(summary.excludedNonGatewayRows, 3);
+  assert.equal(summary.unreadableLines, 1);
+  assert.equal(summary.coverage, undefined, 'the whole ledger was read');
+  assert.match(summary.scope, /Magpie gateway, counted as the daily receipt counts gateway rows/);
+  assert.doesNotMatch(JSON.stringify(summary), /SESSION-SECRET-ID|Router Console KEY|RESPONSE-ID|callerKey|response_id/);
+  const range = await call(make(), { action: 'usage_summary', from: '2026-11-29', to: '2026-12-01' });
+  assert.deepEqual(range.days.map(day => [day.date, day.calls]), [['2026-11-29', 1], ['2026-11-30', 3], ['2026-12-01', 1]]);
+  assert.equal(range.totals.calls, 5);
+  for (const args of [{ from: '2026-12-02' }, { from: '2026-10-01', to: '2026-11-30' }, { from: '2026-11-30', to: '2026-11-29' },
+    { from: '2026-02-30' }, { from: '30-11-2026' }])
+    await assert.rejects(call(make(), { action: 'usage_summary', ...args }), /self_status_invalid_(date|range)/, JSON.stringify(args));
+  await assert.rejects(call(make(), { action: 'usage_summary', path: '/etc/passwd' }), /self_status_invalid_arguments/);
+  await assert.rejects(call(make(), { action: 'read_file' }), /self_status_invalid_arguments/);
+});
+
+test('usage_summary reads only the newest 32 MiB of a large ledger, says so, and hides host paths on failure', async t => {
+  const { root, config } = fixture(t);
+  const big = join(root, 'big.jsonl');
+  const old = JSON.stringify({ t: '2026-10-01T12:00:00Z', provider: 'google', model: 'm', in: 1, out: 1, status: 200, pad: 'x'.repeat(900) });
+  writeFileSync(big, `${old}\n`.repeat(36_000) + JSON.stringify({ t: '2026-11-30T20:00:00Z', provider: 'google', model: 'm', in: 5, out: 1, status: 200 }) + '\n');
+  const status = createSelfStatus({ config: { ...config, usageLedger: big }, agentId: 'main', developmentChannelIds: [DEV], clock: () => NOW, sources: {} });
+  const tool = status.toolFactory.create({ agentId: 'main', sessionKey: DEV_THREAD, assertInvocationCurrent() {} });
+  const recent = (await tool.execute('c', { action: 'usage_summary' })).details;
+  assert.equal(recent.totals.calls, 1);
+  assert.equal(recent.coverage, undefined, 'yesterday lies inside the read');
+  const early = (await tool.execute('c', { action: 'usage_summary', from: '2026-09-15', to: '2026-10-15' })).details;
+  assert.match(early.coverage, /^partial: the ledger read starts at 2026-10-01T/);
+  const missing = createSelfStatus({ config: { ...config, usageLedger: join(root, 'nope.jsonl') }, agentId: 'main', developmentChannelIds: [DEV], clock: () => NOW, sources: {} })
+    .toolFactory.create({ agentId: 'main', sessionKey: DEV_THREAD, assertInvocationCurrent() {} });
+  await assert.rejects(missing.execute('c', { action: 'usage_summary' }), error => error.message === 'self_status_ledger_unavailable');
+  symlinkSync(big, join(root, 'link.jsonl'));
+  const linked = createSelfStatus({ config: { ...config, usageLedger: join(root, 'link.jsonl') }, agentId: 'main', developmentChannelIds: [DEV], clock: () => NOW, sources: {} })
+    .toolFactory.create({ agentId: 'main', sessionKey: DEV_THREAD, assertInvocationCurrent() {} });
+  await assert.rejects(linked.execute('c', { action: 'usage_summary' }), /self_status_ledger_unavailable/, 'a symlinked ledger is not followed');
+});
+
+test('receipt_status: the recorded state, never a regeneration; failure reasons only for an owner', async t => {
+  const { dirs, make, call, calls } = fixture(t);
+  writeFileSync(join(dirs.media, 'nori-usage-2026-11-29.png'), 'png');
+  writeFileSync(join(dirs.outside, 'leak.png'), 'png');
+  writeFileSync(join(dirs.state, '2026-11-29-C0CG9BQQ4Q0.json'), JSON.stringify({ channelId: 'C0CG9BQQ4Q0', date: '2026-11-29', status: 'sent',
+    startedAt: '2026-11-30T15:30:00Z', completedAt: '2026-11-30T15:30:16Z', messageId: '1796.1', png: join(dirs.media, 'nori-usage-2026-11-29.png') }));
+  writeFileSync(join(dirs.state, '2026-11-28-C0CG9BQQ4Q0.json'), JSON.stringify({ status: 'sent', png: join(dirs.outside, 'leak.png') }));
+  writeFileSync(join(dirs.state, '2026-11-29-C0CG9BQQ4Q0-revision-pricing-v2.json'), '{}');
+  symlinkSync(join(dirs.outside, 'leak.png'), join(dirs.media, 'link.png'));
+  writeFileSync(join(dirs.state, '2026-11-27-C0CG9BQQ4Q0.json'), JSON.stringify({ status: 'sent', png: join(dirs.media, 'link.png') }));
+  const sent = await call(make(), { action: 'receipt_status', date: '2026-11-29' });
+  assert.deepEqual(sent.receipts, [{ channelId: 'C0CG9BQQ4Q0', status: 'sent', startedAt: '2026-11-30T15:30:00Z', completedAt: '2026-11-30T15:30:16Z', slackMessageTs: '1796.1', imageAvailable: true }]);
+  assert.equal(sent.regenerated, false);
+  assert.deepEqual(sent.job, { name: 'nori-daily-agent-receipt', status: 'owner_only' });
+  assert.equal(calls.inspect, 0, 'a non-owner never reads the run ledger');
+  assert.equal((await call(make(), { action: 'receipt_status', date: '2026-11-28' })).receipts[0].imageAvailable, false, 'an image outside the media root is not reported');
+  assert.equal((await call(make(), { action: 'receipt_status', date: '2026-11-27' })).receipts[0].imageAvailable, false, 'a symlink out of the media root is not followed');
+  // The #380 case: yesterday (11-30) has no receipt because the 12-01 07:30 run failed.
+  const missing = await call(make({ owner: true }), { action: 'receipt_status' });
+  assert.equal(missing.date, '2026-11-30');
+  assert.deepEqual(missing.receipts, []);
+  assert.match(missing.note, /No receipt was recorded/);
+  assert.deepEqual(missing.job.latestFailure.recordedReasons, ['command exited with code 1']);
+  assert.ok(!JSON.stringify(missing).includes(join(dirs.state)), 'no host paths in the result');
+  rmSync(dirs.state, { recursive: true });
+  const unknown = await call(make(), { action: 'receipt_status' });
+  assert.equal(unknown.stateDirectory, 'unavailable');
+  assert.match(unknown.note, /could not be read/, 'an unreadable directory is not reported as "no receipt"');
+});
+
+test('self_overview: workspace without credential-like names, skills with descriptions, jobs without payloads', async t => {
+  const { dirs, make, call } = fixture(t);
+  for (const name of ['AGENTS.md', 'notes.txt', '.env', '.env.local', 'SECRETs.md', 'openclaw.json', 'auth-profiles.json', 'state.sqlite', 'deploy.key', '.hidden'])
+    writeFileSync(join(dirs.workspace, name), 'x');
+  mkdirSync(join(dirs.workspace, 'skills'));
+  mkdirSync(join(dirs.skills, 'nori-task-loop'));
+  writeFileSync(join(dirs.skills, 'nori-task-loop', 'SKILL.md'), '---\nname: nori-task-loop\ndescription: "Run background work and report back."\n---\nbody secret');
+  mkdirSync(join(dirs.skills, 'no-skill-md'));
+  for (const name of ['secrets', 'slack.env', 'credentials.json', 'token-cache.json', 'service-account-x.json', 'vault.kdbx']) writeFileSync(join(dirs.workspace, name), 'x');
+  // A SKILL.md that is a symlink is not followed; a skill directory symlinked from inside the roots is listed in full.
+  writeFileSync(join(dirs.outside, 'leak.md'), '---\ndescription: outside secret\n---\n');
+  mkdirSync(join(dirs.skills, 'linked-md'));
+  symlinkSync(join(dirs.outside, 'leak.md'), join(dirs.skills, 'linked-md', 'SKILL.md'));
+  mkdirSync(join(dirs.outside, 'external-skill'));
+  writeFileSync(join(dirs.outside, 'external-skill', 'SKILL.md'), '---\ndescription: external description\n---\n');
+  symlinkSync(join(dirs.outside, 'external-skill'), join(dirs.skills, 'external-link'));
+  symlinkSync(join(dirs.skills, 'nori-task-loop'), join(dirs.skills, 'alias-skill'));
+  const overview = await call(make(), { action: 'self_overview' });
+  assert.deepEqual(overview.workspace.map(item => item.name), ['AGENTS.md', 'notes.txt', 'skills']);
+  assert.deepEqual(overview.skills, [{ name: 'alias-skill', description: 'Run background work and report back.' },
+    { name: 'external-link', description: null }, { name: 'linked-md', description: null },
+    { name: 'no-skill-md', description: null }, { name: 'nori-task-loop', description: 'Run background work and report back.' }]);
+  assert.doesNotMatch(JSON.stringify(overview), /outside secret|external description/);
+  assert.deepEqual(overview.cronJobs[0], { name: 'nori-daily-agent-receipt', enabled: true, schedule: { kind: 'cron', expr: '30 7 * * *', tz: 'America/Los_Angeles' },
+    lastStatus: 'error', consecutiveErrors: 1, lastRunAt: '2026-12-01 07:30 PST', nextRunAt: '2026-12-02 07:30 PST' });
+  assert.equal(overview.today, '2026-12-01');
+  assert.doesNotMatch(JSON.stringify(overview), /body secret/);
+});
+
+test('output is capped by shortening lists, never by cutting a value', async t => {
+  const { dirs, make, call } = fixture(t);
+  for (let i = 0; i < 100; i++) writeFileSync(join(dirs.workspace, `file-${String(i).padStart(3, '0')}-${'x'.repeat(150)}.md`), 'x');
+  const overview = await call(make(), { action: 'self_overview' });
+  assert.equal(overview.truncated, true);
+  assert.ok(JSON.stringify(overview).length <= 12_000);
+  assert.ok(overview.workspace.length > 0 && overview.workspace.length < 100);
+});
+
+test('summarizeUsage counts only non-negative integers and keeps unreadable lines visible', () => {
+  const text = [JSON.stringify({ t: '2026-11-30T12:00:00Z', in: -5, out: 1.5, cache_read: 'x', cache_write: 7, status: 200 }), '{', JSON.stringify({ t: 'bad' })].join('\n');
+  const summary = summarizeUsage(text, { from: '2026-11-30', to: '2026-11-30', timeZone: 'America/Los_Angeles' });
+  assert.deepEqual(summary.days[0], { date: '2026-11-30', calls: 1, failed: 0, input: 0, cacheRead: 0, cacheWrite: 7, output: 0, promptTokens: 7 });
+  assert.equal(summary.unreadableLines, 2);
+});
+
+test('listCronJobs returns the agent operator jobs with schedule and run state only', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'self-cron-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const database = join(dir, 'state.sqlite'), db = new DatabaseSync(database);
+  db.exec(`CREATE TABLE cron_jobs(store_key,job_id,name,agent_id,owner_agent_id,job_json,state_json,enabled,sort_order);
+    INSERT INTO cron_jobs VALUES
+      ('store','r','nori-daily-agent-receipt','main',NULL,'{"sessionTarget":"isolated","schedule":{"kind":"cron","expr":"30 7 * * *","tz":"America/Los_Angeles"},"payload":{"kind":"command","command":"python3 send.py --token SECRET"},"delivery":{"to":"channel:C1"}}','{"lastStatus":"error","consecutiveErrors":1,"lastRunAtMs":100,"nextRunAtMs":200,"lastError":"private detail"}',1,1),
+      ('store','s','session bound','main',NULL,'{"sessionTarget":"session:agent:main:slack:channel:c1","schedule":{"kind":"every","everyMs":60000}}','{}',1,6),
+      ('store','t','thread job','main',NULL,'{"sessionKey":"agent:main:slack:channel:c1:thread:1","schedule":{"kind":"every","everyMs":60000}}','{}',1,2),
+      ('store','o','owned','main',NULL,'{"owner":{"accountId":"a"},"schedule":{"kind":"every","everyMs":60000}}','{}',1,3),
+      ('store','x','other agent','nori-community',NULL,'{"schedule":{"kind":"every","everyMs":60000}}','{}',1,4),
+      ('other','y','other store','main',NULL,'{"schedule":{"kind":"every","everyMs":60000}}','{}',1,5);`);
+  db.close();
+  const jobs = listCronJobs({ database, store: 'store', agentId: 'main' });
+  assert.deepEqual(jobs, [{ name: 'nori-daily-agent-receipt', enabled: true, schedule: { kind: 'cron', expr: '30 7 * * *', tz: 'America/Los_Angeles' },
+    lastStatus: 'error', consecutiveErrors: 1, lastRunAtMs: 100, nextRunAtMs: 200 }]);
+  assert.doesNotMatch(JSON.stringify(jobs), /SECRET|send\.py|private detail|channel:C1/);
+  assert.throws(() => listCronJobs({ database: join(dir, 'missing', 'db.sqlite'), store: 'store', agentId: 'main' }), /cron_receipt_store_unavailable/);
+});
+
+test('a development session may read itself (status tool, catalogs, whole skills, scheduler list/status); credentials and host tools stay blocked', async () => {
+  const config = { channel: { channelId: 'CTEST001', accountId: 'default', agentId: 'main', workspaceId: 'TWORK0001' }, additionalChannelIds: [DEV] };
+  const runtime = createTaskLoop({ config, authorize: async () => true });
+  const ctx = { agentId: 'main', runId: 'r1', sessionKey: DEV_THREAD, channelContext: { chat: { id: DEV } } };
+  const call = (toolName, params = {}) => runtime.beforeToolCall({ toolName, params }, ctx);
+  const dispatch = (id, args = {}) => runtime.beforeToolCall({ toolName: 'dispatch_action', params: { id, args } }, ctx);
+  for (const name of ['rein_self_status', 'tool_search', 'skills_search']) {
+    assert.equal(await call(name, { action: 'usage_summary', query: 'x' }), undefined, name);
+    assert.equal(await dispatch(name), undefined, `${name} via dispatch_action`);
+  }
+  // Tool Search returns the plugin tool by its catalog id; only rein-acp's own id is admitted.
+  assert.equal(await dispatch('openclaw:rein-acp:rein_self_status', { action: 'self_overview' }), undefined);
+  assert.equal(await dispatch('openclaw:core:tool_search', { query: 'usage' }), undefined);
+  for (const id of ['openclaw:other-plugin:rein_self_status', 'openclaw:rein-acp:rein_self_status_x', 'mcp:rein_self_status'])
+    assert.equal((await dispatch(id))?.block, true, id);
+  // The catalog id is accepted only as a dispatch target: a direct tool literally named like it stays blocked.
+  for (const name of ['openclaw:rein-acp:rein_self_status', 'OPENCLAW:REIN-ACP:REIN_SELF_STATUS'])
+    assert.equal((await call(name, { action: 'self_overview' }))?.block, true, name);
+  // Owner principle: permission disputes in the development channel default to allow; credentials and destructive
+  // operations stay blocked.
+  for (const [name, params] of [['skills_read', { name: 'nori-task-loop' }], ['skills_read', { name: 'x', relativePath: 'references/guide.md' }],
+    ['automations', { action: 'list' }], ['automations', { action: 'list', includeDisabled: true }], ['automations', { action: 'status' }], ['cron', { action: 'list' }]]) {
+    assert.equal(await call(name, params), undefined, `${name} ${JSON.stringify(params)}`);
+    assert.equal(await dispatch(name, params), undefined, `${name} via dispatch ${JSON.stringify(params)}`);
+  }
+  assert.equal(await dispatch('openclaw:core:automations', { action: 'list' }), undefined);
+  for (const [name, params] of [['exec', { command: 'cat .env' }], ['read', { path: '/home/ubuntu/rein-agent/workspace/AGENTS.md' }], ['ls', {}],
+    // Companion files with credential-like names, at any depth.
+    ['skills_read', { name: 'x', relativePath: '.env' }], ['skills_read', { name: 'x', relativePath: 'config/.env.local' }],
+    ['skills_read', { name: 'x', relativePath: 'secrets/api.json' }], ['skills_read', { name: 'x', relative_path: 'auth-profiles.json' }],
+    ['skills_read', { name: 'x', relativePath: 'keys/deploy.pem' }], ['skills_read', { name: 'x', relativePath: 'SECRETs.md' }],
+    // Scheduler mutations and full-payload reads keep their existing rules.
+    ['automations', { action: 'get', jobId: 'j' }], ['cron', { action: 'runs', jobId: 'j' }], ['automations', { action: 'add', job: {} }],
+    ['automations', { action: 'update', jobId: 'j' }], ['automations', { action: 'remove', jobId: 'j' }], ['automations', { action: 'run', jobId: 'j' }],
+    ['automations', {}], ['agents_list', {}]])
+    assert.equal((await call(name, params))?.block, true, `${name} ${JSON.stringify(params)}`);
+});
+
+test('rein-acp accepts selfStatus only with the task loop, and validates it', async () => {
+  const { validateAcpConfig } = await import('../plugins/rein-acp/runtime.mjs');
+  const base = { enabled: true, channel: { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main', botTokenEnvVar: 'TEST_SLACK_TOKEN' },
+    harnessAgentId: 'codex', cwd: '/tmp/rein-acp-fixture' };
+  const selfStatus = { usageLedger: '/a/usage.jsonl', receiptStateDir: '/a/state', receiptMediaDir: '/a/media', receiptJob: 'job', workspaceDir: '/a/ws' };
+  assert.equal(validateAcpConfig({ ...base, taskLoop: true, additionalChannelIds: [DEV], selfStatus }).selfStatus.timeZone, 'America/Los_Angeles');
+  assert.equal(validateAcpConfig({ ...base, taskLoop: true, additionalChannelIds: [DEV] }).selfStatus, undefined);
+  assert.throws(() => validateAcpConfig({ ...base, selfStatus }), /rein_self_status_requires_task_loop/);
+  assert.throws(() => validateAcpConfig({ ...base, taskLoop: true, selfStatus: { ...selfStatus, workspaceDir: 'ws' } }), /rein_self_status_config_invalid/);
+});
+
+test('skill companion files: dot-files and any credential-like segment are refused, ordinary companions are readable', async () => {
+  const { developmentReadOnly } = await import('../plugins/rein-acp/task-loop.mjs');
+  const read = relativePath => developmentReadOnly({ name: 'skills_read', params: { name: 'x', relativePath } });
+  for (const path of ['google-service-account.json', 'application_default_credentials.json', 'client_secret_1.apps.googleusercontent.com.json',
+    'credentials', 'credentials.yaml', '.aws/credentials', '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.envrc', '.token', 'token.txt',
+    'api_key.txt', 'secret.txt', 'secrets.json', 'secrets.yaml', '.secrets', 'oauth.json', 'auth.json', 'auth-profiles.json.bak',
+    'providers.json.bak', '.htpasswd', 'keys/deploy.pem', 'x/id_ed25519', 'state.sqlite-wal', 'prod.env', 'nested/.hidden/readme.md'])
+    assert.equal(read(path), false, path);
+  for (const path of ['references/guide.md', 'scripts/run.py', 'assets/logo.png', 'templates/report.md', 'SKILL.md', 'config.json', 'docs/author-notes.md'])
+    assert.equal(read(path), true, path);
+  assert.equal(developmentReadOnly({ name: 'skills_read', params: { name: 'x' } }), true, 'the skill itself');
+});
+
+test('native scheduler list/status pass before the scheduling ingress with native parameters only; other actions still reach it', async () => {
+  const ingress = [];
+  const config = { channel: { channelId: 'CTEST001', accountId: 'default', agentId: 'main', workspaceId: 'TWORK0001' }, additionalChannelIds: [DEV] };
+  const runtime = createTaskLoop({ config, authorize: async () => true, schedulingChannels: [DEV],
+    scheduling: { observe() {}, beforeToolCall: async event => { ingress.push(event.params?.action ?? event.params?.args?.action); return { block: true, blockReason: 'ingress' }; } } });
+  const src = { runId: 'dev-run', agentId: 'main', sessionKey: DEV_THREAD, sessionId: 's', channel: 'slack', accountId: 'default',
+    chatId: DEV, senderId: 'UOWNER01', trigger: 'user' };
+  await runtime.beforeAgentRun({}, src);
+  const ctx = { runId: src.runId, agentId: 'main', sessionKey: src.sessionKey, requester: { channel: 'slack', accountId: 'default', senderId: src.senderId }, toolCallId: 'c' };
+  const call = (toolName, params) => runtime.beforeToolCall({ toolName, params }, ctx);
+  const dispatch = (id, args) => runtime.beforeToolCall({ toolName: 'dispatch_action', params: { id, args } }, ctx);
+  for (const params of [{ action: 'list' }, { action: 'status' }, { action: 'list', includeDisabled: true, limit: 10, offset: 0, agentId: 'main' }]) {
+    assert.equal(await call('automations', params), undefined, JSON.stringify(params));
+    assert.equal(await dispatch('openclaw:core:automations', params), undefined, `dispatch ${JSON.stringify(params)}`);
+  }
+  assert.deepEqual(ingress, [], 'list/status never reach the ingress');
+  for (const params of [{ action: 'get', jobId: 'j' }, { action: 'runs', jobId: 'j' }, { action: 'add', job: {} }, { action: 'list', gatewayUrl: 'ws://127.0.0.1:1' },
+    { action: 'list', gatewayToken: 'x' }, { action: 'LIST' }, { action: ' list' }])
+    assert.equal((await call('automations', params))?.block, true, JSON.stringify(params));
+  assert.equal((await dispatch('openclaw:core:automations', { action: 'runs', jobId: 'j' }))?.block, true);
+  assert.ok(ingress.includes('get') && ingress.includes('runs') && ingress.includes('add'), `other actions reach the ingress: ${ingress}`);
+});

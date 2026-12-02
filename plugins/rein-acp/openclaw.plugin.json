@@ -5,7 +5,7 @@
   "categories": ["agent-orchestration"],
   "enabledByDefault": false,
   "activation": { "onStartup": true },
-  "contracts": { "tools": ["rein_task", "rein_continuation"] },
+  "contracts": { "tools": ["rein_task", "rein_continuation", "rein_self_status"] },
   "configSchema": {
     "type": "object", "additionalProperties": false,
     "properties": {
@@ -44,6 +44,18 @@
       "alternateHarness": { "type": "string", "enum": ["claude"] },
       "agentCreationChannelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$", "description": "Private development channel where a named Slack gateway owner can request native agent creation with one-time approval." },
       "cronDiagnosticsChannelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$", "description": "Private development channel where explicitly named Slack gateway owners can inspect operator-job failure receipts." },
+      "selfStatus": { "type": "object", "additionalProperties": false,
+        "required": ["usageLedger", "receiptStateDir", "receiptMediaDir", "receiptJob", "workspaceDir"],
+        "description": "#380: read-only rein_self_status for the channel agent in its development channels and owner main session. Fixed sources only; the tool takes no path argument and never regenerates a receipt.",
+        "properties": {
+          "usageLedger": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute path of the Magpie usage ledger (JSON lines). Only daily and per-model aggregates are returned." },
+          "receiptStateDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute path of the daily receipt state directory (YYYY-MM-DD-<channel>.json files)." },
+          "receiptMediaDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute directory a receipt image must lie under to be reported as available." },
+          "receiptJob": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Exact name of the daily receipt cron job." },
+          "workspaceDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute path of the agent workspace; top-level entries are listed, credential-like names excluded." },
+          "skillsDirs": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512 }, "description": "Absolute skill roots whose skill names and one-line descriptions are listed." },
+          "timeZone": { "type": "string", "minLength": 1, "maxLength": 64, "default": "America/Los_Angeles", "description": "IANA time zone for the tool's dates." }
+        } },
       "additionalChannelIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{5,31}$" } },
       "channel": {
         "type": "object", "additionalProperties": false,

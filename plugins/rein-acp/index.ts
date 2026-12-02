@@ -1,6 +1,7 @@
 import { nativeAgentCreation } from './agent-creation.mjs';
 import { join } from 'node:path';
-import { cronDiagnosisPresentation, inspectCronJobs } from './cron-diagnostics.mjs';
+import { cronDiagnosisPresentation, inspectCronJobs, listCronJobs } from './cron-diagnostics.mjs';
+import { createSelfStatus } from './self-status.mjs';
 import { readFileWithinRoot, writeFileWithinRoot } from 'openclaw/plugin-sdk/file-access-runtime';
 import { openSqliteWorkerStore } from 'openclaw/plugin-sdk/sqlite-runtime';
 import { createRetainedSummaries, retainedSummaryBackendUrlForRuntime } from './retained-summaries.mjs';
@@ -101,6 +102,21 @@ export default definePluginEntry({
           if (ctx.agentId === config.channel.agentId && runtime.turnKind(event.runId) === 'interactive')
             return cronDiagnosisPresentation(event);
         });
+      }
+      if (config.selfStatus) {
+        // #380: read-only self-status for the channel agent in its development channels and owner main session.
+        const cron = { database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
+          store: resolveCronStorePath(api.config.cron?.store), agentId: config.channel.agentId };
+        const selfStatus = createSelfStatus({ config: config.selfStatus, agentId: config.channel.agentId,
+          developmentChannelIds: config.additionalChannelIds, logger: api.logger,
+          sources: { listCron: () => listCronJobs(cron), inspectCron: names => inspectCronJobs(cron, names) },
+          isOwner: ctx => {
+            const live = ctx.getRuntimeConfig ? ctx.getRuntimeConfig() : ctx.runtimeConfig ?? ctx.config ?? api.runtime.config.current();
+            // The host's own owner bit (continuation-aware) and an individually listed Slack owner, as cron_diagnosis requires.
+            return ctx.senderIsOwner === true && typeof ctx.requesterSenderId === 'string' && ctx.messageChannel === 'slack' &&
+              (live?.commands?.ownerAllowFrom ?? []).includes('slack:' + ctx.requesterSenderId);
+          } });
+        api.registerTool(selfStatus.toolFactory, { names: ['rein_self_status'], optional: true });
       }
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });

@@ -1,9 +1,5 @@
 # Acceptance evidence
 
-## Cron diagnosis final reply · December 1, 2026 (PST)
-
-US14/US15, owner Codex. The production incident returned the requested fields to the model but delivered only a subsequent completion summary. The regression covers direct and dispatched tools, the second final candidate, recovered jobs, unavailable history and scope changes. Production acceptance requires reading the reply in the original development thread and comparing it with the scheduler receipt.
-
 ## Refused input, stop cutoff and delivery target (#330) · December 1, 2026
 
 #330 (tracking #265), owner Claude Opus 5.5.
@@ -448,6 +444,10 @@ SA2, owner Codex. The reported Slack request to create `cmo` reached the develop
 Local policy tests exercise the owner, channel, membership, run lifetime, changed arguments and approval decisions. The native integration test uses a temporary OpenClaw configuration and a simulated Slack request and approval decision. Run it with `NORI_NATIVE_AGENT_CREATION_TEST=1 node --test tests/agent-creation.test.mjs` and a built copy of the pinned CLI. OCI rollout, real Slack approval delivery and production agent creation are outside this local verification.
 
 The native CLI created the test agent, returned the same ID on a fresh request and preserved the original configuration on duplicate and directory-conflict requests. The separate task-loop regression passed against the pinned loader and a local gateway with synthetic transports.
+
+## Cron diagnosis final reply · December 1, 2026 (PST)
+
+US14/US15, owner Codex. The production incident returned the requested fields to the model but delivered only a subsequent completion summary. The regression covers direct and dispatched tools, the second final candidate, recovered jobs, unavailable history and scope changes. Production acceptance requires reading the reply in the original development thread and comparing it with the scheduler receipt.
 
 ## Development-channel cron diagnosis · November 25, 2026
 
