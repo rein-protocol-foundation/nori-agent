@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectCronJobs } from '../plugins/rein-acp/cron-diagnostics.mjs';
+import { cronDiagnosisPresentation, inspectCronJobs } from '../plugins/rein-acp/cron-diagnostics.mjs';
 import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
 
 test('read-only diagnostic matches the specific operator job, store and failed run after recovery', t => {
@@ -46,8 +46,40 @@ test('only a current named owner in the configured private channel can inspect c
       requester: { channel: 'slack', accountId: 'default', senderId } });
     const tool = runtime.toolFactory.create({ ...src, requesterSenderId: senderId, deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:' + chatId }, assertInvocationCurrent() {},
       getRuntimeConfig: () => ({ commands: { ownerAllowFrom: owners }, plugins: { entries: { 'rein-acp': { config } } } }) });
-    if (succeeds) assert.equal((await tool.execute('call', args)).details.status, 'inspected');
+    if (succeeds) {
+      const inspected = await tool.execute('call', args);
+      assert.equal(inspected.details.status, 'inspected');
+      assert.equal(inspected.details.diagnosisRunId, src.runId);
+      assert.doesNotMatch(inspected.content[0].text, /diagnosisRunId/);
+    }
     else if (!gate?.block) await assert.rejects(tool.execute('call', args));
   }
   assert.equal(reads, 1);
+});
+
+test('the selected Slack final carries the inspected receipt after a completion check', () => {
+  const job = { name: 'daily', latest: { status: 'error', startedAt: '2026-12-01T15:30:00.008Z' },
+    latestFailure: { status: 'error', startedAt: '2026-12-01T15:30:00.008Z', recordedReasons: ['command exited with code 1'] } };
+  const receipt = { ok: true, status: 'inspected', diagnosisRunId: 'r', jobs: [job] };
+  const dispatched = { role: 'toolResult', toolName: 'dispatch_action', details: {
+    tool: { id: 'openclaw:rein-acp:rein_task' }, result: { details: receipt } } };
+  const messages = [{ role: 'user' }, dispatched, { role: 'assistant' },
+    { role: 'custom', customType: 'openclaw.plan-completion-check' }, { role: 'assistant' }];
+  const event = { runId: 'r', supportsFinalPresentation: true, messages, lastAssistantMessage: '查询已完成' };
+  const presentation = cronDiagnosisPresentation(event);
+  assert.equal(presentation.action, undefined); // Additional work and native revision/stop still run.
+  assert.equal(presentation.finalPresentation.blocks.length, 1);
+  assert.match(presentation.finalPresentation.blocks[0].text, /daily.*07:30:00 PST.*error.*command exited with code 1/s);
+  assert.equal(cronDiagnosisPresentation({ ...event, runId: 'later' }), undefined);
+  assert.equal(cronDiagnosisPresentation({ ...event, messages: [...messages, { role: 'user' }] }), undefined);
+  assert.equal(cronDiagnosisPresentation({ ...event, supportsFinalPresentation: false }), undefined);
+  const direct = { role: 'toolResult', toolName: 'rein_task', details: receipt };
+  assert.deepEqual(cronDiagnosisPresentation({ ...event, messages: [messages[0], direct] }), presentation);
+  assert.equal(cronDiagnosisPresentation({ ...event, messages: [{ ...direct, toolName: 'other' }] }), undefined);
+  assert.equal(cronDiagnosisPresentation({ ...event, messages: [{ ...direct, isError: true }] }), undefined);
+  const recovered = { ...job, latest: { status: 'ok', startedAt: '2026-12-02T15:30:00Z' } };
+  const multiple = cronDiagnosisPresentation({ ...event, messages: [messages[0], direct, { ...direct, details: {
+    ...receipt, jobs: [recovered, { name: 'unknown', status: 'unavailable' }, { name: 'new', latest: null }] } }] });
+  assert.equal(multiple.finalPresentation.blocks.length, 3);
+  assert.match(multiple.finalPresentation.blocks[0].text, /ok.*最近失败.*command exited with code 1/s);
 });

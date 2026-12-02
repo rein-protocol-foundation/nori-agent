@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Preserve the cron diagnosis in the selected Slack answer
+
+US14/US15, owner Codex. An authorized cron inspection marks its tool details with the current run. The native finalization hook renders those receipts alongside the selected final answer and leaves follow-up work and delivery to OpenClaw. Reverting the plugin change restores the old presentation. Live thread verification follows the merge-triggered deployment.
+
 ## December 1, 2026 (PST) · Refused input, stop cutoff and delivery target on OpenClaw 2026.11.13 (#330)
 
 #330 (refs #296), owner Claude Opus 5.5. **PR #368 merged at 20:11:46 PST (`8f1caca`) and deployed at 20:15:00 PST. Live acceptance passed 20:17–20:20 PST, with the stop cutoff covered synthetically because it can't be built live; see [acceptance evidence](acceptance-evidence.md#refused-input-stop-cutoff-and-delivery-target-330--december-1-2026). Stalled-turn recovery handling moved to draft PR #374.**

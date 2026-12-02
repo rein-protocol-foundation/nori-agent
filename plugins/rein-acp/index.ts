@@ -1,6 +1,6 @@
 import { nativeAgentCreation } from './agent-creation.mjs';
 import { join } from 'node:path';
-import { inspectCronJobs } from './cron-diagnostics.mjs';
+import { cronDiagnosisPresentation, inspectCronJobs } from './cron-diagnostics.mjs';
 import { readFileWithinRoot, writeFileWithinRoot } from 'openclaw/plugin-sdk/file-access-runtime';
 import { openSqliteWorkerStore } from 'openclaw/plugin-sdk/sqlite-runtime';
 import { createRetainedSummaries, retainedSummaryBackendUrlForRuntime } from './retained-summaries.mjs';
@@ -96,6 +96,12 @@ export default definePluginEntry({
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
         confirmedReplacement: runtime.confirmedReplacement, logger: api.logger, retainedSummaries }) : undefined;
       api.registerTool(runtime.toolFactory, { names: ['rein_task'], optional: true });
+      if (config.cronDiagnosticsChannelId) {
+        api.on('before_agent_finalize', (event, ctx) => {
+          if (ctx.agentId === config.channel.agentId && runtime.turnKind(event.runId) === 'interactive')
+            return cronDiagnosisPresentation(event);
+        });
+      }
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
         api.on('message_sending', continuation.reportedFollowUpSending);

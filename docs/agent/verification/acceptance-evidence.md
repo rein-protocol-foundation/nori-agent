@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## Cron diagnosis final reply · December 1, 2026 (PST)
+
+US14/US15, owner Codex. The production incident returned the requested fields to the model but delivered only a subsequent completion summary. The regression covers direct and dispatched tools, the second final candidate, recovered jobs, unavailable history and scope changes. Production acceptance requires reading the reply in the original development thread and comparing it with the scheduler receipt.
+
 ## Refused input, stop cutoff and delivery target (#330) · December 1, 2026
 
 #330 (tracking #265), owner Claude Opus 5.5.
