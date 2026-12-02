@@ -84,7 +84,7 @@ export function assertTaskLoopRuntimeConfig(config, host) {
 
 /** Native records remain authoritative. This module retains only current tool-invocation custody.
  * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
-export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
+export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, cronReplies, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
   const turns = new Map(), calls = new Map(), reports = new Map();
   // Native RunControl only: runs that rein_task stop/change left for the model to cancel, by owner session.
   const modelCancels = new Map();
@@ -342,10 +342,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
             const jobs = inspectCron(args.jobs);
             await current();
             if (!permitted() || turns.get(call.ctx.runId) !== call.turn) throw Error('cron_diagnosis_denied');
-            const inspected = result({ status: 'inspected', jobs });
-            // Host-only correlation metadata stays out of the model-facing tool text.
-            inspected.details = { ...inspected.details, diagnosisRunId: call.ctx.runId };
-            return inspected;
+            cronReplies?.record(call.turn.source, jobs);
+            return result({ status: 'inspected', jobs });
           }
           if (args.action === 'bind_credential') {
             const target = config.developmentCodex;

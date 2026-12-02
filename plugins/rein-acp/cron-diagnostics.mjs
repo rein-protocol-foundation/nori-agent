@@ -108,24 +108,51 @@ function receiptText(job) {
   return lines.join('\n');
 }
 
-// Decorate only this candidate with actual tool results after its most recent user input.
-// The host chooses the final candidate, runs any remaining work and owns the single Slack delivery.
-export function cronDiagnosisPresentation(event) {
-  if (!event?.supportsFinalPresentation || !event.runId || !Array.isArray(event.messages)) return;
-  const jobs = new Map();
-  const userIndex = event.messages.findLastIndex(message => message?.role === 'user');
-  if (userIndex < 0) return;
-  for (let i = userIndex + 1; i < event.messages.length; i++) {
-    const message = event.messages[i];
-    if (message?.role !== 'toolResult' || message.isError) continue;
-    let receipt;
-    if (message.toolName === 'rein_task') receipt = message.details;
-    else if (['dispatch_action', 'tool_call'].includes(message.toolName) &&
-      message.details?.tool?.id === 'openclaw:rein-acp:rein_task') receipt = message.details.result?.details;
-    if (receipt?.diagnosisRunId !== event.runId || receipt.status !== 'inspected' || receipt.ok !== true) continue;
-    for (const job of receipt.jobs) jobs.set(job.name, job);
-  }
-  if (jobs.size) return { finalPresentation: {
-    blocks: Array.from(jobs.values(), job => ({ type: 'text', text: receiptText(job) })),
-  } };
+// The native Slack dispatcher may deliver after agent_end. Keep only the small,
+// sanitized receipt under the exact authorized run and thread, including for retries.
+export function createCronDiagnosisReplies({ clock = Date.now } = {}) {
+  const runs = new Map();
+  const keepMs = 60 * 60_000;
+  return {
+    record(source, jobs) {
+      if (!source.runId || !source.sessionKey) return;
+      const now = clock();
+      for (const [id, entry] of runs) if (now - entry.at >= keepMs) runs.delete(id);
+      if (!runs.has(source.runId) && runs.size >= 256) runs.delete(runs.keys().next().value);
+      const entry = runs.get(source.runId) ?? { sessionKey: source.sessionKey, accountId: source.accountId,
+        senderId: source.senderId, jobs: new Map() };
+      entry.at = now;
+      for (const job of jobs) entry.jobs.set(job.name, receiptText(job));
+      runs.set(source.runId, entry);
+    },
+    agentEnd(event, ctx) {
+      const entry = runs.get(ctx.runId);
+      if (!entry || entry.sessionKey !== ctx.sessionKey || !Array.isArray(event.messages)) return;
+      const lastUser = event.messages.findLastIndex(message => message?.role === 'user');
+      if (lastUser < 0) return;
+      // Bind only a user input followed by this run's real diagnostic tool result.
+      const inspected = event.messages.slice(lastUser + 1).some(message => {
+        if (message?.role !== 'toolResult' || message.isError || message.__openclaw?.runId !== ctx.runId) return false;
+        if (message.toolName === 'rein_task') return message.details?.status === 'inspected';
+        return ['dispatch_action', 'tool_call'].includes(message.toolName) &&
+          message.details?.tool?.id === 'openclaw:rein-acp:rein_task' && message.details?.result?.details?.status === 'inspected';
+      });
+      if (inspected) entry.messageId = event.messages[lastUser].__openclaw?.transport?.messageId;
+
+    },
+    replyPayloadSending(event, ctx) {
+      const runId = event.runId ?? ctx.runId;
+      const run = runId ? runs.get(runId) : ctx.messageId && [...runs.values()].find(entry =>
+        entry.sessionKey === ctx.sessionKey && entry.messageId === ctx.messageId && entry.senderId === ctx.senderId);
+      const payload = event.payload;
+      if (!run || clock() - run.at >= keepMs || event.kind !== 'final' || ctx.channelId !== 'slack' ||
+          run.sessionKey !== (ctx.sessionKey ?? event.sessionKey) || run.accountId !== ctx.accountId ||
+          (ctx.messageId && run.messageId && ctx.messageId !== run.messageId) ||
+          (ctx.senderId && run.senderId !== ctx.senderId) || payload?.isError || !payload?.text?.trim() ||
+          payload.text.trim() === 'NO_REPLY' || payload.interactive || payload.channelData) return;
+      const receipt = [...run.jobs.values()].join('\n\n');
+      if (!receipt || payload.text.includes(receipt)) return;
+      return { payload: { ...payload, text: receipt + '\n\n' + payload.text } };
+    },
+  };
 }

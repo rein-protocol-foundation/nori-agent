@@ -447,7 +447,7 @@ The native CLI created the test agent, returned the same ID on a fresh request a
 
 ## Cron diagnosis final reply · December 1, 2026 (PST)
 
-US14/US15, owner Codex. The production incident returned the requested fields to the model but delivered only a subsequent completion summary. The regression covers direct and dispatched tools, the second final candidate, recovered jobs, unavailable history and scope changes. Production acceptance requires reading the reply in the original development thread and comparing it with the scheduler receipt.
+US14/US15, owner Codex. The production incident returned the requested fields to the model but delivered only a subsequent completion summary. The regression covers direct and dispatched tools, the second final candidate, recovered jobs, unavailable history and scope changes. Production acceptance requires reading the reply in the original development thread and comparing it with the scheduler receipt. Production readback on December 1 at 22:07 PST failed on #386. The Slack message and its blocks omitted the receipt even though the authorized lookup succeeded. The follow-up puts the receipt into the existing final text at dispatch.
 
 ## Development-channel cron diagnosis · November 25, 2026
 
