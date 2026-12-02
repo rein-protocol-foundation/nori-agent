@@ -1,6 +1,6 @@
-// #264: the pinned OpenClaw validates a migrated config (rein-router keeping its deprecated fields,
-// plus rein-slack-participation and rein-slack-scheduling) and loads all three plugins without
-// errors. Synthetic config only; no gateway, channel, model or network call.
+// #264/#354: the pinned OpenClaw validates a migrated config (the moved fields removed from rein-router,
+// plus rein-slack-participation and rein-slack-scheduling) and loads all three plugins without errors.
+// Synthetic config only; no gateway, channel, model or network call.
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { environment, root, upstream, requireSource } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
-import { migrateRouterSplit, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
+import { migrateRouterSplit, MOVED_ROUTER_FIELDS, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
 requireSource();
 
 const scope = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' };
@@ -23,14 +23,16 @@ const preSplit = { enabled: true, gateway: { baseUrl: 'http://127.0.0.1:3425/v1'
   trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'SLACK_BOT_TOKEN' }] };
 const temp = mkdtempSync(join(tmpdir(), 'rein-router-split-'));
 try {
-  const host = buildOpenClawFragment(preSplit, resolve(root, 'plugins/rein-router'));
+  const routerOnly = Object.fromEntries(Object.entries(preSplit).filter(([field]) => !MOVED_ROUTER_FIELDS.includes(field)));
+  const host = buildOpenClawFragment(routerOnly, resolve(root, 'plugins/rein-router'));
   host.plugins.entries['rein-router'].config = preSplit;
   // A pre-split host had only the router entry; the current fragment also generates the scheduling plugin.
   delete host.plugins.entries[SCHEDULING_PLUGIN_ID];
   host.plugins.allow = host.plugins.allow.filter(id => id !== SCHEDULING_PLUGIN_ID);
   host.plugins.load.paths = host.plugins.load.paths.filter(path => !path.endsWith(`/${SCHEDULING_PLUGIN_ID}`));
   const migrated = migrateRouterSplit(host, root);
-  assert.deepEqual(migrated.plugins.entries['rein-router'], host.plugins.entries['rein-router'], 'the router entry is untouched');
+  assert.deepEqual(migrated.plugins.entries['rein-router'], { ...host.plugins.entries['rein-router'], config: routerOnly },
+    'the migration removes only the moved fields from the router entry');
   assert.deepEqual(migrated.plugins.load.paths.map(path => path.split('/').at(-1)), ['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]);
   const configPath = join(temp, 'openclaw.json');
   mkdirSync(join(temp, 'state'), { mode: 0o700 });
@@ -46,7 +48,7 @@ try {
   assert.equal(validation.status, 0, `${validation.stdout}\n${validation.stderr}`);
   const report = JSON.parse(validation.stdout);
   assert.equal(report.valid, true, validation.stdout);
-  console.log('PASS: pinned OpenClaw validates the migrated config (deprecated router fields and both new entries).');
+  console.log('PASS: pinned OpenClaw validates the migrated config (moved fields removed from rein-router, both new entries).');
   // name:priority as registered by the real loader. rein-router's fail-closed fallbacks sit one step
   // below the moved gates (109, 199) and stand down when the owning gate ran in the same dispatch.
   const expectedHooks = {

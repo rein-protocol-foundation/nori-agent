@@ -4,10 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readMagpieCatalog, compileCatalog, mergeRouterFragment, ROUTER_HOST_POLICIES } from '../plugins/rein-router/catalog-sync.mjs';
-import { validateRouterConfig, DEPRECATED_FIELDS } from '../plugins/rein-router/policy.mjs';
+import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
 import { routerAllowsPaidJev, ROUTER_CONFIG_PLUGIN_ID } from '../packages/router-config/host-config.mjs';
 import participationEntry from '../plugins/rein-slack-participation/index.ts';
-import { addSplitPlugin, migrateRouterSplit, splitEntries, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from '../scripts/router-split-config.mjs';
+import { addSplitPlugin, migrateRouterSplit, splitEntries, MOVED_ROUTER_FIELDS, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from '../scripts/router-split-config.mjs';
 
 const scope = { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' };
 const policy = { enabled: true, version: 'development-v2', duties: 'Help with development.', channels: [scope],
@@ -33,10 +33,13 @@ const liveHost = () => ({ plugins: {
   load: { paths: ['/srv/nori/plugins/rein-operations', '/srv/nori/plugins/rein-router', '/srv/nori/vendor/openclaw/extensions/typesafe', '/srv/nori/plugins/rein-acp'] },
   entries: { 'rein-router': liveRouter(), 'rein-acp': { enabled: true } } } });
 
-test('migration adds the two plugins after rein-router and leaves every router field in place', () => {
+test('migration adds the two plugins after rein-router and removes only the moved fields from the router (#354)', () => {
   const host = liveHost();
   const migrated = migrateRouterSplit(host, '/unused');
-  assert.deepEqual(migrated.plugins.entries['rein-router'], host.plugins.entries['rein-router'], 'router entry byte-for-byte unchanged');
+  const expectedRouter = structuredClone(host.plugins.entries['rein-router']);
+  for (const field of MOVED_ROUTER_FIELDS) delete expectedRouter.config[field];
+  assert.deepEqual(migrated.plugins.entries['rein-router'], expectedRouter, 'every other router field unchanged');
+  validateRouterConfig(migrated.plugins.entries['rein-router'].config);
   assert.deepEqual(migrated.plugins.allow, ['rein-operations', 'slack', 'rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, 'typesafe', 'rein-acp']);
   assert.deepEqual(migrated.plugins.load.paths, ['/srv/nori/plugins/rein-operations', '/srv/nori/plugins/rein-router',
     `/srv/nori/plugins/${PARTICIPATION_PLUGIN_ID}`, `/srv/nori/plugins/${SCHEDULING_PLUGIN_ID}`,
@@ -54,14 +57,20 @@ test('migration adds the two plugins after rein-router and leaves every router f
   const { plugins: _a, ...restMigrated } = migrated; const { plugins: _b, ...restHost } = host;
   assert.deepEqual(restMigrated, restHost);
   assert.equal(host.plugins.entries[PARTICIPATION_PLUGIN_ID], undefined, 'the input is not mutated');
+  assert.deepEqual(host.plugins.entries['rein-router'].config.participation, policy, 'the input router keeps its fields');
 });
 
 test('migration is idempotent and refuses to overwrite a different new entry', () => {
   const once = migrateRouterSplit(liveHost(), '/unused');
   assert.deepEqual(migrateRouterSplit(once, '/unused'), once);
+  // Once migrated (#354: the router keeps no moved field), the host owns its split entries.
   const edited = structuredClone(once);
   edited.plugins.entries[SCHEDULING_PLUGIN_ID].config.scheduleInPublicChannels = false;
-  assert.throws(() => migrateRouterSplit(edited, '/unused'), /router_split_entry_conflict: rein-slack-scheduling/);
+  assert.deepEqual(migrateRouterSplit(edited, '/unused'), edited);
+  // An unmigrated router with a differing split entry is still refused rather than overwritten.
+  const conflicting = liveHost();
+  conflicting.plugins.entries[SCHEDULING_PLUGIN_ID] = { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true, scheduleInPublicChannels: false } };
+  assert.throws(() => migrateRouterSplit(conflicting, '/unused'), /router_split_entry_conflict: rein-slack-scheduling/);
   assert.throws(() => migrateRouterSplit({ plugins: { entries: {} } }, '/unused'), /router_split_no_router_entry/);
 });
 
@@ -80,17 +89,21 @@ test('a host without an allow list or load paths still gets loadable entries', (
   assert.deepEqual(config.plugins.load.paths, ['/x/rein-slack-scheduling']);
 });
 
-test('rein-router accepts the moved fields unchanged and the console preserves them for a rollback', () => {
-  assert.deepEqual(DEPRECATED_FIELDS, ['participation', 'participationPolicySource', 'trustedSlackChannels', 'scheduleInPublicChannels']);
-  for (const field of DEPRECATED_FIELDS) assert.ok(ROUTER_HOST_POLICIES.includes(field), field);
-  const config = validateRouterConfig(liveRouter().config);
-  assert.deepEqual(config.participation, policy);
-  assert.deepEqual(config.trustedSlackChannels, trusted);
-  assert.equal(config.scheduleInPublicChannels, true);
-  // Malformed deprecated values are still refused rather than silently persisted.
-  assert.throws(() => validateRouterConfig({ trustedSlackChannels: [() => 1] }), /trustedSlackChannels/);
+test('#354: rein-router no longer accepts the moved fields; the console no longer preserves them', () => {
+  assert.deepEqual(MOVED_ROUTER_FIELDS, ['participation', 'participationPolicySource', 'trustedSlackChannels', 'scheduleInPublicChannels']);
+  const migrated = { ...liveRouter().config };
+  for (const field of MOVED_ROUTER_FIELDS) delete migrated[field];
+  validateRouterConfig(migrated);
+  for (const field of MOVED_ROUTER_FIELDS) {
+    assert.ok(!ROUTER_HOST_POLICIES.includes(field), field);
+    assert.throws(() => validateRouterConfig({ ...migrated, [field]: field === 'scheduleInPublicChannels' ? true : field === 'participationPolicySource' ? 'review-store' : field === 'participation' ? policy : trusted }), /router_config_unknown_field/, field);
+  }
   const manifest = JSON.parse(readFileSync(new URL('../plugins/rein-router/openclaw.plugin.json', import.meta.url), 'utf8'));
-  for (const field of DEPRECATED_FIELDS) assert.equal(manifest.configSchema.properties[field].deprecated, true, field);
+  assert.equal(manifest.configSchema.additionalProperties, false);
+  for (const field of MOVED_ROUTER_FIELDS) {
+    assert.ok(!Object.hasOwn(manifest.configSchema.properties, field), field);
+    assert.ok(!Object.hasOwn(manifest.uiHints ?? {}, field), field);
+  }
 });
 
 // The console's "dynamic" switch is rein-router decision.allowPaidJev. Participation reads it through the
@@ -167,20 +180,16 @@ test('generated configs keep the cron creation gate; a console publish keeps the
   assert.deepEqual(consolePublish(disabled, false).plugins.entries[SCHEDULING_PLUGIN_ID], { enabled: false });
 });
 
-test('a console publish on a host not yet migrated derives the split entries from the router fields', () => {
-  // The live pre-migration shape: deprecated workspace scope, public scheduling and participation in the router.
-  const host = liveHost();
-  const published = consolePublish(structuredClone(host), true);
-  const derived = migrateRouterSplit(host, '/unused');
+test('#354: a console publish refuses a host that was never migrated, and keeps a migrated host\'s split entries', () => {
+  // The pre-migration shape (router fields not moved yet) would lose participation and the workspace scope.
+  assert.throws(() => consolePublish(liveHost(), true), /router_split_unmigrated/);
+  const migrated = migrateRouterSplit(liveHost(), '/unused');
+  const published = consolePublish(structuredClone(migrated), true);
   for (const id of [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID])
-    assert.deepEqual(published.plugins.entries[id], derived.plugins.entries[id], id);
+    assert.deepEqual(published.plugins.entries[id], migrated.plugins.entries[id], id);
   assert.deepEqual(published.plugins.entries[SCHEDULING_PLUGIN_ID].config.trustedSlackChannels, trusted, 'the workspace scope survives');
-  assert.ok(published.plugins.allow.includes(PARTICIPATION_PLUGIN_ID) && published.plugins.allow.includes(SCHEDULING_PLUGIN_ID));
-  const order = published.plugins.load.paths.map(path => path.split('/').at(-1));
-  assert.ok(order.indexOf('rein-router') < order.indexOf(PARTICIPATION_PLUGIN_ID) && order.indexOf(PARTICIPATION_PLUGIN_ID) < order.indexOf(SCHEDULING_PLUGIN_ID), order.join());
   // The migration script then agrees with what the console wrote: no conflict.
-  const migratedAfter = migrateRouterSplit({ ...published, plugins: { ...published.plugins } }, '/unused');
-  assert.deepEqual(migratedAfter.plugins.entries[SCHEDULING_PLUGIN_ID], published.plugins.entries[SCHEDULING_PLUGIN_ID]);
+  assert.deepEqual(migrateRouterSplit(structuredClone(published), '/unused').plugins.entries, published.plugins.entries);
 });
 
 test('a gate pass is per dispatch object and decision, and is consumed once', async () => {
@@ -198,16 +207,14 @@ test('a gate pass is per dispatch object and decision, and is consumed once', as
   assert.equal(takeGatePass('cron', undefined, 'x'), false);
 });
 
-test('a generated fragment from an old-style router config carries its participation and workspace scope', async () => {
+test('#354: an old-style router config no longer builds a fragment; a migrated one generates only the scheduling default', async () => {
   const { buildOpenClawFragment } = await import('../plugins/rein-router/policy.mjs');
-  const router = liveRouter().config;
+  assert.throws(() => buildOpenClawFragment(liveRouter().config, '/srv/nori/plugins/rein-router'), /router_config_unknown_field/);
+  const router = migrateRouterSplit(liveHost(), '/unused').plugins.entries['rein-router'].config;
   const fragment = buildOpenClawFragment(router, '/srv/nori/plugins/rein-router');
-  const migrated = migrateRouterSplit({ plugins: { allow: ['rein-router'], load: { paths: ['/srv/nori/plugins/rein-router'] },
-    entries: { 'rein-router': { enabled: true, hooks: { allowConversationAccess: true }, config: router } } } }, '/unused');
-  for (const id of [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID])
-    assert.deepEqual(fragment.plugins.entries[id], migrated.plugins.entries[id], id);
-  assert.deepEqual(fragment.plugins.load.paths, ['/srv/nori/plugins/rein-router', `/srv/nori/plugins/${PARTICIPATION_PLUGIN_ID}`, `/srv/nori/plugins/${SCHEDULING_PLUGIN_ID}`]);
-  assert.deepEqual(fragment.plugins.allow, ['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]);
+  assert.equal(fragment.plugins.entries[PARTICIPATION_PLUGIN_ID], undefined);
+  assert.deepEqual(fragment.plugins.entries[SCHEDULING_PLUGIN_ID].config, { enabled: true });
+  assert.deepEqual(fragment.plugins.allow, ['rein-router', SCHEDULING_PLUGIN_ID]);
 });
 
 test('participation reads the console switch from the current host config on every decision (no re-registration)', async () => {
@@ -258,12 +265,14 @@ test('migration refuses a router entry with a per-plugin llm policy instead of s
 });
 
 test('a console publish leaves a denied split plugin denied, unlisted and without an entry', () => {
-  const host = liveHost();
+  const host = migrateRouterSplit(liveHost(), '/unused');
+  delete host.plugins.entries[SCHEDULING_PLUGIN_ID];
+  host.plugins.allow = host.plugins.allow.filter(id => id !== SCHEDULING_PLUGIN_ID);
   host.plugins.deny = [SCHEDULING_PLUGIN_ID];
   const published = consolePublish(host, false);
   assert.ok(!published.plugins.allow.includes(SCHEDULING_PLUGIN_ID));
   assert.equal(published.plugins.entries[SCHEDULING_PLUGIN_ID], undefined);
-  assert.ok(published.plugins.entries[PARTICIPATION_PLUGIN_ID], 'the other split plugin is still derived');
+  assert.ok(published.plugins.entries[PARTICIPATION_PLUGIN_ID], 'the other split plugin keeps its entry');
 });
 
 test('after scheduling refuses every channel, a run admitted earlier keeps its per-thread cron restriction (review C3)', async t => {

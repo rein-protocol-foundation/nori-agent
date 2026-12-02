@@ -12,8 +12,6 @@
     "gateway.apiKeyEnvVar": { "label": "Magpie credential environment variable", "help": "The variable name only. Keep the credential in the server environment." },
     "gateway.subscriptionOnly": { "label": "Subscription and coding-plan routes only", "help": "Enabled by default. Pay-as-you-go requires disabling this restriction and explicitly enabling allowPaidUsage." },
     "decision.allowPaidJev": { "label": "Allow separately billed Jev decisions", "help": "Disabled by default. Hosted Jev usage is separate from LLM subscription allowances; configure its credential through OpenClaw's TypeSafe decision provider." },
-    "participation": { "label": "Deprecated Slack participation policy", "help": "Deprecated (#264): moved to rein-slack-participation policy. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
-    "participationPolicySource": { "label": "Deprecated Slack participation review store", "help": "Deprecated (#264): moved to rein-slack-participation policySource. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
     "routes": { "label": "Verified gateway routes", "help": "Use fully qualified Magpie provider/model IDs. Verification covers billing and deployment eligibility; a successful login alone does not establish permission for a public service." }
   },
   "configSchema": {
@@ -63,37 +61,6 @@
         }
       },
       "larkDevelopmentGroup": { "type": "string", "pattern": "^oc_[0-9a-f]{32}$", "description": "One mention-only internal Lark group with access to the configured development sandbox. Configure native groups and sender restrictions together." },
-      "scheduleInPublicChannels": { "type": "boolean", "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-scheduling scheduleInPublicChannels. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
-      "trustedSlackChannels": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/slackScheduleChannel" }, "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-scheduling trustedSlackChannels. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
-      "participationPolicySource": { "type": "string", "enum": ["review-store"], "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-participation policySource. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working." },
-      "participation": {
-        "deprecated": true, "description": "Deprecated (#264): moved to rein-slack-participation policy. Accepted unchanged and ignored by rein-router, so a rollback to the previous release keeps working.",
-        "type": "object", "additionalProperties": false,
-        "properties": {
-          "enabled": { "type": "boolean", "default": false },
-          "version": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9._-]*$", "default": "slack-participation-v1" },
-          "duties": { "type": "string", "maxLength": 2000 },
-          "channels": {
-            "type": "array", "maxItems": 16, "default": [],
-            "items": {
-              "type": "object", "additionalProperties": false,
-              "required": ["accountId", "workspaceId", "channelId", "agentId"],
-              "properties": {
-                "accountId": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$" },
-                "workspaceId": { "type": "string", "pattern": "^T[A-Z0-9]{5,31}$" },
-                "channelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$" },
-                "agentId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" }
-              }
-            }
-          },
-          "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 10000, "default": 3000 },
-          "minProbability": { "type": "number", "minimum": 0.5, "maximum": 1, "default": 0.8 },
-          "recordEvidence": { "type": "boolean", "default": false },
-          "maxMessageChars": { "type": "integer", "minimum": 100, "maximum": 32000, "default": 4000 }
-        },
-        "allOf": [{ "if": { "required": ["enabled"], "properties": { "enabled": { "const": true } } },
-          "then": { "required": ["duties", "channels"], "properties": { "duties": { "minLength": 1 }, "channels": { "minItems": 1 } } } }]
-      },
       "nativeAgentRoutes": { "type": "object", "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/routeId" } }, "description": "Explicit subscription routes for native background work by Agent; full subscription development routes require explicit eligibility; Coding Plan and administrator-only routes remain excluded." },
       "gateway": {
         "type": "object",
@@ -438,14 +405,6 @@
       {
         "if": { "not": { "required": ["allowPaidUsage", "gateway"], "properties": { "allowPaidUsage": { "const": true }, "gateway": { "required": ["subscriptionOnly"], "properties": { "subscriptionOnly": { "const": false } } } } } },
         "then": { "properties": { "routes": { "items": { "properties": { "billingMode": { "enum": ["subscription", "coding-plan"] } } } } } }
-      },
-      {
-        "if": { "required": ["participationPolicySource", "participation"], "properties": {
-          "participation": { "required": ["enabled"], "properties": { "enabled": { "const": true } } }
-        } },
-        "then": { "properties": { "participation": { "required": ["recordEvidence"], "properties": {
-          "recordEvidence": { "const": true }, "channels": { "maxItems": 1 }
-        } } } }
       }
     ],
     "$defs": {

@@ -115,9 +115,9 @@ owns `trustedSlackChannels` and `scheduleInPublicChannels` and reads `developmen
 `@rein-protocol/slack-trust/trusted-channels` parser and run the same host checks. rein-router refuses to
 start on its own unsafe development channels; a failure that comes only from the scheduling
 configuration stops rein-slack-scheduling, while rein-router stays up and its fail-closed fallbacks refuse
-schedule creation and unverified wildcard turns. `trustedSlackChannels` and `scheduleInPublicChannels` in
-the rein-router entry are deprecated: accepted and kept for a rollback, and still read by those fallbacks
-(a `*` scope there keeps wildcard turns refused unless rein-slack-scheduling checked them).
+schedule creation and unverified wildcard turns. `trustedSlackChannels` and `scheduleInPublicChannels` live only
+in the rein-slack-scheduling entry; the router rejects them since #354, and its fallbacks read the scheduling
+entry.
 
 Example rein-router fragment (synthetic identifiers):
 

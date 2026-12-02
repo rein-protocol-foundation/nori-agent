@@ -298,7 +298,7 @@ provider billing service.
 | `channels` | Supported automatic-routing channels, `discord` and/or `slack`. |
 | `adminSenders` | Trusted `(channel, accountId, senderId)` tuples from native OpenClaw ingress. `accountId` is the OpenClaw channel account, not a model account. Never derive administrator status from message text or display name. |
 | `decision` | `timeoutMs: 3000`, `minProbability: 0.8`, `maxPromptChars: 4000`, `allowPaidJev: false` by default. Hosted Jev requires its own explicit opt-in. |
-| `participation`, `participationPolicySource`, `trustedSlackChannels`, `scheduleInPublicChannels` | Deprecated (#264). Moved to the `rein-slack-participation` and `rein-slack-scheduling` plugins. Still accepted unchanged and kept by Console publishes so the previous release keeps working after a rollback; the current router ignores them and logs `rein_router_deprecated_config`. |
+| `participation`, `participationPolicySource`, `trustedSlackChannels`, `scheduleInPublicChannels` | Removed (#354). They moved to the `rein-slack-participation` and `rein-slack-scheduling` plugins in #264; the router now rejects them as unknown fields. A Console publish refuses a host that still carries them (`router_split_unmigrated`): run `scripts/router-split-config.mjs` first. |
 | `runBudget` | Per-run spend brake, on by default: `maxToolCalls: 80`, `maxPromptTokens: 4000000`, `toolCallsAfterToolFrameworkError: 6`, `finalModelCalls: 1`, `maxConsecutiveExecRead: 20`. `0` turns off one of the three count limits. `agents.<agentId>` overrides any limit for one agent, and `sessions.<session-key prefix>` for one channel or thread (session > agent > defaults); `enabled: false` turns it off. See [Tool-call IDs and per-run budget](#tool-call-ids-and-per-run-budget). |
 
 The selected label must name a declared, verified route and meet the configured probability
@@ -369,8 +369,8 @@ the router fallback's workspace scopes. A Console change takes effect without a 
 | Fallback | Acts when | Behaviour |
 | --- | --- | --- |
 | `before_tool_call` 109 | rein-slack-scheduling's cron gate (110) did not run for this call | The pre-split ingress with no trusted channel: every cron/automation `add` or `update` (except disable-only) is refused, for every agent and through the Tool Search dispatcher. Reads and other actions pass. |
-| `before_agent_run` 109 | An account has a configured workspace (`*`) scope (rein-slack-scheduling's own list, enabled or not, or the deprecated router copy) and rein-slack-scheduling did not check this turn under its own workspace scope (for example its `hooks.allowConversationAccess` is missing) | Unverified wildcard Slack turns for that account are refused with `rein_scheduler_membership_required`. Stricter than before the split: the live membership check is unavailable, so the turn is refused instead of checked. Explicit channels keep native admission. |
-| `reply_dispatch` 199 | The message is in an enabled participation scope (the deprecated router copy or rein-slack-participation's own policy, enabled or not) and rein-slack-participation did not decide it in its own scope | Unmentioned ordinary messages there are silenced, as the policy does when its Jev decision is unavailable. Mentions, replies to the bot and commands keep native handling. |
+| `before_agent_run` 109 | An account has a configured workspace (`*`) scope (rein-slack-scheduling's own list, enabled or not) and rein-slack-scheduling did not check this turn under its own workspace scope (for example its `hooks.allowConversationAccess` is missing) | Unverified wildcard Slack turns for that account are refused with `rein_scheduler_membership_required`. Stricter than before the split: the live membership check is unavailable, so the turn is refused instead of checked. Explicit channels keep native admission. |
+| `reply_dispatch` 199 | The message is in an enabled participation scope (rein-slack-participation's own policy, enabled or not) and rein-slack-participation did not decide it in its own scope | Unmentioned ordinary messages there are silenced, as the policy does when its Jev decision is unavailable. Mentions, replies to the bot and commands keep native handling. |
 
 rein-router refuses to start on its own unsafe development channels. A failure that comes only from the
 scheduling configuration is logged as `rein_router_scheduling_refused`: the router stays up and its
@@ -395,16 +395,19 @@ so plugin load order does not change their order; same-priority hooks follow `pl
 `scripts/router-split-config.mjs` inserts the two plugins directly after rein-router.
 
 `node scripts/router-split-config.mjs <openclaw.json> <repository root>` prints the migrated config. It
-adds the two allow ids, load paths and entries derived from the router's existing fields and leaves the
-rein-router entry byte-for-byte unchanged. Because OpenClaw 2026.11.13 treats an unavailable load path or
-unknown plugin entry as a warning, the migrated config can be installed before the new release: the
-previous release keeps running participation and scheduling from the router's fields. Installing it
-hot-reloads plugins (`reloadPlugins`, `disposeMcpRuntimes`) without restarting the process.
-While the deprecated router copies exist, the router's fallbacks also honour them, so narrowing a scope
-or removing a workspace scope in a new entry must remove the deprecated router copy in the same change;
-otherwise the stale copy keeps that scope refused or silent (fail closed). Roll back by
-reverting the code first and then restoring the config backup; restoring the pre-migration config under
-the new release turns participation and scheduling off.
+adds the two allow ids, load paths and entries derived from the router's existing fields, then removes
+those fields from the rein-router entry (#354; nothing else in it changes). A second run is a no-op: once
+the router has none of the moved fields, the host owns its split entries.
+
+**Removal of the router copies (#354).** Until #354 the router accepted the four fields unchanged and its
+fallbacks also honoured them. The live copies were identical to the new entries, so the order was:
+1. Remove the fields from the live rein-router entry first, with a planned restart. The previous release
+   reads its fallback scopes from the new entries as well, and accepts the fields being absent.
+2. Then deploy the code that rejects them. The reverse order would make the new release refuse the
+   config.
+
+Rollback: revert the code first. The previous release runs without the fields, so restoring the config
+backup is only needed when going back to a release from before #264.
 
 ## Prepare and review a local profile
 

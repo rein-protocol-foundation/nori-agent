@@ -117,25 +117,6 @@ function route(raw, index) {
     maxTokens: integer(raw.maxTokens, `${field}.maxTokens`, 1, contextWindow) };
 }
 
-/** Router fields that moved to the Slack participation and scheduling plugins (#264). */
-export const DEPRECATED_FIELDS = ['participation', 'participationPolicySource', 'trustedSlackChannels', 'scheduleInPublicChannels'];
-
-// A deprecated value is kept verbatim. Accept only bounded plain JSON so it cannot smuggle prototypes.
-function plainJson(value, field, depth = 0) {
-  if (depth > 8) invalid(field);
-  if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) return value;
-  if (Array.isArray(value)) {
-    if (value.length > 512) invalid(field);
-    return Array.from(value, item => plainJson(item, field, depth + 1));
-  }
-  if (typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
-      Object.keys(value).length > 64) invalid(field);
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => {
-    if (['__proto__', 'constructor', 'prototype'].includes(key)) invalid(field);
-    return [key, plainJson(item, field, depth + 1)];
-  }));
-}
-
 function freeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child);
@@ -147,7 +128,7 @@ function freeze(value) {
 /** Validate operator configuration without resolving secrets or contacting services. */
 export function validateRouterConfig(raw = {}) {
   object(raw, 'config', ['enabled', 'gateway', 'routes', 'defaultRoute', 'fallbackRoutes',
-    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes', 'participation', 'participationPolicySource', 'runBudget', 'contextTokens']);
+    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'nativeAgentRoutes', 'runBudget', 'contextTokens']);
   const enabled = boolean(raw.enabled, 'enabled', false);
   // Host-owned effective context cap for every generated model (#282): compaction and session
   // budgeting use it instead of the provider's full window, bounding every turn's prompt.
@@ -226,12 +207,9 @@ export function validateRouterConfig(raw = {}) {
       });
     }
   }
-  // Moved to rein-slack-participation and rein-slack-scheduling (#264). Still accepted, unchanged and
-  // unused, so the previous release keeps working against a migrated config and a router console
-  // publish keeps them for that rollback. Remove after the deprecation window.
-  const deprecated = {};
-  for (const field of DEPRECATED_FIELDS) if (raw[field] !== undefined) deprecated[field] = plainJson(raw[field], field);
-  return freeze({ ...deprecated, ...(contextTokens ? { contextTokens } : {}),
+  // participation, participationPolicySource, trustedSlackChannels and scheduleInPublicChannels moved to
+  // rein-slack-participation and rein-slack-scheduling (#264) and were removed from the router in #354.
+  return freeze({ ...(contextTokens ? { contextTokens } : {}),
     ...(larkDevelopmentGroup ? { larkDevelopmentGroup } : {}),
     ...(scopedPolicies ? { scopedPolicies } : {}), enabled, gateway: normalizedGateway ?? undefined, routes, defaultRoute: defaultRoute ?? undefined, fallbackRoutes,
     allowPaidUsage, channels, adminSenders, developmentChannels, ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,
@@ -277,10 +255,9 @@ export function buildOpenClawFragment(raw, pluginPath) {
       models: Object.fromEntries(['auto', ...config.routes.map(candidate => candidate.id)]
         .map(id => [`${PROVIDER_ID}/${id}`, { alias: id === 'auto' ? 'rein-auto' : `rein-${id}` }])),
     } },
-    // Before #264 an enabled router always ran Slack scheduling (and participation when configured).
-    // Generate those plugins with the router (sibling directories, loaded right after it), derived from
-    // the router's fields exactly as scripts/router-split-config.mjs migrates them, so an old-style
-    // router config keeps its workspace scope and participation policy.
+    // Before #264 an enabled router always ran Slack scheduling. Generate that plugin with the router
+    // (a sibling directory, loaded right after it). Participation and the workspace scope live in their own
+    // plugin entries now (#354), so they are not derived from the router.
     plugins: { allow: ['rein-router', ...splitIds], load: { paths: [pluginPath, ...splitIds.map(id => join(dirname(pluginPath), id))] },
       entries: { 'rein-router': { enabled: true, hooks: { allowConversationAccess: true }, config },
         ...Object.fromEntries(splitIds.map(id => [id, splitEntry(derived[id])])) } },

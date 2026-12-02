@@ -1,10 +1,12 @@
-// The plugin entries split from rein-router in #264, derived from the router entry's pre-split fields.
-// Shared by the router console publish (catalog-sync.mjs) and scripts/router-split-config.mjs so both
-// produce the same entries: a console publish on a host that was not migrated yet keeps participation
-// and scheduling exactly as the router ran them.
+// The plugin entries split from rein-router in #264, derived from a router entry's pre-split fields.
+// Used by scripts/router-split-config.mjs to migrate a host that was never migrated. Since #354 the
+// router no longer accepts those fields, so the console publish and the generated fragment only ever see
+// a migrated router: for them this yields the scheduling default alone.
 
 export const PARTICIPATION_PLUGIN_ID = 'rein-slack-participation';
 export const SCHEDULING_PLUGIN_ID = 'rein-slack-scheduling';
+/** Router fields that moved to the split plugins (#264) and are no longer accepted by the router (#354). */
+export const MOVED_ROUTER_FIELDS = ['participation', 'participationPolicySource', 'trustedSlackChannels', 'scheduleInPublicChannels'];
 
 /** `{ [pluginId]: entryConfig }` for the split plugins, from a rein-router plugin entry. */
 export function splitEntries(router) {
