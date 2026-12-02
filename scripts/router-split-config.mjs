@@ -61,17 +61,38 @@ export function migrateRouterSplit(host, root) {
   const pluginRoot = routerPath ? resolve(routerPath, '..') : join(root, 'plugins');
   // A router entry without any moved field was already migrated (#354): its existing split entries stand.
   const unmigrated = MOVED_ROUTER_FIELDS.some(field => Object.hasOwn(router.config ?? {}, field));
-  for (const [id, entryConfig] of Object.entries(splitEntries(router))) {
+  const derived = splitEntries(router);
+  const disabledEntries = new Set();
+  // A disabled router derives no scheduling entry, but its workspace scope must not be dropped with the
+  // moved fields: keep it in a disabled scheduling entry, which the router's fallbacks still read (#354).
+  if (unmigrated && !derived[SCHEDULING_PLUGIN_ID] &&
+      ['trustedSlackChannels', 'scheduleInPublicChannels'].some(field => Object.hasOwn(router.config, field))) {
+    derived[SCHEDULING_PLUGIN_ID] = { enabled: true,
+      ...(router.config.trustedSlackChannels !== undefined ? { trustedSlackChannels: structuredClone(router.config.trustedSlackChannels) } : {}),
+      ...(router.config.scheduleInPublicChannels !== undefined ? { scheduleInPublicChannels: router.config.scheduleInPublicChannels } : {}) };
+    disabledEntries.add(SCHEDULING_PLUGIN_ID);
+  }
+  // A partly migrated host (some split entries present, the router still carrying moved fields) is refused:
+  // re-creating a deleted entry would turn a feature back on, and skipping it would drop that scope.
+  if (unmigrated) {
+    const present = [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID].filter(id => host.plugins.entries?.[id]);
+    if (present.length && (present.length !== Object.keys(derived).length || present.some(id => !derived[id])))
+      throw new Error('router_split_partial');
+  }
+  for (const [id, entryConfig] of Object.entries(derived)) {
     const existing = host.plugins.entries[id];
     if (existing && !unmigrated) continue;
-    const wanted = splitEntry(entryConfig);
+    const wanted = { ...splitEntry(entryConfig), ...(disabledEntries.has(id) ? { enabled: false } : {}) };
     if (existing && !isDeepStrictEqual(existing, wanted)) throw new Error(`router_split_entry_conflict: ${id}`);
     addSplitPlugin(out, id, join(pluginRoot, id), entryConfig);
+    if (disabledEntries.has(id)) out.plugins.entries[id].enabled = false;
   }
-  const moved = { ...router, config: { ...router.config } };
-  for (const field of MOVED_ROUTER_FIELDS) delete moved.config[field];
   if (!isDeepStrictEqual(out.plugins.entries[ROUTER_PLUGIN_ID], router)) throw new Error('router_split_router_changed');
-  out.plugins.entries[ROUTER_PLUGIN_ID] = moved;
+  if (unmigrated) {
+    const moved = { ...router, config: { ...router.config } };
+    for (const field of MOVED_ROUTER_FIELDS) delete moved.config[field];
+    out.plugins.entries[ROUTER_PLUGIN_ID] = moved;
+  }
   return out;
 }
 

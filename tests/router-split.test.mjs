@@ -69,6 +69,7 @@ test('migration is idempotent and refuses to overwrite a different new entry', (
   assert.deepEqual(migrateRouterSplit(edited, '/unused'), edited);
   // An unmigrated router with a differing split entry is still refused rather than overwritten.
   const conflicting = liveHost();
+  conflicting.plugins.entries[PARTICIPATION_PLUGIN_ID] = { enabled: true, hooks: { allowConversationAccess: true }, config: { policy } };
   conflicting.plugins.entries[SCHEDULING_PLUGIN_ID] = { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true, scheduleInPublicChannels: false } };
   assert.throws(() => migrateRouterSplit(conflicting, '/unused'), /router_split_entry_conflict: rein-slack-scheduling/);
   assert.throws(() => migrateRouterSplit({ plugins: { entries: {} } }, '/unused'), /router_split_no_router_entry/);
@@ -81,6 +82,45 @@ test('migration copies only fields that exist and adds scheduling only for an en
   assert.deepEqual(splitEntries({ ...bare, enabled: false }), {});
   const sourced = liveRouter(); sourced.config.participationPolicySource = 'review-store';
   assert.deepEqual(splitEntries(sourced)[PARTICIPATION_PLUGIN_ID], { policy, policySource: 'review-store' });
+});
+
+test('#354: the live shape (router copies plus identical split entries) is stripped and nothing else changes', () => {
+  const host = migrateRouterSplit(liveHost(), '/unused');
+  // Re-add the identical router copies, as on the live host before the field removal.
+  Object.assign(host.plugins.entries['rein-router'].config, { participation: structuredClone(policy), trustedSlackChannels: structuredClone(trusted), scheduleInPublicChannels: true });
+  const again = migrateRouterSplit(structuredClone(host), '/unused');
+  const expected = structuredClone(host);
+  for (const field of MOVED_ROUTER_FIELDS) delete expected.plugins.entries['rein-router'].config[field];
+  assert.deepEqual(again, expected);
+});
+
+test('#354: a disabled router keeps its workspace scope in a disabled scheduling entry', () => {
+  for (const [entryEnabled, configEnabled] of [[true, false], [false, true]]) {
+    const host = liveHost();
+    host.plugins.entries['rein-router'].enabled = entryEnabled;
+    host.plugins.entries['rein-router'].config.enabled = configEnabled;
+    delete host.plugins.entries['rein-router'].config.participation;
+    const migrated = migrateRouterSplit(host, '/unused');
+    assert.deepEqual(migrated.plugins.entries[SCHEDULING_PLUGIN_ID],
+      { enabled: false, hooks: { allowConversationAccess: true }, config: { enabled: true, trustedSlackChannels: trusted, scheduleInPublicChannels: true } },
+      `entry ${entryEnabled} config ${configEnabled}`);
+    for (const field of MOVED_ROUTER_FIELDS) assert.ok(!Object.hasOwn(migrated.plugins.entries['rein-router'].config, field), field);
+    assert.deepEqual(migrateRouterSplit(migrated, '/unused'), migrated, 'idempotent');
+  }
+});
+
+test('#354: a partly migrated host is refused instead of re-creating or dropping a split entry', () => {
+  const deleted = migrateRouterSplit(liveHost(), '/unused');
+  delete deleted.plugins.entries[PARTICIPATION_PLUGIN_ID];
+  Object.assign(deleted.plugins.entries['rein-router'].config, { participation: structuredClone(policy), trustedSlackChannels: structuredClone(trusted), scheduleInPublicChannels: true });
+  assert.throws(() => migrateRouterSplit(deleted, '/unused'), /router_split_partial/);
+  const disabled = migrateRouterSplit(liveHost(), '/unused');
+  disabled.plugins.entries[PARTICIPATION_PLUGIN_ID].enabled = false;
+  Object.assign(disabled.plugins.entries['rein-router'].config, { participation: structuredClone(policy), trustedSlackChannels: structuredClone(trusted), scheduleInPublicChannels: true });
+  assert.throws(() => migrateRouterSplit(disabled, '/unused'), /router_split_entry_conflict: rein-slack-participation/);
+  // A router entry without a config block is left exactly as it is.
+  const bare = { plugins: { entries: { 'rein-router': { enabled: false } } } };
+  assert.deepEqual(migrateRouterSplit(bare, '/unused').plugins.entries['rein-router'], { enabled: false });
 });
 
 test('a host without an allow list or load paths still gets loadable entries', () => {

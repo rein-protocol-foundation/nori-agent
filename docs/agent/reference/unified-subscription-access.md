@@ -401,7 +401,9 @@ the router has none of the moved fields, the host owns its split entries.
 
 **Removal of the router copies (#354).** Until #354 the router accepted the four fields unchanged and its
 fallbacks also honoured them. The live copies were identical to the new entries, so the order was:
-1. Remove the fields from the live rein-router entry first, with a planned restart. The previous release
+1. Remove the fields from the live rein-router entry first. A `plugins.*` write reloads the channel
+   accounts, so this is a planned restart (stop, write, start) after the active-run check
+   (`docs/agent/reference/oci-operations.md`), not a hot reload. The previous release
    reads its fallback scopes from the new entries as well, and accepts the fields being absent.
 2. Then deploy the code that rejects them. The reverse order would make the new release refuse the
    config.

@@ -458,6 +458,20 @@ test('merge discards generated defaults for omitted host authority; implicit gra
   await f.sync.close();const restarted=f.restart();await restarted.init();
   assert.deepEqual(await implicitScheduling(),[]);await restarted.close();
 });
+test('#354: an unmigrated host is refused on save and refresh, the UI settings are reverted and model calls pause',async t=>{
+  const f=await fixture(t);await f.sync.save(settings());
+  const before=JSON.parse(await readFile(join(f.root,'runtime/magpie/router-console.json'),'utf8'));
+  await setHostAuthority(f,{trustedSlackChannels:[approvedSlack]});
+  const host=await readFile(f.hostPath,'utf8');
+  await assert.rejects(f.sync.save({...settings(),minProbability:0.93}),/router_split_unmigrated/);
+  assert.deepEqual(JSON.parse(await readFile(join(f.root,'runtime/magpie/router-console.json'),'utf8')),before,'the rejected UI settings are not kept');
+  assert.equal(await readFile(f.hostPath,'utf8'),host,'the host config is untouched');
+  await assert.rejects(f.sync.refresh(),/router_split_unmigrated/);
+  assert.equal((await f.sync.view()).error,'router_split_unmigrated');
+  assert.equal(f.keys[0].off,true,'model calls pause until the host is migrated');
+  await setHostAuthority(f,{});await f.sync.refresh();
+  assert.equal((await f.sync.view()).error,null);assert.equal(f.keys[0].off,false);
+});
 test('explicit empty authority remains revoked across UI edits and Console restart',async t=>{
   const f=await fixture(t);await f.sync.save(settings());
   for(const nativeAgentRoutes of [{},{main:[]}]){
