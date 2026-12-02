@@ -57,3 +57,14 @@ test('a profile without active target channels registers no global message modif
   presentation.register({ config: { channels: { discord: { enabled: false }, telegram: {} } },
     on() { assert.fail('unexpected registration'); } });
 });
+
+test('reference images preserve encoded mention literals and escaped brackets', () => {
+  const image = '![&lt;@U123&gt; \\[A\\]][diagram]\n\n[diagram]: https://example.org/img.png';
+  assert.equal(normalizeReplyMarkdown(image, 'discord').trim(),
+    '[&lt;@U123&gt; \\[A\\]](https://example.org/img.png)');
+});
+
+test('repairs a wholly serialized code fence and keeps literal escapes inside inline code', () => {
+  const source = '例：\\n\\n\x60\x60\x60js\\nlet x = 1;\\n\x60\x60\x60\\n- \x60\\n\x60';
+  assert.equal(normalizeReplyMarkdown(source), '例：\n\n\x60\x60\x60js\nlet x = 1;\n\x60\x60\x60\n- \x60\\n\x60');
+});

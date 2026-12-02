@@ -121,9 +121,12 @@ export function normalizeReplyMarkdown(source, channel = 'slack') {
       case 'imageReference': {
         const url = definitions.get(node.identifier);
         if (url === undefined) return content;
-        const label = node.type === 'imageReference'
-          ? (node.alt || 'Image').replace(/[\\[\]]/g, '\\$&')
-          : childText() || url;
+        // Keep the authored label. mdast's decoded alt can turn an entity
+        // such as &lt;@user&gt; into a new provider mention on the second parse.
+        const image = node.referenceType === 'shortcut' ? raw :
+          raw.replace(/\[(?:\\[\s\S]|[^\[\]\\])*\]$/u, '');
+        const label = node.type === 'imageReference' ? image.slice(2, -1) || 'Image' :
+          childText() || (/^https?:\/\//i.test(url) ? url : 'Link');
         return inlineLink(label, url);
       }
       case 'image':
