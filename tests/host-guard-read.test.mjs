@@ -379,8 +379,10 @@ test('rejects relative protected paths and path-shaped names', () => {
 // #396: the development channel is exempt from diagnostic read protection, but credentials stay unreadable everywhere.
 test('credential protection applies to exempt sessions too, while diagnostics stay readable there', async () => {
   const { credentialBlockReason } = await import('../plugins/rein-host-guard/guard.mjs');
-  const credentials = { paths: ['/srv/nori/.ssh', '/srv/nori/.config/gh', `${app}/secrets`],
-    globs: [`${app}/runtime/**/*.env`], names: ['.env', '.env.local', 'providers.json', 'auth-profiles.json'] };
+  const credentials = { paths: ['/srv/nori/.ssh', '/srv/nori/.config/gh', `${app}/secrets`, `${app}/runtime/magpie`],
+    globs: [`${app}/runtime/**/*.env`, `${app}/runtime/**/*.key`, `${app}/runtime/**/*.json`, `${app}/runtime/**/*.json.*`, `${app}/runtime/**/*.sqlite*`],
+    names: ['.env', '.env.local', 'providers.json', 'auth-profiles.json', 'openclaw.json', 'openclaw.json.*'],
+    walkablePaths: [`${app}/runtime/openclaw/logs`, `${app}/runtime/openclaw/media`] };
   const withCredentials = createHostGuard({ defaultCwd: `${app}/workspace`, protectedPaths: ['/etc'], readProtection: { ...readProtection, credentials } });
   const development = { agentId: 'main', sessionKey: 'agent:main:slack:channel:c0devel0001:thread:1.2' };
   const refused = result => result?.block === true && result.blockReason === credentialBlockReason;
@@ -388,7 +390,12 @@ test('credential protection applies to exempt sessions too, while diagnostics st
     ['exec', { command: 'cat ~/.ssh/id_ed25519' }], ['exec', { command: 'cat /srv/nori/.config/gh/hosts.yml' }],
     ['exec', { command: `cat ${app}/.env` }], ['exec', { command: 'printenv' }], ['exec', { command: 'cat /proc/self/environ' }],
     ['exec', { command: `grep -r TOKEN ${app}/secrets` }], ['read', { path: `${app}/runtime/lark/shared.env` }],
-    ['read', { path: '/srv/nori/.config/gh/hosts.yml' }], ['read', { path: `${app}/runtime/magpie/config/providers.json` }]]) {
+    ['read', { path: '/srv/nori/.config/gh/hosts.yml' }], ['read', { path: `${app}/runtime/magpie/config/providers.json` }],
+    // The gateway configuration holds gateway.auth.token; its backups and candidates carry the same values.
+    ['read', { path: `${app}/runtime/openclaw/openclaw.json` }], ['exec', { command: `cat ${app}/runtime/openclaw/openclaw.json.last-good` }],
+    ['exec', { command: `jq . ${app}/runtime/openclaw/config-backups/openclaw.json.before-p3-20261201PST` }],
+    ['read', { path: `${app}/runtime/director-acp-production/candidate.json` }], ['read', { path: '/srv/nori/elsewhere/openclaw.json' }],
+    ['exec', { command: `sqlite3 ${app}/runtime/openclaw/state/openclaw.sqlite .dump` }], ['exec', { command: `grep -r token ${app}/runtime` }]]) {
     assert.ok(refused(withCredentials({ toolName, params }, development)), `${toolName} ${JSON.stringify(params)}`);
     assert.ok(refused(withCredentials({ toolName, params }, channel)), `ordinary channel: ${toolName} ${JSON.stringify(params)}`);
   }
@@ -398,7 +405,8 @@ test('credential protection applies to exempt sessions too, while diagnostics st
     assert.equal(withCredentials({ toolName: 'exec', params: { command, workdir: '/srv/nori/dev-checkouts/site' } }, development), undefined, command);
   // The development session keeps its diagnostic exemption for runtime state that is not a credential,
   // including the gateway journal and unit properties.
-  for (const command of ['journalctl -u nori-slack -n 50', 'sudo journalctl -u nori-slack --since "10 min ago"', 'systemctl show nori-slack'])
+  for (const command of ['journalctl -u nori-slack -n 50', 'sudo journalctl -u nori-slack --since "10 min ago"', 'systemctl show nori-slack',
+    `grep -rn "dispatch_action" ${app}/runtime/openclaw/logs`, `tail -n 100 ${app}/runtime/openclaw/logs/gateway.log`])
     assert.equal(withCredentials({ toolName: 'exec', params: { command } }, development), undefined, command);
   assert.ok(refused(withCredentials({ toolName: 'exec', params: { command: 'systemctl show-environment' } }, development)));
   assert.equal(withCredentials({ toolName: 'read', params: { path: `${app}/runtime/openclaw/logs/gateway.log` } }, development), undefined);

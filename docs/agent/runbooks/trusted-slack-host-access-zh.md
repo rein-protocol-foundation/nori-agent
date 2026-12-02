@@ -129,10 +129,14 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
 - **凭据不豁免**：#396 起开发频道直接使用宿主工具，因此 `readProtection` 中可选的 `credentials` 配置块
   在所有会话中检查，豁免会话也不例外。它与外层一样接受 `paths`、`globs`、`names`，并拦截打印进程环境变量的
   命令（`env`、`printenv`、`/proc/*/environ`、`systemctl show-environment`）。网关日志与 unit 属性仍属诊断信息，
-  豁免会话可读。线上值：`~/.ssh`、`~/.config/gh`、`~/.codex`、`R/secrets`、`R/private`、`R/runtime/magpie/config`、
-  `/etc/nori-codex-development`；路径模式 `R/runtime/**/*.env`、`R/runtime/openclaw/*.key`；文件名 `.env`、
-  `.env.local`、`.env.production`、`SECRETs.md`、`providers.json`、`logins.json`、`auth-profiles.json`、
-  `caller-keys.json`。`git push`（使用已配置的 SSH key）、`gh pr create` 等不在命令中写出凭据的操作不受影响；
+  豁免会话可读。线上值：目录 `~/.ssh`、`~/.config/gh`、`~/.codex`、`R/secrets`、`R/private`、`R/runtime/magpie`、
+  `/etc/nori-codex-development`、`/var/lib/nori-updater/config-backups`；路径模式 `R/runtime/**/*.env`、`R/runtime/**/*.key`、
+  `R/runtime/**/*.json`、`R/runtime/**/*.json.*`、`R/runtime/**/*.sqlite*`；文件名 `.env`、`.env.local`、`.env.production`、
+  `SECRETs.md`、`providers.json`、`logins.json`、`auth-profiles.json`、`caller-keys.json`、`openclaw.json`、`openclaw.json.*`；
+  可遍历目录 `R/runtime/openclaw/{logs,media,skills,plugin-skills}`、`R/runtime/seo`。运行时 JSON 按模式而非文件名保护：
+  网关配置含 `gateway.auth.token`，其大量备份、候选和校验副本含相同值；状态与 agent SQLite 含 secret store 与
+  auth profile。日志、媒体和技能在豁免会话中仍可读、可遍历；原生诊断（`rein_self_status`、`rein_task cron_diagnosis`、
+  调度器 list/status）不受影响。`git push`（使用已配置的 SSH key）、`gh pr create` 等不在命令中写出凭据的操作不受影响；
   项目的 `.env.example` 仍可读取。
 - **受保护对象**：目录 `runtime/openclaw/{state,agents,logs,config-backups,operator-backups,rein-acp}`、
   `runtime/magpie`、`runtime/host-permission-backups`、`runtime/host-guard`、`plugins`、`secrets`、

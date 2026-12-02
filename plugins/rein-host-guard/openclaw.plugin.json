@@ -71,6 +71,7 @@
               "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
               "globs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
               "names": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "walkablePaths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
               "home": { "type": "string" }
             }
           }

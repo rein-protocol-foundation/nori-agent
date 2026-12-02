@@ -130,15 +130,24 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   ```json
   "credentials": {
     "paths": ["/home/ubuntu/.ssh", "/home/ubuntu/.config/gh", "/home/ubuntu/.codex", "R/secrets",
-      "R/private", "R/runtime/magpie/config", "/etc/nori-codex-development"],
-    "globs": ["R/runtime/**/*.env", "R/runtime/openclaw/*.key"],
+      "R/private", "R/runtime/magpie", "/etc/nori-codex-development", "/var/lib/nori-updater/config-backups"],
+    "globs": ["R/runtime/**/*.env", "R/runtime/**/*.key", "R/runtime/**/*.json", "R/runtime/**/*.json.*",
+      "R/runtime/**/*.sqlite*"],
     "names": [".env", ".env.local", ".env.production", "SECRETs.md", "providers.json", "logins.json",
-      "auth-profiles.json", "caller-keys.json"]
+      "auth-profiles.json", "caller-keys.json", "openclaw.json", "openclaw.json.*"],
+    "walkablePaths": ["R/runtime/openclaw/logs", "R/runtime/openclaw/media", "R/runtime/seo",
+      "R/runtime/openclaw/skills", "R/runtime/openclaw/plugin-skills"]
   }
   ```
 
-  Commands that use a credential without naming it, such as `git push` over the configured SSH key
-  or `gh pr create`, are unaffected. A project's `.env.example` stays readable.
+  Runtime JSON is covered by pattern, not by name: the gateway configuration holds
+  `gateway.auth.token`, and its many backups, candidates and validation copies carry the same values.
+  The state and agent SQLite stores hold secret-store entries and auth profiles. Logs, media and
+  skills stay readable and walkable in the exempt sessions, so `grep -r` over gateway logs still
+  works there. Native diagnostics (`rein_self_status`, `rein_task cron_diagnosis`, scheduler
+  list/status) are unaffected. Commands that use a credential without naming it, such as `git push`
+  over the configured SSH key or `gh pr create`, are unaffected. A project's `.env.example` stays
+  readable.
 - **Who is exempt.** A session key equal to an exempt key, or one starting with it followed by `:`,
   is not checked. Development-channel thread keys look like
   `agent:main:slack:channel:c0cd97xd6ca:thread:<ts>`; `agent:main:main` is the CLI, TUI and Control UI

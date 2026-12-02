@@ -99,8 +99,9 @@ export function createHostGuard({ protectedPaths, defaultCwd, readProtection }) 
   const { credentials, ...diagnosticProtection } = readProtection ?? {};
   const readGuard = readProtection ? createReadGuard(diagnosticProtection, defaultCwd) : undefined;
   // Credentials stay unreadable in every session, the exempt operator/development sessions included.
+  // Its walkablePaths (logs, media) keep tree walks there possible below a credential glob's fixed directory.
   const credentialGuard = credentials ? createReadGuard({ ...credentials, home: credentials.home ?? readProtection.home,
-    walkablePaths: [], exemptSessionKeys: [] }, defaultCwd, credentialBlockReason, false) : undefined;
+    walkablePaths: credentials.walkablePaths ?? [], exemptSessionKeys: [] }, defaultCwd, credentialBlockReason, false) : undefined;
   const deletionGuard = (event, cwd, resolver) => {
     const overlaps = overlapsWith(resolver.canon);
     const args = event.params ?? {};
