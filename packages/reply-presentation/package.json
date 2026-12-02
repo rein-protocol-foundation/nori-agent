@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { "./markdown": "./markdown.mjs" },
+  "exports": {
+    "./markdown": "./markdown.mjs",
+    "./serialized-reply": "./serialized-reply.mjs"
+  },
   "dependencies": {
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",

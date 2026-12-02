@@ -2,6 +2,8 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 
+import { restoreSerializedReply } from './serialized-reply.mjs';
+
 const parserOptions = { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] };
 const parse = text => fromMarkdown(text, parserOptions);
 const start = node => node.position.start.offset;
@@ -9,7 +11,7 @@ const end = node => node.position.end.offset;
 
 // Only repair escapes with evidence of paragraph or list structure. A plain
 // backslash followed by "n" is valid prose, regex, source code or a file path.
-const escapedLayout = /(?<!\\)(?:\\r\\n|\\n)(?:(?:\\r\\n|\\n)+|(?=[ \t]*(?:#{1,6}[ \t]|>{1,3}[ \t]|[-*+][ \t]|\d{1,9}[.)][ \t]|\*\*|`{3}|~{3}|\|)))/g;
+const escapedLayout = /(?<=[。！？；：])(?:\\r\\n|\\n)(?=\p{L})|(?<!\\)(?:\\r\\n|\\n)(?:(?:\\r\\n|\\n)+|(?=[ \t]*(?:#{1,6}[ \t]|>{1,3}[ \t]|[-*+][ \t]|\d{1,9}[.)][ \t]|\*\*|`{3}|~{3}|\|)))/gu;
 
 function restoreParagraphs(text, repairFenceBoundaries = true) {
   if (!text.includes('\\n')) return text;
@@ -74,7 +76,10 @@ export function normalizeReplyMarkdown(source, channel = 'slack') {
   if (/^\s*[[{]/.test(source)) {
     try { JSON.parse(source); return source; } catch { /* Markdown can start with a link. */ }
   }
-  const text = restoreParagraphs(source);
+  // A complete fence serialized onto one line needs its internal line endings
+  // restored together. Reuse the continuation report's reviewed envelope decoder.
+  const serializedFence = !/[\r\n]/.test(source) && /\x60{3}[\w+-]*\\(?:r\\)?n/.test(source);
+  const text = restoreParagraphs(serializedFence ? restoreSerializedReply(source) : source);
   // Plain conversation is by far the most common case.
   if (!/[#*\-+_[\]!|`~=>)\n]/.test(text) && !/^(?: {4}|\t)/.test(text)) return text;
   const tree = parse(text);
