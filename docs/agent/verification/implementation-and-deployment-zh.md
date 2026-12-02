@@ -151,6 +151,20 @@
 
 验证：变基前 17:17–17:19 PST。`pnpm check` 通过；`pnpm test`：2238 个测试，2206 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 33 个测试。变基到 `main` `4b54df8`（#373）后，17:20–17:22 PST：`pnpm check` 通过；`pnpm test`：2239 个测试，2207 通过，0 失败，32 跳过；两个验证脚本通过。
 
+**拆分（对 `d9f2f94` 的最终评审，方案 b）。** 最终评审又发现一个恢复运行的阻塞问题（B-1）：Alice 本人的消息被转入她已取消的轮次 X，X 卡住后，"新存储的同一发送者记录"这一防护让 X 的恢复带着工具运行。按协调者的规则，恢复运行的处理从 #368 中移出。
+- **在一个新提交中从 #368 删除：**
+  - 取消 `stalled-turn-recovery` 运行：来源匹配、单次使用标记、60 分钟窗口、新存储记录防护，以及无发送者时的失败即关闭；
+  - 交接的反向指示，以及仅针对恢复的回复强制改写；
+  - 相应测试。
+- **其余全部保留：**
+  - 分发拒绝，以及带活动运行绕过和 `dispatchMembershipCache` 开关的 30 秒缓存；
+  - 按停止者区分的截断、提示词构建时的裁决、重新采纳时的挂起裁决、30 分钟空闲界限，以及合并轮次规则；
+  - 只有实际返回的提示才算已送出（N1）；
+  - `rein_task` 的 `deliveryContext` 校验、#371 相关文档，以及 F6 验证脚本断言。
+- **新的放行限制：** 已取消轮次若在产出任何内容前卡住，OpenClaw 11.13 的卡住轮次恢复（专门的恢复运行，或把指引交给同一发送者的下一个排队请求）可能带着工具继续已取消的请求。此问题在后续 PR 中处理；上游请求为 [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257)。在 `scope: "requester"` 下只影响停止者本人的请求。
+
+验证：17:32–17:34 PST。`pnpm check` 通过；`pnpm test`：2230 个测试，2198 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 24 个测试，恢复相关测试已移至后续 PR。
+
 **负责人对 [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) 的决定（2026-12-01 PST）：保持现有配置。** 生产环境保留 11.13 默认值（`channels.slack.historyLimit` 50、`contextVisibility: "all"`），作为已接受的已知风险。
 - 被拒消息的原文，以及频道或线程中的任何非成员文字，仍可能通过原生房间历史进入之后的提示词，且不带拒绝提示。
 - #368 只关闭转录这一路径。

@@ -151,6 +151,20 @@ Sixth review (`cdc24f6`, a recovery-run blocker; the coordinator chose to simpli
 
 Checks: 17:17–17:19 PST, before the rebase. `pnpm check` passed. `pnpm test`: 2238 tests, 2206 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 33 tests. On the head rebased onto `main` `4b54df8` (#373), 17:20–17:22 PST: `pnpm check` passed; `pnpm test`: 2239 tests, 2207 passed, 0 failed, 32 skipped; both verifiers passed.
 
+**Split (final review of `d9f2f94`, option b).** The final review found another recovery-run blocker (B-1). In B-1, Alice's own message is steered into her cancelled turn X, X stalls, and the "newly stored same-sender record" guard then lets X's recovery run with tools. Per the coordinator's rule, recovery-run handling leaves #368.
+- **Removed from #368, in one new commit:**
+  - cancelling `stalled-turn-recovery` runs: source matching, used-once marking, the 60-minute window, the newly-stored guard and the senderless fail-closed;
+  - the handoff counter-instruction and the recovery-only reply enforcement;
+  - their tests.
+- **Everything else stays:**
+  - the dispatch refusal, and the 30 s cache with its active-run bypass and `dispatchMembershipCache`;
+  - per-stopper cutoffs, the verdict at prompt build, the pending verdict for re-adoption, the 30-minute idle bound and the collected-turn rules;
+  - a returned notice as the only "delivered" (N1);
+  - the `rein_task` `deliveryContext` check, the #371 docs and the F6 verifier assertions.
+- **New fail-open limit:** if a cancelled turn stalls before producing output, OpenClaw 11.13's stalled-turn recovery can continue the cancelled request with tools, through a dedicated recovery run or a guidance handoff to the same sender's next queued request. This is handled in the follow-up PR; the upstream request is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257). Under `scope: "requester"` it affects only the stopper's own request.
+
+Checks: 17:32–17:34 PST. `pnpm check` passed. `pnpm test`: 2230 tests, 2198 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 24 tests; the recovery tests moved to the follow-up.
+
 **Owner decision on [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) (2026-12-01 PST): keep the current configuration.** Production keeps 11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`) as an accepted known risk.
 - The original text of a refused message, and any non-member text in the channel or thread, can still reach later prompts through native room history. It arrives without the refusal notice.
 - #368 closes only the transcript path.

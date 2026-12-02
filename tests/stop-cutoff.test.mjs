@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createStopCutoff, STOP_CUTOFF_NOTICE, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY, STOP_CUTOFF_IDLE_MS, STOP_CUTOFF_MAX_MS,
-  STOP_CUTOFF_REPLY_GRACE_MS, STOP_CUTOFF_REPLY_MAX_MS, STOP_CUTOFF_PENDING_MS, COLLECTED_PROMPT_TITLE, STOP_CUTOFF_RECOVERY_MS } from '../plugins/rein-acp/stop-cutoff.mjs';
+  STOP_CUTOFF_REPLY_GRACE_MS, STOP_CUTOFF_REPLY_MAX_MS, STOP_CUTOFF_PENDING_MS, COLLECTED_PROMPT_TITLE } from '../plugins/rein-acp/stop-cutoff.mjs';
 import { validateAcpConfig, validateStopCutoff, STOP_CUTOFF_DEFAULTS } from '../plugins/rein-acp/runtime.mjs';
 
 // #330 item 2: human turns queued before "@Nori stop" are cancelled by rein-acp itself. Shapes follow the
@@ -433,167 +433,6 @@ test('#330 item 1: a queued pre-stop turn behind a long preflight compaction (un
   assert.equal(await late.turn('run-a', 'UALICE01'), false);
 });
 
-// 11.13's recovery run keeps the stalled turn's sender (transcript-followup-run.ts spreads the source run) and is
-// marked internal_system / stalled-turn-recovery.
-const recovery = { kind: 'internal_system', sourceTool: 'stalled-turn-recovery' };
-const stalledCancel = async (h, runId = 'run-a') => {
-  await h.busy();
-  h.stop('UALICE01', '1000.040'); h.end('run-c');
-  assert.equal(await h.turn(runId, 'UALICE01'), true);
-  h.end(runId); // stalled before any output: no notice delivered
-};
-
-test('#330 B1: a stalled cancelled turn\'s recovery (same sender) is cancelled once; another sender\'s later recovery is not', async () => {
-  for (const cancelledTurn of ['notice', 'silent']) {
-    const h = harness({ options: { cancelledTurn } });
-    await stalledCancel(h);
-    assert.equal(await h.turn('run-ra', 'UALICE01', { provenance: recovery }), true, cancelledTurn);
-    assert.deepEqual(h.builds.get('run-ra').toolsAllow, []);
-    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-ra' }).block, true);
-    const reply = h.cutoff.replyPayloadSending({ runId: 'run-ra', kind: 'final', payload: { text: 'Continuing the change…' }, sessionKey }, {});
-    assert.deepEqual(reply, cancelledTurn === 'notice' ? { payload: { text: STOP_CUTOFF_NOTICE } } : { cancel: true, reason: 'Turn cancelled by a stop (silent).' });
-    h.end('run-ra');
-    // Ten minutes later Bob's own, unstopped request stalls; its recovery is his answer and must run.
-    h.advance(10 * 60_000);
-    h.dispatched('UBOB0001', '1000.060');
-    assert.equal(await h.turn('run-b', 'UBOB0001', { ran: ['1000.010'] }), false);
-    h.end('run-b');
-    assert.equal(await h.turn('run-rb', 'UBOB0001', { provenance: recovery }), false, `${cancelledTurn}: Bob's recovery runs`);
-    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-rb' }), undefined);
-    // The source was used once: a second recovery for Alice finds nothing.
-    assert.equal(await h.turn('run-ra2', 'UALICE01', { provenance: recovery }), false);
-  }
-  // A silent-cancelled turn that finished normally is not the source of Alice's own later stalled request.
-  const s = harness({ options: { cancelledTurn: 'silent' } });
-  await stalledCancel(s);
-  s.dispatched('UALICE01', '1000.070');
-  assert.equal(await s.turn('run-a2', 'UALICE01', { ran: ['1000.010'] }), false);
-  s.end('run-a2');
-  assert.equal(await s.turn('run-ra', 'UALICE01', { provenance: recovery }), false, 'the most recently started run was not cancelled');
-  // Recovery of a turn that was never cancelled runs normally.
-  const plain = harness();
-  plain.dispatched('UALICE01', '1000.010'); await plain.turn('run-a', 'UALICE01', { ran: [] }); plain.end('run-a');
-  assert.equal(await plain.turn('run-r', 'UALICE01', { provenance: recovery }), false);
-});
-
-test('#330 N1: only a delivered notice counts as delivered; a cancelled block or second payload does not', async () => {
-  const h = harness();
-  await h.busy();
-  h.stop('UALICE01', '1000.040'); h.end('run-c');
-  assert.equal(await h.turn('run-a', 'UALICE01'), true);
-  // rein-acp cancels a block payload of the cancelled turn; the user still saw nothing, and the turn then stalls.
-  assert.equal(h.cutoff.replyPayloadSending({ runId: 'run-a', kind: 'block', payload: { text: 'partial' }, sessionKey }, {}).cancel, true);
-  h.end('run-a');
-  assert.equal(await h.turn('run-ra', 'UALICE01', { provenance: recovery }), true);
-  // Once the notice itself went out, a recovery is not cancelled.
-  const d = harness();
-  await d.busy();
-  d.stop('UALICE01', '1000.040'); d.end('run-c');
-  assert.equal(await d.turn('run-a', 'UALICE01'), true);
-  d.cutoff.replyPayloadSending({ runId: 'run-a', kind: 'final', payload: { text: 'x' }, sessionKey }, {});
-  d.end('run-a');
-  assert.equal(await d.turn('run-ra', 'UALICE01', { provenance: recovery }), false);
-});
-
-test('#330 N2: the recovery window starts when the cancelled turn ended, not at its verdict', async () => {
-  const h = harness();
-  await h.busy();
-  h.stop('UALICE01', '1000.040'); h.end('run-c');
-  assert.equal(await h.turn('run-a', 'UALICE01'), true);
-  // The stall abort takes 40 minutes; the recovery's compaction another 15.
-  h.advance(40 * 60_000); h.end('run-a'); h.advance(15 * 60_000);
-  assert.equal(await h.turn('run-ra', 'UALICE01', { provenance: recovery }), true);
-  // Past the window after the end, it no longer matches.
-  const late = harness();
-  await stalledCancel(late);
-  late.advance(STOP_CUTOFF_RECOVERY_MS);
-  assert.equal(await late.turn('run-ra', 'UALICE01', { provenance: recovery }), false);
-});
-
-test('#330 N4: the cancelled recovery\'s routeReply is enforced too', async () => {
-  const h = harness();
-  await stalledCancel(h);
-  assert.equal(await h.turn('run-ra', 'UALICE01', { provenance: recovery }), true);
-  assert.deepEqual(h.cutoff.replyPayloadSending({ kind: 'final', payload: { text: 'Continuing…' }, sessionKey }, { sessionKey, senderId: 'UALICE01' }),
-    { payload: { text: STOP_CUTOFF_NOTICE } });
-});
-
-test('#330 C1: a steered pre-stop record and a stalled post-stop request do not cancel that request\'s recovery', async () => {
-  for (const cancelledTurn of ['notice', 'silent']) {
-    const h = harness({ options: { cancelledTurn } });
-    h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
-    // Alice's pre-stop 1000.030 is steered into Carol's run: written, never consumed by a turn of its own.
-    h.dispatched('UALICE01', '1000.030');
-    h.stop('UALICE01', '1000.040'); h.end('run-c');
-    // Her post-stop 1000.050 is written, then stalls before its prompt build; its recovery is her answer.
-    h.dispatched('UALICE01', '1000.050');
-    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.030', '1000.050'] }), false, cancelledTurn);
-    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }), undefined);
-  }
-});
-
-test('#330 A2: after a cancelled turn without a notice, a later same-sender request that stalls before prompt build recovers normally', async () => {
-  for (const cancelledTurn of ['notice', 'silent']) {
-    const h = harness({ options: { cancelledTurn } });
-    await h.busy();
-    h.stop('UALICE01', '1000.040'); h.end('run-c');
-    // Her cancelled turn X ends without a returned notice (always so in silent mode).
-    assert.equal(await h.turn('run-x', 'UALICE01'), true);
-    h.end('run-x');
-    // Her post-stop 1000.070 is written and stalls before its prompt build; the last started run is still X.
-    h.dispatched('UALICE01', '1000.070');
-    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.070'] }), false, cancelledTurn);
-    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }), undefined);
-  }
-});
-
-test('#330 N-a: a recovery without a sender fails closed against a stalled cancelled turn', async () => {
-  const h = harness();
-  await stalledCancel(h);
-  assert.equal(await h.turn('run-r', undefined, { collected: true, provenance: recovery }), true);
-  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }).block, true);
-  // No stalled cancelled source: a senderless recovery runs.
-  const plain = harness();
-  plain.dispatched('UALICE01', '1000.010'); await plain.turn('run-a', 'UALICE01', { ran: [] }); plain.end('run-a');
-  assert.equal(await plain.turn('run-r', undefined, { collected: true, provenance: recovery }), false);
-});
-
-test('#330 N-c: the handoff counter-instruction does not depend on agent_end', async () => {
-  const h = harness();
-  await h.busy();
-  h.stop('UALICE01', '1000.040'); h.dispatched('UALICE01', '1000.050'); h.end('run-c');
-  assert.equal(await h.turn('run-a', 'UALICE01'), true);
-  // agent_end for the stalled cancelled turn is never observed.
-  assert.equal(await h.turn('run-a2', 'UALICE01'), false);
-  assert.match(h.builds.get('run-a2').prependContext, /cancelled by a stop/);
-});
-
-test('#330 handoff: the sender\'s next real request is neutralised once, keeps its tools; others are untouched', async () => {
-  const h = harness();
-  await h.busy();
-  h.stop('UALICE01', '1000.040'); h.dispatched('UALICE01', '1000.050'); h.end('run-c');
-  assert.equal(await h.turn('run-a', 'UALICE01'), true);
-  h.end('run-a');
-  // 11.13 attaches the guidance to her post-stop request's inbound context, which hooks do not see.
-  assert.equal(await h.turn('run-a2', 'UALICE01'), false, 'her new request is real');
-  assert.equal(h.builds.get('run-a2').toolsAllow, undefined);
-  assert.match(h.builds.get('run-a2').prependContext, /cancelled by a stop.*do not continue, retry or investigate it/s);
-  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-a2' }), undefined);
-  // Used once: her following turn is not neutralised, and a later recovery finds no source either.
-  h.end('run-a2');
-  h.dispatched('UALICE01', '1000.060');
-  await h.turn('run-a3', 'UALICE01');
-  assert.equal(h.builds.get('run-a3'), undefined);
-  // Bob's turn is never neutralised by Alice's cancel.
-  const o = harness();
-  await o.busy();
-  o.stop('UALICE01', '1000.040'); o.end('run-c');
-  assert.equal(await o.turn('run-a', 'UALICE01'), true);
-  o.end('run-a');
-  await o.turn('run-b', 'UBOB0001');
-  assert.equal(o.builds.get('run-b'), undefined);
-});
-
 test('#330 item 3: a collected turn never reuses another sender\'s pending verdict; a same-sender collected prompt reuses its own', async () => {
   const h = harness();
   h.dispatched('UCAROL01', '1000.010'); await h.turn('run-c', 'UCAROL01', { ran: [] }); h.stored.push('1000.010');
@@ -626,7 +465,7 @@ test('#330 index.ts wires the stop cutoff ahead of rein-run-stop, in prompt buil
     /api\.on\('reply_dispatch', event => \{ stopCutoff\.stopReachedDispatch\(event\); \}, \{ priority: STOP_SEEN_PRIORITY, eligibleDispatchKinds: \['agent'\] \}\)/,
     /stopCutoff\.reachedDispatch\(event\); \}, \{ priority: -1001, eligibleDispatchKinds: \['agent'\] \}\)/,
     // before_prompt_build decides first, before any other prompt work.
-    /api\.on\('before_prompt_build', async \(event, ctx\) => \{\n(\s+\/\/.*\n)+\s+const stopped = ctx\.agentId === config\.channel\.agentId \? await stopCutoff\.beforePromptBuild\(event, ctx\) : undefined;\n\s+if \(stopped\?\.toolsAllow\) return stopped;/,
+    /api\.on\('before_prompt_build', async \(event, ctx\) => \{\n(\s+\/\/.*\n)+\s+const stopped = ctx\.agentId === config\.channel\.agentId \? await stopCutoff\.beforePromptBuild\(event, ctx\) : undefined;\n\s+if \(stopped\) return stopped;/,
     /await stopCutoff\.beforeAgentRun\(event, ctx\);\n\s+const admitted = await runtime\.beforeAgentRun\(event, ctx\);/,
     /const stopped = stopCutoff\.beforeToolCall\(ctx\);\n\s+if \(stopped\) return stopped;/,
     /isAbortRequestText: text => isAbortRequestText\(text\)/, /stopCutoff\.runEnded\(ctx\); \}\);/])

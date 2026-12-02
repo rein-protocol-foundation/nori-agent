@@ -221,36 +221,7 @@ verdict instead of consuming another record (fail closed). A collected turn reus
 pending verdict, never another sender's. When a collected prompt reuses a verdict, it also consumes the
 queued records it drained.
 
-Stalled-turn recovery (`stalled-turn-recovery.ts`). A cancelled turn can stall before any output. 11.13
-then answers it from the transcript in one of two ways, at most once per stalled turn
-(`agent-runner-execute.ts`).
-
-A cancelled turn is a recovery source only when all of these hold:
-- it is the session's most recently started run (the recovery is queued at the front);
-- it delivered no notice. A payload that rein-acp itself cancelled doesn't count as delivered;
-- it has not been used yet;
-- its sender matches. 11.13 keeps the source's sender on the recovery
-  (`transcript-followup-run.ts` spreads the source run). A recovery without a sender matches any such source
-  (fail closed);
-- no record of the recovery's sender first appears in the recovery's history. The source's own record
-  was consumed at its verdict, so a newly stored record means a later write by that sender, such as a
-  post-stop request that stalled before prompt build. That recovery runs;
-- the recovery comes within 60 minutes after the turn ended. A stall abort takes 5 minutes or more, and
-  the recovery's own preflight compaction up to 30.
-
-The two ways:
-- **A dedicated recovery run.** The run is `internal_system`, with `sourceTool: "stalled-turn-recovery"`
-  and native tools. It is cancelled too: no tools, and it carries the cancelled turn's reply (the notice,
-  or silence), including on `routeReply`. Another sender's stalled turn, or the same sender's later
-  uncancelled one, gets its normal recovery.
-- **A handoff.** The host appends `STALLED_TURN_GUIDANCE` to the next queued request's inbound context,
-  which plugin hooks do not see. That request is real and keeps its tools. No public hook can strip the
-  instruction. So rein-acp adds a counter-instruction at prompt build, once, to the sender's first turn
-  after a cancelled turn of theirs that delivered no notice: do not continue the cancelled request.
-  - Turns in a session are serialized, so this doesn't wait for `agent_end`.
-  - In silent mode no notice is ever delivered, so it follows every silent-cancelled turn of that sender.
-    It is harmless when there was no stall.
-  - It is a prompt-level mitigation only; see the fail-open limits.
+Stalled-turn recovery is not handled here; it is split into a follow-up PR (see the fail-open limits).
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
@@ -294,12 +265,14 @@ Fail-open limits:
   turn's preparation is that slow, a message queued meanwhile and stopped during that turn is not
   cancelled.
 - A cancelled verdict pending re-adoption is kept for 5 minutes.
-- A stalled cancelled turn's guidance, handed to the sender's next real request, is countered only in
-  the prompt. That turn keeps its tools. The upstream request for a plugin hook that can veto stalled-turn
-  recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
-- A cancelled turn that stalls between its user-turn write and prompt build has no verdict, so its
-  recovery runs with tools. This holds for direct and queued turns alike, and affects only the stopper's
-  own request.
+- **Stalled-turn recovery.** A cancelled turn can stall before producing any output. OpenClaw 11.13's
+  stalled-turn recovery can then continue the cancelled request with tools, in one of two ways:
+  - a dedicated recovery run;
+  - a guidance handoff to the same sender's next queued request.
+
+  This is handled in the follow-up PR. The upstream request for a plugin hook that can veto stalled-turn
+  recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257). Under
+  `scope: "requester"` it affects only the stopper's own request.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 
