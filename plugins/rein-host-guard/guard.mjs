@@ -96,7 +96,12 @@ export function createHostGuard({ protectedPaths, defaultCwd, readProtection }) 
   };
   const blocked = () => ({ block: true, blockReason:
     'Nori host guard: deletion of system files, Nori runtime or core plugins is prohibited. Edit in place; do not bypass this guard. Ordinary project files remain writable.' });
-  const readGuard = readProtection ? createReadGuard(readProtection, defaultCwd) : undefined;
+  const { credentials, ...diagnosticProtection } = readProtection ?? {};
+  const readGuard = readProtection ? createReadGuard(diagnosticProtection, defaultCwd) : undefined;
+  // Credentials stay unreadable in every session, the exempt operator/development sessions included.
+  // Its walkablePaths (logs, media) keep tree walks there possible below a credential glob's fixed directory.
+  const credentialGuard = credentials ? createReadGuard({ ...credentials, home: credentials.home ?? readProtection.home,
+    walkablePaths: credentials.walkablePaths ?? [], exemptSessionKeys: [] }, defaultCwd, credentialBlockReason, false) : undefined;
   const deletionGuard = (event, cwd, resolver) => {
     const overlaps = overlapsWith(resolver.canon);
     const args = event.params ?? {};
@@ -134,7 +139,7 @@ export function createHostGuard({ protectedPaths, defaultCwd, readProtection }) 
     const cwd = path.resolve(typeof workdir === 'string' && workdir ? workdir : defaultCwd);
     if (pathTooLarge(cwd)) return workdirBlocked;
     const resolver = makeResolver();
-    return deletionGuard(event, cwd, resolver) ?? readGuard?.(event, ctx, cwd, resolver);
+    return deletionGuard(event, cwd, resolver) ?? credentialGuard?.(event, ctx, cwd, resolver) ?? readGuard?.(event, ctx, cwd, resolver);
   };
 }
 
@@ -150,6 +155,11 @@ export const readBlockReason =
   'databases, logs, environment, provider or login configuration, credentials or plugin source. Do ' +
   'the requested task with its own tools; host diagnostics need an operator in the development ' +
   'channel. Do not retry through other paths, scripts or encodings.';
+
+export const credentialBlockReason =
+  'Nori host guard: credentials (environment files, SSH keys, GitHub, provider and login credentials, the ' +
+  'process environment) are not readable in any session. Use them only through the commands that need ' +
+  'them, such as git push or gh pr create. Do not retry through other paths, scripts or encodings.';
 
 const inside = (target, root) => target === root || target.startsWith(root === '/' ? '/' : root + '/');
 const globSource = glob => glob.split(/(\*\*\/|\*\*|\*|\?)/).map(part =>
@@ -183,10 +193,13 @@ const ENVIRONMENT_DUMP = new RegExp([
   String.raw`${CMD}set${END}`,
   String.raw`${CMD}compgen\s+-[a-zA-Z]*[ev]`,
   String.raw`${CMD}ps\s+[a-zA-Z]*e[a-zA-Z]*(?=\s|$)`,
-  String.raw`${CMD}(?:sudo\s+)?journalctl\b`,
   String.raw`\bsystemctl\b[^;&|\n]{0,200}\b(?:show-environment|Environment)\b`,
-  String.raw`\bsystemctl\b(?![^;&|\n]{0,200}(?:\s-p\b|--property))[^;&|\n]{0,200}\sshow\b`,
   String.raw`/proc/[^/\s'"]+/environ\b`,
+].join('|'));
+// The gateway journal and full unit properties: runtime diagnostics, readable in the exempt sessions.
+const JOURNAL_DUMP = new RegExp([
+  String.raw`${CMD}(?:sudo\s+)?journalctl\b`,
+  String.raw`\bsystemctl\b(?![^;&|\n]{0,200}(?:\s-p\b|--property))[^;&|\n]{0,200}\sshow\b`,
 ].join('|'));
 // Git subcommands that print repository contents. A patch option always prints contents;
 // show/diff print them unless an output-only option is given; archive, bundle, cat-file,
@@ -221,9 +234,18 @@ const gitInvocations = text => {
   return found;
 };
 
+// Commands that print a stored credential without naming its file (credential guard only).
+const CREDENTIAL_PRINT = new RegExp([
+  String.raw`${CMD}gh\s+auth\s+token\b`,
+  String.raw`${CMD}gh\s+auth\s+status\b[^;&|\n]{0,200}(?:\s-[a-zA-Z]*t\b|--show-token)`,
+  String.raw`${CMD}git\s+credential(?:-[a-z]+)?\s+(?:fill|get)\b`,
+].join('|'));
+const printsCredential = text => /\b(?:gh|git)\b/.test(text) && CREDENTIAL_PRINT.test(text);
+
 // Linear prefilter: the full pattern only runs when one of its command words is present.
 const ENVIRONMENT_WORDS = /env|export|declare|typeset|\bset\b|compgen|\bps\b|journalctl|systemctl/;
-const dumpsEnvironment = text => ENVIRONMENT_WORDS.test(text) && ENVIRONMENT_DUMP.test(text);
+const dumpsEnvironment = (text, journal = true) => ENVIRONMENT_WORDS.test(text) &&
+  (ENVIRONMENT_DUMP.test(text) || (journal && JOURNAL_DUMP.test(text)));
 
 // Spellings the shell treats as the same path: braces (path-like groups only), sequences,
 // character classes and backslash escapes.
@@ -254,7 +276,9 @@ const spellings = text => {
 const strings = value => typeof value === 'string' ? [value]
   : Array.isArray(value) ? value.flatMap(strings) : [];
 
-export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], exemptSessionKeys = [], home }, defaultCwd) {
+export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true) {
+  // The credential guard (journal=false) also refuses commands that print a stored credential.
+  const dumps = text => dumpsEnvironment(text, journal) || (!journal && printsCredential(text));
   for (const value of [...paths, ...globs, ...walkablePaths])
     if (!path.isAbsolute(value)) throw new Error(`rein-host-guard: readProtection path must be absolute: ${value}`);
   if (names.some(name => name.includes('/'))) throw new Error('rein-host-guard: readProtection names are basenames');
@@ -344,12 +368,12 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
       if (typeof value !== 'string' || !value.trim()) return false;
       const expanded = expandHome(value.trim());
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(expanded)) return false;
-      return protectedName(expanded) || dumpsEnvironment(expanded) ||
+      return protectedName(expanded) || dumps(expanded) ||
         resolveAll([cwd], expanded).some(candidate => protectedTarget(candidate, false));
     };
     const checkCommand = text => {
       const variants = spellings(expandHome(String(text)));
-      if (variants.some(dumpsEnvironment)) return true;
+      if (variants.some(dumps)) return true;
       const recursive = variants.some(variant => RECURSIVE.test(variant));
       // Bounded: a long script with many cd lines must not multiply the work.
       const bases = new Set([cwd]);
@@ -417,6 +441,6 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
     } else if (shellTools.has(tool)) {
       hit = Object.values(args).flatMap(strings).some(checkCommand);
     }
-    return hit ? { block: true, blockReason: readBlockReason } : undefined;
+    return hit ? { block: true, blockReason } : undefined;
   };
 }
