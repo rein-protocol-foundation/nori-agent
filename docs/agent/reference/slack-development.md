@@ -22,6 +22,65 @@ Configure an OpenClaw plugin approval surface for the gateway owner. For example
 
 In a development thread, ask Nori to create a persistent OpenClaw agent with a particular ID. The parent calls `rein_task` with `{"action":"create_agent","agentId":"cmo"}`. Review the generated workspace and state paths in the approval prompt. After a one-time approval, Nori creates an unbound agent with the gateway defaults and verifies its ID and paths in the native inventory. A repeated request reports an existing ID. A directory collision blocks creation. Installing skills or binding a channel requires a separate operation.
 
+## Self-status (#380)
+
+In a development channel the parent may not use `exec`, `read` or other host tools; it delegates execution
+to the `nori-development` sandbox. That sandbox runs as a separate Unix user and cannot read Nori's own
+receipts or runtime state. A request like "how many tokens did you use yesterday" was therefore
+unanswerable: on 2026-12-01 one such request sent a subagent searching the host until the run budget
+stopped it at 4M tokens. `rein_self_status` answers these questions from fixed sources inside the gateway.
+
+| Action | Returns | Source |
+| --- | --- | --- |
+| `usage_summary` | Per local day: calls, failed calls, input, cache read, cache write, output and prompt tokens, plus the top models. No dates means yesterday; one date means that day; at most 31 days. | The Magpie usage ledger, counted the way the daily receipt counts gateway rows (reported, log and rejected rows excluded; `auto` labelled by the served model). Only aggregates: no session, caller-key or response identifiers. The newest 32 MiB is read; an older range is marked `coverage: partial`. The daily receipt also adds direct-provider and ACP usage. |
+| `receipt_status` | Whether the daily usage receipt for a date (default yesterday) was recorded and sent, and whether its image exists. An unreadable state directory is reported as unknown, never as "no receipt". For a gateway owner, also the receipt job's latest run and latest failure reasons. Never regenerates a receipt. | Receipt state files; the native cron run ledger, read-only, as `rein_task cron_diagnosis` reads it. |
+| `self_overview` | Top-level workspace entries, installed skill names with their one-line descriptions, and the agent's operator jobs with schedule and last/next run. | The workspace and skill roots; the native cron store, read-only. |
+
+Configure it in `plugins.entries.rein-acp.config.selfStatus`, and allow the optional tool for the channel
+agent with `agents.entries.main.tools.alsoAllow: ["rein_self_status"]`:
+
+```json
+"selfStatus": {
+  "usageLedger": "/home/ubuntu/rein-agent/runtime/magpie/config/magpie/usage.jsonl",
+  "receiptStateDir": "/home/ubuntu/rein-agent/runtime/daily-agent-receipt/state",
+  "receiptMediaDir": "/home/ubuntu/rein-agent/runtime/openclaw/media/daily-agent-receipt",
+  "receiptJob": "nori-daily-agent-receipt",
+  "workspaceDir": "/home/ubuntu/rein-agent/workspace",
+  "skillsDirs": ["/home/ubuntu/rein-agent/workspace/skills", "/home/ubuntu/rein-agent/runtime/openclaw/skills"],
+  "timeZone": "America/Los_Angeles"
+}
+```
+
+**Security boundary.**
+- **Who can use it.** The tool exists only for the channel agent, and only in a development channel's sessions (the channel and its threads) or the agent's owner main session (`agent:main:main`). It is invisible elsewhere, including look-alike channel IDs and subagents. Each call asserts, through the host, that its invocation is still current before and after reading.
+- **No paths.** Every source is a configured absolute path. The tool takes no path argument and never reads credential files, `openclaw.json`, session databases or transcripts.
+- **What it lists.** Workspace listings skip dotfiles and credential-like names (`.env*`, `SECRETs.md`, `*.key`, `*.pem`, `openclaw*.json*`, `*.sqlite*` and similar). Skill files contribute only their frontmatter description, capped at 200 characters.
+- **Cron.** Only the agent's operator jobs, never thread- or user-owned ones. Name, schedule and run state only; never the payload, command, delivery target or error text.
+- **Receipt image.** Reported only when it lies under `receiptMediaDir` after resolving symlinks.
+- **Failure reasons.** The receipt job's run details go only to a requester the host marks as owner (`senderIsOwner`) who is also listed individually in `commands.ownerAllowFrom` as `slack:<user ID>`; everyone else gets `owner_only`.
+- **Bounded reads.** The ledger, receipt state files and `SKILL.md` heads are read with size limits, and a symlink at the final path is not followed. A skill directory linked from outside the skill roots is listed by name only.
+- **Output.** Capped at 12,000 characters by shortening lists. Each call is audited natively and logged with its action and size only.
+
+**Development-channel permission principle (owner, 2026-12-01).** The development channel's goal is for
+Nori to iterate on its own harness (RSI), so its agent gets the access it needs. When a permission question
+comes up there, the default is to allow; only credentials and destructive operations are blocked. Credential
+files (`.env*`, `auth-profiles.json`, `providers.json`, `SECRETs.md` and similar) stay unreadable, and no
+secret from a job payload may be returned.
+
+Following that principle, the development-session tool policy admits, besides task control:
+- **Self-status and catalogs:** `rein_self_status`, `tool_search` and `skills_search`.
+- **`skills_read`:** whole skills. Host-guard read protection is exempt in this channel, so this policy is the credential boundary for companion files (`relativePath`): a path is refused if any segment starts with a dot, or mentions a credential anywhere in its name. That covers `secret`, `credential`, `token`, `api_key`, `service_account`, `client_secret`, `oauth`, `auth.json`, `netrc`, `npmrc`, `htpasswd`, `*.pem`/`*.key`/`*.env` and their backup copies. A few harmless names are refused too (for example `tokenizer-notes.md`). OpenClaw itself keeps the read inside the skill directory and rejects symlinks and hardlinks.
+- **Native `automations`/`cron` with `list` or `status`:** both run before the scheduling ingress.
+  - **Parameters:** only their native parameters (`includeDisabled`, `limit`, `offset`, `agentId`). Gateway overrides would change the caller's identity, or, against an old gateway, fall back to the full listing.
+  - **What the list contains:** Gateway-wide jobs, including other owners' jobs, in OpenClaw's compact form. Name, owner (its session key includes channel and thread IDs), schedule and run state.
+  - **Never included:** a payload, command, message, environment or delivery target. Event-triggered jobs omit even their schedule.
+  - **Free text that does appear:** a job's last recorded result summary (`lastMeaningfulResult`, up to 2,000 characters written by that job's agent), its last run error, and delivery error text. For a command job the run error is a fixed phrase (`command exited with code N`, or a spawn failure such as `spawn <program> ENOENT`), never command output or arguments.
+  - **`status`** returns the scheduler state, job count and next wake, including the scheduler store path.
+  - **Live check:** rein-slack-scheduling runs its own cron ingress. If the development channel were admitted only through the `*` workspace entry, that ingress could still refuse `list`; check this at acceptance.
+- **Native `get`/`runs` keep the cron ingress thread rule,** because they return the full job, including its payload.
+
+`exec`, `read` and every other host tool stay with the sandbox. Removing `selfStatus` unregisters the tool.
+
 ## Configuration
 
 In Magpie → Dynamic Router, the development access policy applies to complex-development model

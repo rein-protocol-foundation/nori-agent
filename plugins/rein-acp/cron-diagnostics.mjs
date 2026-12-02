@@ -63,3 +63,30 @@ export function inspectCronJobs({ database, store, agentId }, names) {
     throw Error('cron_receipt_store_unavailable');
   } finally { db?.close(); }
 }
+
+/**
+ * #380: the agent's own operator jobs for a read-only overview. Name, enablement, schedule and the
+ * native run state only; never the job payload, command line, delivery target or error text.
+ */
+export function listCronJobs({ database, store, agentId }, limit = 50) {
+  let db;
+  try {
+    db = new DatabaseSync(database, { readOnly: true, timeout: 1500 });
+    const rows = db.prepare(`SELECT name, enabled, json_extract(job_json, '$.schedule') AS schedule, state_json AS state
+      FROM cron_jobs WHERE store_key = ? AND agent_id = ? AND owner_agent_id IS NULL
+      AND json_extract(job_json, '$.owner') IS NULL AND json_extract(job_json, '$.sessionKey') IS NULL
+      AND json_extract(job_json, '$.sessionTarget') IN ('isolated','main')
+      ORDER BY sort_order, name LIMIT ?`).all(store, agentId, limit);
+    return rows.map(row => {
+      const schedule = JSON.parse(row.schedule ?? 'null') ?? {}, state = JSON.parse(row.state ?? 'null') ?? {};
+      const pick = (source, keys) => Object.fromEntries(keys.filter(key => ['string', 'number'].includes(typeof source[key])).map(key => [key, source[key]]));
+      return { name: row.name, enabled: Boolean(row.enabled), schedule: pick(schedule, ['kind', 'expr', 'tz', 'everyMs', 'at']),
+        lastStatus: typeof state.lastStatus === 'string' ? state.lastStatus : null,
+        consecutiveErrors: Number.isSafeInteger(state.consecutiveErrors) ? state.consecutiveErrors : 0,
+        lastRunAtMs: Number.isSafeInteger(state.lastRunAtMs) ? state.lastRunAtMs : null,
+        nextRunAtMs: Number.isSafeInteger(state.nextRunAtMs) ? state.nextRunAtMs : null };
+    });
+  } catch {
+    throw Error('cron_receipt_store_unavailable');
+  } finally { db?.close(); }
+}

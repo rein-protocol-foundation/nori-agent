@@ -1,5 +1,48 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· 开发频道里的 Super Agent 自查（#380）
+
+#380（关联 #265），负责人 Claude Opus 5.5。**PR 已开，尚未部署。**
+- **背景。** 2026-12-01 19:49 PST，owner 在开发频道请 Nori 查昨天的 token 消耗，不要重新生成。Nori 在那里不能用宿主工具，只能派 `nori-development` 沙箱。沙箱读不到收据目录，在宿主上到处搜索，20:00:43 触发 4M 单轮预算停止。
+- **owner 决定。** 采用 (a)：给频道 agent 一个只读自查工具，并在开发会话策略里放行 `tool_search` 和 `skills_search`。不做沙箱挂载 (b)，也不放开 main 的 read/ls (c-lite)。
+- **改动。** rein-acp 新增 `rein_self_status`，有三个动作：
+  - `usage_summary`：网关用量按日汇总；
+  - `receipt_status`：已记录的收据状态，任务失败原因只给 owner，绝不重新生成；
+  - `self_overview`：workspace 条目、skills、运维任务。
+
+  它只读配置好的固定来源，不接受路径参数，输出有上限，只在开发频道会话和 `agent:main:main` 里出现。详见[自查](../reference/slack-development.md#self-status-380)。
+- **owner 原则。** 开发频道的权限争议默认放行，只拦凭证和破坏性操作。目标是让 Nori 能自我迭代 harness。
+- **策略。** 开发会话策略放行：
+  - `rein_self_status`、`tool_search` 和 `skills_search`；
+  - `skills_read`，但附带文件路径里只要有以点开头的段或任何像凭证的段就拒绝；
+  - 原生 `automations`/`cron` 的 `list` 和 `status`，只接受原生参数。返回的是 OpenClaw 精简形式的整个网关任务列表：不含 payload、命令、环境变量和投递目标，但会包含每个任务最近一次的结果摘要、错误文字和 owner 会话键。
+
+  会返回完整 payload 的原生 `get`/`runs` 仍按线程规则。`exec`、`read` 等宿主工具仍交给沙箱。
+- **runbook。** `oci-operations.md` 新增运维临时文件规则（`umask 077`、`mktemp -d`、及时清理）和只读的 `/tmp` 暴露检查。
+- **测试。** `tests/self-status.test.mjs` 覆盖：
+  - 配置校验；
+  - 可用范围，包括相似的频道 ID 和子 agent；
+  - 洛杉矶日界和"昨天"的默认值；
+  - 账本脱敏；
+  - 收据状态、图片路径限制（含 symlink）、失败原因只给 owner；
+  - #380 的场景（11-30 没有收据）；
+  - 凭证类文件名过滤；
+  - 输出上限；
+  - `listCronJobs` 的范围限定且不带 payload；
+  - 开发会话策略，包括按 catalog id 调用。
+- **评审。** Opus 5.5 High 独立评审没有阻塞项。合并前已修复：
+  - 按 catalog id `openclaw:rein-acp:rein_self_status` 调用；
+  - 每行新建日期格式器的开销，并改为有上限的尾部读取，不再一超限就拒绝；
+  - 统计口径与收据的网关行一致；
+  - 失败原因要求宿主的 owner 标记；
+  - 必须断言调用仍有效；
+  - 有上限且不跟随符号链接的读取；
+  - 读不到目录时报告不可用，不再说没有收据；
+  - cron 列表的 `sessionTarget` 与诊断一致；
+  - 更多凭证类文件名；
+  - 没有 task loop 时拒绝 `selfStatus`。
+- **部署（待做）。** 需要写入 `plugins.entries.rein-acp.config.selfStatus`，并把 `rein_self_status` 加进 `agents.entries.main.tools.alsoAllow`，和 F3 的 `userTimezone` 改动合在一次计划内重启里。
+
 ## 2026-12-01（PST）· 续跑报告里的转义换行（#380 F2）
 
 #380（关联 #265），负责人 Claude Opus 5.5。**PR #384 已开，尚未部署。** 2026-12-01 20:01:24 PST，开发频道的报告其实已经送达，但所有换行都显示成字面的 `\n`，因为模型在 `finalReply` 里把换行转义了两次。现在 rein-acp 在保存和发送报告之前把它们还原成真换行，前提是文本里本来没有任何真换行，并且转义换行呈现出 markdown 结构。路径、LaTeX、JSON 字符串、正则和行内代码都保持原样；和全文一起被转义的代码块会被还原。测试：`tests/task-continuation.test.mjs` 用事故原文走一遍 Slack 报告路径，并覆盖上述情况。Opus 5.5 High 独立评审没有阻塞项，指出的几点（被转义的代码块、结构判断、转义的反斜杠、trim 顺序）已在合并前修复。
