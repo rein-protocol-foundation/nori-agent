@@ -5,23 +5,31 @@ import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protoc
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED, modelCancelInstruction } from './run-control.mjs';
 import { isHeartbeatWake } from './waker.mjs';
 import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
+import { SENSITIVE_NAME } from './self-status.mjs';
 
 const TASK_TOOLS = new Set(['sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'rein_task']);
 const ACP_PARAMS = new Set(['task', 'label', 'runtime', 'agentId', 'cwd', 'mode', 'thread', 'streamTo']);
 const terminal = value => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(value);
 const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
 const unwrap = unwrapToolEvent;
-// #380: read-only self-inspection the channel agent may use in a development session, besides task control:
-// its own status tool (which also lists its operator jobs), the tool catalog search and the skills catalog
-// search. Native scheduler reads keep the cron ingress rules: an owner account's list/status would show
-// Gateway-wide jobs, so a development thread inspects only the jobs it owns. exec, read, write and every
-// other host tool stay with the sandbox.
-const DEVELOPMENT_READ_TOOLS = ['rein_self_status', 'tool_search', 'skills_search'];
+// #380: read-only self-inspection the channel agent may use in a development session, besides task control.
+// Owner principle for the development channel (2026-12-01): permission disputes default to allow; only
+// credentials and destructive operations are blocked. So, besides its own status tool and the tool and skill
+// catalog searches, it may read whole skills (except credential-like companion files) and the native scheduler's
+// list/status, which show Gateway-wide jobs in the compact form: names, schedules and run state, never a
+// payload, command or delivery target. get/runs return full payloads and keep the cron ingress thread rule.
+// exec, read, write and every other host tool stay with the sandbox.
+const DEVELOPMENT_READ_TOOLS = ['rein_self_status', 'tool_search', 'skills_search', 'skills_read'];
+const SCHEDULER_READ_ACTIONS = ['list', 'status'];
+const credentialPath = value => typeof value === 'string' && value.split(/[\\/]+/).some(segment => SENSITIVE_NAME.test(segment));
 // Tool Search returns a plugin tool by its catalog id (openclaw:<plugin>:<name>); only this plugin's own id is accepted,
 // and only as a dispatch envelope's target, never as a direct tool's name.
-export const developmentReadOnly = (tool, dispatched = false) =>
-  DEVELOPMENT_READ_TOOLS.includes(dispatched && typeof tool.name === 'string'
-    ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name);
+export function developmentReadOnly(tool, dispatched = false) {
+  const name = dispatched && typeof tool.name === 'string' ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name;
+  if (['automations', 'cron'].includes(name)) return SCHEDULER_READ_ACTIONS.includes(tool.params?.action);
+  if (name === 'skills_read') return !credentialPath(tool.params?.relativePath) && !credentialPath(tool.params?.relative_path);
+  return DEVELOPMENT_READ_TOOLS.includes(name);
+}
 const result = details => {
   const observation = { ok: !['unavailable', 'cancellation_failed', 'change_already_requested'].includes(details.status), ...details };
   return { content: [{ type: 'text', text: JSON.stringify(observation) }], details: observation };
@@ -182,6 +190,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (dedicated && tool.name === 'sessions_spawn' && tool.params?.agentId === 'codex-development' && (!trustedDevelopment || !acp))
         return deny('The development Codex requires a current trusted development-channel turn.');
       if (selected(ctx) && developmentSession(config, ctx, turn)) {
+        // Native scheduler list/status are read-only in their compact form; admit them before the scheduling ingress.
+        if (['automations', 'cron'].includes(tool.name) && developmentReadOnly(tool, isDispatchEnvelope(event))) return;
         if (tool.name === 'sessions_yield' && turn?.kind === 'interactive' && validTurn(turn, ctx)) {
           if (await membership(turn.source) && validTurn(turn, ctx)) return;
           return deny(`Current trusted private-channel membership could not be verified. ${AUTHORIZATION_REFUSAL_RULE}`);

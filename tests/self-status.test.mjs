@@ -223,7 +223,7 @@ test('listCronJobs returns the agent operator jobs with schedule and run state o
   assert.throws(() => listCronJobs({ database: join(dir, 'missing', 'db.sqlite'), store: 'store', agentId: 'main' }), /cron_receipt_store_unavailable/);
 });
 
-test('a development session may use the self-status tool and catalog searches; host tools and scheduler reads stay blocked', async () => {
+test('a development session may read itself (status tool, catalogs, whole skills, scheduler list/status); credentials and host tools stay blocked', async () => {
   const config = { channel: { channelId: 'CTEST001', accountId: 'default', agentId: 'main', workspaceId: 'TWORK0001' }, additionalChannelIds: [DEV] };
   const runtime = createTaskLoop({ config, authorize: async () => true });
   const ctx = { agentId: 'main', runId: 'r1', sessionKey: DEV_THREAD, channelContext: { chat: { id: DEV } } };
@@ -241,8 +241,23 @@ test('a development session may use the self-status tool and catalog searches; h
   // The catalog id is accepted only as a dispatch target: a direct tool literally named like it stays blocked.
   for (const name of ['openclaw:rein-acp:rein_self_status', 'OPENCLAW:REIN-ACP:REIN_SELF_STATUS'])
     assert.equal((await call(name, { action: 'self_overview' }))?.block, true, name);
+  // Owner principle: permission disputes in the development channel default to allow; credentials and destructive
+  // operations stay blocked.
+  for (const [name, params] of [['skills_read', { name: 'nori-task-loop' }], ['skills_read', { name: 'x', relativePath: 'references/guide.md' }],
+    ['automations', { action: 'list' }], ['automations', { action: 'list', includeDisabled: true }], ['automations', { action: 'status' }], ['cron', { action: 'list' }]]) {
+    assert.equal(await call(name, params), undefined, `${name} ${JSON.stringify(params)}`);
+    assert.equal(await dispatch(name, params), undefined, `${name} via dispatch ${JSON.stringify(params)}`);
+  }
+  assert.equal(await dispatch('openclaw:core:automations', { action: 'list' }), undefined);
   for (const [name, params] of [['exec', { command: 'cat .env' }], ['read', { path: '/home/ubuntu/rein-agent/workspace/AGENTS.md' }], ['ls', {}],
-    ['skills_read', { name: 'x' }], ['automations', { action: 'list' }], ['automations', { action: 'status' }], ['cron', { action: 'runs', jobId: 'j' }], ['agents_list', {}]])
+    // Companion files with credential-like names, at any depth.
+    ['skills_read', { name: 'x', relativePath: '.env' }], ['skills_read', { name: 'x', relativePath: 'config/.env.local' }],
+    ['skills_read', { name: 'x', relativePath: 'secrets/api.json' }], ['skills_read', { name: 'x', relative_path: 'auth-profiles.json' }],
+    ['skills_read', { name: 'x', relativePath: 'keys/deploy.pem' }], ['skills_read', { name: 'x', relativePath: 'SECRETs.md' }],
+    // Scheduler mutations and full-payload reads keep their existing rules.
+    ['automations', { action: 'get', jobId: 'j' }], ['cron', { action: 'runs', jobId: 'j' }], ['automations', { action: 'add', job: {} }],
+    ['automations', { action: 'update', jobId: 'j' }], ['automations', { action: 'remove', jobId: 'j' }], ['automations', { action: 'run', jobId: 'j' }],
+    ['automations', {}], ['agents_list', {}]])
     assert.equal((await call(name, params))?.block, true, `${name} ${JSON.stringify(params)}`);
 });
 

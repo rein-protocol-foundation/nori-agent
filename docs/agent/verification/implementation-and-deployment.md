@@ -6,7 +6,13 @@
 - **Background.** On 2026-12-01 at 19:49 PST the owner asked Nori in the development channel for yesterday's token usage, without regenerating anything. Nori's host tools are blocked there, so it delegated to the `nori-development` sandbox. The sandbox could not read the receipt directory, searched the host, and hit the 4M run budget at 20:00:43.
 - **Owner decision.** Option (a): a read-only self-status tool for the channel agent, plus `tool_search` and `skills_search` in the development-session policy. The sandbox mount (b) and read/ls for main (c-lite) were rejected.
 - **Change.** `rein_self_status` in rein-acp has three actions: `usage_summary` (daily gateway usage aggregates), `receipt_status` (recorded receipt state; job failure reasons for owners only; never regenerates) and `self_overview` (workspace entries, skills, operator jobs). It reads fixed configured sources, takes no path argument, caps its output, and exists only in development-channel sessions and `agent:main:main`. See [Self-status](../reference/slack-development.md#self-status-380).
-- **Policy.** The development-session policy admits `rein_self_status`, `tool_search` and `skills_search`; `exec`, `read`, `skills_read` and other host tools stay blocked. Native `automations list`/`status` stays blocked in development threads, because an owner account's native list would show Gateway-wide jobs; the agent's operator jobs come from `self_overview` instead.
+- **Owner principle.** In the development channel, permission disputes default to allow; only credentials and destructive operations are blocked. The goal is that Nori can iterate on its own harness.
+- **Policy.** The development-session policy admits:
+  - `rein_self_status`, `tool_search` and `skills_search`;
+  - `skills_read`, refusing credential-like companion paths;
+  - native `automations`/`cron` `list` and `status`: Gateway-wide jobs in OpenClaw's compact form, with no payload, command or delivery target; command errors are a fixed exit-code phrase.
+
+  Native `get`/`runs`, which return full payloads, keep the thread rule. `exec`, `read` and other host tools stay with the sandbox.
 - **Runbook.** `oci-operations.md` gains the operator-scratch rules (`umask 077`, `mktemp -d`, cleanup) and a read-only `/tmp` exposure check.
 - **Tests.** `tests/self-status.test.mjs` covers:
   - config validation;

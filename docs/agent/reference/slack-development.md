@@ -61,11 +61,19 @@ agent with `agents.entries.main.tools.alsoAllow: ["rein_self_status"]`:
 - **Bounded reads.** The ledger, receipt state files and `SKILL.md` heads are read with size limits, and a symlink at the final path is not followed. A skill directory linked from outside the skill roots is listed by name only.
 - **Output.** Capped at 12,000 characters by shortening lists. Each call is audited natively and logged with its action and size only.
 
-The development-session tool policy now also admits `rein_self_status`, `tool_search` and `skills_search`
-(catalog reads). `exec`, `read`, `skills_read` and every other host tool stay with the sandbox. Native
-scheduler reads keep the cron ingress rules: an owner account's `automations list`/`status` would show
-Gateway-wide jobs, so a development thread inspects only jobs it owns. The agent's own operator jobs are
-listed by `self_overview`. Removing `selfStatus` unregisters the tool.
+**Development-channel permission principle (owner, 2026-12-01).** The development channel's goal is for
+Nori to iterate on its own harness (RSI), so its agent gets the access it needs. When a permission question
+comes up there, the default is to allow; only credentials and destructive operations are blocked. Credential
+files (`.env*`, `auth-profiles.json`, `providers.json`, `SECRETs.md` and similar) stay unreadable, and no
+secret from a job payload may be returned.
+
+Following that principle, the development-session tool policy admits, besides task control:
+- **Self-status and catalogs:** `rein_self_status`, `tool_search` and `skills_search`.
+- **`skills_read`:** whole skills. A `relativePath` companion file is refused when any path segment has a credential-like name, using the same pattern as `self_overview`. Host-guard read protection is exempt in this channel, so this check is the boundary.
+- **Native `automations`/`cron` with `list` or `status`:** both run before the scheduling ingress. They show Gateway-wide jobs, including other owners' jobs, in OpenClaw's compact form: name, owner, schedule and run state. They never show a payload, command, message or delivery target. Event-triggered jobs omit even their schedule. For a command job, `lastRunError` is a fixed phrase (`command exited with code N`), never command output.
+- **Native `get`/`runs` keep the cron ingress thread rule,** because they return the full job, including its payload.
+
+`exec`, `read` and every other host tool stay with the sandbox. Removing `selfStatus` unregisters the tool.
 
 ## Configuration
 

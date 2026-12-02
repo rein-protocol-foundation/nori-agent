@@ -17,7 +17,7 @@ const MAX_STATE_BYTES = 64 * 1024;
 const MAX_SKILL_HEAD_BYTES = 4096;
 const MAX_OUTPUT_CHARS = 12_000;
 // Names never listed from the workspace, whatever their location.
-const SENSITIVE_NAME = /^(?:\.env(?:\..*)?|.*\.env|secrets?(?:\.md)?|.*\.(?:key|pem|p12|pfx|kdbx|jks|keystore)|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|auth-profiles\.json|providers\.json|logins\.json|credentials?.*\.json|tokens?.*\.json|service-account.*\.json|openclaw.*\.json.*|.*\.sqlite.*|.*\.db)$/i;
+export const SENSITIVE_NAME = /^(?:\.env(?:\..*)?|.*\.env|secrets?(?:\.md)?|.*\.(?:key|pem|p12|pfx|kdbx|jks|keystore)|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|auth-profiles\.json|providers\.json|logins\.json|credentials?.*\.json|tokens?.*\.json|service-account.*\.json|openclaw.*\.json.*|.*\.sqlite.*|.*\.db)$/i;
 const STATE_FILE = /^(\d{4}-\d{2}-\d{2})-([A-Z][A-Z0-9]{5,31})\.json$/;
 const AUTO_MODEL = /^(?:auto|.*\/auto)$/i;
 const LEDGER_TIME = /"t"\s*:\s*"(\d{4}-\d{2}-\d{2}T[^"]{1,40})"/;
