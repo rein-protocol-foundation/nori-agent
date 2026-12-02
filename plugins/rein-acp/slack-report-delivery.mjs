@@ -1,3 +1,6 @@
+import { normalizeReplyMarkdown } from '@rein-protocol/reply-presentation/markdown';
+import { convertMarkdownTables, findCodeRegions, isInsideCode, stripMarkdown } from 'openclaw/plugin-sdk/text-chunking';
+
 // A managed Flow owns one reviewed text report. Slack's client_msg_id is an
 // identity hint. Only a provider receipt or an authenticated history match settles it.
 const rejectedThread = new Set(['thread_not_found', 'cannot_reply_to_message', 'thread_locked', 'thread_not_replyable']);
@@ -7,6 +10,24 @@ const uncertain = new Set(['fatal_error', 'internal_error', 'service_unavailable
 // Failures raised before any request bytes reach Slack. A retry cannot duplicate.
 const unsentCodes = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 const unsent = reason => Object.assign(Error(reason), { unsent: true });
+const slackMarkdownLimit = 12_000;
+
+function slackReportContent(text) {
+  const normalized = convertMarkdownTables(normalizeReplyMarkdown(text, 'slack'), 'bullets');
+  let codeRegions;
+  // Leave code literal and neutralize Slack control tokens in prose.
+  const markdown = normalized.replace(/<(?=[@!#][\w-]+[>^|])/gu, (angle, offset) =>
+    isInsideCode(offset, codeRegions ??= findCodeRegions(normalized)) ? angle : '&lt;');
+  if (markdown.length <= slackMarkdownLimit) return { markdown_text: markdown };
+  // Keep the same post and receipt path for reports that exceed Slack's
+  // Markdown limit after formatting or were stored before this limit.
+  const plain = stripMarkdown(normalized) || normalized;
+  return {
+    text: plain.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+    mrkdwn: false,
+  };
+}
+
 export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch) {
   async function api(method, fields) {
     const token = process.env[channel.botTokenEnvVar];
@@ -37,8 +58,9 @@ export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch
       let data;
       try {
         data = await api('chat.postMessage', { channel: channelId, ...(thread ? { thread_ts: thread } : {}),
-          text, client_msg_id: id, metadata: { event_type: 'nori_task_report', event_payload: { report_id: id } },
-          unfurl_links: false, unfurl_media: false });
+          ...slackReportContent(text), client_msg_id: id,
+          metadata: { event_type: 'nori_task_report', event_payload: { report_id: id } },
+          parse: 'none', link_names: false, unfurl_links: false, unfurl_media: false });
       } catch (error) {
         if (error.unsent) return { retryAfter: 60 };
         throw error;

@@ -2,6 +2,7 @@
 import { configureDiscordVoiceIdentity } from './configure-discord-voice-identity.mjs';
 import { validateDashboardConfig } from './dashboard-server.mjs';
 import { configureCommunitySessionMemory } from './configure-community-session-memory.mjs';
+import { configureReplyPresentation } from './configure-reply-presentation.mjs';
 import { scopedGatewayKeyEnv } from '../plugins/rein-router/catalog-sync.mjs';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
 import { assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
@@ -100,7 +101,9 @@ export function configureCommunityGateway({ internal, discord, consoleSettings, 
   // Native display metadata only: keep main's ID, workspace, history and capabilities.
   cfg.agents.entries.main.name = 'Nori · 主助手';
   cfg.agents.entries.main.identity = { ...cfg.agents.entries.main.identity, name: 'Nori · 主助手' };
-  const config = configureCommunitySessionMemory(cfg, { previousConfig: prior });
+  const config = configureReplyPresentation(configureCommunitySessionMemory(cfg, { previousConfig: prior }), {
+    channels: ['slack', 'discord'],
+  });
   let dashboard;
   if (dashboardConfig !== undefined) {
     const source = validateDashboardConfig(structuredClone(dashboardConfig));

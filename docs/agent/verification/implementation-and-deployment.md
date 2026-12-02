@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Native reply formatting
+
+SA2, owner Codex. The three native adapters retain delivery ownership. The outgoing formatter uses positional CommonMark/GFM parsing so a serialized paragraph marker can be corrected without unescaping a code example. Managed reports use Slack's Markdown field. Local fixtures cover incoming configuration overrides, outgoing text, native card construction and receipt identity. Pinned plugin inspection reports the formatter loaded with one message hook. Existing profiles can be migrated using a separately generated candidate. Production rollout and client acceptance are pending. [Configuration and rollback](../reference/reply-presentation.md)
+
 ## December 1, 2026 (PST) · Escaped line breaks in a continuation report (#380 F2)
 
 #380 (tracking #265), owner Claude Opus 5.5. **PR #384 open, not deployed.** On 2026-12-01 at 20:01:24 PST the development channel's report was delivered, but every line break showed as a literal `\n`, because the model escaped them twice in `finalReply`. rein-acp now restores real line breaks before storing and posting the report, but only when the text has none of its own and its escaped breaks show markdown structure. Paths, LaTeX, JSON strings, regexes and inline code stay as written; a fence escaped with the rest is restored. Tests: `tests/task-continuation.test.mjs` replays the incident text through the Slack report path and covers those cases. An independent Opus 5.5 High review found nothing blocking; its points (escaped fences, the structure gate, escaped backslashes, trimming) were fixed before merge.

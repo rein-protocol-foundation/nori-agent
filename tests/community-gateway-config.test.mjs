@@ -42,7 +42,12 @@ test('shared candidate preserves internal capability settings and isolates crede
   const result = configureCommunityGateway(input), cfg = result.config;
   assert.deepEqual(input, before);
   assert.equal(cfg.agents.defaults.heartbeat, undefined, '2026.11 retired heartbeat config; owner delivery is the default');
-  assert.deepEqual(cfg.channels.slack, input.internal.channels.slack);
+  assert.deepEqual(cfg.channels.slack, { ...input.internal.channels.slack,
+    streaming: { mode: 'partial', nativeTransport: true }, markdown: { tables: 'bullets' },
+    typingReaction: 'hourglass_flowing_sand' });
+  assert.deepEqual(cfg.channels.discord.streaming, { mode: 'progress' });
+  assert.deepEqual(cfg.messages.responseUsage, { slack: 'full', discord: 'full' });
+  assert.deepEqual(cfg.plugins.entries['rein-reply-presentation'], { enabled: true });
   assert.deepEqual(cfg.bindings.slice(0, 2), input.internal.bindings);
   for (const id of ['main', 'development']) assert.deepEqual(cfg.agents.entries[id].tools, input.internal.agents.entries[id].tools);
   assert.deepEqual(cfg.plugins.entries['rein-acp'], input.internal.plugins.entries['rein-acp']);
@@ -108,6 +113,8 @@ test('transitional Discord configuration retains original database owner, gatewa
   assert.deepEqual(Object.keys(result.config.agents.entries), ['main']);
   assert.deepEqual(result.config.gateway, before.gateway);
   assert.deepEqual(result.config.plugins.entries['rein-operations'], before.plugins.entries['rein-operations']);
+  assert.deepEqual(result.config.channels.slack, before.channels.slack);
+  assert.deepEqual(result.config.messages.responseUsage, { discord: 'full' });
   assert.deepEqual(result.config.channels.discord.guilds.FIXTURE.channels, before.channels.discord.guilds.FIXTURE.channels);
   assert.deepEqual(result.config.plugins.entries['rein-router'].config.scopedPolicies.main.origins[0].channelIds,
     ['ROOM', '100000000000000007']);

@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## Native reply formatting
+
+SA2 · December 1, 2026 (PST). Owner Codex. On OpenClaw 2026.11.13 the synthetic native-send test runs the outgoing hook, Slack mrkdwn renderer, Discord renderer and Feishu Markdown card sender. A stubbed Feishu SDK verifies one interactive reply to the original parent. Screenshot-shaped escaped paragraphs, literal code, portable headings, task lists and references are covered. Managed Slack report tests cover one POST, fallback, thread identity, ambiguous receipts and retries. The candidate profile passes the pinned configuration validator. Authorized client visual checks remain pending. [Acceptance steps](../reference/reply-presentation.md#acceptance-in-clients)
+
 ## Refused input, stop cutoff and delivery target (#330) · December 1, 2026
 
 #330 (tracking #265), owner Claude Opus 5.5.

@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { configureReplyPresentation } from './configure-reply-presentation.mjs';
 import { validateRouterConfig } from '../plugins/rein-router/policy.mjs';
 import { projectLarkDevelopmentGroups } from '../plugins/rein-router/lark-development.mjs';
 import { assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
@@ -58,9 +59,8 @@ export function configureLarkRouting({ original, consoleSettings, workspaceId, c
     dmPolicy: 'disabled', groupPolicy: 'allowlist', requireMention: true,
     allowBots: false, historyLimit: 0, contextVisibility: 'allowlist', groupSessionScope: 'group_topic_sender',
     // The native Typing reaction on the admitted message acknowledges a mention until delivery.
-    configWrites: false, resolveSenderNames: false, typingIndicator: true, renderMode: 'raw',
+    configWrites: false, resolveSenderNames: false, typingIndicator: true,
     reactionNotifications: 'off',
-    streaming: { mode: 'off' },
     tools: { doc: false, chat: false, wiki: false, drive: false, perm: false, scopes: false, bitable: false },
     // No broad Lark group inherits native Main tools or cross-platform recall.
     groups: { '*': { tools: { allow: ['rein_status', 'rein_route_status'] } } },
@@ -86,7 +86,8 @@ export function configureLarkRouting({ original, consoleSettings, workspaceId, c
   }
   // A candidate config must also pass the trusted Slack scheduling checks (rein-slack-scheduling, #264).
   { const { schedulingRefused } = assertRuntimeConfig(validateRouterConfig(router), config); if (schedulingRefused) throw new Error(schedulingRefused); }
-  return { config: developmentGroupId === undefined ? config : configureLarkDevelopment(config, developmentGroupId),
+  const withPresentation = configureReplyPresentation(config, { channels: ['feishu'] });
+  return { config: developmentGroupId === undefined ? withPresentation : configureLarkDevelopment(withPresentation, developmentGroupId),
     consoleSettings: settings };
 }
 
