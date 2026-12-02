@@ -238,6 +238,9 @@ test('a development session may use the self-status tool and catalog searches; h
   assert.equal(await dispatch('openclaw:core:tool_search', { query: 'usage' }), undefined);
   for (const id of ['openclaw:other-plugin:rein_self_status', 'openclaw:rein-acp:rein_self_status_x', 'mcp:rein_self_status'])
     assert.equal((await dispatch(id))?.block, true, id);
+  // The catalog id is accepted only as a dispatch target: a direct tool literally named like it stays blocked.
+  for (const name of ['openclaw:rein-acp:rein_self_status', 'OPENCLAW:REIN-ACP:REIN_SELF_STATUS'])
+    assert.equal((await call(name, { action: 'self_overview' }))?.block, true, name);
   for (const [name, params] of [['exec', { command: 'cat .env' }], ['read', { path: '/home/ubuntu/rein-agent/workspace/AGENTS.md' }], ['ls', {}],
     ['skills_read', { name: 'x' }], ['automations', { action: 'list' }], ['automations', { action: 'status' }], ['cron', { action: 'runs', jobId: 'j' }], ['agents_list', {}]])
     assert.equal((await call(name, params))?.block, true, `${name} ${JSON.stringify(params)}`);

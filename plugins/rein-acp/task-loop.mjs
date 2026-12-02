@@ -17,9 +17,11 @@ const unwrap = unwrapToolEvent;
 // Gateway-wide jobs, so a development thread inspects only the jobs it owns. exec, read, write and every
 // other host tool stay with the sandbox.
 const DEVELOPMENT_READ_TOOLS = ['rein_self_status', 'tool_search', 'skills_search'];
-// Tool Search returns a plugin tool by its catalog id (openclaw:<plugin>:<name>); only this plugin's own id is accepted.
-export const developmentReadOnly = tool =>
-  DEVELOPMENT_READ_TOOLS.includes(typeof tool.name === 'string' ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name);
+// Tool Search returns a plugin tool by its catalog id (openclaw:<plugin>:<name>); only this plugin's own id is accepted,
+// and only as a dispatch envelope's target, never as a direct tool's name.
+export const developmentReadOnly = (tool, dispatched = false) =>
+  DEVELOPMENT_READ_TOOLS.includes(dispatched && typeof tool.name === 'string'
+    ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name);
 const result = details => {
   const observation = { ok: !['unavailable', 'cancellation_failed', 'change_already_requested'].includes(details.status), ...details };
   return { content: [{ type: 'text', text: JSON.stringify(observation) }], details: observation };
@@ -194,7 +196,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
           if ((tool.params?.runtime ?? 'subagent') !== 'subagent' || tool.params?.agentId !== 'nori-development')
             return deny('Development execution requires the nori-development sandbox.');
         } else if (!['sessions_spawn', 'rein_continuation', 'rein_task', 'rein_route_status', 'tool_describe'].includes(tool.name) &&
-            !developmentReadOnly(tool) && !await modelCancelAllowed(tool, ctx)) {
+            !developmentReadOnly(tool, isDispatchEnvelope(event)) && !await modelCancelAllowed(tool, ctx)) {
           return deny('Use write_development_file for project files and delegate execution to the development sandbox or an approved ACP harness.');
         }
       }
