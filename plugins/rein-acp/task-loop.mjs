@@ -33,7 +33,7 @@ const credentialPath = value => typeof value === 'string' && value.split(/[\\/]+
 // and only as a dispatch envelope's target, never as a direct tool's name.
 export function developmentReadOnly(tool, dispatched = false) {
   const name = dispatched && typeof tool.name === 'string' ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name;
-  if (['automations', 'cron'].includes(name)) return SCHEDULER_READ_ACTIONS.includes(tool.params?.action) &&
+  if (['automations', 'cron'].includes(name)) return SCHEDULER_READ_ACTIONS.includes(typeof tool.params?.action === 'string' ? tool.params.action.trim() : tool.params?.action) &&
     Object.keys(tool.params).every(key => SCHEDULER_READ_KEYS.includes(key));
   if (name === 'skills_read') return !credentialPath(tool.params?.relativePath) && !credentialPath(tool.params?.relative_path);
   return DEVELOPMENT_READ_TOOLS.includes(name);

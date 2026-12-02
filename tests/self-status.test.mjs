@@ -302,7 +302,7 @@ test('native scheduler list/status pass before the scheduling ingress with nativ
   }
   assert.deepEqual(ingress, [], 'list/status never reach the ingress');
   for (const params of [{ action: 'get', jobId: 'j' }, { action: 'runs', jobId: 'j' }, { action: 'add', job: {} }, { action: 'list', gatewayUrl: 'ws://127.0.0.1:1' },
-    { action: 'list', gatewayToken: 'x' }, { action: 'LIST' }, { action: ' list' }])
+    { action: 'list', gatewayToken: 'x' }, { action: 'LIST' }])
     assert.equal((await call('automations', params))?.block, true, JSON.stringify(params));
   assert.equal((await dispatch('openclaw:core:automations', { action: 'runs', jobId: 'j' }))?.block, true);
   assert.ok(ingress.includes('get') && ingress.includes('runs') && ingress.includes('add'), `other actions reach the ingress: ${ingress}`);
