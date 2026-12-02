@@ -82,7 +82,7 @@ def refresh_source_exports(config, day, zone, run):
                    '--end', end.isoformat()]
         result = run(command, cwd='/', input=program, capture_output=True, text=True, timeout=120, check=False)
         if result.returncode or len(result.stdout.encode('utf-8')) > 8_000_000:
-            raise RuntimeError('Isolated usage export failed; no receipt was sent')
+            raise RuntimeError('Isolated usage export failed; no receipt was sent.' + usage_failure_detail(result.stderr))
         try:
             data = json.loads(result.stdout)
         except (ValueError, TypeError):
@@ -92,6 +92,17 @@ def refresh_source_exports(config, day, zone, run):
         target = Path(source['outputPath'])
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         atomic_json(target, data)
+
+
+SAFE_USAGE_FAILURE = re.compile(r'Nori usage export failed(?:: [A-Za-z ;,.-]{1,120}|; inspect source configuration and coverage)'
+                                r'(?: \[[A-Za-z0-9_.=(); ,/-]{1,600}\])?\.')
+
+
+def usage_failure_detail(stderr):
+    """The exporter's fixed, sanitized failure line (stage and per-source reasons), or nothing."""
+    lines = [line.strip() for line in (stderr or '').splitlines() if line.strip()]
+    last = lines[-1] if lines else ''
+    return f' {last}' if SAFE_USAGE_FAILURE.fullmatch(last) else ''
 
 
 def refresh_reported_usage(config, day, zone, run):
@@ -110,7 +121,7 @@ def refresh_reported_usage(config, day, zone, run):
                '--end', end.isoformat(), '--magpie-url', config.get('magpieUrl', 'http://127.0.0.1:3425')]
     result = run(command, cwd=ROOT, capture_output=True, text=True, timeout=180, check=False)
     if result.returncode:
-        raise RuntimeError('Native usage refresh failed; no receipt was sent')
+        raise RuntimeError('Native usage refresh failed; no receipt was sent.' + usage_failure_detail(result.stderr))
 
 
 def run_receipt(config, *, date=None, send=False, revision=None, run=subprocess.run, now=None):
@@ -212,8 +223,13 @@ def main():
     try:
         result = run_receipt(json.loads(Path(args.config).read_text()), date=args.date, send=args.send, revision=args.revision)
         print(json.dumps(result, ensure_ascii=False))
-    except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-        # Never print subprocess output, raw Slack replies or credentials.
+    except RuntimeError as error:
+        # RuntimeError messages are this script's fixed text plus the exporter's sanitized line; the
+        # scheduler's failure alert shows them, so the cause is visible without opening the host.
+        print(f'Daily receipt failed: {error} Check local state and native run history.', file=sys.stderr)
+        return 1
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        # Never print subprocess output, raw Slack replies, paths or credentials.
         print(f'Daily receipt failed: {type(error).__name__}. Check local state and native run history.', file=sys.stderr)
         return 1
     return 0

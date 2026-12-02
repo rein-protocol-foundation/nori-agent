@@ -241,6 +241,23 @@ alerts remain inherited. Verify the saved job's enabled state, executor, exact
 schedule/timezone, next execution and payload through the native inventory.
 The first automatically scheduled successful delivery remains a separate check.
 
+## Failures and alerts (OpenClaw 2026.11, #379)
+
+The native cron failure alert (`cron.failureAlert`, `announce` to `#nori-alerts`) shows the sender's
+stderr. A failed run now says which stage failed (isolated export, native usage refresh,
+rendering, delivery) and, for usage refresh, each incomplete source with a fixed reason. For example:
+`Daily receipt failed: Native usage refresh failed; no receipt was sent. Nori usage export failed:
+Incomplete owned usage coverage; refresh refused [slack=unavailable (…)]`. Paths, payloads and
+provider replies are never printed. In the run receipt, `delivery_attempt_state` describes job
+output, which is `delivery.mode: none` for this job. It is not the failure alert's status, which
+is `lastFailureNotificationDeliveryStatus` in the job state.
+
+OpenClaw 2026.11 cold storage keeps archived transcript events as `transcript_events` rows with
+both payload columns NULL. Their payload lives in the session's cold archive. The usage exporter
+skips those stub rows and requires every stub session to have a readable cold archive; otherwise
+that source is incomplete and refresh refuses. Before #379 the exporter treated stubs as corrupt,
+so every receipt from 2026-12-01 failed.
+
 ## Delivery evidence, retry and rollback
 
 The sender uses a process lock and a durable record keyed by day and channel.
