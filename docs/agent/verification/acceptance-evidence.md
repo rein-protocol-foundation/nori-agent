@@ -1,5 +1,25 @@
 # Acceptance evidence
 
+## Development channel per-run budget (#376) · December 1, 2026
+
+#376 (tracking #265), owner Claude Opus 5.5.
+- **Release:** PR #377 (`6f555f3`), merged at 19:26:22 PST and deployed at 19:31:46 PST.
+- **Slot:** 19:35–19:55 PST, assigned by the coordinator. All items finished by 19:37.
+- **Config write:** a planned restart under the updater lock, from live config sha `8dac86c3`. Backup: `runbudget-376-20261202T033514Z`.
+- **Message:** the baseline carried the `[验收测试 #376]` prefix.
+
+| Item | Observed | Result |
+| --- | --- | --- |
+| Session key | The development channel's live sessions are `agent:main:slack:channel:c0cd97xd6ca:thread:<ts>` (read-only, `state/openclaw.sqlite`). Since about 11-18, `main` is the only agent in the channel. | Pass |
+| Candidate diff | The only change is `+ plugins.entries.rein-router.config.runBudget.sessions`. `nori-community.origins` and `bindings` are untouched. | Pass |
+| Double validation | The deployed router's `validateRunBudget` and `validateRouterConfig` passed. Native `config validate`: base and candidate both valid, 0 issues. The same pre-existing `AXIOM_API_TOKEN` warning appears on both. | Pass |
+| Restart | Stop 19:35:14, write (`ubuntu:ubuntu` 0600) and start 19:35:15 PST, active. At 19:35:17 the gateway rewrote the file in schema key order (sha `433a9829` → `5cdb0d52`); a semantic diff against the candidate is empty. | Pass |
+| Plugin load | rein-router and every other plugin loaded with 0 load or register failures and no `router_config_invalid`. | Pass |
+| Baseline | Lead in `#rein-agent-test` at 19:36:06 PST; Nori replied at 19:36:21. | Pass |
+| Token and wake | Token (15 min): 1 call, 33,242 tokens, OK. Wake: 0 wake and 0 resume turns, HEALTHY. | Pass |
+| Effective limits | Computed from the live file with the deployed code. Development channel and its threads: tool calls off, 20M prompt tokens, after-error off, exec-read off, 1 final call. Other channels, `c0cd97xd6cax`, subagents and Lark: 30 / 1.5M / 6 / 20 / 1. `nori-development`: 80 / 4M / 6 / 0 / 1. | Pass |
+| Prompt tokens accumulate in a real development-channel run | No real traffic in the channel during the slot. The router does not log its budget at startup. | **Pending** the next real run (Magpie usage and the router's budget observations). |
+
 ## Photon iMessage routing · December 1, 2026
 
 The scoped-router suite passed all 18 tests against the deployed dependency versions in a separate directory. The new case checks exact account and sender session matching, origin enrollment and trigger restrictions. Live delivery is a separate check.

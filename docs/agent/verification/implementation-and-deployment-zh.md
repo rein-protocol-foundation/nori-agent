@@ -2,10 +2,11 @@
 
 ## 2026-12-01（PST）· 开发频道单独的单轮预算（#376）
 
-#376（关联 #265），负责人 Claude Opus 5.5。**PR 已开，尚未部署。** owner 决定：开发频道 `C0CD97XD6CA` 使用单独的单轮预算，`main` 的全局预算（30 次工具调用 / 1.5M prompt token / exec-read 连续 20 次）不调高。合并前 owner 修改了数值：该频道只保留 token 上限，所有按次数计的限制都关闭。
+#376（关联 #265），负责人 Claude Opus 5.5。**已合并、已部署、已上线；剩一项验收待核对。** PR #377 于 19:26:22 PST 合并为 `6f555f3`，19:31:46 PST 部署完成。会话覆盖于 19:35:14–19:35:15 PST 通过计划内重启写入。详见[验收证据](acceptance-evidence.md#development-channel-per-run-budget-376--december-1-2026)。 owner 决定：开发频道 `C0CD97XD6CA` 使用单独的单轮预算，`main` 的全局预算（30 次工具调用 / 1.5M prompt token / exec-read 连续 20 次）不调高。合并前 owner 修改了数值：该频道只保留 token 上限，所有按次数计的限制都关闭。
 - **改动：** rein-router 的 `runBudget.sessions` 新增按会话键前缀的覆盖项。匹配规则与 host-guard 的 `exemptSessionKeys` 相同：精确匹配，或前缀后紧跟 `:`。多个前缀都匹配时取最长的一个。按字段计算优先级：会话覆盖 > agent 覆盖 > 默认值。详见[按会话覆盖](../reference/unified-subscription-access.md#tool-call-ids-and-per-run-budget)。
 - **关闭值：** 三项按次数计的限制（`maxToolCalls`、`toolCallsAfterToolFrameworkError`、`maxConsecutiveExecRead`）都用 `0` 表示关闭，在默认值、agent 覆盖、会话覆盖三层含义相同；`null` 会被拒绝。`maxToolCalls` 以前最小为 1。`toolCallsAfterToolFrameworkError: 0` 以前表示"下一次工具调用就拦截"，线上配置从未用过（12-01 PST 只读核对，线上 sha `8dac86c3`）。token 上限没有关闭值。token 上限触发后的收尾不变：`finalModelCalls`，然后本地停止回复，以及重启续跑拦截。
-- **计划线上值：** `agent:main:slack:channel:c0cd97xd6ca` → `maxPromptTokens` 20,000,000，三项次数限制均为 `0`。20M 是这次运行累计的 prompt token，**包含缓存读取**。ACP/Codex 的消耗不计入，目前也没有单轮保护。其他频道、Lark、cron 和子 agent 仍用 `main` 的预算。上线方式是计划内重启（stop → write → start），时段由协调者分配。之后做基线、token 消耗和唤醒检查。
+- **计划线上值：** `agent:main:slack:channel:c0cd97xd6ca` → `maxPromptTokens` 20,000,000，三项次数限制均为 `0`。20M 是这次运行累计的 prompt token，**包含缓存读取**。ACP/Codex 的消耗不计入，目前也没有单轮保护。其他频道、Lark、cron 和子 agent 仍用 `main` 的预算。已通过计划内重启（stop → write → start）写入，基于线上 sha `8dac86c3`，备份在 `runbudget-376-20261202T033514Z`。基线、token 和唤醒检查均通过。
+- **待核对：** 下次开发频道有真实运行时，确认 prompt token 确实在累计。写入时段内频道没有真人流量。
 - **已知限制：** 在 OpenClaw 2026.11.13 中，子 agent 的父会话只有 `subagent_*` 生命周期 hook 能看到。预算的会话键来自 `before_model_resolve`/`before_agent_run`，那里看不到父会话，所以从开发频道启动的子 agent 仍用 `main` 的预算。
 - **测试：** `tests/router-tool-call-guard.test.mjs` 覆盖：
   - 精确匹配；
