@@ -87,8 +87,10 @@ export default definePluginEntry({ id: 'task-loop-task-fixture', name: 'Local Sl
     state.runs.push({ runId: ctx.runId, sessionKey: ctx.sessionKey, modelProvider: ctx.modelProviderId, modelId: ctx.modelId, senderId: ctx.senderId, trigger: ctx.trigger, provenance: ctx.inputProvenance }); save();
   });
   api.on('after_tool_call', (event, ctx) => { state.tools.push({ name: event.toolName, params: event.params, result: event.result, error: event.error, runId: ctx.runId, sessionKey: ctx.sessionKey, at: Date.now() }); save(); });
-  api.on('before_prompt_build', (_event, ctx) => { (state.capabilities ??= []).push({ runId: ctx.runId, sessionKey: ctx.sessionKey, tools: ['read', 'exec', 'sessions_spawn', 'rein_task'].filter(name => ctx.toolAuthority?.allows(name)) }); save(); }, { requiresToolAuthority: true });
+  api.on('before_prompt_build', (_event, ctx) => { (state.capabilities ??= []).push({ order: (state.order = (state.order ?? 0) + 1), runId: ctx.runId, sessionKey: ctx.sessionKey, tools: ['read', 'exec', 'sessions_spawn', 'rein_task'].filter(name => ctx.toolAuthority?.allows(name)) }); save(); }, { requiresToolAuthority: true });
   api.on('subagent_progress', event => { (state.progress ??= []).push(event); save(); });
+  // #330: the user turn 11.13 writes just before a turn's prompt build (rein-acp's stop cutoff relies on it).
+  api.on('before_message_write', (event: any, ctx: any) => { if (event?.message?.role === 'user') { (state.writes ??= []).push({ order: (state.order = (state.order ?? 0) + 1), sessionKey: ctx?.sessionKey, messageId: event.message.__openclaw?.transport?.messageId }); save(); } });
   api.on('before_tool_call', (event, ctx) => { if (state.revokeOnTaskRead && (event.toolName === 'tool_call' ? event.params?.id : event.toolName)?.match(/sessions_(history|list)$/)) { state.membership = false; state.revokeOnTaskRead = false; } (state.contexts ??= []).push({ name: event.toolName, runId: ctx.runId, toolCallId: ctx.toolCallId, sessionKey: ctx.sessionKey, requester: ctx.requester }); save(); }, { priority: 300 });
   api.registerChannel({ id: 'slack', meta: { id: 'slack', label: 'Synthetic Slack task loop', selectionLabel: 'Synthetic Slack task loop', docsPath: '/channels/slack', blurb: 'Loopback only' },
     capabilities: { chatTypes: ['channel', 'direct'], media: false, nativeCommands: false },

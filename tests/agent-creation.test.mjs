@@ -26,7 +26,7 @@ async function fixture({ senderId = owner, chatId = channel, trigger = 'user', s
   });
   await api.beforeAgentRun({}, src);
   const invocation = { ...src, toolCallId: 'call', requester: { channel: 'slack', accountId: 'default', senderId } };
-  const tool = api.toolFactory.create({ ...src, requesterSenderId: senderId, assertInvocationCurrent() {} });
+  const tool = api.toolFactory.create({ ...src, requesterSenderId: senderId, deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:' + chatId }, assertInvocationCurrent() {} });
   return { api, src, gate: (args = request, compact = false) => api.beforeToolCall(compact
     ? { toolName: 'tool_call', params: { id: 'rein_task', args } } : { toolName: 'rein_task', params: args }, invocation),
     execute: (args = request) => tool.execute('call', args), leave: () => { member = false; },

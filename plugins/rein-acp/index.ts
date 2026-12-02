@@ -11,7 +11,7 @@ import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-st
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { isSubagentSessionKey, isAcpSessionKey } from 'openclaw/plugin-sdk/routing';
 import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
-import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp } from './runtime.mjs';
+import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp, DIRECTOR_REFUSAL } from './runtime.mjs';
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedTaskTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createTaskContinuation } from './continuation.mjs';
@@ -20,6 +20,10 @@ import { createTaskFlowStore } from './flow-store.mjs';
 import { createSqliteFlowStore, flowStoreBackendUrlForRuntime } from './flow-store-sqlite.mjs';
 import { createWaker } from './waker.mjs';
 import { createSteeredRequests } from './steered-requests.mjs';
+import { createDispatchGuard, DISPATCH_GUARD_PRIORITY } from './dispatch-guard.mjs';
+import { createStopCutoff, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY } from './stop-cutoff.mjs';
+import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
+import { resolveActiveEmbeddedRunSessionId } from 'openclaw/plugin-sdk/agent-harness-runtime';
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { createNativeRunControl, createTaskRunControl } from './run-control.mjs';
 
@@ -94,7 +98,6 @@ export default definePluginEntry({
       api.registerTool(runtime.toolFactory, { names: ['rein_task'], optional: true });
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
-        api.on('reply_payload_sending', continuation.reviewedReplySending);
         api.on('message_sending', continuation.reportedFollowUpSending);
         api.on('message_received', continuation.messageReceived);
         if (!runControl.recordSpawn) api.on('after_tool_call', continuation.afterToolCall);
@@ -105,6 +108,16 @@ export default definePluginEntry({
         if (ctx.agentId === config.channel.agentId) await runControl.recordSpawn(event, ctx);
         await continuation?.afterToolCall(event, ctx);
       });
+      // #330 item 2: human turns queued before an admitted participant's stop word are cancelled. rein-acp detects
+      // the stop itself (same native stop words as rein-run-stop, no shared state): a before_dispatch observer just
+      // ahead of rein-run-stop (1001 > 1000, never claims) records the cutoff, and a highest-priority reply_dispatch
+      // observer discards it when the stop message was not claimed, so no stop happened.
+      const stopCutoff = createStopCutoff({ config, options: config.stopCutoff, authorize, hasControlCommand, logger: api.logger,
+        isAbortRequestText: text => isAbortRequestText(text), hasActiveRun: sessionKey => resolveActiveEmbeddedRunSessionId(sessionKey) });
+      api.on('before_dispatch', (event, ctx) => { stopCutoff.beforeDispatch(event, ctx); }, { priority: STOP_CUTOFF_PRIORITY });
+      api.on('reply_dispatch', event => { stopCutoff.stopReachedDispatch(event); }, { priority: STOP_SEEN_PRIORITY, eligibleDispatchKinds: ['agent'] });
+      // One reply_payload_sending handler: a stop-cancelled turn first, then continuation's reviewed replies.
+      api.on('reply_payload_sending', async (event, ctx) => stopCutoff.replyPayloadSending(event, ctx) ?? await continuation?.reviewedReplySending(event, ctx));
       // One gateway_stop handler: steered-request notices are memory-only and end with the gateway.
       api.on('gateway_stop', async (event, ctx) => { steered.stop(); await continuation?.gatewayStop(event, ctx); });
       // #329: a human Slack message that actually reached agent dispatch. reply_dispatch is a claiming hook that
@@ -112,7 +125,14 @@ export default definePluginEntry({
       // observer sees no message that rein-run-stop (before_dispatch), Slack participation (reply_dispatch 200),
       // rein-router's participation fallback (199) or acknowledgements (-1000, which never claims) consumed;
       // native fast abort and fast approval end before both hooks. It only records and never claims.
-      api.on('reply_dispatch', event => { steered.reachedDispatch(event); }, { priority: -1001, eligibleDispatchKinds: ['agent'] });
+      api.on('reply_dispatch', event => { steered.reachedDispatch(event); stopCutoff.reachedDispatch(event); }, { priority: -1001, eligibleDispatchKinds: ['agent'] });
+      // #330: refuse a non-member's human message at dispatch, before OpenClaw stores it in the transcript.
+      // After participation (200/199), before the acknowledgement and steered-request observers.
+      const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'task', hasControlCommand,
+        hasActiveRun: sessionKey => Boolean(resolveActiveEmbeddedRunSessionId(sessionKey)), cacheMs: config.dispatchMembershipCache ? undefined : 0,
+        message: 'Current trusted private-channel membership could not be verified.' });
+      api.on('reply_dispatch', dispatchGuard.replyDispatch, { priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: ['agent'],
+        timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
       // Opt-in; only the configured Slack controller agent, never native child sessions.
       const wakeGuard = createWakeGuard({ limit: config.wakeContextLimitTokens, logger: api.logger, admitsWake: waker.admits,
         applies: ctx => ctx.agentId === config.channel.agentId && !isSubagentSessionKey(ctx.sessionKey) && !isAcpSessionKey(ctx.sessionKey) });
@@ -125,30 +145,59 @@ export default definePluginEntry({
         // Before any authority or inventory work: an oversized background wake never reaches a model.
         const oversized = wakeGuard?.(event, ctx);
         if (oversized) return oversized;
+        // Fallback for the stop-cutoff verdict (#330): 11.13 runs before_prompt_build first, which normally decided it.
+        if (ctx.agentId === config.channel.agentId) await stopCutoff.beforeAgentRun(event, ctx);
         const admitted = await runtime.beforeAgentRun(event, ctx);
-        if (admitted?.outcome === 'block') return admitted;
-        if (ctx.agentId === config.channel.agentId) steered.runStarted(ctx, { human: runtime.turnKind(ctx.runId) === 'interactive' });
+        // The uncached backstop refused this sender: the dispatch guard checks them again from the next message (#330 Q1).
+        if (admitted?.outcome === 'block') { dispatchGuard.forget(hostContext); stopCutoff.runRefused(ctx); return admitted; }
+        if (ctx.agentId === config.channel.agentId) {
+          const interactive = runtime.turnKind(ctx.runId) === 'interactive';
+          steered.runStarted(ctx, { human: interactive });
+          stopCutoff.runStarted(ctx);
+          // The uncached backstop admitted this sender's turn: their next message may reuse it once at dispatch.
+          if (interactive) dispatchGuard.confirm(hostContext);
+        }
         await continuation?.beforeAgentRun(event, ctx);
         return admitted;
-      }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 3 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+      }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 4 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS * 2 + 1000 });
       api.on('before_prompt_build', async (event, ctx) => {
+        // #330: on 11.13 this runs before before_agent_run, so the stop-cutoff verdict is made here, once per run.
+        // A turn queued before a stop gets only its cancellation instruction and no tools.
+        const stopped = ctx.agentId === config.channel.agentId ? await stopCutoff.beforePromptBuild(event, ctx) : undefined;
+        if (stopped) return stopped;
         const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, ctx);
         // A stale continuation review wake (#350) also narrows the tool surface to none.
         return extra ? { ...base, ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
           prependContext: [base?.prependContext, extra.prependContext].filter(Boolean).join('\n') } : base;
       });
+      // #330: the user turn 11.13 writes just before a turn's prompt build carries its Slack ID (direct turns);
+      // the stop cutoff only notes it and never changes or blocks the write.
+      api.on('before_message_write', (event, ctx) => { stopCutoff.messageWritten(event, ctx); });
       api.on('before_tool_call', async (event, ctx) => {
+        const stopped = stopCutoff.beforeToolCall(ctx);
+        if (stopped) return stopped;
         const base = await runtime.beforeToolCall(event, ctx);
         if (base?.block) return base;
         const extra = await continuation?.beforeToolCall(base?.params ? { ...event, params: base.params } : event, ctx);
         return extra ?? base;
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 6 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-      api.on('agent_end', (event, ctx) => { runtime.agentEnd(event, ctx); continuation?.agentEnd(event, ctx); steered.runEnded(ctx); });
+      api.on('agent_end', (event, ctx) => { runtime.agentEnd(event, ctx); continuation?.agentEnd(event, ctx); steered.runEnded(ctx); stopCutoff.runEnded(ctx); });
       return;
     }
     assertAcpRuntimeConfig(config, api.config);
     const runtime = createDirectorAcp({ config, authorize });
-    api.on('before_agent_run', runtime.beforeAgentRun, { priority: 200, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    // #330: the Director's membership refusal also happens at dispatch, before the text is stored.
+    const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'director', hasControlCommand, message: DIRECTOR_REFUSAL,
+      hasActiveRun: sessionKey => Boolean(resolveActiveEmbeddedRunSessionId(sessionKey)), cacheMs: config.dispatchMembershipCache ? undefined : 0 });
+    api.on('reply_dispatch', dispatchGuard.replyDispatch, { priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: ['agent'],
+      timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    api.on('before_agent_run', async (event, ctx) => {
+      const admitted = await runtime.beforeAgentRun(event, ctx);
+      // The guard maps a queued follow-up's context to its channel itself. A backstop refusal drops any cached
+      // membership; an admitted human turn (the Director refuses every human it cannot verify) re-arms it once.
+      if (admitted?.outcome === 'block') dispatchGuard.forget(ctx); else dispatchGuard.confirm(ctx);
+      return admitted;
+    }, { priority: 200, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('before_prompt_build', runtime.beforePromptBuild);
     api.on('before_tool_call', runtime.beforeToolCall, { priority: 200, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('agent_end', runtime.agentEnd);

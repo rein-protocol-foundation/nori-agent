@@ -62,5 +62,6 @@ test('the real plugin wiring keeps the hold ahead of the cap and the cap ahead o
   // rein-acp's priority-200 handler calls the wake guard before any task-loop or continuation admission.
   const handler = acp.slice(acp.indexOf("api.on('before_agent_run', async (event, hostContext)"));
   assert.ok(handler.indexOf('wakeGuard?.(event, ctx)') > 0 && handler.indexOf('wakeGuard?.(event, ctx)') < handler.indexOf('runtime.beforeAgentRun(event, ctx)'));
-  assert.match(handler.slice(0, handler.indexOf('});\n') + 200), /\{ priority: 200,/);
+  // The handler's own closing line carries its priority.
+  assert.match(handler.slice(0, handler.indexOf('\n      }, {') + 40), /\n      \}, \{ priority: 200,/);
 });

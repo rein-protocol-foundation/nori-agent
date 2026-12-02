@@ -1,5 +1,181 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-01（PST）· OpenClaw 2026.11.13 上的被拒输入、停止截断与投递目标（#330）
+
+#330（关联 #296），负责人 Claude Opus 5.5。**草稿 PR；未合并、未部署。真实环境验收待完成。**
+
+调查结论（基于 `v2026.11.13` 源码及网关探针；探针在验证脚手架中运行于 10:09–10:12 PST，之后已移除）：
+- 人工消息在回复准入时（`reply-input-admission.ts`）存储，早于 `before_agent_run`，因此被拒消息此前会留在历史中。
+- 在 `reply_dispatch` 认领会在准入前结束分发，只存储回复。
+- `before_prompt_build` 修改、转录改写和待处理输入撤回都不可行：前者只改单次分发的副本，后两者是宿主内部接口。
+- 排队的后续消息仅在其自身轮次被采纳时才存储（`queue/lifecycle.ts`）。
+- `before_agent_run` 的历史不含当前轮次；已存储的轮次在 `__openclaw.transport.messageId` 中带有 Slack 消息 ID。
+- 嵌入式运行器的 `before_prompt_build` 只有 `prompt` 和 `messages`，看不到当前轮次的消息 ID。第二轮评审的探针发现：直接轮次在 `before_message_write` 中可见其消息 ID；排队的后续消息则以宿主的源轮次哈希写入。
+
+改动：
+- **条目 1：存储前拒绝。**
+  - `plugins/rein-acp/dispatch-guard.mjs` 在 `reply_dispatch`（优先级 -999）拒绝非成员，覆盖任务循环和 Director。它在 Slack 参与判断（200）和路由回退（199）之后、确认观察器（-1000）和转入请求观察器（-1001）之前运行。
+  - `before_agent_run` 仍作兜底。
+  - 每个控制器提示词及工具调用时的成员拒绝都带有规则："A refused request must not be retried or investigated; after an authorization refusal, end the turn."
+- **Q1：成员缓存。** 分发拒绝对已确认的成员资格复用 30 秒，键为（账号、频道、用户）。拒绝、错误和超时从不缓存；兜底和工具调用时的检查仍不缓存。
+  - 撤销后 30 秒内最多一条消息进历史，这一轮不会运行。
+  - 评审后进一步收紧：缓存项只用一次，只有兜底准入该发送者的轮次时才重新生效；会话有活动运行时完全绕过缓存。
+  - 已告知负责人；`dispatchMembershipCache: false` 可关闭缓存。
+- **条目 2：停止截断。** `plugins/rein-acp/stop-cutoff.mjs`（仅任务循环）取消已准入参与者发出停止词之前排队的人工轮次。
+  - Q5：rein-acp 在 `before_dispatch` 优先级 1001 用 `isAbortRequestText` 自行识别停止，与 rein-run-stop 不共享状态。
+  - 选项 `stopCutoff.scope` 与 `stopCutoff.cancelledTurn` 在 `runtime.mjs` 和插件 schema 中校验；未知值一律拒绝，不保留 `sender` 别名。
+  - 负责人决定（Q2、Q3）：`scope` 默认 `requester`，只取消停止者本人排队的轮次；另一取值为 `session`。
+  - `cancelledTurn` 默认 `notice`，回复一行「已被 stop 取消，如仍需要请重发」；另一取值为 `silent`。
+  - 这与按会话整体清空的原生快速中止不同：其他成员排队的轮次照常运行，可用工具。
+- **条目 3：投递目标。** `rein_task` 校验调用的 `deliveryContext` 是否为已准入的任务频道。
+- **Director。** 不做投递目标校验（Q4：11.13 的 `before_tool_call` 没有 `deliveryContext`），在 [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147) 为该上下文加入投递路由之前，仍依赖会话键加准入。
+
+验证（OpenClaw v2026.11.13，pin `4325eea`，Node 24.16.0）：
+- 条目 1 和 3（10:02–10:07 PST）：
+  - `pnpm check` 通过；
+  - `pnpm test`：2196 个测试，2164 通过，0 失败，32 跳过；
+  - `pnpm verify:slack-task-loop` 通过。在加入 Q1 缓存之前，它断言之后的模型请求都不含非成员或已撤销成员的文字；非成员没有获得运行。
+- 加入 Q1 和条目 2 后（10:22–10:24 PST）：
+  - `pnpm check` 通过；
+  - `pnpm test`：2209 个测试，2177 通过，0 失败，32 跳过；
+  - `pnpm verify:director-acp` 通过；
+  - `pnpm verify:slack-task-loop` 通过。它断言非成员的文字从不进入之后的模型请求，被撤销成员的修改和停止文字也不会；只有缓存窗口内的第一条被撤销消息可能被存储，被撤销成员没有获得运行。
+- 新增测试：
+  - `tests/dispatch-guard.test.mjs`：10 个测试，含缓存、在缓存窗口内被撤销的成员仍在 `before_agent_run` 被拒，以及该拒绝后清除缓存项。
+  - `tests/stop-cutoff.test.mjs`：10 个测试，覆盖每个选项的两个取值、非法值被拒（含 `sender`），负责人要求的三种情形——(a) B 照常运行并可用工具，(b) A 本人排队的轮次收到确切提示，(c) `session` 下两者都被取消——以及转入与合并轮次、停止者成员资格、空闲到期和接线。
+  - 原生组合测试（`tests/fixtures/router-split-composition-native.ts` 第 6–7 节）用真实钩子运行器，组合参与判断、路由回退、rein-run-stop、守卫和各观察器。
+- 尚无网关场景发送真实停止并带排队后续消息；该竞态依赖时序。
+
+评审修复（针对 `daf47a2` 的独立评审，10:30–10:50 PST）：
+1. **已修复：裁决提前到提示词构建之前。** 11.13 中 `before_prompt_build` 先于 `before_agent_run` 运行（嵌入式 `attempt-prompt-phase.ts` 与 CLI 运行器均如此）。
+   - 停止截断的裁决改在 `before_prompt_build` 中按 runId 只做一次，`before_agent_run` 作兜底。
+   - 回复的强制改写不依赖 runId：有 runId 时按 runId；否则按被取消消息的 ID（入站 `messageId`）；在 `routeReply` 上则按会话中被取消的轮次及其请求人。
+   - 测试按宿主顺序调用钩子。
+2. **已修复：截断按会话、按每次停止分别保存。** 截断只在其停止者未通过成员校验，或其自身消息未被认领时才删除。新增测试覆盖：成员停止后，又有非成员停止词和未被认领的停止词。
+3. **已修复：缓存不会把消息带进正在运行的轮次。** 会话有活动操作时绕过缓存；缓存项只用一次，只由兜底准入的轮次重新生效，被兜底拒绝的轮次会清除它。撤销后 30 秒内最多一条消息进历史，这一轮不会运行。
+4. **已修复：过期记录不会被误匹配。**
+   - 每个控制器轮次开始时，消耗历史中已出现的记录。
+   - 候选限定在被停止运行的忙碌期内：从空闲 30 秒算起，并为触发消息的延迟留出余量。
+5. **已修复：验证脚本断言。** 之后每个包含被撤销成员已存储消息的请求，必须同时包含其拒绝提示。验证脚本中被撤销的消息到达时研究运行仍在进行，因此缓存被绕过，没有消息被存储（0 个请求）；只存储一条消息的情形由 `tests/dispatch-guard.test.mjs` 覆盖。
+6. **已修复：Director 的排队上下文。** `forget` 与 `confirm` 现在在守卫内部规范化排队后续消息的上下文，适用于任务循环和 Director。测试对两者都传入 11.13 原始排队形态。
+7. **已答复：房间历史。** 仓库文件既未设置 `channels.slack.historyLimit`，也未设置 `contextVisibility`。生产配置不在仓库中，因此沿用 11.13 默认值，含 50 条群组历史。已记录为未过滤的路径。
+8. **已写入文档：**
+   - continuation 通过控制器 agent 覆盖；
+   - Director 没有停止截断；
+   - （第二轮评审更正：`resolveActiveEmbeddedRunSessionId` 会报告任何会话控制器操作，因此 CLI 控制器同样会记录截断。）
+9. **已修复：** 停止识别的 `reply_dispatch` 观察器增加 `eligibleDispatchKinds: ['agent']`。
+
+另修复：`tests/restart-resume-gates.test.mjs` 中一个脆弱的源码形态测试，它在第一个 `});` 之后的固定窗口内查找。
+
+修复后的验证（已变基到 `main` `10ba52f`（#364、#365），10:51–10:53 PST）：
+- `pnpm check` 通过。
+- `pnpm test`：2219 个测试，2187 通过，0 失败，32 跳过。
+- `pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。
+- `tests/stop-cutoff.test.mjs` 现有 14 个测试，`tests/dispatch-guard.test.mjs` 现有 11 个。
+
+第二轮评审（`98e7a00` 已批准；非阻塞修复，11:00–11:16 PST）。网关探针（验证脚手架，11:09 PST，之后已移除）显示两点：直接轮次的 Slack ID 在其提示词构建前于 `before_message_write` 中可见；排队的后续消息以宿主的 `channel-user:v1:` 源轮次 ID 写入。该 ID 是确定性的，但其输入属于宿主内部实现，因此 rein-acp 不依赖其格式（公共 SDK 规则）。
+- **N1，已修复。** `routeReply` 兜底匹配要求有发送者，并在被取消的运行结束 30 秒后失效。测试覆盖私有命令路由、重置回复和宽限期。
+- **N2，已修复。** 未知 runId 回退到按消息 ID 匹配；判定为不取消的运行从不受影响。宿主提供时，裁决使用 `before_message_write` 给出的实际 Slack ID，改写也以该记录为键。两者都有测试。
+- **N3，已修复。** 同一发送者的合并提示词（`[Queued messages while agent was busy]`）取走该发送者的全部记录，因此其重发照常运行。有测试。
+- **N4，已修复。**
+  - 截断只在其覆盖的记录全部消耗后才结束，另有 6 小时内存上限；30 秒空闲与 30 分钟到期已移除。
+  - 每个人工轮次即使没有截断也消耗自己的记录，因为排队轮次在历史中的条目是哈希。
+  - 重启与上限记为放行（fail-open）限制。
+  - 测试覆盖 31 分钟的排队消化加 1 分钟空闲间隔，以及上限。
+- **N5，已修复。** 任务循环的 `before_prompt_build` 沿用宿主默认的 15 秒超时，源码测试会检查。
+- **N6，文档与配置。**
+  - 11.13 默认值（`historyLimit` 50、`contextVisibility: "all"`）会把非成员文字带回下一个成员轮次。
+  - `channels.slack.historyLimit: 0` 可关闭该路径，但只能在账号层级设置；没有 users 列表时，allowlist 形式的 `contextVisibility` 放行所有人。
+  - `config/slack-task-loop.example.json` 已设为 `historyLimit: 0`。
+  - 生产环境：见下方负责人决定。生产保留 11.13 默认值（[#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)）。
+- **N7，已在文档中修正。** `resolveActiveEmbeddedRunSessionId` 是 `resolveActiveSessionRunId` 的别名，会报告任何会话控制器操作，包括准备中的操作。已删除"CLI 不记录截断"的说法。
+- **N8，已写入文档。** 剩余的缓存竞态：没有活动操作时命中缓存，随后另一发送者的运行先被准入，该消息被转入其中。补救办法为 `dispatchMembershipCache: false`。
+- **验证脚本。** 现断言被撤销成员的消息出现在 0 个之后的请求中，因为运行处于活动状态、缓存被绕过。可选的空闲会话网关场景未添加，因为在该脚手架上成本不低。
+- **文档准确性。** 提示词钩子被跳过时，模型可能看到原始提示词，但每个工具在调用时仍会被拦截。
+
+验证：11:14–11:16 PST。`pnpm check` 通过；`pnpm test`：2224 个测试，2192 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 19 个测试。变基到 `main` `d4adb38`（#370，仅文档）后，四项验证于 11:17–11:18 PST 重跑，结果相同。
+
+第三轮评审（`3210fd9` 已批准；非阻塞修复，11:24–11:34 PST）：
+1. **已修复：下限在裁决前推进。** 忙碌期下限现在在裁决时（轮次开始之前）推进，而不只在 `runStarted` 中推进。
+   - 忙碌期改为空闲 5 分钟后结束（原为 30 秒）。这样迟迟才到提示词构建的排队轮次仍被取消（满足 N4），而被丢弃的记录不再取消很久之后的直接轮次（满足 F1）。
+   - 测试覆盖：`.030` 被丢弃，随后停止，空闲 10 分钟，之后直接发来的 `.060` 照常运行。
+2. **已修复（纵深防御）：以新 runId 重跑。** 尚未启动的取消裁决会按（会话、发送者）挂起 5 分钟；以新 runId 重跑时复用该裁决，而不是消耗停止之后的记录；`before_agent_run` 的拒绝会将其结清。有测试。
+   - 第四轮评审确认：11.13 不会在提示词构建之后以新 runId 重新采纳。所有执行前重试路径都更早触发（`followup-turn-execution.ts`、`queue/drain.ts:323-356`）；`followup-runner.ts:293` 设置 `executionEntered` 之后，失败即为最终结果（`:478-486`）。
+3. **已修复：被丢弃的记录。** 低于当前下限的记录不再让截断保持存活。已在第 1 项的测试中覆盖。
+4. **已写入文档：每会话上限。** 每个会话 64 条记录、16 个截断的上限，现列为放行（fail-open）限制。
+5. **已修复：兜底上限。** 即使缺少 `agent_end`，`routeReply` 兜底匹配也最多持续 10 分钟。有测试。
+6. **已修复：验证脚本与措辞。** `verify-slack-task-loop` 断言直接轮次的 `before_message_write` 带有其 Slack ID 和会话键。文档改为说明排队轮次的哈希是确定性的，但属于宿主内部实现。
+7. **已修复：** 一处过时的"active embedded run"注释。
+
+验证：11:33–11:34 PST。`pnpm check` 通过；`pnpm test`：2227 个测试，2195 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop`（含新增的写入形态断言）与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 22 个测试。
+
+第四轮评审（`40298f6` 已批准；非阻塞修复，11:50–11:52 PST）：
+1. **已修复：忙碌期改为空闲 30 分钟后结束（原为 5 分钟）。** 11.13 的预检压缩在排队轮次构建提示词之前运行，最长可达 30 分钟（`compaction-safety-timeout.ts`）。只有没有确切 Slack ID 的轮次受影响，代价最多是多一条取消提示。测试覆盖：25 分钟的压缩仍会被取消；超过 30 分钟则照常运行（放行限制）。
+2. **已修复：卡住轮次的恢复。**
+   - 对未送出任何内容的已取消轮次，其专门恢复运行（`internal_system`，`sourceTool: "stalled-turn-recovery"`）同样被取消：不给工具，沿用已取消轮次的回复方式。
+   - 宿主若把恢复指引改交给下一个排队请求，该请求保留工具，并在提示词构建时附加反向指示。没有公共钩子能删除该指引，因此记为提示词层面的放行限制。
+   - 两条路径都有测试，并覆盖不受影响的情形：未被取消的轮次的恢复、已送出提示的已取消轮次，以及其他发送者。
+3. **已修复：合并轮次与挂起裁决。** 合并轮次只复用合并（无发送者）的挂起裁决，绝不复用其他发送者的。同一发送者的合并提示词复用裁决时，也会消耗其合并进来的记录。有测试，含 `scope: "session"` 下同一发送者的情形。
+4. **文档。** 重新采纳改为纵深防御的表述，并附上述依据；新增卡住轮次恢复的说明。
+5. **文档。** 空闲后第一个轮次准备过慢的情形（`BUSY_START_SLACK_MS`）列为放行限制。
+6. **已修复：验证脚本的顺序。** 验证脚本还断言：直接轮次的写入发生在该运行构建提示词之前，方法是与脚手架中该会话的第一条 `before_prompt_build` 记录比较。
+
+验证：变基前 11:50–11:52 PST。`pnpm check` 通过；`pnpm test`：2230 个测试，2198 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop`（含顺序断言）与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 25 个测试。变基到 `main` `3078449`（#372）后，四项验证于 11:53–11:54 PST 重跑，结果相同。
+
+第五轮评审（`1e7b008`，要求修改；修复在单独提交中，14:18 PST 完成）：
+- **B1，已修复：恢复只匹配它自己卡住的已取消轮次。** 卡住轮次的恢复只匹配同时满足以下条件的已取消轮次：
+  - 是会话中最近启动的运行（恢复排在队首）；
+  - 未送出提示，也尚未被使用；
+  - 发送者与恢复一致（11.13 保留源运行的发送者）。
+
+  该来源只用一次：由其恢复运行使用，或由一次反向指示的交接使用。测试覆盖 notice 与 silent 两种模式：Alice 卡住的已取消轮次，其恢复被取消一次；Bob 之后未被取消的卡住轮次照常恢复。另有测试：正常结束的 silent 已取消轮次，不会成为 Alice 之后真实卡住轮次的来源。
+- **N1，已修复。** 只有实际返回的提示才算已送出；被 rein-acp 取消的载荷不算。有测试。
+- **N2，已修复。** 恢复时间窗口（60 分钟）从已取消轮次结束时算起。测试覆盖 40 分钟的卡住中止加 15 分钟压缩。
+- **N3，已修复。** 删除指引文字的检测，因为 11.13 把指引放进入站上下文，钩子看不到。反向指示现在只给卡住的已取消轮次之后、该发送者的第一个轮次，且只给一次。文档已更正。这一交接仍是提示词层面的放行限制；可否决卡住轮次恢复的插件钩子的上游请求为 [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257)。
+- **N4，已修复。** 被取消的恢复运行的 `routeReply` 同样强制改写。有测试。
+- **N5，对直接轮次已修复。**
+  - 直接的已取消轮次若在用户轮次写入与提示词构建之间卡住，会在恢复时被取消：其 Slack ID 首次出现在历史中，且被已验证、在范围内的截断覆盖。有测试。
+  - 排队的情形记为放行限制，因为其历史条目是宿主的哈希。
+  - 重启限制现明确说明：11.13 的重启恢复会带着工具重跑进行中的已取消轮次。
+
+验证：14:16–14:18 PST。`pnpm check` 通过；`pnpm test`：2235 个测试，2203 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 30 个测试。
+
+第六轮评审（`cdc24f6`，恢复运行存在阻塞问题；协调者选择简化；修复在单独提交中，17:19 PST 完成）：
+1. **已修复：删除提示词构建前卡住的历史路径。** 该路径只要有被覆盖的同一发送者记录首次出现在历史中就取消恢复，却未检查该记录是否就是卡住轮次自己的消息。C1 中，Alice 停止前被转入的 `.030` 导致她停止后的 `.050` 的恢复被取消。已取消轮次在用户轮次写入与提示词构建之间卡住（直接或排队）现列为放行限制；只影响停止者本人的请求。
+2. **已修复：为 `lastStarted` 匹配加防护。** 若恢复者本人的某条记录首次出现在历史中，就不取消该恢复。源轮次自己的记录已在其裁决时被消耗，新出现的记录意味着之后又有写入。这修复了 A2：Alice 的已取消轮次 X 结束时没有送出提示，随后她停止后的 `.070` 在提示词构建前卡住，而 `lastStarted` 仍是 X。
+3. **测试：** C1 与 A2 在 notice 和 silent 两种模式下，断言正当请求不会被取消。
+4. 非阻塞项：
+   - **N-a，已修复：** 没有发送者的恢复，对卡住的已取消轮次按失败即关闭处理。有测试。
+   - **N-b，已写入文档：** silent 模式下，反向指示会跟在该发送者每个 silent 已取消轮次之后（文档写为"在未送出提示的已取消轮次之后"）；没有卡住时无害。
+   - **N-c，已修复：** 交接不再等待 `agent_end`，因为轮次是串行的。有测试。
+
+验证：变基前 17:17–17:19 PST。`pnpm check` 通过；`pnpm test`：2238 个测试，2206 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 33 个测试。变基到 `main` `4b54df8`（#373）后，17:20–17:22 PST：`pnpm check` 通过；`pnpm test`：2239 个测试，2207 通过，0 失败，32 跳过；两个验证脚本通过。
+
+**拆分（对 `d9f2f94` 的最终评审，方案 b）。** 最终评审又发现一个恢复运行的阻塞问题（B-1）：Alice 本人的消息被转入她已取消的轮次 X，X 卡住后，"新存储的同一发送者记录"这一防护让 X 的恢复带着工具运行。按协调者的规则，恢复运行的处理从 #368 中移出。
+- **在一个新提交中从 #368 删除：**
+  - 取消 `stalled-turn-recovery` 运行：来源匹配、单次使用标记、60 分钟窗口、新存储记录防护，以及无发送者时的失败即关闭；
+  - 交接的反向指示，以及仅针对恢复的回复强制改写；
+  - 相应测试。
+- **其余全部保留：**
+  - 分发拒绝，以及带活动运行绕过和 `dispatchMembershipCache` 开关的 30 秒缓存；
+  - 按停止者区分的截断、提示词构建时的裁决、重新采纳时的挂起裁决、30 分钟空闲界限，以及合并轮次规则；
+  - `delivered` 字段（只由实际返回的提示设置，N1）为 #374 保留；#368 中没有读取它的代码，也没有针对它的测试；
+  - `rein_task` 的 `deliveryContext` 校验、#371 相关文档，以及 F6 验证脚本断言。
+- **新的放行限制：** 已取消轮次若在产出任何内容前卡住，OpenClaw 11.13 的卡住轮次恢复（专门的恢复运行，或把指引交给同一发送者的下一个排队请求）可能带着工具继续已取消的请求。此问题在后续 PR 中处理；上游请求为 [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257)。在 `scope: "requester"` 下只影响停止者本人的请求。
+
+验证：17:32–17:34 PST。`pnpm check` 通过；`pnpm test`：2230 个测试，2198 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs` 现有 24 个测试，9 个恢复相关测试已移至 #374。
+
+**负责人对 [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) 的决定（2026-12-01 PST）：保持现有配置。** 生产环境保留 11.13 默认值（`channels.slack.historyLimit` 50、`contextVisibility: "all"`），作为已接受的已知风险。
+- 被拒消息的原文，以及频道或线程中的任何非成员文字，仍可能通过原生房间历史进入之后的提示词，且不带拒绝提示。
+- #368 只关闭转录这一路径。
+- 上游请求（方案 D）为 [openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182)。
+- `config/slack-task-loop.example.json` 保留 `historyLimit: 0` 作为推荐的更严格设置；生产环境有意保留默认值。
+- 本次仅改文档；代码、测试和验证脚本均未改动。
+
+待办：
+- 按现有配置进行真实环境验收：被拒消息不进入转录，`@Nori stop` 后排队的修改被取消，并记录已接受的房间历史风险（[#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)、[openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182)）；
+- Director 的上游请求 [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147)（Q4）。
+
 ## 2026-12-01（PST）· 开发频道单独的单轮预算（#376）
 
 #376（关联 #265），负责人 Claude Opus 5.5。**已合并、已部署、已上线；剩一项验收待核对。** PR #377 于 19:26:22 PST 合并为 `6f555f3`，19:31:46 PST 部署完成。会话覆盖于 19:35:14–19:35:15 PST 通过计划内重启写入。详见[验收证据](acceptance-evidence.md#development-channel-per-run-budget-376--december-1-2026)。 owner 决定：开发频道 `C0CD97XD6CA` 使用单独的单轮预算，`main` 的全局预算（30 次工具调用 / 1.5M prompt token / exec-read 连续 20 次）不调高。合并前 owner 修改了数值：该频道只保留 token 上限，所有按次数计的限制都关闭。

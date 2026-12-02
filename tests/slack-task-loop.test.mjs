@@ -17,7 +17,10 @@ function fixture(options = {}) {
     get: async () => ({ ...native }), cancel: async () => { cancellations++; if (options.cancel) return options.cancel(native); native.status = 'cancelled'; return { cancelled: true }; } };
   const runtime = createTaskLoop({ config, authorize: async () => member, tasks: { async: { runs: { fromToolContext: () => binding, bindSession: () => ({ ...binding, resolve: async token => token === native.childSessionKey ? { ...native } : undefined }) } }, runs: { fromToolContext: () => binding } },
     subagent: { waitForRun: async () => typeof wait === 'function' ? wait() : wait }, timeoutMs: 10 });
+  // The host gives each tool invocation its delivery target: the admitted Slack channel (#330 checks it).
+  const deliveryChannel = /^[CG][A-Z0-9]{5,31}$/.test(src.chatId) ? src.chatId : config.channel.channelId;
   const factoryCtx = { agentId: src.agentId, sessionKey: src.sessionKey, requesterSenderId: src.senderId,
+    deliveryContext: { channel: 'slack', accountId: src.accountId, to: `channel:${deliveryChannel}`, threadId: '1000.001' },
     config: {}, assertInvocationCurrent() { if (!current) throw Error('invocation closed'); } };
   const tool = runtime.toolFactory.create(factoryCtx);
   return { runtime, native, src, tool, setMember: value => { member = value; }, expire: () => { current = false; },
@@ -238,7 +241,8 @@ test('shared runtime isolates genuinely concurrent turns and atomically admits o
   const invoke = async (src, id, args) => {
     const ctx = { ...toolContext(src), toolCallId: id };
     await r.beforeToolCall({ toolName: 'rein_task', params: args }, ctx);
-    return (await r.toolFactory.create({ agentId: src.agentId, sessionKey: src.sessionKey, requesterSenderId: src.senderId, config: {}, assertInvocationCurrent() {} }).execute(id, args)).details;
+    return (await r.toolFactory.create({ agentId: src.agentId, sessionKey: src.sessionKey, requesterSenderId: src.senderId, config: {},
+      deliveryContext: { channel: 'slack', accountId: src.accountId, to: `channel:${src.chatId}` }, assertInvocationCurrent() {} }).execute(id, args)).details;
   };
   const changing = invoke(a, 'change', { action: 'change', task: 'run-0', goal: 'new goal', criteria: 'new criteria' });
   await cancelEntered.promise;
@@ -439,7 +443,7 @@ test('only a current private development member can bind and launch credentialed
     const ctx = toolContext(src);
     const args = { action: 'bind_credential', credential: 'NORI_TEST_TOKEN' };
     const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey: src.sessionKey,
-      requesterSenderId: src.senderId, assertInvocationCurrent() {} });
+      requesterSenderId: src.senderId, deliveryContext: { channel: 'slack', accountId: 'default', to: `channel:${id}` }, assertInvocationCurrent() {} });
     await runtime.beforeToolCall({ toolName: 'rein_task', params: args }, ctx);
     if (dev) assert.equal((await tool.execute(ctx.toolCallId, args)).details.status, 'bound');
     else await assert.rejects(tool.execute(ctx.toolCallId, args), /denied/);

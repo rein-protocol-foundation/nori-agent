@@ -276,10 +276,10 @@ test('#329 continuation refuses human-only control from a background turn with t
 
 test('#329 index.ts wires the steered-request hooks and sends through the host Slack adapter', () => {
   const source = readFileSync(new URL('../plugins/rein-acp/index.ts', import.meta.url), 'utf8');
-  for (const pattern of [/steered\.humanTurn\(ctx\)/, /steered\.runStarted\(ctx, \{ human: runtime\.turnKind\(ctx\.runId\) === 'interactive' \}\)/,
+  for (const pattern of [/steered\.humanTurn\(ctx\)/, /const interactive = runtime\.turnKind\(ctx\.runId\) === 'interactive';\n\s+steered\.runStarted\(ctx, \{ human: interactive \}\)/,
     // The observer: lowest-priority reply_dispatch for agent dispatch; it returns nothing, so it never claims.
-    /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); \}, \{ priority: -1001, eligibleDispatchKinds: \['agent'\] \}\)/,
-    /createSteeredRequests\(\{ config, logger: api\.logger, hasControlCommand,/, /steered\.runEnded\(ctx\); \}\);/,
+    /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); stopCutoff\.reachedDispatch\(event\); \}, \{ priority: -1001, eligibleDispatchKinds: \['agent'\] \}\)/,
+    /createSteeredRequests\(\{ config, logger: api\.logger, hasControlCommand,/, /steered\.runEnded\(ctx\); stopCutoff\.runEnded\(ctx\); \}\);/,
     /api\.on\('gateway_stop', async \(event, ctx\) => \{ steered\.stop\(\); await continuation\?\.gatewayStop\(event, ctx\); \}\)/, /outbound\.loadAdapter\('slack'\)/, /adapter\.sendPayload\(/])
     assert.match(source, pattern);
   // The notice never goes through the managed-report transport.
@@ -296,10 +296,12 @@ test('#329 the dispatch observer has the lowest reply_dispatch priority of every
     }
   }
   const ours = priorities.filter(item => item.at === 'rein-acp/index.ts');
-  assert.deepEqual(ours.map(item => item.priority), [-1001]);
+  // rein-acp registers the #361 observer (-1001) and, since #330, the dispatch guard (-999); the observer is lowest.
+  assert.equal(Math.min(...ours.map(item => item.priority)), -1001);
+  assert.equal(ours.filter(item => item.priority === -1001).length, 1);
   // Slack participation (200), the router fallback (199) and acknowledgements (-1000) all run before it.
   assert.ok(priorities.length > 1);
-  for (const item of priorities.filter(item => item.at !== 'rein-acp/index.ts')) assert.ok(item.priority > -1001, JSON.stringify(item));
+  for (const item of priorities.filter(item => !(item.at === 'rein-acp/index.ts' && item.priority === -1001))) assert.ok(item.priority > -1001, JSON.stringify(item));
 });
 
 test('every relative module index.ts and its plugin modules import is listed in the package files', () => {

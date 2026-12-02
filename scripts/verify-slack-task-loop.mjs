@@ -165,11 +165,28 @@ try {
   assert.ok(e.sent.some(s => s.background && s.to === 'channel:CFIXTURE1' && (rejectThread ? s.threadId == null : String(s.threadId) === '1000.001') && s.text.includes('TASK_LOOP_SHORTLIST_FINAL')));
   if (rejectThread) assert.ok(e.rejectedCompletionThread === '1000.001');
   assert.ok(!requests.some(r => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(currentInput(r.messages).tag)), 'denied requester must not reach inference');
-  // 2026.11.13 stores each channel message in the session transcript when it arrives, before
-  // before_agent_run can refuse it, so a refused message stays visible as history in later turns of that
-  // session. It never becomes the current request, and the host's refusal notice is stored with it.
-  for (const r of requests.filter(r => /TASK_LOOP_(NONMEMBER|REVOKED)_/.test(JSON.stringify(r.messages))))
-    assert.match(JSON.stringify(r.messages), /Current trusted private-channel membership could not be verified/);
+  // #330: 2026.11.13 stores a human message at reply admission, before before_agent_run. rein-acp now refuses
+  // a non-member at reply_dispatch, which ends the dispatch before that admission, so a non-member's text never
+  // reaches any later model request (not even as history). Q1: the dispatch refusal reuses a confirmed membership
+  // for 30 s, so Bob's first message after his revocation (inside that window) passes dispatch, is stored, and
+  // is refused at before_agent_run; that refusal clears the cache, so his next messages are refused at dispatch.
+  const textIn = pattern => requests.filter(r => pattern.test(JSON.stringify(r.messages))).length;
+  assert.equal(textIn(/TASK_LOOP_NONMEMBER_/), 0, 'a non-member\'s text never reaches a later model request');
+  assert.equal(textIn(/TASK_LOOP_REVOKED_(CHANGE|STOP)/), 0, 'after the backstop refusal, a revoked member\'s text is refused before storage');
+  // The one stored message never stands alone: every later request that carries it also carries its refusal.
+  const revokedRead = requests.filter(r => /TASK_LOOP_REVOKED_READ/.test(JSON.stringify(r.messages)));
+  assert.ok(revokedRead.every(r => /membership could not be verified/.test(JSON.stringify(r.messages))),
+    'every later request that contains the revoked member\'s stored message also contains its refusal notice');
+  // In this scenario the research run is active when the revoked member writes, so the dispatch cache is bypassed
+  // (a message could be steered into that run) and every revoked message is refused before storage.
+  assert.equal(revokedRead.length, 0, 'with a run active the cache is bypassed, so no revoked message is stored');
+  // #330: the stop cutoff's exact path. On 11.13 a direct turn's user-message write (before_message_write) carries
+  // its Slack message ID and the session key, just before that turn's prompt build.
+  const startWrite = (e.writes ?? []).find(w => w.messageId === 'task-loop-0-TASK_LOOP_RESEARCH_START' && /^agent:main:slack:(default:)?channel:cfixture1$/.test(w.sessionKey ?? ''));
+  assert.ok(startWrite, `a direct turn's write carries its Slack ID and session key: ${JSON.stringify((e.writes ?? []).slice(0, 3))}`);
+  // ...and it comes before that run's prompt build: the session's first before_prompt_build is the research run's.
+  const firstBuild = (e.capabilities ?? []).filter(c => c.sessionKey === startWrite.sessionKey).sort((a, b) => a.order - b.order)[0];
+  assert.ok(firstBuild && startWrite.order < firstBuild.order, `the write precedes the run's prompt build: ${JSON.stringify({ startWrite, firstBuild })}`);
   assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
   const midturn = e.tools.filter(t => ['tool_call', 'dispatch_action'].includes(t.name) && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
   assert.equal(midturn.length, 2); assert.ok(midturn.every(t => /membership/i.test(t.error ?? '')), JSON.stringify(midturn));

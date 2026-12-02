@@ -1,5 +1,181 @@
 # Nori-Agent development, verification and deployment record
 
+## December 1, 2026 (PST) · Refused input, stop cutoff and delivery target on OpenClaw 2026.11.13 (#330)
+
+#330 (refs #296), owner Claude Opus 5.5. **Draft PR; not merged or deployed. Live acceptance pending.**
+
+Findings, from the 11.13 source at `v2026.11.13` and a gateway probe (verifier harness, 10:09–10:12 PST, probe since removed):
+- A human message is stored at reply admission (`reply-input-admission.ts`), before `before_agent_run`. A refused message therefore stayed in history.
+- A `reply_dispatch` claim ends the dispatch before that admission, so only the reply is stored.
+- `before_prompt_build` edits, transcript rewrite and pending-input withdrawal can't help. The first only changes a per-dispatch clone; the other two are host-internal.
+- A queued follow-up is stored only when its own turn is adopted (`queue/lifecycle.ts`).
+- `before_agent_run` history excludes the current turn. A stored turn carries its Slack message ID in `__openclaw.transport.messageId`.
+- `before_prompt_build` on the embedded runner gets only `prompt` and `messages`, not the current turn's message ID. The second review's probe found that `before_message_write` does see it for a direct turn. A queued follow-up is written under the host's source-turn hash.
+
+Changes:
+- **Item 1: refusal before storage.**
+  - `plugins/rein-acp/dispatch-guard.mjs` refuses a non-member at `reply_dispatch` (priority -999) for the task loop and the Director. It runs after Slack participation (200) and the router fallback (199), and before the acknowledgement (-1000) and steered-request (-1001) observers.
+  - `before_agent_run` stays the backstop.
+  - Every controller prompt and tool-time membership refusal carries "A refused request must not be retried or investigated; after an authorization refusal, end the turn."
+- **Q1: membership cache.** The dispatch refusal reuses a confirmed membership for 30 s, keyed by (account, channel, user). Refusals, errors and timeouts are never cached. The backstop and tool-time checks stay uncached.
+  - Within 30 seconds of revocation, at most one message enters history, and that turn does not run.
+  - After the review this became stricter: a cached entry is used once, and is re-armed only when the backstop admits that sender's turn. The cache is bypassed while the session has an active run.
+  - The owner was informed, and `dispatchMembershipCache: false` switches the cache off.
+- **Item 2: stop cutoff.** `plugins/rein-acp/stop-cutoff.mjs`, task loop only, cancels human turns queued before an admitted participant's stop word.
+  - Q5: rein-acp detects the stop itself with `isAbortRequestText` at `before_dispatch` priority 1001. It shares no state with rein-run-stop.
+  - Options `stopCutoff.scope` and `stopCutoff.cancelledTurn` are validated in `runtime.mjs` and the plugin schema. Unknown values are rejected, with no `sender` alias.
+  - Owner decision (Q2, Q3): `scope` defaults to `requester`, meaning only the stopper's own queued turns; the other value is `session`.
+  - `cancelledTurn` defaults to `notice`, with the one line 「已被 stop 取消，如仍需要请重发」; the other value is `silent`.
+  - This differs from native fast abort, which is session-wide: other members' queued turns still run, with tools.
+- **Item 3: delivery target.** `rein_task` checks the invocation's `deliveryContext` against the admitted task channel.
+- **Director.** No delivery-target check (Q4: `before_tool_call` has no `deliveryContext` on 11.13). It relies on the session key plus admission until [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147) adds a delivery route to that context.
+
+Checks (OpenClaw v2026.11.13, pin `4325eea`, Node 24.16.0):
+- Items 1 and 3, 10:02–10:07 PST:
+  - `pnpm check` passed;
+  - `pnpm test`: 2196 tests, 2164 passed, 0 failed, 32 skipped;
+  - `pnpm verify:slack-task-loop` passed. Before the Q1 cache, it asserted that no later model request contains the non-member's or revoked member's text; the non-member got no run.
+- With Q1 and item 2, 10:22–10:24 PST:
+  - `pnpm check` passed;
+  - `pnpm test`: 2209 tests, 2177 passed, 0 failed, 32 skipped;
+  - `pnpm verify:director-acp` passed;
+  - `pnpm verify:slack-task-loop` passed. It asserts that a non-member's text never reaches a later model request, and that the revoked member's change and stop texts never do either. Only the first revoked message, inside the cache window, may be stored. The revoked member gets no run.
+- New tests:
+  - `tests/dispatch-guard.test.mjs`: 10 tests, including the cache, a member revoked inside the window being refused at `before_agent_run`, and the cache entry cleared after that refusal.
+  - `tests/stop-cutoff.test.mjs`: 10 tests covering both values of each option, rejected values (including `sender`), the owner's cases (a) B runs with tools, (b) A's own queued turn gets the exact notice and (c) `session` cancels both, steered and collected turns, the stopper's membership, idle expiry and the wiring.
+  - The native composition test (`tests/fixtures/router-split-composition-native.ts`, sections 6–7) runs the real hook runner with participation, the router fallback, rein-run-stop, the guard and the observers.
+- No gateway scenario sends a real stop with queued follow-ups yet; the race depends on timing.
+
+Review fixes (independent review of `daf47a2`, 10:30–10:50 PST):
+1. **Fixed: the verdict now comes before the prompt.** On 11.13 `before_prompt_build` runs before `before_agent_run` (embedded `attempt-prompt-phase.ts`, and the CLI runner).
+   - The stop-cutoff verdict is now made in `before_prompt_build`, once per run ID, with `before_agent_run` as the fallback.
+   - The reply is enforced without depending on a run ID: by the run ID when present, otherwise by the cancelled message's ID (inbound `messageId`), or on `routeReply` by the session's cancelled turn and requester.
+   - Tests call the hooks in the host's order.
+2. **Fixed: cutoffs are kept per session, one per stop.** A cutoff is removed only when its own stopper fails membership, or its own message is not claimed. A test covers a member's stop followed by a non-member's stop word and an unclaimed stop word.
+3. **Fixed: the cache can't carry a message into a running turn.** It is bypassed while the session has an active operation, used once, re-armed only by an admitted backstop turn, and dropped by a refused one. Within 30 seconds of revocation, at most one message enters history, and that turn does not run.
+4. **Fixed: stale records can't match.**
+   - Records seen in history are consumed at every controller turn.
+   - Candidates are limited to the stopped run's busy period: from 30 s of idle, allowing for the trigger message's latency.
+5. **Fixed: verifier assertion.** Every later request that contains the revoked member's stored message must also contain its refusal. In the verifier the revoked messages arrive while the research run is active, so the cache is bypassed and none is stored (0 requests); the one-stored-message path is covered by `tests/dispatch-guard.test.mjs`.
+6. **Fixed: queued Director context.** `forget` and `confirm` now normalize a queued follow-up's context inside the guard, for the task loop and the Director. A test passes the raw 11.13 queued shape for both.
+7. **Answered: room history.** The repo's files set neither `channels.slack.historyLimit` nor `contextVisibility`. The production config isn't in the repo, so 11.13 defaults apply, including a 50-message group history. Documented as an unfiltered path.
+8. **Documented:**
+   - continuation is covered through the controller agent;
+   - the Director has no stop cutoff;
+   - (Corrected by the second review: `resolveActiveEmbeddedRunSessionId` reports any session-controller operation, so a CLI controller does record a cutoff.)
+9. **Fixed:** the stop-seen `reply_dispatch` observer now has `eligibleDispatchKinds: ['agent']`.
+
+Also fixed: a brittle source-shape test in `tests/restart-resume-gates.test.mjs` that searched a fixed window after the first `});`.
+
+Checks after the fixes, on the head rebased onto `main` `10ba52f` (#364, #365), 10:51–10:53 PST:
+- `pnpm check` passed.
+- `pnpm test`: 2219 tests, 2187 passed, 0 failed, 32 skipped.
+- `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed.
+- `tests/stop-cutoff.test.mjs` now has 14 tests, and `tests/dispatch-guard.test.mjs` has 11.
+
+Second review (`98e7a00` approved; non-blocking fixes, 11:00–11:16 PST). A gateway probe (verifier harness, 11:09 PST, since removed) showed two things. `before_message_write` sees a direct turn's Slack ID just before its prompt build. A queued follow-up is written under the host's `channel-user:v1:` source-turn ID. That ID is deterministic, but its inputs are host-internal, so rein-acp does not depend on its format (public-SDK rule).
+- **N1, fixed.** The `routeReply` fallback needs a sender, and ends 30 s after the cancelled run ends. Tests cover a private command route, a reset reply and the grace period.
+- **N2, fixed.** An unknown run ID falls back to the message ID, and a run decided not cancelled is never touched. The verdict uses the turn's actual Slack ID from `before_message_write` when the host provides it, and the override is keyed on that record. Both are tested.
+- **N3, fixed.** A same-sender collected prompt (`[Queued messages while agent was busy]`) takes all of that sender's records, so the resend runs. Tested.
+- **N4, fixed.**
+  - A cutoff now ends only once every record it covers is consumed, with a 6 h memory cap. The 30 s idle and 30-minute expiries are gone.
+  - Every human turn consumes its own record even without a cutoff, because a queued turn's history entry is the hash.
+  - Restart and the cap are documented as fail-open limits.
+  - Tests cover a 31-minute drain plus a 1-minute idle gap, and the cap.
+- **N5, fixed.** The task-loop `before_prompt_build` keeps the host's default 15 s timeout. A source test checks it.
+- **N6, docs and config.**
+  - 11.13's defaults (`historyLimit` 50, `contextVisibility: "all"`) bring non-member text back into the next member turn.
+  - `channels.slack.historyLimit: 0` closes this, at account level only. An allowlist `contextVisibility` without a users list allows everyone.
+  - `config/slack-task-loop.example.json` now sets `historyLimit: 0`.
+  - Production: see the owner's decision below. Production keeps the 11.13 defaults ([#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371)).
+- **N7, fixed in docs.** `resolveActiveEmbeddedRunSessionId` aliases `resolveActiveSessionRunId` and reports any session-controller operation, including one being prepared. The "CLI records no cutoff" claim is removed.
+- **N8, documented.** A residual cache race remains: a cache hit while no operation is active, then another sender's run is admitted first and the message is steered into it. The remedy is `dispatchMembershipCache: false`.
+- **Verifier.** It now asserts that the revoked member's message is in 0 later requests, because the run is active and the cache is bypassed. The optional idle-session gateway case was not added, because it isn't cheap with this fixture.
+- **Docs accuracy.** If the prompt hooks are skipped, the model may see the original prompt, but every tool is still blocked at call time.
+
+Checks: 11:14–11:16 PST. `pnpm check` passed. `pnpm test`: 2224 tests, 2192 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 19 tests. All four were re-run with the same results on the head rebased onto `main` `d4adb38` (#370, docs only), 11:17–11:18 PST.
+
+Third review (`3210fd9` approved; non-blocking fixes, 11:24–11:34 PST):
+1. **Fixed: the floor advances before the verdict.** The busy-period floor now advances at the verdict, before the turn starts, not only at `runStarted`.
+   - A busy period ends after 5 min idle, up from 30 s. A queued turn slow to reach prompt build stays cancelled, as N4 requires, while a dropped record no longer cancels a much later direct turn, as F1 requires.
+   - Tested: a dropped `.030`, a stop, 10 minutes idle, then a direct `.060` that runs.
+2. **Fixed as defense in depth: re-runs under a new runId.** A cancelled verdict that never started stays pending for its (session, sender) for 5 minutes. A re-run under a new runId reuses it instead of consuming a post-stop record, and `before_agent_run` refusals settle it. Tested.
+   - The fourth review established that on 11.13 re-adoption under a new runId never happens after prompt build. Every retry-before-execution path fires earlier (`followup-turn-execution.ts`, `queue/drain.ts:323-356`), and after `followup-runner.ts:293` sets `executionEntered` a failure is final (`:478-486`).
+3. **Fixed: dropped records.** Records below the current floor no longer keep a cutoff alive. Tested within finding 1.
+4. **Documented: per-session caps.** The 64-record and 16-cutoff caps per session are now listed as fail-open limits.
+5. **Fixed: fallback cap.** The `routeReply` fallback is capped at 10 minutes even without `agent_end`. Tested.
+6. **Fixed: verifier and wording.** `verify-slack-task-loop` asserts that a direct turn's `before_message_write` carries its Slack ID and session key. The docs now describe the queued-turn hash as deterministic but host-internal.
+7. **Fixed:** a stale "active embedded run" comment.
+
+Checks: 11:33–11:34 PST. `pnpm check` passed. `pnpm test`: 2227 tests, 2195 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop`, with the new write-shape assertion, and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 22 tests.
+
+Fourth review (`40298f6` approved; non-blocking fixes, 11:50–11:52 PST):
+1. **Fixed: the busy period ends after 30 min idle (was 5 min).** 11.13's preflight compaction runs before a queued turn's prompt build and can take up to 30 min (`compaction-safety-timeout.ts`). Only turns without an exact Slack ID are affected, and the cost is at most one extra cancel notice. Tested: a 25-minute compaction is still cancelled, and past 30 minutes the turn runs (fail-open limit).
+2. **Fixed: stalled-turn recovery.**
+   - A dedicated recovery run (`internal_system`, `sourceTool: "stalled-turn-recovery"`) of a cancelled turn that delivered nothing is cancelled too: no tools, with the cancelled turn's reply mode.
+   - When the host hands the recovery guidance to the next queued request instead, that request keeps its tools and gets a counter-instruction at prompt build. No public hook can strip the guidance, so this is documented as a prompt-level, fail-open limit.
+   - Tests cover both paths, and the cases left untouched: a recovery for a turn that wasn't cancelled, a cancelled turn whose notice was delivered, and another sender.
+3. **Fixed: collected turns and pending verdicts.** A collected turn reuses only a collected (no-sender) pending verdict, never another sender's. When a same-sender collected prompt reuses a verdict, it also consumes the records it drained. Tested, including the `scope: "session"` same-sender case.
+4. **Docs.** Re-adoption is described as defense in depth, with the evidence above, and the stalled-recovery note is added.
+5. **Docs.** The slow-preparation case for the first turn after idle (`BUSY_START_SLACK_MS`) is listed as a fail-open limit.
+6. **Fixed: verifier ordering.** The verifier also asserts that the direct turn's write comes before that run's prompt build, by comparing it with the fixture's first `before_prompt_build` entry for the session.
+
+Checks: 11:50–11:52 PST, before the rebase. `pnpm check` passed. `pnpm test`: 2230 tests, 2198 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop`, including the ordering assertion, and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 25 tests. All four were re-run with the same results on the head rebased onto `main` `3078449` (#372), 11:53–11:54 PST.
+
+Fifth review (`1e7b008`, changes requested; fixes in a separate commit, finished 14:18 PST):
+- **B1, fixed: a recovery now matches only its own stalled cancelled turn.** A stalled-turn recovery is matched only to a cancelled turn that meets all of these:
+  - it is the session's most recently started run (recovery is queued at the front);
+  - it delivered no notice and hasn't been used;
+  - it has the recovery's sender (11.13 keeps the source's sender).
+
+  The source is used once, by its recovery or by a neutralised handoff. Tested, in both notice and silent mode: Alice's stalled cancelled turn is recovered and cancelled once, and Bob's later uncancelled stall gets its normal recovery. Also tested: a silent-cancelled turn that finished normally isn't the source of Alice's later real stall.
+- **N1, fixed.** Only a returned notice counts as delivered. A payload rein-acp cancels doesn't. Tested.
+- **N2, fixed.** The recovery window (60 min) is measured from when the cancelled turn ended. Tested with a 40-minute stall abort plus 15 minutes of compaction.
+- **N3, fixed.** The guidance-marker check is removed, because 11.13 puts the guidance into the inbound context, which hooks don't see. The counter-instruction now goes to the sender's first turn after the stalled cancel, once. Docs are corrected. This handoff stays a prompt-level fail-open limit; the upstream request for a hook that can veto stalled-turn recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
+- **N4, fixed.** The cancelled recovery's `routeReply` is enforced too. Tested.
+- **N5, fixed for direct turns.**
+  - A direct cancelled turn that stalls between its user-turn write and prompt build is cancelled at recovery: its Slack ID first appears in history, covered by a verified in-scope cutoff. Tested.
+  - The queued variant is documented as a fail-open limit, because its history entry is the host's hash.
+  - The restart limit now says 11.13's restart recovery reruns an in-flight cancelled turn with tools.
+
+Checks: 14:16–14:18 PST. `pnpm check` passed. `pnpm test`: 2235 tests, 2203 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 30 tests.
+
+Sixth review (`cdc24f6`, a recovery-run blocker; the coordinator chose to simplify; fixes in a separate commit, finished 17:19 PST):
+1. **Fixed: the pre-prompt-stall history path is removed.** It cancelled a recovery when any covered same-sender record first appeared in history, without checking that the record was the stalled turn's own message. In C1, Alice's steered pre-stop `.030` cancelled the recovery of her post-stop `.050`. A cancelled turn that stalls between its user-turn write and prompt build, direct or queued, is now a fail-open limit; it affects only the stopper's own request.
+2. **Fixed: the `lastStarted` match is guarded.** If a record of the recovery's sender first appears in history, the recovery isn't cancelled. The source's own record was consumed at its verdict, so a newly stored one means a later write. This fixes A2: Alice's cancelled X ends without a notice, then her post-stop `.070` stalls before prompt build while `lastStarted` is still X.
+3. **Tests:** C1 and A2, in notice and silent mode, assert that the legitimate request is not cancelled.
+4. Non-blocking:
+   - **N-a, fixed:** a recovery without a sender fails closed against a stalled cancelled turn. Tested.
+   - **N-b, documented:** in silent mode the counter-instruction follows every silent-cancelled turn of that sender (the docs say "after a cancelled turn that delivered no notice"); it is harmless without a stall.
+   - **N-c, fixed:** the handoff no longer waits for `agent_end`, because turns are serialized. Tested.
+
+Checks: 17:17–17:19 PST, before the rebase. `pnpm check` passed. `pnpm test`: 2238 tests, 2206 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 33 tests. On the head rebased onto `main` `4b54df8` (#373), 17:20–17:22 PST: `pnpm check` passed; `pnpm test`: 2239 tests, 2207 passed, 0 failed, 32 skipped; both verifiers passed.
+
+**Split (final review of `d9f2f94`, option b).** The final review found another recovery-run blocker (B-1). In B-1, Alice's own message is steered into her cancelled turn X, X stalls, and the "newly stored same-sender record" guard then lets X's recovery run with tools. Per the coordinator's rule, recovery-run handling leaves #368.
+- **Removed from #368, in one new commit:**
+  - cancelling `stalled-turn-recovery` runs: source matching, used-once marking, the 60-minute window, the newly-stored guard and the senderless fail-closed;
+  - the handoff counter-instruction and the recovery-only reply enforcement;
+  - their tests.
+- **Everything else stays:**
+  - the dispatch refusal, and the 30 s cache with its active-run bypass and `dispatchMembershipCache`;
+  - per-stopper cutoffs, the verdict at prompt build, the pending verdict for re-adoption, the 30-minute idle bound and the collected-turn rules;
+  - the `delivered` field, set only by a returned notice (N1), is kept for #374. #368 has no reader of it and no test for it;
+  - the `rein_task` `deliveryContext` check, the #371 docs and the F6 verifier assertions.
+- **New fail-open limit:** if a cancelled turn stalls before producing output, OpenClaw 11.13's stalled-turn recovery can continue the cancelled request with tools, through a dedicated recovery run or a guidance handoff to the same sender's next queued request. This is handled in the follow-up PR; the upstream request is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257). Under `scope: "requester"` it affects only the stopper's own request.
+
+Checks: 17:32–17:34 PST. `pnpm check` passed. `pnpm test`: 2230 tests, 2198 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs` now has 24 tests; the 9 recovery tests moved to #374.
+
+**Owner decision on [#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371) (2026-12-01 PST): keep the current configuration.** Production keeps 11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`) as an accepted known risk.
+- The original text of a refused message, and any non-member text in the channel or thread, can still reach later prompts through native room history. It arrives without the refusal notice.
+- #368 closes only the transcript path.
+- The upstream request (option D) is [openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182).
+- `config/slack-task-loop.example.json` keeps `historyLimit: 0` as the recommended stricter setting. Production deliberately keeps the default.
+- This is a docs-only change; code, tests and the verifier are unchanged.
+
+Remaining:
+- live acceptance against the current configuration: a refused message never enters the transcript, and a queued change after `@Nori stop` is cancelled. It records the accepted room-history risk ([#371](https://github.com/rein-protocol-foundation/nori-agent/issues/371), [openclaw/openclaw#210182](https://github.com/openclaw/openclaw/issues/210182));
+- the Director's upstream request, [openclaw/openclaw#210147](https://github.com/openclaw/openclaw/issues/210147) (Q4).
+
 ## December 1, 2026 (PST) · Development channel per-run budget (#376)
 
 #376 (tracking #265), owner Claude Opus 5.5. **Merged, deployed and live; one acceptance item pending.** PR #377 merged as `6f555f3` at 19:26:22 PST and was deployed at 19:31:46 PST. The session override was written by a planned restart at 19:35:14–19:35:15 PST. See [acceptance evidence](acceptance-evidence.md#development-channel-per-run-budget-376--december-1-2026). Owner decision: the development channel `C0CD97XD6CA` gets its own per-run budget, and `main`'s global budget (30 tool calls / 1.5M prompt tokens / exec-read streak 20) is not raised. The owner revised the values before merge: the channel keeps only a token cap and every count limit is turned off.

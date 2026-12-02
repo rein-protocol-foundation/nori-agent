@@ -9,6 +9,10 @@ export const ACP_TOOLS = ['sessions_spawn', 'subagents'];
 export const ACP_HOST_TOOLS = [...ACP_TOOLS, 'apply_patch', 'edit', 'exec', 'process', 'read', 'write'];
 const deny = blockReason => ({ block: true, blockReason });
 const reason = 'ACP requires current membership in the configured trusted private Slack channel.';
+/** #330: said in every controller prompt and every tool-time authorization refusal. */
+export const AUTHORIZATION_REFUSAL_RULE = 'A refused request must not be retried or investigated; after an authorization refusal, end the turn.';
+/** The Director's refusal text, shared with the dispatch guard (#330). */
+export const DIRECTOR_REFUSAL = reason;
 const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
 // The compact Tool Search dispatcher: `tool_call` through OpenClaw 2026.9, `dispatch_action` from 2026.11.
 // Both carry the same `{ id, args }` envelope. Kept local until the shared rein-acp envelope helper lands.
@@ -31,6 +35,18 @@ export function normalizeQueuedSlackTurn(config, ctx, channelIds = []) {
 
 export function taskChannels(config) {
   return [config.channel, ...(config.additionalChannelIds ?? []).map(channelId => ({ ...config.channel, channelId }))];
+}
+
+// #330 item 2: the stop cutoff's options, with the owner's defaults (Q2: requester, Q3: notice). Unknown keys or
+// values are rejected (fail closed); there are no aliases.
+export const STOP_CUTOFF_DEFAULTS = Object.freeze({ scope: 'requester', cancelledTurn: 'notice' });
+export function validateStopCutoff(raw) {
+  if (raw === undefined) return { ...STOP_CUTOFF_DEFAULTS };
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || Object.keys(raw).some(key => key !== 'scope' && key !== 'cancelledTurn'))
+    throw Error('rein_stop_cutoff_invalid');
+  const options = { ...STOP_CUTOFF_DEFAULTS, ...raw };
+  if (!['requester', 'session'].includes(options.scope) || !['notice', 'silent'].includes(options.cancelledTurn)) throw Error('rein_stop_cutoff_invalid');
+  return options;
 }
 
 export function validateAcpConfig(raw = {}) {
@@ -64,6 +80,11 @@ export function validateAcpConfig(raw = {}) {
   const wakeContextLimitTokens = raw.wakeContextLimitTokens;
   if (wakeContextLimitTokens !== undefined && (raw.taskLoop !== true || !Number.isSafeInteger(wakeContextLimitTokens) ||
       wakeContextLimitTokens < 16_384 || wakeContextLimitTokens > 2_000_000)) throw Error('rein_wake_context_limit_invalid');
+  if (raw.stopCutoff !== undefined && raw.taskLoop !== true) throw Error('rein_stop_cutoff_requires_task_loop');
+  // #330 Q1: the dispatch refusal's 30 s confirmed-membership cache; false switches it off.
+  if (raw.dispatchMembershipCache !== undefined && typeof raw.dispatchMembershipCache !== 'boolean') throw Error('rein_dispatch_membership_cache_invalid');
+  const dispatchMembershipCache = raw.dispatchMembershipCache !== false;
+  const stopCutoff = raw.taskLoop === true ? validateStopCutoff(raw.stopCutoff) : undefined;
   let continuation;
   if (raw.continuation?.enabled === true) {
     if (raw.taskLoop !== true) throw Error('rein_continuation_requires_task_loop');
@@ -78,7 +99,7 @@ export function validateAcpConfig(raw = {}) {
     for (const [key, max] of Object.entries({ maxAttempts: 12, maxNoProgress: 12, maxRuntimeMs: 86_400_000, maxActiveFlows: 64 }))
       if (!Number.isSafeInteger(continuation[key]) || continuation[key] < 1 || continuation[key] > max) throw Error('rein_continuation_bounds_invalid');
   }
-  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(continuation ? { continuation } : {}) };
+  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), dispatchMembershipCache, ...(continuation ? { continuation } : {}) };
 }
 
 /** OpenClaw 2026.10+ (Doctor) renames `allowPromptInjection` to `allowPromptModification`; either denial counts. */
@@ -143,7 +164,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
     beforePromptBuild(_event, ctx) {
       if (!selected(ctx)) return;
       return { toolsAllow: human(ctx) ? ACP_HOST_TOOLS : [], prependContext:
-        `You coordinate trusted Slack ACP coding tasks. Use sessions_spawn with runtime="acp", agentId="${config.harnessAgentId}", mode="run", thread=false, streamTo="parent". ` +
+        `${AUTHORIZATION_REFUSAL_RULE} You coordinate trusted Slack ACP coding tasks. Use sessions_spawn with runtime="acp", agentId="${config.harnessAgentId}", mode="run", thread=false, streamTo="parent". ` +
         'After admission report the goal and accepted/queued status in the requester’s language. Keep the task ID for controls and provide it on request; do not call it completed. Report incoming child progress and the terminal result in the originating Slack thread. ' +
         'Use subagents action=list for current status, wait when requested, and cancel only when requested. Distinguish queued, running, succeeded, failed, timed out and cancelled using actual task evidence. ' +
         'A blocked or unavailable harness is a failure, never success. Delegate all file and shell work to ACP: local coding tools are declared for ACP capability inheritance but calls from this controller are blocked. ' +
@@ -165,7 +186,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
       if (!source || clock() - run.at > 3_600_000 || ctx.sessionKey !== source.sessionKey ||
           ctx.requester?.senderId !== source.senderId || ctx.requester?.channel !== source.channel ||
           ctx.requester?.accountId !== source.accountId || ctx.abortSignal?.aborted || !await permitted(source) || ctx.abortSignal?.aborted)
-        return deny(reason);
+        return deny(`${reason} ${AUTHORIZATION_REFUSAL_RULE}`);
       if (malformed) return deny('Call the tool through the dispatcher with only an id and nested args.');
       if (!wrapped && event.toolName === 'tool_search') return;
       if (event.toolName === 'subagents') {

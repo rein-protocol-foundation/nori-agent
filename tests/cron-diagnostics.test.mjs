@@ -44,7 +44,7 @@ test('only a current named owner in the configured private channel can inspect c
     await runtime.beforeAgentRun({}, src);
     const gate = await runtime.beforeToolCall({ toolName: 'rein_task', params: args }, { ...src, toolCallId: 'call',
       requester: { channel: 'slack', accountId: 'default', senderId } });
-    const tool = runtime.toolFactory.create({ ...src, requesterSenderId: senderId, assertInvocationCurrent() {},
+    const tool = runtime.toolFactory.create({ ...src, requesterSenderId: senderId, deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:' + chatId }, assertInvocationCurrent() {},
       getRuntimeConfig: () => ({ commands: { ownerAllowFrom: owners }, plugins: { entries: { 'rein-acp': { config } } } }) });
     if (succeeds) assert.equal((await tool.execute('call', args)).details.status, 'inspected');
     else if (!gate?.block) await assert.rejects(tool.execute('call', args));

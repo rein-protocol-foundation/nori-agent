@@ -44,8 +44,12 @@ sender, trigger and outcome.
 
 Limits compared with native stop:
 - The plugin cannot clear followups already queued for the session or write an abort cutoff; the public
-  SDK does not expose them. A message queued before the stop can still start a new run afterwards, and
-  a run that starts within the abort window is the one stopped. Send stop again if needed.
+  SDK does not expose them. In task-loop channels, rein-acp cancels the stopper's own queued human
+  turns itself by default (#330, [stop cutoff](slack-task-loop.md#stop-cutoff-330)).
+  Such a turn gets no tools, and its reply becomes 「已被 stop 取消，如仍需要请重发」. Unlike
+  native fast abort, other members' queued turns still run unless `scope: "session"` is set. Elsewhere, a message queued before the stop
+  can still start a new run afterwards. A run that starts within the abort window is the one stopped.
+  Send stop again if needed.
 - It reports "Stopping", not "aborted": a run that is compacting or finalizing may refuse the abort.
   The `phase: "run"` log line records the result.
 - Conversations bound to a plugin-owned session and restricted-runtime sessions skip

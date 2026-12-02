@@ -1,5 +1,6 @@
 {
   "session": { "dmScope": "per-account-channel-peer", "groupScope": "per-group" },
+  "channels": { "slack": { "historyLimit": 0 } },
   "tools": { "sessions": { "visibility": "tree" } },
   "skills": { "workshop": { "autonomous": { "mode": "off" } } },
   "agents": { "entries": { "main": { "tools": { "alsoAllow": ["rein_task", "rein_continuation"] } } } },
