@@ -1,7 +1,7 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-store-runtime';
 import { createCronIngress } from '@rein-protocol/slack-trust/cron-ingress';
-import { createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
+import { createPrivateScheduleAuthorizer, createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { enabledDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
 import { assertTrustedSlackRuntime } from '@rein-protocol/slack-trust/trusted-channels';
 import { gateKeys, recordGatePass } from '@rein-protocol/router-config/split-presence';
@@ -62,8 +62,12 @@ export default definePluginEntry({
     // trusts nothing), so rein-router's 109 fallback refuses them.
     const classificationChannels = () => { const now = current(); return refused ? lastGood.trustedSlackChannels : now.trustedSlackChannels; };
     const authorize = (source: Parameters<typeof authorizeCreator>[0]) => { current(); return refused ? Promise.resolve(false) : authorizeCreator(source); };
+    // #380: the development-channel scheduler read requires a private channel even where public scheduling is on.
+    const authorizePrivate = createPrivateScheduleAuthorizer({ config: {
+      get developmentChannels() { return current().trustedSlackChannels; } } });
+    const authorizeDevelopmentRead = (source: Parameters<typeof authorizeCreator>[0]) => { current(); return refused ? Promise.resolve(false) : authorizePrivate(source); };
     const cronIngress = createCronIngress({ channels: classificationChannels,
-      developmentChannels: () => current().developmentChannels, authorize,
+      developmentChannels: () => current().developmentChannels, authorize, authorizeDevelopmentRead,
       hasExistingNativeControls: source => Object.hasOwn(host().channels?.slack?.channels ?? {}, source.chatId),
       readJobs: async source => (await loadCronStore(resolveCronStorePath(host().cron?.store))).jobs.filter(job =>
         job.owner?.agentId === source.agentId && job.owner?.accountId === source.accountId &&

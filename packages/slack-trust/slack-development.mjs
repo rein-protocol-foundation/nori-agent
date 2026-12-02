@@ -36,6 +36,11 @@ export function createSlackScheduleAuthorizer(options) {
     ctx => scheduleChannelFor(options.config.developmentChannels, ctx));
 }
 
+/** #380: schedule-channel membership that never accepts a public channel, whatever scheduleInPublicChannels says. */
+export function createPrivateScheduleAuthorizer(options) {
+  return membershipAuthorizer(options, false, ctx => scheduleChannelFor(options.config.developmentChannels, ctx));
+}
+
 function membershipAuthorizer({ env = process.env, fetchImpl = globalThis.fetch }, allowPublic, selectChannel) {
   return async ctx => {
     const selected = selectChannel(ctx);
