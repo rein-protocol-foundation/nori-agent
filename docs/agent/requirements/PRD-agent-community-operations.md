@@ -317,7 +317,7 @@ Contributors can mention the Agent in the proposal space or submit through an or
 
 | Information | Requirement |
 | --- | --- |
-| Event title and type | Reading group, paper discussion, workshop, public lecture, course study group, community meetup, etc. |
+| Event title and type | Examples include an online talk, an in-person panel, a coffee chat or a member-proposed event such as a reading group. |
 | Purpose and mission connection | The problem addressed, participant benefits, and connection to the mission |
 | Intended audience | Who it serves, whether it is public, prerequisites, and participation restrictions |
 | Lead and collaborators | One primary accountable lead, with optional co-organizers and task collaborators |
@@ -631,7 +631,7 @@ Names, locations, and amounts below are fictional examples illustrating the work
 
 **As** a Contributor, **I want** the Agent to help organize a reasonable budget and enter selection, **so that** I do not need to write a complex application alone.
 
-**Scenario:** Chen requests USD 180 for a workshop. The Agent organizes venue, materials, and other expenses and marks the estimate basis. After Chen confirms, the proposal enters the next round whose cutoff it meets.
+**Scenario:** Chen requests USD 180 for an in-person talk. The Agent lists venue, equipment and other costs and marks the estimate basis. After Chen confirms, the proposal enters the next round whose cutoff it meets.
 
 **Acceptance:** Currency and line items are preserved; the Agent does not independently increase the request; a small budget does not bypass the phase-one Board process.
 
@@ -719,7 +719,7 @@ Names, locations, and amounts below are fictional examples illustrating the work
 
 **As** a local coordinator, **I want** to reuse an earlier checklist and lessons, **so that** the next event is easier to organize.
 
-**Scenario:** Anonymous feedback from the previous workshop indicates that introductory material was insufficient. The Agent recommends preparatory resources and drafts a new proposal. After outcomes are confirmed, it schedules authorized social media image and text posts.
+**Scenario:** Audience feedback from the previous panel asks for more time for questions. The Agent recommends a longer Q&A and drafts a new proposal. After outcomes are confirmed, it schedules authorized social media image and text posts.
 
 **Acceptance:** Copying an event does not inherit its budget approval; learning recommendations remain separate from formal policy; unauthorized accounts do not publish.
 

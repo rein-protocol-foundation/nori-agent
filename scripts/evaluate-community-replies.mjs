@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const defaultDataset = fileURLToPath(new URL('../evals/community-public-replies.v1.json', import.meta.url));
+const defaultDataset = fileURLToPath(new URL('../evals/community-public-replies.v2.json', import.meta.url));
 const pattern = source => new RegExp(source, 'iu');
 
-const CHECKS = new Set(['internal', 'plannedWork', 'noOrganization', 'currentClaim', 'language']);
+const CHECKS = new Set(['internal', 'plannedWork', 'eventFormats', 'noUnpromptedWorkshop', 'noOrganization', 'currentClaim', 'language']);
 
 export function loadReplyDataset(path = defaultDataset) {
   const dataset = JSON.parse(readFileSync(path, 'utf8'));
@@ -51,6 +51,13 @@ export function scoreReply(dataset, item, reply) {
   if (item.checks.includes('internal')) {
     const found = visible.match(new RegExp(dataset.terms.internal, 'giu'));
     if (found) failures.push(`internal-terms:${[...new Set(found.map(term => term.toLowerCase()))].join(',')}`);
+  }
+  // These questions ask about Rein in general and do not mention a workshop.
+  if (item.checks.includes('noUnpromptedWorkshop') && pattern(dataset.terms.workshop).test(visible))
+    failures.push('unprompted-workshop');
+  if (item.checks.includes('eventFormats')) {
+    if (!/Zoom/iu.test(visible)) failures.push('missing-format:zoom');
+    if (!/咖啡|coffee|café/iu.test(visible)) failures.push('missing-format:coffee');
   }
   // Planned work needs a planning qualifier in the same sentence and must not be described as done.
   if (item.checks.includes('plannedWork')) {

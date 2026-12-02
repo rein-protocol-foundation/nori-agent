@@ -1,5 +1,13 @@
 # Acceptance evidence
 
+## Community event formats
+
+R01 / UC09 · December 1, 2026 (PST). Owner Codex. The organizer clarified the Foundation’s event formats. The current reply rubric uses a general event question followed by a request for an upcoming listing. The November 21 UC09 and November 30 #259 results below describe the earlier guidance.
+
+Local verification passed for the scaffold and all 40 tests across community public replies, workspace preparation and Discord onboarding. The tests stage the instructions used by the community assistant and score synthetic replies. A reply that volunteers the retired activity as planned fails the current rubric. The original #259 dataset remains available for reproducing historical scores.
+
+Production workspace activation and live reply checks are pending. After a release, verify the active community workspace and shared skill in a fresh conversation, then check how Nori answers a follow-up that cites an old conversation.
+
 ## Refused input, stop cutoff and delivery target (#330) · December 1, 2026
 
 #330 (tracking #265), owner Claude Opus 5.5.
