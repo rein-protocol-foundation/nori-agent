@@ -2,7 +2,7 @@
 
 ## 2026-12-01（PST）· OpenClaw 2026.11.13 上的被拒输入、停止截断与投递目标（#330）
 
-#330（关联 #296），负责人 Claude Opus 5.5。**草稿 PR；未合并、未部署。真实环境验收待完成。**
+#330（关联 #296），负责人 Claude Opus 5.5。**PR #368 已于 20:11:46 PST 合并（`8f1caca`），20:15:00 PST 部署。真实环境验收于 20:17–20:20 PST 通过；停止截断在线上无法构造，以合成测试覆盖，见[验收证据](acceptance-evidence.md#refused-input-stop-cutoff-and-delivery-target-330--december-1-2026)。卡住轮次的恢复处理已移至草稿 PR #374。**
 
 调查结论（基于 `v2026.11.13` 源码及网关探针；探针在验证脚手架中运行于 10:09–10:12 PST，之后已移除）：
 - 人工消息在回复准入时（`reply-input-admission.ts`）存储，早于 `before_agent_run`，因此被拒消息此前会留在历史中。
