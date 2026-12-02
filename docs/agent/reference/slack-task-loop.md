@@ -221,7 +221,52 @@ verdict instead of consuming another record (fail closed). A collected turn reus
 pending verdict, never another sender's. When a collected prompt reuses a verdict, it also consumes the
 queued records it drained.
 
-Stalled-turn recovery is not handled here; it is split into the follow-up PR [#374](https://github.com/rein-protocol-foundation/nori-agent/pull/374) (see the fail-open limits).
+Stalled-turn recovery (`stalled-turn-recovery.ts`). A cancelled turn can stall before any output. 11.13
+then answers it from the transcript in one of two ways, at most once per stalled turn
+(`agent-runner-execute.ts`). Only a direct turn's own dispatch arms a recovery
+(`agent-runner-run.ts`, `owner === replyOperation`). A queued follow-up's enqueue path never continues a
+stall (`continueStalledTurn = () => false`), and the worker-lost path has the same check
+(`agent-runner-error-handler.ts`). The recovery is armed only after the stalled turn's user message was
+persisted.
+
+A cancelled turn is a recovery source only when all of these hold:
+- it is the session's most recently started run (the recovery is queued at the front). A cancelled turn
+  counts as started from its cancel verdict, so a turn that stalls after its verdict but before
+  `before_agent_run` still counts;
+- it delivered no notice. A payload that rein-acp itself cancelled doesn't count as delivered;
+- it has not been used yet;
+- its sender matches. 11.13 keeps the source's sender on the recovery (`transcript-followup-run.ts` spreads
+  the source run). A recovery without a sender matches any such source (fail closed);
+- the recovery is not that sender's own later request. This is checked after the source is matched.
+  - A record of the recovery's sender that was dispatched after the source ended, and first appears in the
+    recovery's history, is such a request: a post-stop message that stalled before prompt build. That
+    recovery runs.
+  - A record dispatched before the source ended may have been steered into the source itself (B-1), so it
+    does not exempt the recovery.
+  - If the source's end is unknown, the recovery is cancelled (fail closed);
+- the recovery comes within 60 minutes after the turn ended. A stall abort takes 5 minutes or more, and the
+  recovery's own preflight compaction up to 30.
+
+The two ways:
+- **A dedicated recovery run.** The run is `internal_system`, with `sourceTool: "stalled-turn-recovery"`
+  and native tools. It is cancelled too: no tools, and it carries the cancelled turn's reply (the notice,
+  or silence), including on `routeReply`. Another sender's stalled turn, or the same sender's later
+  uncancelled one, gets its normal recovery.
+- **A handoff.** The host appends `STALLED_TURN_GUIDANCE` to the next queued request's inbound context,
+  which plugin hooks do not see. That request is real and keeps its tools. No public hook can strip the
+  instruction. So rein-acp adds a counter-instruction at prompt build, once, to the sender's first turn
+  after a cancelled turn of theirs that delivered no notice: do not continue the cancelled request.
+  - Turns in a session are serialized, so this doesn't wait for `agent_end`.
+  - In silent mode no notice is ever delivered, so it follows every silent-cancelled turn of that sender.
+    It is harmless when there was no stall: it also says that if the newest message asks for the
+    cancelled request again, that is a new request to handle.
+  - It is a prompt-level mitigation only; see the fail-open limits.
+
+Ordering: under the default queue modes no run starts between the stall and the front-queued recovery. With
+follow-ups queued, 11.13 enqueues a new message behind them (`queue-policy.ts`,
+`resolveActiveRunQueueAction`). Under queue mode `interrupt` or after a reset, **any** run, from any sender,
+can start first and becomes the most recently started run. The recovery is then not matched (see the
+fail-open limits); a same-sender turn that starts first takes the handoff instead.
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
@@ -265,14 +310,22 @@ Fail-open limits:
   turn's preparation is that slow, a message queued meanwhile and stopped during that turn is not
   cancelled.
 - A cancelled verdict pending re-adoption is kept for 5 minutes.
-- **Stalled-turn recovery.** A cancelled turn can stall before producing any output. OpenClaw 11.13's
-  stalled-turn recovery can then continue the cancelled request with tools, in one of two ways:
-  - a dedicated recovery run;
-  - a guidance handoff to the same sender's next queued request.
+- A stalled cancelled turn's guidance, handed to the sender's next real request, is countered only in
+  the prompt. That turn keeps its tools. The upstream request for a plugin hook that can veto stalled-turn
+  recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
+- A cancelled direct turn that stalls between its user-turn write and prompt build has no verdict, so its
+  recovery runs with tools. This affects only the stopper's own request. Queued turns never arm a recovery
+  on 11.13.
+- **Interleaving.** If any run starts between a stalled cancelled turn and its recovery, the recovery isn't
+  matched and runs with tools. It's safe under the default queue modes, because the recovery is queued at
+  the front. Only queue mode `interrupt` or a reset lets a turn jump ahead. A same-sender turn that starts
+  first takes the handoff.
 
-  This is handled in the follow-up PR [#374](https://github.com/rein-protocol-foundation/nori-agent/pull/374). The upstream request for a plugin hook that can veto stalled-turn
-  recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257). Under
-  `scope: "requester"` it affects only the stopper's own request.
+Double-fault wrong cancel, fail-closed, at most once: a cancelled turn X can be aborted after its verdict and
+before `before_agent_run`, where 11.13 emits no `agent_end`. If the same sender's post-stop direct message
+then stalls before its prompt build within 60 minutes, that message's recovery is wrongly cancelled, once.
+In notice mode the sender gets the notice and can resend; in silent mode, nothing is sent. It takes two
+failures in a row.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 
