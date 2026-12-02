@@ -313,7 +313,7 @@ test('a blocked run settles on later OpenClaw but can only be reported as blocke
   assert.equal(blocked.phase, 'limited');
 });
 
-// rein_task on the native RunControl, in a development channel where subagents is otherwise denied.
+// rein_task on the native RunControl, in a development channel where subagents cancel is otherwise denied.
 test('rein_task stop and change ask for the exact native cancel, which the development channel then allows', async t => {
   const store = openStore(t, await stateDir(t));
   let wait = { status: 'timeout' };
@@ -339,8 +339,10 @@ test('rein_task stop and change ask for the exact native cancel, which the devel
   assert.deepEqual([pending.ok, pending.status, pending.reason, pending.replacementAllowed], [true, 'cancellation_pending', MODEL_CANCEL_REQUIRED, false]);
   assert.match(pending.message, /action="cancel" and runId="run-1".*rein_task stop again/);
   assert.equal(await cancel({ action: 'cancel', runId: 'run-1' }), undefined);
-  for (const params of [{ action: 'cancel', runId: 'run-2' }, { action: 'cancel', runIds: ['run-1'] }, { action: 'cancel', runId: 'run-1', taskId: 'run-1' }, { action: 'list' }])
+  for (const params of [{ action: 'cancel', runId: 'run-2' }, { action: 'cancel', runIds: ['run-1'] }, { action: 'cancel', runId: 'run-1', taskId: 'run-1' }])
     assert.equal((await cancel(params)).block, true, JSON.stringify(params));
+  // #396: listing and waiting on its own children are read-only and allowed in the development channel.
+  assert.equal(await cancel({ action: 'list' }), undefined);
 
   wait = { status: 'error', stopReason: 'aborted', endedAt: 2000, livenessState: 'finished' };
   const stopped = await call({ action: 'stop', task: 'run-1' });

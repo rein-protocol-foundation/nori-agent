@@ -126,6 +126,14 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   其他会话一律检查，没有会话键的调用也检查：其他 Slack 频道、Lark、cron 模型回合、OpenClaw 后台
   curator，以及 subagent（即使由开发频道派生，其键 `agent:main:subagent:<id>` 无法证明来源）。
   cron 的 `command` 负载不经模型工具，不受影响。
+- **凭据不豁免**：#396 起开发频道直接使用宿主工具，因此 `readProtection` 中可选的 `credentials` 配置块
+  在所有会话中检查，豁免会话也不例外。它与外层一样接受 `paths`、`globs`、`names`，并拦截打印进程环境变量的
+  命令（`env`、`printenv`、`/proc/*/environ`、`systemctl show-environment`）。网关日志与 unit 属性仍属诊断信息，
+  豁免会话可读。线上值：`~/.ssh`、`~/.config/gh`、`~/.codex`、`R/secrets`、`R/private`、`R/runtime/magpie/config`、
+  `/etc/nori-codex-development`；路径模式 `R/runtime/**/*.env`、`R/runtime/openclaw/*.key`；文件名 `.env`、
+  `.env.local`、`.env.production`、`SECRETs.md`、`providers.json`、`logins.json`、`auth-profiles.json`、
+  `caller-keys.json`。`git push`（使用已配置的 SSH key）、`gh pr create` 等不在命令中写出凭据的操作不受影响；
+  项目的 `.env.example` 仍可读取。
 - **受保护对象**：目录 `runtime/openclaw/{state,agents,logs,config-backups,operator-backups,rein-acp}`、
   `runtime/magpie`、`runtime/host-permission-backups`、`runtime/host-guard`、`plugins`、`secrets`、
   `/var/lib/nori-updater`；路径模式 `runtime/**/*.env`、`runtime/**/*.sqlite*`、`runtime/**/openclaw*.json*`、

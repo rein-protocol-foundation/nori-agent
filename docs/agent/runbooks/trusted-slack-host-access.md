@@ -120,6 +120,25 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
 `.env*` and `SECRETs.md` match by name, and so does `runtime/magpie/config` (`providers.json`,
 `logins.json`), which is also covered by its directory.
 
+- **Credentials are never exempt.** Since #396 the development channel runs host tools directly, so
+  an optional `credentials` block inside `readProtection` is checked in every session, exempt ones
+  included. It takes `paths`, `globs` and `names` like the outer block, and its refusals also cover
+  process-environment dumps (`env`, `printenv`, `/proc/*/environ`, `systemctl show-environment`).
+  The gateway journal and unit properties stay diagnostics, readable in the exempt sessions.
+  Production value:
+
+  ```json
+  "credentials": {
+    "paths": ["/home/ubuntu/.ssh", "/home/ubuntu/.config/gh", "/home/ubuntu/.codex", "R/secrets",
+      "R/private", "R/runtime/magpie/config", "/etc/nori-codex-development"],
+    "globs": ["R/runtime/**/*.env", "R/runtime/openclaw/*.key"],
+    "names": [".env", ".env.local", ".env.production", "SECRETs.md", "providers.json", "logins.json",
+      "auth-profiles.json", "caller-keys.json"]
+  }
+  ```
+
+  Commands that use a credential without naming it, such as `git push` over the configured SSH key
+  or `gh pr create`, are unaffected. A project's `.env.example` stays readable.
 - **Who is exempt.** A session key equal to an exempt key, or one starting with it followed by `:`,
   is not checked. Development-channel thread keys look like
   `agent:main:slack:channel:c0cd97xd6ca:thread:<ts>`; `agent:main:main` is the CLI, TUI and Control UI

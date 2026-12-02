@@ -356,14 +356,38 @@ test('both configured private channels admit ACP, and only configured harnesses 
   }
 });
 
-test('development thread denies host execution and config writes, including after restart without turn state', async () => {
+test('development thread admits host tools but not gateway config, outbound sends or scheduler writes, including after restart without turn state', async () => {
   const runtime = createTaskLoop({ config: { ...config, additionalChannelIds: ['CDEV0001'] }, authorize: async () => true });
   const ctx = toolContext(source({ sessionKey: 'agent:main:slack:channel:cdev0001:thread:123.456' }));
-  for (const id of ['exec', 'write', 'gateway', 'sessions_send', 'automations']) {
-    const result = await runtime.beforeToolCall({ toolName: 'tool_call', params: { id: 'openclaw:core:' + id, args: {} } }, ctx);
-    assert.equal(result.block, true);
+  const dispatch = (id, args = {}) => runtime.beforeToolCall({ toolName: 'dispatch_action', params: { id, args } }, ctx);
+  // #396: repository work (read a skill, clone, edit, test, push, open a PR) runs directly in this channel.
+  for (const id of ['exec', 'read', 'write', 'edit', 'apply_patch', 'process', 'ls', 'web_fetch', 'memory_search', 'agents_list'])
+    assert.equal(await dispatch('openclaw:core:' + id, { command: 'git status', path: 'README.md' }), undefined, id);
+  for (const toolName of ['exec', 'read', 'write'])
+    assert.equal(await runtime.beforeToolCall({ toolName, params: { command: 'ls', path: 'x' } }, ctx), undefined, toolName);
+  for (const id of ['gateway', 'sessions_send', 'message', 'automations']) {
+    const result = await dispatch('openclaw:core:' + id, id === 'automations' ? { action: 'add' } : {});
+    assert.equal(result.block, true, id);
+    assert.doesNotMatch(result.blockReason, /write_development_file/);
   }
-  assert.equal((await runtime.beforeToolCall({ toolName: 'sessions_spawn', params: { runtime: 'subagent', agentId: 'main' } }, ctx)).block, true);
+  assert.equal(await dispatch('openclaw:core:automations', { action: 'list' }), undefined, 'scheduler list stays readable');
+  const spawn = await runtime.beforeToolCall({ toolName: 'sessions_spawn', params: { runtime: 'subagent', agentId: 'main' } }, ctx);
+  assert.equal(spawn.block, true);
+  assert.match(spawn.blockReason, /^Routing rule, not an authorization refusal/);
+  // The catalog id Tool Search shows for this plugin's tools names the same tool.
+  for (const name of ['rein_continuation', 'rein_self_status', 'rein_route_status'])
+    assert.equal(await dispatch('openclaw:rein-acp:' + name, { action: 'status' }), undefined, name);
+});
+
+test('development-channel prompt describes direct host work, not a sandbox-only route', async () => {
+  const runtime = createTaskLoop({ config: { ...config, additionalChannelIds: ['CDEV0001'] }, authorize: async () => true });
+  const dev = await runtime.beforePromptBuild({}, source({ sessionKey: 'agent:main:slack:channel:cdev0001:thread:1.2', chatId: 'CDEV0001' }));
+  assert.match(dev.prependContext, /may use host tools \(exec, read, write, edit, apply_patch, process\) directly/);
+  assert.match(dev.prependContext, /gh creates pull requests/);
+  assert.match(dev.prependContext, /Do not merge, deploy or print credentials/);
+  assert.doesNotMatch(dev.prependContext, /Use rein_continuation write_development_file for project files/);
+  const primary = await runtime.beforePromptBuild({}, source({}));
+  assert.doesNotMatch(primary.prependContext, /may use host tools/);
 });
 
 // The exact OpenClaw 2026.11.13 queued follow-up ctx in the primary task channel (production #296):

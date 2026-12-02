@@ -375,3 +375,34 @@ test('rejects relative protected paths and path-shaped names', () => {
   assert.throws(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'], readProtection: { paths: ['runtime/openclaw'] } }), /absolute/);
   assert.throws(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'], readProtection: { names: ['a/b'] } }), /basenames/);
 });
+
+// #396: the development channel is exempt from diagnostic read protection, but credentials stay unreadable everywhere.
+test('credential protection applies to exempt sessions too, while diagnostics stay readable there', async () => {
+  const { credentialBlockReason } = await import('../plugins/rein-host-guard/guard.mjs');
+  const credentials = { paths: ['/srv/nori/.ssh', '/srv/nori/.config/gh', `${app}/secrets`],
+    globs: [`${app}/runtime/**/*.env`], names: ['.env', '.env.local', 'providers.json', 'auth-profiles.json'] };
+  const withCredentials = createHostGuard({ defaultCwd: `${app}/workspace`, protectedPaths: ['/etc'], readProtection: { ...readProtection, credentials } });
+  const development = { agentId: 'main', sessionKey: 'agent:main:slack:channel:c0devel0001:thread:1.2' };
+  const refused = result => result?.block === true && result.blockReason === credentialBlockReason;
+  for (const [toolName, params] of [
+    ['exec', { command: 'cat ~/.ssh/id_ed25519' }], ['exec', { command: 'cat /srv/nori/.config/gh/hosts.yml' }],
+    ['exec', { command: `cat ${app}/.env` }], ['exec', { command: 'printenv' }], ['exec', { command: 'cat /proc/self/environ' }],
+    ['exec', { command: `grep -r TOKEN ${app}/secrets` }], ['read', { path: `${app}/runtime/lark/shared.env` }],
+    ['read', { path: '/srv/nori/.config/gh/hosts.yml' }], ['read', { path: `${app}/runtime/magpie/config/providers.json` }]]) {
+    assert.ok(refused(withCredentials({ toolName, params }, development)), `${toolName} ${JSON.stringify(params)}`);
+    assert.ok(refused(withCredentials({ toolName, params }, channel)), `ordinary channel: ${toolName} ${JSON.stringify(params)}`);
+  }
+  // Ordinary repository work, including pushing with the configured key, is not a credential read.
+  for (const command of ['git clone git@github.com:example/site.git /srv/nori/dev-checkouts/site', 'git push -u origin codex/add-person',
+    'gh pr create --title "Add a person" --body "Checks: validate, lint, test"', 'npm run validate:people', 'cat .env.example'])
+    assert.equal(withCredentials({ toolName: 'exec', params: { command, workdir: '/srv/nori/dev-checkouts/site' } }, development), undefined, command);
+  // The development session keeps its diagnostic exemption for runtime state that is not a credential,
+  // including the gateway journal and unit properties.
+  for (const command of ['journalctl -u nori-slack -n 50', 'sudo journalctl -u nori-slack --since "10 min ago"', 'systemctl show nori-slack'])
+    assert.equal(withCredentials({ toolName: 'exec', params: { command } }, development), undefined, command);
+  assert.ok(refused(withCredentials({ toolName: 'exec', params: { command: 'systemctl show-environment' } }, development)));
+  assert.equal(withCredentials({ toolName: 'read', params: { path: `${app}/runtime/openclaw/logs/gateway.log` } }, development), undefined);
+  assert.ok(blocked(withCredentials({ toolName: 'read', params: { path: `${app}/runtime/openclaw/logs/gateway.log` } }, channel)));
+  // Without a credentials section the guard behaves as before.
+  assert.equal(guard({ toolName: 'exec', params: { command: 'cat ~/.ssh/id_ed25519' } }, development), undefined);
+});

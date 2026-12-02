@@ -14,6 +14,25 @@ Scoped native candidates are checked before credential lookup/network; ordinary 
 `nativeAgentRoutes` is an optional eligibility list, not a Cron model selector. Coding Plan and administrator-only routes remain excluded. A full-subscription development-tag
 route requires explicit `nativeAgentRoutes` eligibility for the Agent; omission does not widen access.
 
+## Repository work and pull requests
+
+Since #396 the parent agent in the configured development channel uses host tools (`exec`, `read`,
+`write`, `edit`, `apply_patch`, `process`) directly, as the gateway user, instead of routing every
+file read through the `nori-development` sandbox. Delegating to that sandbox or to a named ACP
+harness remains optional. `rein-acp` still refuses `gateway` (configuration and restart),
+`sessions_send` and `message` (sends to other conversations), scheduler writes outside the
+scheduling ingress, `subagents cancel` except for the exact run that a stop asked for, and skill
+companion files with credential-like names. Its remaining refusals start with "Routing rule, not an
+authorization refusal" when another path is available. The bare tool name and the catalog id
+`openclaw:rein-acp:<tool>` that Tool Search shows are treated as the same tool.
+
+`rein-host-guard` keeps deletions of core paths refused and, through `readProtection.credentials`,
+keeps credentials unreadable in this channel (see the
+[host access runbook](../runbooks/trusted-slack-host-access.md#channel-read-boundary-for-runtime-state-and-credentials)).
+Pull requests use the gateway user's GitHub SSH key for `git push` and an authenticated `gh` CLI
+for `gh pr create`. The agent clones into `$HOME/dev-checkouts`, never edits the live deployment,
+and does not merge or deploy without explicit authorization.
+
 ## Persistent agent creation
 
 On the shared gateway, set `plugins.entries.rein-acp.config.agentCreationChannelId` to the private development channel ID already in `additionalChannelIds` for the task loop. The requester must be a current member and an individual `slack:<user ID>` in `commands.ownerAllowFrom`. Removing the channel setting disables this action.
