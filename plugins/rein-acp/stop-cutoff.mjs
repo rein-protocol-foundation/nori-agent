@@ -54,10 +54,10 @@
 // reaching prompt build more than 30 min after the session went idle starts a new busy period; slow preparation of
 // the first turn after idle (over BUSY_START_SLACK_MS) drops records dispatched meanwhile below the floor; a stalled
 // cancelled turn's guidance handed to the sender's next real request is countered only in the prompt (upstream
-// openclaw/openclaw#210257); a cancelled turn that stalls between its user-turn write and prompt build has no
-// verdict and is recovered with tools; under queue mode "interrupt" or a reset, a same-sender direct turn can start
-// before the front-queued recovery, take the handoff and leave the recovery unmatched. Fail-closed wrong cancel: a
-// queued same-sender request that stalls after its write (stored under a hash) after a no-notice cancelled turn.
+// openclaw/openclaw#210257); a cancelled direct turn that stalls between its user-turn write and prompt build has no
+// verdict and is recovered with tools (queued turns never arm a recovery on 11.13: only a direct turn's own dispatch
+// does, agent-runner-run.ts); under queue mode "interrupt" or a reset, any run that starts between the stall and the
+// front-queued recovery unmatches it, unless the stalled turn's own Slack ID is its sender's newest message.
 import { DEVELOPMENT_AUTH_TIMEOUT_MS, developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
 import { taskChannels, STOP_CUTOFF_DEFAULTS } from './runtime.mjs';
 
@@ -70,9 +70,10 @@ export const STOP_SEEN_PRIORITY = 10_000;
 export const STOP_CUTOFF_IDLE_MS = 30 * 60_000;
 // 11.13's stalled-turn recovery (stalled-turn-recovery.ts): a dedicated rerun of a stalled turn (queued at the
 // front, keeping the source's sender), or guidance attached to the sender's next queued request. A cancelled turn
-// that delivered no notice, and is the session's most recently started run, is the source of at most one
-// recovery or one neutralised handoff, within this window after it ended (a stall abort takes 5 min or more,
-// and the recovery's own preflight compaction up to 30 min).
+// that delivered no notice is the source of at most one recovery or one neutralised handoff, within this window after
+// it ended (a stall abort takes 5 min or more, and the recovery's own preflight compaction up to 30 min), when its own
+// Slack ID is its sender's newest message in the recovery's history, or else when it is the session's most recently
+// started run (counted from its cancel verdict).
 export const STALLED_RECOVERY_SOURCE = 'stalled-turn-recovery';
 export const STOP_CUTOFF_RECOVERY_MS = 60 * 60_000;
 // Hard cap for memory only: a cutoff otherwise ends once every record it covers has been consumed.
@@ -94,7 +95,8 @@ const PROMPTS = {
 };
 const NEUTRALISE_RECOVERY = 'An earlier request in this thread was cancelled by a stop and was interrupted before it answered. ' +
   'If you are told to continue an interrupted turn or the user\'s request from the transcript, that refers to the cancelled ' +
-  'request: do not continue, retry or investigate it. Answer only this newest message.';
+  'request: do not continue, retry or investigate it. Answer only this newest message. If this newest message asks for it ' +
+  'again, handle it as a new request.';
 const SLACK_MENTION = /<[@!][^>]*>/g;
 const nativeId = value => typeof value === 'string' && /^[A-Z][A-Z0-9]{5,31}$/.test(value);
 const stopText = content => typeof content === 'string' ? content.replace(SLACK_MENTION, ' ').replace(/\s+/g, ' ').trim() : '';
@@ -106,6 +108,19 @@ const commandTurn = (ctx, hasControlCommand) => {
   if (declared === 'native' || declared === 'text-slash') return true;
   const body = typeof ctx?.CommandBody === 'string' ? ctx.CommandBody : typeof ctx?.BodyForCommands === 'string' ? ctx.BodyForCommands : undefined;
   try { return hasControlCommand?.(body) === true; } catch { return false; }
+};
+/**
+ * The Slack message ID of the newest user message in this turn's history from `senderId` (any sender when
+ * undefined), if it carries one (a direct turn; 11.13 records the sender as __openclaw.senderId).
+ */
+const newestUserMessageId = (messages, senderId) => {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let index = list.length - 1; index >= 0; index--) {
+    const message = list[index];
+    if (message?.role !== 'user' || (senderId !== undefined && message.__openclaw?.senderId !== senderId)) continue;
+    const id = message.__openclaw?.transport?.messageId;
+    return typeof id === 'string' && id ? id : undefined;
+  }
 };
 /** Slack message IDs already stored in this turn's history (11.13: excludes the current turn). */
 const storedMessageIds = messages => {
@@ -122,7 +137,8 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
   const channels = taskChannels(config), channelIds = channels.map(channel => channel.channelId);
   // records: sessionKey -> dispatched human messages; cutoffs: sessionKey -> every live stop (never replaced).
   const records = new Map(), cutoffs = new Map(), verdicts = new Map(), cancelled = new Map(), byMessage = new Map(), awaitingReply = new Map();
-  const active = new Map(), idle = new Map(), floors = new Map(), lastWrite = new Map(), pendingCancel = new Map(), neutralise = new Set();
+  const active = new Map(), idle = new Map(), floors = new Map(), lastWrite = new Map(), pendingCancel = new Map(), neutralise = new Map();
+  // sessionKey -> { runId, at }: the session's most recently started (or cancelled) run.
   const lastStarted = new Map();
   const senderKey = (sessionKey, senderId) => JSON.stringify([sessionKey, senderId ?? null]);
   // A new busy period starts at the first turn after 30 min idle: records dispatched before it (allowing the
@@ -147,7 +163,7 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
       const live = list.filter(item => now - item.at < KEEP_MS);
       if (live.length) records.set(sessionKey, live); else records.delete(sessionKey);
     }
-    for (const map of [verdicts, cancelled, byMessage]) for (const [key, value] of map) if (now - value.at >= KEEP_MS) map.delete(key);
+    for (const map of [verdicts, cancelled, byMessage, lastStarted, neutralise]) for (const [key, value] of map) if (now - value.at >= KEEP_MS) map.delete(key);
     for (const [key, value] of awaitingReply) if (now - value.at >= KEEP_MS || (value.until !== undefined && now >= value.until)) awaitingReply.delete(key);
   };
   const removeCutoff = (sessionKey, cutoff, reason) => {
@@ -196,27 +212,43 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     // The stalled cancelled turn a recovery (or handoff) can come from: the session's most recently started run,
     // cancelled, with no notice delivered and not yet used. 11.13 keeps the source's sender on the recovery; a
     // recovery without a sender matches any such source (fail closed).
+    const usable = (run, senderId) => run && run.runId !== ctx.runId && !run.delivered && !run.recovered && !run.recovery &&
+      (senderId === undefined || run.senderIds.has(senderId)) && now - (run.endedAt ?? run.at) < STOP_CUTOFF_RECOVERY_MS;
     const recoverable = senderId => {
-      const run = cancelled.get(lastStarted.get(sessionKey));
-      return run && run.runId !== ctx.runId && !run.delivered && !run.recovered && !run.recovery &&
-        (senderId === undefined || run.senderIds.has(senderId)) && now - (run.endedAt ?? run.at) < STOP_CUTOFF_RECOVERY_MS ? run : undefined;
+      const run = cancelled.get(lastStarted.get(sessionKey)?.runId);
+      return usable(run, senderId) ? run : undefined;
     };
     if (ctx.inputProvenance?.kind === 'internal_system' && ctx.inputProvenance?.sourceTool === STALLED_RECOVERY_SOURCE) {
-      const source = recoverable(ctx.senderId);
-      if (!source) return false;
-      // A same-sender record dispatched after the source ended, and first stored now, is a later request of that
-      // sender that stalled before its prompt build (its recovery is its answer). A record dispatched before
-      // the source ended may have been steered into the source itself, so it does not exempt the recovery; with
-      // no known end, the recovery is cancelled (fail closed).
-      if (ctx.senderId !== undefined && source.endedAt !== undefined &&
-          newlyStored.some(item => item.senderId === ctx.senderId && item.at > source.endedAt)) return false;
-      source.recovered = true;
-      const run = { runId: ctx.runId, sessionKey, at: now, mode: source.mode, replied: false, recovery: true,
-        senderIds: new Set(ctx.senderId === undefined ? source.senderIds : [ctx.senderId]), messageIds: [], taken: [] };
+      const recoveryKey = JSON.stringify([sessionKey, ctx.senderId ?? null, 'recovery']);
+      // A recovery re-adopted under a new runId before it started reuses its cancelled verdict (defense in depth).
+      for (const [key, run] of pendingCancel) if (now - run.at >= STOP_CUTOFF_PENDING_MS) pendingCancel.delete(key);
+      const reused = pendingCancel.get(recoveryKey);
+      // 11.13 arms a recovery only after the stalled turn's user message was persisted, so that message is the
+      // newest one from the recovery's sender in its history (a later message of that sender would be newer).
+      // When it is a direct turn's Slack ID that belongs to an undelivered cancelled run, that run is the source,
+      // whatever ran in between: any run that starts between the stall and the recovery (under queue mode
+      // "interrupt" or after a reset) moves lastStarted.
+      const newest = newestUserMessageId(event?.messages, ctx.senderId), byId = newest ? byMessage.get(newest) : undefined;
+      let source = usable(byId, ctx.senderId) ? byId : undefined;
+      if (!source && !reused) {
+        source = recoverable(ctx.senderId);
+        if (!source) return false;
+        // A same-sender record dispatched after the source ended, and first stored now, is a later request of that
+        // sender that stalled before its prompt build (its recovery is its answer). A record dispatched before
+        // the source ended may have been steered into the source itself, so it does not exempt the recovery; with
+        // no known end, the recovery is cancelled (fail closed).
+        if (ctx.senderId !== undefined && source.endedAt !== undefined &&
+            newlyStored.some(item => item.senderId === ctx.senderId && item.at > source.endedAt)) return false;
+      }
+      if (source) source.recovered = true;
+      const run = { runId: ctx.runId, sessionKey, at: now, mode: source?.mode ?? reused.mode, replied: false, recovery: true,
+        senderIds: new Set(ctx.senderId === undefined ? (source ?? reused).senderIds : [ctx.senderId]), messageIds: [], taken: [] };
       cancelled.set(ctx.runId, run);
+      if (reused) pendingCancel.delete(recoveryKey);
+      pendingCancel.set(recoveryKey, run);
       // Its routeReply (session and requester, no message ID) is enforced like the cancelled turn's.
       awaitingReply.set(sessionKey, run);
-      log('recovery_cancelled', { sessionKey, runId: ctx.runId, source: source.runId });
+      log('recovery_cancelled', { sessionKey, runId: ctx.runId, source: source?.runId ?? 'reused' });
       return true;
     }
     const human = humanShaped(ctx), collected = collectedTurn(ctx);
@@ -226,7 +258,7 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     // to continue the cancelled one.
     // Turns in a session are serialized, so the source is not running while this turn builds its prompt.
     const handoff = human ? recoverable(ctx.senderId) : undefined;
-    if (handoff) { handoff.recovered = true; neutralise.add(ctx.runId); }
+    if (handoff) { handoff.recovered = true; neutralise.set(ctx.runId, { at: now }); }
     advanceFloor(sessionKey, now);
     // Every human turn consumes its own record, cutoff or not: the exact one when the host wrote its Slack ID,
     // otherwise the sender's oldest (follow-ups drain in order). A same-sender collected prompt
@@ -268,6 +300,9 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
     for (const id of run.messageIds) byMessage.set(id, run);
     awaitingReply.set(sessionKey, run);
     pendingCancel.set(senderKey(sessionKey, ctx.senderId), run);
+    // Turns in a session are serialized: the cancelled turn is the session's current run from its verdict on, even
+    // if it stalls before before_agent_run (runStarted), so its recovery can still find it.
+    lastStarted.set(sessionKey, { runId: ctx.runId, at: now });
     log(phase, { sessionKey, runId: ctx.runId, senderId: ctx.senderId ?? null, collected, mode: options.cancelledTurn });
     return true;
   }
@@ -380,7 +415,7 @@ export function createStopCutoff({ config, options = STOP_CUTOFF_DEFAULTS, autho
       if (typeof ctx?.runId !== 'string' || typeof ctx.sessionKey !== 'string') return;
       advanceFloor(ctx.sessionKey, clock());
       settle(ctx);
-      lastStarted.set(ctx.sessionKey, ctx.runId);
+      lastStarted.set(ctx.sessionKey, { runId: ctx.runId, at: clock() });
       const set = active.get(ctx.sessionKey) ?? new Set();
       set.add(ctx.runId);
       active.set(ctx.sessionKey, set);

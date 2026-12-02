@@ -10,12 +10,24 @@
   - 相应测试。
 - **B-1，已修复：** 先匹配来源；只有在来源结束之后才派发的同一发送者记录才会豁免该恢复，被转入来源本身的记录不会。来源结束时间未知时，恢复被取消。测试覆盖 notice 与 silent 两种模式。
 - **已写入文档：**
-  - A2 的排队变体属于失败即关闭的误取消；
-  - 顺序竞态在默认队列模式下不会出现，因为新消息会排在队首恢复之后；在 `interrupt` 模式或重置时，它是放行限制。
+  - 顺序竞态在默认队列模式下不会出现，因为新消息会排在队首恢复之后；在 `interrupt` 模式或重置时，任何运行都可能先启动，见下方评审修复。
 
 2026-12-02 已变基到 `main` `b7eca87`（#383–#386、#391–#393）。自 `8f1caca` 以来的 rein-acp 改动不影响停止截断的顺序：在 `before_tool_call`、`before_prompt_build` 和 `reply_payload_sending` 中，停止截断都排在新的 cron 回执回复、自查工具与调度器只读放行之前。因此被取消（或恢复被取消）的轮次既不能使用 `rein_self_status`、调度器 list/status 或 `cron_diagnosis`，其提示前也不会被加上 cron 回执。这些改动都没有新增人工形态、合并或 `stalled-turn-recovery` 的轮次类型。C1 新增了带卡住已取消来源的变体，A2 新增了反事实断言，二者都确实经过 B-1 规则，而不是因为没有来源才通过。
 
 验证：2026-12-02 02:20–02:23 PST，OpenClaw v2026.11.13，pin `4325eea`。`pnpm check` 通过；`pnpm test`：2270 个测试，2238 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs`：34 个测试。
+
+对 `170543a` 的独立评审（一个阻塞问题；协调者已变基到 `497a426`，即 #387，它不涉及停止截断）。修复在同一个提交中：
+- **阻塞问题，已修复。** 已取消轮次若在裁决之后、`before_agent_run` 之前卡住，其恢复会带着工具运行，因为 `lastStarted` 只在 `runStarted` 中设置。现在取消裁决也会把该轮次记为会话中最近启动的运行（同一会话的轮次是串行的）。评审中的探针已写成测试，覆盖两种模式。
+- **1，已修复。** 在 11.13 上，只有直接轮次自身的分发会触发恢复（`agent-runner-run.ts`，`owner === replyOperation`；入队路径和 worker 丢失路径都不会）。文档和模块头注释现在把"提示词构建前卡住"限定为直接轮次，并删除了不可能发生的排队"误取消"。
+- **2，已修复。** 限制现在写明：在 `interrupt` 模式或重置后，卡住与恢复之间启动的*任何*运行都会改变 `lastStarted`。另加了更稳的信号：若恢复历史中、该恢复发送者最新一条消息的 Slack ID 属于一个未送出提示的已取消运行，就以该运行为来源。这里用的是该发送者的最新消息，而不是全体最新消息，因为其他成员的消息可能排在它之后。有测试。
+- **3，已修复。** 变异测试：
+  - 把 `lastStarted` 换成"最近一个已取消运行"、去掉 `handoff.recovered`、去掉最新消息来源、去掉挂起恢复的复用、去掉裁决时设置 `lastStarted`，现在各自都会让某个测试失败。
+  - 单独去掉 `endedAt !== undefined` 防护属于等价变异，因为 `item.at > undefined` 本来就是 false；改写为"回退到裁决时间"则会让 B-1"未观察到结束"测试失败。
+- **4，已修复。** 反向指示补充："If this newest message asks for it again, handle it as a new request."
+- **5，已修复。** `lastStarted` 和 `neutralise` 与其他按会话的状态一起清理。
+- **6，已修复。** 被取消的恢复会保持挂起，因此在启动前以新 runId 重新采纳时同样会被取消。有测试。
+
+修复后的验证：2026-12-02 02:36–02:38 PST，OpenClaw v2026.11.13，pin `4325eea`。`pnpm check` 通过；`pnpm test`：2297 个测试，2265 通过，0 失败，32 跳过；`pnpm verify:slack-task-loop` 与 `pnpm verify:director-acp` 通过。`tests/stop-cutoff.test.mjs`：39 个测试。
 
 ## 2026 年 12 月 1 日（PST）· 三端回复排版
 

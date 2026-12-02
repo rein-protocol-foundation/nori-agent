@@ -223,24 +223,35 @@ queued records it drained.
 
 Stalled-turn recovery (`stalled-turn-recovery.ts`). A cancelled turn can stall before any output. 11.13
 then answers it from the transcript in one of two ways, at most once per stalled turn
-(`agent-runner-execute.ts`).
+(`agent-runner-execute.ts`). Only a direct turn's own dispatch arms a recovery
+(`agent-runner-run.ts`, `owner === replyOperation`). A queued follow-up's enqueue path never continues a
+stall (`continueStalledTurn = () => false`), and the worker-lost path has the same check
+(`agent-runner-error-handler.ts`). The recovery is armed only after the stalled turn's user message was
+persisted.
 
-A cancelled turn is a recovery source only when all of these hold:
-- it is the session's most recently started run (the recovery is queued at the front);
-- it delivered no notice. A payload that rein-acp itself cancelled doesn't count as delivered;
-- it has not been used yet;
-- its sender matches. 11.13 keeps the source's sender on the recovery
-  (`transcript-followup-run.ts` spreads the source run). A recovery without a sender matches any such source
-  (fail closed);
-- the recovery is not that sender's own later request. This is checked after the source is matched.
-  - A record of the recovery's sender that was dispatched after the source ended, and first appears in
-    the recovery's history, is such a request: a post-stop message that stalled before prompt build.
-    That recovery runs.
-  - A record dispatched before the source ended may have been steered into the source itself (B-1), so it
-    does not exempt the recovery.
-  - If the source's end is unknown, the recovery is cancelled (fail closed);
-- the recovery comes within 60 minutes after the turn ended. A stall abort takes 5 minutes or more, and
-  the recovery's own preflight compaction up to 30.
+A cancelled turn is a recovery source when one of these holds:
+- **Its own message is the newest one from the recovery's sender** in the recovery's history (by Slack ID),
+  and it belongs to an undelivered, unused cancelled run. This holds whatever ran in between.
+- **Otherwise, it is the session's most recently started run.** A cancelled turn counts as started from its
+  cancel verdict, so a turn that stalls after its verdict but before `before_agent_run` still counts. All of
+  these must also hold:
+  - it delivered no notice. A payload that rein-acp itself cancelled doesn't count as delivered;
+  - it has not been used yet;
+  - its sender matches. 11.13 keeps the source's sender on the recovery
+    (`transcript-followup-run.ts` spreads the source run). A recovery without a sender matches any such
+    source (fail closed);
+  - the recovery is not that sender's own later request. This is checked after the source is matched.
+    - A record of the recovery's sender that was dispatched after the source ended, and first appears in
+      the recovery's history, is such a request: a post-stop message that stalled before prompt build.
+      That recovery runs.
+    - A record dispatched before the source ended may have been steered into the source itself (B-1), so
+      it does not exempt the recovery.
+    - If the source's end is unknown, the recovery is cancelled (fail closed);
+  - the recovery comes within 60 minutes after the turn ended. A stall abort takes 5 minutes or more, and
+    the recovery's own preflight compaction up to 30.
+
+A cancelled recovery that is re-adopted under a new run ID before it starts is cancelled again (defense in
+depth).
 
 The two ways:
 - **A dedicated recovery run.** The run is `internal_system`, with `sourceTool: "stalled-turn-recovery"`
@@ -253,13 +264,16 @@ The two ways:
   after a cancelled turn of theirs that delivered no notice: do not continue the cancelled request.
   - Turns in a session are serialized, so this doesn't wait for `agent_end`.
   - In silent mode no notice is ever delivered, so it follows every silent-cancelled turn of that sender.
-    It is harmless when there was no stall.
+    It is harmless when there was no stall: it also says that if the newest message asks for the
+    cancelled request again, that is a new request to handle.
   - It is a prompt-level mitigation only; see the fail-open limits.
 
-Ordering: a same-sender direct turn can't start before the front-queued recovery under the default queue
-modes. With follow-ups queued, 11.13 enqueues a new message behind them (`queue-policy.ts`,
-`resolveActiveRunQueueAction`). Only queue mode `interrupt` or a reset runs it at once. Such a turn would
-take the handoff and leave the recovery unmatched (see the fail-open limits).
+Ordering: under the default queue modes no run starts between the stall and the front-queued recovery. With
+follow-ups queued, 11.13 enqueues a new message behind them (`queue-policy.ts`,
+`resolveActiveRunQueueAction`). Under queue mode `interrupt` or after a reset, **any** run, from any sender,
+can start first and becomes the most recently started run.
+- The recovery is still matched when the stalled turn's own Slack ID is the newest message from its sender.
+- A same-sender turn that starts first takes the handoff instead (see the fail-open limits).
 
 What a cancelled turn does. It still passes the normal membership check. A `before_agent_run` block
 would post "Your message could not be sent" on 11.13, so instead the turn is narrowed like #350's stale
@@ -306,15 +320,12 @@ Fail-open limits:
 - A stalled cancelled turn's guidance, handed to the sender's next real request, is countered only in
   the prompt. That turn keeps its tools. The upstream request for a plugin hook that can veto stalled-turn
   recovery is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
-- A cancelled turn that stalls between its user-turn write and prompt build has no verdict, so its
-  recovery runs with tools. This holds for direct and queued turns alike, and affects only the stopper's
-  own request.
-- Under queue mode `interrupt`, or with a reset, a same-sender direct turn can start before the
-  front-queued recovery. It takes the handoff, and the recovery then runs with tools.
-
-Fail-closed wrong cancel: after a cancelled turn of a sender that delivered no notice, that sender's queued
-request can stall after its write. It is stored under the host's hash, so it never appears as a newly stored
-Slack ID, and its recovery is cancelled too. The sender gets the notice and can resend.
+- A cancelled direct turn that stalls between its user-turn write and prompt build has no verdict, so its
+  recovery runs with tools. This affects only the stopper's own request. Queued turns never arm a recovery
+  on 11.13.
+- Under queue mode `interrupt`, or after a reset, any run can start between the stall and the recovery. If
+  the stalled turn's own Slack ID is not the newest message from its sender, that run unmatches the
+  recovery, which then runs with tools. A same-sender turn that starts first takes the handoff.
 
 Options (`stopCutoff` in the plugin config, task loop only; unknown keys or values are rejected):
 

@@ -23,10 +23,11 @@ function harness({ options, authorize = async source => members.has(source.sende
   const cutoff = createStopCutoff({ config, options: config.stopCutoff, authorize, isAbortRequestText: text => stopWords.has(text.toLowerCase()),
     hasActiveRun: () => active, hasControlCommand: text => /^\/\w+/.test(text ?? ''), clock: () => now, timeoutMs: 20,
     logger: { info: line => logs.push(line) } });
-  const stored = [], builds = new Map();
+  const stored = [], builds = new Map(), senders = new Map();
   const h = {
     cutoff, logs, stored, builds, setRunning(value) { active = value; }, advance(ms) { now += ms; },
     dispatched(senderId, sid, extra = {}) {
+      senders.set(sid, senderId);
       cutoff.reachedDispatch({ sessionKey, ctx: { Provider: 'slack', Surface: 'slack', AccountId: 'default', NativeChannelId: 'CFIXTURE1', SenderId: senderId,
         MessageSid: sid, InboundEventKind: 'user_request', CommandBody: 'change the research', ...extra } });
       now += 10;
@@ -43,7 +44,9 @@ function harness({ options, authorize = async source => members.has(source.sende
      */
     async turn(runId, senderId, { ran = stored, collected = false, promptBuild = true, trigger = 'user', prompt = 'p', written, start = true, provenance } = {}) {
       const ctx = { runId, sessionKey, agentId: 'main', trigger, ...(collected ? {} : { senderId }), ...(provenance ? { inputProvenance: provenance } : {}) };
-      const event = { prompt, messages: ran.map(id => ({ role: 'user', content: 'x', __openclaw: { transport: { channel: 'slack', messageId: id } } })) };
+      // Stored direct turns carry their Slack ID and sender (11.13 __openclaw.transport.messageId / senderId).
+      const event = { prompt, messages: ran.map(id => ({ role: 'user', content: 'x',
+        __openclaw: { senderId: senders.get(id), transport: { channel: 'slack', messageId: id } } })) };
       // 11.13 writes the turn's user message (before_message_write) just before its prompt build.
       if (written !== undefined) cutoff.messageWritten({ message: { role: 'user', __openclaw: { transport: written ? { messageId: written } : undefined } } },
         { agentId: 'main', sessionKey });
@@ -604,6 +607,79 @@ test('#330 B-1: a same-sender message steered into the stalled cancelled turn do
   assert.equal(await h.turn('run-x', 'UALICE01'), true);
   h.dispatched('UALICE01', '1000.070');
   assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.070'] }), true);
+});
+
+test('#330 review: a cancelled turn that stalls after its verdict, before before_agent_run, still has its recovery cancelled', async () => {
+  for (const cancelledTurn of ['notice', 'silent']) {
+    const h = harness({ options: { cancelledTurn } });
+    await h.busy();
+    h.stop('UALICE01', '1000.040'); h.end('run-c');
+    // X gets its cancel verdict at prompt build, then stalls before before_agent_run (runStarted never runs).
+    assert.equal(await h.turn('run-x', 'UALICE01', { start: false }), true);
+    h.end('run-x');
+    // Its recovery: the history does not show X's own Slack ID (lastStarted alone must carry it).
+    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010'] }), true, cancelledTurn);
+    assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r' }).block, true);
+  }
+});
+
+test('#330 review: any run between the stall and the recovery does not unmatch it when X\'s own message is newest for its sender', async () => {
+  for (const cancelledTurn of ['notice', 'silent']) {
+    const h = harness({ options: { cancelledTurn } });
+    await h.busy();
+    h.stop('UALICE01', '1000.040'); h.end('run-c');
+    assert.equal(await h.turn('run-x', 'UALICE01'), true); // X takes Alice's 1000.030
+    h.end('run-x');
+    // Under queue mode "interrupt" Bob's own request runs before X's recovery and becomes lastStarted.
+    h.dispatched('UBOB0001', '1000.060');
+    assert.equal(await h.turn('run-b', 'UBOB0001', { ran: ['1000.010', '1000.030'] }), false);
+    h.end('run-b');
+    // X's recovery: Bob's 1000.060 is the newest message overall, Alice's 1000.030 the newest of hers.
+    assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010', '1000.030', '1000.060'] }), true, cancelledTurn);
+    // Bob's own later stall recovers normally (his newest message is not a cancelled run's).
+    assert.equal(await h.turn('run-rb', 'UBOB0001', { provenance: recovery, ran: ['1000.010', '1000.030', '1000.060'] }), false, cancelledTurn);
+  }
+});
+
+test('#330 review: the source must be the last started run, not merely the latest cancelled one', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  assert.equal(await h.turn('run-x', 'UALICE01'), true);
+  h.end('run-x');
+  // A non-human run (a wake) starts and stalls; its senderless recovery is not X's.
+  assert.equal(await h.turn('run-w', undefined, { trigger: 'heartbeat', ran: ['1000.010'] }), false);
+  h.end('run-w');
+  assert.equal(await h.turn('run-rw', undefined, { collected: true, provenance: recovery, ran: ['1000.010'] }), false);
+});
+
+test('#330 review: a used handoff is not offered again after its turn was refused at admission', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.dispatched('UALICE01', '1000.050'); h.dispatched('UALICE01', '1000.060'); h.end('run-c');
+  assert.equal(await h.turn('run-x', 'UALICE01'), true);
+  h.end('run-x');
+  // The handoff turn is neutralised, then refused at admission: it never starts, so X stays the last started run.
+  assert.equal(await h.turn('run-a2', 'UALICE01', { start: false }), false);
+  assert.match(h.builds.get('run-a2').prependContext, /cancelled by a stop.*handle it as a new request/s);
+  h.cutoff.runRefused({ runId: 'run-a2', sessionKey });
+  // Her next turn is not neutralised again, and a recovery of X now finds a used source.
+  assert.equal(await h.turn('run-a3', 'UALICE01', { start: false }), false);
+  assert.equal(h.builds.get('run-a3'), undefined);
+  assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010'] }), false);
+});
+
+test('#330 review: a cancelled recovery re-adopted under a new runId before it started is cancelled again', async () => {
+  const h = harness();
+  await h.busy();
+  h.stop('UALICE01', '1000.040'); h.end('run-c');
+  assert.equal(await h.turn('run-x', 'UALICE01'), true);
+  h.end('run-x');
+  assert.equal(await h.turn('run-r', 'UALICE01', { provenance: recovery, ran: ['1000.010'], start: false }), true);
+  assert.equal(await h.turn('run-r2', 'UALICE01', { provenance: recovery, ran: ['1000.010'] }), true);
+  assert.equal(h.cutoff.beforeToolCall({ runId: 'run-r2' }).block, true);
+  // Once a recovery started, a later recovery-shaped run is not reused.
+  assert.equal(await h.turn('run-r3', 'UALICE01', { provenance: recovery, ran: ['1000.010'] }), false);
 });
 
 test('#330 N-a: a recovery without a sender fails closed against a stalled cancelled turn', async () => {

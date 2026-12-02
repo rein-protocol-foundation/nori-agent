@@ -10,12 +10,24 @@
   - the tests.
 - **B-1, fixed:** the source is matched first. Only a same-sender record dispatched after the source ended exempts the recovery; a record steered into the source itself doesn't. With no known end, the recovery is cancelled. Tested in notice and silent mode.
 - **Documented:**
-  - the queued variant of A2 is a fail-closed wrong cancel;
-  - the ordering race isn't reachable under the default queue modes, because a new message is enqueued behind the front-queued recovery. Under `interrupt` or a reset it is a fail-open limit.
+  - the ordering race isn't reachable under the default queue modes, because a new message is enqueued behind the front-queued recovery. Under `interrupt` or a reset any run can come first; see the review fixes below.
 
 Rebased onto `main` `b7eca87` on 2026-12-02 (#383–#386, #391–#393). The rein-acp changes since `8f1caca` leave the stop cutoff's ordering intact. The stop-cutoff block comes first in `before_tool_call`, `before_prompt_build` and `reply_payload_sending`, ahead of the new cron-receipt reply and the self-status and scheduler read admissions. A cancelled or recovery-cancelled turn can therefore neither use `rein_self_status`, scheduler list/status or `cron_diagnosis`, nor get a cron receipt prepended to its notice. None of the changes adds a human-shaped, collected or `stalled-turn-recovery` turn kind. C1 gained a variant with a stalled cancelled source, and A2 a counterfactual, so both exercise the B-1 rule rather than passing because no source exists.
 
 Checks: 2026-12-02 02:20–02:23 PST, OpenClaw v2026.11.13, pin `4325eea`. `pnpm check` passed. `pnpm test`: 2270 tests, 2238 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs`: 34 tests.
+
+Independent review of `170543a` (one blocker; the coordinator rebased onto `497a426`, #387, which doesn't touch the stop cutoff). Fixes in one commit:
+- **Blocker, fixed.** A cancelled turn that stalls after its verdict but before `before_agent_run` had a recovery with tools, because `lastStarted` was set only in `runStarted`. The cancel verdict now also records the turn as the session's most recently started run; turns are serialized per session. The reviewer's probe is a test, in both modes.
+- **1, fixed.** Only a direct turn's own dispatch arms a recovery on 11.13 (`agent-runner-run.ts`, `owner === replyOperation`; the enqueue and worker-lost paths don't). The docs and module header now limit the pre-prompt-build stall to direct turns, and the unreachable queued "wrong cancel" is removed.
+- **2, fixed.** The limit now says *any* run that starts between the stall and the recovery, under `interrupt` or after a reset, moves `lastStarted`. A sturdier signal is added: a recovery is matched to an undelivered cancelled run when that run's own Slack ID is the newest message from the recovery's sender in its history. It uses the newest message from that sender, not the newest overall, because another member's message can land after it. The case is tested.
+- **3, fixed.** Mutation testing:
+  - "the latest cancelled run" instead of `lastStarted`, no `handoff.recovered`, no newest-message source, no pending recovery reuse and no `lastStarted` at the verdict each now fail a test.
+  - Dropping the `endedAt !== undefined` guard alone is an equivalent mutation, because `item.at > undefined` is already false. Rewriting it as "fall back to the verdict time" fails the B-1 "no observed end" test.
+- **4, fixed.** The counter-instruction adds: "If this newest message asks for it again, handle it as a new request."
+- **5, fixed.** `lastStarted` and `neutralise` are pruned with the other per-session state.
+- **6, fixed.** A cancelled recovery is kept pending, so a re-adoption under a new run ID before it starts is cancelled too. Tested.
+
+Checks after the fixes: 2026-12-02 02:36–02:38 PST, OpenClaw v2026.11.13, pin `4325eea`. `pnpm check` passed. `pnpm test`: 2297 tests, 2265 passed, 0 failed, 32 skipped. `pnpm verify:slack-task-loop` and `pnpm verify:director-acp` passed. `tests/stop-cutoff.test.mjs`: 39 tests.
 
 ## December 1, 2026 (PST) · Native reply formatting
 
