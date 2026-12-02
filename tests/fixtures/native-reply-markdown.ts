@@ -58,4 +58,3 @@ const receipt = await sendStructuredCardFeishu({ cfg, to: 'chat:oc_fixture', rep
 assert.equal(receipt.messageId, 'om_fixture');
 assert.equal(calls, 1);
 mock.restoreAll();
-

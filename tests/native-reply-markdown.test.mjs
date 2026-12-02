@@ -11,4 +11,3 @@ test('pinned native send hook delivers Slack mrkdwn, Discord Markdown and a Feis
   });
   assert.equal(result.status, 0, [result.stdout, result.stderr, result.error].filter(Boolean).join('\n'));
 });
-
