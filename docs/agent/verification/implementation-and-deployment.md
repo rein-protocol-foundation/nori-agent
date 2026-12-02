@@ -2,7 +2,7 @@
 
 ## December 1, 2026 (PST) · Escaped line breaks in a continuation report (#380 F2)
 
-#380 (tracking #265), owner Claude Opus 5.5. **PR open, not deployed.** On 2026-12-01 at 20:01:24 PST the development channel's report was delivered, but every line break showed as a literal `\n`, because the model escaped them twice in `finalReply`. rein-acp now restores real line breaks before storing and posting the report, but only when the text has none of its own; inline and fenced code are untouched. Tests: `tests/task-continuation.test.mjs` replays the incident text through the Slack report path and checks that code spans and multi-line replies are kept.
+#380 (tracking #265), owner Claude Opus 5.5. **PR #384 open, not deployed.** On 2026-12-01 at 20:01:24 PST the development channel's report was delivered, but every line break showed as a literal `\n`, because the model escaped them twice in `finalReply`. rein-acp now restores real line breaks before storing and posting the report, but only when the text has none of its own and its escaped breaks show markdown structure. Paths, LaTeX, JSON strings, regexes and inline code stay as written; a fence escaped with the rest is restored. Tests: `tests/task-continuation.test.mjs` replays the incident text through the Slack report path and covers those cases. An independent Opus 5.5 High review found nothing blocking; its points (escaped fences, the structure gate, escaped backslashes, trimming) were fixed before merge.
 
 ## December 1, 2026 (PST) · Refused input, stop cutoff and delivery target on OpenClaw 2026.11.13 (#330)
 
