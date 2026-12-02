@@ -415,17 +415,14 @@ async function setHostAuthority(f, authority) {
 }
 async function hostPolicy(f){return JSON.parse(await readFile(f.hostPath,'utf8')).plugins.entries['rein-router'].config;}
 function assertExplicitPolicyWorks(raw){
-  const config=validateRouterConfig(raw);assert.ok(developmentChannelFor({developmentChannels:config.trustedSlackChannels},consolePolicySource));
+  const config=validateRouterConfig(raw);
   const router=createRouter({config});
   assert.equal(router.beforeAgentRun({}, {...consolePolicySource,senderId:undefined,trigger:'cron',modelProviderId:'rein-magpie',modelId:'quick',runId:'denied'}).outcome,'block');
   assert.equal(router.beforeAgentRun({}, {...consolePolicySource,senderId:undefined,trigger:'cron',modelProviderId:'rein-magpie',modelId:'general',runId:'allowed'}).outcome,'pass');
 }
 test('host automation authority survives actual Console refresh/save/reload/restart without settings duplication',async t=>{
   const f=await fixture(t);await f.sync.save(settings());
-  const authority={trustedSlackChannels:[approvedSlack],nativeAgentRoutes:{main:['general']},participationPolicySource:'review-store',
-    participation:{enabled:true,version:'host-policy-v1',duties:'Help with deployment reliability.',
-      channels:[{accountId:'default',workspaceId:'TFIXTURE1',channelId:'CFIXTURE1',agentId:'main'}],
-      timeoutMs:3000,minProbability:0.8,maxMessageChars:4000,recordEvidence:true}};
+  const authority={nativeAgentRoutes:{main:['general']}};
   await setHostAuthority(f,authority);
   await f.sync.refresh();assert.deepEqual((await hostPolicy(f)).nativeAgentRoutes,authority.nativeAgentRoutes);
   assertExplicitPolicyWorks(await hostPolicy(f));
@@ -461,14 +458,28 @@ test('merge discards generated defaults for omitted host authority; implicit gra
   await f.sync.close();const restarted=f.restart();await restarted.init();
   assert.deepEqual(await implicitScheduling(),[]);await restarted.close();
 });
+test('#354: an unmigrated host is refused on save and refresh, the UI settings are reverted and model calls pause',async t=>{
+  const f=await fixture(t);await f.sync.save(settings());
+  const before=JSON.parse(await readFile(join(f.root,'runtime/magpie/router-console.json'),'utf8'));
+  await setHostAuthority(f,{trustedSlackChannels:[approvedSlack]});
+  const host=await readFile(f.hostPath,'utf8');
+  await assert.rejects(f.sync.save({...settings(),minProbability:0.93}),/router_split_unmigrated/);
+  assert.deepEqual(JSON.parse(await readFile(join(f.root,'runtime/magpie/router-console.json'),'utf8')),before,'the rejected UI settings are not kept');
+  assert.equal(await readFile(f.hostPath,'utf8'),host,'the host config is untouched');
+  await assert.rejects(f.sync.refresh(),/router_split_unmigrated/);
+  assert.equal((await f.sync.view()).error,'router_split_unmigrated');
+  assert.equal(f.keys[0].off,true,'model calls pause until the host is migrated');
+  await setHostAuthority(f,{});await f.sync.refresh();
+  assert.equal((await f.sync.view()).error,null);assert.equal(f.keys[0].off,false);
+});
 test('explicit empty authority remains revoked across UI edits and Console restart',async t=>{
   const f=await fixture(t);await f.sync.save(settings());
   for(const nativeAgentRoutes of [{},{main:[]}]){
-    await setHostAuthority(f,{trustedSlackChannels:[],nativeAgentRoutes});
+    await setHostAuthority(f,{nativeAgentRoutes});
     await f.sync.refresh();await f.sync.save({...settings(),developmentChannels:[{...approvedSlack,agentId:'nori-development'}]});
     const restarted=f.restart();await restarted.init();await restarted.refresh();
-    const raw=await hostPolicy(f);assert.deepEqual(raw.trustedSlackChannels,[]);assert.deepEqual(raw.nativeAgentRoutes,nativeAgentRoutes);
-    assert.equal(developmentChannelFor({developmentChannels:validateRouterConfig(raw).trustedSlackChannels},consolePolicySource),null);
+    const raw=await hostPolicy(f);assert.deepEqual(raw.nativeAgentRoutes,nativeAgentRoutes);
+    assert.ok(!Object.hasOwn(raw,'trustedSlackChannels'));
     if(Object.hasOwn(nativeAgentRoutes,'main')){
       const r=createRouter({config:raw});assert.equal(r.beforeAgentRun({}, {...consolePolicySource,senderId:undefined,trigger:'cron',modelProviderId:'rein-magpie',modelId:'general'}).outcome,'block');
     }
@@ -478,7 +489,7 @@ test('explicit empty authority remains revoked across UI edits and Console resta
 test('removed qualified catalog route rejects refresh/save/restart without changing host or Console settings',async t=>{
   const f=await fixture(t);f.raw.providers[0].models.push({id:'zz-pro',on:true,efforts:['medium','high']});
   const saved={...settings(),policy:recommendPolicy(readMagpieCatalog(f.raw))};await f.sync.save(saved);
-  await setHostAuthority(f,{trustedSlackChannels:[approvedSlack],nativeAgentRoutes:{main:[catalogRouteId('test/pro')]}});
+  await setHostAuthority(f,{nativeAgentRoutes:{main:[catalogRouteId('test/pro')]}});
   const beforeHost=await readFile(f.hostPath,'utf8'),statePath=join(f.root,'runtime/magpie/router-console.json'),beforeState=await readFile(statePath,'utf8');
   f.raw.providers[0].models=f.raw.providers[0].models.filter(model=>model.id!=='pro');
   await assert.rejects(f.sync.refresh(),/native.*policy|host.*policy|config_invalid/);
@@ -495,7 +506,7 @@ test('removed qualified catalog route rejects refresh/save/restart without chang
 
 test('validated Console intent stays coherent with host if key activation fails after publication',async t=>{
   const f=await fixture(t);await f.sync.save(settings());
-  await setHostAuthority(f,{trustedSlackChannels:[approvedSlack],nativeAgentRoutes:{main:['general']}});
+  await setHostAuthority(f,{nativeAgentRoutes:{main:['general']}});
   f.unavailable.add('/api/caller-keys/on-key');
   await assert.rejects(f.sync.save({...settings(),minProbability:0.91}));
   assert.equal((await hostPolicy(f)).decision.minProbability,0.91);

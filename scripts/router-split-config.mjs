@@ -1,7 +1,7 @@
 // Host configuration for the rein-router split (#264): Slack participation and Slack scheduling are
-// their own plugins. This module adds their plugin entries and migrates a live config. It never
-// removes or rewrites the rein-router entry: the moved router fields stay in place, deprecated and
-// ignored by the new release, so the previous release keeps working against the migrated config.
+// their own plugins. This module adds their plugin entries and migrates a config that was never
+// migrated. Since #354 the router no longer accepts the moved fields, so the migration also removes
+// them from the rein-router entry after copying them; nothing else in that entry changes.
 //
 //   node scripts/router-split-config.mjs <openclaw.json> <repository root> > migrated.json
 //
@@ -12,9 +12,9 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
-import { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from '../plugins/rein-router/split-entries.mjs';
+import { MOVED_ROUTER_FIELDS, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from '../plugins/rein-router/split-entries.mjs';
 
-export { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries };
+export { MOVED_ROUTER_FIELDS, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries };
 export const ROUTER_PLUGIN_ID = 'rein-router';
 
 /**
@@ -45,9 +45,10 @@ export function addSplitPlugin(config, id, pluginPath, entryConfig) {
 }
 
 /**
- * Migrate a host config. Adds only the new allow ids, load paths and entries; the rein-router entry
- * is left byte-for-byte equal. Idempotent: a second run returns an equal config. A pre-existing new
- * entry that differs from the derived one is refused rather than overwritten.
+ * Migrate a host config. Adds the new allow ids, load paths and entries, then removes the moved fields
+ * from the rein-router entry (#354); everything else in that entry is unchanged. Idempotent: a second
+ * run returns an equal config. A pre-existing new entry that differs from the derived one is refused
+ * rather than overwritten.
  */
 export function migrateRouterSplit(host, root) {
   const out = structuredClone(host);
@@ -58,13 +59,40 @@ export function migrateRouterSplit(host, root) {
   if (Object.hasOwn(router, 'llm')) throw new Error('router_split_llm_policy_unhandled');
   const routerPath = (host.plugins.load?.paths ?? []).find(path => path.replace(/\/+$/, '').endsWith(`/${ROUTER_PLUGIN_ID}`));
   const pluginRoot = routerPath ? resolve(routerPath, '..') : join(root, 'plugins');
-  for (const [id, entryConfig] of Object.entries(splitEntries(router))) {
+  // A router entry without any moved field was already migrated (#354): its existing split entries stand.
+  const unmigrated = MOVED_ROUTER_FIELDS.some(field => Object.hasOwn(router.config ?? {}, field));
+  const derived = splitEntries(router);
+  const disabledEntries = new Set();
+  // A disabled router derives no scheduling entry, but its workspace scope must not be dropped with the
+  // moved fields: keep it in a disabled scheduling entry, which the router's fallbacks still read (#354).
+  if (unmigrated && !derived[SCHEDULING_PLUGIN_ID] &&
+      ['trustedSlackChannels', 'scheduleInPublicChannels'].some(field => Object.hasOwn(router.config, field))) {
+    derived[SCHEDULING_PLUGIN_ID] = { enabled: true,
+      ...(router.config.trustedSlackChannels !== undefined ? { trustedSlackChannels: structuredClone(router.config.trustedSlackChannels) } : {}),
+      ...(router.config.scheduleInPublicChannels !== undefined ? { scheduleInPublicChannels: router.config.scheduleInPublicChannels } : {}) };
+    disabledEntries.add(SCHEDULING_PLUGIN_ID);
+  }
+  // A partly migrated host (some split entries present, the router still carrying moved fields) is refused:
+  // re-creating a deleted entry would turn a feature back on, and skipping it would drop that scope.
+  if (unmigrated) {
+    const present = [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID].filter(id => host.plugins.entries?.[id]);
+    if (present.length && (present.length !== Object.keys(derived).length || present.some(id => !derived[id])))
+      throw new Error('router_split_partial');
+  }
+  for (const [id, entryConfig] of Object.entries(derived)) {
     const existing = host.plugins.entries[id];
-    const wanted = splitEntry(entryConfig);
+    if (existing && !unmigrated) continue;
+    const wanted = { ...splitEntry(entryConfig), ...(disabledEntries.has(id) ? { enabled: false } : {}) };
     if (existing && !isDeepStrictEqual(existing, wanted)) throw new Error(`router_split_entry_conflict: ${id}`);
     addSplitPlugin(out, id, join(pluginRoot, id), entryConfig);
+    if (disabledEntries.has(id)) out.plugins.entries[id].enabled = false;
   }
   if (!isDeepStrictEqual(out.plugins.entries[ROUTER_PLUGIN_ID], router)) throw new Error('router_split_router_changed');
+  if (unmigrated) {
+    const moved = { ...router, config: { ...router.config } };
+    for (const field of MOVED_ROUTER_FIELDS) delete moved.config[field];
+    out.plugins.entries[ROUTER_PLUGIN_ID] = moved;
+  }
   return out;
 }
 

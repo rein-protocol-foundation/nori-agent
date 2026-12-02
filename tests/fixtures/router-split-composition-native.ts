@@ -275,28 +275,22 @@ console.log('PASS: forged pass fields and failing or hanging owner gates leave t
   await refusesWildcard(opsGeneration, 'own trusted channel lost its sandbox');
 console.log('PASS: cross-plugin values follow the current host config without re-registration, with the host checks.');
 
-// The deprecated router copy of the workspace scope also counts (a host not yet migrated).
+// #354: the router keeps no copy of the workspace scope. The scope comes from the scheduling entry even when
+// the scheduling plugin is not in the dispatch, and a router config still carrying the moved fields is refused.
 {
-  const config = variant(config => {
-    delete config.plugins.entries[SCHEDULING_PLUGIN_ID];
-    Object.assign(config.plugins.entries['rein-router'].config, { scheduleInPublicChannels: true,
-      trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }] });
-  });
-  const generation = register(['rein-router'], config);
-  await refusesWildcard(generation, 'deprecated scope');
+  const generation = register(['rein-router'], host);
+  await refusesWildcard(generation, 'scheduling entry scope, plugin not loaded');
   assert.notEqual((await generation.runner.runBeforeAgentRun({}, { ...wildcardTurn(), accountId: 'other' } as never))?.decision.reason, 'rein_scheduler_membership_required');
-  const explicit = structuredClone(config); explicit.channels.slack.channels.CNEW00001 = { enabled: true };
+  const explicit = structuredClone(host); explicit.channels.slack.channels.CNEW00001 = { enabled: true };
   assert.notEqual((await register(['rein-router'], explicit).runner.runBeforeAgentRun({}, wildcardTurn() as never))?.decision.reason, 'rein_scheduler_membership_required',
     'an explicitly configured channel keeps native admission');
-  // Scheduling present but without its own workspace scope: it did not check membership, so the router refuses.
-  const unscoped = variant(config => {
-    config.plugins.entries[SCHEDULING_PLUGIN_ID].config = { enabled: true };
-    Object.assign(config.plugins.entries['rein-router'].config, { scheduleInPublicChannels: true,
-      trustedSlackChannels: [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }] });
-  });
-  await refusesWildcard(register(['rein-router', SCHEDULING_PLUGIN_ID], unscoped), 'scheduling without the workspace scope');
+  for (const [field, value] of [['trustedSlackChannels', [{ ...scope, channelId: '*', botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }]],
+    ['scheduleInPublicChannels', true], ['participation', { enabled: true, duties: 'Help.', channels: [scope] }], ['participationPolicySource', 'review-store']] as const) {
+    const unmigrated = register(['rein-router'], variant(config => { config.plugins.entries['rein-router'].config[field] = value; }));
+    assert.deepEqual(unmigrated.failed, ['rein-router'], `a router config with ${field} is refused`);
+  }
 }
-console.log('PASS: with a deprecated workspace scope and no scheduling check the router refuses unverified wildcard turns.');
+console.log('PASS: the wildcard fallback reads the scheduling entry\'s scope; a router config with a moved field is refused (#354).');
 
 // A host that cannot have Slack participation registers no reply_dispatch fallback: any such hook moves
 // every agent dispatch onto OpenClaw's claiming-hook path.
@@ -306,7 +300,7 @@ console.log('PASS: with a deprecated workspace scope and no scheduling check the
 }
 console.log('PASS: a host without Slack or participation scopes gets no reply_dispatch fallback.');
 
-// 4. Participation fails closed too: deprecated router participation without the participation gate in
+// 4. Participation fails closed too: the participation entry's policy without the participation gate in
 //    the dispatch keeps unmentioned messages silent; mentions and other channels keep native handling.
 {
   const hostCtx = () => { const effects: unknown[] = []; return { effects, cfg: {}, dispatcher: { getQueuedCounts: () => ({ final: 0 }) },
@@ -314,8 +308,7 @@ console.log('PASS: a host without Slack or participation scopes gets no reply_di
   const passive = (extra: Record<string, unknown> = {}) => ({ ctx: { Provider: 'slack', Surface: 'slack', ChatType: 'channel', AccountId: 'default', GroupSpace: 'TFIXTURE1',
     NativeChannelId: 'CFIXTURE1', ChatId: 'CFIXTURE1', AgentId: 'main', WasMentioned: false, CommandBody: 'anyone around?', MessageSid: '1000.001',
     SenderId: 'UALICE01', InboundAccessAuthorized: true, SessionKey: 'agent:main:slack:channel:cfixture1', ...extra } });
-  const deprecated = (config: Record<string, any>) => { config.plugins.entries['rein-router'].config.participation = { enabled: true, duties: 'Help.', channels: [scope] }; };
-  const alone = register(['rein-router', SCHEDULING_PLUGIN_ID], variant(config => { delete config.plugins.entries[PARTICIPATION_PLUGIN_ID]; deprecated(config); }));
+  const alone = register(['rein-router', SCHEDULING_PLUGIN_ID], host);
   const fallback = alone.hooks.find(hook => hook.pluginId === 'rein-router' && hook.hookName === 'reply_dispatch')!;
   assert.equal(fallback.priority, 199);
   assert.deepEqual(fallback.eligibleDispatchKinds, ['agent', 'acp']);
@@ -329,7 +322,7 @@ console.log('PASS: a host without Slack or participation scopes gets no reply_di
   assert.equal((await newOnly.runner.runReplyDispatch(passive({ NativeChannelId: 'CNEWONLY1', ChatId: 'CNEWONLY1' }) as never, hostCtx() as never))?.handled, true);
   // With the participation plugin in the dispatch, its decision stands: a mention passes to native
   // handling (the router stands down), a passive message is silenced by participation itself.
-  const both = register(['rein-router', PARTICIPATION_PLUGIN_ID], variant(config => { deprecated(config); config.plugins.entries['rein-router'].config.decision.allowPaidJev = false; }));
+  const both = register(['rein-router', PARTICIPATION_PLUGIN_ID], variant(config => { config.plugins.entries['rein-router'].config.decision.allowPaidJev = false; }));
   assert.equal(await both.runner.runReplyDispatch(passive({ WasMentioned: true, MessageSid: '1000.002' }) as never, hostCtx() as never), undefined);
   const passiveCalls = both.calls.splice(0);
   assert.ok(passiveCalls.includes('reply_dispatch:rein-router:199'), 'the router fallback ran after participation and stood down');
@@ -337,7 +330,7 @@ console.log('PASS: a host without Slack or participation scopes gets no reply_di
   assert.equal(handled?.handled, true);
   assert.deepEqual(both.calls.splice(0), [`reply_dispatch:${PARTICIPATION_PLUGIN_ID}:200`], 'participation silenced it; the router was not needed');
 }
-console.log('PASS: without the participation gate in the dispatch the router keeps unmentioned messages silent in the deprecated participation channels.');
+console.log('PASS: without the participation gate in the dispatch the router keeps unmentioned messages silent in the participation entry\'s channels.');
 
 // 5. #329: rein-acp's steered-request observer, composed with the real participation, router fallback and
 //    rein-run-stop handlers on OpenClaw's own hook runner. It is registered exactly as rein-acp/index.ts does

@@ -1,7 +1,7 @@
 import { assertLarkDevelopmentRuntime } from './lark-development.mjs';
 import { createHash } from 'node:crypto';
 import { buildOpenClawFragment, capContextTokens, isRestrictedRoute, validateRouterConfig } from './policy.mjs';
-import { PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from './split-entries.mjs';
+import { MOVED_ROUTER_FIELDS, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID, splitEntries, splitEntry } from './split-entries.mjs';
 import { dirname, join } from 'node:path';
 
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/;
@@ -108,8 +108,7 @@ export function compileCatalog({ catalog, settings, gateway, pluginPath }) {
   }
 }
 
-export const ROUTER_HOST_POLICIES = ['trustedSlackChannels', 'scheduleInPublicChannels', 'nativeAgentRoutes',
-  'participation', 'participationPolicySource', 'larkDevelopmentGroup', 'runBudget', 'contextTokens'];
+export const ROUTER_HOST_POLICIES = ['nativeAgentRoutes', 'larkDevelopmentGroup', 'runBudget', 'contextTokens'];
 
 /** Merge only router-owned entries; preserve agents, tools, channels and unrelated models. */
 export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, previousModels = [], targetAgent = 'defaults' } = {}) {
@@ -145,6 +144,10 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
   // Host Dashboard/config is the only authority for these policies. Compiler defaults
   // must not turn omission/inheritance into an explicit grant or resurrect a revocation.
   const authority = host.plugins?.entries?.['rein-router']?.config ?? {};
+  // #354: a host that still carries the router fields moved to the split plugins was never migrated.
+  // Publishing would drop its participation policy and workspace scope, so refuse until
+  // scripts/router-split-config.mjs has moved them.
+  if (MOVED_ROUTER_FIELDS.some(field => Object.hasOwn(authority, field))) throw new Error('router_split_unmigrated');
   const nextConfig = { ...fragment.plugins.entries['rein-router'].config };
   for (const field of ROUTER_HOST_POLICIES) {
     if (Object.hasOwn(authority, field)) nextConfig[field] = structuredClone(authority[field]);
@@ -160,9 +163,7 @@ export function mergeRouterFragment(host, fragment, { pluginPath, typesafePath, 
     'rein-router': { ...fragment.plugins.entries['rein-router'], config: validated },
   });
   // #264: the host owns existing split-plugin entries (their settings, or a deliberate disable). A host
-  // without them gets entries derived from the router's pre-split fields, exactly as
-  // scripts/router-split-config.mjs migrates them, so a publish on a host not yet migrated keeps
-  // participation and scheduling as the router ran them; otherwise the generated scheduling default.
+  // without them gets the generated scheduling default (an enabled router always ran scheduling).
   const derived = splitEntries({ enabled: true, config: validated });
   if (!derived[SCHEDULING_PLUGIN_ID] && generatedScheduling) derived[SCHEDULING_PLUGIN_ID] = generatedScheduling.config;
   for (const id of [PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]) {

@@ -209,7 +209,7 @@ export function createConsoleSync({ root, native, gatewayBaseUrl = 'http://127.0
         await writePrivate(root, statePath, JSON.stringify(state, null, 2) + '\n');
         return view();
       } catch (e) {
-        if (!intentPersisted && (e.message === 'router_host_policy_invalid' || (next.enabled && hasHostPolicy))) state = previousState;
+        if (!intentPersisted && (['router_host_policy_invalid', 'router_split_unmigrated'].includes(e.message) || (next.enabled && hasHostPolicy))) state = previousState;
         // Before validation, reject UI changes with invalid host policy (including
         // missing UI models). After validation, retain the persisted publication intent.
         else await writePrivate(root, statePath, JSON.stringify(state, null, 2) + '\n');

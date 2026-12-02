@@ -69,8 +69,8 @@ Load it right after rein-router (`scripts/router-split-config.mjs` does). Jev ne
 separately authorized rein-router `decision.allowPaidJev: true` (the router console's dynamic switch, read
 through `@rein-protocol/router-config`) and TypeSafe provider setup; the participation entry has no paid
 Jev setting of its own. The host owns participation settings. `participation` and
-`participationPolicySource` in the rein-router entry are deprecated: still accepted and kept by the
-Console for a rollback, ignored by the current release. For compatibility the state directory, the
+`participationPolicySource` are no longer accepted in the rein-router entry (removed in #354). For
+compatibility the state directory, the
 `rein_router_participation*` log lines and the decision purpose keep their router names. Example policy
 with synthetic channel IDs and activation disabled:
 

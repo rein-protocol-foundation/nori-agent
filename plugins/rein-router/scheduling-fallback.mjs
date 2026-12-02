@@ -44,7 +44,7 @@ export function workspaceScopeAccounts(...lists) {
 
 /**
  * Wildcard Slack admission (before_agent_run, priority 109) for accounts with a configured workspace
- * scope (rein-slack-scheduling's own list, enabled or not, and the deprecated router copy). The
+ * scope (rein-slack-scheduling's own list, enabled or not; the router keeps no copy since #354). The
  * pre-split gate verified live membership there; while the scheduling plugin has not checked a
  * wildcard gate for this turn, that check is unavailable, so the turn is refused. `accountsFor(host)` is
  * evaluated on every turn against the current host config, because a hot reload re-registers only the
@@ -65,7 +65,7 @@ export function createWildcardAdmissionFallback(accountsFor, hostConfig, { warn 
   };
 }
 
-/** Well-formed scopes from a raw participation policy (the deprecated router copy or the new entry's). */
+/** Well-formed scopes from raw participation policies (rein-slack-participation's own entry). */
 export function participationScopes(...policies) {
   return policies.flatMap(raw => raw && typeof raw === 'object' && raw.enabled === true && Array.isArray(raw.channels) ? raw.channels : [])
     .filter(scope => scope && ['accountId', 'workspaceId', 'channelId', 'agentId'].every(key => typeof scope[key] === 'string'));
@@ -79,7 +79,7 @@ const sameScope = (a, b) => a.accountId === b.accountId && a.workspaceId === b.w
  * `requireMention: false`. Unless rein-slack-participation decided this message itself, an unmentioned
  * ordinary message there is silenced exactly as the policy does when its Jev decision is unavailable;
  * explicit mentions, replies to the bot and commands keep native handling. `scopesFor()` is read on every
- * message: the deprecated router copy plus rein-slack-participation's own enabled policy, enabled or not.
+ * message: rein-slack-participation's own policy, enabled or not (the router keeps no copy since #354).
  */
 export function createParticipationFallback(scopesFor, { isNativeCommand = () => false, warn = () => {} } = {}) {
   const report = once(() => warn('rein_router_participation_absent rein-slack-participation did not decide this message; rein-router keeps unmentioned messages silent in the configured participation channels until it does.'));

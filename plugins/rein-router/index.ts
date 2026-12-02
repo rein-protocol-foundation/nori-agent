@@ -2,7 +2,7 @@ import { createRestartResumeHolds, RESTART_HOLD_MESSAGE } from './restart-resume
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createRouter, assertRuntimeConfig, bindRouterLifecycle, PROVIDER_ID } from './runtime.mjs';
 import { createUsageLedger } from './usage-limits.mjs';
-import { validateRouterConfig, DEPRECATED_FIELDS } from './policy.mjs';
+import { validateRouterConfig } from './policy.mjs';
 import { createManagedGateway } from './managed-gateway.mjs';
 import { bindManagedService, managedServiceScope, managedServiceRegistry } from './service-bridge.mjs';
 import { createProfileAdminAuthorizer, FOUNDATION_ADMIN_TIMEOUT_MS } from './foundation-admin.ts';
@@ -38,8 +38,6 @@ export default definePluginEntry({
       // Also refuses an unsafe trusted Slack configuration, read from rein-slack-scheduling since #264.
       const { schedulingRefused } = assertRuntimeConfig(config, api.config);
       if (schedulingRefused) api.logger.warn(`rein_router_scheduling_refused ${schedulingRefused}; rein-slack-scheduling refuses this configuration when it registers (an instance carried over from an earlier reload stops using the channels that fail), and rein-router refuses Slack schedule creation and unverified wildcard Slack turns that scheduling does not decide.`);
-      const deprecated = DEPRECATED_FIELDS.filter(field => Object.hasOwn(config, field));
-      if (deprecated.length) api.logger.warn(`rein_router_deprecated_config ${JSON.stringify(deprecated)} moved to rein-slack-participation and rein-slack-scheduling; rein-router keeps them only for a rollback and for its fail-closed fallbacks`);
     }
     const usage = config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)
       ? createUsageLedger({ stateDir: api.runtime.state.resolveStateDir() }) : undefined;
@@ -60,13 +58,13 @@ export default definePluginEntry({
     // Workspace scopes are re-read from the current host config on every turn: a hot reload re-registers
     // only the plugins whose own entry changed, so rein-slack-scheduling's list can change under the router.
     api.on('before_agent_run', createWildcardAdmissionFallback(
-      host => workspaceScopeAccounts(configuredSchedulingChannels(host), config.trustedSlackChannels),
+      host => workspaceScopeAccounts(configuredSchedulingChannels(host)),
       () => api.runtime?.config?.current?.() ?? api.config, { warn }), { priority: 109, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-    // Scopes are re-read on every message: the deprecated router copy plus the participation entry's own policy.
+    // Scopes are re-read on every message from the participation entry's own policy (#354: the router keeps no copy).
     // Registered only on a host that can have Slack participation (Slack configured, or a participation scope
     // configured): any reply_dispatch hook moves every agent dispatch onto OpenClaw's claiming-hook path,
     // which a pre-split router without participation never did.
-    const participationScopesNow = () => participationScopes(config.participation,
+    const participationScopesNow = () => participationScopes(
       { enabled: true, channels: configuredParticipationScopes(api.runtime?.config?.current?.() ?? api.config) });
     if (api.config.channels?.slack || participationScopesNow().length)
       api.on('reply_dispatch', createParticipationFallback(participationScopesNow, { warn,

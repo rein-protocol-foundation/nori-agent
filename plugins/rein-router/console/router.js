@@ -45,6 +45,7 @@ magpie.plugin('rein-router', ctx => {
     router_config_changed_retry: 'Nori 配置刚刚发生变化，请重新保存。',
     router_magpie_api_failed: 'Magpie 暂时不可用，请检查控制台终端。',
     router_sync_failed: '同步未完成，模型调用已暂停。请检查模型策略、计费设置与本地配置。',
+    router_split_unmigrated: 'Nori 配置的 rein-router 段里还带着已迁到参与和调度插件的旧字段。请先运行 scripts/router-split-config.mjs 完成迁移，再保存。',
   };
   const labelError = error => messages[error] ?? (/^router_policy_model_missing_/.test(error) ? '策略引用的模型已被移除，请选择一个当前可用的模型。' :
     /^router_policy_effort_invalid_/.test(error) ? '模型不再支持该思考强度，请重新选择。' : '未能保存配置，请检查当前模型和终端状态。');
