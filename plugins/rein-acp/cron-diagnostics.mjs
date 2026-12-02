@@ -75,6 +75,7 @@ export function listCronJobs({ database, store, agentId }, limit = 50) {
     const rows = db.prepare(`SELECT name, enabled, json_extract(job_json, '$.schedule') AS schedule, state_json AS state
       FROM cron_jobs WHERE store_key = ? AND agent_id = ? AND owner_agent_id IS NULL
       AND json_extract(job_json, '$.owner') IS NULL AND json_extract(job_json, '$.sessionKey') IS NULL
+      AND json_extract(job_json, '$.sessionTarget') IN ('isolated','main')
       ORDER BY sort_order, name LIMIT ?`).all(store, agentId, limit);
     return rows.map(row => {
       const schedule = JSON.parse(row.schedule ?? 'null') ?? {}, state = JSON.parse(row.state ?? 'null') ?? {};

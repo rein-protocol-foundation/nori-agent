@@ -17,7 +17,9 @@ const unwrap = unwrapToolEvent;
 // Gateway-wide jobs, so a development thread inspects only the jobs it owns. exec, read, write and every
 // other host tool stay with the sandbox.
 const DEVELOPMENT_READ_TOOLS = ['rein_self_status', 'tool_search', 'skills_search'];
-export const developmentReadOnly = tool => DEVELOPMENT_READ_TOOLS.includes(tool.name);
+// Tool Search returns a plugin tool by its catalog id (openclaw:<plugin>:<name>); only this plugin's own id is accepted.
+export const developmentReadOnly = tool =>
+  DEVELOPMENT_READ_TOOLS.includes(typeof tool.name === 'string' ? tool.name.replace(/^openclaw:rein-acp:(?=rein_self_status$)/, '') : tool.name);
 const result = details => {
   const observation = { ok: !['unavailable', 'cancellation_failed', 'change_already_requested'].includes(details.status), ...details };
   return { content: [{ type: 'text', text: JSON.stringify(observation) }], details: observation };

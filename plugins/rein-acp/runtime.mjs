@@ -102,6 +102,8 @@ export function validateAcpConfig(raw = {}) {
   }
   // #380: read-only self-status for the channel agent; absent means the tool is not registered.
   const selfStatus = validateSelfStatusConfig(raw.selfStatus);
+  // The tool registers with the task loop; accepting it without one would silently do nothing.
+  if (selfStatus && raw.taskLoop !== true) throw Error('rein_self_status_requires_task_loop');
   return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(selfStatus ? { selfStatus } : {}), ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), dispatchMembershipCache, ...(continuation ? { continuation } : {}) };
 }
 

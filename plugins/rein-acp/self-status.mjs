@@ -3,18 +3,24 @@
 // argument, never runs the receipt renderer or sender, and returns aggregates only: no session,
 // caller-key or response identifiers from the usage ledger, no cron payloads, no file contents
 // beyond a skill's one-line description.
-import { readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
 export const SELF_STATUS_TOOL = 'rein_self_status';
 const ACTIONS = ['usage_summary', 'receipt_status', 'self_overview'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 31;
-const MAX_LEDGER_BYTES = 64 * 1024 * 1024;
+// Only the newest part of the ledger is read; older rows are reported as outside coverage.
+const MAX_LEDGER_BYTES = 32 * 1024 * 1024;
+const MAX_STATE_BYTES = 64 * 1024;
+const MAX_SKILL_HEAD_BYTES = 4096;
 const MAX_OUTPUT_CHARS = 12_000;
 // Names never listed from the workspace, whatever their location.
-const SENSITIVE_NAME = /^(?:\.env(?:\..*)?|secrets?\.md|.*\.(?:key|pem|p12|pfx)|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|auth-profiles\.json|providers\.json|logins\.json|openclaw.*\.json.*|.*\.sqlite.*|.*\.db)$/i;
+const SENSITIVE_NAME = /^(?:\.env(?:\..*)?|.*\.env|secrets?(?:\.md)?|.*\.(?:key|pem|p12|pfx|kdbx|jks|keystore)|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|auth-profiles\.json|providers\.json|logins\.json|credentials?.*\.json|tokens?.*\.json|service-account.*\.json|openclaw.*\.json.*|.*\.sqlite.*|.*\.db)$/i;
 const STATE_FILE = /^(\d{4}-\d{2}-\d{2})-([A-Z][A-Z0-9]{5,31})\.json$/;
+const AUTO_MODEL = /^(?:auto|.*\/auto)$/i;
+const LEDGER_TIME = /"t"\s*:\s*"(\d{4}-\d{2}-\d{2}T[^"]{1,40})"/;
 
 const isRoot = value => typeof value === 'string' && isAbsolute(value) && !value.split(sep).includes('..');
 
@@ -27,17 +33,23 @@ export function validateSelfStatusConfig(raw) {
   const skillsDirs = raw.skillsDirs ?? [];
   const timeZone = raw.timeZone ?? 'America/Los_Angeles';
   try { new Intl.DateTimeFormat('en-CA', { timeZone }); } catch { throw Error('rein_self_status_config_invalid'); }
-  if (![raw.usageLedger, raw.receiptStateDir, raw.receiptMediaDir, raw.workspaceDir].every(isRoot) ||
-      !Array.isArray(skillsDirs) || skillsDirs.length > 8 || !skillsDirs.every(isRoot) ||
+  const roots = [raw.usageLedger, raw.receiptStateDir, raw.receiptMediaDir, raw.workspaceDir, ...(Array.isArray(skillsDirs) ? skillsDirs : [])];
+  if (!roots.every(value => isRoot(value) && value.length <= 512) || !Array.isArray(skillsDirs) || skillsDirs.length > 8 ||
+      new Set(skillsDirs).size !== skillsDirs.length || typeof timeZone !== 'string' || timeZone.length > 64 ||
       typeof raw.receiptJob !== 'string' || !raw.receiptJob || raw.receiptJob.length > 160)
     throw Error('rein_self_status_config_invalid');
   return { usageLedger: raw.usageLedger, receiptStateDir: raw.receiptStateDir, receiptMediaDir: raw.receiptMediaDir,
     receiptJob: raw.receiptJob, workspaceDir: raw.workspaceDir, skillsDirs: [...skillsDirs], timeZone };
 }
 
+const formatters = new Map();
+const dayFormat = timeZone => {
+  if (!formatters.has(timeZone)) formatters.set(timeZone, new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }));
+  return formatters.get(timeZone);
+};
 /** The calendar date of `ms` in `timeZone`, as YYYY-MM-DD. */
 export function localDate(ms, timeZone) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+  return dayFormat(timeZone).format(new Date(ms));
 }
 const addDays = (date, days) => {
   const [y, m, d] = date.split('-').map(Number);
@@ -48,25 +60,39 @@ const isoLocal = (ms, timeZone) => ms ? `${localDate(ms, timeZone)} ${new Intl.D
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 
-/** Daily aggregates of the gateway usage ledger for local dates [from, to]. */
+/**
+ * Daily aggregates of the gateway usage ledger for local dates [from, to], counted the way the daily
+ * receipt counts gateway rows: client-reported or log-sourced rows, rejected requests and
+ * provider-less failures are not gateway calls; an error is status >= 400 or an `err`; an `auto`
+ * model is labelled by the model actually served.
+ */
 export function summarizeUsage(text, { from, to, timeZone }) {
   const days = new Map(), models = new Map();
   for (let date = from; date <= to; date = addDays(date, 1))
     days.set(date, { date, calls: 0, failed: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, promptTokens: 0 });
-  let skipped = 0;
+  // Local dates are at most a day away from UTC dates: rows outside this UTC window are skipped unparsed.
+  const low = addDays(from, -1), high = addDays(to, 2);
+  let skipped = 0, notGateway = 0, earliest;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
+    const stamp = LEDGER_TIME.exec(line)?.[1];
+    if (!stamp) { skipped++; continue; }
+    if (earliest === undefined || stamp < earliest) earliest = stamp;
+    if (stamp < low || stamp >= high) continue;
     let row;
     try { row = JSON.parse(line); } catch { skipped++; continue; }
     const ms = Date.parse(row?.t);
     if (!Number.isFinite(ms)) { skipped++; continue; }
     const day = days.get(localDate(ms, timeZone));
     if (!day) continue;
+    const status = Number.isSafeInteger(row.status) ? row.status : 0;
+    if (row.source || row.rejected || (row.provider === '' && status >= 400)) { notGateway++; continue; }
     const input = count(row.in), cacheRead = count(row.cache_read), cacheWrite = count(row.cache_write), output = count(row.out);
-    day.calls++; day.failed += row.status === 200 ? 0 : 1;
+    day.calls++; day.failed += status >= 400 || Boolean(row.err) ? 1 : 0;
     day.input += input; day.cacheRead += cacheRead; day.cacheWrite += cacheWrite; day.output += output;
     day.promptTokens += input + cacheRead + cacheWrite;
-    const key = `${typeof row.provider === 'string' ? row.provider : 'unknown'}/${typeof row.model === 'string' ? row.model : 'unknown'}`;
+    const served = AUTO_MODEL.test(row.model ?? '') && typeof row.served === 'string' && !AUTO_MODEL.test(row.served) ? row.served : row.model;
+    const key = `${typeof row.provider === 'string' && row.provider ? row.provider : 'unknown'}/${typeof served === 'string' && served ? served : 'unknown'}`.slice(0, 120);
     const model = models.get(key) ?? { model: key, calls: 0, promptTokens: 0, output: 0 };
     model.calls++; model.promptTokens += input + cacheRead + cacheWrite; model.output += output;
     models.set(key, model);
@@ -77,7 +103,7 @@ export function summarizeUsage(text, { from, to, timeZone }) {
     return sum;
   }, { calls: 0, failed: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, promptTokens: 0 });
   return { days: list, totals, models: [...models.values()].sort((a, b) => b.promptTokens + b.output - a.promptTokens - a.output).slice(0, 10),
-    ...(skipped ? { unreadableLines: skipped } : {}) };
+    ...(notGateway ? { excludedNonGatewayRows: notGateway } : {}), ...(skipped ? { unreadableLines: skipped } : {}), earliest };
 }
 
 /** Shrink list fields until the JSON fits; never cut inside a value. */
@@ -103,13 +129,32 @@ async function inside(root, target) {
   } catch { return false; }
 }
 
+/** At most `max` bytes from the start (or, with `tail`, the end) of a regular file; never follows a final symlink. */
+async function readBounded(path, max, { tail = false } = {}) {
+  const info = await lstat(path);
+  if (!info.isFile()) throw Error('not_a_regular_file');
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, max), position = tail ? size - length : 0;
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, position);
+    return { text: buffer.subarray(0, bytesRead).toString('utf8'), partial: size > max };
+  } finally { await handle.close(); }
+}
+
 async function skillDescription(dir) {
   try {
-    const head = (await readFile(join(dir, 'SKILL.md'), 'utf8')).slice(0, 4096);
-    const front = /^---\n([\s\S]*?)\n---/.exec(head)?.[1] ?? '';
+    const { text } = await readBounded(join(dir, 'SKILL.md'), MAX_SKILL_HEAD_BYTES);
+    const front = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '';
     const description = /^description:\s*(.+)$/m.exec(front)?.[1]?.replace(/^["']|["']$/g, '').trim();
     return description ? description.slice(0, 200) : null;
   } catch { return null; }
+}
+
+async function listDir(path) {
+  try { return { entries: (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)) }; }
+  catch { return { entries: [], unavailable: true }; }
 }
 
 /**
@@ -133,79 +178,104 @@ export function createSelfStatus({ config, agentId, developmentChannelIds, sourc
 
   async function usageSummary(args) {
     const yesterday = addDays(today(), -1);
+    // A single date (from or to alone) means that day; neither means yesterday.
     const to = day(args.to, args.from ?? yesterday), from = day(args.from, to);
     if (from > to || to > today() || addDays(from, MAX_DAYS - 1) < to) throw Error('self_status_invalid_range');
-    const info = await stat(config.usageLedger);
-    if (info.size > MAX_LEDGER_BYTES) throw Error('self_status_ledger_too_large');
-    const summary = summarizeUsage(await readFile(config.usageLedger, 'utf8'), { from, to, timeZone: tz });
+    let ledger;
+    try { ledger = await readBounded(config.usageLedger, MAX_LEDGER_BYTES, { tail: true }); }
+    catch { throw Error('self_status_ledger_unavailable'); }
+    // A tail read can start mid-line: drop that fragment.
+    const text = ledger.partial ? ledger.text.slice(ledger.text.indexOf('\n') + 1) : ledger.text;
+    const { earliest, ...summary } = summarizeUsage(text, { from, to, timeZone: tz });
+    // Local midnight of `from` is no earlier than 10:00 UTC the day before (UTC+14), so a read starting by then covers it.
+    const covered = !ledger.partial || (earliest !== undefined && earliest <= `${addDays(from, -1)}T10:00`);
     return { action: 'usage_summary', timeZone: tz, from, to,
-      scope: 'Model calls routed through the Magpie gateway only. The daily receipt also adds direct-provider and ACP usage, so its totals can be higher. promptTokens = input + cacheRead + cacheWrite.',
-      ...summary };
+      scope: 'Model calls through the Magpie gateway, counted as the daily receipt counts gateway rows. The receipt also adds direct-provider and ACP usage, so its total can be higher. promptTokens = input + cacheRead + cacheWrite.',
+      ...(covered ? {} : { coverage: `partial: the ledger read starts at ${earliest ?? 'an unknown time'}` }), ...summary };
   }
 
   async function receiptStatus(args, ctx) {
     const date = day(args.date, addDays(today(), -1));
     if (date > today()) throw Error('self_status_invalid_date');
+    const state = await listDir(config.receiptStateDir);
     const receipts = [];
-    for (const name of (await readdir(config.receiptStateDir).catch(() => [])).sort()) {
-      const match = STATE_FILE.exec(name);
+    for (const entry of state.entries) {
+      const match = STATE_FILE.exec(entry.name);
       if (!match || match[1] !== date) continue;
-      let state;
-      try { state = JSON.parse(await readFile(join(config.receiptStateDir, name), 'utf8')); } catch { receipts.push({ channelId: match[2], status: 'unreadable' }); continue; }
-      const png = typeof state.png === 'string' && await inside(config.receiptMediaDir, state.png) &&
-        (await stat(state.png).then(info => info.isFile(), () => false));
-      receipts.push({ channelId: match[2], status: typeof state.status === 'string' ? state.status : 'unknown',
-        startedAt: typeof state.startedAt === 'string' ? state.startedAt : null,
-        completedAt: typeof state.completedAt === 'string' ? state.completedAt : null,
-        slackMessageTs: typeof state.messageId === 'string' ? state.messageId : null, imageAvailable: png });
+      let record;
+      try { record = JSON.parse((await readBounded(join(config.receiptStateDir, entry.name), MAX_STATE_BYTES)).text); }
+      catch { receipts.push({ channelId: match[2], status: 'unreadable' }); continue; }
+      const png = typeof record.png === 'string' && await inside(config.receiptMediaDir, record.png) &&
+        (await stat(record.png).then(info => info.isFile(), () => false));
+      receipts.push({ channelId: match[2], status: typeof record.status === 'string' ? record.status.slice(0, 40) : 'unknown',
+        startedAt: typeof record.startedAt === 'string' ? record.startedAt.slice(0, 40) : null,
+        completedAt: typeof record.completedAt === 'string' ? record.completedAt.slice(0, 40) : null,
+        slackMessageTs: typeof record.messageId === 'string' ? record.messageId.slice(0, 40) : null, imageAvailable: png });
     }
     // Failure reasons from the run ledger stay with gateway owners, as rein_task cron_diagnosis does.
-    const job = isOwner(ctx) ? sources.inspectCron([config.receiptJob])[0] ?? null : { name: config.receiptJob, status: 'owner_only' };
-    return { action: 'receipt_status', timeZone: tz, date, regenerated: false, receipts, job,
-      note: receipts.length ? 'Receipt state for this date.' : 'No receipt was recorded for this date. Check the job status; nothing was regenerated.' };
+    let job = { name: config.receiptJob, status: 'owner_only' };
+    if (isOwner(ctx)) {
+      try { job = sources.inspectCron([config.receiptJob])[0] ?? { name: config.receiptJob, status: 'unavailable' }; }
+      catch { job = { name: config.receiptJob, status: 'unavailable' }; }
+    }
+    const note = state.unavailable ? 'The receipt state directory could not be read, so whether a receipt was recorded is unknown.'
+      : receipts.length ? 'Receipt state for this date.' : 'No receipt was recorded for this date. Check the job status; nothing was regenerated.';
+    return { action: 'receipt_status', timeZone: tz, date, regenerated: false, ...(state.unavailable ? { stateDirectory: 'unavailable' } : {}),
+      receipts, job, note };
   }
 
   async function selfOverview() {
-    const workspace = [];
-    for (const entry of (await readdir(config.workspaceDir, { withFileTypes: true }).catch(() => []))
-      .sort((a, b) => a.name.localeCompare(b.name))) {
+    const workspace = [], skills = [], unavailable = [];
+    const root = await listDir(config.workspaceDir);
+    if (root.unavailable) unavailable.push('workspace');
+    for (const entry of root.entries) {
       if (entry.name.startsWith('.') || SENSITIVE_NAME.test(entry.name) || !(entry.isFile() || entry.isDirectory())) continue;
       const item = { name: entry.name, type: entry.isDirectory() ? 'dir' : 'file' };
-      if (entry.isFile()) item.size = (await stat(join(config.workspaceDir, entry.name)).catch(() => ({ size: null }))).size;
+      if (entry.isFile()) item.size = (await lstat(join(config.workspaceDir, entry.name)).catch(() => ({ size: null }))).size;
       workspace.push(item);
       if (workspace.length >= 100) break;
     }
-    const skills = [];
-    for (const root of config.skillsDirs) {
-      for (const entry of (await readdir(root, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        skills.push({ name: entry.name, description: await skillDescription(join(root, entry.name)) });
+    for (const [index, skillsRoot] of config.skillsDirs.entries()) {
+      const listing = await listDir(skillsRoot);
+      if (listing.unavailable) { unavailable.push(`skillsDirs[${index}]`); continue; }
+      for (const entry of listing.entries) {
+        if (entry.name.startsWith('.')) continue;
+        const dir = join(skillsRoot, entry.name);
+        // A skill installed as a symlinked directory is listed; its description is read only if it resolves
+        // inside a configured skill root.
+        const isDir = entry.isDirectory() || (entry.isSymbolicLink() && await stat(dir).then(info => info.isDirectory(), () => false));
+        if (!isDir) continue;
+        const contained = entry.isDirectory() || (await Promise.all(config.skillsDirs.map(base => inside(base, dir)))).some(Boolean);
+        skills.push({ name: entry.name, description: contained ? await skillDescription(dir) : null });
         if (skills.length >= 60) break;
       }
     }
-    const cronJobs = sources.listCron().map(job => ({ ...job,
-      lastRunAt: isoLocal(job.lastRunAtMs, tz), nextRunAt: isoLocal(job.nextRunAtMs, tz), lastRunAtMs: undefined, nextRunAtMs: undefined }));
-    return { action: 'self_overview', agentId, timeZone: tz, today: today(), workspace, skills, cronJobs };
+    let cronJobs;
+    try {
+      cronJobs = sources.listCron().map(job => ({ ...job,
+        lastRunAt: isoLocal(job.lastRunAtMs, tz), nextRunAt: isoLocal(job.nextRunAtMs, tz), lastRunAtMs: undefined, nextRunAtMs: undefined }));
+    } catch { cronJobs = []; unavailable.push('cronJobs'); }
+    return { action: 'self_overview', agentId, timeZone: tz, today: today(), workspace, skills, cronJobs,
+      ...(unavailable.length ? { unavailable } : {}) };
   }
 
   return {
     eligible,
     toolFactory: { contextVersion: 2, create(ctx) {
-      if (!eligible(ctx)) return null;
+      if (!eligible(ctx) || typeof ctx.assertInvocationCurrent !== 'function') return null;
       return { name: SELF_STATUS_TOOL, label: 'Nori self-status',
-        description: 'Read-only facts about this agent from fixed sources: usage_summary (daily gateway token usage by local date; from/to default to yesterday), receipt_status (whether the daily usage receipt for a date was sent, without regenerating it), self_overview (workspace files, installed skills, scheduled jobs). Dates are YYYY-MM-DD in the configured time zone.',
+        description: 'Read-only facts about this agent from fixed sources: usage_summary (daily gateway token usage by local date; with no dates, yesterday; with one date, that day), receipt_status (whether the daily usage receipt for a date, default yesterday, was recorded and sent, without regenerating it), self_overview (workspace files, installed skills, scheduled jobs). Dates are YYYY-MM-DD in the configured time zone.',
         parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
           action: { type: 'string', enum: ACTIONS },
           from: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, to: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
           date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } } },
         async execute(_toolCallId, args = {}) {
-          ctx.assertInvocationCurrent?.();
-          if (!eligible(ctx)) throw Error('self_status_scope');
+          ctx.assertInvocationCurrent();
           const allowed = { usage_summary: ['action', 'from', 'to'], receipt_status: ['action', 'date'], self_overview: ['action'] }[args.action];
           if (!allowed || Object.keys(args).some(key => !allowed.includes(key))) throw Error('self_status_invalid_arguments');
           const result = args.action === 'usage_summary' ? await usageSummary(args)
             : args.action === 'receipt_status' ? await receiptStatus(args, ctx) : await selfOverview();
-          ctx.assertInvocationCurrent?.();
+          ctx.assertInvocationCurrent();
           const text = fit(result);
           logger?.info?.(`rein_self_status action=${args.action} chars=${text.length}`);
           return { content: [{ type: 'text', text }], details: JSON.parse(text) };

@@ -11,7 +11,7 @@
   - `self_overview`：workspace 条目、skills、运维任务。
 
   它只读配置好的固定来源，不接受路径参数，输出有上限，只在开发频道会话和 `agent:main:main` 里出现。详见[自查](../reference/slack-development.md#self-status-380)。
-- **策略。** 开发会话策略放行 `rein_self_status`、`tool_search` 和 `skills_search`；`exec`、`read`、`skills_read` 等宿主工具仍然禁止。原生 `automations list`/`status` 在开发线程里继续禁止，因为它会显示整个网关的任务；agent 自己的运维任务改由 `self_overview` 提供。
+- **策略。** 开发会话策略放行 `rein_self_status`、`tool_search` 和 `skills_search`；`exec`、`read`、`skills_read` 等宿主工具仍然禁止。原生 `automations list`/`status` 在开发线程里继续禁止，因为 owner 账号用原生 list 会显示整个网关的任务；agent 自己的运维任务改由 `self_overview` 提供。
 - **runbook。** `oci-operations.md` 新增运维临时文件规则（`umask 077`、`mktemp -d`、及时清理）和只读的 `/tmp` 暴露检查。
 - **测试。** `tests/self-status.test.mjs` 覆盖：
   - 配置校验；
@@ -23,7 +23,18 @@
   - 凭证类文件名过滤；
   - 输出上限；
   - `listCronJobs` 的范围限定且不带 payload；
-  - 开发会话策略。
+  - 开发会话策略，包括按 catalog id 调用。
+- **评审。** Opus 5.5 High 独立评审没有阻塞项。合并前已修复：
+  - 按 catalog id `openclaw:rein-acp:rein_self_status` 调用；
+  - 每行新建日期格式器的开销，并改为有上限的尾部读取，不再一超限就拒绝；
+  - 统计口径与收据的网关行一致；
+  - 失败原因要求宿主的 owner 标记；
+  - 必须断言调用仍有效；
+  - 有上限且不跟随符号链接的读取；
+  - 读不到目录时报告不可用，不再说没有收据；
+  - cron 列表的 `sessionTarget` 与诊断一致；
+  - 更多凭证类文件名；
+  - 没有 task loop 时拒绝 `selfStatus`。
 - **部署（待做）。** 需要写入 `plugins.entries.rein-acp.config.selfStatus`，并把 `rein_self_status` 加进 `agents.entries.main.tools.alsoAllow`，和 F3 的 `userTimezone` 改动合在一次计划内重启里。
 
 ## 2026-12-01（PST）· 续跑报告里的转义换行（#380 F2）

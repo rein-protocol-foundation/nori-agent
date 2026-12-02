@@ -106,7 +106,8 @@ export default definePluginEntry({
           sources: { listCron: () => listCronJobs(cron), inspectCron: names => inspectCronJobs(cron, names) },
           isOwner: ctx => {
             const live = ctx.getRuntimeConfig ? ctx.getRuntimeConfig() : ctx.runtimeConfig ?? ctx.config ?? api.runtime.config.current();
-            return typeof ctx.requesterSenderId === 'string' && ctx.messageChannel === 'slack' &&
+            // The host's own owner bit (continuation-aware) and an individually listed Slack owner, as cron_diagnosis requires.
+            return ctx.senderIsOwner === true && typeof ctx.requesterSenderId === 'string' && ctx.messageChannel === 'slack' &&
               (live?.commands?.ownerAllowFrom ?? []).includes('slack:' + ctx.requesterSenderId);
           } });
         api.registerTool(selfStatus.toolFactory, { names: ['rein_self_status'], optional: true });

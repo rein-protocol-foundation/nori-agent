@@ -32,8 +32,8 @@ stopped it at 4M tokens. `rein_self_status` answers these questions from fixed s
 
 | Action | Returns | Source |
 | --- | --- | --- |
-| `usage_summary` | Per local day: calls, failed calls, input, cache read, cache write, output and prompt tokens, plus the top models. `from`/`to` default to yesterday; at most 31 days. | The Magpie usage ledger. Only aggregates: no session, caller-key or response identifiers. Gateway-routed usage only; the daily receipt also adds direct-provider and ACP usage. |
-| `receipt_status` | Whether the daily usage receipt for a date (default yesterday) was recorded and sent, and whether its image exists. For a gateway owner, also the receipt job's latest run and latest failure reasons. Never regenerates a receipt. | Receipt state files; the native cron run ledger, read-only, as `rein_task cron_diagnosis` reads it. |
+| `usage_summary` | Per local day: calls, failed calls, input, cache read, cache write, output and prompt tokens, plus the top models. No dates means yesterday; one date means that day; at most 31 days. | The Magpie usage ledger, counted the way the daily receipt counts gateway rows (reported, log and rejected rows excluded; `auto` labelled by the served model). Only aggregates: no session, caller-key or response identifiers. The newest 32 MiB is read; an older range is marked `coverage: partial`. The daily receipt also adds direct-provider and ACP usage. |
+| `receipt_status` | Whether the daily usage receipt for a date (default yesterday) was recorded and sent, and whether its image exists. An unreadable state directory is reported as unknown, never as "no receipt". For a gateway owner, also the receipt job's latest run and latest failure reasons. Never regenerates a receipt. | Receipt state files; the native cron run ledger, read-only, as `rein_task cron_diagnosis` reads it. |
 | `self_overview` | Top-level workspace entries, installed skill names with their one-line descriptions, and the agent's operator jobs with schedule and last/next run. | The workspace and skill roots; the native cron store, read-only. |
 
 Configure it in `plugins.entries.rein-acp.config.selfStatus`, and allow the optional tool for the channel
@@ -52,11 +52,13 @@ agent with `agents.entries.main.tools.alsoAllow: ["rein_self_status"]`:
 ```
 
 **Security boundary.**
-- **Who can use it.** The tool exists only for the channel agent, and only in a development channel's sessions (the channel and its threads) or the agent's owner main session (`agent:main:main`). Every call re-checks that. It is invisible elsewhere, including look-alike channel IDs and subagents.
+- **Who can use it.** The tool exists only for the channel agent, and only in a development channel's sessions (the channel and its threads) or the agent's owner main session (`agent:main:main`). It is invisible elsewhere, including look-alike channel IDs and subagents. Each call asserts, through the host, that its invocation is still current before and after reading.
 - **No paths.** Every source is a configured absolute path. The tool takes no path argument and never reads credential files, `openclaw.json`, session databases or transcripts.
 - **What it lists.** Workspace listings skip dotfiles and credential-like names (`.env*`, `SECRETs.md`, `*.key`, `*.pem`, `openclaw*.json*`, `*.sqlite*` and similar). Skill files contribute only their frontmatter description, capped at 200 characters.
 - **Cron.** Only the agent's operator jobs, never thread- or user-owned ones. Name, schedule and run state only; never the payload, command, delivery target or error text.
 - **Receipt image.** Reported only when it lies under `receiptMediaDir` after resolving symlinks.
+- **Failure reasons.** The receipt job's run details go only to a requester the host marks as owner (`senderIsOwner`) who is also listed individually in `commands.ownerAllowFrom` as `slack:<user ID>`; everyone else gets `owner_only`.
+- **Bounded reads.** The ledger, receipt state files and `SKILL.md` heads are read with size limits, and a symlink at the final path is not followed. A skill directory linked from outside the skill roots is listed by name only.
 - **Output.** Capped at 12,000 characters by shortening lists. Each call is audited natively and logged with its action and size only.
 
 The development-session tool policy now also admits `rein_self_status`, `tool_search` and `skills_search`

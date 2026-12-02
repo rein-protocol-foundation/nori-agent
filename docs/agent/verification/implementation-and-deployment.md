@@ -6,7 +6,7 @@
 - **Background.** On 2026-12-01 at 19:49 PST the owner asked Nori in the development channel for yesterday's token usage, without regenerating anything. Nori's host tools are blocked there, so it delegated to the `nori-development` sandbox. The sandbox could not read the receipt directory, searched the host, and hit the 4M run budget at 20:00:43.
 - **Owner decision.** Option (a): a read-only self-status tool for the channel agent, plus `tool_search` and `skills_search` in the development-session policy. The sandbox mount (b) and read/ls for main (c-lite) were rejected.
 - **Change.** `rein_self_status` in rein-acp has three actions: `usage_summary` (daily gateway usage aggregates), `receipt_status` (recorded receipt state; job failure reasons for owners only; never regenerates) and `self_overview` (workspace entries, skills, operator jobs). It reads fixed configured sources, takes no path argument, caps its output, and exists only in development-channel sessions and `agent:main:main`. See [Self-status](../reference/slack-development.md#self-status-380).
-- **Policy.** The development-session policy admits `rein_self_status`, `tool_search` and `skills_search`; `exec`, `read`, `skills_read` and other host tools stay blocked. Native `automations list`/`status` stays blocked in development threads, because it would show Gateway-wide jobs; the agent's operator jobs come from `self_overview` instead.
+- **Policy.** The development-session policy admits `rein_self_status`, `tool_search` and `skills_search`; `exec`, `read`, `skills_read` and other host tools stay blocked. Native `automations list`/`status` stays blocked in development threads, because an owner account's native list would show Gateway-wide jobs; the agent's operator jobs come from `self_overview` instead.
 - **Runbook.** `oci-operations.md` gains the operator-scratch rules (`umask 077`, `mktemp -d`, cleanup) and a read-only `/tmp` exposure check.
 - **Tests.** `tests/self-status.test.mjs` covers:
   - config validation;
@@ -18,7 +18,18 @@
   - credential-name filtering;
   - output capping;
   - `listCronJobs` scoping without payloads;
-  - the development-session policy.
+  - the development-session policy, including dispatch by catalog id.
+- **Review.** An independent Opus 5.5 High review found nothing blocking. Fixed before merge:
+  - dispatch by the catalog id `openclaw:rein-acp:rein_self_status`;
+  - the per-line formatter cost, and a bounded tail read instead of a hard ledger cap;
+  - counting that matches the receipt's gateway rows;
+  - the host owner bit required for failure reasons;
+  - a mandatory invocation assertion;
+  - bounded, no-follow reads;
+  - "unavailable" instead of "no receipt";
+  - `sessionTarget` parity in the cron listing;
+  - more credential name patterns;
+  - `selfStatus` refused without the task loop.
 - **Deployment (pending).** Needs `plugins.entries.rein-acp.config.selfStatus` and `rein_self_status` in `agents.entries.main.tools.alsoAllow`, written with the F3 `userTimezone` change in one planned restart.
 
 ## December 1, 2026 (PST) · Escaped line breaks in a continuation report (#380 F2)
