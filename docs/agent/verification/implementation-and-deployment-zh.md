@@ -1,8 +1,15 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-02（PST）· 移除 rein-router 已弃用字段（#354）
+
+#354（接续 #264），负责人 Claude Opus 5.5。**PR #398 于 11:53 PST 合并（`f3e9d38`），11:55:16 PST 部署。** 线上配置先于 11:30 PST 在更新器锁内迁移，并留有带日期的备份（sha `b4f40ba4`）；部署没有改动配置。
+- **移除：** #264 已迁到 `rein-slack-participation` 和 `rein-slack-scheduling` 的 Slack 参与对话与 Slack 调度字段。`rein-router` 不再接受这些字段；仍带有这些字段的主机会被 Router Console 拒绝（`router_split_unmigrated`）。
+- **部署后检查（11:55–11:59 PST）：** router 配置中没有任何已迁移字段；重启后没有 `rein_router_deprecated_config`、配置无效或未迁移的日志；router、participation、scheduling 三个插件在真实加载器和线上配置下加载，无加载或注册失败，hook 数为 9/4/3；`nori-router` 运行无错误；token 检查 OK，wake 检查正常。
+- **回滚：** 只回滚 #398 不需要改配置。回滚到 router 拆分之前需要使用 11:30 写入时的配置备份。
+
 ## 2026-12-01（PST）· 停止截断后的卡住轮次恢复（#330 后续，接续 #368）
 
-#330 后续，负责人 Claude Opus 5.5。**以 `main` 为基线的草稿 PR（#368 已合并为 `8f1caca`）；未合并、未部署。** 恢复了对 `d9f2f94` 的最终评审从 #368 拆出的卡住轮次恢复处理，并包含该评审的修复。可否决恢复的钩子的上游请求为 [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257)。
+#330 后续，负责人 Claude Opus 5.5。**PR #374，2026-12-02 11:19 PST 合并（`53dccb4`），11:24 PST 部署。** 恢复了对 `d9f2f94` 的最终评审从 #368 拆出的卡住轮次恢复处理，并包含该评审的修复。可否决恢复的钩子的上游请求为 [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257)。
 - **恢复的内容：**
   - 卡住的已取消轮次的专门 `stalled-turn-recovery` 运行会被取消。其来源须为：会话中最近启动的运行、已被取消、未送出提示、尚未使用、与恢复者是同一发送者，且在结束后 60 分钟内；没有发送者的恢复按失败即关闭处理；
   - 交接的反向指示；
