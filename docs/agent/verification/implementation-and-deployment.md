@@ -1,8 +1,15 @@
 # Nori-Agent development, verification and deployment record
 
+## December 2, 2026 (PST) · Remove the deprecated rein-router fields (#354)
+
+#354 (follows #264), owner Claude Opus 5.5. **PR #398 merged at 11:53 PST (`f3e9d38`) and deployed at 11:55:16 PST.** The live config was migrated first, at 11:30 PST, under the updater lock with a dated backup (sha `b4f40ba4`); the deploy didn't change it.
+- **Removed:** the Slack participation and Slack scheduling fields that #264 moved into `rein-slack-participation` and `rein-slack-scheduling`. `rein-router` no longer accepts them, and the Router Console refuses a host that still carries them (`router_split_unmigrated`).
+- **Post-deploy check (11:55–11:59 PST):** none of the moved fields is in the router config; no `rein_router_deprecated_config`, config-invalid or unmigrated lines since the restart; router, participation and scheduling loaded with no load or register failures and 9/4/3 hooks under the real loader and live config; `nori-router` running without errors; token check OK, wake check healthy.
+- **Rollback:** reverting #398 alone needs no config change. A rollback past the router split uses the config backup from the 11:30 write.
+
 ## December 1, 2026 (PST) · Stalled-turn recovery after a stop cutoff (#330 follow-up to #368)
 
-#330 follow-up, owner Claude Opus 5.5. **Draft PR against `main`, after #368 merged (`8f1caca`); not merged or deployed.** It restores the stalled-turn recovery handling that the final review of `d9f2f94` split out of #368, with that review's fix. The upstream request for a veto hook is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
+#330 follow-up, owner Claude Opus 5.5. **PR #374, merged on 2026-12-02 at 11:19 PST (`53dccb4`) and deployed at 11:24 PST.** It restores the stalled-turn recovery handling that the final review of `d9f2f94` split out of #368, with that review's fix. The upstream request for a veto hook is [openclaw/openclaw#210257](https://github.com/openclaw/openclaw/issues/210257).
 - **Restored:**
   - a dedicated `stalled-turn-recovery` run of a stalled cancelled turn is cancelled. Its source must be the session's most recently started run, cancelled, with no notice delivered, unused, of the recovery's sender, and within 60 min of ending; a senderless recovery fails closed;
   - the handoff counter-instruction;
