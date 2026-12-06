@@ -217,7 +217,8 @@ test('candidate CLI writes a private new file and leaves the existing Gateway fi
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('pinned native Feishu policy resolves scoped tools, child inheritance and explicit thread mentions', { timeout: 55000 }, () => {
+// The uncached TypeScript fixture takes 33–48 s on hosted runners, too close to a 50 s limit.
+test('pinned native Feishu policy resolves scoped tools, child inheritance and explicit thread mentions', { timeout: 125000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'lark-native-development-'));
   try {
     const path = join(dir, 'candidate.json');
@@ -227,7 +228,7 @@ test('pinned native Feishu policy resolves scoped tools, child inheritance and e
     const result = spawnSync(process.execPath, ['--import', './scripts/tsx.mjs', script, path,
       developmentGroup, communityGroup, otherGroup, sender, outsider], {
       cwd, env: { PATH: process.env.PATH, HOME: dir, OPENCLAW_STATE_DIR: dir, TSX_DISABLE_CACHE: '1' },
-      encoding: 'utf8', timeout: 50000,
+      encoding: 'utf8', timeout: 120000,
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -306,7 +307,7 @@ test('per-group exact caps: the development group adds only development tools an
       communityGroup, otherGroup, sender, outsider, JSON.stringify({ developmentBase: workspaceTools, other: workspaceTools,
         community: statusTools })], {
       cwd, env: { PATH: process.env.PATH, HOME: dir, OPENCLAW_STATE_DIR: dir, TSX_DISABLE_CACHE: '1' },
-      encoding: 'utf8', timeout: 50000,
+      encoding: 'utf8', timeout: 120000,
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error ?? ''}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
