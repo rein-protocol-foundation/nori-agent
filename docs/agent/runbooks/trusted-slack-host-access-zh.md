@@ -136,7 +136,9 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   `SECRETs.md`、`providers.json`、`logins.json`、`auth-profiles.json`、`caller-keys.json`、`openclaw.json`、`openclaw.json.*`；
   可遍历目录 `R/runtime/openclaw/{logs,media,skills,plugin-skills}`、`R/runtime/seo`；路径模式例外（`globExceptPaths`，
   2026-12-06 起）`R/runtime/ai-news/config.json`、`R/runtime/ai-news/state`、`R/runtime/ai-news/editions`。例外只让
-  `globs` 不再覆盖这些文件或目录，其中的固定目录和文件名仍受保护，也不能遍历（除非同时列入 `walkablePaths`）。
+  `globs` 不再覆盖这个 `.json` 文件或目录下的 `.json` 文件；其中其他匹配路径模式的文件（`.env`、`.key`、`.sqlite`、
+  `.json.*`）、固定目录和文件名仍受保护，也不能遍历（除非同时列入 `walkablePaths`）。每一项必须是规范的字面路径，
+  且严格位于某个路径模式的固定目录之内；写成 `/`、该目录本身、带 `..` 或通配符时护栏拒绝加载。
   AI 新闻的配置、状态和版次只含频道 ID、公开文章和投递回执；`R/runtime/ai-news/backups` 里有网关配置备份，
   仍受保护。旧版插件不认识这个字段，回滚代码前先从线上配置删除。详见
   [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)。运行时 JSON 按模式而非文件名保护：

@@ -447,6 +447,8 @@ test('credential glob exceptions cover only the listed job state', async () => {
     ['exec', { command: `cat ${news}/state/../backups/20261116T112307Z/discord-catalog-prod.json` }],
     // Names and fixed paths still apply inside an exception; the exception is not a prefix match.
     ['read', { path: `${news}/state/.env` }], ['read', { path: `${news}/editions/openclaw.json.bak` }],
+    // Only JSON is excepted: other credential globs still match inside the listed directories.
+    ['read', { path: `${news}/state/prod.env` }], ['exec', { command: `cat ${news}/editions/daily/x.json.1` }],
     ['read', { path: `${news}/config.json.bak` }], ['read', { path: `${news}/state-copy/delivery.json` }],
     // An exception is not walkable: tree walks there stay refused.
     ['exec', { command: `grep -r token ${news}/state` }], ['exec', { command: `cat ${news}/editions/*/draft.json` }],
@@ -454,4 +456,9 @@ test('credential glob exceptions cover only the listed job state', async () => {
     assert.ok(refused(guard({ toolName, params }, cron)), `${toolName} ${JSON.stringify(params)}`);
   assert.throws(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'],
     readProtection: { credentials: { globs: ['/r/**/*.json'], globExceptPaths: ['runtime/ai-news'] } } }), /absolute/);
+  // An entry that would switch the globs off, or that is not a literal path, is rejected at load.
+  for (const entry of ['/', `${app}/runtime`, `${app}/runtime/ai-news/state/..`, `${app}/runtime/ai-news/state/`,
+    `${app}/runtime/ai-news/*`, `${app}/runtime/./ai-news`, '/srv/elsewhere/state'])
+    assert.throws(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'],
+      readProtection: { credentials: { globs: [`${app}/runtime/**/*.json`], globExceptPaths: [entry] } } }), /globExceptPaths/, entry);
 });

@@ -289,9 +289,21 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
   // except under explicitly walkable directories such as inbound media.
   const globRoots = globs.map(glob => canonical(glob.split(WILDCARD)[0].replace(/\/[^/]*$/, '') || '/'));
   const walkable = walkablePaths.map(canonical);
-  // Directories whose files the globs do not cover, such as a scheduled job's own state.
-  // `paths` and `names` still apply inside them; walking them needs walkablePaths as well.
+  // JSON files that the globs do not cover, such as a scheduled job's own state and ledgers: an
+  // exact `.json` file, or `.json` files below a directory. Every other glob match there (`.env`,
+  // `.key`, `.sqlite`, `.json.bak`), `paths` and `names` still apply; walking needs walkablePaths.
+  // An entry must be a normalized literal path strictly inside a glob's fixed directory, so a
+  // typo such as `/`, the glob root itself or `state/..` cannot switch the globs off.
+  for (const value of globExceptPaths) {
+    if (WILDCARD.test(value) || path.normalize(value) !== value || value.endsWith('/') ||
+        !globs.some(glob => {
+          const root = glob.split(WILDCARD)[0].replace(/\/[^/]*$/, '') || '/';
+          return value !== root && inside(value, root);
+        }))
+      throw new Error(`rein-host-guard: globExceptPaths entry must be a literal path inside a glob directory: ${value}`);
+  }
   const globExcept = globExceptPaths.map(canonical);
+  const exceptedJson = target => /\.json$/i.test(target) && globExcept.some(root => inside(target, root));
   const exempt = exemptSessionKeys.map(key => String(key).trim().toLowerCase()).filter(Boolean);
   const homeDir = home ?? process.env.HOME ?? '';
   const isExempt = sessionKey => {
@@ -323,7 +335,7 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
       if (pathTooLarge(absolute)) return false;
       const target = canon(absolute);
       if (roots.some(root => inside(target, root)) ||
-          (pathGlobs.test(target) && !globExcept.some(root => inside(target, root)))) return true;
+          (pathGlobs.test(target) && !exceptedJson(target))) return true;
       if (!walk) return false;
       if (roots.some(root => inside(root, target)) || globRoots.some(root => inside(root, target))) return true;
       return globRoots.some(root => inside(target, root)) && !walkable.some(root => inside(target, root));

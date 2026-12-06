@@ -19,7 +19,7 @@ NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR 已开，待部署和线上验�
   - 重装技能包；
   - 新增 command 检查任务 `nori-ai-news-daily-check`（每天 09:30）和 `nori-ai-news-weekly-check`（周一 09:45）。
 - **检查：**
-  - `python3 tests/ai-news.test.py`：44 项通过，其中 5 项新增；
+  - `python3 tests/ai-news.test.py`：46 项通过，其中 7 项新增；
   - `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`：全部通过；
   - `node scripts/check.mjs` 通过；
   - 完整测试由 CI 运行。

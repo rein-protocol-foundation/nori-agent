@@ -258,7 +258,7 @@ fired. Three independent changes broke the job; none came from the news skill.
 | Cause | Since | Effect on the job |
 | --- | --- | --- |
 | rein-router per-run budget (#294) with `main` at 30 tool calls, 1.5M prompt tokens and an exec/read streak of 20 | Nov 30, 20:42 | Successful runs used 21–33 tool calls and 0.40–1.12M prompt tokens. After #280 moved `general` from Bailian to Gemini, the model ran every step through `exec`, and the streak hit 20 before drafting. |
-| rein-host-guard credential globs (#396) include `runtime/**/*.json` in every session | Dec 2 | The job's `config.json`, snapshots, drafts and ledgers all match, so reads and `publish --config …` are refused. |
+| rein-host-guard credential globs (#396) include `runtime/**/*.json` in every session | Dec 2 (first hit Dec 4; the budget stopped earlier runs before they got there) | The job's `config.json`, snapshots, drafts and ledgers all match, so reads and `publish --config …` are refused. |
 | OpenClaw 2026.11.13 (#317); the retired standalone Discord profile was never migrated | Dec 1 | The configured Discord launcher (`runtime/discord-catalog-prod/run.mjs`) fails with `Cannot load device identity`. Discord has been served by the shared gateway since November 17. |
 
 The agent turns ended with an ordinary reply ("what I completed, what is unfinished"), which
@@ -275,9 +275,11 @@ native Cron treats as success. The jobs have no fixed model; they follow the `ge
   (`agent:main:cron:<job-id>`): 120 tool calls, 6M prompt tokens, no streak limit. That is about
   four times the largest observed run.
 - **Credential exception.** rein-host-guard's `credentials` block accepts `globExceptPaths`:
-  absolute files or directories that the globs do not cover. Fixed `paths` and `names` still
-  apply inside them, and they are not walkable. Production lists only the job's
-  `config.json`, `state` and `editions`. `runtime/ai-news/backups` holds gateway configuration
+  an exact `.json` file, or a directory whose `.json` files the globs do not cover. Other glob
+  matches there (`.env`, `.key`, `.sqlite`, `.json.*`), fixed `paths` and `names` still apply,
+  and the entries are not walkable. An entry must be a normalized literal path strictly inside a
+  glob's fixed directory; `/`, `runtime` itself, `..` or wildcards are rejected at load. Production
+  lists only the job's `config.json`, `state` and `editions`. `runtime/ai-news/backups` holds gateway configuration
   backups and stays protected. The config contains channel IDs and launcher paths, no secrets.
 - **Delivery check.** `news.py verify` confirms that every chunk of the current edition is
   `sent` in the ledger, then reads both channels back with native `message read` and finds every

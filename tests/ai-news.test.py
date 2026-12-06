@@ -702,6 +702,49 @@ class VerificationTests(unittest.TestCase):
             result = news.verify_delivery(cfg, "daily", self.CHECK, readback=False, runner=reader(calls, set()))
             self.assertEqual((result["status"], calls), ("delivered", []))
 
+    def test_tampered_or_malformed_ledger_fails_as_a_news_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg, ledger, ids = self.published(directory)
+            path = Path(directory) / "delivery" / "daily-2026-11-16.json"
+            english_free = json.loads(json.dumps(ledger))
+            messages = english_free["binding"]["messages"]
+            keep = [i for i, language in enumerate(messages["languages"]) if language == "zh"]
+            for field in ("languages", "slack", "discord", "presentations", "itemIds"):
+                messages[field] = [messages[field][i] for i in keep]
+            english_free["chunks"] = {k: v for k, v in english_free["chunks"].items() if ":zh:" in k}
+            renamed = json.loads(json.dumps(ledger))
+            renamed["binding"]["messages"]["editionId"] = "daily-2026-11-15"
+            renamed["fingerprint"] = news._fingerprint(renamed["binding"])
+            for name, value in (("english removed", english_free), ("other edition", renamed),
+                                ("binding text", {**ledger, "binding": "x"}),
+                                ("chunks list", {**ledger, "chunks": []})):
+                news.write_json(path, value)
+                with self.subTest(name), self.assertRaisesRegex(news.NewsError, "不完整或已被改动"):
+                    news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids))
+            # Re-fingerprinting a one-language ledger is still refused.
+            english_free["fingerprint"] = news._fingerprint(english_free["binding"])
+            news.write_json(path, english_free)
+            with self.assertRaisesRegex(news.NewsError, "不完整或已被改动"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids))
+            broken = json.loads(json.dumps(ledger))
+            broken["chunks"]["slack:zh:0"] = "sent"
+            news.write_json(path, broken)
+            with self.assertRaisesRegex(news.NewsError, "slack:zh:0 未发送"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids))
+
+    def test_failed_id_lookup_is_a_readback_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg, ledger, ids = self.published(directory)
+            hidden = sorted(ids)[0]
+            inner = reader([], ids - {hidden})
+            def runner(command, **kwargs):
+                result = inner(command, **kwargs)
+                if "--message-id" in command:  # Discord answers a deleted message with 404.
+                    return subprocess.CompletedProcess(command, 1, "", "Unknown Message")
+                return result
+            with self.assertRaisesRegex(news.NewsError, "无法回读"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=runner)
+
     def test_weekly_checks_this_mondays_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             monday = news.parse_date("2026-11-23T09:45:00-08:00")
@@ -717,6 +760,10 @@ class VerificationTests(unittest.TestCase):
                 self.assertEqual(news.main(arguments), 1)
             written = "".join(call.args[0] for call in stderr.write.call_args_list)
             self.assertEqual(written, "AI 新闻未确认送达：daily-2026-11-16 没有投递账本：定时任务没有完成发布\n")
+            with patch("sys.stderr") as stderr, patch("sys.stdout"):
+                self.assertEqual(news.main([*arguments, "--timezone", "../x"]), 1)
+            written = "".join(call.args[0] for call in stderr.write.call_args_list)
+            self.assertTrue(written.startswith("AI 新闻未确认送达：") and written.count("\n") == 1, written)
             self.published(directory)
             with patch("sys.stdout") as stdout:
                 self.assertEqual(news.main(arguments), 0)

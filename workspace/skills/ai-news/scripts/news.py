@@ -918,7 +918,8 @@ def _native_read(config, platform, extra, runner):
     if result.get("action") != "read" or not isinstance(payload, dict) or payload.get("ok") is not True:
         raise NewsError(platform + " channel read was not confirmed")
     found = set()
-    for message in payload.get("messages") or []:
+    messages = payload.get("messages")
+    for message in messages if isinstance(messages, list) else []:
         if isinstance(message, dict):
             found.update(str(message[key]) for key in ("id", "ts", "messageId") if message.get(key))
     return found
@@ -935,12 +936,19 @@ def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angele
     ledger = read_json(path)
     if "schemaVersion" not in ledger:
         raise NewsError(edition_id + " 是旧版单语账本，不能用这个检查核对")
-    binding = ledger.get("binding") or {}
-    languages = (binding.get("messages") or {}).get("languages")
+    binding = ledger.get("binding")
+    messages = binding.get("messages") if isinstance(binding, dict) else None
+    languages = messages.get("languages") if isinstance(messages, dict) else None
+    chunks = ledger.get("chunks")
+    # The ledger is the alarm's evidence: it must be the intact, complete bilingual record of
+    # this edition as `publish` froze it, not merely a file with the right name.
     if (ledger.get("schemaVersion") != 2 or ledger.get("kind") != "bilingual"
-            or not isinstance(languages, list) or not languages):
-        raise NewsError(edition_id + " 的投递账本格式不对，需要人工核对")
-    chunks = ledger.get("chunks") or {}
+            or ledger.get("fingerprint") != _fingerprint(binding) or not isinstance(chunks, dict)
+            or not isinstance(messages, dict) or messages.get("editionId") != edition_id
+            or not isinstance(languages, list)
+            or set(languages) != {"zh", "en"} or not isinstance(binding.get("targets"), dict)
+            or any(len(messages.get(platform) or []) != len(languages) for platform in ("slack", "discord"))):
+        raise NewsError(edition_id + " 的投递账本不完整或已被改动，需要人工核对")
     expected = {}
     for platform in ("slack", "discord"):
         counters, keys = {}, []
@@ -950,12 +958,13 @@ def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angele
         expected[platform] = keys
     problems, receipts = [], {}
     for platform, keys in expected.items():
-        target = (binding.get("targets") or {}).get(platform)
+        target = binding["targets"].get(platform)
         ids = []
         for key in keys:
             entry = chunks.get(key)
-            receipt = (entry or {}).get("receipt") or {}
-            if not entry:
+            receipt = entry.get("receipt") if isinstance(entry, dict) else None
+            receipt = receipt if isinstance(receipt, dict) else {}
+            if not isinstance(entry, dict) or not entry:
                 problems.append(key + " 未发送")
             elif entry.get("status") != "sent":
                 problems.append(key + " 状态为 " + str(entry.get("status")) + "，需要对账")
@@ -1033,12 +1042,15 @@ def main(argv=None):
             result = operation(read_json(args.config), read_json(args.snapshot), read_json(args.draft), args.send)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 1 if result.get("status") == "incomplete" else 0
-    except (NewsError, OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+    except Exception as exc:
         if args.command == "verify":
-            # The native Cron failure alert shows this line as the cause.
-            print("AI 新闻未确认送达：" + str(exc), file=sys.stderr)
-        else:
-            print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+            # The native Cron failure alert shows this one line as the cause, never a traceback.
+            detail = str(exc) if isinstance(exc, NewsError) else "检查程序出错（" + type(exc).__name__ + "），需要人工核对"
+            print("AI 新闻未确认送达：" + detail, file=sys.stderr)
+            return 1
+        if not isinstance(exc, (NewsError, OSError, KeyError, TypeError, json.JSONDecodeError)):
+            raise
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
 
 

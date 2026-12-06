@@ -19,7 +19,7 @@ NORI-AI-NEWS, owner Claude Opus 5.5. **PR open; deployment and live acceptance p
   - reinstalling the skill bundle;
   - the command checks `nori-ai-news-daily-check` (daily 09:30) and `nori-ai-news-weekly-check` (Mondays 09:45).
 - **Checks:**
-  - `python3 tests/ai-news.test.py`: 44 passed, 5 of them new;
+  - `python3 tests/ai-news.test.py`: 46 passed, 7 of them new;
   - `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`: all pass;
   - `node scripts/check.mjs` passed;
   - the full suite runs in CI.

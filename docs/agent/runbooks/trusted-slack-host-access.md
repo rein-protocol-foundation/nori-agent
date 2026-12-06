@@ -143,9 +143,11 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   }
   ```
 
-  `globExceptPaths` (December 6, 2026) lists absolute files or directories that the `globs` do
-  not cover. Fixed `paths` and `names` still apply inside them, and they are not walkable unless
-  also listed in `walkablePaths`. Production lists only the AI news job's configuration, state and
+  `globExceptPaths` (December 6, 2026) lists exact `.json` files, or directories whose `.json`
+  files the `globs` do not cover. Other glob matches there (`.env`, `.key`, `.sqlite`, `.json.*`),
+  fixed `paths` and `names` still apply, and the entries are not walkable unless also listed in
+  `walkablePaths`. Each entry must be a normalized literal path strictly inside a glob's fixed
+  directory; the guard refuses to load with `/`, the glob directory itself, `..` or a wildcard. Production lists only the AI news job's configuration, state and
   editions, which hold channel IDs, public articles and delivery receipts. `R/runtime/ai-news/backups`
   holds gateway configuration backups and stays protected. Code before this key rejects it, so
   remove it from the live configuration before reverting the plugin. See
