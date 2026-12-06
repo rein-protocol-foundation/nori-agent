@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHostGuard, readBlockReason } from '../plugins/rein-host-guard/guard.mjs';
@@ -461,4 +461,15 @@ test('credential glob exceptions cover only the listed job state', async () => {
     `${app}/runtime/ai-news/*`, `${app}/runtime/./ai-news`, '/srv/elsewhere/state'])
     assert.throws(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'],
       readProtection: { credentials: { globs: [`${app}/runtime/**/*.json`], globExceptPaths: [entry] } } }), /globExceptPaths/, entry);
+  // A symlinked entry that resolves to the glob directory (or outside it) is rejected too.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'guard-except-')));
+  try {
+    mkdirSync(join(root, 'runtime', 'job'), { recursive: true });
+    symlinkSync(join(root, 'runtime'), join(root, 'runtime', 'job', 'state'));
+    assert.throws(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'], readProtection: { credentials: {
+      globs: [`${root}/runtime/**/*.json`], globExceptPaths: [`${root}/runtime/job/state`] } } }), /globExceptPaths/);
+    mkdirSync(join(root, 'runtime', 'job', 'editions'));
+    assert.doesNotThrow(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'], readProtection: { credentials: {
+      globs: [`${root}/runtime/**/*.json`], globExceptPaths: [`${root}/runtime/job/editions`] } } }));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

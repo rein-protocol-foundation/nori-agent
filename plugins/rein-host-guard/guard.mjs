@@ -298,7 +298,9 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
     if (WILDCARD.test(value) || path.normalize(value) !== value || value.endsWith('/') ||
         !globs.some(glob => {
           const root = glob.split(WILDCARD)[0].replace(/\/[^/]*$/, '') || '/';
-          return value !== root && inside(value, root);
+          // Matching uses resolved paths, so a symlinked entry must also resolve inside the root.
+          const [real, realRoot] = [canonical(value), canonical(root)];
+          return value !== root && inside(value, root) && real !== realRoot && inside(real, realRoot);
         }))
       throw new Error(`rein-host-guard: globExceptPaths entry must be a literal path inside a glob directory: ${value}`);
   }
