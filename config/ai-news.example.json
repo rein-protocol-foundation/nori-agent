@@ -3,7 +3,7 @@
   "nodeExecutable": "/home/ubuntu/rein-agent/.toolchain/node_modules/node/bin/node",
   "launchers": {
     "slack": "/home/ubuntu/rein-agent/runtime/oci-deploy/slack.mjs",
-    "discord": "/home/ubuntu/rein-agent/runtime/discord-catalog-prod/run.mjs"
+    "discord": "/home/ubuntu/rein-agent/runtime/oci-deploy/slack.mjs"
   },
   "targets": {
     "slack": "channel:REPLACE_WITH_SLACK_CHANNEL_ID",

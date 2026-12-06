@@ -617,5 +617,111 @@ class EvidenceTests(unittest.TestCase):
                 news.evidence(value, value["candidates"][0]["id"], fetcher=lambda _: body)
 
 
+
+def reader(calls, visible, by_id=None, returncode=0):
+    """Native `message read`: list reads show `visible`; ID reads show the ID when in `by_id`."""
+    def run(command, **kwargs):
+        calls.append(command)
+        platform = command[command.index("--channel") + 1]
+        if "--message-id" in command:
+            wanted = command[command.index("--message-id") + 1]
+            ids = [wanted] if wanted in (by_id or set()) else []
+        else:
+            ids = sorted(visible)
+        key = "ts" if platform == "slack" else "id"
+        result = {"action": "read", "channel": platform, "dryRun": False,
+                  "payload": {"ok": True, "messages": [{key: value} for value in ids]}}
+        return subprocess.CompletedProcess(command, returncode, "plugin boot log\n" + json.dumps(result, indent=2), "")
+    return run
+
+
+class VerificationTests(unittest.TestCase):
+    CHECK = NOW + timedelta(minutes=30)
+
+    def published(self, directory):
+        value = snapshot(4)
+        cfg = config(directory)
+        self.assertEqual(news.publish(cfg, value, draft(value), send=True, runner=sender([]))["status"], "sent")
+        ledger = news.read_json(Path(directory) / "delivery" / (value["editionId"] + ".json"))
+        ids = {entry["receipt"]["messageId"] for entry in ledger["chunks"].values()}
+        return cfg, ledger, ids
+
+    def test_confirms_ledger_and_reads_back_every_message(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg, ledger, ids = self.published(directory)
+            calls = []
+            result = news.verify_delivery(cfg, "daily", self.CHECK, runner=reader(calls, ids | {"other"}))
+            self.assertEqual(result["status"], "delivered")
+            self.assertEqual(result["editionId"], "daily-2026-11-16")
+            per_platform = len(ledger["chunks"]) // 2
+            self.assertEqual(result["platforms"]["slack"], {"messages": per_platform, "readBack": per_platform})
+            self.assertEqual([call[call.index("--channel") + 1] for call in calls], ["slack", "discord"])
+            self.assertTrue(all(call[2:4] == ["message", "read"] and "--send" not in call for call in calls))
+            self.assertEqual(calls[0][calls[0].index("--target") + 1], cfg["targets"]["slack"])
+
+    def test_missing_ledger_or_unfinished_chunks_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(news.NewsError, "daily-2026-11-16 没有投递账本"):
+                news.verify_delivery(config(directory), "daily", self.CHECK, runner=reader([], set()))
+            cfg, ledger, ids = self.published(directory)
+            path = Path(directory) / "delivery" / "daily-2026-11-16.json"
+            for status in ("intent", "uncertain"):
+                changed = json.loads(json.dumps(ledger))
+                changed["chunks"]["discord:en:0"] = {"status": status, "at": "2026-11-16T17:01:00Z"}
+                news.write_json(path, changed)
+                with self.subTest(status=status), self.assertRaisesRegex(news.NewsError, "discord:en:0 状态为 " + status):
+                    news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids))
+            changed = json.loads(json.dumps(ledger))
+            del changed["chunks"]["slack:zh:0"]
+            news.write_json(path, changed)
+            with self.assertRaisesRegex(news.NewsError, "slack:zh:0 未发送"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids))
+            changed = json.loads(json.dumps(ledger))
+            changed["chunks"]["slack:zh:0"]["receipt"]["target"] = "channel:C999999999"
+            news.write_json(path, changed)
+            with self.assertRaisesRegex(news.NewsError, "slack:zh:0 回执无效"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids))
+            completed_legacy(directory, snapshot())
+            with self.assertRaisesRegex(news.NewsError, "旧版单语账本"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids))
+
+    def test_message_missing_from_channel_fails_after_id_lookup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg, ledger, ids = self.published(directory)
+            hidden = sorted(ids)[0]
+            calls = []
+            # An older message outside the recent page is found by its ID.
+            news.verify_delivery(cfg, "daily", self.CHECK, runner=reader(calls, ids - {hidden}, {hidden}))
+            self.assertTrue(any("--message-id" in call and hidden in call for call in calls))
+            with self.assertRaisesRegex(news.NewsError, "找不到 1/"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids - {hidden}))
+            with self.assertRaisesRegex(news.NewsError, "无法回读 slack"):
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids, returncode=1))
+            # Without readback only the ledger is checked; no channel is read.
+            calls = []
+            result = news.verify_delivery(cfg, "daily", self.CHECK, readback=False, runner=reader(calls, set()))
+            self.assertEqual((result["status"], calls), ("delivered", []))
+
+    def test_weekly_checks_this_mondays_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            monday = news.parse_date("2026-11-23T09:45:00-08:00")
+            with self.assertRaisesRegex(news.NewsError, "weekly-2026-11-23 没有投递账本"):
+                news.verify_delivery(config(directory), "weekly", monday, runner=reader([], set()))
+
+    def test_cli_failure_is_one_plain_alert_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            news.write_json(path, config(directory))
+            arguments = ["verify", "--config", str(path), "--edition", "daily", "--now", news.iso(self.CHECK), "--no-readback"]
+            with patch("sys.stderr") as stderr, patch("sys.stdout"):
+                self.assertEqual(news.main(arguments), 1)
+            written = "".join(call.args[0] for call in stderr.write.call_args_list)
+            self.assertEqual(written, "AI 新闻未确认送达：daily-2026-11-16 没有投递账本：定时任务没有完成发布\n")
+            self.published(directory)
+            with patch("sys.stdout") as stdout:
+                self.assertEqual(news.main(arguments), 0)
+            self.assertIn('"status": "delivered"', "".join(call.args[0] for call in stdout.write.call_args_list))
+
+
 if __name__ == "__main__":
     unittest.main()

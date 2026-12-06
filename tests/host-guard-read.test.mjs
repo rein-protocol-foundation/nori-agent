@@ -419,3 +419,39 @@ test('credential protection applies to exempt sessions too, while diagnostics st
   assert.equal(guard({ toolName: 'exec', params: { command: 'cat ~/.ssh/id_ed25519' } }, development), undefined);
   assert.equal(guard({ toolName: 'exec', params: { command: 'gh auth token' } }, development), undefined);
 });
+
+// A scheduled job's own state under runtime/ (AI news configuration, editions and ledgers) can be
+// carved out of the credential globs without exposing its sibling backups or named credentials.
+test('credential glob exceptions cover only the listed job state', async () => {
+  const { credentialBlockReason } = await import('../plugins/rein-host-guard/guard.mjs');
+  const news = `${app}/runtime/ai-news`;
+  const credentials = { paths: [`${app}/secrets`], globs: [`${app}/runtime/**/*.env`, `${app}/runtime/**/*.json`, `${app}/runtime/**/*.json.*`],
+    names: ['.env', 'openclaw.json', 'openclaw.json.*'],
+    globExceptPaths: [`${news}/config.json`, `${news}/state`, `${news}/editions`] };
+  const guard = createHostGuard({ defaultCwd: `${app}/workspace`, protectedPaths: ['/etc'], readProtection: { ...readProtection, credentials } });
+  const cron = { agentId: 'main', sessionKey: 'agent:main:cron:6c0222c1-192d-4679-8f1b-d29d506f1ccb:run:e05c1b32' };
+  const refused = result => result?.block === true && result.blockReason === credentialBlockReason;
+  const script = `python3 ${news}/skills/ai-news/scripts/news.py`;
+  for (const [toolName, params] of [
+    ['read', { path: `${news}/config.json` }], ['read', { path: `${news}/state/delivery/daily-2026-12-07.json` }],
+    ['read', { path: `${news}/state/snapshots/daily-2026-12-07-abc.json` }],
+    ['write', { path: `${news}/editions/daily-2026-12-07/draft.json` }],
+    ['exec', { command: `cat ${news}/editions/daily-2026-12-07/snapshot.json` }],
+    ['exec', { command: `${script} publish --config ${news}/config.json --snapshot ${news}/editions/daily-2026-12-07/snapshot.json --draft ${news}/editions/daily-2026-12-07/draft.json --send` }],
+    ['exec', { command: `cd ${news} && ${script} preview --snapshot editions/daily-2026-12-07/snapshot.json --draft editions/daily-2026-12-07/draft.json --output-dir editions/daily-2026-12-07/preview` }]])
+    assert.equal(guard({ toolName, params }, cron), undefined, `${toolName} ${JSON.stringify(params)}`);
+  for (const [toolName, params] of [
+    // Gateway configuration backups beside the job state stay credentials.
+    ['read', { path: `${news}/backups/20261116T112307Z/discord-catalog-prod.json` }],
+    ['read', { path: `${news}/backups/20261116T112307Z/openclaw.json` }],
+    ['exec', { command: `cat ${news}/state/../backups/20261116T112307Z/discord-catalog-prod.json` }],
+    // Names and fixed paths still apply inside an exception; the exception is not a prefix match.
+    ['read', { path: `${news}/state/.env` }], ['read', { path: `${news}/editions/openclaw.json.bak` }],
+    ['read', { path: `${news}/config.json.bak` }], ['read', { path: `${news}/state-copy/delivery.json` }],
+    // An exception is not walkable: tree walks there stay refused.
+    ['exec', { command: `grep -r token ${news}/state` }], ['exec', { command: `cat ${news}/editions/*/draft.json` }],
+    ['read', { path: `${app}/runtime/openclaw/openclaw.json.last-good` }]])
+    assert.ok(refused(guard({ toolName, params }, cron)), `${toolName} ${JSON.stringify(params)}`);
+  assert.throws(() => createHostGuard({ defaultCwd: '/w', protectedPaths: ['/etc'],
+    readProtection: { credentials: { globs: ['/r/**/*.json'], globExceptPaths: ['runtime/ai-news'] } } }), /absolute/);
+});

@@ -150,6 +150,23 @@ python3 scripts/news.py publish --config /absolute/private/config.json --snapsho
 再按现有运维权限核对具体消息 ID 后修复对应账本记录，保留原始账本备份。没有确认结果就保持阻止。
 只有返回 `status: sent` 才报告两个平台均已成功；`incomplete` 要如实说明待处理平台。
 
+## 送达检查
+
+`verify` 由独立的 command 定时任务在发刊之后运行，不经过模型。它按当前时间算出本期版次，
+确认账本里每个平台、每种语言的每条消息都是 `sent`，再用原生只读
+`message read --channel … --target … --json` 回读两个频道，核对每个已记录的消息 ID 仍在频道中
+（最近 100 条里没有的，再按 `--message-id` 单独查）。它不发送、不修改账本，也不读取凭据。
+
+```sh
+python3 scripts/news.py verify --config /absolute/private/config.json --edition daily
+python3 scripts/news.py verify --config /absolute/private/config.json --edition weekly
+```
+
+确认送达时输出 `status: delivered` 并退出 0。没有账本、有未完成或不确定的消息、回执与配置的频道不符，
+或频道里找不到已记录的消息时，向 stderr 输出一行 `AI 新闻未确认送达：…` 并退出 1，由原生 Cron
+失败告警转发到告警频道。`--no-readback` 只核对账本；`--now` 仅用于核对过去的版次。
+检查失败不会触发重发；按上文先核对频道历史再处理。
+
 ## 已发中文旧刊的英文补发
 
 新刊只接受 `schemaVersion: 2`，不会再发旧式中文或带页码的卡片。既有旧刊的正常 `publish`

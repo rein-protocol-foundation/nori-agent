@@ -138,9 +138,18 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
     "names": [".env", ".env.local", ".env.production", "SECRETs.md", "providers.json", "logins.json",
       "auth-profiles.json", "caller-keys.json", "openclaw.json", "openclaw.json.*"],
     "walkablePaths": ["R/runtime/openclaw/logs", "R/runtime/openclaw/media", "R/runtime/seo",
-      "R/runtime/openclaw/skills", "R/runtime/openclaw/plugin-skills"]
+      "R/runtime/openclaw/skills", "R/runtime/openclaw/plugin-skills"],
+    "globExceptPaths": ["R/runtime/ai-news/config.json", "R/runtime/ai-news/state", "R/runtime/ai-news/editions"]
   }
   ```
+
+  `globExceptPaths` (December 6, 2026) lists absolute files or directories that the `globs` do
+  not cover. Fixed `paths` and `names` still apply inside them, and they are not walkable unless
+  also listed in `walkablePaths`. Production lists only the AI news job's configuration, state and
+  editions, which hold channel IDs, public articles and delivery receipts. `R/runtime/ai-news/backups`
+  holds gateway configuration backups and stays protected. Code before this key rejects it, so
+  remove it from the live configuration before reverting the plugin. See
+  [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check).
 
   Runtime JSON is covered by pattern, not by name: the gateway configuration holds
   `gateway.auth.token`, and its many backups, candidates and validation copies carry the same values.

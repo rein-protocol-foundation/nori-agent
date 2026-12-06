@@ -907,6 +907,86 @@ def publish_translation(config, snapshot, draft, send=False, runner=subprocess.r
         return _deliver(config, english, path, binding, "legacy-english-supplement", runner)
 
 
+def _native_read(config, platform, extra, runner):
+    command = [config["nodeExecutable"], config["launchers"][platform], "message", "read",
+               "--channel", platform, "--target", config["targets"][platform], *extra, "--json"]
+    completed = runner(command, capture_output=True, text=True, timeout=90, check=False)
+    if completed.returncode != 0:
+        raise NewsError(platform + " channel read failed")
+    result = final_json(completed.stdout)
+    payload = result.get("payload")
+    if result.get("action") != "read" or not isinstance(payload, dict) or payload.get("ok") is not True:
+        raise NewsError(platform + " channel read was not confirmed")
+    found = set()
+    for message in payload.get("messages") or []:
+        if isinstance(message, dict):
+            found.update(str(message[key]) for key in ("id", "ts", "messageId") if message.get(key))
+    return found
+
+
+def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angeles", readback=True,
+                    runner=subprocess.run):
+    """Confirm the current edition was published to every configured channel; raise otherwise."""
+    validate_config(config)
+    edition_id = edition_window(edition, now or datetime.now(UTC), timezone_name)["editionId"]
+    path = Path(config["stateDirectory"]) / "delivery" / (edition_id + ".json")
+    if not path.exists():
+        raise NewsError(edition_id + " 没有投递账本：定时任务没有完成发布")
+    ledger = read_json(path)
+    if "schemaVersion" not in ledger:
+        raise NewsError(edition_id + " 是旧版单语账本，不能用这个检查核对")
+    binding = ledger.get("binding") or {}
+    languages = (binding.get("messages") or {}).get("languages")
+    if (ledger.get("schemaVersion") != 2 or ledger.get("kind") != "bilingual"
+            or not isinstance(languages, list) or not languages):
+        raise NewsError(edition_id + " 的投递账本格式不对，需要人工核对")
+    chunks = ledger.get("chunks") or {}
+    expected = {}
+    for platform in ("slack", "discord"):
+        counters, keys = {}, []
+        for language in languages:
+            keys.append(platform + ":" + language + ":" + str(counters.get(language, 0)))
+            counters[language] = counters.get(language, 0) + 1
+        expected[platform] = keys
+    problems, receipts = [], {}
+    for platform, keys in expected.items():
+        target = (binding.get("targets") or {}).get(platform)
+        ids = []
+        for key in keys:
+            entry = chunks.get(key)
+            receipt = (entry or {}).get("receipt") or {}
+            if not entry:
+                problems.append(key + " 未发送")
+            elif entry.get("status") != "sent":
+                problems.append(key + " 状态为 " + str(entry.get("status")) + "，需要对账")
+            elif (receipt.get("channel") != platform or receipt.get("target") != target
+                    or not isinstance(receipt.get("messageId"), str) or not receipt["messageId"].strip()):
+                problems.append(key + " 回执无效")
+            else:
+                ids.append(receipt["messageId"].strip())
+        if target != config["targets"][platform]:
+            problems.append(platform + " 账本目标与当前配置不一致")
+        receipts[platform] = ids
+    if problems:
+        raise NewsError(edition_id + " 投递不完整：" + "；".join(problems[:6])
+                        + ("" if len(problems) <= 6 else "；另有 %d 项" % (len(problems) - 6)))
+    platforms = {}
+    for platform, ids in receipts.items():
+        found = set()
+        if readback:
+            try:
+                found = _native_read(config, platform, ["--limit", "100"], runner)
+                for message_id in [value for value in ids if value not in found]:
+                    found |= _native_read(config, platform, ["--message-id", message_id], runner)
+            except (NewsError, OSError, subprocess.SubprocessError) as exc:
+                raise NewsError(edition_id + " 无法回读 " + platform + " 频道：" + str(exc)) from exc
+            missing = [value for value in ids if value not in found]
+            if missing:
+                raise NewsError(edition_id + " 在 " + platform + " 频道找不到 %d/%d 条已记录的消息" % (len(missing), len(ids)))
+        platforms[platform] = {"messages": len(ids), "readBack": len(ids) if readback else 0}
+    return {"editionId": edition_id, "status": "delivered", "platforms": platforms, "ledger": str(path)}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -918,6 +998,12 @@ def main(argv=None):
     article = commands.add_parser("evidence")
     article.add_argument("--snapshot", required=True)
     article.add_argument("--id", required=True)
+    check = commands.add_parser("verify")
+    check.add_argument("--config", required=True)
+    check.add_argument("--edition", choices=("daily", "weekly"), required=True)
+    check.add_argument("--timezone", default="America/Los_Angeles")
+    check.add_argument("--now", help="timezone-aware ISO timestamp; checks of past editions only")
+    check.add_argument("--no-readback", action="store_true", help="check the ledger without reading the channels")
     for name in ("preview", "publish", "publish-translation"):
         sub = commands.add_parser(name)
         sub.add_argument("--snapshot", required=True)
@@ -936,6 +1022,10 @@ def main(argv=None):
                       "candidates": len(snapshot["candidates"]), "sources": snapshot["sources"]}
         elif args.command == "evidence":
             result = evidence(read_json(args.snapshot), args.id)
+        elif args.command == "verify":
+            result = verify_delivery(read_json(args.config), args.edition,
+                                     parse_date(args.now) if args.now else None, args.timezone,
+                                     not args.no_readback)
         elif args.command == "preview":
             result = preview(read_json(args.snapshot), read_json(args.draft), args.output_dir)
         else:
@@ -944,7 +1034,11 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 1 if result.get("status") == "incomplete" else 0
     except (NewsError, OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
-        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        if args.command == "verify":
+            # The native Cron failure alert shows this line as the cause.
+            print("AI 新闻未确认送达：" + str(exc), file=sys.stderr)
+        else:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
 
 

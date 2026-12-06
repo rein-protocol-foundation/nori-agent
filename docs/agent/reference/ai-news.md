@@ -245,3 +245,74 @@ and rendering rehearsal, separate from the authorized real English supplements.
 Merge/rollout evidence is tracked in [PR #100](https://github.com/rein-protocol-foundation/nori-agent/pull/100).
 The next clock-triggered bilingual edition has not run yet; November 16's original scheduled daily and weekly
 suppression evidence above remain the clock-triggered acceptance evidence.
+
+
+## December 2026 outage and delivery check
+
+Task NORI-AI-NEWS, owner Claude Opus 5.5. All times America/Los_Angeles (PST).
+
+The last delivered editions were the November 30 daily and weekly. From December 1 every daily
+run ended without sending, while native Cron recorded each run as `ok`, so no failure alert
+fired. Three independent changes broke the job; none came from the news skill.
+
+| Cause | Since | Effect on the job |
+| --- | --- | --- |
+| rein-router per-run budget (#294) with `main` at 30 tool calls, 1.5M prompt tokens and an exec/read streak of 20 | Nov 30, 20:42 | Successful runs used 21–33 tool calls and 0.40–1.12M prompt tokens. After #280 moved `general` from Bailian to Gemini, the model ran every step through `exec`, and the streak hit 20 before drafting. |
+| rein-host-guard credential globs (#396) include `runtime/**/*.json` in every session | Dec 2 | The job's `config.json`, snapshots, drafts and ledgers all match, so reads and `publish --config …` are refused. |
+| OpenClaw 2026.11.13 (#317); the retired standalone Discord profile was never migrated | Dec 1 | The configured Discord launcher (`runtime/discord-catalog-prod/run.mjs`) fails with `Cannot load device identity`. Discord has been served by the shared gateway since November 17. |
+
+The agent turns ended with an ordinary reply ("what I completed, what is unfinished"), which
+native Cron treats as success. The jobs have no fixed model; they follow the `general` route.
+
+### Fix
+
+- **Discord launcher.** `config.json` sends Discord through the shared gateway launcher
+  `runtime/oci-deploy/slack.mjs`, the same one used for Slack. Native `message read` and `send`
+  reach the existing Discord account through it. Earlier ledgers stay bound to their original
+  launcher and are never re-sent.
+- **Run budget.** `main` returns to 80 tool calls and 4M prompt tokens, with an exec/read streak
+  of 40. The two news jobs get their own session-prefix overrides
+  (`agent:main:cron:<job-id>`): 120 tool calls, 6M prompt tokens, no streak limit. That is about
+  four times the largest observed run.
+- **Credential exception.** rein-host-guard's `credentials` block accepts `globExceptPaths`:
+  absolute files or directories that the globs do not cover. Fixed `paths` and `names` still
+  apply inside them, and they are not walkable. Production lists only the job's
+  `config.json`, `state` and `editions`. `runtime/ai-news/backups` holds gateway configuration
+  backups and stays protected. The config contains channel IDs and launcher paths, no secrets.
+- **Delivery check.** `news.py verify` confirms that every chunk of the current edition is
+  `sent` in the ledger, then reads both channels back with native `message read` and finds every
+  recorded message ID. Two native command jobs run it after publication, with no model and no
+  host-guard exposure:
+
+  | Job | Schedule | Checks |
+  | --- | --- | --- |
+  | `nori-ai-news-daily-check` | Every day 09:30 | `--edition daily` |
+  | `nori-ai-news-weekly-check` | Mondays 09:45 | `--edition weekly` |
+
+  The weekly check runs at 09:45 because the weekly job starts at 09:15 with a 900-second
+  limit. A failed check exits 1 with one line, `AI 新闻未确认送达：…`, and the inherited
+  `cron.failureAlert` posts it to `#nori-alerts`. A check never sends or repairs anything.
+
+Native CLI, from `/home/ubuntu/rein-agent` (declaration keys converge on re-run):
+
+```sh
+.toolchain/node_modules/node/bin/node runtime/oci-deploy/slack.mjs cron add \
+  --declaration-key nori-ai-news-daily-check-v1 \
+  --name nori-ai-news-daily-check --agent main --session isolated \
+  --description 'NORI-AI-NEWS: confirm the daily edition reached Slack and Discord; alert otherwise' \
+  --cron '30 9 * * *' --tz America/Los_Angeles --exact \
+  --command-argv '["python3","/home/ubuntu/rein-agent/runtime/ai-news/skills/ai-news/scripts/news.py","verify","--config","/home/ubuntu/rein-agent/runtime/ai-news/config.json","--edition","daily"]' \
+  --command-cwd /home/ubuntu/rein-agent/runtime/ai-news \
+  --timeout-seconds 300 --no-output-timeout-seconds 300 --output-max-bytes 4096 \
+  --no-deliver
+```
+
+The weekly job uses `nori-ai-news-weekly-check-v1`, `--cron '45 9 * * 1'` and `--edition weekly`.
+Disable either check with `cron disable <job-id>`; the news jobs are unaffected.
+
+### Rollback
+
+Remove `globExceptPaths` from the live configuration before reverting the host-guard code,
+because older code rejects the key. Restoring the earlier run budget needs only the backed-up
+configuration and a planned restart. Restoring the old Discord launcher would fail again until
+that profile is migrated, so keep the shared launcher.

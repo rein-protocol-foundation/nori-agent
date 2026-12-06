@@ -134,7 +134,12 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   `/etc/nori-codex-development`、`/var/lib/nori-updater/config-backups`；路径模式 `R/runtime/**/*.env`、`R/runtime/**/*.key`、
   `R/runtime/**/*.json`、`R/runtime/**/*.json.*`、`R/runtime/**/*.sqlite*`；文件名 `.env`、`.env.local`、`.env.production`、
   `SECRETs.md`、`providers.json`、`logins.json`、`auth-profiles.json`、`caller-keys.json`、`openclaw.json`、`openclaw.json.*`；
-  可遍历目录 `R/runtime/openclaw/{logs,media,skills,plugin-skills}`、`R/runtime/seo`。运行时 JSON 按模式而非文件名保护：
+  可遍历目录 `R/runtime/openclaw/{logs,media,skills,plugin-skills}`、`R/runtime/seo`；路径模式例外（`globExceptPaths`，
+  2026-12-06 起）`R/runtime/ai-news/config.json`、`R/runtime/ai-news/state`、`R/runtime/ai-news/editions`。例外只让
+  `globs` 不再覆盖这些文件或目录，其中的固定目录和文件名仍受保护，也不能遍历（除非同时列入 `walkablePaths`）。
+  AI 新闻的配置、状态和版次只含频道 ID、公开文章和投递回执；`R/runtime/ai-news/backups` 里有网关配置备份，
+  仍受保护。旧版插件不认识这个字段，回滚代码前先从线上配置删除。详见
+  [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)。运行时 JSON 按模式而非文件名保护：
   网关配置含 `gateway.auth.token`，其大量备份、候选和校验副本含相同值；状态与 agent SQLite 含 secret store 与
   auth profile。日志、媒体和技能在豁免会话中仍可读、可遍历；原生诊断（`rein_self_status`、`rein_task cron_diagnosis`、
   调度器 list/status）不受影响。`git push`（使用已配置的 SSH key）、`gh pr create` 等不在命令中写出凭据的操作不受影响；

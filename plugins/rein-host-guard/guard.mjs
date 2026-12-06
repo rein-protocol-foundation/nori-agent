@@ -276,10 +276,10 @@ const spellings = text => {
 const strings = value => typeof value === 'string' ? [value]
   : Array.isArray(value) ? value.flatMap(strings) : [];
 
-export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true) {
+export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], globExceptPaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true) {
   // The credential guard (journal=false) also refuses commands that print a stored credential.
   const dumps = text => dumpsEnvironment(text, journal) || (!journal && printsCredential(text));
-  for (const value of [...paths, ...globs, ...walkablePaths])
+  for (const value of [...paths, ...globs, ...walkablePaths, ...globExceptPaths])
     if (!path.isAbsolute(value)) throw new Error(`rein-host-guard: readProtection path must be absolute: ${value}`);
   if (names.some(name => name.includes('/'))) throw new Error('rein-host-guard: readProtection names are basenames');
   const pathGlobs = globMatcher(globs);
@@ -289,6 +289,9 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
   // except under explicitly walkable directories such as inbound media.
   const globRoots = globs.map(glob => canonical(glob.split(WILDCARD)[0].replace(/\/[^/]*$/, '') || '/'));
   const walkable = walkablePaths.map(canonical);
+  // Directories whose files the globs do not cover, such as a scheduled job's own state.
+  // `paths` and `names` still apply inside them; walking them needs walkablePaths as well.
+  const globExcept = globExceptPaths.map(canonical);
   const exempt = exemptSessionKeys.map(key => String(key).trim().toLowerCase()).filter(Boolean);
   const homeDir = home ?? process.env.HOME ?? '';
   const isExempt = sessionKey => {
@@ -319,7 +322,8 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
     const protectedTarget = (absolute, walk) => {
       if (pathTooLarge(absolute)) return false;
       const target = canon(absolute);
-      if (roots.some(root => inside(target, root)) || pathGlobs.test(target)) return true;
+      if (roots.some(root => inside(target, root)) ||
+          (pathGlobs.test(target) && !globExcept.some(root => inside(target, root)))) return true;
       if (!walk) return false;
       if (roots.some(root => inside(root, target)) || globRoots.some(root => inside(root, target))) return true;
       return globRoots.some(root => inside(target, root)) && !walkable.some(root => inside(target, root));
