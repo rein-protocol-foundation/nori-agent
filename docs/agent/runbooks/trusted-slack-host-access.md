@@ -110,8 +110,8 @@ Production policy (inside `plugins.entries["rein-host-guard"].config`, next to t
     "openclaw*.sqlite*", "openclaw.json", "openclaw.json.*"
   ],
   "walkablePaths": [
-    "R/runtime/openclaw/media", "R/runtime/seo", "R/runtime/openclaw/skills",
-    "R/runtime/openclaw/plugin-skills"
+    "R/runtime/openclaw/media", "R/runtime/openclaw/skills", "R/runtime/openclaw/plugin-skills",
+    "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/ai-news"
   ]
 }
 ```
@@ -138,10 +138,10 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
       "R/runtime/**/*.sqlite*"],
     "names": [".env", ".env.local", ".env.production", "SECRETs.md", "providers.json", "logins.json",
       "auth-profiles.json", "caller-keys.json", "openclaw.json", "openclaw.json.*"],
-    "walkablePaths": ["R/runtime/openclaw/logs", "R/runtime/openclaw/media", "R/runtime/seo",
-      "R/runtime/openclaw/skills", "R/runtime/openclaw/plugin-skills"],
+    "walkablePaths": ["R/runtime/openclaw/logs", "R/runtime/openclaw/media", "R/runtime/openclaw/skills",
+      "R/runtime/openclaw/plugin-skills", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/ai-news"],
     "globExceptPaths": ["R/runtime/ai-news/config.json", "R/runtime/ai-news/state", "R/runtime/ai-news/editions",
-      "R/runtime/seo/config.json", "R/runtime/seo/reports"]
+      "R/runtime/seo/config.json", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/seo/jobs.json"]
   }
   ```
 
@@ -152,8 +152,14 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   directory; the guard refuses to load with `/`, the glob directory itself, `..` or a wildcard. Production lists only the AI news job's configuration, state and
   editions, which hold channel IDs, public articles and delivery receipts, and the SEO weekly
   review's config locator and collected Search Console reports (owner decision, December 6).
-  `R/runtime/ai-news/backups` holds gateway configuration backups, and `R/runtime/seo` holds
-  `google-service-account.json` and `bing-api-key.txt`; all of these stay protected. Code before this key rejects it, so
+  `R/runtime/seo` holds `google-service-account.json` and `bing-api-key.txt`, which stay protected;
+  that is why only its `reports` and `reviews` subdirectories are walkable (December 7). Until then
+  `R/runtime/seo` itself was walkable, so a wildcard such as `cat R/runtime/seo/*` reached both keys.
+  `R/runtime/ai-news` is walkable as a whole (December 7): the job runs inline Python from that
+  directory, and the guard reads any `[...]` in it as a wildcard walk. Its two gateway configuration
+  backups moved to `/var/lib/nori-updater/config-backups/ai-news-backups-20261116T112307Z`.
+  Never keep a credential in a walkable directory; `scripts/check-cron-access.mjs` fails if one is
+  there (see "Scheduled jobs" below). Code before this key rejects it, so
   remove it from the live configuration before reverting the plugin. See
   [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check).
 
@@ -301,6 +307,34 @@ A subsequent independent configuration change enabled rein-router and rein-magpi
 the PR follow-up verified this and preserves it. Model routing is not the permission boundary.
 Do not treat model routing or AGENTS prose alone as filesystem isolation.
 
+
+### Scheduled jobs
+
+Cron `agentTurn` jobs run in non-exempt sessions (`agent:<agent>:cron:<job id>`), so both read
+boundaries and the run budget apply to them. A refusal there has no reader: the model writes a
+summary, the run ends `ok`, and no failure alert fires. From December 1 to 6, 2026 that stopped AI
+news for a week (see [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check)).
+Two checks now keep it from happening silently:
+
+- **Pre-check before the jobs run.** `scripts/check-cron-access.mjs` is a read-only command job
+  (`nori-cron-access-precheck`, 06:45 America/Los_Angeles daily). For every enabled `agentTurn`
+  job it replays the tool calls of its last runs (default: 3 runs in 8 days) against the live
+  guard configuration and run budget, and it lists credential files in directories walkable for
+  both guards. Any call the current rules refuse, a run at or over its current budget, or an
+  exposed credential exits 1, and the native failure alert reaches #nori-alerts. Use of 75% of a
+  limit is printed as `warn`. Run it by hand after every guard or budget change, and on a
+  candidate before installing it:
+  `node scripts/check-cron-access.mjs --config <candidate openclaw.json> --days 14 --runs 6`.
+- **Alert during a run.** rein-host-guard and rein-router log one `rein_cron_blocked` line per
+  refusal or budget stop in a cron session, with the job ID, tool and rule but no arguments. The
+  independent Cron monitor (`deploy/nori-cron-monitor.py`, `blockJournal` in
+  `/etc/nori-cron-monitor.json`) reads these from the `nori-slack.service` journal every minute
+  and posts one "定时任务被规则拦下" notice per job and 30 minutes to #nori-alerts.
+
+When a new scheduled job needs files under `runtime/`, give its JSON state a `globExceptPaths`
+entry, make its working directory walkable only if nothing protected lives there, and give it a
+session budget (`runBudget.sessions["agent:main:cron:<job id>"]`). The AI news and SEO weekly
+jobs have 120 tool calls, 6M prompt tokens and no exec/read streak limit. Then run the pre-check.
 
 ## Channel boundaries
 

@@ -89,5 +89,99 @@ class MonitorTests(unittest.TestCase):
                 monitor.collect({'database': str(path.parent / 'missing')}, 0)
 
 
+JOB = '6c0222c1-192d-4679-8f1b-d29d506f1ccb'
+
+
+def entry(cursor, at_ms, message):
+    return {'__CURSOR': cursor, '__REALTIME_TIMESTAMP': str(at_ms * 1000), 'MESSAGE': message}
+
+
+def blocked(**fields):
+    return '2026-12-07T17:01:49Z [plugins] rein_cron_blocked ' + json.dumps(fields)
+
+
+class BlockJournalTests(unittest.TestCase):
+    def state(self):
+        return {'cursors': {}, 'incidents': {}, 'outbox': [], 'journal': {'cursor': '', 'sinceMs': 0}}
+
+    def test_one_notice_per_run_with_rules_and_cursor(self):
+        state = self.state()
+        now = int(monitor.time.time() * 1000)
+        monitor.advance_blocks(state, 'slack', [
+            entry('c1', now, 'unrelated gateway line'),
+            entry('c2', now, blocked(source='host-guard', agentId='main', jobId=JOB, tool='read', rule='credential')),
+            entry('c3', now + 1, blocked(source='host-guard', agentId='main', jobId=JOB, tool='exec', rule='credential')),
+            entry('c4', now + 2, blocked(source='run-budget', agentId='main', jobId=JOB, rule='exec-read-streak')),
+        ], {JOB: 'nori-ai-news-daily'})
+        self.assertEqual(state['journal']['cursor'], 'c4')
+        self.assertEqual(len(state['outbox']), 1)
+        notice = state['outbox'][0]
+        self.assertIn('定时任务被规则拦下', notice['text'])
+        self.assertIn('nori-ai-news-daily', notice['text'])
+        self.assertIn('凭据保护、运行预算：连续 exec/read 次数 · 3 次', notice['text'])
+        self.assertIn('read、exec', json.dumps(notice['blocks'], ensure_ascii=False))
+        # The same run keeps logging within the cooldown: no second notice.
+        monitor.advance_blocks(state, 'slack', [
+            entry('c5', now + 60_000, blocked(source='host-guard', jobId=JOB, tool='read', rule='runtime-read'))], {})
+        self.assertEqual(len(state['outbox']), 1)
+        # The next day's run alerts again.
+        monitor.advance_blocks(state, 'slack', [
+            entry('c6', now + 3600_000, blocked(source='host-guard', jobId=JOB, tool='read', rule='runtime-read'))], {})
+        self.assertEqual(len(state['outbox']), 2)
+        self.assertIn('运行时读取保护', state['outbox'][1]['text'])
+
+    def test_malformed_or_foreign_lines_are_ignored(self):
+        state = self.state()
+        monitor.advance_blocks(state, 'slack', [
+            entry('c1', 1, 'rein_cron_blocked not-json'),
+            entry('c2', 1, blocked(source='host-guard', jobId='../../etc', rule='credential')),
+            entry('c3', 1, 'rein_router_run_budget {"event":"exhausted"}'),
+            {'__CURSOR': 'c4', 'MESSAGE': [0xff, 0xfe]},
+        ], {})
+        self.assertEqual(state['outbox'], [])
+        self.assertEqual(state['journal']['cursor'], 'c4')
+
+    def test_untrusted_fields_stay_plain(self):
+        state = self.state()
+        monitor.advance_blocks(state, 'slack', [entry('c1', 1, blocked(
+            source='host-guard', jobId=JOB, tool='<!channel> `x`', rule='nope'))], {JOB: 'TEST-<!here>'})
+        text = json.dumps(state['outbox'][0]['blocks'], ensure_ascii=False)
+        self.assertIn('其他规则', text)
+        self.assertNotIn('<!channel>', text)
+        self.assertEqual(state['outbox'][0]['blocks'][1]['text']['type'], 'plain_text')
+
+    def test_journal_reader_uses_cursor_then_since(self):
+        calls = []
+        class Result:
+            stdout = json.dumps(entry('c9', 5, 'x')) + '\nnot json\n'
+        def runner(args, **kwargs):
+            calls.append(args)
+            return Result()
+        entries = monitor.read_journal('nori-slack.service', {'cursor': '', 'sinceMs': 1796600000000}, runner)
+        self.assertEqual(len(entries), 1)
+        self.assertIn('@1796600000', calls[0])
+        monitor.read_journal('nori-slack.service', {'cursor': 'c9', 'sinceMs': 0}, runner)
+        self.assertEqual(calls[1][-2:], ['--after-cursor', 'c9'])
+
+    def test_journal_failure_keeps_receipt_alerts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / 'runtime.sqlite'
+            db = sqlite3.connect(database)
+            db.executescript('''CREATE TABLE cron_jobs(store_key,job_id,name);
+                CREATE TABLE cron_run_receipts(receipt_id,store_key,job_id,status,finished_at_ms);''')
+            db.close()
+            config = {'stateDirectory': folder, 'profiles': [{'name': 'slack', 'database': str(database)}],
+                      'blockJournal': {'unit': 'missing.service', 'profile': 'slack'}}
+            original = monitor.read_journal
+            monitor.read_journal = lambda *args: (_ for _ in ()).throw(OSError('no journal'))
+            try:
+                monitor.run(config)
+            finally:
+                monitor.read_journal = original
+            state = json.loads((Path(folder) / 'state.json').read_text())
+            self.assertEqual(state['journal']['cursor'], '')
+            self.assertIn('slack', state['cursors'])
+
+
 if __name__ == '__main__':
     unittest.main()

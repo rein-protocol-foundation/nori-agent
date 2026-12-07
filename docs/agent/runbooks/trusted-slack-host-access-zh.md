@@ -134,14 +134,19 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   `/etc/nori-codex-development`、`/var/lib/nori-updater/config-backups`、`R/runtime/seo/bing-api-key.txt`（12 月 6 日补上）；路径模式 `R/runtime/**/*.env`、`R/runtime/**/*.key`、
   `R/runtime/**/*.json`、`R/runtime/**/*.json.*`、`R/runtime/**/*.sqlite*`；文件名 `.env`、`.env.local`、`.env.production`、
   `SECRETs.md`、`providers.json`、`logins.json`、`auth-profiles.json`、`caller-keys.json`、`openclaw.json`、`openclaw.json.*`；
-  可遍历目录 `R/runtime/openclaw/{logs,media,skills,plugin-skills}`、`R/runtime/seo`；路径模式例外（`globExceptPaths`，
-  2026-12-06 起）`R/runtime/ai-news/config.json`、`R/runtime/ai-news/state`、`R/runtime/ai-news/editions`、`R/runtime/seo/config.json`、
-  `R/runtime/seo/reports`（SEO 周报的配置定位文件和 Search Console 采集报告，12 月 6 日负责人决定）。例外只让
+  可遍历目录 `R/runtime/openclaw/{logs,media,skills,plugin-skills}`、`R/runtime/seo/reports`、`R/runtime/seo/reviews`、
+  `R/runtime/ai-news`；路径模式例外（`globExceptPaths`，2026-12-06 起）`R/runtime/ai-news/config.json`、`R/runtime/ai-news/state`、
+  `R/runtime/ai-news/editions`、`R/runtime/seo/config.json`、`R/runtime/seo/reports`、`R/runtime/seo/reviews`、`R/runtime/seo/jobs.json`
+  （SEO 周报的配置定位文件、Search Console 采集报告和周报复核，12 月 6–7 日负责人决定）。例外只让
   `globs` 不再覆盖这个 `.json` 文件或目录下的 `.json` 文件；其中其他匹配路径模式的文件（`.env`、`.key`、`.sqlite`、
   `.json.*`）、固定目录和文件名仍受保护，也不能遍历（除非同时列入 `walkablePaths`）。每一项必须是规范的字面路径，
   且严格位于某个路径模式的固定目录之内；写成 `/`、该目录本身、带 `..` 或通配符时护栏拒绝加载。
-  AI 新闻的配置、状态和版次只含频道 ID、公开文章和投递回执；`R/runtime/ai-news/backups` 里有网关配置备份，
-  `R/runtime/seo` 里有 `google-service-account.json` 和 `bing-api-key.txt`，都仍受保护。旧版插件不认识这个字段，回滚代码前先从线上配置删除。详见
+  AI 新闻的配置、状态和版次只含频道 ID、公开文章和投递回执。`R/runtime/seo` 里有 `google-service-account.json`
+  和 `bing-api-key.txt`，仍受保护，所以 12 月 7 日起只有它的 `reports`、`reviews` 子目录可遍历；此前 `R/runtime/seo`
+  整体可遍历，`cat R/runtime/seo/*` 这类通配符可以读到两个密钥。`R/runtime/ai-news` 12 月 7 日起整体可遍历：任务在
+  该目录运行内联 Python，护栏会把其中的 `[...]` 当成通配符遍历；原来放在其中的两份网关配置备份已移到
+  `/var/lib/nori-updater/config-backups/ai-news-backups-20261116T112307Z`。可遍历目录里不得存放凭据，
+  `scripts/check-cron-access.mjs` 发现即失败（见下文“定时任务”）。旧版插件不认识这个字段，回滚代码前先从线上配置删除。详见
   [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)。运行时 JSON 按模式而非文件名保护：
   网关配置含 `gateway.auth.token`，其大量备份、候选和校验副本含相同值；状态与 agent SQLite 含 secret store 与
   auth profile。日志、媒体和技能在豁免会话中仍可读、可遍历；原生诊断（`rein_self_status`、`rein_task cron_diagnosis`、
@@ -152,8 +157,8 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   `/var/lib/nori-updater`；路径模式 `runtime/**/*.env`、`runtime/**/*.sqlite*`、`runtime/**/openclaw*.json*`、
   `runtime/openclaw/*.key`；任意位置的文件名 `.env`、`.env.*`、`SECRETs.md`、`providers.json`、`logins.json`、
   `auth-profiles.json`、`openclaw*.sqlite*`、`openclaw.json`、`openclaw.json.*`。
-- **允许遍历的目录**（`walkablePaths`）：`runtime/openclaw/media`、`runtime/seo`、`runtime/openclaw/skills`、
-  `runtime/openclaw/plugin-skills`。
+- **允许遍历的目录**（`walkablePaths`）：`runtime/openclaw/media`、`runtime/openclaw/skills`、
+  `runtime/openclaw/plugin-skills`、`runtime/seo/reports`、`runtime/seo/reviews`、`runtime/ai-news`。
 - **拦截范围**：
   - 文件工具：`read`、`write`、`edit`、`ls`、`pdf`、`view_image`、`image`、`memory_get` 以及 `message` 工具的本地
     媒体路径指向受保护路径；`apply_patch` 新增、修改、移动或删除受保护文件。
@@ -243,3 +248,23 @@ shell 标记输出、sudo -n true、临时文件写入和读回成功；两个�
 
 加载验证：npm run toolchain:pnpm -- exec node scripts/verify-host-guard.mjs（隔离临时配置，不使用线上账号；断言只注册 before_tool_call）。
 指引脚本测试：`node --test tests/trusted-slack-guidance.test.mjs`。
+### 定时任务
+
+cron 的 `agentTurn` 任务在非豁免会话（`agent:<agent>:cron:<任务 ID>`）中运行，两层读取边界和运行预算都适用。
+在这里被拦截没有人看到：模型写一段总结，运行记为 `ok`，不触发失败报警。2026 年 12 月 1–6 日 AI 新闻因此中断一周
+（见 [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)）。现在有两道检查，拦截不会再无声发生：
+
+- **运行前预检**：`scripts/check-cron-access.mjs` 是只读的 command 任务（`nori-cron-access-precheck`，每天 06:45
+  America/Los_Angeles）。它把每个启用的 `agentTurn` 任务最近几次运行（默认 8 天内 3 次）的工具调用，按线上护栏配置和
+  运行预算重放一遍，并列出两层护栏都可遍历的目录中的凭据文件。任何调用会被当前规则拒绝、任何运行达到当前预算、或有凭据暴露，
+  都以退出码 1 结束，原生失败报警发到 #nori-alerts；用到某项上限 75% 时输出 `warn`。每次修改护栏或预算后手动运行；
+  安装候选配置前先检查：`node scripts/check-cron-access.mjs --config <候选 openclaw.json> --days 14 --runs 6`。
+- **运行中报警**：rein-host-guard 和 rein-router 在 cron 会话中每次拒绝或预算停止时写一行 `rein_cron_blocked`
+  日志，只含任务 ID、工具和规则，不含参数。独立 Cron 监控（`deploy/nori-cron-monitor.py`，
+  `/etc/nori-cron-monitor.json` 中的 `blockJournal`）每分钟读取 `nori-slack.service` 日志，每个任务每 30 分钟最多向
+  #nori-alerts 发一条“定时任务被规则拦下”。
+
+新增定时任务需要读写 `runtime/` 下的文件时：给它的 JSON 状态加 `globExceptPaths`；只有目录里没有受保护文件时才把工作目录设为可遍历；
+给它单独的会话预算（`runBudget.sessions["agent:main:cron:<任务 ID>"]`，AI 新闻和 SEO 周报为 120 次工具调用、600 万
+token、不限连续 exec/read）；然后运行预检。
+

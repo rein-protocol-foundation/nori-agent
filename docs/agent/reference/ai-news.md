@@ -279,8 +279,18 @@ native Cron treats as success. The jobs have no fixed model; they follow the `ge
   matches there (`.env`, `.key`, `.sqlite`, `.json.*`), fixed `paths` and `names` still apply,
   and the entries are not walkable. An entry must be a normalized literal path strictly inside a
   glob's fixed directory; `/`, `runtime` itself, `..` or wildcards are rejected at load. Production
-  lists only the job's `config.json`, `state` and `editions`. `runtime/ai-news/backups` holds gateway configuration
-  backups and stays protected. The config contains channel IDs and launcher paths, no secrets.
+  lists only the job's `config.json`, `state` and `editions`. The config contains channel IDs and
+  launcher paths, no secrets.
+- **Walkable job directory (December 7).** The exception alone was not enough: the job lists
+  snapshots with wildcards (`ls editions/daily-2026-12-0*`, `glob.glob('state/snapshots/…-*.json')`)
+  and runs inline Python from `runtime/ai-news`, where the guard reads every `d['key']` as a
+  wildcard walk. Replaying the last runs refused 5 daily and 16 weekly commands. `runtime/ai-news`
+  is now walkable for both guards. Its two gateway configuration backups
+  (`backups/20261116T112307Z/openclaw.json`, `discord-catalog-prod.json`) moved to
+  `/var/lib/nori-updater/config-backups/ai-news-backups-20261116T112307Z`.
+- **Scheduled-job checks.** A daily pre-check replays every scheduled agent job against the live
+  rules and budget, and the independent Cron monitor alerts on any refusal inside a scheduled run.
+  See [Trusted Slack host access → Scheduled jobs](../runbooks/trusted-slack-host-access.md#scheduled-jobs).
 - **Delivery check.** `news.py verify` confirms that every chunk of the current edition is
   `sent` in the ledger, then reads both channels back with native `message read` and finds every
   recorded message ID. Two native command jobs run it after publication, with no model and no

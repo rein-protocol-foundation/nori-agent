@@ -1,5 +1,36 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-06 至 07（PST）· 定时任务：权限预检与拦截报警（NORI-CRON-ACCESS）
+
+NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再有定时任务被权限规则无声拦下，并检查 Nori 的所有定时任务。**线上配置于 23:27:30–32 PST 写入；代码随本 PR 上线。** 详见 [Slack 可信宿主访问 → 定时任务](../runbooks/trusted-slack-host-access-zh.md#定时任务)。
+- **盘点（12 月 6 日 23:00 PST）：**
+  - 启用的原生 Cron 任务共 10 个。其中 6 个是 `command` 任务，不经模型工具，不受护栏和运行预算影响：`nori-seo-slack-daily`、`nori-seo-daily`、`nori-daily-agent-receipt`、`discord-daily-onboarding` 和两个 AI 新闻检查。它们最近一次运行均为 `ok`；唯一例外是 `nori-ai-news-daily-check` 在 16:15 故意失败的测试。
+  - 4 个是 `agentTurn` 任务：`Memory Dreaming Promotion`（无工具调用）、`nori-ai-news-daily`、`nori-ai-news-weekly`、`nori-seo-weekly`。
+  - 已停用：3 个 heartbeat、2 个已完成的验收任务。6 个每周 `skill-collection-review` 任务在 12 月 1 日 2026.11.13 的 state 迁移中被删除；其中 `nori-community` 那个此前每周都以 `sandbox workspace is not read-write` 失败。已停用的 Lark、Discord、ACP 试点 profile 仍留有旧 cron 存储，但没有网关在运行它们。
+  - 宿主定时器 `nori-cron-monitor`、`nori-lark-notifications` 每分钟运行，无失败。
+  - 审计 11 月 20 日以来所有 cron 会话的记录，护栏或预算拦截只出现在 12 月 1–6 日的 AI 新闻日报中。
+- **按线上规则重放最近运行发现的问题：**
+  - 即使在 12 月 6 日修复之后，当前规则仍会拒绝 AI 新闻日报 5 条、周报 16 条命令：对快照和版次的通配符，以及在 `runtime/ai-news` 下运行的内联 Python（护栏把 `d['key']` 当成通配符遍历）。
+  - `runtime/seo` 对两层护栏都可遍历，`cat runtime/seo/*` 这类通配符能读到 `bing-api-key.txt`（和 `google-service-account.json`）。`runtime/ai-news/backups/20261116T112307Z` 里有两份网关配置副本。
+  - `nori-seo-weekly` 关闭了失败报警，且使用 `main` 的预算；它 11 月 23 日的运行读取了会被拒绝的 `runtime/seo/jobs.json`。
+- **改动：**
+  - `scripts/check-cron-access.mjs`：只读预检。把每个启用的 `agentTurn` 任务最近的运行按线上（或候选）护栏配置和运行预算重放，并列出两层护栏都可遍历目录中的凭据；有拒绝、超预算或凭据暴露即以退出码 1 结束。
+  - rein-host-guard 和 rein-router 在 cron 会话中每次拒绝或预算停止时记录 `rein_cron_blocked {source, agentId, jobId, tool, rule}`，不含参数。
+  - `deploy/nori-cron-monitor.py` 从 `nori-slack.service` 日志读取这些行（`blockJournal` 配置），每个任务每 30 分钟最多向 `#nori-alerts` 发一条通知；读取日志失败不影响回执报警。
+- **检查：** `node --test tests/check-cron-access.test.mjs`（6 项通过）、`python3 -B tests/nori-cron-monitor.test.py`（11 项通过，新增 5 项）、`node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`（通过）、`node scripts/check.mjs`；完整测试在 CI 中运行。
+- **线上改动（12 月 6 日，PST）：**
+  - 改动前对线上配置做只读预检：AI 新闻日报、周报 FAIL，Bing key 暴露。23:26 检查候选配置：4 个任务全部 OK，只剩下面移走的 AI 新闻网关备份。
+  - 23:27:30–32：持更新器锁计划重启（无进行中的运行）。配置 sha `4220f4ae` → `ecf62453`，备份 `/var/lib/nori-updater/config-backups/cron-access-20261207T072730Z`。
+    - 两层护栏的 `walkablePaths`：`runtime/seo` 改为 `runtime/seo/reports` 和 `runtime/seo/reviews`；新增 `runtime/ai-news`。
+    - `credentials.globExceptPaths`：新增 `runtime/seo/reviews`、`runtime/seo/jobs.json`。
+    - `runBudget.sessions`：`nori-seo-weekly`（`832f366e`）与 AI 新闻任务相同，120 次 / 600 万 token / 不限连续 exec/read。
+    - `runtime/ai-news/backups/20261116T112307Z/{openclaw.json,discord-catalog-prod.json}` 移到 `/var/lib/nori-updater/config-backups/ai-news-backups-20261116T112307Z`。
+  - 重启后：对线上配置预检，4 个任务全部通过（退出码 0）。没有新增错误，没有会话被唤醒或恢复。
+  - 23:28 token 检查报警（60 分钟内 445 万 token）。来源不是定时任务：开发频道的一个对话在 23:11–23:17 调用 57 次，因 Gemini 返回 429 结束；此后到重启前没有模型调用。
+- **待完成：**
+  - 合并后：安装监控并设置 `blockJournal`，创建 `nori-cron-access-precheck` command 任务（每天 06:45）；
+  - 12 月 7 日首次按时运行：SEO 周报 07:15、AI 新闻 09:00 和 09:15、检查任务 09:30 和 09:45。
+
 ## 2026-12-06（PST）· AI 新闻投递中断与送达检查（NORI-AI-NEWS）
 
 NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR #402 已合并为 `76b6779`，16:10:34 PST 部署；线上配置于 16:12:34–35 PST 写入；首次按时运行待验收。** 12 月 1 日至 6 日没有任何一期 AI 新闻送达。原生 Cron 把每次运行都记为 `ok`，所以 `#nori-alerts` 没有报警。详见 [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)。
