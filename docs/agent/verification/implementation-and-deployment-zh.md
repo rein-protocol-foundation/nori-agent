@@ -2,7 +2,7 @@
 
 ## 2026-12-06 至 07（PST）· 定时任务：权限预检与拦截报警（NORI-CRON-ACCESS）
 
-NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再有定时任务被权限规则无声拦下，并检查 Nori 的所有定时任务。**线上配置于 23:27:30–32 PST 写入；代码随本 PR 上线。** 详见 [Slack 可信宿主访问 → 定时任务](../runbooks/trusted-slack-host-access-zh.md#定时任务)。
+NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再有定时任务被权限规则无声拦下，并检查 Nori 的所有定时任务。**线上配置于 23:27:30–32 和 23:35:39–41 PST 写入；PR #405 已合并为 `0597540`，23:56:14 PST 部署；12 月 7 日 00:44 PST 完成端到端报警验收。** 详见 [Slack 可信宿主访问 → 定时任务](../runbooks/trusted-slack-host-access-zh.md#定时任务)。
 - **盘点（12 月 6 日 23:00 PST）：**
   - 启用的原生 Cron 任务共 10 个。其中 6 个是 `command` 任务，不经模型工具，不受护栏和运行预算影响：`nori-seo-slack-daily`、`nori-seo-daily`、`nori-daily-agent-receipt`、`discord-daily-onboarding` 和两个 AI 新闻检查。它们最近一次运行均为 `ok`；唯一例外是 `nori-ai-news-daily-check` 在 16:15 故意失败的测试。
   - 4 个是 `agentTurn` 任务：`Memory Dreaming Promotion`（无工具调用）、`nori-ai-news-daily`、`nori-ai-news-weekly`、`nori-seo-weekly`。
@@ -33,8 +33,14 @@ NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再
   - 重放 30 天后发现 AI 新闻还有读取 `skills/ai-news/sources.json`、用 shell 变量拼路径（`$ED/draft.json`）的命令。23:35:39–41 PST 计划重启：`credentials.globExceptPaths` 中 AI 新闻的三项改为整个 `runtime/ai-news`。配置 sha `ecf62453` → `fb7b9ab6`，备份 `/var/lib/nori-updater/config-backups/cron-access2-20261207T073539Z`。之后默认预检 4 个任务全部通过；唤醒检查正常，token 检查 OK，无新错误。
   - 30 天重放中剩余的拒绝只来自安装当天的运行（AI 新闻周报 11 月 16 日 03:29、SEO 周报 11 月 17 日 13:54，在 `runtime/seo` 运行的内联脚本），不在默认窗口内；如再出现，运行中报警会发出。
 - **待完成：**
-  - 合并后：安装监控并设置 `blockJournal`，创建 `nori-cron-access-precheck` command 任务（每天 06:45）；
-  - 12 月 7 日首次按时运行：SEO 周报 07:15、AI 新闻 09:00 和 09:15、检查任务 09:30 和 09:45。
+  - 12 月 7 日首次按时运行：预检 06:45、SEO 周报 07:15、AI 新闻 09:00 和 09:15、检查任务 09:30 和 09:45。
+- **合并之后（12 月 6–7 日，PST）：**
+  - 23:56:14：更新器部署 `0597540` 并重启网关；两个插件都会记录 `rein_cron_blocked`，没有新增错误。
+  - 23:57:25：`deploy/nori-cron-monitor.py` 安装到 `/opt/nori-updater`；`/etc/nori-cron-monitor.json` 增加 `"blockJournal": {"unit": "nori-slack.service", "profile": "slack"}`。备份 `/var/lib/nori-updater/config-backups/cron-monitor-20261207T075725Z`。首次扫描读取日志无错误。
+  - 23:57：创建 `nori-cron-access-precheck`（`36b58dc6-8133-4869-bc5d-462930bc4906`，每天 06:45，command，300 秒，继承失败报警）；手动运行成功，4 个 agent 任务全部 OK。
+  - 23:58：第一次端到端探针在任何工具调用前就失败。Gemini 自 23:17 PST 起返回 429 `Your project has exceeded its monthly spending cap`，`general` 路由的调用全部失败。负责人约 00:40 PST 把 Google AI Studio 上限提高到 $20。Magpie 账本显示 11 月 30 日以来 Gemini 按标价约 $11.7（12 月约 $7.1），不含思考 token。
+  - 00:43:39：停用状态的 `TEST-cron-block-probe` agent 任务读取一次网关配置。rein-host-guard 拒绝，并于 00:43:46 记录 `rein_cron_blocked {"source":"host-guard","rule":"credential",…}`。监控于 00:44:33 向 #nori-alerts 发出“🟠 定时任务被规则拦下｜TEST-cron-block-probe 凭据保护 · 1 次”（`1796633073.343329`，已回读）。探针任务已删除，已删除的探针和已退役的 `skill-collection-review` 任务留在监控里的故障记录已清除。
+  - 00:46–00:52：负责人授权补发 `daily-2026-12-06`。用日报任务的一次性副本运行，`collect --now 2026-12-06T09:00:00-08:00`，不影响 09:00 的正常日报。12 月 6 日 16:16 的无发送预演用过这个版次目录，先移到 `editions/rehearsal-nosend-daily-2026-12-06-20261207T0016Z`。共 4 条新闻，每个平台 5 条消息（中文 2、英文 3），无拦截、无预算停止。`news.py verify --now 2026-12-06T09:30:00-08:00` 在 Slack 和 Discord 都回读到 5/5。一次性任务已删除。12 月 7 日 09:15 的周报覆盖 12 月 1–6 日这一周。token 检查 OK，唤醒检查正常。
 
 ## 2026-12-06（PST）· AI 新闻投递中断与送达检查（NORI-AI-NEWS）
 
