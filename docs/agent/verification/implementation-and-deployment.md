@@ -2,7 +2,7 @@
 
 ## December 6–7, 2026 (PST) · Scheduled jobs: access pre-check and refusal alerts (NORI-CRON-ACCESS)
 
-NORI-CRON-ACCESS, owner Claude Opus 5.5. Owner request: make sure no scheduled job is silently stopped by a permission rule again, and check every Nori scheduled job. **Live configuration written at 23:27:30–32 PST; the code ships with this PR.** See [Trusted Slack host access → Scheduled jobs](../runbooks/trusted-slack-host-access.md#scheduled-jobs).
+NORI-CRON-ACCESS, owner Claude Opus 5.5. Owner request: make sure no scheduled job is silently stopped by a permission rule again, and check every Nori scheduled job. **Live configuration written at 23:27:30–32 and 23:35:39–41 PST; PR #405 merged as `0597540` and deployed at 23:56:14 PST; end-to-end alert accepted at 00:44 PST Dec 7.** See [Trusted Slack host access → Scheduled jobs](../runbooks/trusted-slack-host-access.md#scheduled-jobs).
 - **Inventory (Dec 6, 23:00 PST):**
   - 10 enabled native Cron jobs. Six are `command` jobs, which run without model tools and are outside the guard and the run budget: `nori-seo-slack-daily`, `nori-seo-daily`, `nori-daily-agent-receipt`, `discord-daily-onboarding`, and the two AI news checks. Their last runs were `ok`, apart from the deliberate failing test of `nori-ai-news-daily-check` at 16:15.
   - Four are `agentTurn` jobs: `Memory Dreaming Promotion` (no tool calls), `nori-ai-news-daily`, `nori-ai-news-weekly` and `nori-seo-weekly`.
@@ -33,8 +33,14 @@ NORI-CRON-ACCESS, owner Claude Opus 5.5. Owner request: make sure no scheduled j
   - Replaying 30 days showed AI news commands that name `skills/ai-news/sources.json` or build paths from shell variables (`$ED/draft.json`). 23:35:39–41 PST: planned restart; `credentials.globExceptPaths` lists `runtime/ai-news` as a whole instead of its three entries. Config sha `ecf62453` → `fb7b9ab6`, backup `/var/lib/nori-updater/config-backups/cron-access2-20261207T073539Z`. After it the default pre-check passes for all four jobs; wake check healthy, token check OK, no new error.
   - Remaining refusals in the 30-day replay come only from install-day runs (AI news weekly Nov 16 03:29, SEO weekly Nov 17 13:54, inline scripts in `runtime/seo`); they are outside the default window, and the in-run alert covers a recurrence.
 - **Pending:**
-  - after merge: install the monitor and set `blockJournal`, then create the `nori-cron-access-precheck` command job (daily 06:45);
-  - first clock-triggered runs on Dec 7: SEO weekly 07:15, AI news 09:00 and 09:15, checks 09:30 and 09:45.
+  - first clock-triggered runs on Dec 7: pre-check 06:45, SEO weekly 07:15, AI news 09:00 and 09:15, checks 09:30 and 09:45.
+- **After merge (Dec 6–7, PST):**
+  - 23:56:14: the updater deployed `0597540` and restarted the gateway; both plugins log `rein_cron_blocked`, no new error.
+  - 23:57:25: `deploy/nori-cron-monitor.py` installed in `/opt/nori-updater`; `/etc/nori-cron-monitor.json` gains `"blockJournal": {"unit": "nori-slack.service", "profile": "slack"}`. Backup `/var/lib/nori-updater/config-backups/cron-monitor-20261207T075725Z`. The first scan read the journal without error.
+  - 23:57: `nori-cron-access-precheck` (`36b58dc6-8133-4869-bc5d-462930bc4906`, daily 06:45, command, 300 s, inherits the failure alert) created; a manual run succeeded with all four agent jobs OK.
+  - 23:58: the first end-to-end probe failed before any tool call. Gemini returned 429 `Your project has exceeded its monthly spending cap` from 23:17 PST, so every `general`-route call failed. The owner raised the Google AI Studio cap to $20 at about 00:40 PST. Magpie's ledger shows about $11.7 of Gemini use since Nov 30 at list price ($7.1 in December), excluding thinking tokens.
+  - 00:43:39: a disabled `TEST-cron-block-probe` agent job made one `read` of the gateway config. rein-host-guard refused it and logged `rein_cron_blocked {"source":"host-guard","rule":"credential",…}` at 00:43:46. The monitor posted "🟠 定时任务被规则拦下｜TEST-cron-block-probe 凭据保护 · 1 次" to #nori-alerts at 00:44:33 (`1796633073.343329`, read back). The probe job was deleted, and the monitor incidents of the deleted probe and retired `skill-collection-review` jobs were cleared.
+  - 00:46–00:52: owner-authorized catch-up of `daily-2026-12-06` through a one-off copy of the daily job with `collect --now 2026-12-06T09:00:00-08:00`, so the 09:00 edition is unaffected. The no-send rehearsal from Dec 6 16:16 had used that edition directory; it moved to `editions/rehearsal-nosend-daily-2026-12-06-20261207T0016Z` first. 4 stories, 5 messages per platform (zh 2, en 3). No refusal or budget stop. `news.py verify --now 2026-12-06T09:30:00-08:00` read back 5/5 on Slack and Discord. The one-off job was deleted. The Dec 7 weekly (09:15) covers the week of Dec 1–6. Token check OK, wake check healthy.
 
 ## December 6, 2026 (PST) · AI news delivery outage and delivery check (NORI-AI-NEWS)
 
