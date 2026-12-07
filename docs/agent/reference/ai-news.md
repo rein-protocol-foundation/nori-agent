@@ -304,8 +304,9 @@ native Cron treats as success. The jobs have no fixed model; they follow the `ge
   | `nori-ai-news-daily-check` | Every day 09:30 | `--edition daily` |
   | `nori-ai-news-weekly-check` | Mondays 09:45 | `--edition weekly` |
 
-  The weekly check runs at 09:45 because the weekly job starts at 09:15 with a 900-second
-  limit. A failed check exits 1 and writes one line, `AI 新闻未确认送达：…`. The inherited
+  The weekly check runs at 09:45 because the weekly job starts at 09:15. Its limit was raised
+  from 900 to 1500 seconds on December 7, before its first run on Gemini (the Gemini daily
+  catch-up took 375 s, the last DeepSeek weekly 340 s), so it still ends before the check. A failed check exits 1 and writes one line, `AI 新闻未确认送达：…`. The inherited
   `cron.failureAlert` then posts `🔴 定时任务失败 · nori-ai-news-daily-check` to `#nori-alerts`.
   On OpenClaw 2026.11.13 the alert's cause is always `command exited with code 1`; the line
   above is the run's summary, under the alert's run-history link. Each channel read is retried

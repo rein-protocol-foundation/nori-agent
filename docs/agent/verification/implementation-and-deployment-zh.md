@@ -41,6 +41,7 @@ NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再
   - 23:58：第一次端到端探针在任何工具调用前就失败。Gemini 自 23:17 PST 起返回 429 `Your project has exceeded its monthly spending cap`，`general` 路由的调用全部失败。负责人约 00:40 PST 把 Google AI Studio 上限提高到 $20。Magpie 账本显示 11 月 30 日以来 Gemini 按标价约 $11.7（12 月约 $7.1），不含思考 token。
   - 00:43:39：停用状态的 `TEST-cron-block-probe` agent 任务读取一次网关配置。rein-host-guard 拒绝，并于 00:43:46 记录 `rein_cron_blocked {"source":"host-guard","rule":"credential",…}`。监控于 00:44:33 向 #nori-alerts 发出“🟠 定时任务被规则拦下｜TEST-cron-block-probe 凭据保护 · 1 次”（`1796633073.343329`，已回读）。探针任务已删除，已删除的探针和已退役的 `skill-collection-review` 任务留在监控里的故障记录已清除。
   - 00:46–00:52：负责人授权补发 `daily-2026-12-06`。用日报任务的一次性副本运行，`collect --now 2026-12-06T09:00:00-08:00`，不影响 09:00 的正常日报。12 月 6 日 16:16 的无发送预演用过这个版次目录，先移到 `editions/rehearsal-nosend-daily-2026-12-06-20261207T0016Z`。共 4 条新闻，每个平台 5 条消息（中文 2、英文 3），无拦截、无预算停止。`news.py verify --now 2026-12-06T09:30:00-08:00` 在 Slack 和 Discord 都回读到 5/5。一次性任务已删除。12 月 7 日 09:15 的周报覆盖 12 月 1–6 日这一周。token 检查 OK，唤醒检查正常。
+  - 01:00：用 `cron edit` 把 `nori-ai-news-weekly` 的超时从 900 秒调到 1500 秒，赶在它首次用 Gemini 运行之前；仍会在 09:45 检查前结束。
 
 ## 2026-12-06（PST）· AI 新闻投递中断与送达检查（NORI-AI-NEWS）
 
