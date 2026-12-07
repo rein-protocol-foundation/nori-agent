@@ -1,5 +1,14 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-07（PST）· 每日收据：OpenClaw 会话记录条目不再显示 Price unavailable（SA-OBS-02）
+
+SA-OBS-02，负责人 Claude Opus 5.5。负责人问题：最近收据里标着 Price unavailable 的 `openclaw` 一行是什么，实际用的是哪个模型。详见[每日收据](../reference/daily-agent-receipt.md)。
+- **原因：** 11 月 30 日更新 OpenClaw 版本后，`main` 的会话记录里出现了 OpenClaw 自己以 `openclaw` provider 写入的条目：`automation-result`（后台或 cron 任务的结果贴回会话）和 `command`（斜杠命令回复），用量均为 0。来源读取器原本只排除 `delivery-mirror`，于是这些条目被当成直连调用，Magpie 无法定价：12 月 1 日 18 条，2–5 日每天 2 条，6 日 6 条，全部 0 token。它们背后没有模型调用。以 12 月 6 日为例，这些条目之前的后台工作经 `rein-magpie` 调用 `gemini-3.8-flash`，已计入 Google 一栏。
+- **改动：** `scripts/nori-usage-sources.mjs` 把用量为 0 的 `openclaw` provider 条目作为占位条目排除；用量不为 0 的报告为统计缺口。
+- **检查：** `npm run toolchain:pnpm -- exec node --test tests/daily-agent-receipt.test.mjs tests/daily-agent-receipt-delivery.test.mjs tests/nori-usage-sources.test.mjs`：42 项通过，新增 1 项。用新读取器对线上数据做只读预览（不刷新、不发送）：12 月 6 日由 166 次 / 6 次未定价变为 160 次 / 0 次，金额 $1.1928 不变；12 月 1 日 Google 一栏不变（608 次，$5.2525），不再有 `openclaw` 一栏。预览用的 ACP 导入已过期，所以 12 月 1 日 OpenAI 的 6 次不在预览内；正式发送会先重新导出。
+- **恢复：** 回滚该 PR 即可。已发送的收据和 Magpie 账本未改动。
+- **待办：** 合并定于 09:40 PST，避开早间定时任务；12 月 8 日 07:30 的收据是第一次带此改动的定时发送。
+
 ## 2026-12-06 至 07（PST）· 定时任务：权限预检与拦截报警（NORI-CRON-ACCESS）
 
 NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再有定时任务被权限规则无声拦下，并检查 Nori 的所有定时任务。**线上配置于 23:27:30–32 和 23:35:39–41 PST 写入；PR #405 已合并为 `0597540`，23:56:14 PST 部署；12 月 7 日 00:44 PST 完成端到端报警验收。** 详见 [Slack 可信宿主访问 → 定时任务](../runbooks/trusted-slack-host-access-zh.md#定时任务)。

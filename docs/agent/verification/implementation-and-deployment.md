@@ -1,5 +1,14 @@
 # Nori-Agent development, verification and deployment record
 
+## December 7, 2026 (PST) · Daily receipt: OpenClaw transcript rows no longer show "Price unavailable" (SA-OBS-02)
+
+SA-OBS-02, owner Claude Opus 5.5. Owner question: what is the `openclaw` row marked "Price unavailable" on recent receipts, and what model does it use. See [Daily receipt](../reference/daily-agent-receipt.md).
+- **Cause:** since the Nov 30 OpenClaw pin, `main` transcripts hold rows OpenClaw writes itself under provider `openclaw`: `automation-result` (a background or cron result posted back to the chat) and `command` (a slash-command reply). Both carry zero usage. The source reader excluded only `delivery-mirror`, so these became direct rows Magpie could not price: 18 on Dec 1, 2 a day Dec 2–5, 6 on Dec 6, all 0 tokens. There is no model behind them. For Dec 6, the background work before those rows ran through `rein-magpie` on `gemini-3.8-flash` and is already in the Google line.
+- **Change:** `scripts/nori-usage-sources.mjs` excludes zero-usage `openclaw` provider rows as placeholders; a nonzero one is reported as a coverage gap.
+- **Checks:** `npm run toolchain:pnpm -- exec node --test tests/daily-agent-receipt.test.mjs tests/daily-agent-receipt-delivery.test.mjs tests/nori-usage-sources.test.mjs`: 42 pass, 1 new. Read-only production preview with the new reader (no refresh, no send): Dec 6 from 166 attempts / 6 unpriced to 160 / 0, $1.1928 unchanged; Dec 1 Google line identical (608, $5.2525), no `openclaw` line. The preview's ACP import was stale, so Dec 1's 6 OpenAI attempts were outside it; the sender exports fresh data first.
+- **Recovery:** revert the PR. Sent receipts and the Magpie ledger are unchanged.
+- **Pending:** merge is scheduled for 09:40 PST, after the morning jobs; the Dec 8 07:30 receipt is the first scheduled delivery with the change.
+
 ## December 6–7, 2026 (PST) · Scheduled jobs: access pre-check and refusal alerts (NORI-CRON-ACCESS)
 
 NORI-CRON-ACCESS, owner Claude Opus 5.5. Owner request: make sure no scheduled job is silently stopped by a permission rule again, and check every Nori scheduled job. **Live configuration written at 23:27:30–32 and 23:35:39–41 PST; PR #405 merged as `0597540` and deployed at 23:56:14 PST; end-to-end alert accepted at 00:44 PST Dec 7.** See [Trusted Slack host access → Scheduled jobs](../runbooks/trusted-slack-host-access.md#scheduled-jobs).

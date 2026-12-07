@@ -43,7 +43,12 @@ cross-source accounting join, and do not cover the separate isolated Codex home.
 The bounded metadata reader therefore follows the pinned native SQLite/journal
 formats. It does not modify OpenClaw, restore archived conversations, replace
 channels or disable memory. Reset/deleted and cold archives require verified
-checksums and the same identity deduplication as current rows. Unsupported,
+checksums and the same identity deduplication as current rows. Assistant rows
+that OpenClaw writes under its own `openclaw` provider (delivery mirrors,
+background `automation-result` rows, `command` replies, `gateway-injected` rows)
+are transcript bookkeeping with zero usage, not inference. The run that produced
+the text records its own provider usage, so they are excluded as placeholders;
+a nonzero one is a coverage gap. Unsupported,
 unreadable or conflicting evidence is a coverage gap, not zero usage.
 
 Codex roots require explicit Nori ownership and the expected `acpx` originator.
