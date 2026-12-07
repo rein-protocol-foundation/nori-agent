@@ -1,5 +1,33 @@
 # Nori-Agent development, verification and deployment record
 
+## December 6, 2026 (PST) · AI news delivery outage and delivery check (NORI-AI-NEWS)
+
+NORI-AI-NEWS, owner Claude Opus 5.5. **PR open; deployment and live acceptance pending.** No AI news edition was delivered from December 1 through December 6. Native Cron recorded every run as `ok`, so `#nori-alerts` stayed silent. See [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check).
+- **Causes:**
+  - `main`'s per-run budget (30 tool calls / 1.5M tokens / exec-read streak 20, since Nov 30 20:42) stopped runs on Dec 1, 2, 3, 5 and 6. This followed #280's Bailian → Gemini stopgap, after which the model ran every step through `exec`.
+  - The #396 credential glob `runtime/**/*.json` refused the job's own config, snapshots and ledgers (Dec 4, 5).
+  - The Discord launcher still pointed at the retired standalone profile, which fails after the OpenClaw 2026.11.13 upgrade.
+- **Change:**
+  - rein-host-guard `credentials.globExceptPaths`;
+  - `news.py verify`, a ledger check plus a native channel readback;
+  - Discord launcher in the example config;
+  - docs.
+- **Live plan:**
+  - `main` budget 80 / 4M / streak 40, with overrides for the two news jobs (120 / 6M / streak off);
+  - `globExceptPaths` for the job's `config.json`, `state` and `editions`;
+  - the shared-gateway Discord launcher;
+  - reinstalling the skill bundle;
+  - the command checks `nori-ai-news-daily-check` (daily 09:30) and `nori-ai-news-weekly-check` (Mondays 09:45).
+- **Checks:**
+  - `python3 tests/ai-news.test.py`: 46 passed, 7 of them new;
+  - `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`: all pass;
+  - `node scripts/check.mjs` passed;
+  - the full suite runs in CI.
+- **Pending:**
+  - deployment and the live configuration;
+  - the first clock-triggered daily (Dec 7 09:00), weekly (Dec 7 09:15) and checks;
+  - the #281 revert to Bailian.
+
 ## December 2, 2026 (PST) · Remove the deprecated rein-router fields (#354)
 
 #354 (follows #264), owner Claude Opus 5.5. **PR #398 merged at 11:53 PST (`f3e9d38`) and deployed at 11:55:16 PST.** The live config was migrated first, at 11:30 PST, under the updater lock with a dated backup (sha `b4f40ba4`); the deploy didn't change it.

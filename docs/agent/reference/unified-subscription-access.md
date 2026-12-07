@@ -806,15 +806,28 @@ limit and keep only a token cap, while the rest of `main` keeps its budget:
 
 ```json
 "runBudget": {
-  "maxToolCalls": 30, "maxPromptTokens": 1500000, "maxConsecutiveExecRead": 20,
+  "maxToolCalls": 80, "maxPromptTokens": 4000000, "maxConsecutiveExecRead": 40,
   "sessions": {
     "agent:main:slack:channel:c0cd97xd6ca": {
       "maxPromptTokens": 20000000,
       "maxToolCalls": 0, "toolCallsAfterToolFrameworkError": 0, "maxConsecutiveExecRead": 0
+    },
+    "agent:main:cron:6c0222c1-192d-4679-8f1b-d29d506f1ccb": {
+      "maxToolCalls": 120, "maxPromptTokens": 6000000, "maxConsecutiveExecRead": 0
+    },
+    "agent:main:cron:72211479-3d23-4946-b243-0ec6894ab345": {
+      "maxToolCalls": 120, "maxPromptTokens": 6000000, "maxConsecutiveExecRead": 0
     }
   }
 }
 ```
+
+The `main` limits were 30 tool calls, 1.5M prompt tokens and a streak of 20 from December 1
+until December 6, 2026. Those limits stopped every AI news run. The owner raised them to the
+values above and gave the two AI news cron jobs (daily, weekly) their own entries. Their
+successful runs used up to 33 tool calls and 1.12M prompt tokens; the stopped Gemini runs reached
+an exec/read streak of 28.
+See [AI news](ai-news.md#december-2026-outage-and-delivery-check).
 
 - **What the token cap counts.** 20,000,000 is the prompt tokens summed over one run's model
   calls: input, **cache read** and cache write, as reported by each model reply. A long run on a

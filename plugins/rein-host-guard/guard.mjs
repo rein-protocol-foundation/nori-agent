@@ -276,10 +276,10 @@ const spellings = text => {
 const strings = value => typeof value === 'string' ? [value]
   : Array.isArray(value) ? value.flatMap(strings) : [];
 
-export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true) {
+export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], globExceptPaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true) {
   // The credential guard (journal=false) also refuses commands that print a stored credential.
   const dumps = text => dumpsEnvironment(text, journal) || (!journal && printsCredential(text));
-  for (const value of [...paths, ...globs, ...walkablePaths])
+  for (const value of [...paths, ...globs, ...walkablePaths, ...globExceptPaths])
     if (!path.isAbsolute(value)) throw new Error(`rein-host-guard: readProtection path must be absolute: ${value}`);
   if (names.some(name => name.includes('/'))) throw new Error('rein-host-guard: readProtection names are basenames');
   const pathGlobs = globMatcher(globs);
@@ -289,6 +289,23 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
   // except under explicitly walkable directories such as inbound media.
   const globRoots = globs.map(glob => canonical(glob.split(WILDCARD)[0].replace(/\/[^/]*$/, '') || '/'));
   const walkable = walkablePaths.map(canonical);
+  // JSON files that the globs do not cover, such as a scheduled job's own state and ledgers: an
+  // exact `.json` file, or `.json` files below a directory. Every other glob match there (`.env`,
+  // `.key`, `.sqlite`, `.json.bak`), `paths` and `names` still apply; walking needs walkablePaths.
+  // An entry must be a normalized literal path strictly inside a glob's fixed directory, so a
+  // typo such as `/`, the glob root itself or `state/..` cannot switch the globs off.
+  for (const value of globExceptPaths) {
+    if (WILDCARD.test(value) || path.normalize(value) !== value || value.endsWith('/') ||
+        !globs.some(glob => {
+          const root = glob.split(WILDCARD)[0].replace(/\/[^/]*$/, '') || '/';
+          // Matching uses resolved paths, so a symlinked entry must also resolve inside the root.
+          const [real, realRoot] = [canonical(value), canonical(root)];
+          return value !== root && inside(value, root) && real !== realRoot && inside(real, realRoot);
+        }))
+      throw new Error(`rein-host-guard: globExceptPaths entry must be a literal path inside a glob directory: ${value}`);
+  }
+  const globExcept = globExceptPaths.map(canonical);
+  const exceptedJson = target => /\.json$/i.test(target) && globExcept.some(root => inside(target, root));
   const exempt = exemptSessionKeys.map(key => String(key).trim().toLowerCase()).filter(Boolean);
   const homeDir = home ?? process.env.HOME ?? '';
   const isExempt = sessionKey => {
@@ -319,7 +336,8 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
     const protectedTarget = (absolute, walk) => {
       if (pathTooLarge(absolute)) return false;
       const target = canon(absolute);
-      if (roots.some(root => inside(target, root)) || pathGlobs.test(target)) return true;
+      if (roots.some(root => inside(target, root)) ||
+          (pathGlobs.test(target) && !exceptedJson(target))) return true;
       if (!walk) return false;
       if (roots.some(root => inside(root, target)) || globRoots.some(root => inside(root, target))) return true;
       return globRoots.some(root => inside(target, root)) && !walkable.some(root => inside(target, root));

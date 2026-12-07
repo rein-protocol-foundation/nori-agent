@@ -1,5 +1,33 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-06（PST）· AI 新闻投递中断与送达检查（NORI-AI-NEWS）
+
+NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR 已开，待部署和线上验收。** 12 月 1 日至 6 日没有任何一期 AI 新闻送达。原生 Cron 把每次运行都记为 `ok`，所以 `#nori-alerts` 没有报警。详见 [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)。
+- **原因：**
+  - `main` 的单轮预算（30 次工具调用 / 1.5M token / exec-read 连续 20 次，11 月 30 日 20:42 起）在 12 月 1、2、3、5、6 日截停了运行。这发生在 #280 把百炼临时切到 Gemini 之后，切换后模型每一步都用 `exec`。
+  - #396 的凭据路径模式 `runtime/**/*.json` 拦截了任务自己的配置、快照和账本（12 月 4、5 日）。
+  - Discord 启动器仍指向已停用的独立 profile，OpenClaw 2026.11.13 升级后这个 profile 无法运行。
+- **改动：**
+  - rein-host-guard 新增 `credentials.globExceptPaths`；
+  - 新增 `news.py verify`，核对账本并用原生接口回读频道；
+  - 示例配置改用新的 Discord 启动器；
+  - 更新文档。
+- **线上计划：**
+  - `main` 预算改为 80 / 4M / 连续 40，两个新闻任务单独覆盖为 120 / 6M / 关闭连续计数；
+  - 为任务的 `config.json`、`state`、`editions` 配置 `globExceptPaths`；
+  - Discord 改走共享网关启动器；
+  - 重装技能包；
+  - 新增 command 检查任务 `nori-ai-news-daily-check`（每天 09:30）和 `nori-ai-news-weekly-check`（周一 09:45）。
+- **检查：**
+  - `python3 tests/ai-news.test.py`：46 项通过，其中 7 项新增；
+  - `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`：全部通过；
+  - `node scripts/check.mjs` 通过；
+  - 完整测试由 CI 运行。
+- **待办：**
+  - 部署和线上配置；
+  - 首次按时运行的日报（12 月 7 日 09:00）、周报（12 月 7 日 09:15）和两个检查任务；
+  - #281 切回百炼。
+
 ## 2026-12-02（PST）· 移除 rein-router 已弃用字段（#354）
 
 #354（接续 #264），负责人 Claude Opus 5.5。**PR #398 于 11:53 PST 合并（`f3e9d38`），11:55:16 PST 部署。** 线上配置先于 11:30 PST 在更新器锁内迁移，并留有带日期的备份（sha `b4f40ba4`）；部署没有改动配置。
