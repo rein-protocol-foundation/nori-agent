@@ -171,6 +171,14 @@ function acceptProfileMetadata(item, { source, config, agentId, entry, bounds, a
       if (usage.in + usage.out + usage.cache_read + usage.cache_write === 0) { entry.excludedPlaceholders = (entry.excludedPlaceholders ?? 0) + 1; return; }
       issue(entry, 'Nonzero ACP runtime aggregate lacks concrete inference identity'); entry.invalid++; return;
     }
+    // OpenClaw's own transcript provider marks bookkeeping rows (background/cron
+    // `automation-result`, `command` replies, `gateway-injected`, publications),
+    // not inference. The run that produced the text records its own provider usage.
+    if (item.provider === 'openclaw') {
+      const usage = item.usage ? normalizeUsage(item.usage) : { in: 0, out: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
+      if (usage.in + usage.out + usage.cache_read + usage.cache_write + usage.reasoning === 0) { entry.excludedPlaceholders = (entry.excludedPlaceholders ?? 0) + 1; return; }
+      issue(entry, 'Nonzero OpenClaw transcript artifact lacks concrete inference identity'); entry.invalid++; return;
+    }
     if (gatewaySet(config, source).has(item.provider)) { entry.excludedGateway++; return; }
     const row = makeRow({ ...item, usage: item.usage ? normalizeUsage(item.usage) : { in: 0, out: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0, reasoning: 0 }, agent: `nori:${source.id}:${agentId}`,
       aliases: aliases(config, source), identity: JSON.stringify(['openclaw', item.sessionId, item.eventId ?? item.seq, item.provider]), responseId: item.responseId });

@@ -179,6 +179,25 @@ test('mirror/runtime placeholders are not inference; ambiguous nonzero ACP aggre
   assert.equal(result.rows.length, 1); assert.equal(result.coverage.complete, false);
 });
 
+test('OpenClaw transcript artifacts (automation results, command replies, gateway injections) are not inference', async t => {
+  const root = fixture(t), zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+  profile(root, { main: [event('actual'),
+    event('cron-result', 'openclaw', { model: 'automation-result', api: 'openclaw-transcript', usage: zero }),
+    event('command-reply', 'openclaw', { model: 'command', api: 'openclaw-transcript', usage: zero }),
+    event('injected', 'openclaw', { model: 'gateway-injected', api: 'openai-responses', usage: zero }),
+    event('no-usage', 'openclaw', { model: 'automation-result', api: 'openclaw-transcript', usage: undefined })] });
+  const config = { profiles: [{ id: 'slack', root }] };
+  let result = await collectNoriUsageSources({ config, bounds, readNativePrices: false });
+  assert.deepEqual(result.rows.map(row => row.provider), ['bailian']);
+  assert.equal(result.coverage.sources[0].excludedPlaceholders, 4); assert.equal(result.coverage.complete, true);
+  const db = new DatabaseSync(join(root, 'agents/main/agent/openclaw-agent.sqlite'));
+  db.prepare('INSERT INTO transcript_events VALUES (?,?,?,?,?,?,?)').run('stable-session', 9,
+    JSON.stringify(event('metered-artifact', 'openclaw', { model: 'automation-result', api: 'openclaw-transcript' })), Date.parse(time), null, null, null); db.close();
+  result = await collectNoriUsageSources({ config, bounds, readNativePrices: false });
+  assert.equal(result.rows.length, 1); assert.equal(result.coverage.complete, false);
+  assert.match(result.coverage.sources[0].reason, /OpenClaw transcript artifact/);
+});
+
 test('Codex mid-turn model changes keep captured/explicit per-call identities; isolated exports perform no native requests', async t => {
   const root = fixture(t);
   codexJournal(root, 'switch.jsonl', { events: [record('before-switch', counters(10, 2, 1)),
