@@ -34,7 +34,9 @@ NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR #402 已合并为 `76b6779`，16
   - 一个停用的临时预演任务（之后已删除）用去掉 `--send` 的双语提示词运行，16:16:34–16:20:15，模型为 Gemini，按 `main` 的新预算计。共 33 次工具调用（exec/read 连续 29 次），prompt 1.02M token，没有被防护拒绝。3 条新闻的 preview 和 `publish` 预览都通过；没有发送，也没有写账本。
 - **待办：**
   - 首次按时运行的日报（12 月 7 日 09:00）、周报（09:15）和两个检查任务（09:30、09:45）；
-  - `nori-seo-weekly`（周一 07:15）的提示词写了 `runtime/seo/config.json`，并读取 `runtime/seo/reports/*.json`，这两者都会被 #396 的凭据路径模式拒绝；它的失败告警按设计是关闭的。负责人决定（12 月 6 日）：把这两项加入 `globExceptPaths`，随本后续 PR 部署时一并写入；在此之下的首次运行是 12 月 7 日 07:15；
+  - `nori-seo-weekly`（周一 07:15）的提示词写了 `runtime/seo/config.json`，并读取 `runtime/seo/reports/*.json`，这两者都会被 #396 的凭据路径模式拒绝；它的失败告警按设计是关闭的。负责人决定（12 月 6 日）：把这两项加入 `globExceptPaths`。已于 18:21:07–08 PST 通过计划内重启写入（配置 sha `69cad72a` → `4220f4ae`，备份 `/var/lib/nori-updater/config-backups/seo-exception-20261207T022107Z`）；在此之下的首次运行是 12 月 7 日 07:15；
+  - 同一次写入补上了 #396 留下的一个漏洞：`runtime/seo/bing-api-key.txt` 不匹配任何凭据路径模式或文件名，任何会话都能读取。现已加入凭据 `paths`。SEO 采集器在脚本内部读取它，不受影响。护栏探测确认：SEO 配置、报告和采集命令都放行，`google-service-account.json`、Bing key 和 `installation.json` 都被拒绝；
+  - #403（`59faf83`）约 18:18 PST 部署；18:21 按它重装技能包（备份 `runtime/ai-news/backups/delivery-fix-retry-20261207T022117Z`）。token 检查正常；18:21 重启后没有错误日志。网关日志中 16:13 PST 的 CLI 超时（`OpenClaw took too long to respond`）与首次重启后那一次 Discord 读取失败对应；
   - #281 切回百炼。
 
 ## 2026-12-02（PST）· 移除 rein-router 已弃用字段（#354）
