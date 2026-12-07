@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "files": ["index.ts", "config.mjs", "slack-participation.mjs", "slack-participation-ack.ts", "slack-participation-evidence.mjs", "slack-participation-review-store.mjs", "openclaw.plugin.json"],
-  "dependencies": { "@openclaw/slack": "link:../../vendor/openclaw/dist/extensions/slack", "@rein-protocol/router-config": "workspace:*" },
+  "dependencies": { "@rein-protocol/slack-trust": "workspace:*", "@openclaw/slack": "link:../../vendor/openclaw/dist/extensions/slack", "@rein-protocol/router-config": "workspace:*" },
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" },
   "openclaw": { "extensions": ["./index.ts"], "compat": { "pluginApi": ">=2026.9.5", "minGatewayVersion": "2026.9.5" } }

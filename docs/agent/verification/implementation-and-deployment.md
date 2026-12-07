@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 7, 2026 (PST) · Slack development-channel status replies
+
+Owner Codex · #380, #394, #395. The patch covers standalone status questions, preserves the admitted turn's grounded answer and distinguishes Slack receipt file IDs from message timestamps. The existing profile migration now has a read-only registration check. `pnpm check` and focused synthetic tests passed. Local native checks lacked the pinned OpenClaw build and are assigned to CI. Deployment, retained-profile migration, restart and real Slack acceptance require operator authorization. Check active runs first, use the updater lock, retain a dated backup and validate the candidate before activation.
+
 ## December 7, 2026 (PST) · Daily receipt: OpenClaw transcript rows no longer show "Price unavailable" (SA-OBS-02)
 
 SA-OBS-02, owner Claude Opus 5.5. Owner question: what is the `openclaw` row marked "Price unavailable" on recent receipts, and what model does it use. See [Daily receipt](../reference/daily-agent-receipt.md).

@@ -85,7 +85,19 @@ export function configureReplyPresentation(original, { channels = supportedChann
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [input, output, flag, ...extra] = process.argv.slice(2);
-  if (!input || !output || extra.length || (flag !== undefined && flag !== '--upgrade-lark-rendering')) {
+  if (input === '--check-registration' && output && !flag) {
+    try {
+      const { plugins = {} } = JSON.parse(await readFile(output, 'utf8'));
+      const registered = plugins.enabled !== false && !plugins.deny?.includes(pluginId) &&
+        plugins.entries?.[pluginId]?.enabled !== false && (!plugins.allow?.length || plugins.allow.includes(pluginId)) &&
+        plugins.load?.paths?.some(path => basename(path) === pluginId);
+      console.log(registered ? 'Reply presentation registered in profile.' : 'Reply presentation missing or disabled in profile.');
+      if (!registered) process.exitCode = 1;
+    } catch {
+      console.error('Could not inspect reply presentation registration.');
+      process.exitCode = 1;
+    }
+  } else if (!input || !output || extra.length || (flag !== undefined && flag !== '--upgrade-lark-rendering')) {
     console.error('Usage: node scripts/configure-reply-presentation.mjs <openclaw.json> <new-output.json> [--upgrade-lark-rendering]');
     process.exitCode = 2;
   } else {

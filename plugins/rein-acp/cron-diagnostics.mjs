@@ -114,6 +114,7 @@ export function createCronDiagnosisReplies({ clock = Date.now } = {}) {
   const runs = new Map();
   const keepMs = 60 * 60_000;
   return {
+    discard(runId) { runs.delete(runId); },
     record(source, jobs) {
       if (!source.runId || !source.sessionKey) return;
       const now = clock();

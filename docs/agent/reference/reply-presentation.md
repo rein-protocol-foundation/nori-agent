@@ -14,6 +14,8 @@ Native per-channel `full` usage footers show available runtime context and model
 
 ## Existing profiles
 
+Check the retained profile after a code update with `node scripts/configure-reply-presentation.mjs --check-registration openclaw.json`. This reads the plugin entry, allow/deny settings and load path, returns a nonzero status for missing registration and leaves the profile in place. Confirm actual loading at gateway startup and appearance in the client separately.
+
 From the release checkout with its workspace packages installed, generate a new candidate. Include `--upgrade-lark-rendering` to migrate the old Nori Feishu root pair of `renderMode: raw` and `streaming.mode: off`. Inspect any account-specific overrides, which still win. Supply a JSON file and a new output path.
 
 ```sh

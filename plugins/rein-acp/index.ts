@@ -1,5 +1,6 @@
 import { nativeAgentCreation } from './agent-creation.mjs';
 import { join } from 'node:path';
+import { createReceiptReplies } from './receipt-reply.mjs';
 import { createCronDiagnosisReplies, inspectCronJobs, listCronJobs } from './cron-diagnostics.mjs';
 import { createSelfStatus } from './self-status.mjs';
 import { readFileWithinRoot, writeFileWithinRoot } from 'openclaw/plugin-sdk/file-access-runtime';
@@ -76,7 +77,9 @@ export default definePluginEntry({
         return adapter.sendPayload({ cfg: api.config, accountId, to: `channel:${channelId}`, threadId: thread, text, payload: { text } });
       } });
       const cronReplies = config.cronDiagnosticsChannelId ? createCronDiagnosisReplies() : undefined;
-      const runtime = createTaskLoop({ config, authorize, runControl, steered, cronReplies,
+      const receiptReplies = config.selfStatus?.receiptReplyChannelId ? createReceiptReplies({ config, authorize,
+        liveConfig: () => api.runtime.config.current() }) : undefined;
+      const runtime = createTaskLoop({ config, authorize, runControl, steered, cronReplies, receiptReplies,
         agentCreation: config.agentCreationChannelId ? nativeAgentCreation({ stateDir: api.runtime.state.resolveStateDir(), runtimeSource: api.runtimeSource }) : undefined,
         liveConfig: () => api.runtime.config.current(),
         inspectCron: names => inspectCronJobs({ database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
@@ -113,6 +116,7 @@ export default definePluginEntry({
           } });
         api.registerTool(selfStatus.toolFactory, { names: ['rein_self_status'], optional: true });
       }
+      api.on('before_agent_finalize', runtime.beforeAgentFinalize);
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
         api.on('message_sending', continuation.reportedFollowUpSending);
@@ -135,7 +139,7 @@ export default definePluginEntry({
       api.on('reply_dispatch', event => { stopCutoff.stopReachedDispatch(event); }, { priority: STOP_SEEN_PRIORITY, eligibleDispatchKinds: ['agent'] });
       // One reply_payload_sending handler: a stop-cancelled turn first, then continuation's reviewed replies.
       api.on('reply_payload_sending', async (event, ctx) => stopCutoff.replyPayloadSending(event, ctx) ??
-        await continuation?.reviewedReplySending(event, ctx) ?? cronReplies?.replyPayloadSending(event, ctx));
+        await continuation?.reviewedReplySending(event, ctx) ?? await receiptReplies?.sending(event, ctx) ?? cronReplies?.replyPayloadSending(event, ctx));
       // One gateway_stop handler: steered-request notices are memory-only and end with the gateway.
       api.on('gateway_stop', async (event, ctx) => { steered.stop(); await continuation?.gatewayStop(event, ctx); });
       // #329: a human Slack message that actually reached agent dispatch. reply_dispatch is a claiming hook that

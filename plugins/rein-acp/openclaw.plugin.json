@@ -50,6 +50,7 @@
         "properties": {
           "usageLedger": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute path of the Magpie usage ledger (JSON lines). Only daily and per-model aggregates are returned." },
           "receiptStateDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute path of the daily receipt state directory (YYYY-MM-DD-<channel>.json files)." },
+          "receiptReplyChannelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$", "description": "Optional private development channel approved to receive a copy of a daily receipt when a named gateway owner asks in that thread." },
           "receiptMediaDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute directory a receipt image must lie under to be reported as available." },
           "receiptJob": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Exact name of the daily receipt cron job." },
           "workspaceDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute path of the agent workspace; top-level entries are listed, credential-like names excluded." },

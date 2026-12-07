@@ -22,7 +22,7 @@ const fail = field => { throw new Error(`invalid ${field}`); };
 
 test('every export and shipped file exists, and the exports are explicit subpaths', () => {
   assert.equal(pkg.name, '@rein-protocol/slack-trust');
-  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./cron-ingress', './host-config', './scheduled-development', './slack-development', './slack-queued-turn', './trusted-channels']);
+  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./cron-ingress', './host-config', './scheduled-development', './slack-development', './slack-queued-turn', './status-question', './trusted-channels']);
   for (const [subpath, target] of Object.entries(pkg.exports)) {
     assert.ok(!subpath.includes('*') && !target.includes('*'), `${subpath} must be explicit`);
     assert.ok(pkg.files.includes(target.slice(2)), `${target} must ship`);

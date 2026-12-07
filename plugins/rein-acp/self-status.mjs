@@ -27,7 +27,7 @@ const isRoot = value => typeof value === 'string' && isAbsolute(value) && !value
 /** Validate the `selfStatus` block of the rein-acp config. Absent means the tool is not registered. */
 export function validateSelfStatusConfig(raw) {
   if (raw === undefined) return undefined;
-  const allowed = ['usageLedger', 'receiptStateDir', 'receiptMediaDir', 'receiptJob', 'workspaceDir', 'skillsDirs', 'timeZone'];
+  const allowed = ['usageLedger', 'receiptStateDir', 'receiptMediaDir', 'receiptJob', 'workspaceDir', 'skillsDirs', 'timeZone', 'receiptReplyChannelId'];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some(key => !allowed.includes(key)))
     throw Error('rein_self_status_config_invalid');
   const skillsDirs = raw.skillsDirs ?? [];
@@ -36,10 +36,11 @@ export function validateSelfStatusConfig(raw) {
   const roots = [raw.usageLedger, raw.receiptStateDir, raw.receiptMediaDir, raw.workspaceDir, ...(Array.isArray(skillsDirs) ? skillsDirs : [])];
   if (!roots.every(value => isRoot(value) && value.length <= 512) || !Array.isArray(skillsDirs) || skillsDirs.length > 8 ||
       new Set(skillsDirs).size !== skillsDirs.length || typeof timeZone !== 'string' || timeZone.length > 64 ||
+      (raw.receiptReplyChannelId !== undefined && !/^[CG][A-Z0-9]{5,31}$/.test(raw.receiptReplyChannelId)) ||
       typeof raw.receiptJob !== 'string' || !raw.receiptJob || raw.receiptJob.length > 160)
     throw Error('rein_self_status_config_invalid');
   return { usageLedger: raw.usageLedger, receiptStateDir: raw.receiptStateDir, receiptMediaDir: raw.receiptMediaDir,
-    receiptJob: raw.receiptJob, workspaceDir: raw.workspaceDir, skillsDirs: [...skillsDirs], timeZone };
+    receiptReplyChannelId: raw.receiptReplyChannelId, receiptJob: raw.receiptJob, workspaceDir: raw.workspaceDir, skillsDirs: [...skillsDirs], timeZone };
 }
 
 const formatters = new Map();
@@ -130,7 +131,7 @@ async function inside(root, target) {
 }
 
 /** At most `max` bytes from the start (or, with `tail`, the end) of a regular file; never follows a final symlink. */
-async function readBounded(path, max, { tail = false } = {}) {
+async function readBounded(path, max, { tail = false, encoding = 'utf8' } = {}) {
   const info = await lstat(path);
   if (!info.isFile()) throw Error('not_a_regular_file');
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -139,7 +140,7 @@ async function readBounded(path, max, { tail = false } = {}) {
     const length = Math.min(size, max), position = tail ? size - length : 0;
     const buffer = Buffer.alloc(length);
     const { bytesRead } = await handle.read(buffer, 0, length, position);
-    return { text: buffer.subarray(0, bytesRead).toString('utf8'), partial: size > max };
+    return { text: buffer.subarray(0, bytesRead).toString(encoding), partial: size > max };
   } finally { await handle.close(); }
 }
 
@@ -155,6 +156,21 @@ async function skillDescription(dir) {
 async function listDir(path) {
   try { return { entries: (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)) }; }
   catch { return { entries: [], unavailable: true }; }
+}
+
+// Resolve only the original sent PNG for the requested day, at native delivery time.
+export async function recordedReceiptImage(config, date, channel) {
+  if (!DATE.test(date) || !/^[CG][A-Z0-9]{5,31}$/.test(channel)) return;
+  try {
+    const state = JSON.parse((await readBounded(join(config.receiptStateDir, date + '-' + channel + '.json'), MAX_STATE_BYTES)).text);
+    const filename = `nori-usage-${date}.png`;
+    const expected = join(config.receiptMediaDir, date, filename);
+    if (state.status !== 'sent' || state.date !== date || state.channelId !== channel || state.png !== expected ||
+        !/^(?:F[A-Z0-9]{1,31}|\d{1,16}\.\d{1,10})$/.test(state.messageId)) return;
+    const real = await realpath(expected);
+    if (real === join(await realpath(config.receiptMediaDir), date, filename) &&
+        (await readBounded(real, 8, { encoding: 'hex' })).text === '89504e470d0a1a0a') return real;
+  } catch { /* Missing, replaced or unreadable receipt. */ }
 }
 
 /**
@@ -197,6 +213,7 @@ export function createSelfStatus({ config, agentId, developmentChannelIds, sourc
   async function receiptStatus(args, ctx) {
     const date = day(args.date, addDays(today(), -1));
     if (date > today()) throw Error('self_status_invalid_date');
+    const owner = isOwner(ctx);
     const state = await listDir(config.receiptStateDir);
     const receipts = [];
     for (const entry of state.entries) {
@@ -207,14 +224,19 @@ export function createSelfStatus({ config, agentId, developmentChannelIds, sourc
       catch { receipts.push({ channelId: match[2], status: 'unreadable' }); continue; }
       const png = typeof record.png === 'string' && await inside(config.receiptMediaDir, record.png) &&
         (await stat(record.png).then(info => info.isFile(), () => false));
+      const slackMessageTs = typeof record.messageId === 'string' && /^\d{1,16}\.\d{1,10}$/.test(record.messageId) ? record.messageId : null;
+      const slackFileId = typeof record.messageId === 'string' && /^F[A-Z0-9]{1,31}$/.test(record.messageId) ? record.messageId : null;
       receipts.push({ channelId: match[2], status: typeof record.status === 'string' ? record.status.slice(0, 40) : 'unknown',
         startedAt: typeof record.startedAt === 'string' ? record.startedAt.slice(0, 40) : null,
         completedAt: typeof record.completedAt === 'string' ? record.completedAt.slice(0, 40) : null,
-        slackMessageTs: typeof record.messageId === 'string' ? record.messageId.slice(0, 40) : null, imageAvailable: png });
+        slackMessageTs, ...(slackFileId ? { slackFileId } : {}),
+        ...(owner && config.receiptReplyChannelId && ctx.sessionKey?.startsWith(
+          `agent:${agentId}:slack:channel:${config.receiptReplyChannelId.toLowerCase()}:thread:`) ? { copyAvailableHere: true } : {}),
+        imageAvailable: png });
     }
     // Failure reasons from the run ledger stay with gateway owners, as rein_task cron_diagnosis does.
     let job = { name: config.receiptJob, status: 'owner_only' };
-    if (isOwner(ctx)) {
+    if (owner) {
       try { job = sources.inspectCron([config.receiptJob])[0] ?? { name: config.receiptJob, status: 'unavailable' }; }
       catch { job = { name: config.receiptJob, status: 'unavailable' }; }
     }

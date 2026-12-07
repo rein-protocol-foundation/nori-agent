@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSelfStatus, localDate, summarizeUsage, validateSelfStatusConfig } from '../plugins/rein-acp/self-status.mjs';
 import { listCronJobs } from '../plugins/rein-acp/cron-diagnostics.mjs';
+import { createReceiptReplies } from '../plugins/rein-acp/receipt-reply.mjs';
 import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
 
 const DEV = 'CDEV00001';
@@ -37,7 +38,7 @@ function fixture(t) {
     'not json',
   ].join('\n') + '\n');
   const config = validateSelfStatusConfig({ usageLedger: ledger, receiptStateDir: dirs.state, receiptMediaDir: dirs.media,
-    receiptJob: 'nori-daily-agent-receipt', workspaceDir: dirs.workspace, skillsDirs: [dirs.skills] });
+    receiptReplyChannelId: DEV, receiptJob: 'nori-daily-agent-receipt', workspaceDir: dirs.workspace, skillsDirs: [dirs.skills] });
   const calls = { inspect: 0 };
   const make = ({ owner = false } = {}) => createSelfStatus({ config, agentId: 'main', developmentChannelIds: [DEV], clock: () => NOW,
     isOwner: () => owner,
@@ -304,4 +305,43 @@ test('native scheduler list/status pass before the scheduling ingress with nativ
     assert.equal((await call('automations', params))?.block, true, JSON.stringify(params));
   assert.equal((await dispatch('openclaw:core:automations', { action: 'runs', jobId: 'j' }))?.block, true);
   assert.ok(ingress.includes('get') && ingress.includes('runs') && ingress.includes('add'), `other actions reach the ingress: ${ingress}`);
+});
+
+test('the native payload gets the recorded image only for the authorized owner, input and approved thread', async t => {
+  const { dirs, make, call, config: statusConfig } = fixture(t);
+  const date = '2026-11-29', channelId = 'CFIXTURE1', senderId = 'UOWNER01';
+  mkdirSync(join(dirs.media, date));
+  const png = join(dirs.media, date, `nori-usage-${date}.png`);
+  const bytes = Buffer.from('89504e470d0a1a0a', 'hex');
+  writeFileSync(png, bytes);
+  const file = join(dirs.state, `${date}-${channelId}.json`);
+  const record = { date, channelId, png, status: 'sent', messageId: 'FFIXTURE1' };
+  writeFileSync(file, JSON.stringify(record));
+  const receipt = async owner => (await call(make({ owner }), { action: 'receipt_status', date })).receipts[0];
+  assert.equal((await receipt(true)).copyAvailableHere, true);
+  assert.equal((await receipt(false)).copyAvailableHere, undefined);
+  assert.equal((await receipt(false)).slackFileId, 'FFIXTURE1');
+  assert.equal((await receipt(false)).slackMessageTs, null);
+  assert.ok(!JSON.stringify(await receipt(true)).includes(dirs.media));
+  const config = { selfStatus: statusConfig, additionalChannelIds: [DEV], channel: { accountId: 'a', agentId: 'main', workspaceId: 'TFIXTURE1' } };
+  const live = { commands: { ownerAllowFrom: ['slack:' + senderId] }, plugins: { entries: { 'rein-acp': { config } } } };
+  const replies = createReceiptReplies({ config, liveConfig: () => live, authorize: async () => true });
+  const source = { runId: 'r', senderId, sessionKey: DEV_THREAD, chatId: DEV, accountId: 'a' };
+  const fact = { date, channelId };
+  assert.equal(replies.prepare({ ...source, chatId: 'COTHER01' }, '1.2', fact), false);
+  assert.equal(replies.prepare(source, '1.2', fact), true);
+  const ctx = { ...source, channelId: 'slack', messageId: '1.2', conversationId: 'channel:' + DEV };
+  const event = { kind: 'final', payload: { text: '小票' } };
+  for (const mismatch of [{ sessionKey: 'other' }, { conversationId: 'channel:COTHER01' }, { senderId: 'UOTHER01' }, { accountId: 'b' }, { messageId: '1.3' }])
+    assert.equal(await replies.sending(event, { ...ctx, ...mismatch }), undefined);
+  const { payload } = await replies.sending(event, ctx);
+  assert.deepEqual(readFileSync(payload.mediaUrl), bytes);
+  assert.equal(payload.replyToId, DEV_THREAD.split(':thread:')[1]);
+  assert.equal(await replies.sending(event, ctx), undefined, 'a second final chunk does not upload again');
+  replies.prepare(source, '1.2', fact);
+  writeFileSync(file, JSON.stringify({ ...record, status: 'uncertain' }));
+  assert.deepEqual((await replies.sending(event, ctx)).payload.mediaUrls, []);
+  replies.prepare(source, '1.2', fact);
+  live.commands.ownerAllowFrom = [];
+  assert.deepEqual(await replies.sending(event, ctx), { cancel: true });
 });
