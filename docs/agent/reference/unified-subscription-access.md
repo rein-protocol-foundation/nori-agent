@@ -817,6 +817,9 @@ limit and keep only a token cap, while the rest of `main` keeps its budget:
     },
     "agent:main:cron:72211479-3d23-4946-b243-0ec6894ab345": {
       "maxToolCalls": 120, "maxPromptTokens": 6000000, "maxConsecutiveExecRead": 0
+    },
+    "agent:main:cron:832f366e-f23b-42f1-a6b8-5bc1da9c4d68": {
+      "maxToolCalls": 120, "maxPromptTokens": 6000000, "maxConsecutiveExecRead": 0
     }
   }
 }
@@ -826,7 +829,10 @@ The `main` limits were 30 tool calls, 1.5M prompt tokens and a streak of 20 from
 until December 6, 2026. Those limits stopped every AI news run. The owner raised them to the
 values above and gave the two AI news cron jobs (daily, weekly) their own entries. Their
 successful runs used up to 33 tool calls and 1.12M prompt tokens; the stopped Gemini runs reached
-an exec/read streak of 28.
+an exec/read streak of 28. The SEO weekly review (`832f366e`) got the same entry on December 7,
+before its first run on Gemini. `scripts/check-cron-access.mjs` replays each scheduled job's last
+runs against these limits every morning and fails at or above a limit (see
+[Trusted Slack host access → Scheduled jobs](../runbooks/trusted-slack-host-access.md#scheduled-jobs)).
 See [AI news](ai-news.md#december-2026-outage-and-delivery-check).
 
 - **What the token cap counts.** 20,000,000 is the prompt tokens summed over one run's model

@@ -102,6 +102,14 @@ export function validateRunBudget(raw) {
   return { ...base, enabled: raw.enabled ?? true, agents, ...(raw.sessions !== undefined ? { sessions } : {}) };
 }
 
+// Scheduled runs (`agent:<agentId>:cron:<job id>[:run:<id>]`) have no reader for the final reply,
+// so a stop there is logged with its job id for the independent Cron monitor, which alerts.
+const CRON_SESSION = /^agent:([a-z][a-z0-9_-]*):cron:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::|$)/;
+export function cronSessionOf(sessionKey) {
+  const match = CRON_SESSION.exec(String(sessionKey ?? '').trim().toLowerCase());
+  return match ? { agentId: match[1], jobId: match[2] } : undefined;
+}
+
 /** The longest configured session prefix that equals `sessionKey` or is followed by `:` in it. */
 export function sessionOverrideFor(sessions, sessionKey) {
   const key = typeof sessionKey === 'string' ? sessionKey.trim().toLowerCase() : '';

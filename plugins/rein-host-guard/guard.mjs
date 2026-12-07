@@ -161,6 +161,21 @@ export const credentialBlockReason =
   'process environment) are not readable in any session. Use them only through the commands that need ' +
   'them, such as git push or gh pr create. Do not retry through other paths, scripts or encodings.';
 
+// A scheduled run has no reader for a refusal: the model writes a summary, the run ends `ok` and
+// no failure alert fires (the December 2026 AI news outage). Its session key is
+// `agent:<agentId>:cron:<job id>`, optionally followed by `:run:<id>`.
+const CRON_SESSION = /^agent:([a-z][a-z0-9_-]*):cron:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::|$)/;
+export const cronSessionOf = sessionKey => {
+  const match = CRON_SESSION.exec(String(sessionKey ?? '').trim().toLowerCase());
+  return match ? { agentId: match[1], jobId: match[2] } : undefined;
+};
+
+/** Which rule a guard refusal came from, for logs that must not carry the refused arguments. */
+export const guardRuleOf = blockReason => blockReason === credentialBlockReason ? 'credential'
+  : blockReason === readBlockReason ? 'runtime-read'
+  : /\bdeletion\b/.test(String(blockReason)) ? 'deletion'
+  : /working directory/.test(String(blockReason)) ? 'workdir' : 'other';
+
 const inside = (target, root) => target === root || target.startsWith(root === '/' ? '/' : root + '/');
 const globSource = glob => glob.split(/(\*\*\/|\*\*|\*|\?)/).map(part =>
   part === '**/' ? '(?:.*/)?' : part === '**' ? '.*' : part === '*' ? '[^/]*' : part === '?' ? '[^/]' :
@@ -419,7 +434,9 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
           if (!dirs.length) gitInRunDir = true;
           else for (const dir of dirs) if (protectedTarget(gitTop(dir) ?? dir, true)) return true;
         }
-        for (const part of variant.split(/[\s'"`;&|<>(){}[\],=:]+/)) {
+        // Shell special parameters (`$?`, `$#`, `$*`, `$@`, `$$`, `$!`, `$-`) expand to values, not
+        // paths; without this, `echo "EXIT=$?"` reads as a wildcard walk of the working directory.
+        for (const part of variant.replace(/\$(?:[?#*@!$-]|\{[?#*@!$-]\})/g, '').split(/[\s'"`;&|<>(){}[\],=:]+/)) {
           const fragment = part.replace(/^-+[A-Za-z]?(?=\/)/, '');
           if (fragment && !fragment.startsWith('-')) fragments.add(fragment);
         }

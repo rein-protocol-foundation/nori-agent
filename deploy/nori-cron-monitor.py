@@ -6,7 +6,9 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
+import subprocess
 import time
 import urllib.request
 import uuid
@@ -38,6 +40,129 @@ def format_notice(profile, job, name, kind, finished):
             {'type': 'context', 'elements': [plain('独立检查器 · 任务 ID ' + job)]},
         ],
     }
+
+
+# Refusals inside scheduled runs. rein-host-guard and rein-router log one line per refusal or
+# budget stop (`rein_cron_blocked {...}`); such a run usually still ends `ok`, so the receipt scan
+# above never sees it.
+BLOCK_MARK = 'rein_cron_blocked '
+BLOCK_COOLDOWN_MS = 30 * 60 * 1000
+JOB_ID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+RULES = {
+    ('host-guard', 'credential'): '凭据保护',
+    ('host-guard', 'runtime-read'): '运行时读取保护',
+    ('host-guard', 'deletion'): '删除保护',
+    ('host-guard', 'workdir'): '工作目录检查',
+    ('run-budget', 'tool-calls'): '运行预算：工具调用次数',
+    ('run-budget', 'prompt-tokens'): '运行预算：token 上限',
+    ('run-budget', 'exec-read-streak'): '运行预算：连续 exec/read 次数',
+    ('run-budget', 'tool-framework-error'): '运行预算：工具框架错误',
+}
+
+
+def parse_block(message):
+    if isinstance(message, list):  # journald encodes non-UTF-8 messages as byte arrays
+        message = bytes(message).decode('utf-8', 'replace')
+    if not isinstance(message, str) or BLOCK_MARK not in message:
+        return None
+    try:
+        value = json.loads(message.split(BLOCK_MARK, 1)[1])
+    except ValueError:
+        return None
+    job = value.get('jobId') if isinstance(value, dict) else None
+    if not isinstance(job, str) or not JOB_ID.match(job):
+        return None
+    source = value.get('source') if value.get('source') in ('host-guard', 'run-budget') else 'other'
+    rule = RULES.get((source, value.get('rule')), '其他规则')
+    tool = ''.join(c for c in str(value.get('tool') or '') if c.isalnum() or c in '_-.')[:64]
+    return {'job': job, 'rule': rule, 'tool': tool}
+
+
+def read_journal(unit, position, runner=subprocess.run):
+    args = ['journalctl', '--unit', unit, '--output', 'json', '--no-pager',
+            '--output-fields', 'MESSAGE']
+    if position.get('cursor'):
+        args += ['--after-cursor', position['cursor']]
+    else:
+        args += ['--since', '@' + str(position['sinceMs'] // 1000)]
+    result = runner(args, capture_output=True, text=True, timeout=60, check=True)
+    entries = []
+    for line in result.stdout.splitlines():
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            continue
+    return entries
+
+
+def advance_blocks(state, profile, entries, names):
+    position = state['journal']
+    found = {}
+    for entry in entries:
+        if entry.get('__CURSOR'):
+            position['cursor'] = entry['__CURSOR']
+        block = parse_block(entry.get('MESSAGE'))
+        if not block:
+            continue
+        try:
+            at = int(entry.get('__REALTIME_TIMESTAMP')) // 1000
+        except (TypeError, ValueError):
+            at = int(time.time() * 1000)
+        item = found.setdefault(block['job'], {'count': 0, 'rules': [], 'tools': [], 'at': at,
+                                               'cursor': entry.get('__CURSOR', '')})
+        item['count'] += 1
+        for key, value in (('rules', block['rule']), ('tools', block['tool'])):
+            if value and value not in item[key]:
+                item[key].append(value)
+    notified = state.setdefault('blockNotices', {})
+    for job, item in found.items():
+        if job in notified and item['at'] - notified[job] < BLOCK_COOLDOWN_MS:
+            continue
+        notified[job] = item['at']
+        event_id = str(uuid.uuid5(uuid.NAMESPACE_URL,
+                       'nori-cron-monitor:block:' + profile + ':' + job + ':' + item['cursor']))
+        state['outbox'].append({'id': event_id, **format_block_notice(
+            profile, job, names.get(job, job), item)})
+    # Forget cooldowns after a day so the state file stays small.
+    horizon = int(time.time() * 1000) - 24 * 3600 * 1000
+    for job in [job for job, at in notified.items() if at < horizon]:
+        del notified[job]
+
+
+def format_block_notice(profile, job, name, item):
+    name = ''.join(c for c in name if c.isprintable())[:120]
+    title = '🟠 定时任务被规则拦下'
+    stamp = datetime.datetime.fromtimestamp(item['at'] / 1000,
+                ZoneInfo('America/Los_Angeles')).strftime('%m/%d %H:%M:%S %Z')
+    rules = '、'.join(item['rules'][:4]) or '未知规则'
+    tools = '、'.join(item['tools'][:4]) or '—'
+    summary = ('运行中的工具调用被拒绝，这次运行可能没有完成，但执行记录仍可能显示成功。'
+               '请查看运行记录；如属正常需要，调整该任务的权限例外或运行预算。')
+    url = 'https://nori-admin.rein-protocol.org/slack/automations'
+    plain = lambda value: {'type': 'plain_text', 'text': value, 'emoji': True}
+    return {
+        'text': f'{title}｜{name}\n{rules} · {item["count"]} 次\n{stamp} · {profile}',
+        'blocks': [
+            {'type': 'header', 'text': plain(title)},
+            {'type': 'section', 'text': plain(name + '\n' + summary)},
+            {'type': 'section', 'fields': [plain('拦截规则\n' + rules),
+                                           plain('次数 · 工具\n' + str(item['count']) + ' · ' + tools),
+                                           plain('环境\n' + profile.capitalize()),
+                                           plain('首次拦截\n' + stamp)]},
+            {'type': 'actions', 'elements': [{'type': 'button',
+                'text': plain('查看运行记录 ↗'), 'url': url,
+                'action_id': 'open_cron_dashboard'}]},
+            {'type': 'context', 'elements': [plain('独立检查器 · 任务 ID ' + job)]},
+        ],
+    }
+
+
+def job_names(profile):
+    db = sqlite3.connect(Path(profile['database']).as_uri() + '?mode=ro', uri=True, timeout=10)
+    try:
+        return dict(db.execute('SELECT job_id, name FROM cron_jobs'))
+    finally:
+        db.close()
 
 
 def save(path, value):
@@ -140,6 +265,18 @@ def run(config):
             if name not in state['cursors']:
                 state['cursors'][name] = [now, '']
             advance(state, name, collect(profile, state['cursors'][name][0]))
+        journal = config.get('blockJournal')
+        if journal:
+            # A journal failure must not stop receipt alerts; it is reported by type only.
+            try:
+                profile = next(p for p in config['profiles'] if p['name'] == journal['profile'])
+                state.setdefault('journal', {'cursor': '', 'sinceMs': now})
+                advance_blocks(state, profile['name'], read_journal(journal['unit'], state['journal']),
+                               job_names(profile))
+            except Exception as error:
+                print('block journal scan failed:', type(error).__name__, flush=True)
+                # A vacuumed journal invalidates the cursor; resume from shortly before now.
+                state['journal'] = {'cursor': '', 'sinceMs': now - 5 * 60 * 1000}
         state['lastScanAtMs'] = now
         save(path, state)
         flush(config, state, path)

@@ -1,5 +1,41 @@
 # Nori-Agent development, verification and deployment record
 
+## December 6–7, 2026 (PST) · Scheduled jobs: access pre-check and refusal alerts (NORI-CRON-ACCESS)
+
+NORI-CRON-ACCESS, owner Claude Opus 5.5. Owner request: make sure no scheduled job is silently stopped by a permission rule again, and check every Nori scheduled job. **Live configuration written at 23:27:30–32 PST; the code ships with this PR.** See [Trusted Slack host access → Scheduled jobs](../runbooks/trusted-slack-host-access.md#scheduled-jobs).
+- **Inventory (Dec 6, 23:00 PST):**
+  - 10 enabled native Cron jobs. Six are `command` jobs, which run without model tools and are outside the guard and the run budget: `nori-seo-slack-daily`, `nori-seo-daily`, `nori-daily-agent-receipt`, `discord-daily-onboarding`, and the two AI news checks. Their last runs were `ok`, apart from the deliberate failing test of `nori-ai-news-daily-check` at 16:15.
+  - Four are `agentTurn` jobs: `Memory Dreaming Promotion` (no tool calls), `nori-ai-news-daily`, `nori-ai-news-weekly` and `nori-seo-weekly`.
+  - Disabled: three heartbeats, two finished acceptance jobs. The six weekly `skill-collection-review` jobs were removed by the 2026.11.13 state migration (Dec 1); `nori-community`'s had failed every week with `sandbox workspace is not read-write`. The retired Lark, Discord and ACP-pilot profiles still hold old cron stores, but no gateway runs them.
+  - Host timers `nori-cron-monitor` and `nori-lark-notifications` run every minute without failures.
+  - A transcript audit of every cron session since Nov 20 found guard or budget refusals only in the AI news daily runs of Dec 1–6.
+- **Gaps found by replaying the last runs against the live rules:**
+  - Even after the Dec 6 fix, current rules refused 5 daily and 16 weekly AI news commands: wildcards over snapshots and editions, and inline Python run from `runtime/ai-news`, where the guard reads `d['key']` as a wildcard walk.
+  - `runtime/seo` was walkable for both guards, so a wildcard such as `cat runtime/seo/*` reached `bing-api-key.txt` (and `google-service-account.json`). `runtime/ai-news/backups/20261116T112307Z` held two gateway configuration copies.
+  - `nori-seo-weekly` has its failure alert off and ran under `main`'s budget; its Nov 23 run read `runtime/seo/jobs.json`, which is refused.
+- **Change:**
+  - `scripts/check-cron-access.mjs`: a read-only pre-check that replays each enabled `agentTurn` job's last runs against the live (or a candidate) guard configuration and run budget, and lists credentials in directories walkable for both guards. Exit 1 on any refusal, budget overrun or exposure.
+  - rein-host-guard and rein-router log `rein_cron_blocked {source, agentId, jobId, tool, rule}` for each refusal or budget stop in a cron session, with no arguments.
+  - `deploy/nori-cron-monitor.py` reads those lines from the `nori-slack.service` journal (`blockJournal` config) and posts one notice per job and 30 minutes to `#nori-alerts`. A journal failure does not stop receipt alerts.
+- **Checks:** `node --test tests/check-cron-access.test.mjs` (8 pass), `python3 -B tests/nori-cron-monitor.test.py` (11 pass, 5 new), `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs` (pass), `node scripts/check.mjs`; the full suite runs in CI.
+- **Live changes (Dec 6, PST):**
+  - Read-only pre-check against the live configuration before the change: AI news daily and weekly FAIL, Bing key exposed. Candidate configuration, 23:26: all four jobs OK; the only remaining finding was the AI news gateway backup, moved below.
+  - 23:27:30–32: planned restart under the updater lock (no active run). Config sha `4220f4ae` → `ecf62453`, backup `/var/lib/nori-updater/config-backups/cron-access-20261207T072730Z`.
+    - `walkablePaths` of both guards: `runtime/seo` replaced by `runtime/seo/reports` and `runtime/seo/reviews`; `runtime/ai-news` added.
+    - `credentials.globExceptPaths`: `runtime/seo/reviews` and `runtime/seo/jobs.json` added.
+    - `runBudget.sessions`: `nori-seo-weekly` (`832f366e`) at 120 / 6M / streak off, like the AI news jobs.
+    - `runtime/ai-news/backups/20261116T112307Z/{openclaw.json,discord-catalog-prod.json}` moved to `/var/lib/nori-updater/config-backups/ai-news-backups-20261116T112307Z`.
+  - After the restart: the pre-check against the live configuration passes (exit 0) for all four jobs. No new error was logged, and no session was woken or resumed.
+  - Token check ALERT at 23:28 (4.45M tokens in 60 minutes). This was not a scheduled job: a development-channel thread made 57 calls from 23:11 to 23:17, ending when Gemini returned 429. Nothing called a model between then and the restart.
+- **Follow-up, same night (review on #405 and a 30-day replay):**
+  - Codex review: the pre-check now counts a compact dispatch (`dispatch_action`, `tool_call`) as its target in the exec/read streak, as the live budget does, and reads native cold archives (`{kind: 'event', row: {event_json}}`, SQLite or file-backed). A run whose archive cannot be read fails the check instead of passing as empty.
+  - rein-host-guard ignores shell special parameters (`$?`, `$#`, `$*`, `$@`, `$$`, `$!`, `$-`) when it looks for wildcards. `echo "EXIT=$?"` from the checkout root read as a wildcard walk and was refused in an SEO weekly run.
+  - Replaying 30 days showed AI news commands that name `skills/ai-news/sources.json` or build paths from shell variables (`$ED/draft.json`). 23:35:39–41 PST: planned restart; `credentials.globExceptPaths` lists `runtime/ai-news` as a whole instead of its three entries. Config sha `ecf62453` → `fb7b9ab6`, backup `/var/lib/nori-updater/config-backups/cron-access2-20261207T073539Z`. After it the default pre-check passes for all four jobs; wake check healthy, token check OK, no new error.
+  - Remaining refusals in the 30-day replay come only from install-day runs (AI news weekly Nov 16 03:29, SEO weekly Nov 17 13:54, inline scripts in `runtime/seo`); they are outside the default window, and the in-run alert covers a recurrence.
+- **Pending:**
+  - after merge: install the monitor and set `blockJournal`, then create the `nori-cron-access-precheck` command job (daily 06:45);
+  - first clock-triggered runs on Dec 7: SEO weekly 07:15, AI news 09:00 and 09:15, checks 09:30 and 09:45.
+
 ## December 6, 2026 (PST) · AI news delivery outage and delivery check (NORI-AI-NEWS)
 
 NORI-AI-NEWS, owner Claude Opus 5.5. **PR #402 merged as `76b6779` and deployed at 16:10:34 PST; live configuration written at 16:12:34–35 PST; first clock-triggered run pending.** No AI news edition was delivered from December 1 through December 6. Native Cron recorded every run as `ok`, so `#nori-alerts` stayed silent. See [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check).

@@ -2,6 +2,7 @@ import { createRestartResumeHolds, RESTART_HOLD_MESSAGE } from './restart-resume
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createRouter, assertRuntimeConfig, bindRouterLifecycle, PROVIDER_ID } from './runtime.mjs';
 import { createUsageLedger } from './usage-limits.mjs';
+import { cronSessionOf } from './run-budget.mjs';
 import { validateRouterConfig } from './policy.mjs';
 import { createManagedGateway } from './managed-gateway.mjs';
 import { bindManagedService, managedServiceScope, managedServiceRegistry } from './service-bridge.mjs';
@@ -47,7 +48,12 @@ export default definePluginEntry({
     const router = createRouter({ config, decisions: api.runtime.decisions, gatewayReady: gateway?.isReady,
       authorizeAdmin, authorizeDevelopment, usage, hostConfig: () => api.runtime.config.current(),
       observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`),
-      onBudgetExhausted: ({ sessionKey }: { sessionKey?: string }) => restartHolds.hold(sessionKey, 'run-budget') });
+      onBudgetExhausted: ({ sessionKey, reason }: { sessionKey?: string; reason?: string }) => {
+        restartHolds.hold(sessionKey, 'run-budget');
+        // deploy/nori-cron-monitor.py turns this line into a #nori-alerts notice.
+        const cron = cronSessionOf(sessionKey);
+        if (cron) api.logger.warn(`rein_cron_blocked ${JSON.stringify({ source: 'run-budget', ...cron, rule: reason })}`);
+      } });
     if (!router.config.enabled) return;
     // #264 fail closed. The router keeps a fallback one step below each gate that moved out (110 -> 109,
     // 200 -> 199); each stands down only when the owning gate ran for this same dispatch.
