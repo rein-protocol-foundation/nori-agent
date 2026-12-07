@@ -132,7 +132,8 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   ```json
   "credentials": {
     "paths": ["/home/ubuntu/.ssh", "/home/ubuntu/.config/gh", "/home/ubuntu/.codex", "R/secrets",
-      "R/private", "R/runtime/magpie", "/etc/nori-codex-development", "/var/lib/nori-updater/config-backups"],
+      "R/private", "R/runtime/magpie", "/etc/nori-codex-development", "/var/lib/nori-updater/config-backups",
+      "R/runtime/seo/bing-api-key.txt"],
     "globs": ["R/runtime/**/*.env", "R/runtime/**/*.key", "R/runtime/**/*.json", "R/runtime/**/*.json.*",
       "R/runtime/**/*.sqlite*"],
     "names": [".env", ".env.local", ".env.production", "SECRETs.md", "providers.json", "logins.json",
