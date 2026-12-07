@@ -1,5 +1,7 @@
+import { slackStatusQuestion } from '@rein-protocol/slack-trust/status-question';
+
 /** Optional policy. Native reply_dispatch is not an always-run admission hook. */
-export const PARTICIPATION_RUBRIC_VERSION = 'slack-participation-v3';
+export const PARTICIPATION_RUBRIC_VERSION = 'slack-participation-v4';
 const object = value => value && typeof value === 'object' && !Array.isArray(value) &&
   [Object.prototype, null].includes(Object.getPrototypeOf(value));
 const text = (value, max) => typeof value === 'string' && value.trim() === value && value.length > 0 &&
@@ -92,7 +94,7 @@ function conversationWindow(ctx, currentId) {
  * Positive decisions continue to the existing Router's independent authorization and routing.
  * Plugin-owned bindings claim before this seam. Full target-channel activation remains staged.
  */
-export function createSlackParticipation({ policy: raw, decisions, allowPaidJev = false,
+export function createSlackParticipation({ policy: raw, decisions, isDevelopmentChannel = () => false, allowPaidJev = false,
   acknowledge, observe, writeEvidence, evidenceUnavailable, isNativeCommand, clock = () => Date.now() } = {}) {
   const policy = validateParticipationPolicy(raw);
   const recent = new Map();
@@ -216,7 +218,10 @@ export function createSlackParticipation({ policy: raw, decisions, allowPaidJev 
       if (duty === 'invalid' || helpfulness === 'invalid')
         return completed('silence', 'decision-invalid', { duty, helpfulness, failure: 'invalid' }, dutyProbability, helpfulnessProbability);
       // Duty is diagnostic, not an authority grant or a veto on useful out-of-duty help.
-      const respond = helpfulness === 'yes';
+      const operationalQuestion = helpfulness === 'uncertain' && isDevelopmentChannel(scope) &&
+        !ctx.MentionedUserIds?.length && !ctx.MentionedSubteamIds?.length &&
+        !ctx.ChannelContext?.chat?.mentionStripPatterns?.length && slackStatusQuestion(message) === 'usage';
+      const respond = helpfulness === 'yes' || operationalQuestion;
       return completed(respond ? 'native' : 'silence', respond ? 'participate' : 'passive',
         { duty, helpfulness }, dutyProbability, helpfulnessProbability);
     },

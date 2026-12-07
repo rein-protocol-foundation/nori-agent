@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-07（PST）开发频道状态回复
+
+负责人 Codex，关联 #380、#394、#395。修复独立状态查询的参与和最终回复选择，区分小票文件 ID 与消息时间戳，并给保留配置的迁移流程加入只读注册检查。`pnpm check` 和定向合成测试通过。本地缺少固定版本的 OpenClaw 构建产物，原生检查交由 CI。部署、配置迁移、重启和 Slack 复验待负责人授权。操作前检查在途请求，持更新锁备份配置并校验候选文件。
+
 ## 2026-12-07（PST）· 每日收据：OpenClaw 会话记录条目不再显示 Price unavailable（SA-OBS-02）
 
 SA-OBS-02，负责人 Claude Opus 5.5。负责人问题：最近收据里标着 Price unavailable 的 `openclaw` 一行是什么，实际用的是哪个模型。详见[每日收据](../reference/daily-agent-receipt.md)。

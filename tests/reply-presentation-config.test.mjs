@@ -143,3 +143,21 @@ test('CLI produces an exclusive private candidate and leaves the input and backu
   assert.equal(await readFile(source, 'utf8'), before);
   assert.equal(await readFile(target, 'utf8'), content);
 });
+
+test('registration check detects a retained profile missing the deployed formatter', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'nori-registration-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = join(dir, 'profile.json'), script = fileURLToPath(new URL('../scripts/configure-reply-presentation.mjs', import.meta.url));
+  const check = () => spawnSync(process.execPath, [script, '--check-registration', source]).status;
+  await writeFile(source, JSON.stringify(profile()));
+  assert.equal(check(), 1);
+  const candidate = configureReplyPresentation(profile());
+  await writeFile(source, JSON.stringify(candidate));
+  assert.equal(check(), 0);
+  delete candidate.plugins.entries[plugin];
+  await writeFile(source, JSON.stringify(candidate));
+  assert.equal(check(), 0);
+  candidate.plugins.deny = [plugin];
+  await writeFile(source, JSON.stringify(candidate));
+  assert.equal(check(), 1);
+});

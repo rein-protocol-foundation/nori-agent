@@ -2,6 +2,7 @@ import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
 import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
+import { enabledDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
 import { gateKeys, recordGatePass } from '@rein-protocol/router-config/split-presence';
 import { validateParticipationConfig } from './config.mjs';
 import { readParticipationRelease } from './slack-participation-review-store.mjs';
@@ -55,6 +56,8 @@ export default definePluginEntry({
     // The router console's "dynamic" switch (rein-router decision.allowPaidJev) governs paid Jev here too.
     const participation = createSlackParticipation({ policy: participationPolicy,
       decisions: api.runtime.decisions,
+      isDevelopmentChannel: scope => enabledDevelopmentChannels(api.runtime?.config?.current?.() ?? api.config)
+        .some(entry => entry.accountId === scope.accountId && entry.workspaceId === scope.workspaceId && entry.channelId === scope.channelId),
       // Read on every decision: a hot reload that flips the console switch re-registers only rein-router.
       allowPaidJev: () => routerAllowsPaidJev(api.runtime?.config?.current?.() ?? api.config),
       acknowledge: receipt => acknowledgeSlackParticipation(receipt, api.logger),

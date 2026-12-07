@@ -297,6 +297,9 @@ importers:
       '@rein-protocol/router-config':
         specifier: workspace:*
         version: link:../../packages/router-config
+      '@rein-protocol/slack-trust':
+        specifier: workspace:*
+        version: link:../../packages/slack-trust
     devDependencies:
       openclaw:
         specifier: link:../../vendor/openclaw
