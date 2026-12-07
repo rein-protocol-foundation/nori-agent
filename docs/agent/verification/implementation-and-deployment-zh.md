@@ -2,7 +2,7 @@
 
 ## 2026-12-06（PST）· AI 新闻投递中断与送达检查（NORI-AI-NEWS）
 
-NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR 已开，待部署和线上验收。** 12 月 1 日至 6 日没有任何一期 AI 新闻送达。原生 Cron 把每次运行都记为 `ok`，所以 `#nori-alerts` 没有报警。详见 [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)。
+NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR #402 已合并为 `76b6779`，16:10:34 PST 部署；线上配置于 16:12:34–35 PST 写入；首次按时运行待验收。** 12 月 1 日至 6 日没有任何一期 AI 新闻送达。原生 Cron 把每次运行都记为 `ok`，所以 `#nori-alerts` 没有报警。详见 [AI 新闻](../reference/ai-news.md#december-2026-outage-and-delivery-check)。
 - **原因：**
   - `main` 的单轮预算（30 次工具调用 / 1.5M token / exec-read 连续 20 次，11 月 30 日 20:42 起）在 12 月 1、2、3、5、6 日截停了运行。这发生在 #280 把百炼临时切到 Gemini 之后，切换后模型每一步都用 `exec`。
   - #396 的凭据路径模式 `runtime/**/*.json` 拦截了任务自己的配置、快照和账本（12 月 4、5 日）。
@@ -23,9 +23,18 @@ NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR 已开，待部署和线上验�
   - `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`：全部通过；
   - `node scripts/check.mjs` 通过；
   - 完整测试由 CI 运行。
+- **线上改动（12 月 6 日，PST）：**
+  - 15:19：`runtime/ai-news/config.json` 的 Discord 改走 `runtime/oci-deploy/slack.mjs`，备份在 `runtime/ai-news/backups/delivery-fix-20261206T231935Z/`。
+  - 16:12:34–35：在更新器锁内计划内重启。原配置 sha `79d16be4`，写入 `69cad72a`，备份 `/var/lib/nori-updater/config-backups/ainews-fix-20261207T001234Z`。候选配置的差异只有计划内的 6 处。原配置和候选配置都通过原生校验，0 个问题。生效预算：新闻任务 120 / 6M / 不限连续，其他 cron 和频道 80 / 4M / 40，开发频道不变。重启后没有错误日志。重启前后 token 检查均正常。
+  - 16:13：按 `76b6779` 重装技能包（`news.py` `720ffc28`，`SKILL.md` `9c2df646`），旧文件和清单在同一备份目录。
+  - 16:15：创建 `nori-ai-news-daily-check`（`31832d44-898e-4839-96cd-c4d539624a40`，每天 09:30）和 `nori-ai-news-weekly-check`（`85a47838-3914-4879-94b2-fa47a5a7bf90`，周一 09:45）。两个任务都已启用，按精确时间运行，`delivery.mode: none`，并继承失败告警。
+- **线上证据：**
+  - 手动 `verify`：11 月 25 日、30 日日报（每个平台分别回读 7 条、12 条）和 11 月 30 日周报（每个平台 9 条）全部通过。周报的第一次检查在重启后约两分钟，Discord 读取失败了一次，之后 6 次均通过；后续 PR 为读取加上重试。
+  - 手动运行日报检查，16:15:38 按预期失败（`daily-2026-12-06` 没有账本）。`#nori-alerts` 收到「🔴 定时任务失败 · nori-ai-news-daily-check」。告警里的原因显示为 `command exited with code 1`，具体那一行在运行摘要里。
+  - 一个停用的临时预演任务（之后已删除）用去掉 `--send` 的双语提示词运行，16:16:34–16:20:15，模型为 Gemini，按 `main` 的新预算计。共 33 次工具调用（exec/read 连续 29 次），prompt 1.02M token，没有被防护拒绝。3 条新闻的 preview 和 `publish` 预览都通过；没有发送，也没有写账本。
 - **待办：**
-  - 部署和线上配置；
-  - 首次按时运行的日报（12 月 7 日 09:00）、周报（12 月 7 日 09:15）和两个检查任务；
+  - 首次按时运行的日报（12 月 7 日 09:00）、周报（09:15）和两个检查任务（09:30、09:45）；
+  - `nori-seo-weekly`（周一 07:15）的提示词写了 `runtime/seo/config.json`，并读取 `runtime/seo/reports/*.json`，这两者都会被 #396 的凭据路径模式拒绝，待负责人决定；
   - #281 切回百炼。
 
 ## 2026-12-02（PST）· 移除 rein-router 已弃用字段（#354）

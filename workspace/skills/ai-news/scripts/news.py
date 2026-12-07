@@ -907,16 +907,28 @@ def publish_translation(config, snapshot, draft, send=False, runner=subprocess.r
         return _deliver(config, english, path, binding, "legacy-english-supplement", runner)
 
 
-def _native_read(config, platform, extra, runner):
+READ_ATTEMPTS = 3
+READ_RETRY_SECONDS = 10
+
+
+def _native_read(config, platform, extra, runner, pause=time.sleep):
     command = [config["nodeExecutable"], config["launchers"][platform], "message", "read",
                "--channel", platform, "--target", config["targets"][platform], *extra, "--json"]
-    completed = runner(command, capture_output=True, text=True, timeout=90, check=False)
-    if completed.returncode != 0:
-        raise NewsError(platform + " channel read failed")
-    result = final_json(completed.stdout)
-    payload = result.get("payload")
-    if result.get("action") != "read" or not isinstance(payload, dict) or payload.get("ok") is not True:
-        raise NewsError(platform + " channel read was not confirmed")
+    # A read right after a gateway restart can fail once; retry before reporting a failure.
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        try:
+            completed = runner(command, capture_output=True, text=True, timeout=90, check=False)
+            if completed.returncode != 0:
+                raise NewsError(platform + " channel read failed")
+            result = final_json(completed.stdout)
+            payload = result.get("payload")
+            if result.get("action") != "read" or not isinstance(payload, dict) or payload.get("ok") is not True:
+                raise NewsError(platform + " channel read was not confirmed")
+            break
+        except (NewsError, OSError, subprocess.SubprocessError):
+            if attempt == READ_ATTEMPTS:
+                raise
+            pause(READ_RETRY_SECONDS)
     found = set()
     messages = payload.get("messages")
     for message in messages if isinstance(messages, list) else []:
@@ -926,7 +938,7 @@ def _native_read(config, platform, extra, runner):
 
 
 def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angeles", readback=True,
-                    runner=subprocess.run):
+                    runner=subprocess.run, pause=time.sleep):
     """Confirm the current edition was published to every configured channel; raise otherwise."""
     validate_config(config)
     edition_id = edition_window(edition, now or datetime.now(UTC), timezone_name)["editionId"]
@@ -984,9 +996,9 @@ def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angele
         found = set()
         if readback:
             try:
-                found = _native_read(config, platform, ["--limit", "100"], runner)
+                found = _native_read(config, platform, ["--limit", "100"], runner, pause)
                 for message_id in [value for value in ids if value not in found]:
-                    found |= _native_read(config, platform, ["--message-id", message_id], runner)
+                    found |= _native_read(config, platform, ["--message-id", message_id], runner, pause)
             except (NewsError, OSError, subprocess.SubprocessError) as exc:
                 raise NewsError(edition_id + " 无法回读 " + platform + " 频道：" + str(exc)) from exc
             missing = [value for value in ids if value not in found]

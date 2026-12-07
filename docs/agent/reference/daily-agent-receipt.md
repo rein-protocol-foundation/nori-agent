@@ -243,8 +243,10 @@ The first automatically scheduled successful delivery remains a separate check.
 
 ## Failures and alerts (OpenClaw 2026.11, #379)
 
-The native cron failure alert (`cron.failureAlert`, `announce` to `#nori-alerts`) shows the sender's
-stderr. A failed run now says which stage failed (isolated export, native usage refresh,
+The native cron failure alert (`cron.failureAlert`, `announce` to `#nori-alerts`) names the job; on
+OpenClaw 2026.11.13 its cause reads `command exited with code 1` (receipts of the 11-18, 11-24 and
+12-01 failures). The sender's stderr is the run's summary, under the alert's run-history link. A
+failed run now says which stage failed (isolated export, native usage refresh,
 rendering, delivery) and, for usage refresh, each incomplete source with a fixed reason. For example:
 `Daily receipt failed: Native usage refresh failed; no receipt was sent. Nori usage export failed:
 Incomplete owned usage coverage; refresh refused [slack=unavailable (…)]`. Paths, payloads and
