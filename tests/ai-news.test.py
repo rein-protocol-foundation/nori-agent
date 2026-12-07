@@ -695,8 +695,18 @@ class VerificationTests(unittest.TestCase):
             self.assertTrue(any("--message-id" in call and hidden in call for call in calls))
             with self.assertRaisesRegex(news.NewsError, "找不到 1/"):
                 news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids - {hidden}))
+            pauses = []
             with self.assertRaisesRegex(news.NewsError, "无法回读 slack"):
-                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids, returncode=1))
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=reader([], ids, returncode=1), pause=pauses.append)
+            self.assertEqual(pauses, [news.READ_RETRY_SECONDS] * (news.READ_ATTEMPTS - 1))
+            # One transient failure after a gateway restart is retried, not reported.
+            flaky, calls = reader([], ids), []
+            def once(command, **kwargs):
+                calls.append(command)
+                if len(calls) == 1:
+                    return subprocess.CompletedProcess(command, 1, "", "gateway restarting")
+                return flaky(command, **kwargs)
+            self.assertEqual(news.verify_delivery(cfg, "daily", self.CHECK, runner=once, pause=lambda _: None)["status"], "delivered")
             # Without readback only the ledger is checked; no channel is read.
             calls = []
             result = news.verify_delivery(cfg, "daily", self.CHECK, readback=False, runner=reader(calls, set()))
@@ -743,7 +753,7 @@ class VerificationTests(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 1, "", "Unknown Message")
                 return result
             with self.assertRaisesRegex(news.NewsError, "无法回读"):
-                news.verify_delivery(cfg, "daily", self.CHECK, runner=runner)
+                news.verify_delivery(cfg, "daily", self.CHECK, runner=runner, pause=lambda _: None)
 
     def test_weekly_checks_this_mondays_edition(self):
         with tempfile.TemporaryDirectory() as directory:

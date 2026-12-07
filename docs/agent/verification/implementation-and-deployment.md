@@ -2,7 +2,7 @@
 
 ## December 6, 2026 (PST) · AI news delivery outage and delivery check (NORI-AI-NEWS)
 
-NORI-AI-NEWS, owner Claude Opus 5.5. **PR open; deployment and live acceptance pending.** No AI news edition was delivered from December 1 through December 6. Native Cron recorded every run as `ok`, so `#nori-alerts` stayed silent. See [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check).
+NORI-AI-NEWS, owner Claude Opus 5.5. **PR #402 merged as `76b6779` and deployed at 16:10:34 PST; live configuration written at 16:12:34–35 PST; first clock-triggered run pending.** No AI news edition was delivered from December 1 through December 6. Native Cron recorded every run as `ok`, so `#nori-alerts` stayed silent. See [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check).
 - **Causes:**
   - `main`'s per-run budget (30 tool calls / 1.5M tokens / exec-read streak 20, since Nov 30 20:42) stopped runs on Dec 1, 2, 3, 5 and 6. This followed #280's Bailian → Gemini stopgap, after which the model ran every step through `exec`.
   - The #396 credential glob `runtime/**/*.json` refused the job's own config, snapshots and ledgers (Dec 4, 5).
@@ -23,9 +23,18 @@ NORI-AI-NEWS, owner Claude Opus 5.5. **PR open; deployment and live acceptance p
   - `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`: all pass;
   - `node scripts/check.mjs` passed;
   - the full suite runs in CI.
+- **Live changes (Dec 6, PST):**
+  - 15:19: `runtime/ai-news/config.json` sends Discord through `runtime/oci-deploy/slack.mjs`. Backup `runtime/ai-news/backups/delivery-fix-20261206T231935Z/`.
+  - 16:12:34–35: planned restart under the updater lock. Base config sha `79d16be4`, written `69cad72a`, backup `/var/lib/nori-updater/config-backups/ainews-fix-20261207T001234Z`. The candidate diff held only the six planned keys. Native validation of base and candidate: valid, 0 issues. Effective budgets: news jobs 120 / 6M / streak off, other cron and channels 80 / 4M / 40, development channel unchanged. No error logged after the restart. Token check OK, both before and after the restart.
+  - 16:13: skill bundle reinstalled from `76b6779` (`news.py` `720ffc28`, `SKILL.md` `9c2df646`). Previous files and manifest are in the same backup directory.
+  - 16:15: `nori-ai-news-daily-check` (`31832d44-898e-4839-96cd-c4d539624a40`, daily 09:30) and `nori-ai-news-weekly-check` (`85a47838-3914-4879-94b2-fa47a5a7bf90`, Mondays 09:45) created. Both are enabled, exact, `delivery.mode: none` and inherit the failure alert.
+- **Live evidence:**
+  - Manual `verify` passed the Nov 25 and Nov 30 dailies (7 and 12 messages read back per platform) and the Nov 30 weekly (9 per platform). The first weekly attempt, about two minutes after the restart, failed one Discord read; six later reads passed. The follow-up adds read retries.
+  - A manual run of the daily check failed correctly at 16:15:38 (`daily-2026-12-06` has no ledger). `#nori-alerts` received `🔴 定时任务失败 · nori-ai-news-daily-check`. The alert's cause reads `command exited with code 1`; the specific line is the run summary.
+  - A disabled temporary rehearsal job (deleted afterwards) ran the bilingual prompt with `--send` removed, 16:16:34–16:20:15, on Gemini under `main`'s new budget. It made 33 tool calls (exec/read streak 29) and used 1.02M prompt tokens, with no guard refusal. Preview and `publish` preview passed for three stories. It made no send and wrote no ledger.
 - **Pending:**
-  - deployment and the live configuration;
-  - the first clock-triggered daily (Dec 7 09:00), weekly (Dec 7 09:15) and checks;
+  - the first clock-triggered daily (Dec 7 09:00), weekly (09:15) and checks (09:30, 09:45);
+  - `nori-seo-weekly` (Mondays 07:15) names `runtime/seo/config.json` and reads `runtime/seo/reports/*.json`, which the #396 credential globs refuse. Its failure alerts are disabled by design. Owner decision (Dec 6): add both to `globExceptPaths`, applied with this follow-up's deploy; the first run under it is Dec 7 07:15;
   - the #281 revert to Bailian.
 
 ## December 2, 2026 (PST) · Remove the deprecated rein-router fields (#354)

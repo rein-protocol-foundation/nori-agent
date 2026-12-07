@@ -292,8 +292,12 @@ native Cron treats as success. The jobs have no fixed model; they follow the `ge
   | `nori-ai-news-weekly-check` | Mondays 09:45 | `--edition weekly` |
 
   The weekly check runs at 09:45 because the weekly job starts at 09:15 with a 900-second
-  limit. A failed check exits 1 with one line, `AI 新闻未确认送达：…`, and the inherited
-  `cron.failureAlert` posts it to `#nori-alerts`. A check never sends or repairs anything.
+  limit. A failed check exits 1 and writes one line, `AI 新闻未确认送达：…`. The inherited
+  `cron.failureAlert` then posts `🔴 定时任务失败 · nori-ai-news-daily-check` to `#nori-alerts`.
+  On OpenClaw 2026.11.13 the alert's cause is always `command exited with code 1`; the line
+  above is the run's summary, under the alert's run-history link. Each channel read is retried
+  twice, 10 seconds apart, so a read right after a gateway restart does not raise a false alert.
+  A check never sends or repairs anything.
 
 Native CLI, from `/home/ubuntu/rein-agent` (declaration keys converge on re-run):
 
