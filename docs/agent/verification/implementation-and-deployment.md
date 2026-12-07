@@ -34,7 +34,7 @@ NORI-AI-NEWS, owner Claude Opus 5.5. **PR #402 merged as `76b6779` and deployed 
   - A disabled temporary rehearsal job (deleted afterwards) ran the bilingual prompt with `--send` removed, 16:16:34–16:20:15, on Gemini under `main`'s new budget. It made 33 tool calls (exec/read streak 29) and used 1.02M prompt tokens, with no guard refusal. Preview and `publish` preview passed for three stories. It made no send and wrote no ledger.
 - **Pending:**
   - the first clock-triggered daily (Dec 7 09:00), weekly (09:15) and checks (09:30, 09:45);
-  - `nori-seo-weekly` (Mondays 07:15) names `runtime/seo/config.json` and reads `runtime/seo/reports/*.json`, which the #396 credential globs refuse; an owner decision is pending;
+  - `nori-seo-weekly` (Mondays 07:15) names `runtime/seo/config.json` and reads `runtime/seo/reports/*.json`, which the #396 credential globs refuse. Its failure alerts are disabled by design. Owner decision (Dec 6): add both to `globExceptPaths`, applied with this follow-up's deploy; the first run under it is Dec 7 07:15;
   - the #281 revert to Bailian.
 
 ## December 2, 2026 (PST) · Remove the deprecated rein-router fields (#354)

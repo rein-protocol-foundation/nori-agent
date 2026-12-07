@@ -139,7 +139,8 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
       "auth-profiles.json", "caller-keys.json", "openclaw.json", "openclaw.json.*"],
     "walkablePaths": ["R/runtime/openclaw/logs", "R/runtime/openclaw/media", "R/runtime/seo",
       "R/runtime/openclaw/skills", "R/runtime/openclaw/plugin-skills"],
-    "globExceptPaths": ["R/runtime/ai-news/config.json", "R/runtime/ai-news/state", "R/runtime/ai-news/editions"]
+    "globExceptPaths": ["R/runtime/ai-news/config.json", "R/runtime/ai-news/state", "R/runtime/ai-news/editions",
+      "R/runtime/seo/config.json", "R/runtime/seo/reports"]
   }
   ```
 
@@ -148,8 +149,10 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   fixed `paths` and `names` still apply, and the entries are not walkable unless also listed in
   `walkablePaths`. Each entry must be a normalized literal path strictly inside a glob's fixed
   directory; the guard refuses to load with `/`, the glob directory itself, `..` or a wildcard. Production lists only the AI news job's configuration, state and
-  editions, which hold channel IDs, public articles and delivery receipts. `R/runtime/ai-news/backups`
-  holds gateway configuration backups and stays protected. Code before this key rejects it, so
+  editions, which hold channel IDs, public articles and delivery receipts, and the SEO weekly
+  review's config locator and collected Search Console reports (owner decision, December 6).
+  `R/runtime/ai-news/backups` holds gateway configuration backups, and `R/runtime/seo` holds
+  `google-service-account.json` and `bing-api-key.txt`; all of these stay protected. Code before this key rejects it, so
   remove it from the live configuration before reverting the plugin. See
   [AI news](../reference/ai-news.md#december-2026-outage-and-delivery-check).
 

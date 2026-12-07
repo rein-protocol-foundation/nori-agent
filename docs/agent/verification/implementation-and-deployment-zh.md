@@ -34,7 +34,7 @@ NORI-AI-NEWS，负责人 Claude Opus 5.5。**PR #402 已合并为 `76b6779`，16
   - 一个停用的临时预演任务（之后已删除）用去掉 `--send` 的双语提示词运行，16:16:34–16:20:15，模型为 Gemini，按 `main` 的新预算计。共 33 次工具调用（exec/read 连续 29 次），prompt 1.02M token，没有被防护拒绝。3 条新闻的 preview 和 `publish` 预览都通过；没有发送，也没有写账本。
 - **待办：**
   - 首次按时运行的日报（12 月 7 日 09:00）、周报（09:15）和两个检查任务（09:30、09:45）；
-  - `nori-seo-weekly`（周一 07:15）的提示词写了 `runtime/seo/config.json`，并读取 `runtime/seo/reports/*.json`，这两者都会被 #396 的凭据路径模式拒绝，待负责人决定；
+  - `nori-seo-weekly`（周一 07:15）的提示词写了 `runtime/seo/config.json`，并读取 `runtime/seo/reports/*.json`，这两者都会被 #396 的凭据路径模式拒绝；它的失败告警按设计是关闭的。负责人决定（12 月 6 日）：把这两项加入 `globExceptPaths`，随本后续 PR 部署时一并写入；在此之下的首次运行是 12 月 7 日 07:15；
   - #281 切回百炼。
 
 ## 2026-12-02（PST）· 移除 rein-router 已弃用字段（#354）
