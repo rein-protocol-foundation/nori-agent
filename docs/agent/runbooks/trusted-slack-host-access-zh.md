@@ -135,8 +135,9 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   `R/runtime/**/*.json`、`R/runtime/**/*.json.*`、`R/runtime/**/*.sqlite*`；文件名 `.env`、`.env.local`、`.env.production`、
   `SECRETs.md`、`providers.json`、`logins.json`、`auth-profiles.json`、`caller-keys.json`、`openclaw.json`、`openclaw.json.*`；
   可遍历目录 `R/runtime/openclaw/{logs,media,skills,plugin-skills}`、`R/runtime/seo/reports`、`R/runtime/seo/reviews`、
-  `R/runtime/ai-news`；路径模式例外（`globExceptPaths`，2026-12-06 起）`R/runtime/ai-news/config.json`、`R/runtime/ai-news/state`、
-  `R/runtime/ai-news/editions`、`R/runtime/seo/config.json`、`R/runtime/seo/reports`、`R/runtime/seo/reviews`、`R/runtime/seo/jobs.json`
+  `R/runtime/ai-news`；路径模式例外（`globExceptPaths`，2026-12-06 起）`R/runtime/ai-news`
+  （12 月 6 日为其配置、状态和版次；12 月 7 日起为整个目录，因为任务会读 `skills/ai-news/sources.json`，并通过
+  `$ED/draft.json` 这类 shell 变量写路径；该目录的 JSON 只有频道 ID、公开文章、计划、预演和投递回执）、`R/runtime/seo/config.json`、`R/runtime/seo/reports`、`R/runtime/seo/reviews`、`R/runtime/seo/jobs.json`
   （SEO 周报的配置定位文件、Search Console 采集报告和周报复核，12 月 6–7 日负责人决定）。例外只让
   `globs` 不再覆盖这个 `.json` 文件或目录下的 `.json` 文件；其中其他匹配路径模式的文件（`.env`、`.key`、`.sqlite`、
   `.json.*`）、固定目录和文件名仍受保护，也不能遍历（除非同时列入 `walkablePaths`）。每一项必须是规范的字面路径，

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { checkJob, exposedCredentials, summarizeRun } from '../scripts/check-cron-access.mjs';
+import { archiveEvents, checkJob, exposedCredentials, summarizeRun } from '../scripts/check-cron-access.mjs';
 import { createHostGuard, credentialBlockReason, cronSessionOf, guardRuleOf, readBlockReason } from '../plugins/rein-host-guard/guard.mjs';
 import { cronSessionOf as routerCronSessionOf, validateRunBudget } from '../plugins/rein-router/run-budget.mjs';
 
@@ -148,4 +148,25 @@ test('credential files inside a walkable directory are reported', () => {
     guardConfig.readProtection.walkablePaths = [join(root, 'runtime/news')];
     assert.ok(exposedCredentials(guardConfig).includes(join(root, 'runtime/news/news.env')));
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('dispatched exec and read calls count toward the streak as their targets', () => {
+  const dispatched = (id, args) => line(call('dispatch_action', { id, args }));
+  const text = Array.from({ length: 21 }, (_, i) => dispatched(i % 2 ? 'exec' : 'read', { command: 'ls', path: '/x' })).join('\n');
+  const run = summarizeRun(text);
+  assert.equal(run.maxStreak, 21);
+  const { findings } = checkJob({ job: { id: JOB, name: 'news', agentId: 'main' }, guard: () => undefined,
+    budget: validateRunBudget({ maxConsecutiveExecRead: 20 }), runs: [{ at: 'x', unreadable: 0, ...run }] });
+  assert.ok(findings.some(f => f.level === 'fail' && f.text.includes('maxConsecutiveExecRead 20')));
+});
+
+test('cold archive records are unwrapped and unreadable archives fail the check', () => {
+  const event = line(call('read', { path: '/x/config.json' }));
+  const cold = [JSON.stringify({ kind: 'header', version: 1 }),
+    JSON.stringify({ kind: 'event', row: { seq: 1, event_json: event } }), JSON.stringify({ kind: 'index' })].join('\n');
+  assert.equal(summarizeRun(archiveEvents(cold)).toolCalls, 1);
+  assert.equal(summarizeRun(archiveEvents(JSON.stringify({ type: 'session' }) + '\n' + event)).toolCalls, 1);
+  const { findings } = checkJob({ job: { id: JOB, name: 'news', agentId: 'main' }, guard: () => undefined,
+    budget: validateRunBudget({}), runs: [{ at: 'x', unreadable: 1, calls: [], refusals: 0, toolCalls: 0, maxStreak: 0, promptTokens: 0 }] });
+  assert.ok(findings.some(f => f.level === 'fail' && f.text.includes('could not be read')));
 });

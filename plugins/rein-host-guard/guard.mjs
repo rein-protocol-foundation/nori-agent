@@ -434,7 +434,9 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
           if (!dirs.length) gitInRunDir = true;
           else for (const dir of dirs) if (protectedTarget(gitTop(dir) ?? dir, true)) return true;
         }
-        for (const part of variant.split(/[\s'"`;&|<>(){}[\],=:]+/)) {
+        // Shell special parameters (`$?`, `$#`, `$*`, `$@`, `$$`, `$!`, `$-`) expand to values, not
+        // paths; without this, `echo "EXIT=$?"` reads as a wildcard walk of the working directory.
+        for (const part of variant.replace(/\$(?:[?#*@!$-]|\{[?#*@!$-]\})/g, '').split(/[\s'"`;&|<>(){}[\],=:]+/)) {
           const fragment = part.replace(/^-+[A-Za-z]?(?=\/)/, '');
           if (fragment && !fragment.startsWith('-')) fragments.add(fragment);
         }

@@ -140,8 +140,7 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
       "auth-profiles.json", "caller-keys.json", "openclaw.json", "openclaw.json.*"],
     "walkablePaths": ["R/runtime/openclaw/logs", "R/runtime/openclaw/media", "R/runtime/openclaw/skills",
       "R/runtime/openclaw/plugin-skills", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/ai-news"],
-    "globExceptPaths": ["R/runtime/ai-news/config.json", "R/runtime/ai-news/state", "R/runtime/ai-news/editions",
-      "R/runtime/seo/config.json", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/seo/jobs.json"]
+    "globExceptPaths": ["R/runtime/ai-news", "R/runtime/seo/config.json", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/seo/jobs.json"]
   }
   ```
 
@@ -149,9 +148,12 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
   files the `globs` do not cover. Other glob matches there (`.env`, `.key`, `.sqlite`, `.json.*`),
   fixed `paths` and `names` still apply, and the entries are not walkable unless also listed in
   `walkablePaths`. Each entry must be a normalized literal path strictly inside a glob's fixed
-  directory; the guard refuses to load with `/`, the glob directory itself, `..` or a wildcard. Production lists only the AI news job's configuration, state and
-  editions, which hold channel IDs, public articles and delivery receipts, and the SEO weekly
-  review's config locator and collected Search Console reports (owner decision, December 6).
+  directory; the guard refuses to load with `/`, the glob directory itself, `..` or a wildcard. Production lists the AI news job directory, whose JSON is
+  only channel IDs, public articles, plans, rehearsals and delivery receipts (its configuration,
+  state and editions on December 6; the whole directory from December 7, because the job names
+  `skills/ai-news/sources.json` and paths through shell variables such as `$ED/draft.json`), and
+  the SEO weekly review's config locator, collected Search Console reports, reviews and job list
+  (owner decision, December 6).
   `R/runtime/seo` holds `google-service-account.json` and `bing-api-key.txt`, which stay protected;
   that is why only its `reports` and `reviews` subdirectories are walkable (December 7). Until then
   `R/runtime/seo` itself was walkable, so a wildcard such as `cat R/runtime/seo/*` reached both keys.

@@ -17,7 +17,7 @@ NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再
   - `scripts/check-cron-access.mjs`：只读预检。把每个启用的 `agentTurn` 任务最近的运行按线上（或候选）护栏配置和运行预算重放，并列出两层护栏都可遍历目录中的凭据；有拒绝、超预算或凭据暴露即以退出码 1 结束。
   - rein-host-guard 和 rein-router 在 cron 会话中每次拒绝或预算停止时记录 `rein_cron_blocked {source, agentId, jobId, tool, rule}`，不含参数。
   - `deploy/nori-cron-monitor.py` 从 `nori-slack.service` 日志读取这些行（`blockJournal` 配置），每个任务每 30 分钟最多向 `#nori-alerts` 发一条通知；读取日志失败不影响回执报警。
-- **检查：** `node --test tests/check-cron-access.test.mjs`（6 项通过）、`python3 -B tests/nori-cron-monitor.test.py`（11 项通过，新增 5 项）、`node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`（通过）、`node scripts/check.mjs`；完整测试在 CI 中运行。
+- **检查：** `node --test tests/check-cron-access.test.mjs`（8 项通过）、`python3 -B tests/nori-cron-monitor.test.py`（11 项通过，新增 5 项）、`node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs`（通过）、`node scripts/check.mjs`；完整测试在 CI 中运行。
 - **线上改动（12 月 6 日，PST）：**
   - 改动前对线上配置做只读预检：AI 新闻日报、周报 FAIL，Bing key 暴露。23:26 检查候选配置：4 个任务全部 OK，只剩下面移走的 AI 新闻网关备份。
   - 23:27:30–32：持更新器锁计划重启（无进行中的运行）。配置 sha `4220f4ae` → `ecf62453`，备份 `/var/lib/nori-updater/config-backups/cron-access-20261207T072730Z`。
@@ -27,6 +27,11 @@ NORI-CRON-ACCESS，负责人 Claude Opus 5.5。负责人要求：以后不能再
     - `runtime/ai-news/backups/20261116T112307Z/{openclaw.json,discord-catalog-prod.json}` 移到 `/var/lib/nori-updater/config-backups/ai-news-backups-20261116T112307Z`。
   - 重启后：对线上配置预检，4 个任务全部通过（退出码 0）。没有新增错误，没有会话被唤醒或恢复。
   - 23:28 token 检查报警（60 分钟内 445 万 token）。来源不是定时任务：开发频道的一个对话在 23:11–23:17 调用 57 次，因 Gemini 返回 429 结束；此后到重启前没有模型调用。
+- **当晚后续（#405 评审与 30 天重放）：**
+  - Codex 评审：预检在计算连续 exec/read 时把紧凑派发（`dispatch_action`、`tool_call`）按其目标工具计数，与线上预算一致；并读取原生冷归档（`{kind: 'event', row: {event_json}}`，SQLite 或文件存储）。归档读不出的运行判为失败，不再当作空运行通过。
+  - rein-host-guard 查找通配符时忽略 shell 特殊参数（`$?`、`$#`、`$*`、`$@`、`$$`、`$!`、`$-`）。此前在检出目录根运行 `echo "EXIT=$?"` 会被当成通配符遍历，SEO 周报的一次运行因此被拒绝。
+  - 重放 30 天后发现 AI 新闻还有读取 `skills/ai-news/sources.json`、用 shell 变量拼路径（`$ED/draft.json`）的命令。23:35:39–41 PST 计划重启：`credentials.globExceptPaths` 中 AI 新闻的三项改为整个 `runtime/ai-news`。配置 sha `ecf62453` → `fb7b9ab6`，备份 `/var/lib/nori-updater/config-backups/cron-access2-20261207T073539Z`。之后默认预检 4 个任务全部通过；唤醒检查正常，token 检查 OK，无新错误。
+  - 30 天重放中剩余的拒绝只来自安装当天的运行（AI 新闻周报 11 月 16 日 03:29、SEO 周报 11 月 17 日 13:54，在 `runtime/seo` 运行的内联脚本），不在默认窗口内；如再出现，运行中报警会发出。
 - **待完成：**
   - 合并后：安装监控并设置 `blockJournal`，创建 `nori-cron-access-precheck` command 任务（每天 06:45）；
   - 12 月 7 日首次按时运行：SEO 周报 07:15、AI 新闻 09:00 和 09:15、检查任务 09:30 和 09:45。

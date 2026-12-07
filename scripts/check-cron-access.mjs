@@ -15,7 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { createHostGuard, guardRuleOf } from '../plugins/rein-host-guard/guard.mjs';
+import { createHostGuard, guardRuleOf, unwrapDispatch } from '../plugins/rein-host-guard/guard.mjs';
 import { validateRunBudget, sessionOverrideFor, RUN_BUDGET_OFF } from '../plugins/rein-router/run-budget.mjs';
 
 const GUARD_TEXT = /Nori (host|run) guard: /;
@@ -33,17 +33,37 @@ const decode = blob => {
   return buffer.toString();
 };
 
-function transcript(db, sessionId) {
-  let text = '';
+// Archive JSONL to transcript events. Reset/deleted archives hold the events themselves; native
+// cold archives wrap each one as `{kind: 'event', row: {event_json}}` beside header and index records.
+export function archiveEvents(text) {
+  const events = [];
+  for (const line of text.split('\n')) {
+    let item; try { item = JSON.parse(line); } catch { continue; }
+    if (item?.kind === undefined) events.push(line);
+    else if (item.kind === 'event' && typeof item.row?.event_json === 'string') events.push(item.row.event_json);
+  }
+  return events.join('\n');
+}
+
+/** One run's transcript, and how many archived parts could not be read. */
+function transcript(db, file, sessionId) {
+  // Native placement of file-backed cold archives: agents/<id>/agent/<db> -> agents/<id>/sessions/cold.
+  const cold = path.join(path.dirname(path.dirname(file)), 'sessions', 'cold');
+  let text = '', unreadable = 0;
   for (const table of ['session_transcript_archives', 'session_transcript_cold_archives', 'session_transcript_cold_archive_chunks']) {
-    try {
-      for (const row of db.prepare(`SELECT archive_blob FROM ${table} WHERE session_id = ?`).all(sessionId))
-        text += decode(row.archive_blob) + '\n';
-    } catch { /* table absent on this OpenClaw version */ }
+    let rows; try { rows = db.prepare(`SELECT * FROM ${table} WHERE session_id = ?`).all(sessionId); } catch { continue; }
+    for (const row of rows) {
+      let blob = row.archive_blob;
+      if (!blob && /^[A-Za-z0-9._-]+$/.test(row.archive_name ?? ''))
+        try { blob = readFileSync(path.join(cold, row.archive_name)); } catch { /* counted below */ }
+      const events = blob ? archiveEvents(decode(blob)) : '';
+      if (!events) unreadable++;
+      text += events + '\n';
+    }
   }
   for (const row of db.prepare('SELECT event_json, event_zstd FROM transcript_events WHERE session_id = ? ORDER BY seq').all(sessionId))
     text += (row.event_json ?? decode(row.event_zstd)) + '\n';
-  return text;
+  return { text, unreadable };
 }
 
 /** Tool calls, guard refusals and usage of one run, from its transcript. */
@@ -62,8 +82,10 @@ export function summarizeRun(text) {
       if (GUARD_TEXT.test(JSON.stringify(message.content ?? ''))) refusals++;
     }
   }
+  // As in rein-router's budget: a compact dispatch (`dispatch_action`, `tool_call`) counts as its target.
   let streak = 0, maxStreak = 0;
-  for (const call of calls) {
+  for (const outer of calls) {
+    const call = unwrapDispatch(outer);
     const wait = call.toolName === 'process' && ['poll', 'log'].includes(call.params?.action);
     if (wait) continue;
     streak = EXEC_READ.has(call.toolName) ? streak + 1 : 0;
@@ -130,6 +152,8 @@ export function checkJob({ job, runs, guard, budget }) {
       else if (used >= limit * HEADROOM) findings.push({ level: 'warn', text: `run ${run.at} used ${used} of ${field} ${limit}` });
     }
   }
+  for (const run of runs) if (run.unreadable)
+    findings.push({ level: 'fail', text: `run ${run.at}: ${run.unreadable} archived transcript parts could not be read, so the replay is incomplete` });
   for (const [call, where] of refused) findings.push({ level: 'fail', text: `current rules refuse ${call} (${where})` });
   const latest = runs[0];
   if (latest.refusals && !refused.size && !findings.some(f => f.level === 'fail'))
@@ -172,7 +196,10 @@ function main() {
       const db = new DatabaseSync(file, { readOnly: true });
       const windows = db.prepare('SELECT session_id, created_at FROM session_windows WHERE (session_key = ? OR session_key LIKE ?) AND created_at > ? ORDER BY created_at DESC LIMIT ?')
         .all(`agent:${job.agentId}:cron:${job.id}`, `agent:${job.agentId}:cron:${job.id}:%`, since, Number(values.runs));
-      for (const w of windows) runs.push({ at: la(w.created_at), ...summarizeRun(transcript(db, w.session_id)) });
+      for (const w of windows) {
+        const { text, unreadable } = transcript(db, file, w.session_id);
+        runs.push({ at: la(w.created_at), unreadable, ...summarizeRun(text) });
+      }
       db.close();
     }
     const { findings, limits } = checkJob({ job, runs, guard, budget });

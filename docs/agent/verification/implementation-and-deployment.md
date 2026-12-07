@@ -17,7 +17,7 @@ NORI-CRON-ACCESS, owner Claude Opus 5.5. Owner request: make sure no scheduled j
   - `scripts/check-cron-access.mjs`: a read-only pre-check that replays each enabled `agentTurn` job's last runs against the live (or a candidate) guard configuration and run budget, and lists credentials in directories walkable for both guards. Exit 1 on any refusal, budget overrun or exposure.
   - rein-host-guard and rein-router log `rein_cron_blocked {source, agentId, jobId, tool, rule}` for each refusal or budget stop in a cron session, with no arguments.
   - `deploy/nori-cron-monitor.py` reads those lines from the `nori-slack.service` journal (`blockJournal` config) and posts one notice per job and 30 minutes to `#nori-alerts`. A journal failure does not stop receipt alerts.
-- **Checks:** `node --test tests/check-cron-access.test.mjs` (6 pass), `python3 -B tests/nori-cron-monitor.test.py` (11 pass, 5 new), `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs` (pass), `node scripts/check.mjs`; the full suite runs in CI.
+- **Checks:** `node --test tests/check-cron-access.test.mjs` (8 pass), `python3 -B tests/nori-cron-monitor.test.py` (11 pass, 5 new), `node --test tests/host-guard-read.test.mjs tests/host-guard.test.mjs` (pass), `node scripts/check.mjs`; the full suite runs in CI.
 - **Live changes (Dec 6, PST):**
   - Read-only pre-check against the live configuration before the change: AI news daily and weekly FAIL, Bing key exposed. Candidate configuration, 23:26: all four jobs OK; the only remaining finding was the AI news gateway backup, moved below.
   - 23:27:30–32: planned restart under the updater lock (no active run). Config sha `4220f4ae` → `ecf62453`, backup `/var/lib/nori-updater/config-backups/cron-access-20261207T072730Z`.
@@ -27,6 +27,11 @@ NORI-CRON-ACCESS, owner Claude Opus 5.5. Owner request: make sure no scheduled j
     - `runtime/ai-news/backups/20261116T112307Z/{openclaw.json,discord-catalog-prod.json}` moved to `/var/lib/nori-updater/config-backups/ai-news-backups-20261116T112307Z`.
   - After the restart: the pre-check against the live configuration passes (exit 0) for all four jobs. No new error was logged, and no session was woken or resumed.
   - Token check ALERT at 23:28 (4.45M tokens in 60 minutes). This was not a scheduled job: a development-channel thread made 57 calls from 23:11 to 23:17, ending when Gemini returned 429. Nothing called a model between then and the restart.
+- **Follow-up, same night (review on #405 and a 30-day replay):**
+  - Codex review: the pre-check now counts a compact dispatch (`dispatch_action`, `tool_call`) as its target in the exec/read streak, as the live budget does, and reads native cold archives (`{kind: 'event', row: {event_json}}`, SQLite or file-backed). A run whose archive cannot be read fails the check instead of passing as empty.
+  - rein-host-guard ignores shell special parameters (`$?`, `$#`, `$*`, `$@`, `$$`, `$!`, `$-`) when it looks for wildcards. `echo "EXIT=$?"` from the checkout root read as a wildcard walk and was refused in an SEO weekly run.
+  - Replaying 30 days showed AI news commands that name `skills/ai-news/sources.json` or build paths from shell variables (`$ED/draft.json`). 23:35:39–41 PST: planned restart; `credentials.globExceptPaths` lists `runtime/ai-news` as a whole instead of its three entries. Config sha `ecf62453` → `fb7b9ab6`, backup `/var/lib/nori-updater/config-backups/cron-access2-20261207T073539Z`. After it the default pre-check passes for all four jobs; wake check healthy, token check OK, no new error.
+  - Remaining refusals in the 30-day replay come only from install-day runs (AI news weekly Nov 16 03:29, SEO weekly Nov 17 13:54, inline scripts in `runtime/seo`); they are outside the default window, and the in-run alert covers a recurrence.
 - **Pending:**
   - after merge: install the monitor and set `blockJournal`, then create the `nori-cron-access-precheck` command job (daily 06:45);
   - first clock-triggered runs on Dec 7: SEO weekly 07:15, AI news 09:00 and 09:15, checks 09:30 and 09:45.

@@ -279,8 +279,11 @@ native Cron treats as success. The jobs have no fixed model; they follow the `ge
   matches there (`.env`, `.key`, `.sqlite`, `.json.*`), fixed `paths` and `names` still apply,
   and the entries are not walkable. An entry must be a normalized literal path strictly inside a
   glob's fixed directory; `/`, `runtime` itself, `..` or wildcards are rejected at load. Production
-  lists only the job's `config.json`, `state` and `editions`. The config contains channel IDs and
-  launcher paths, no secrets.
+  listed the job's `config.json`, `state` and `editions` on December 6, and the whole
+  `runtime/ai-news` directory from December 7: the job also reads `skills/ai-news/sources.json`
+  and names files through shell variables (`$ED/draft.json`), which the guard cannot resolve. All
+  JSON there is configuration with channel IDs and launcher paths, public articles, plans,
+  rehearsals and receipts; no secrets.
 - **Walkable job directory (December 7).** The exception alone was not enough: the job lists
   snapshots with wildcards (`ls editions/daily-2026-12-0*`, `glob.glob('state/snapshots/…-*.json')`)
   and runs inline Python from `runtime/ai-news`, where the guard reads every `d['key']` as a

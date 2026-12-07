@@ -473,3 +473,11 @@ test('credential glob exceptions cover only the listed job state', async () => {
       globs: [`${root}/runtime/**/*.json`], globExceptPaths: [`${root}/runtime/job/editions`] } } }));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('shell special parameters are not wildcards, but real wildcards still are', () => {
+  const runtimeCwd = { workdir: `${app}/runtime/openclaw` };
+  for (const command of ['echo "EXIT=$?"', 'echo $# $$ $! ${?}', 'printf "%s" "$*" "$@"'])
+    assert.equal(exec(command, channel, runtimeCwd), undefined, command);
+  for (const command of ['cat ?tate/x', 'ls *', 'echo $?; cat state/*'])
+    assert.ok(blocked(exec(command, channel, runtimeCwd)), command);
+});
