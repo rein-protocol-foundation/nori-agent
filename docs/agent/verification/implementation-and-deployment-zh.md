@@ -1,5 +1,30 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-08（PST）· 默认联网搜索改为 Querit
+
+负责人 Claude Opus 5.5，PR #410。负责人要求：在 OCI 上配置 Querit Search API key，接入 Querit 并设为默认搜索方式，再在 Slack 中测试。详见 [Querit web search](../reference/querit-web-search.md)。
+- **改动：** `plugins/rein-querit-search` 通过公开 SDK 注册原生 `web_search` provider `querit`，自身不注册 hook 或工具。
+- **检查：**
+  - `node --test tests/querit-search.test.mjs`（12 项通过）、`tests/ci-scope.test.mjs`（10 项通过）、`node scripts/check.mjs`。
+  - 真实 API：每类过滤条件各调用一次（时效、站点包含、语言和国家、日期范围加站点排除），均返回 HTTP 200 且结果符合条件。
+  - OCI 上固定版本 OpenClaw 2026.11.13，隔离配置：`config validate` 通过；`infer web providers` 显示 `querit` 可用、已配置、已选中；`infer web search` 用环境变量 key 返回了经过包装的结果。
+- **线上变更，19:13:25 PST：** 持更新器锁做计划内重启。重启前无在途请求，token 用量 OK，wake 检查 HEALTHY。
+  - 备份在 `/var/lib/nori-updater/config-backups/querit-20261209T031325Z`。
+  - 插件装在 `/opt/nori-querit-search/ddf503d6`（root，0755/0644；`node_modules/openclaw` 链接到 checkout 的 `vendor/openclaw`），合并不会更新它。
+  - key 在 `runtime/openclaw/nori-querit.key`（ubuntu，0600；`nori-dev` 读不到），通过 `querit-key` 文件 secret provider 引用。
+  - `tools.web.search.provider` 由 `firecrawl` 改为 `querit`。Firecrawl 配置和 key 保留，网关将其 SecretRef 报为 inactive surface。
+  - 插件加载成功（`loadFailedCount=0`），Slack socket mode 于 19:14:19 PST 重连。
+- **Slack 验收，`#rein-agent-test`，19:16:46 PST：** 测试账号询问 Querit 每月免费额度，要求附来源并说明所用 provider。
+  - `main` 调用了 `web_search`，工具结果来自 `"provider":"querit"`（5 条结果，1,649 ms）。
+  - 19:17:06 的回答：每月 1,000 次，来源 querit.ai，provider 为 `querit`。Slack 于 19:17:44 记录 `delivered reply`。
+  - 尚未确认：已发送消息的文本，因为没有可用的 thread 读取权限。回答之后，原生 plan-completion check 又触发了一轮 `exec`/`read` 调用（其中一次读取凭据被宿主护栏拦截），最后以 `NO_REPLY` 结束。
+- **变更后：** token 用量 OK，wake 检查 HEALTHY，临时目录已删除。`/tmp/probe-id`（ubuntu，0664，12 月 7 日）对 `nori-dev` 可读；它早于本次变更，未改动。
+- **回滚：** stop，还原备份中的 `openclaw.json`，再 start；或以计划内重启把 `tools.web.search.provider` 改回 `firecrawl`。
+- **待办：**
+  - 审阅并合并 #410。
+  - 合并后可把加载路径改为 checkout 中的 `plugins/rein-querit-search`。
+  - 确认 Slack 中实际发出的文本。
+
 ## 2026-12-08（PST）iMessage 回复被补全检查的状态句替换
 
 负责人 Claude Opus 5.5。17:55 PST，负责人通过 iMessage 询问当晚活动信息。Nori 完成检索，写出完整答案，结束了这一轮。随后 OpenClaw 的补全检查追问是否还有可推进的工作。模型回了一句状态（“活动信息和路线已经齐了…”），iMessage 只收到这句状态。18:43 负责人再次询问。这次检查的回复是 `NO_REPLY`，答案正常送达。

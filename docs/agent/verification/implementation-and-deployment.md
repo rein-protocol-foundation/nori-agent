@@ -1,5 +1,30 @@
 # Nori-Agent development, verification and deployment record
 
+## December 8, 2026 (PST) · Querit becomes the default web search provider
+
+Owner Claude Opus 5.5 · PR #410. Owner request: configure the Querit Search API key on OCI, add Querit as the default search method and test it in Slack. See [Querit web search](../reference/querit-web-search.md).
+- **Change:** `plugins/rein-querit-search` registers the native `web_search` provider `querit` through the public SDK. It has no hooks or tools of its own.
+- **Checks:**
+  - `node --test tests/querit-search.test.mjs` (12 pass), `tests/ci-scope.test.mjs` (10 pass), `node scripts/check.mjs`.
+  - Live API: one call per filter type (freshness, site include, language and country, date range with site exclude) returned HTTP 200 with matching results.
+  - Pinned OpenClaw 2026.11.13 on OCI, isolated config: `config validate` passed. `infer web providers` listed `querit` as available, configured and selected. `infer web search` returned wrapped results using the env-var key.
+- **Live change, 19:13:25 PST:** planned restart under the updater lock. Before it, no active runs, token burn OK and wake check HEALTHY.
+  - Backup at `/var/lib/nori-updater/config-backups/querit-20261209T031325Z`.
+  - Plugin installed at `/opt/nori-querit-search/ddf503d6` (root, 0755/0644; `node_modules/openclaw` links to the checkout's `vendor/openclaw`). Merging does not update it.
+  - Key at `runtime/openclaw/nori-querit.key` (ubuntu, 0600; `nori-dev` cannot read it), referenced through the `querit-key` file secret provider.
+  - `tools.web.search.provider` changed from `firecrawl` to `querit`. The Firecrawl entry and key remain; the gateway reports its SecretRef as an inactive surface.
+  - Gateway loaded the plugin (`loadFailedCount=0`) and Slack socket mode reconnected at 19:14:19 PST.
+- **Slack acceptance, `#rein-agent-test`, 19:16:46 PST:** the test account asked for Querit's monthly free quota with a source and the provider used.
+  - `main` called `web_search`, and the tool result came from `"provider":"querit"` (5 results, 1,649 ms).
+  - The answer, 19:17:06: 1,000 requests per month, source querit.ai, provider `querit`. Slack logged `delivered reply` at 19:17:44.
+  - Not yet confirmed: the text of the delivered message, because no thread read was available. After the answer, the native plan-completion check started a further round of `exec`/`read` calls (one credential read was blocked by the host guard) that ended in `NO_REPLY`.
+- **After:** token burn OK, wake check HEALTHY, staging directory removed. `/tmp/probe-id` (ubuntu, 0664, Dec 7) is readable by `nori-dev`; it predates this change and was left in place.
+- **Rollback:** stop, restore the backup's `openclaw.json`, start; or set `tools.web.search.provider` back to `firecrawl` as a planned restart.
+- **Pending:**
+  - Review and merge #410.
+  - After merge, optionally move the load path to the checkout's `plugins/rein-querit-search`.
+  - Confirm the delivered Slack text.
+
 ## December 8, 2026 (PST) · iMessage replies replaced by the completion-check status
 
 Owner Claude Opus 5.5. At 17:55 PST the owner asked over iMessage for tonight's event details. Nori searched, wrote the full answer and finished the turn. OpenClaw's completion check then asked whether anything could still advance. The model answered with a status line ("活动信息和路线已经齐了…"), and only that status line reached iMessage. At 18:43 the owner asked again. That time the reply to the check was `NO_REPLY`, and the answer was delivered.
