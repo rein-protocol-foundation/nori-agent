@@ -3,11 +3,17 @@
 // turn's final reply. When the model answers the check with a status line
 // instead of NO_REPLY, the user receives only the status, and the answer before
 // the check never leaves the gateway. This module keeps the native check. If the
-// check led to no further tool work, it delivers the earlier answer in place of
-// the status line.
+// check led to no further tool work, it delivers the earlier answer in place of a
+// status-only reply, and puts the earlier answer before a short addition or
+// correction. A reply that restates a full answer is delivered unchanged.
 
 export const COMPLETION_CHECK_TYPE = 'openclaw.plan-completion-check';
 const SILENT = /^\s*NO_REPLY\s*$/;
+// Specific facts a status line does not carry: links, addresses, numbers, times, dates and code.
+const SPECIFIC = /https?:\/\/[^\s)>\]]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|`[^`\n]+`|\d+(?:[:.,/-]\d+)*/g;
+const CORRECTION = /更正|纠正|修正|订正|有误|写错|弄错|搞错|说错|不对|不是[^。！？\n]{0,24}而是|\b(?:correction|corrected|actually|instead|mistake|wrong|incorrect)\b/i;
+// A reply at least this share of the earlier answer's length is treated as a full answer of its own.
+const FULL_ANSWER_SHARE = 0.8;
 const KEEP_MS = 10 * 60_000;
 
 function visibleText(message) {
@@ -23,10 +29,19 @@ const callsTool = message => Array.isArray(message?.content) &&
 const isCheck = message => message?.role === 'custom' && message.customType === COMPLETION_CHECK_TYPE;
 const ownRun = (message, runId) => message?.__openclaw?.runId === undefined || message.__openclaw.runId === runId;
 
+/** Whether a reply only reports status: no correction and no fact missing from the answer. */
+export function isStatusOnly(reply, answer) {
+  if (CORRECTION.test(reply)) return false;
+  const known = new Set(answer.match(SPECIFIC) ?? []);
+  return (reply.match(SPECIFIC) ?? []).every(token => known.has(token));
+}
+
 /**
- * Return the answer that the run gave before its completion check, when the
- * reply now being finalized follows the check without further tool work.
- * Otherwise return undefined and leave the native final reply unchanged.
+ * Return the text to deliver when the reply now being finalized follows the
+ * completion check without further tool work and would drop the earlier answer:
+ * the earlier answer for a status-only reply, or the earlier answer followed by a
+ * short addition or correction. Otherwise return undefined and leave the native
+ * final reply unchanged.
  */
 export function answerBeforeCompletionCheck(event) {
   const messages = event?.messages;
@@ -51,9 +66,11 @@ export function answerBeforeCompletionCheck(event) {
     if (message?.role === 'assistant') { earlier = message; break; }
   }
   if (!earlier || earlier.stopReason !== 'stop' || callsTool(earlier) || !ownRun(earlier, event.runId)) return;
-  const answer = visibleText(earlier);
-  if (!answer || SILENT.test(answer) || answer === visibleText(reply)) return;
-  return answer;
+  const answer = visibleText(earlier), text = visibleText(reply);
+  if (!answer || SILENT.test(answer) || !text || text === answer) return;
+  // A reply that restates the whole answer, possibly corrected, stands on its own.
+  if (text.length >= answer.length * FULL_ANSWER_SHARE) return;
+  return isStatusOnly(text, answer) ? answer : `${answer}\n\n${text}`;
 }
 
 const textOnly = payload => payload && typeof payload.text === 'string' && !payload.mediaUrl &&

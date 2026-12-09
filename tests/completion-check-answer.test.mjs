@@ -5,7 +5,10 @@ import { answerBeforeCompletionCheck, COMPLETION_CHECK_TYPE, createCompletionChe
   from '../plugins/rein-reply-presentation/completion-check-answer.mjs';
 
 const runId = 'fixture-run';
-const ANSWER = 'Tonight\'s event: Fixture Demo Night, 6:00–8:30 PM at 100 Example St.';
+const ANSWER = ['Tonight\'s event is Fixture Demo Night, hosted by Example Salon.', '',
+  '- Time: 6:00–8:30 PM', '- Place: Example AI Center, 100 Example St, Suite 500',
+  '- Agenda: check-in at 6:00, welcome at 6:20, eight demos at 6:30, networking at 7:30', '',
+  'Enjoy the evening!'].join('\n');
 const STATUS = 'The event details are ready. Tell me if you need anything else.';
 const user = text => ({ role: 'user', content: text });
 const assistant = (text, stopReason = 'stop', run = runId) =>
@@ -47,6 +50,18 @@ test('the native final reply stands whenever the check advanced work or no check
   for (const [name, messages] of Object.entries(cases))
     assert.equal(answerBeforeCompletionCheck(finalize(messages)), undefined, name);
   assert.equal(answerBeforeCompletionCheck(finalize(incident())), ANSWER);
+});
+
+test('only a status-only reply is dropped; a correction or addition follows the earlier answer', () => {
+  const after = text => answerBeforeCompletionCheck(finalize(incident().with(8, assistant(text))));
+  for (const status of ['活动信息已经整理好了。如果还需要别的，随时跟我说；祝你今晚玩得开心！',
+    'Everything is ready; the 6:00 start and the 100 Example St address are above.'])
+    assert.equal(after(status), ANSWER, status);
+  for (const extra of ['Correction: it starts at 7:00 PM, not 6:00.', '更正：活动在明天举行。',
+    'The RSVP page is https://example.test/rsvp.', 'Actually it is on the fifth floor.'])
+    assert.equal(after(extra), `${ANSWER}\n\n${extra}`, extra);
+  // A reply that restates a complete (here corrected) answer is delivered unchanged.
+  assert.equal(after(ANSWER.replace('6:00', '7:00') + ' Doors open early.'), undefined);
 });
 
 test('only configured channels, matching runs and text-only finals are changed', () => {

@@ -16,7 +16,10 @@ Native per-channel `full` usage footers show available runtime context and model
 
 OpenClaw 2026.11.13 asks once, after a user turn that used tools, whether anything can still advance (`openclaw.plan-completion-check`). The reply to that check becomes the turn's final reply. Its prompt tells the model to reply `NO_REPLY` when nothing can advance, and in that case the earlier answer is delivered. Sometimes the model replies with a short status line instead, such as "the details are ready, tell me if you need more". The person then receives only that status line, and the earlier answer is never sent. This happened on iMessage on December 8, 2026.
 
-`keepAnswerAfterCompletionCheck.channels` turns on a correction for the listed channel ids. The native check still runs. If the model did no tool work after the check, the earlier answer is delivered in place of the status line. If the model did more tool work after the check, that reply is delivered unchanged. The transcript is not changed. The correction applies only to text-only replies, and only when the earlier answer was not already sent as a streamed block.
+`keepAnswerAfterCompletionCheck.channels` turns on a correction for the listed channel ids. The native check still runs. If the model did more tool work after the check, its reply is delivered unchanged. If it did no tool work, the reply to the check is handled by type:
+- **Full answer:** at least 80% as long as the earlier answer. Delivered unchanged.
+- **Status line:** no correction wording, and no link, address, number, time or code that the earlier answer lacks. The earlier answer is delivered instead.
+- **Short addition or correction:** anything else. The earlier answer is delivered, followed by this reply. The transcript is not changed. The correction applies only to text-only replies, and only when the earlier answer was not already sent as a streamed block.
 
 ```json
 "rein-reply-presentation": {
