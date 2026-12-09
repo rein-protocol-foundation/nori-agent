@@ -12,6 +12,25 @@ Both the existing Nori delivery guards and this optional formatter register modi
 
 Native per-channel `full` usage footers show available runtime context and model facts. Existing account options, usage templates and session choices take precedence. In an authorized chat, `/usage tokens` selects turn input/output counts and `/usage reset` restores the configured default. A managed task report can be delivered after a restart and carries its reviewed content without an invented model-usage snapshot.
 
+## Answers replaced by the completion check
+
+OpenClaw 2026.11.13 asks once, after a user turn that used tools, whether anything can still advance (`openclaw.plan-completion-check`). The reply to that check becomes the turn's final reply. Its prompt tells the model to reply `NO_REPLY` when nothing can advance, and in that case the earlier answer is delivered. Sometimes the model replies with a short status line instead, such as "the details are ready, tell me if you need more". The person then receives only that status line, and the earlier answer is never sent. This happened on iMessage on December 8, 2026.
+
+`keepAnswerAfterCompletionCheck.channels` turns on a correction for the listed channel ids. The native check still runs. If the model did more tool work after the check, its reply is delivered unchanged. If it did no tool work, the reply to the check is handled by type:
+- **Full answer:** at least 80% as long as the earlier answer. Delivered unchanged.
+- **Status line:** no correction wording, and no link, address, number, time or code that the earlier answer lacks. The earlier answer is delivered instead.
+- **Short addition or correction:** anything else. The earlier answer is delivered, followed by this reply. The transcript is not changed. The correction applies only to text-only replies, and only when the earlier answer was not already sent as a streamed block.
+
+```json
+"rein-reply-presentation": {
+  "enabled": true,
+  "hooks": { "allowConversationAccess": true },
+  "config": { "keepAnswerAfterCompletionCheck": { "channels": ["photon"] } }
+}
+```
+
+The `before_agent_finalize` hook reads the run's messages, so the plugin entry needs `hooks.allowConversationAccess`. This is a `plugins.*` write, so apply it in a planned restart. To roll back, remove the `config` block and the hook grant. On Slack, the development channel gives this instruction in its prompt and finalizes status answers itself (#408). Add Slack or Discord only after a separate review.
+
 ## Existing profiles
 
 Check the retained profile after a code update with `node scripts/configure-reply-presentation.mjs --check-registration openclaw.json`. This reads the plugin entry, allow/deny settings and load path, returns a nonzero status for missing registration and leaves the profile in place. Confirm actual loading at gateway startup and appearance in the client separately.

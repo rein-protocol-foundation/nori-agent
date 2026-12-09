@@ -1,5 +1,13 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-08（PST）iMessage 回复被补全检查的状态句替换
+
+负责人 Claude Opus 5.5。17:55 PST，负责人通过 iMessage 询问当晚活动信息。Nori 完成检索，写出完整答案，结束了这一轮。随后 OpenClaw 的补全检查追问是否还有可推进的工作。模型回了一句状态（“活动信息和路线已经齐了…”），iMessage 只收到这句状态。18:43 负责人再次询问。这次检查的回复是 `NO_REPLY`，答案正常送达。
+- **原因：** 固定版本的 OpenClaw 在每个用过工具的用户轮次之后追加一次 `openclaw.plan-completion-check`，对它的回复会成为最终回复。Slack 开发频道在提示词里有相应说明，状态类问题也由插件自行定稿（#408）。Photon 没有这层处理。线上近 7 天的只读统计：`main` 的 iMessage 有 2 次检查，其中 1 次替换了答案；`main` 的 Slack 有 13 次检查，10 次继续调用了工具，3 次替换了答案；`nori-community` 的 Discord 有 1 次检查，回复为静默。检查经常会带来后续工作，所以保留。
+- **改动：** `rein-reply-presentation` 增加可选的 `keepAnswerAfterCompletionCheck.channels` 设置。检查之后模型没有再调用工具时：只有状态的回复由检查前的答案替换；简短的补充或更正接在原答案之后发出；完整的新答案原样发出（#409 的 Codex 审查意见）。详见[回复格式](../reference/reply-presentation.md#answers-replaced-by-the-completion-check)。
+- **检查：** `node --test tests/completion-check-answer.test.mjs tests/reply-markdown.test.mjs tests/reply-presentation-config.test.mjs`：27 项通过，新增 7 项，其中一项用合成数据重放了这次事件。本地只安装了该插件的依赖，没有 OpenClaw 构建产物，原生网关检查交由 CI。
+- **待授权：** 部署；在计划内重启中给插件条目加上 `config` 和 `hooks.allowConversationAccess`；之后在 iMessage 问一个需要调用工具的问题，确认收到答案。
+
 ## 2026-12-07（PST）开发频道状态回复
 
 负责人 Codex，关联 #380、#394、#395。修复独立状态查询的参与和最终回复选择，区分小票文件 ID 与消息时间戳，并给保留配置的迁移流程加入只读注册检查。`pnpm check` 和定向合成测试通过。本地缺少固定版本的 OpenClaw 构建产物，原生检查交由 CI。部署、配置迁移、重启和 Slack 复验待负责人授权。操作前检查在途请求，持更新锁备份配置并校验候选文件。
