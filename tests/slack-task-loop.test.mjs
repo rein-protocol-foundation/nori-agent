@@ -474,6 +474,11 @@ test('only a current private development member can bind and launch credentialed
     const spawn = { toolName: 'sessions_spawn', params: { runtime: 'acp', agentId: 'codex', task: 'work' } };
     const route = await runtime.beforeToolCall(spawn, ctx);
     assert.equal(route.params.agentId, dev ? 'codex-development' : 'codex');
+    assert.equal(route.params.streamTo, dev ? undefined : 'parent');
+    for (const command of ['git clone fixture', 'git -C fixture commit -m update', 'git push', 'gh pr create']) {
+      const result = await runtime.beforeToolCall({ toolName: 'exec', params: { command } }, ctx);
+      if (dev) assert.match(result.blockReason, /^Routing rule, not an authorization refusal/);
+    }
     assert.equal(route.params.cwd, dev ? target.cwd : config.cwd);
     if (!dev) assert.equal((await runtime.beforeToolCall({ ...spawn, params: { ...spawn.params, agentId: 'codex-development' } }, ctx)).block, true);
     member = false;

@@ -2923,3 +2923,7 @@ SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
 - **Closure.** The #265 coordinator confirmed the contract and closed #275's acceptance.
 - **Token alert.** The run used 2.39M tokens in 15 minutes. Before starting the task, Nori explored the host with about 25 `exec`/`read` calls and copied the production state DB to `/tmp`; the main thread shredded the copy. That exploration is #310.
 - **Stop command.** An `@Nori stop` sent during the run was answered afterwards as a new question instead of aborting it. That is #309.
+
+## 2026-12-09 PST — Development-channel Codex routing
+
+Owner: Nori maintainers. Status: pending deployment authorization. The development prompt and Slack template permitted direct repository changes, and rein-people assigned validation and PR creation to the current session. The routed development harness now omits the native parent progress relay. Independent cooldown notices are tracked in #412. Local checks: pnpm check and 72 synthetic task-loop/stop-cutoff tests passed. After review and authorization, install the approved plugin, synchronize the workspace skills and trusted Slack instructions, validate the model context cap candidate in the development reference, and restart the gateway once. Verify a synthetic repository request, terminal delivery and compaction before accepting rollout.

@@ -16,10 +16,11 @@ route requires explicit `nativeAgentRoutes` eligibility for the Agent; omission 
 
 ## Repository work and pull requests
 
-Since #396 the parent agent in the configured development channel uses host tools (`exec`, `read`,
-`write`, `edit`, `apply_patch`, `process`) directly, as the gateway user, instead of routing every
-file read through the `nori-development` sandbox. Delegating to that sandbox or to a named ACP
-harness remains optional. `rein-acp` still refuses `gateway` (configuration and restart),
+Main handles quick reads and operational checks directly. For repository changes and multi-step investigations, begin a continuation and delegate to the development Codex ACP harness. Report its result in the originating thread.
+
+For deployment review, cap the model entry serving main at 65536 input tokens using `models.providers.<provider>.models[].contextTokens`. This model-level setting applies to every caller of that entry. Verify that only main uses the entry before applying it. OpenClaw 2026.11.13 only accepts `maxSummaryChars` inside per-agent compaction settings. Native threshold compaction is enabled by default. At this cap, measured usage triggers maintenance at or before 49152 tokens between safe tool rounds. The reserve-based threshold can trigger earlier. Leave shared compaction defaults and the ACP harness configuration unchanged.
+
+`rein-acp` still refuses `gateway` (configuration and restart),
 `sessions_send` and `message` (sends to other conversations), scheduler writes outside the
 scheduling ingress, `subagents cancel` except for the exact run that a stop asked for, and skill
 companion files with credential-like names. Its remaining refusals start with "Routing rule, not an

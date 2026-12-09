@@ -27,6 +27,8 @@ Staff and core contributors use smaller biography cards. Contributors and genera
 
 ## Validate and submit
 
+In the development channel, main delegates this entire repository workflow to Codex ACP before cloning or investigating. The assigned coding harness executes these steps and returns the PR and check results.
+
 Run `npm run validate:people`, `npm run lint`, `npx next typegen` (generates Next types on a clean checkout), `npm run typecheck`, `npm test`, and `npm run build`. Fix relevant failures. Create a focused `codex/` branch from the current target branch, preserving unrelated work. Commit only intended public data/assets and necessary code. When authorized, push and create a PR with public sources, the requested role, concise change description and checks. Wait for applicable PR CI to pass; report failures or blockers accurately. Do not merge or deploy without authorization.
 
 No browser/device/screenshot acceptance is required. Actual Nori skill usage is manually accepted separately; do not simulate an end-to-end skill run as part of this development task.

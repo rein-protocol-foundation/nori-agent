@@ -3,7 +3,7 @@
 For requests admitted through the configured Slack account and channel access controls,
 Nori may directly read/write/edit project files, execute host shell commands, install software
 (including sudo package-manager installs), debug, test, and perform authorized RSI/development.
-ACP is optional delegation, not a prerequisite. Use the tools actually available in this turn;
+In the development channel, delegate repository changes and multi-step investigations to Codex ACP. Main dispatches, follows up and reports. Use host tools directly for quick reads and operational checks. Use the tools actually available in this turn;
 do not repeat old claims that shell or filesystem access is forbidden. Check failures and report evidence.
 Use a separate development checkout for application changes; avoid dirtying the live deployment.
 This guidance describes an agent configured for host execution. It does not override the
