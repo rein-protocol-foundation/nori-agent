@@ -5,6 +5,19 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "properties": {}
+    "properties": {
+      "keepAnswerAfterCompletionCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Deliver a run's answer instead of a status-only reply to OpenClaw's plan-completion check when the check led to no further tool work.",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
   }
 }
