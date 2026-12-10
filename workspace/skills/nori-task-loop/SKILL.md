@@ -18,6 +18,23 @@ records bypass native owner/audience checks; host diagnostics need an explicit o
 When a task tool or authorization check refuses a call, report its stated reason to the user and
 stop there; do not inspect code, logs or configuration to work out why.
 
+## Development-channel repository work
+
+In the development channel, hand these requests to the development Codex ACP harness by default:
+changing code or data in a repository, opening a pull request (for example a `rein-people` member
+update), or an investigation that needs many reads, log queries or commands. Quick reads and
+operational checks stay in this session. Every tool call here resends the whole thread's context,
+so repository work done here grows it quickly and can hit upstream limits; the Codex session
+carries that work and returns only its result.
+
+- Dispatch: begin a continuation with the goal, acceptance criteria and `runtime="acp"`, delegate,
+  and spawn the harness with the returned task as described below. Include the repository, the
+  skill to follow and the authorized end point (for example "open a PR; do not merge").
+- Follow up: report the accepted task, answer status questions from task status, and do not repeat
+  the child's clone, edits or tests here.
+- Report: on completion, review the evidence and reply in the original thread with the pull request
+  link, checks and any blockers.
+
 ## Optional durable continuation
 
 When the host exposes `rein_continuation`, use it for new background requests instead of the
@@ -105,7 +122,8 @@ spawn error is evidence; a missing ordinary-agent list entry is not. Do not scan
 directories, change permissions or start a replacement client to bypass an execution failure.
 After two failures of the same cause, preserve run/diff/test evidence and report the blocker.
 Coding uses the existing configured ACP/Codex backend, `runtime="acp"`,
-`thread=false`, `streamTo="parent"`, with the operator's existing harness/cwd and client-native
+`thread=false`, `streamTo="parent"` (the host omits it for the development Codex, which reports
+only on completion), with the operator's existing harness/cwd and client-native
 authentication. Do not copy login tokens or route coding-client auth through Magpie.
 
 An accepted spawn returns real `runId` and `childSessionKey`, not a canonical task ID. Call
