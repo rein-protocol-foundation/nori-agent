@@ -35,7 +35,17 @@
 
 ## 2026-12-07（PST）开发频道状态回复
 
-负责人 Codex，关联 #380、#394、#395。修复独立状态查询的参与和最终回复选择，区分小票文件 ID 与消息时间戳，并给保留配置的迁移流程加入只读注册检查。`pnpm check` 和定向合成测试通过。本地缺少固定版本的 OpenClaw 构建产物，原生检查交由 CI。部署、配置迁移、重启和 Slack 复验待负责人授权。操作前检查在途请求，持更新锁备份配置并校验候选文件。
+负责人 Codex，关联 #380、#394、#395。修复独立状态查询的参与和最终回复选择，区分小票文件 ID 与消息时间戳，并给保留配置的迁移流程加入只读注册检查。`pnpm check` 和定向合成测试通过。本地缺少固定版本的 OpenClaw 构建产物，原生检查交由 CI。**PR #408 于 15:05 PST 合并（`04a7403`），15:08:47 PST 部署；15:11:16–15:11:21 PST 在计划内重启中写入线上配置。** 合并和配置写入由负责人在 12-07 授权。
+- **合并前：** 没有在途请求，token 检查正常。
+- **配置写入（一次计划内重启）：** 只改了四个键，生成候选的脚本对此做了断言。
+  - `rein-reply-presentation` 加入 `plugins.entries`（`enabled: true`）、`plugins.allow` 和 `plugins.load.paths`。此前 #387 的格式插件从未在线上加载，所以 Slack 回复没有被格式化。
+  - `rein-acp` 的 `selfStatus.receiptReplyChannelId` 设为开发频道。它限定在哪个频道的 thread 里提问时，记录的小票 PNG 可以回在提问人自己的 thread 下，不是发送目标频道。
+  - `configureReplyPresentation` 的其他默认项（表格模式、输入提示反应、各渠道 `full` 用量页脚）没有写入，因为它们会改变所有频道的回复。
+  - 步骤：在途请求检查通过，持更新锁，按准备阶段快照校验 sha，带日期备份，停止 → 安装 → 原生 `config validate` → 启动。配置 sha `fb7b9ab6` → `e66ad84f`。备份和回滚脚本在 `/var/lib/nori-updater/config-backups/reply-pres-408-20261207T231116Z`。
+  - 写入前，候选配置通过了原生校验、`--check-registration`，两个插件的 `plugins inspect --runtime` 都显示已导入、已加载。
+- **重启后（网关 15:12:11 PST 就绪）：** 启动时没有续跑任何会话。`rein-reply-presentation` 和 `rein-acp` 加载失败 0、注册失败 0。重启后没有错误日志。token 检查正常，唤醒检查健康（唤醒和续跑轮次都是 0）。没有在 `#rein-agent-test` 发基线消息，以负责人的复测作为基线。
+- **负责人验收（12-09 确认）：** 在 `#nori-development` 复测通过：token 用量、定时任务列表、小票图片回在原 thread、Slack 格式。#380、#394、#395 已关闭。
+- **回滚：** 运行备份目录里的 `rollback.sh`（停止 → 还原 → 启动）。只回退 #408 时，还要删掉 `receiptReplyChannelId`，旧版 `rein-acp` 的 schema 不接受这个键。
 
 ## 2026-12-07（PST）· 每日收据：OpenClaw 会话记录条目不再显示 Price unavailable（SA-OBS-02）
 

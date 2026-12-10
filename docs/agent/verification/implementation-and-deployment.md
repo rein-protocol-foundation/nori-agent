@@ -35,7 +35,17 @@ Owner Claude Opus 5.5. At 17:55 PST the owner asked over iMessage for tonight's 
 
 ## December 7, 2026 (PST) · Slack development-channel status replies
 
-Owner Codex · #380, #394, #395. The patch covers standalone status questions, preserves the admitted turn's grounded answer and distinguishes Slack receipt file IDs from message timestamps. The existing profile migration now has a read-only registration check. `pnpm check` and focused synthetic tests passed. Local native checks lacked the pinned OpenClaw build and are assigned to CI. Deployment, retained-profile migration, restart and real Slack acceptance require operator authorization. Check active runs first, use the updater lock, retain a dated backup and validate the candidate before activation.
+Owner Codex · #380, #394, #395. The patch covers standalone status questions, preserves the admitted turn's grounded answer and distinguishes Slack receipt file IDs from message timestamps. The existing profile migration now has a read-only registration check. `pnpm check` and focused synthetic tests passed. Local native checks lacked the pinned OpenClaw build and are assigned to CI. **PR #408 merged at 15:05 PST (`04a7403`) and deployed at 15:08:47 PST; live config written in a planned restart at 15:11:16–15:11:21 PST.** The owner authorized the merge and config write on Dec 7.
+- **Pre-merge:** no active run, token check OK.
+- **Config write (one planned restart):** only four keys changed. The candidate builder asserted that.
+  - `rein-reply-presentation` added to `plugins.entries` (`enabled: true`), `plugins.allow` and `plugins.load.paths`. Before this the #387 formatter had never loaded on the live profile, so Slack replies were not reformatted.
+  - `rein-acp` `selfStatus.receiptReplyChannelId` set to the development channel. This is the channel whose threads may receive the recorded receipt PNG as a reply in the requester's own thread. It is not a destination channel.
+  - The other `configureReplyPresentation` defaults (table mode, typing reaction, per-channel `full` usage footers) were left out because they change replies in every channel.
+  - Steps: active-run check clear, updater lock, sha check against the prepare snapshot, dated backup, stop → install → native `config validate` → start. Config sha `fb7b9ab6` → `e66ad84f`. Backup and rollback script: `/var/lib/nori-updater/config-backups/reply-pres-408-20261207T231116Z`.
+  - Before the write the candidate passed native validation, `--check-registration`, and `plugins inspect --runtime` for both plugins (imported, loaded).
+- **Post-restart (15:12:11 PST gateway ready):** startup resumed no session. `rein-reply-presentation` and `rein-acp` loaded with 0 load and 0 register failures. No error lines since the restart. Token check OK. Wake check healthy (0 wake or resume turns). The baseline message in `#rein-agent-test` was skipped; the owner's re-test served as the baseline.
+- **Owner acceptance (confirmed Dec 9):** the re-test in `#nori-development` passed for token usage, the scheduled-job list, the receipt image in the original thread and Slack formatting. #380, #394 and #395 are closed.
+- **Rollback:** run the backup's `rollback.sh` (stop → restore → start). Reverting #408 alone also requires removing `receiptReplyChannelId`, which the older `rein-acp` schema rejects.
 
 ## December 7, 2026 (PST) · Daily receipt: OpenClaw transcript rows no longer show "Price unavailable" (SA-OBS-02)
 
