@@ -16,10 +16,43 @@ route requires explicit `nativeAgentRoutes` eligibility for the Agent; omission 
 
 ## Repository work and pull requests
 
-Since #396 the parent agent in the configured development channel uses host tools (`exec`, `read`,
-`write`, `edit`, `apply_patch`, `process`) directly, as the gateway user, instead of routing every
-file read through the `nori-development` sandbox. Delegating to that sandbox or to a named ACP
-harness remains optional. `rein-acp` still refuses `gateway` (configuration and restart),
+Main uses host tools (`exec`, `read`, `write`, `edit`, `apply_patch`, `process`) directly for quick
+reads and operational checks. Repository changes, pull requests and investigations across many
+files, logs or commands go to the development Codex ACP harness by default. This is guidance in the
+development prompt, the trusted Slack template and the workspace skills, not a tool refusal: the host
+does not block repository commands in this channel. The reason is cost. The main session is shared
+by the whole Slack thread, and each tool call resends its full context. On December 9, 2026 a
+member-update request that main ran itself made 35 tool calls, grew the prompt from 36k to 126k
+tokens and used 2.85M tokens in about two minutes before the upstream limit stopped it.
+
+Main dispatches, follows up and reports. It begins a continuation with the goal, criteria and
+`runtime="acp"`, delegates, and spawns `codex-development` with the returned `spawnTask`. It
+tells the requester the task was accepted and answers status questions from `rein_task` or
+`rein_continuation` status without redoing the child's work. When the child finishes, main replies
+in the originating thread with the pull request link, checks and blockers. The host omits
+`streamTo` for the development Codex, so intermediate progress does not wake main; the completion
+still does. Repeated cooldown notices from independent wakes are tracked in #412.
+
+### Main-session compaction
+
+Native compaction is on by default. It triggers when measured context reaches
+`min(contextTokens - reserve, 0.75 × contextTokens)`. The reserve is at least 20,000 tokens and at
+most a quarter of the cap. OpenClaw 2026.11.13 has no per-agent or per-session context cap: per-agent
+`compaction` accepts only `maxSummaryChars`, and the other compaction keys live in
+`agents.defaults.compaction` for every agent. The only cap is `contextTokens` on a model entry.
+`rein-router` owns those entries: its host policy `contextTokens` (#282, live value 200,000) is
+written to every generated `rein-magpie` model when the catalog is synchronized, so a hand edit of
+one entry does not persist. At 200,000 main compacts at about 150,000 tokens; the December 9 session
+stopped at 126k, before that point.
+
+Agent `main` serves Slack, Feishu and iMessage, and `nori-community` and `director-control` use the
+same router models. Lowering the router cap therefore affects every channel. The narrowest option
+is a router change that gives the development scope its own route model entry with a smaller
+`contextTokens`, for example 65,536, which compacts at about 49,000 tokens. That needs a
+`rein-router` change and is not part of #413. Delegation is the primary fix, because it keeps the
+repository work out of main's context in the first place.
+
+`rein-acp` still refuses `gateway` (configuration and restart),
 `sessions_send` and `message` (sends to other conversations), scheduler writes outside the
 scheduling ingress, `subagents cancel` except for the exact run that a stop asked for, and skill
 companion files with credential-like names. Its remaining refusals start with "Routing rule, not an

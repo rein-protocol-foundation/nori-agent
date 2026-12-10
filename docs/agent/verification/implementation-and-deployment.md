@@ -2923,3 +2923,15 @@ SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
 - **Closure.** The #265 coordinator confirmed the contract and closed #275's acceptance.
 - **Token alert.** The run used 2.39M tokens in 15 minutes. Before starting the task, Nori explored the host with about 25 `exec`/`read` calls and copied the production state DB to `/tmp`; the main thread shredded the copy. That exploration is #310.
 - **Stop command.** An `@Nori stop` sent during the run was answered afterwards as a new question instead of aborting it. That is #309.
+
+## 2026-12-09 PST — Development-channel Codex routing
+
+Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). Status: pending deployment authorization.
+
+- **Cause.** At 03:19 PST a request to add a member through `rein-people` and open a PR ran in the main session instead of Codex. It made 35 tool calls, grew the prompt from 36k to 126k tokens and used 2.85M tokens before the upstream limit stopped it at 03:21:48. The development prompt and the trusted Slack template described delegation as optional, and `rein-people` told the current session to run the checks and create the PR.
+- **Change.** The development prompt, the trusted Slack template, `nori-task-loop`, `rein-people` and `nori-rsi` now send repository changes, pull requests and multi-step investigations to `codex-development` by default. They explain the reason (each tool call resends the thread's full context) and how main dispatches, follows up and reports. Quick reads and operational checks stay direct.
+- **No tool refusal.** The first revision refused git and `gh pr` writes in the main session. The owner chose guidance over a block, so that check and its test were removed; a test now confirms these commands pass the hook.
+- **Progress wakes.** The development Codex is spawned without `streamTo`, so intermediate progress no longer wakes main; the completion still does. Repeated cooldown notices from independent wakes are #412.
+- **Compaction.** No change. OpenClaw 2026.11.13 has no per-agent or per-session context cap, and `rein-router` writes its `contextTokens` (live 200,000) to every generated model. Main compacts at about 150,000 tokens. The rejected candidate, 65,536 on one shared entry, would have reached every channel and been overwritten at the next catalog sync. The narrowest option, a development-scope route model with its own cap, needs a `rein-router` change and is left for a follow-up.
+- **Checks.** `pnpm check` and the targeted task-loop tests passed locally.
+- **Deployment, after authorization.** Merge, then let the updater deploy the plugin and workspace skills. Run `scripts/configure-trusted-slack-guidance.mjs` to rewrite the Slack channel prompt from the updated template (one config write with the updater lock, a dated backup and native validation), then restart once after checking active runs. Acceptance: a synthetic repository request in the development channel goes to Codex, main stays small, and the completion is reported in the thread.
