@@ -2936,7 +2936,7 @@ SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
 
 ## 2026-12-09 PST — Development-channel Codex routing
 
-Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). Status: pending deployment authorization.
+Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). Status: deployed December 10, 2026; owner acceptance pending.
 
 - **Cause.** At 03:19 PST a request to add a member through `rein-people` and open a PR ran in the main session instead of Codex. It made 35 tool calls, grew the prompt from 36k to 126k tokens and used 2.85M tokens before the upstream limit stopped it at 03:21:48. The development prompt and the trusted Slack template described delegation as optional, and `rein-people` told the current session to run the checks and create the PR.
 - **Change.** The development prompt, the trusted Slack template, `nori-task-loop`, `rein-people` and `nori-rsi` now send repository changes, pull requests and multi-step investigations to `codex-development` by default. They explain the reason (each tool call resends the thread's full context) and how main dispatches, follows up and reports. Quick reads and operational checks stay direct.
@@ -2944,4 +2944,11 @@ Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). S
 - **Progress wakes.** The development Codex is spawned without `streamTo`, so intermediate progress no longer wakes main; the completion still does. Repeated cooldown notices from independent wakes are #412.
 - **Compaction.** No change. OpenClaw 2026.11.13 has no per-agent or per-session context cap, and `rein-router` writes its `contextTokens` (live 200,000) to every generated model. Main compacts at about 150,000 tokens. The rejected candidate, 65,536 on one shared entry, would have reached every channel and been overwritten at the next catalog sync. The narrowest option, a development-scope route model with its own cap, needs a `rein-router` change and is left for a follow-up.
 - **Checks.** `pnpm check` and the targeted task-loop tests passed locally.
-- **Deployment, after authorization.** Merge, then let the updater deploy the plugin and workspace skills. Run `scripts/configure-trusted-slack-guidance.mjs` to rewrite the Slack channel prompt from the updated template (one config write with the updater lock, a dated backup and native validation), then restart once after checking active runs. Acceptance: a synthetic repository request in the development channel goes to Codex, main stays small, and the completion is reported in the thread.
+- **Deployment, December 10, 2026 (PST).** The owner authorized the merge and rollout.
+  - 10:48: active runs were clear and #413 was merged as `3f98fb3`.
+  - The updater first deferred the deploy with `checkout_has_local_changes`. The cause was three untracked usage-receipt files that Nori wrote under `workspace/artifacts/` on December 9. They were left in place, and `/workspace/artifacts/` was added to the deployment checkout's `.git/info/exclude`.
+  - The next retry built and deployed. The gateway restarted at 10:51:51 and the updater reported `updated` at 10:52:55.
+  - 11:03: after another active-run check, `scripts/configure-trusted-slack-guidance.mjs` rewrote the guidance block in two Slack prompts, the `*` entry and the development channel. Nothing outside the managed block changed, and native validation passed for base and candidate.
+  - The write used the updater lock, sha `f20cd886`→`54fcbf11`, with the backup and `rollback.sh` in `/var/lib/nori-updater/config-backups/dev-codex-413-20261210T190315Z`. The gateway was stopped for the write and started at 11:03:20.
+  - Post-restart: the service is active, the token-burn check is OK (0 calls) and the wake check is healthy (0 wake or resume turns).
+  - Acceptance is pending: a repository request in the development channel, such as the Sam Liu retry, should go to `codex-development`, and its completion should be reported in the thread.

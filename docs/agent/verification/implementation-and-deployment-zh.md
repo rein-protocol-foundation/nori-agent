@@ -2427,7 +2427,7 @@ US14/US15，负责人 Codex。已授权查询的工具结果关联本次运行�
 
 ## 2026-12-09 PST — 开发频道 Codex 路由
 
-负责人为 Nori 维护者（Codex 实现，Claude Opus 5.5 修订），状态为 pending deployment authorization。
+负责人为 Nori 维护者（Codex 实现，Claude Opus 5.5 修订）。2026-12-10 已部署，等待负责人验收。
 
 - **原因。** 03:19 PST，一个通过 `rein-people` 添加成员并创建 PR 的请求在主会话里执行，没有交给 Codex。主会话调用了 35 次工具，提示从 3.6 万增长到 12.6 万 token，共用 285 万 token，03:21:48 被上游限流中止。开发提示和 Slack 模板都把委派写成可选，`rein-people` 又要求当前会话运行检查并创建 PR。
 - **改动。** 开发提示、Slack 模板、`nori-task-loop`、`rein-people` 和 `nori-rsi` 现在默认把仓库修改、PR 和多步调查交给 `codex-development`，并说明原因（每次工具调用都会重发整个 thread 的上下文），以及主会话如何派发、跟进和汇报。快速读取和运维检查仍直接执行。
@@ -2435,4 +2435,11 @@ US14/US15，负责人 Codex。已授权查询的工具结果关联本次运行�
 - **进度唤醒。** 开发 Codex 启动时不再设置 `streamTo`，中间进度不再唤醒主会话，完成通知照常送达。独立唤醒重复发冷却通知的问题见 #412。
 - **压缩。** 不改配置。OpenClaw 2026.11.13 没有按 agent 或按会话的上下文上限，`rein-router` 会把它的 `contextTokens`（线上 20 万）写进所有生成的模型条目。主会话约在 15 万 token 时压缩。被否决的方案是在共享模型条目上设 65,536，会影响所有频道，而且下次同步模型目录时会被覆盖。最窄的方案是为开发频道单独设一个路由模型条目和上限，需要改 `rein-router`，留作后续工作。
 - **检查。** 本地 `pnpm check` 和相关任务循环测试通过。
-- **部署（需授权）。** 合并后由更新服务部署插件和工作区技能。再运行 `scripts/configure-trusted-slack-guidance.mjs`，用新模板重写 Slack 频道提示（一次配置写入，使用更新锁、带日期的备份和原生校验），检查没有进行中的任务后重启一次。验收：在开发频道发一个合成仓库任务，确认交给了 Codex、主会话保持小上下文、完成结果回到原 thread。
+- **部署（2026-12-10 PST）。** 负责人授权合并和上线。
+  - 10:48 确认没有进行中的任务，合并 #413，提交为 `3f98fb3`。
+  - 更新服务第一次以 `checkout_has_local_changes` 推迟部署。原因是 Nori 12-09 在 `workspace/artifacts/` 下写了三个未纳入 Git 的用量小票文件。文件原样保留，只把 `/workspace/artifacts/` 加入部署目录的 `.git/info/exclude`。
+  - 下一次重试完成构建和部署，网关 10:51:51 重启，10:52:55 报告 `updated`。
+  - 11:03 再次确认没有进行中的任务后，用 `scripts/configure-trusted-slack-guidance.mjs` 改写了两处 Slack 提示里的指引段落：`*` 通配项和开发频道。段落以外的内容没有变化，修改前后的配置都通过了原生校验。
+  - 写入时持有更新锁，sha 从 `f20cd886` 变为 `54fcbf11`，备份和 `rollback.sh` 在 `/var/lib/nori-updater/config-backups/dev-codex-413-20261210T190315Z`。写入期间停了网关，11:03:20 重新启动。
+  - 重启后：服务正常运行，token 检查正常（0 次调用），唤醒检查正常（0 次唤醒或续跑）。
+  - 待验收：在开发频道发一个仓库任务（例如重试 Sam Liu），确认交给 `codex-development`，完成结果回到原 thread。
