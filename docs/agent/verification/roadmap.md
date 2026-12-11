@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 11, 2026 (PST). CMO Nori has a named editorial agent, supervised queue, attended twitter-cli desktop and GTM dashboard. Local acceptance covers editorial revision, concurrent delivery, recovery and reporting. Pinned OpenClaw CI, live activation and the first confirmed Foundation publication are separate milestones. [Evidence](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
+
 SA2 · December 7, 2026 (PST). Owner Codex. Slack development-channel status answers (#380, #394, #395) failed live acceptance. A repository fix has synthetic coverage. Rollout and client re-acceptance remain pending.
 
 SA2 · December 1, 2026 (PST). Owner Codex. Three-channel reply formatting has synthetic provider evidence. Mobile and desktop acceptance remains open. [Verification](acceptance-evidence.md#native-reply-formatting)
