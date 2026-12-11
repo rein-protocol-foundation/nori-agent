@@ -105,8 +105,12 @@ test('a persisted pause blocks new CMO work while supervisors can correct and ac
   const { act } = fixture(t);
   ready(act);
   const { draft, request } = original(act);
+  assert.deepEqual(act('delegation_state', { runId: 'in-flight' }, CMO), { paused: false, run: null });
   act('start_run', { runId: 'in-flight', job: 'delegation' }, CMO);
   act('pause', { reason: 'Review the campaign' }, SUPERVISOR);
+  const state = act('delegation_state', { runId: 'in-flight' }, CMO);
+  assert.equal(state.paused, true);
+  assert.equal(state.run.outcome, 'running');
   for (const action of ['create_draft', 'update_draft', 'start_run', 'review_lead', 'weekly_review']) {
     assert.throws(() => act(action, {}, CMO), { code: 'cmo_paused' });
   }

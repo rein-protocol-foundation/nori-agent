@@ -1,7 +1,7 @@
 import { approveDraft, authorizedSources, createDraft, draftHistory, editDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
 import { importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
-import { dueMetrics, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
+import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
 import { requireValue, text, transaction, withStore } from './state.mjs';
 
 export { createPublicationCoordinator } from './publication.mjs';
@@ -37,6 +37,9 @@ const cmo = ['cmo'];
 const supervisor = ['supervisor'];
 const editorial = ['cmo', 'supervisor'];
 const reads = {
+  delegation_state: { roles: cmo, fn: (db, args) => ({
+    paused: Boolean(db && settings(db).pauseReason), run: findRun(db, args.runId),
+  }) },
   status: { roles: editorial, fn: (db, args, id, at) => status(db, at) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {
     requireValue(db, 'draft_not_found');

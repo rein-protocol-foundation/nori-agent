@@ -8,6 +8,11 @@ function runView(row) {
   return { ...fields, usage: JSON.parse(usage) };
 }
 
+export function findRun(db, runId) {
+  const row = db?.prepare('SELECT * FROM runs WHERE runId = ?').get(text(runId, 'runId', 150));
+  return row ? runView(row) : null;
+}
+
 export function startRun(db, args, actor, at) {
   const runId = text(args.runId, 'runId', 150);
   const job = text(args.job, 'job', 120);
