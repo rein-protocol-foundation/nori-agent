@@ -367,3 +367,13 @@ test('a definite rejection with a retry time can retry once the window opens', a
   assert.equal((await coordinator.publish(request, HOST)).status, 'published');
   assert.equal(attempts, 2);
 });
+
+test('host CLI verifies public receipts through the editor terminal', () => {
+  for (const action of ['record_manual_receipt', 'reconcile_publication']) {
+    const result = spawnSync(process.execPath, ['scripts/cmo-nori.mjs', '--db', '/unused.sqlite', action, '--input', '-'], {
+      input: JSON.stringify({outcome: 'published'}), encoding: 'utf8',
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /interactive twitter-cli editor/);
+  }
+});
