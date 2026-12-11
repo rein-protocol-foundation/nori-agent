@@ -1,6 +1,6 @@
 # Nori-Agent implementation roadmap
 
-R28 · December 11, 2026 (PST). CMO Nori has a named editorial agent, supervised queue, attended twitter-cli desktop and GTM dashboard. Local acceptance covers editorial revision, concurrent delivery, recovery and reporting. Pinned OpenClaw CI, live activation and the first confirmed Foundation publication are separate milestones. [Evidence](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
+R28 · December 11, 2026 (PST). The pinned OpenClaw Gateway accepted CMO delegation and supervision from a synthetic private marketing channel, enforced pause, and ran a scheduled revision of the delegated draft. Two-channel tests passed for membership and revocation. OCI verified membership lookup in both Foundation channels and read back an existing X post under the confirmed account. Acceptance remains open for an authorized member in each live channel, the active dashboard and the first new publication with its measurement windows. [Evidence](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
 
 SA2 · December 7, 2026 (PST). Owner Codex. Slack development-channel status answers (#380, #394, #395) failed live acceptance. A repository fix has synthetic coverage. Rollout and client re-acceptance remain pending.
 
