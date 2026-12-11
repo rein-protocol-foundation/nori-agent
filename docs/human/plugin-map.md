@@ -44,3 +44,7 @@
 A PR changing only an unused package such as `packages/isolation-core/` needs its unit tests and any new caller reviewed. A configuration-only PR can affect a plugin even when the direct list is empty.
 
 只修改未被引用的包（如 `packages/isolation-core/`）时，审查它的单元测试和新增调用方。仅改配置的 PR 即使直接改动列表为空，也可能改变插件行为。
+
+### CMO editorial operations
+
+The optional `rein-cmo` plugin connects the named editorial agent to its queue. Review its caller identity checks, draft revisions, publication receipts and account scope together. The existing admin dashboard can read the same queue and runtime measurements. [Product requirements](../agent/requirements/cmo-nori.md) · [Architecture](../agent/reference/cmo-nori.md) · [Rollout](../agent/reference/cmo-nori-deployment.md)

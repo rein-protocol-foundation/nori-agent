@@ -22,6 +22,8 @@ export function cmoPage(report) {
   const content = [
     table('编辑队列', ['稿件', '类别', '版本', '进度', '原因', '发布回执'], report.drafts.map(d =>
       [d.body, d.kind, d.version, d.status, d.reason, d.publishedUrl])),
+    table('选题线索', ['帖子', '来源', '项目证据', '处理状态', '跳过原因'], (report.leads ?? []).map(l =>
+      [l.body, l.url, l.projectEvidence, l.status, l.skipReason])),
     table('传播效果', ['帖子 ID', '测量窗口', '采样时间', '曝光', '互动', '点击', '有效回复'], report.metrics.map(m =>
       [m.postId, m.window, localTime(m.sampledAt), m.impressions, m.engagements, m.clicks, m.substantiveReplies])),
     table('运行与异常', ['任务', '开始时间', '运行毫秒', '结果', '异常', '输入 token', '其中缓存', '输出 token'], report.runs.map(r =>

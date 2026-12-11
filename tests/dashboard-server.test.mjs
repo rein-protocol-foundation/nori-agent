@@ -290,6 +290,9 @@ test("CMO report uses the existing admin session and escapes imported content", 
   await f.restart();
   assert.equal((await f.send(path)).status, 303);
   assert.match(await (await f.send("/apps", { headers: { cookie } })).text(), /CMO 运营/);
+  const page = await f.send(path, { headers: { cookie } });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /connection_pending/);
   const { cmoPage } = await import("../scripts/dashboard-cmo.mjs");
   const html = cmoPage({ connection: "connection_pending", drafts: [{body:"<script>alert(1)</script>"}],
     metrics: [{impressions:0}], runs: [], weekly: [] });
