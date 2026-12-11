@@ -17,3 +17,7 @@ OCI 的网关与看板服务目前共用 `ubuntu` 系统账号。看板使用数
 合并到 main 后，由仓库既有更新器发布代码。CMO 使用独立的新配置，因此更新器完成和网关健康只证明代码已到达。在私有设置文件的 `slackMemberChannels` 中分别登记开发和营销频道，使用生产 Slack 应用核对两处的团队、私有频道属性和成员查询能力。OCI 使用已配置的 OpenClaw SSH 沙箱，给 CMO 指定独立工作区。待核对编辑账号、委派与监管绑定后，再按[运行配置](cmo-nori-runtime.md)生成候选配置、验证后启用 agent，并安装默认停用的调度任务。先验证一次原生委派与人工终端读回，再启用对应的周期作业。服务端部署与人工终端都使用同一份持久队列，代码版本切换后继续使用原来的 SQLite。
 
 编辑终端命令、固定版本和故障处理见[前台 twitter-cli 操作说明](cmo-editor-terminal.md)。浏览器公开主页已核实为 [Rein Protocol Foundation](https://x.com/reinfoundation)。初次绑定应将终端 whoami 的数字 ID 与编辑者确认的组织身份核对。
+
+### 频道成员如何操作
+
+上线后，在 [#nori-development](https://app.slack.com/archives/C0CD97XD6CA) 或 [#nori-marketing](https://app.slack.com/archives/C0CRH0D0GMB) 中提及 Nori 即可。委派时可以说「请让 CMO 用已授权的公开项目资料起草一条关于 Agent Safety 的原创，返回运行 ID」。用「查看 CMO 编辑队列」获取稿件 ID 和版本，再说「把稿件〈ID〉第〈版本〉版的第二句改为……，原因是……」。需要停运时说「暂停 CMO，原因是项目资料待核实」。两个频道共用一份队列，暂停在两处同时生效。
