@@ -1,0 +1,157 @@
+// Synthetic transport for the pinned gateway. Inbound attribution and session spawning are native.
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { registerSandboxBackend } from 'openclaw/plugin-sdk/sandbox';
+
+const path = process.env.CMO_NATIVE_EVIDENCE;
+const evidence = { receipts: [], replies: [], sandboxSessions: [], sandboxFailures: [] };
+
+function save() {
+  writeFileSync(path + '.next', JSON.stringify(evidence));
+  renameSync(path + '.next', path);
+}
+
+export default {
+  id: 'cmo-native-channel',
+  name: 'Synthetic CMO Slack ingress',
+  register(api) {
+    // Exercise native sandbox admission and tool filtering without running a container or shell.
+    const neverExecute = async () => { throw new Error('Synthetic CMO sandbox cannot execute commands.'); };
+    const removeSandbox = registerSandboxBackend('docker', async ({ sessionKey }) => {
+      if (sessionKey.startsWith('agent:cmo-nori:subagent:') && existsSync(process.env.CMO_NATIVE_NO_SANDBOX)) {
+        evidence.sandboxFailures.push(sessionKey);
+        save();
+        throw new Error('Expected synthetic CMO sandbox provisioning failure.');
+      }
+      evidence.sandboxSessions.push(sessionKey);
+      save();
+      return {
+        id: 'docker', runtimeId: `cmo-fixture-${sessionKey.replace(/[^a-z0-9-]/gi, '-')}`,
+        runtimeLabel: 'Synthetic CMO sandbox', workdir: '/workspace',
+        buildExecSpec: neverExecute, runShellCommand: neverExecute,
+      };
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (!String(url).startsWith('https://slack.com/api/')) return originalFetch(url, options);
+      const method = new URL(url).pathname.split('/').at(-1);
+      if (options.headers.authorization !== 'Bearer xoxb-cmo-fixture') throw new Error('Unexpected fixture token');
+      if (method === 'auth.test') {
+        return Response.json({ ok: true, team_id: 'TFIXTURE1', user_id: 'UFIXBOT01', bot_id: 'BFIXBOT01' });
+      }
+      if (options.body.get('channel') !== 'CFIXTURE1') throw new Error('Unexpected fixture Slack channel');
+      if (method === 'conversations.info') return Response.json({
+        ok: true, channel: { id: 'CFIXTURE1', context_team_id: 'TFIXTURE1', is_private: true,
+          is_member: true, is_archived: false, is_im: false, is_mpim: false },
+      });
+      if (method === 'conversations.members') return Response.json({ ok: true, members: ['UMEMBER01'] });
+      throw new Error('Unexpected fixture Slack method: ' + method);
+    };
+    api.lifecycle.onDispose(() => {
+      removeSandbox();
+      globalThis.fetch = originalFetch;
+    });
+    api.on('after_tool_call', event => {
+      if (!['sessions_spawn', 'rein_cmo_delegate'].includes(event.toolName)) return;
+      const receipt = event.result?.details;
+      if (receipt?.status === 'accepted') {
+        evidence.receipts.push({ runId: receipt.runId, childSessionKey: receipt.childSessionKey });
+        save();
+      }
+    });
+    api.registerChannel({
+      id: 'slack',
+      meta: {
+        id: 'slack', label: 'Synthetic Slack', selectionLabel: 'Synthetic Slack',
+        docsPath: '/channels/slack', blurb: 'Synthetic CMO gateway ingress.',
+      },
+      capabilities: { chatTypes: ['channel'], media: false, nativeCommands: false },
+      config: {
+        listAccountIds: () => ['default'],
+        resolveAccount: () => ({ accountId: 'default', enabled: true }),
+        isEnabled: () => true,
+        isConfigured: () => true,
+      },
+      groups: {
+        resolveToolPolicy({ cfg, groupId }) {
+          const channels = cfg.channels.slack.channels;
+          return channels[String(groupId).toUpperCase()]?.tools ?? channels['*']?.tools;
+        },
+      },
+      outbound: {
+        deliveryMode: 'direct',
+        async sendText({ text }) {
+          evidence.replies.push(text);
+          save();
+          return { channel: 'slack', messageId: `fixture-${evidence.replies.length}` };
+        },
+      },
+      gateway: {
+        async startAccount(ctx) {
+          try {
+            while (!existsSync(process.env.CMO_NATIVE_START) && !ctx.abortSignal.aborted) await delay(50);
+            if (ctx.abortSignal.aborted) return;
+            const runtime = ctx.channelRuntime;
+            for (const [sender, text, threadId] of [
+              ['UNOTOWNER', 'CMO_FIXTURE_UNTRUSTED', '1000.001'],
+              ['UMEMBER01', 'CMO_FIXTURE_FORBIDDEN_TARGET', '1000.002'],
+              ['UMEMBER01', 'CMO_FIXTURE_PARENT', '1000.003'],
+              ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
+              ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
+              ['UMEMBER01', 'CMO_FIXTURE_NO_SANDBOX', '1000.006'],
+            ]) {
+              if (text === 'CMO_FIXTURE_SUPERVISOR') {
+                while (!existsSync(process.env.CMO_NATIVE_SUPERVISE) && !ctx.abortSignal.aborted) await delay(50);
+                if (ctx.abortSignal.aborted) return;
+              }
+              if (text === 'CMO_FIXTURE_NO_SANDBOX') {
+                while (!existsSync(process.env.CMO_NATIVE_NO_SANDBOX) && !ctx.abortSignal.aborted) await delay(50);
+                if (ctx.abortSignal.aborted) return;
+              }
+              const accountId = 'default';
+              const nativeChannelId = 'CFIXTURE1';
+              const agentId = 'main';
+              const messageId = 'fixture-' + threadId;
+              const sessionKey = `agent:main:slack:channel:cfixture1:thread:${threadId}`;
+              const route = { agentId, accountId, routeSessionKey: sessionKey, dispatchSessionKey: sessionKey };
+              const channelIngress = await runtime.inbound.ingress.resolveStable({
+                channelId: 'slack', accountId, cfg: ctx.cfg,
+                identity: { key: 'cmo-fixture-user', entryIdPrefix: 'cmo-fixture' }, subject: { stableId: sender },
+                conversation: { kind: 'channel', id: nativeChannelId },
+                contextBinding: { agentId, sessionKey, nativeChannelId, messageId, inboundEventKind: 'user_request' },
+                dmPolicy: 'disabled', groupPolicy: 'allowlist', groupAllowFrom: [sender],
+              });
+              const payload = runtime.inbound.buildContext({
+                channel: 'slack', accountId, channelIngress, messageId, timestamp: Date.now(),
+                from: `slack:channel:${nativeChannelId}`, sender: { id: sender }, route,
+                conversation: { kind: 'channel', id: nativeChannelId, nativeChannelId, spaceId: 'TFIXTURE1' },
+                reply: { to: `channel:${nativeChannelId}`, originatingTo: `channel:${nativeChannelId}`,
+                  nativeChannelId, messageThreadId: threadId },
+                message: { rawBody: text, bodyForAgent: text, inboundEventKind: 'user_request' },
+                command: { kind: 'normal', authorized: false },
+                access: { commands: { authorized: false }, mentions: { canDetectMention: true, wasMentioned: true } },
+              });
+              await runtime.inbound.dispatch({
+                cfg: ctx.cfg, channel: 'slack', accountId, route: { agentId, sessionKey }, ctxPayload: payload, messageId,
+                replyOptions: { abortSignal: ctx.abortSignal },
+                delivery: {
+                  async deliver(reply) {
+                    if (reply.text) { evidence.replies.push(reply.text); save(); }
+                    return { visibleReplySent: Boolean(reply.text) };
+                  },
+                  onError: error => { throw error; },
+                },
+              });
+            }
+            evidence.inputDelivered = true;
+            save();
+            while (!ctx.abortSignal.aborted) await delay(250);
+          } catch (error) {
+            evidence.error = String(error);
+            save();
+          }
+        },
+      },
+    });
+  },
+};

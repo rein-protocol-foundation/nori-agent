@@ -1,0 +1,64 @@
+import { escapeHtml } from "./dashboard-pages.mjs";
+
+const timeFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles", month: "short", day: "numeric",
+  hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+});
+function localTime(value) {
+  const date = value == null ? null : new Date(value);
+  return date && Number.isFinite(date.getTime()) ? timeFormat.format(date) : null;
+}
+function table(title, headers, rows) {
+  const heading = '<h2>' + title + '</h2>';
+  if (!rows.length) return heading + '<p>暂无记录</p>';
+  const body = rows.map(row => '<tr>' + row.map(value =>
+    '<td>' + escapeHtml(value ?? '未知') + '</td>').join('') + '</tr>').join('');
+  return heading + '<div class="scroll"><table><thead><tr>' +
+    headers.map(label => '<th scope="col">' + label + '</th>').join('') +
+    '</tr></thead><tbody>' + body + '</tbody></table></div>';
+}
+
+const states = {
+  original: '原创', trend_reply: '热点回复', published: '已核验发布', reconcile_pending: '等待核对回执',
+  manual_publish: '等待编辑发送', ready_to_publish: '可发送', editorial_review: '待审稿', scheduled: '已排期',
+  connection_pending: '等待编辑终端连接', paused: '已暂停', expired: '已过期', sensitive_review: '敏感内容待审',
+  source_invalid: '来源授权无效', lead_not_ready: '线索待核实', retry_later: '等待重试时间',
+  success: '成功', failed: '失败', running: '运行中', interrupted: '已中断',
+  needs_context: '缺少上下文', needs_project: '待关联项目', skipped: '已跳过', ready: '已关联项目',
+};
+function stateLabel(value) {
+  return Object.hasOwn(states, value) ? states[value] : value;
+}
+
+export function cmoPage(report, now = Date.now()) {
+  const accountAccess = report.accountId && report.connection === 'connection_pending'
+    ? '由编辑在 OCI 终端核验会话后执行' : stateLabel(report.connection);
+  const content = [
+    table('编辑队列', ['稿件 ID', '正文', '来源', '类别', '版本', '进度', '异常', '发布回执'], report.drafts.map(d =>
+      [d.id, d.body, d.sourceUrl, stateLabel(d.kind), d.version, stateLabel(d.status), d.publication?.errorCode, d.publishedUrl])),
+    table('选题线索', ['帖子', '来源', '项目证据', '处理状态', '跳过原因'], (report.leads ?? []).map(l =>
+      [l.body, l.url, l.projectEvidence, stateLabel(l.status), l.skipReason])),
+    table('采集覆盖', ['来源', '最近批次', '此后缺少采集的完整小时数'], (report.scans ?? []).map(s =>
+      [s.source, localTime(s.importedAt), Math.max(0, Math.floor((now - Date.parse(s.importedAt)) / 3600000))])),
+    table('公开帖子指标', ['帖子 ID', '窗口', '公开浏览', '点赞', '转发', '回复', '引用', '收藏'], report.metrics.map(m =>
+      [m.postId, m.window, m.publicViews, m.likes, m.reposts, m.replies, m.quotes, m.bookmarks])),
+    table('参与和归因', ['帖子 ID', '窗口', '可归因访问', '外部参与者', '回访参与者', '数据来源'], report.metrics.map(m =>
+      [m.postId, m.window, m.attributableVisits, m.outsideParticipants, m.returningParticipants, [m.source, ...(m.supplements ?? []).map(s => s.source)].filter(Boolean).join(' · ') || null])),
+    table('传播效果', ['帖子 ID', '测量窗口', '采样时间', '曝光', '互动', '点击', '有效回复'], report.metrics.map(m =>
+      [m.postId, m.window, localTime(m.sampledAt), m.impressions, m.engagements, m.clicks, m.substantiveReplies])),
+    table('待采样', ['帖子 ID', '缺失窗口', '发布时间'], (report.dueMetrics ?? []).map(m =>
+      [m.postId, m.window, localTime(m.publishedAt)])),
+    table('运行与异常', ['任务', '开始时间', '运行毫秒', '结果', '异常', '输入 token', '其中缓存', '输出 token'], report.runs.map(r =>
+      [r.job, localTime(r.startedAt), r.durationMs, stateLabel(r.outcome), r.errorCode, r.usage?.input, r.usage?.cached, r.usage?.output])),
+    table('每周运营实验', ['周', '已核验发布', '上轮结果', '实验', '假设', '成功指标', '证据'], report.weekly.map(w =>
+      [w.week, w.verified, w.previousOutcome, w.experiment, w.hypothesis, w.successMeasure, w.evidence])),
+    table('监督记录', ['时间', '操作者', '操作', '对象', '原因'], (report.audit ?? []).map(a =>
+      [localTime(a.at), a.actor, a.action, a.target, a.reason])),
+  ].join('');
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>CMO 运营 · Nori</title><link rel="stylesheet" href="/_dashboard/style.css"></head><body><div class="shell"><main class="cmo-report">' +
+    '<a href="/apps">返回应用</a><h1>CMO 运营</h1><p>基金会账号 ID · ' + escapeHtml(report.accountId ?? '待绑定') + '</p><p>最近一次采集 · ' +
+    escapeHtml(localTime(report.scans?.[0]?.importedAt) ?? '暂无记录') + '</p><p>账号操作 · ' + escapeHtml(accountAccess) +
+    '</p><p>CMO 任务与发行 · ' + (report.paused ? '已暂停 ' + escapeHtml(report.pauseReason ?? '') : '未暂停') +
+    '</p><p>最近成功 · ' + escapeHtml(localTime(report.lastSuccessAt) ?? '暂无记录') + '</p>' + content + '</main></div></body></html>';
+}

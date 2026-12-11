@@ -280,3 +280,26 @@ test("one Gateway exposes one Nori entry and keeps authenticated navigation acro
   assert.equal(upstream.headers.get('x-frame-options'), 'DENY');
   assert.equal(f.calls.at(-1).headers['x-nori-user'], 'nori-owner');
 });
+
+test("CMO report uses the existing admin session and escapes imported content", async t => {
+  const f = await fixture(t);
+  const path = "/_dashboard/cmo";
+  const cookie = await f.login();
+  assert.equal((await f.send(path, { headers: { cookie } })).status, 404);
+  f.settings.cmoDatabase = join(f.directory, "cmo.sqlite");
+  await f.restart();
+  assert.equal((await f.send(path)).status, 303);
+  assert.match(await (await f.send("/apps", { headers: { cookie } })).text(), /CMO 运营/);
+  const page = await f.send(path, { headers: { cookie } });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /等待编辑终端连接/);
+  const { cmoPage } = await import("../scripts/dashboard-cmo.mjs");
+  const html = cmoPage({ connection: "connection_pending", drafts: [{body:"<script>alert(1)</script>"}],
+    metrics: [{impressions:0, publicViews:1234, returningParticipants:42}], runs: [], weekly: [],
+    scans: [{source: "watchlist", importedAt: "2026-12-11T00:00:00Z"}] }, Date.parse("2026-12-11T03:15:00Z"));
+  for (const expected of [1234, 42, 3]) assert.ok(html.includes('<td>' + expected + '</td>'));
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, />0<\/td>/);
+  assert.match(html, />未知<\/td>/);
+  assert.doesNotMatch(html, /<script>/);
+});

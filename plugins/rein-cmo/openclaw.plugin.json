@@ -1,0 +1,146 @@
+{
+  "id": "rein-cmo",
+  "name": "Nori editorial operations",
+  "description": "Opt-in, offline editorial tools and runtime evidence for CMO Nori.",
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "rein_cmo_editorial",
+      "rein_cmo_delegate",
+      "rein_cmo_supervise"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "dbPath",
+      "cronBindingsPath"
+    ],
+    "properties": {
+      "dbPath": {
+        "type": "string",
+        "minLength": 1
+      },
+      "cronBindingsPath": {
+        "type": "string",
+        "minLength": 1
+      },
+      "delegates": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "$ref": "#/$defs/requester"
+        }
+      },
+      "supervisors": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "$ref": "#/$defs/requester"
+        }
+      },
+      "slackMemberChannels": {
+        "type": "array",
+        "maxItems": 16,
+        "items": {
+          "$ref": "#/$defs/slackMemberChannel"
+        }
+      }
+    },
+    "$defs": {
+      "requester": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agentId",
+          "channel",
+          "accountId",
+          "conversationId",
+          "senderId"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "conversationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "senderId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "slackMemberChannel": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agentId",
+          "accountId",
+          "workspaceId",
+          "channelId"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "workspaceId": {
+            "type": "string",
+            "pattern": "^T[A-Z0-9]{5,31}$"
+          },
+          "channelId": {
+            "type": "string",
+            "pattern": "^[CG][A-Z0-9]{5,31}$"
+          },
+          "botTokenEnvVar": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,127}$",
+            "default": "SLACK_BOT_TOKEN"
+          }
+        }
+      }
+    },
+    "anyOf": [
+      {
+        "required": [
+          "delegates"
+        ],
+        "properties": {
+          "delegates": {
+            "minItems": 1
+          }
+        }
+      },
+      {
+        "required": [
+          "slackMemberChannels"
+        ],
+        "properties": {
+          "slackMemberChannels": {
+            "minItems": 1
+          }
+        }
+      }
+    ]
+  }
+}

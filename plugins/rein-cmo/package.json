@@ -1,0 +1,8 @@
+{
+  "name": "@rein-protocol/cmo",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": { "@rein-protocol/slack-trust": "workspace:*" },
+  "openclaw": { "extensions": ["./index.mjs"] }
+}

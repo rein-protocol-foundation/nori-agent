@@ -1,5 +1,13 @@
 # Nori-Agent development, verification and deployment record
 
+## December 11, 2026 (PST) · R28 CMO Nori
+
+Owner Codex. Five design reviews covered account scope, delegation, operator supervision, publication recovery and the editorial desktop. The chosen production layout keeps the browser, foreground twitter-cli and authoritative SQLite queue on OCI. The authenticated admin dashboard reads operational reports.
+
+Local tests exercised the plugin against SQLite, the foreground terminal in a pseudoterminal, concurrency, restart recovery and dashboard authentication. OCI desktop provisioning installed Chrome, a dedicated editor login and pinned twitter-cli 0.9.0. The remote desktop uses an SSH tunnel. The operator logged in. Foreground twitter-cli verified @reinfoundation, read an existing post and bound the queue to the verified numeric account. The production Nori app joined the new private marketing channel. Runtime activation, channel authority and a newly published Foundation post still need acceptance. [Acceptance record](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
+
+The pinned gateway validator on OCI accepted a candidate built from the actual two Slack channels and the SSH sandbox. A dedicated member tool successfully started CMO in a local native run. Pausing now stops new runs and draft writes atomically while allowing supervisor corrections and in-flight accounting.
+
 ## December 8, 2026 (PST) · Querit becomes the default web search provider
 
 Owner Claude Opus 5.5 · PR #410. Owner request: configure the Querit Search API key on OCI, add Querit as the default search method and test it in Slack. See [Querit web search](../reference/querit-web-search.md).

@@ -187,3 +187,6 @@ try {
   }
   console.log('Verified native member-introduction plugin enable/disable and optional registration.');
 } finally { rmSync(introductionTemp, { recursive: true, force: true }); }
+
+// CMO runs against the same pinned loader and a synthetic loopback gateway.
+await import('./verify-cmo-native.mjs');

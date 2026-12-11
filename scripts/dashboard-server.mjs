@@ -2,13 +2,14 @@ import { createServer, request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { homePage, dashboardCss } from "./dashboard-pages.mjs";
 
 export function validateDashboardConfig(config) {
   if (
     !config ||
+    (config.cmoDatabase !== undefined && (typeof config.cmoDatabase !== "string" || !isAbsolute(config.cmoDatabase))) ||
     !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(config.hostname ?? "") ||
     !/^[a-f0-9]{64}$/.test(config.keyHash ?? "")
   )
@@ -286,12 +287,26 @@ export function createDashboardServer({ config: input, stateDirectory }) {
           "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         );
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        return res.end(homePage(config.instances));
+        return res.end(homePage(config.instances, Boolean(config.cmoDatabase)));
       }
       if (req.method === "GET" && url.pathname === "/_dashboard/style.css") {
         headers(res);
         res.setHeader("Content-Type", "text/css; charset=utf-8");
         return res.end(dashboardCss);
+      }
+      if (url.pathname === "/_dashboard/cmo" && config.cmoDatabase) {
+        if (req.method !== "GET") return reply(res, 405, "Method not allowed");
+        try {
+          const { readStatus } = await import("../plugins/rein-cmo/store.mjs");
+          const { cmoPage } = await import("./dashboard-cmo.mjs");
+          const html = cmoPage(await readStatus(config.cmoDatabase));
+          headers(res);
+          res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          return res.end(html);
+        } catch {
+          return reply(res, 503, "CMO 运营记录暂不可用");
+        }
       }
       if (url.pathname.startsWith("/_dashboard/")) return reply(res, 404, "Not found");
       if (url.pathname === "/" && !url.search) return redirect(res, "/apps");
