@@ -1,5 +1,19 @@
 # Acceptance evidence
 
+## R28 · CMO Nori · December 11, 2026 (PST)
+
+Owner Codex, independent acceptance. The target is one OCI host with an attended editor desktop, a dedicated browser login and one persistent editorial queue.
+
+| Entry point | Evidence | Status |
+| --- | --- | --- |
+| CMO plugin and host CLI | SQLite persisted the draft history and run evidence after reopening. The fixture exercised stale edits, supervisor correction and pause, revoked authority, operator recovery, actual zero versus unknown counters and expired run leases. | Passed locally |
+| Attended editor terminal | A pseudoterminal launched the real Node entry point with a synthetic twitter executable. Cancellation and changed account identity prevented sending. A timed-out send survived restart and later readback. Manual reply receipts checked the parent, author and text. Separate publication processes produced one claim. | Passed locally |
+| GTM and monitoring | Through the host CLI, one synthetic 24-hour window received 76,543 public views, then 326 attributable visits and zero returning participants from a second source. The authenticated dashboard served the draft, its verified status, public views, visits and supplementary source. The unauthenticated request redirected to login. A fixed-clock renderer check showed three missed collection hours. | Passed locally |
+| Native delegation and scheduled editing | The probe at `09484c8` submits one trusted channel delegation, checks the child and parent receipts, then forces an installed planning job to read the previous draft and save version 2. It checks a separate planning run, usage and the edit audit. The local worktree lacks the pinned OpenClaw build. | Awaiting native CI |
+| OCI rollout and X | Dedicated desktop login, numeric account confirmation, a real published post and its readback, and the first live observation windows require operator acceptance on OCI. | Pending |
+
+The baseline at `4042294` passed all 27 focused CMO tests and the dashboard HTTP test. The old database access policy rejected a group-writable file. The proposed explicit group mode passed the local database and rollback-journal permission checks. The three-UID test requires Linux and root and was skipped on this Mac. The OCI rollout still needs a read-only dashboard check under its own UID. [Product acceptance criteria](../requirements/cmo-nori.md)
+
 ## Slack development-channel status replies · December 7, 2026 (PST)
 
 Owner Codex · #380, #394, #395. The 09:19 PST classifier recorded uncertain helpfulness and chose silence for the usage question. At 09:21 and 09:27 PST, first answers contained usage and the schedule inventory. The native plan-completion follow-up replaced both. During the receipt request, the first assistant output contained a local media directive for an existing PNG. The subsequent completion check produced an unrelated final status with diagnostic receipts. The available text history does not establish attachment delivery. The retained Slack gateway profile omitted the reply formatter entry, allowlist entry and load path.
