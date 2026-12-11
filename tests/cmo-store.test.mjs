@@ -55,7 +55,7 @@ function importedPost(extra = {}) {
 
 test('host CLI can bootstrap an offline database and a read-only projection leaves no files', t => {
   const { path } = fixture(t);
-  assert.equal(readStatus(path).connection, 'connection_pending');
+  assert.equal(readStatus(path).connection, 'account_not_bound');
   assert.equal(existsSync(dirname(path)), false);
   const result = spawnSync(process.execPath, ['scripts/cmo-nori.mjs', '--db', path, 'set_account', '--input', '-'], {
     input: JSON.stringify({ accountId: ACCOUNT, reason: CONFIG_REASON, actor: 'forged' }), encoding: 'utf8',
@@ -116,6 +116,20 @@ test('a fresh attended search advances coverage even when posts repeat or remain
   }
 });
 
+test('offline status reports the bound account’s most recent batch and preserves terminal errors', t => {
+  const { act } = fixture(t);
+  ready(act);
+  act('record_search', { accountId: ACCOUNT, source: 'fixture', envelope: batch([], null) });
+  assert.equal(act('status').lastScanAt, MONDAY);
+  act('set_account', { accountId: AUTHOR, reason: 'Switch fixture account' });
+  assert.equal(act('status').lastScanAt, null);
+  act('pause', { reason: 'authentication_failed' });
+  const status = act('status');
+  assert.equal(status.connection, 'attended_access');
+  assert.equal(status.sessionCheck, 'not_performed');
+  assert.equal(status.pauseReason, 'authentication_failed');
+});
+
 test('a persisted pause blocks new CMO work while supervisors can correct and active runs can settle', t => {
   const { act } = fixture(t);
   ready(act);
@@ -142,6 +156,7 @@ test('editorial approval follows the draft version and ordinary callers cannot i
   const { act } = fixture(t);
   ready(act);
   const { draft, request } = original(act);
+  assert.equal(act('get_draft', { draftId: request.draftId }).status, 'ready_to_publish');
   assert.equal(act('publish_due', request).status, 'connection_pending');
   assert.throws(() => act('pause', { reason: 'Injected', actor: SUPERVISOR }, CMO), { code: 'forbidden' });
   act('pause', { reason: 'Editorial review' }, SUPERVISOR);

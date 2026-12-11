@@ -23,7 +23,7 @@ const spawnArgs = new Set(['runtime', 'agentId', 'task', 'label', 'mode', 'conte
 export const SCHEDULES = Object.freeze({
   discovery: Object.freeze({
     expression: '12 * * * *',
-    task: 'Review new leads in the offline ingestion queue. Record an evidence-backed public project association or a skip reason when warranted. Report connection_pending if the live scan is unavailable.',
+    task: 'Review new leads in the offline ingestion queue. Record an evidence-backed public project association or a skip reason when warranted. Report the latest imported batch time, or that no batch has been imported. This offline job does not check X login.',
   }),
   planning: Object.freeze({
     expression: '30 9 * * 1',
@@ -31,7 +31,7 @@ export const SCHEDULES = Object.freeze({
   }),
   publishing: Object.freeze({
     expression: '15 10 * * 2,4,6',
-    task: 'Check review and scheduling status of eligible originals. Report the current connection status. Keep drafting, approval and publication as separate steps.',
+    task: 'Check review and scheduling status of eligible originals. Report account binding and any recorded pause reason. Live login is checked in the editor terminal. Keep drafting, approval and publication as separate steps.',
   }),
   measurement: Object.freeze({
     expression: '30 11 * * *',
