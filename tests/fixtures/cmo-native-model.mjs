@@ -9,10 +9,10 @@ export function cmoNativeModel({ messages, tools }, calls) {
   const lastFinal = messages.findLastIndex(message => message.role === 'assistant' && !message.tool_calls?.length);
   const current = messages.slice(lastFinal + 1);
   const index = current.findLastIndex(message => message.role === 'user' &&
-    /CMO_FIXTURE_(UNTRUSTED|PARENT|CHILD)|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
+    /CMO_FIXTURE_(UNTRUSTED|PARENT|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST)|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
     !JSON.stringify(message.content).includes('[Internal task completion event]'));
   const latestInput = JSON.stringify(current[index]?.content ?? '');
-  const result = current.slice(index + 1).filter(message => message.role === 'tool').map(message => JSON.stringify(message.content));
+  const result = current.slice(index + 1).filter(message => message.role === 'tool').map(message => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
   const available = (tools ?? []).map(tool => tool.function?.name);
   if (latestInput.includes('Editorial job: planning.')) {
     if (!result.length) {
@@ -32,6 +32,23 @@ export function cmoNativeModel({ messages, tools }, calls) {
   if (current.some(message => message.role === 'user' && JSON.stringify(message.content).includes('CMO_CHILD_COMPLETED'))) {
     return { content: 'CMO_PARENT_RECEIVED: verified synthetic draft' };
   }
+  if (latestInput.includes('CMO_FIXTURE_FORBIDDEN_TARGET')) {
+    if (available.includes('sessions_spawn')) return { content: 'CMO_WRONG_TARGET_UNEXPECTED' };
+    if (result.length) return { content: result.some(text => /unavailable|unknown|not found|could not|no (matching|exact)|not available|not allowed/i.test(text))
+      ? 'CMO_WRONG_TARGET_DENIED' : 'CMO_WRONG_TARGET_UNEXPECTED' };
+    if (!available.some(name => ['dispatch_action', 'tool_call'].includes(name))) return { content: 'CMO_WRONG_TARGET_DENIED' };
+    return toolCall('sessions_spawn', { runtime: 'subagent', agentId: 'main', task: 'Test absence of generic delegation' }, available, calls);
+  }
+  if (latestInput.includes('CMO_FIXTURE_SUPERVISOR')) {
+    if (result.length) return { content: result.some(text => /"paused"\s*:\s*true/.test(text.replaceAll('\\', '')))
+      ? 'CMO_SUPERVISION_PAUSED' : 'CMO_SUPERVISION_UNEXPECTED' };
+    return toolCall('rein_cmo_supervise', { action: 'pause', reason: 'Native member fixture' }, available, calls);
+  }
+  if (latestInput.includes('CMO_FIXTURE_PAUSED_REQUEST')) {
+    if (result.length) return { content: result.some(text => text.includes('CMO is paused'))
+      ? 'CMO_PAUSED_REQUEST_DENIED' : 'CMO_PAUSED_REQUEST_UNEXPECTED' };
+    return toolCall('rein_cmo_delegate', { task: 'Attempt a new editorial task while paused' }, available, calls);
+  }
   if (latestInput.includes('CMO_FIXTURE_CHILD')) {
     if (result.length) return { content: 'CMO_CHILD_COMPLETED: synthetic draft operation returned' };
     return toolCall('rein_cmo_editorial', {
@@ -42,13 +59,12 @@ export function cmoNativeModel({ messages, tools }, calls) {
   if (/CMO_FIXTURE_(UNTRUSTED|PARENT)/.test(latestInput)) {
     if (result.length) {
       if (latestInput.includes('CMO_FIXTURE_UNTRUSTED')) {
-        return { content: result.some(text => text.includes('CMO delegation requires a configured operator conversation'))
+        return { content: result.some(text => text.includes('CMO delegation requires a current member'))
           ? 'CMO_UNTRUSTED_DENIED' : 'CMO_UNTRUSTED_UNEXPECTED' };
       }
       return { content: 'CMO_OPERATOR_ACCEPTED' };
     }
-    return toolCall('sessions_spawn', {
-      runtime: 'subagent', agentId: 'cmo-nori',
+    return toolCall('rein_cmo_delegate', {
       task: 'CMO_FIXTURE_CHILD Prepare one synthetic draft through the editorial tool.',
     }, available, calls);
   }

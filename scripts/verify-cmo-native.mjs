@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CMO_ID, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } from '../plugins/rein-cmo/runtime.mjs';
+import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } from '../plugins/rein-cmo/runtime.mjs';
 import { configureCmo, seedCmoWorkspace } from './configure-cmo.mjs';
 import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
-import { readStatus } from '../plugins/rein-cmo/store.mjs';
+import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { cmoFixtureDraft, cmoNativeModel, cmoPlanningDraft } from '../tests/fixtures/cmo-native-model.mjs';
 
 requireSource();
@@ -51,6 +51,7 @@ const port = server.address().port;
 await new Promise(resolve => server.close(resolve));
 const channel = join(temp, 'fixture-channel');
 const startSignal = join(temp, 'send-synthetic-input');
+const superviseSignal = join(temp, 'send-supervision-input');
 const evidencePath = join(temp, 'fixture-evidence.json');
 const model = 'cmo-fixture/editorial-fixture';
 const settings = {
@@ -59,7 +60,9 @@ const settings = {
   dbPath: join(temp, 'editorial.sqlite'),
   cronBindingsPath: join(temp, 'cron-bindings.json'),
   model,
-  delegates: [{ agentId: 'main', channel: 'slack', accountId: 'default', conversationId: 'CFIXTURE1', senderId: 'UFIXTURE1' }],
+  delegates: [{ agentId: 'main', channel: 'slack', accountId: 'default', conversationId: 'COTHERFIX1', senderId: 'UFIXTURE1' }],
+  slackMemberChannels: [{ agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1',
+    channelId: 'CFIXTURE1', botTokenEnvVar: 'NORI_CMO_FIXTURE_SLACK_TOKEN' }],
 };
 const config = configureCmo({
   agents: {
@@ -82,7 +85,7 @@ const config = configureCmo({
     },
   },
   commands: { ownerAllowFrom: ['slack:UFIXTURE1'] },
-  channels: { slack: { enabled: true } },
+  channels: { slack: { enabled: true, channels: { '*': { tools: { allow: ['automations'] } } } } },
   bindings: [{ agentId: 'main', match: { channel: 'slack' } }],
   gateway: {
     mode: 'local', bind: 'loopback', port,
@@ -106,7 +109,8 @@ const env = {
   PATH: environment().PATH, HOME: fixtureHome,
   OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
   OPENCLAW_SKIP_BUNDLED_DOCTOR: '1',
-  CMO_NATIVE_EVIDENCE: evidencePath, CMO_NATIVE_START: startSignal,
+  CMO_NATIVE_EVIDENCE: evidencePath, CMO_NATIVE_START: startSignal, CMO_NATIVE_SUPERVISE: superviseSignal,
+  NORI_CMO_FIXTURE_SLACK_TOKEN: 'xoxb-cmo-fixture',
 };
 
 function command(args) {
@@ -128,13 +132,15 @@ try {
   mkdirSync(state, { mode: 0o700 });
   mkdirSync(channel, { mode: 0o700 });
   copyFileSync(join(root, 'tests/fixtures/cmo-native-channel.mjs'), join(channel, 'index.mjs'));
+  mkdirSync(join(channel, 'node_modules'));
+  symlinkSync(upstream, join(channel, 'node_modules', 'openclaw'), 'dir');
   writeFileSync(join(channel, 'package.json'), JSON.stringify({
     name: '@rein/cmo-native-fixture', version: '0.1.0', type: 'module', openclaw: { extensions: ['./index.mjs'] },
   }));
   writeFileSync(join(channel, 'openclaw.plugin.json'), JSON.stringify({
     id: 'cmo-native-channel', channels: ['slack'], activation: { onStartup: true },
     channelConfigs: { slack: { label: 'Synthetic Slack',
-      schema: { type: 'object', properties: { enabled: { type: 'boolean' } }, additionalProperties: false } } },
+      schema: { type: 'object', properties: { enabled: { type: 'boolean' }, channels: { type: 'object' } }, additionalProperties: false } } },
     configSchema: { type: 'object', properties: {}, additionalProperties: false },
   }));
   await seedCmoWorkspace(settings.workspace);
@@ -143,7 +149,7 @@ try {
   const report = command(['plugins', 'inspect', PLUGIN_ID, '--runtime', '--json']);
   assert.equal(report.plugin.imported, true);
   assert.notEqual(report.plugin.status, 'error', report.plugin.error);
-  assert.deepEqual(report.tools.flatMap(tool => tool.names).sort(), [EDITORIAL_TOOL, SUPERVISOR_TOOL].sort());
+  assert.deepEqual(report.tools.flatMap(tool => tool.names).sort(), [DELEGATE_TOOL, EDITORIAL_TOOL, SUPERVISOR_TOOL].sort());
   const agents = command(['agents', 'list', '--json']);
   assert.ok(agents.some(agent => agent.id === CMO_ID && agent.workspace === settings.workspace));
 
@@ -182,15 +188,24 @@ try {
     assert.ok(!evidence.error, evidence.error);
     const [receipt] = evidence.receipts ?? [];
     stored = readStatus(settings.dbPath);
-    if (receipt && stored.runs.some(run => run.runId === receipt.runId && run.outcome !== 'running') &&
-        evidence.replies.some(reply => reply.includes('CMO_PARENT_RECEIVED'))) break;
+    if (receipt && stored.runs.some(run => run.runId === receipt.runId && run.outcome === 'success') &&
+        !existsSync(superviseSignal)) writeFileSync(superviseSignal, 'send', { mode: 0o600 });
+    if (stored.paused && evidence.replies?.some(reply => reply.includes('CMO_PAUSED_REQUEST_DENIED'))) break;
     await delay(100);
   }
-  assert.equal(evidence?.receipts?.length, 1, 'Exactly the trusted native sessions_spawn should succeed.');
+  assert.equal(evidence?.receipts?.length, 1, 'Exactly the current Slack member should receive a native run receipt.');
   const [receipt] = evidence.receipts;
   assert.match(receipt.childSessionKey, /^agent:cmo-nori:subagent:/);
   assert.ok(evidence.replies.some(reply => reply.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
-  assert.ok(evidence.replies.some(reply => reply.includes('CMO_PARENT_RECEIVED')), 'The native parent did not relay the child completion.');
+  assert.ok(evidence.replies.some(reply => reply.includes('CMO_OPERATOR_ACCEPTED')), 'The Slack agent did not relay the delegation receipt.');
+  assert.ok(evidence.replies.some(reply => reply.includes('CMO_WRONG_TARGET_DENIED')), 'The marketing channel could target another agent.');
+  assert.ok(evidence.replies.some(reply => reply.includes('CMO_SUPERVISION_PAUSED')), 'The ordinary Slack member could not pause through native tools.');
+  assert.ok(stored.audit.some(item => item.action === 'pause' && item.actor === 'slack:TFIXTURE1:UMEMBER01'));
+  assert.ok(evidence.replies.some(reply => reply.includes('CMO_PAUSED_REQUEST_DENIED')), 'Pause did not block a new member task.');
+  const marketing = rpc('tools.effective', { agentId: 'main', sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.002' });
+  assert.ok(!marketing.groups.some(group => group.tools.some(tool => tool.id === 'sessions_spawn')));
+  runAction(settings.dbPath, 'resume', { reason: 'Continue fixture with authoritative scheduled planning' },
+    { role: 'operator', id: 'host:cmo-native-fixture' });
   assert.equal(stored.drafts.length, 1);
   assert.equal(stored.drafts[0].body, cmoFixtureDraft);
   const childRun = stored.runs.find(run => run.runId === receipt.runId);
@@ -222,7 +237,7 @@ try {
   assert.equal(revision.body, cmoPlanningDraft);
   assert.ok(afterPlanning.audit.some(row => row.action === 'update_draft' && row.actor === CMO_ID &&
     row.target === revision.id && row.version === 2));
-  console.log('Verified native delegation and scheduled planning, two persistent editions, runtime usage and parent delivery.');
+  console.log('Verified native Slack member delegation, pause and target scope, scheduled planning, two persistent editions, and runtime usage.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);
   throw error;

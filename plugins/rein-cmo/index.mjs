@@ -1,7 +1,8 @@
 import {
-  CMO_ID, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
+  CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
 import { runAction } from './store.mjs';
+import { DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { projectToolResult } from './tool-results.mjs';
 
 const string = { type: 'string', minLength: 1 };
@@ -49,13 +50,14 @@ const supervisionActions = {
   pause: { properties: { reason: string }, required: ['reason'] },
 };
 
-function toolRegistration({ name, label, description, actions, authorize, onAction }) {
+function toolRegistration({ name, label, description, select }) {
   return {
     contextVersion: 2,
     create(ctx) {
-      // OpenClaw prepares the tool surface before running admission hooks.
-      // The CMO catalog can expose its name before the run has its evidence lease.
-      if (name === EDITORIAL_TOOL ? ctx.agentId !== CMO_ID : !authorize(ctx)) return null;
+      // Native tool assembly precedes per-run admission. Scope eligibility only selects the catalog.
+      const capability = select(ctx);
+      if (!capability) return null;
+      const { actions, authorize, onAction } = capability;
       const properties = Object.assign({}, ...Object.values(actions).map(action => action.properties));
       return {
         name, label, description,
@@ -65,8 +67,6 @@ function toolRegistration({ name, label, description, actions, authorize, onActi
         },
         async execute(_toolCallId, params) {
           ctx.assertInvocationCurrent();
-          const caller = authorize(ctx);
-          if (!caller) throw new Error('CMO editorial authority is no longer available.');
           const { action, ...args } = params ?? {};
           if (!Object.hasOwn(actions, action)) throw new Error('Invalid CMO editorial action.');
           const { properties, required } = actions[action];
@@ -81,6 +81,9 @@ function toolRegistration({ name, label, description, actions, authorize, onActi
             ((args.postId !== undefined || args.accountId !== undefined) &&
               (args.section !== 'leads' || typeof args.postId !== 'string' || typeof args.accountId !== 'string'))
           )) throw new Error('Invalid CMO status view.');
+          const caller = await authorize(ctx);
+          if (!caller) throw new Error('CMO editorial authority is no longer available.');
+          ctx.assertInvocationCurrent();
           const raw = runAction(caller.dbPath, action, args, caller.actor);
           const result = projectToolResult(action, raw, args);
           onAction?.(ctx);
@@ -104,9 +107,9 @@ export default {
       return validatePluginConfig(entry.config);
     };
     const runtime = createEditorialRuntime({ currentConfig, runAction, warn: message => api.logger.warn(message) });
-    api.on('before_tool_call', runtime.beforeToolCall, { priority: 950 });
+    api.on('before_tool_call', runtime.beforeToolCall, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('subagent_spawned', runtime.subagentSpawned);
-    api.on('before_agent_run', runtime.beforeAgentRun, { priority: 950, timeoutMs: 6500 });
+    api.on('before_agent_run', runtime.beforeAgentRun, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
     api.on('llm_output', runtime.llmOutput);
     const unsubscribe = api.runtime.events.onAgentEvent(runtime.executionSettled);
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(unsubscribe);
@@ -116,16 +119,39 @@ export default {
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
       description: 'Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), stage a draft (create_draft), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
-      actions: editorialActions,
-      authorize: runtime.editorialCaller,
-      onAction: runtime.editorialActionCompleted,
+      select: ctx => ctx.agentId === CMO_ID
+        ? { actions: editorialActions, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
+        : undefined,
     }), { names: [EDITORIAL_TOOL], optional: true });
+    api.registerTool({
+      contextVersion: 2,
+      create(ctx) {
+        if (!runtime.slackSupervisorCandidate(ctx)) return null;
+        return {
+          name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
+          description: 'Start a private CMO Nori editorial task on behalf of a current member of a configured Slack channel. Returns the OpenClaw run receipt. Publishing still requires the operator workflow.',
+          parameters: {
+            type: 'object', additionalProperties: false, required: ['task'],
+            properties: { task: { type: 'string', minLength: 1, maxLength: 8000 } },
+          },
+          async execute(_toolCallId, params) {
+            if (Object.keys(params ?? {}).length !== 1 || typeof params?.task !== 'string') {
+              throw new Error('Supply a CMO editorial task.');
+            }
+            ctx.assertInvocationCurrent();
+            const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request));
+            return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
+          },
+        };
+      },
+    }, { names: [DELEGATE_TOOL], optional: true });
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
       description: 'Inspect editorial state (status), correct a specific draft by expected version and reason (correct_draft), or pause publishing with a reason (pause).',
-      actions: supervisionActions,
-      authorize: runtime.supervisorCaller,
+      select: ctx => runtime.supervisorCandidate(ctx)
+        ? { actions: supervisionActions, authorize: runtime.supervisorCaller }
+        : undefined,
     }), { names: [SUPERVISOR_TOOL], optional: true });
   },
 };

@@ -214,7 +214,11 @@ importers:
         specifier: link:../../vendor/openclaw
         version: link:../../vendor/openclaw
 
-  plugins/rein-cmo: {}
+  plugins/rein-cmo:
+    dependencies:
+      '@rein-protocol/slack-trust':
+        specifier: workspace:*
+        version: link:../../packages/slack-trust
 
   plugins/rein-cron-alert-format: {}
 

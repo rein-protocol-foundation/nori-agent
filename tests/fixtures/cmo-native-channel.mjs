@@ -1,6 +1,7 @@
 // Synthetic transport for the pinned gateway. Inbound attribution and session spawning are native.
 import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { registerSandboxBackend } from 'openclaw/plugin-sdk/sandbox';
 
 const path = process.env.CMO_NATIVE_EVIDENCE;
 const evidence = { receipts: [], replies: [] };
@@ -14,8 +15,35 @@ export default {
   id: 'cmo-native-channel',
   name: 'Synthetic CMO Slack ingress',
   register(api) {
+    // Exercise native sandbox admission and tool filtering without running a container or shell.
+    const neverExecute = async () => { throw new Error('Synthetic CMO sandbox cannot execute commands.'); };
+    const removeSandbox = registerSandboxBackend('docker', async ({ sessionKey }) => ({
+      id: 'docker', runtimeId: `cmo-fixture-${sessionKey.replace(/[^a-z0-9-]/gi, '-')}`,
+      runtimeLabel: 'Synthetic CMO sandbox', workdir: '/workspace',
+      buildExecSpec: neverExecute, runShellCommand: neverExecute,
+    }));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (!String(url).startsWith('https://slack.com/api/')) return originalFetch(url, options);
+      const method = new URL(url).pathname.split('/').at(-1);
+      if (options.headers.authorization !== 'Bearer xoxb-cmo-fixture') throw new Error('Unexpected fixture token');
+      if (method === 'auth.test') {
+        return Response.json({ ok: true, team_id: 'TFIXTURE1', user_id: 'UFIXBOT01', bot_id: 'BFIXBOT01' });
+      }
+      if (options.body.get('channel') !== 'CFIXTURE1') throw new Error('Unexpected fixture Slack channel');
+      if (method === 'conversations.info') return Response.json({
+        ok: true, channel: { id: 'CFIXTURE1', context_team_id: 'TFIXTURE1', is_private: true,
+          is_member: true, is_archived: false, is_im: false, is_mpim: false },
+      });
+      if (method === 'conversations.members') return Response.json({ ok: true, members: ['UMEMBER01'] });
+      throw new Error('Unexpected fixture Slack method: ' + method);
+    };
+    api.lifecycle.onDispose(() => {
+      removeSandbox();
+      globalThis.fetch = originalFetch;
+    });
     api.on('after_tool_call', event => {
-      if (event.toolName !== 'sessions_spawn') return;
+      if (!['sessions_spawn', 'rein_cmo_delegate'].includes(event.toolName)) return;
       const receipt = event.result?.details;
       if (receipt?.status === 'accepted') {
         evidence.receipts.push({ runId: receipt.runId, childSessionKey: receipt.childSessionKey });
@@ -35,6 +63,12 @@ export default {
         isEnabled: () => true,
         isConfigured: () => true,
       },
+      groups: {
+        resolveToolPolicy({ cfg, groupId }) {
+          const channels = cfg.channels.slack.channels;
+          return channels[String(groupId).toUpperCase()]?.tools ?? channels['*']?.tools;
+        },
+      },
       outbound: {
         deliveryMode: 'direct',
         async sendText({ text }) {
@@ -51,8 +85,15 @@ export default {
             const runtime = ctx.channelRuntime;
             for (const [sender, text, threadId] of [
               ['UNOTOWNER', 'CMO_FIXTURE_UNTRUSTED', '1000.001'],
-              ['UFIXTURE1', 'CMO_FIXTURE_PARENT', '1000.002'],
+              ['UMEMBER01', 'CMO_FIXTURE_FORBIDDEN_TARGET', '1000.002'],
+              ['UMEMBER01', 'CMO_FIXTURE_PARENT', '1000.003'],
+              ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
+              ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
             ]) {
+              if (text === 'CMO_FIXTURE_SUPERVISOR') {
+                while (!existsSync(process.env.CMO_NATIVE_SUPERVISE) && !ctx.abortSignal.aborted) await delay(50);
+                if (ctx.abortSignal.aborted) return;
+              }
               const accountId = 'default';
               const nativeChannelId = 'CFIXTURE1';
               const agentId = 'main';

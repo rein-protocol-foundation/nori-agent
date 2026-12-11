@@ -28,6 +28,10 @@
 
 选择支持工具调用的已配置 OpenClaw 模型。委派要求原生频道认证的操作者，并匹配以上频道、账号、会话和发送者。监督授权可填写相同结构，指定已注册的监管 agent 和其专用操作者入口。监督工具可查看、按版本纠正和暂停。获授权的宿主运营者从管理 CLI 恢复发行。
 
+需要授权 Slack 频道内所有当前成员时，在同一设置文件的顶层增加 `slackMemberChannels`。每项填写实际入站 `agentId`、`accountId`、原生 `workspaceId`、原生 `channelId` 和现有 bot 的 `botTokenEnvVar`。使用精确的私有频道 ID，bot 必须加入两个频道，并能调用 `auth.test`、`conversations.info` 和 `conversations.members`。当同时配置频道成员与 owner 时，该频道的成员规则优先。其他会话的独立 owner 绑定继续有效。成员操作依赖原生 Slack 入站事实，并在每次委派、队列访问或监督操作前重新检查 Slack 成员资格。
+
+从 Slack 委派时，CMO 使用会话级只读工作区沙箱。通过顶层 `sandbox` 选择已配置的 OpenClaw 沙箱后端，默认 Docker。部署前确认该后端就绪，并确认当前 Slack 权限范围覆盖两个频道。配置脚本保留原有 Slack 频道工具与用户规则，在原精确工具名单上添加 `rein_cmo_delegate` 和 `rein_cmo_supervise`。前者用 OpenClaw 插件的 `runtime.subagent.run` 宿主入口交给独立 CMO 工作区，后者查看队列、按版本纠正或暂停。新增频道规则没有通用委派权限。委派回执的 accepted 表示 OpenClaw 已接受该次任务。后续查看运行记录确认是否启动和完成。相同入站运行重试相同任务会复用已有记录，暂停期间拒绝启动新任务。
+
 ```sh
 node scripts/configure-cmo.mjs current-openclaw.json candidate-openclaw.json cmo-settings.json
 OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
@@ -37,7 +41,7 @@ OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 
 ## 委派与调度
 
-在配置的受信会话中，请 Nori 使用 `sessions_spawn` 发起一次编辑检查，参数为 `runtime=subagent`、`agentId=cmo-nori` 和具体任务。核对 `accepted` 回执中的 `childSessionKey` 属于 `agent:cmo-nori:subagent:`，并在队列运行记录中核对同一次委派。再从未配置的普通频道尝试同一请求，应拒绝。
+在配置的 Slack 频道中，请 Nori 使用 `rein_cmo_delegate` 发起一次编辑检查。已配置的独立 owner 入口继续使用 `sessions_spawn`，参数为 `runtime=subagent`、`agentId=cmo-nori` 和具体任务。核对 `accepted` 回执中的 `childSessionKey` 属于 `agent:cmo-nori:subagent:`，并在队列运行记录中核对同一次委派。再从未配置的普通频道尝试同一请求，应拒绝。
 
 ```sh
 node scripts/install-cmo-cron.mjs "$PWD/active-openclaw.json" /path/to/openclaw

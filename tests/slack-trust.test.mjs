@@ -22,7 +22,7 @@ const fail = field => { throw new Error(`invalid ${field}`); };
 
 test('every export and shipped file exists, and the exports are explicit subpaths', () => {
   assert.equal(pkg.name, '@rein-protocol/slack-trust');
-  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./cron-ingress', './host-config', './scheduled-development', './slack-development', './slack-queued-turn', './status-question', './trusted-channels']);
+  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./channel-scope', './cron-ingress', './host-config', './scheduled-development', './slack-development', './slack-queued-turn', './status-question', './trusted-channels']);
   for (const [subpath, target] of Object.entries(pkg.exports)) {
     assert.ok(!subpath.includes('*') && !target.includes('*'), `${subpath} must be explicit`);
     assert.ok(pkg.files.includes(target.slice(2)), `${target} must ship`);
@@ -31,7 +31,7 @@ test('every export and shipped file exists, and the exports are explicit subpath
 });
 
 test('each consumer plugin declares and resolves the package to the shared source', { skip: !existsSync(new URL('../plugins/rein-acp/node_modules', import.meta.url)) && 'workspace dependencies are not installed' }, async () => {
-  for (const plugin of ['rein-acp', 'rein-partnership', 'rein-router', 'rein-slack-scheduling']) {
+  for (const plugin of ['rein-acp', 'rein-cmo', 'rein-partnership', 'rein-router', 'rein-slack-scheduling']) {
     const manifest = JSON.parse(readFileSync(new URL(`../plugins/${plugin}/package.json`, import.meta.url), 'utf8'));
     assert.equal(manifest.dependencies['@rein-protocol/slack-trust'], 'workspace:*', plugin);
     const require = createRequire(new URL(`../plugins/${plugin}/package.json`, import.meta.url));

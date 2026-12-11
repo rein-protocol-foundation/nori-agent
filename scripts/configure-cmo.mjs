@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  CMO_ID, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
+  CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
@@ -18,8 +18,30 @@ function appendUnique(values, value) {
   return values?.includes(value) ? [...values] : [...(values ?? []), value];
 }
 
+const slackCmoGuidance = 'For CMO Nori editorial requests in this channel, call rein_cmo_delegate with the specific task. An accepted receipt confirms submission. Use rein_cmo_supervise to inspect results, correct a draft by version, or pause editorial work.';
+
+function addScopedSlackTools(config, scope) {
+  const slack = (config.channels ??= {}).slack ??= {};
+  const account = scope.accountId === 'default' && !slack.accounts?.default ? slack :
+    slack.accounts?.[scope.accountId];
+  if (!account) throw new Error('A configured Slack account is required for CMO member access.');
+  const channels = account.channels ??= structuredClone(slack.channels ?? {});
+  const exact = [`team:${scope.workspaceId}:channel:${scope.channelId}`, scope.channelId, `channel:${scope.channelId}`]
+    .flatMap(key => [key, key.toLowerCase()]).find(key => Object.hasOwn(channels, key));
+  const rule = channels[exact ?? scope.channelId] ??= structuredClone(channels['*'] ?? {});
+  if (rule.enabled === false) throw new Error('CMO may not activate a disabled Slack channel.');
+  if (!rule.systemPrompt?.includes(slackCmoGuidance)) {
+    rule.systemPrompt = [rule.systemPrompt, slackCmoGuidance].filter(Boolean).join('\n\n');
+  }
+  for (const policy of [rule.tools, ...Object.values(rule.toolsBySender ?? {})]) {
+    if (policy?.allow?.length) {
+      policy.allow = [...new Set([...policy.allow, DELEGATE_TOOL, SUPERVISOR_TOOL])];
+    }
+  }
+}
+
 export function configureCmo(original, {
-  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], model,
+  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], slackMemberChannels, model, sandbox,
   pluginPath = join(repository, 'plugins', PLUGIN_ID),
 }) {
   if (![workspace, agentDir, pluginPath].every(path => typeof path === 'string' && isAbsolute(path)) ||
@@ -50,17 +72,30 @@ export function configureCmo(original, {
     throw new Error('Remove direct CMO channel bindings or conflicting agent IDs before provisioning.');
   }
 
+  const cmoConfig = validatePluginConfig({
+    dbPath, cronBindingsPath, delegates, supervisors, ...(slackMemberChannels ? { slackMemberChannels } : {}),
+  });
+  for (const scope of cmoConfig.slackMemberChannels ?? []) addScopedSlackTools(config, scope);
+  const memberAgents = (cmoConfig.slackMemberChannels ?? []).map(scope => scope.agentId);
   // Preserve an implicit default if adding the first configured named agent.
   const main = entries.main ??= {};
-  const mainSubagents = main.subagents ??= {};
-  mainSubagents.allowAgents = appendUnique(mainSubagents.allowAgents ?? agentConfig.defaults?.subagents?.allowAgents, CMO_ID);
+  if (cmoConfig.delegates.length) {
+    const subagents = main.subagents ??= {};
+    subagents.allowAgents = appendUnique(subagents.allowAgents ?? agentConfig.defaults?.subagents?.allowAgents, CMO_ID);
+  }
 
-  for (const id of new Set(supervisors.map(entry => entry.agentId))) {
+  for (const id of new Set([...supervisors.map(entry => entry.agentId), ...memberAgents])) {
     if (!Object.hasOwn(entries, id) || id === CMO_ID) throw new Error('A configured supervisor agent is required.');
     const tools = entries[id].tools ??= {};
     const key = Array.isArray(tools.allow) ? 'allow' : 'alsoAllow';
     tools[key] = appendUnique(tools[key], SUPERVISOR_TOOL);
+    if (memberAgents.includes(id)) tools[key] = appendUnique(tools[key], DELEGATE_TOOL);
   }
+  const cmoSandbox = memberAgents.length ? {
+    backend: 'docker',
+    ...(sandbox ?? prior?.sandbox),
+    mode: 'all', scope: 'session', workspaceAccess: 'ro',
+  } : sandbox ?? prior?.sandbox;
   // Restrict the named agent independently of the host's ordinary agent and channel tool policies.
   entries[CMO_ID] = {
     name: 'CMO Nori',
@@ -69,11 +104,13 @@ export function configureCmo(original, {
     model: { primary: model, fallbacks: [] },
     runtime: { type: 'embedded' },
     skills: ['cmo-editorial'],
+    ...(cmoSandbox ? { sandbox: cmoSandbox } : {}),
     subagents: { allowAgents: [] },
     tools: {
       allow: [EDITORIAL_TOOL],
       elevated: { enabled: false },
       codeMode: { enabled: false },
+      ...(memberAgents.length ? { sandbox: { tools: { allow: [EDITORIAL_TOOL] } } } : {}),
       agentToAgent: { send: [] },
     },
   };
@@ -91,7 +128,7 @@ export function configureCmo(original, {
     ...pluginEntries[PLUGIN_ID],
     enabled: true,
     hooks: { ...pluginEntries[PLUGIN_ID]?.hooks, allowConversationAccess: true },
-    config: validatePluginConfig({ dbPath, cronBindingsPath, delegates, supervisors }),
+    config: cmoConfig,
   };
   return config;
 }

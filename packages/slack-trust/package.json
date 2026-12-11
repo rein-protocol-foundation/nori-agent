@@ -11,9 +11,10 @@
     "./scheduled-development": "./scheduled-development.mjs",
     "./slack-queued-turn": "./slack-queued-turn.mjs",
     "./host-config": "./host-config.mjs",
+    "./channel-scope": "./channel-scope.mjs",
     "./trusted-channels": "./trusted-channels.mjs"
   },
-  "files": ["status-question.mjs", "slack-development.mjs", "cron-ingress.mjs", "scheduled-development.mjs", "slack-queued-turn.mjs", "host-config.mjs", "trusted-channels.mjs", "tool-search-dispatch.mjs"],
+  "files": ["status-question.mjs", "slack-development.mjs", "cron-ingress.mjs", "scheduled-development.mjs", "slack-queued-turn.mjs", "host-config.mjs", "trusted-channels.mjs", "channel-scope.mjs", "tool-search-dispatch.mjs"],
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" }
 }

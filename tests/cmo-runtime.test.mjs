@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import plugin from '../plugins/rein-cmo/index.mjs';
-import { CMO_ID, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, readCronBindings } from '../plugins/rein-cmo/runtime.mjs';
+import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, readCronBindings } from '../plugins/rein-cmo/runtime.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { configureCmo } from '../scripts/configure-cmo.mjs';
 import { installCmoCron } from '../scripts/install-cmo-cron.mjs';
@@ -29,11 +29,16 @@ function hostConfig(settings) {
   return configureCmo({
     agents: { entries: { main: { subagents: { allowAgents: ['editor'], requireAgentId: true } }, editor: {} } },
     bindings: [{ agentId: 'main', match: { channel: 'slack' } }],
+    channels: { slack: { accounts: { operations: { channels: {
+      '*': { tools: { allow: ['automations'] }, requireMention: true,
+        toolsBySender: { 'id:USPECIFIC1': { allow: ['automations'] } } },
+      CDEVELOPMENT: { users: ['*'], requireMention: false },
+    } } } } },
     plugins: { allow: ['slack'], entries: { slack: { enabled: true } } },
   }, settings);
 }
 
-function register(config) {
+function register(config, { launch = () => assert.fail('Unexpected native launch') } = {}) {
   const hooks = new Map();
   const tools = new Map();
   let terminal;
@@ -41,7 +46,8 @@ function register(config) {
   plugin.register({
     config, pluginConfig, lifecycle: { onDispose() {} },
     logger: { warn: message => assert.fail(message) },
-    runtime: { config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } } },
+    runtime: { config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
+      subagent: { run: launch } },
     on: (name, callback) => hooks.set(name, callback),
     registerTool: (registration, { names: [name] }) => tools.set(name, registration),
   });
@@ -118,7 +124,8 @@ test('delegated runtime only serves a matching host receipt and records actual S
   assert.equal(spawn(task, { ...parent, channelId: 'CUNTRUSTED' }).block, true);
   assert.equal(spawn({ ...task, params: { ...task.params, model: 'other/model' } }, parent).block, true);
   assert.equal(spawn(task, { ...parent, requester: { ...parent.requester, senderIsOwner: false } }).block, true);
-  const native = spawn({ ...task, params: { ...task.params, context: 'fork', thread: true } }, parent).params;
+  const native = spawn({ ...task, params: { ...task.params, context: 'fork', thread: true } },
+    { ...parent, channelId: 'channel:' + delegate.conversationId }).params;
   assert.equal(native.runtime, 'subagent');
   assert.equal(native.context, 'isolated');
   assert.equal(native.thread, false);
@@ -217,4 +224,191 @@ test('real SQLite status bounds model context and validates weekly evidence fiel
   const [stored] = readStatus(settings.dbPath).weekly;
   assert.deepEqual(stored.evidence, ['Synthetic observation']);
   assert.equal(stored.previousOutcome, 'Baseline');
+});
+
+const memberChannel = {
+  workspaceId: 'TSYNTHETIC1', channelId: 'CMARKETING1', agentId: 'main',
+  accountId: 'operations', botTokenEnvVar: 'NORI_CMO_FIXTURE_SLACK_TOKEN',
+};
+const member = { ...delegate, conversationId: memberChannel.channelId, senderId: 'UMEMBER1234' };
+
+function slackFixtures(t) {
+  const before = process.env[memberChannel.botTokenEnvVar];
+  process.env[memberChannel.botTokenEnvVar] = 'xoxb-cmo-synthetic';
+  t.after(() => {
+    if (before === undefined) delete process.env[memberChannel.botTokenEnvVar];
+    else process.env[memberChannel.botTokenEnvVar] = before;
+  });
+  const state = { members: [member.senderId], calls: [], team: memberChannel.workspaceId,
+    workspace: memberChannel.workspaceId, apiFailure: false, isPrivate: true };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const method = new URL(url).pathname.split('/').at(-1);
+    state.calls.push(method);
+    assert.equal(options.headers.authorization, 'Bearer xoxb-cmo-synthetic');
+    if (state.apiFailure) return Response.json({ ok: false, error: 'service_unavailable' });
+    if (method === 'auth.test') {
+      return Response.json({ ok: true, team_id: state.team, user_id: 'USYNTHBOT1', bot_id: 'BSYNTHBOT1' });
+    }
+    if (method === 'conversations.info') {
+      assert.equal(options.body.get('channel'), memberChannel.channelId);
+      return Response.json({ ok: true, channel: { id: memberChannel.channelId, context_team_id: state.workspace,
+        is_private: state.isPrivate, is_member: true, is_archived: false, is_im: false, is_mpim: false } });
+    }
+    assert.equal(method, 'conversations.members');
+    assert.equal(options.body.get('channel'), memberChannel.channelId);
+    return Response.json({ ok: true, members: state.members });
+  });
+  return state;
+}
+
+function memberContexts(identity = member) {
+  const user = trustedUser(identity);
+  const runId = 'fixture-slack-' + identity.senderId;
+  const sessionId = 'fixture-native-session';
+  const context = {
+    ...user, runId, sessionId, senderIsOwner: false,
+    requester: { ...user.requester, senderIsOwner: false },
+    inputProvenance: { kind: 'external_user' },
+  };
+  return {
+    context,
+    source: {
+      ...context, channel: 'slack', messageProvider: 'slack', accountId: identity.accountId,
+      chatId: identity.conversationId, senderId: identity.senderId,
+      channelContext: { sender: { id: identity.senderId },
+        chat: { id: identity.conversationId, workspaceId: memberChannel.workspaceId } },
+    },
+  };
+}
+
+test('Slack members use only the CMO delegation and supervision scopes and can correct and pause through SQLite', async t => {
+  const state = slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  assert.deepEqual(config.agents.entries.main.tools, { alsoAllow: [SUPERVISOR_TOOL, DELEGATE_TOOL] });
+  const channels = config.channels.slack.accounts.operations.channels;
+  assert.deepEqual(channels['*'], { tools: { allow: ['automations'] }, requireMention: true,
+    toolsBySender: { 'id:USPECIFIC1': { allow: ['automations'] } } });
+  assert.deepEqual(channels.CDEVELOPMENT, { users: ['*'], requireMention: false });
+  assert.deepEqual(channels[memberChannel.channelId].tools.allow, ['automations', DELEGATE_TOOL, SUPERVISOR_TOOL]);
+  assert.deepEqual(channels[memberChannel.channelId].toolsBySender['id:USPECIFIC1'].allow,
+    ['automations', DELEGATE_TOOL, SUPERVISOR_TOOL]);
+  assert.deepEqual(config.agents.entries[CMO_ID].tools.sandbox.tools.allow, [EDITORIAL_TOOL]);
+  assert.deepEqual(configureCmo(config, settings), config);
+  assert.deepEqual(config.agents.entries.main.subagents.allowAgents, ['editor']);
+  assert.deepEqual(config.agents.entries[CMO_ID].sandbox, {
+    backend: 'docker', mode: 'all', scope: 'session', workspaceAccess: 'ro',
+  });
+  assert.throws(() => hostConfig({ ...settings, slackMemberChannels: [{ ...memberChannel, channelId: '*' }] }), /Invalid CMO/);
+
+  let child;
+  const { hooks, tools } = register(config, { launch: async request => {
+    request.assertCurrent();
+    assert.deepEqual(request.toolsAlsoAllow, [EDITORIAL_TOOL]);
+    assert.equal(request.deliver, false);
+    assert.equal(request.lane, 'subagent');
+    child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey,
+      sandboxed: true, assertInvocationCurrent() {} };
+    assert.equal(await hooks.get('before_agent_run')({}, child), undefined);
+    return { runId: child.runId, sessionKey: child.sessionKey };
+  } });
+  const { context, source } = memberContexts();
+  const spawn = hooks.get('before_tool_call');
+  const act = hooks.get('before_agent_run');
+  const task = { action: 'delegate', task: 'Inspect CMO queue' };
+  const direct = { toolName: 'sessions_spawn', params: { agentId: CMO_ID, task: task.task } };
+  const supervise = tools.get(SUPERVISOR_TOOL);
+  const delegateTool = tools.get(DELEGATE_TOOL).create(context);
+  assert.ok(supervise.create(context), 'optional tool is visible during native tool-surface assembly');
+  assert.equal(spawn(direct, context).block, true);
+  await assert.rejects(delegateTool.execute('unbound', { task: task.task }), /current member/);
+  await assert.rejects(supervise.create(context).execute('unbound', { action: 'status' }), /authority/);
+  assert.equal(state.calls.length, 0);
+  await act({}, source);
+  const { details: accepted } = await delegateTool.execute('delegate', { task: task.task });
+  assert.equal(accepted.status, 'accepted');
+  assert.match(accepted.childSessionKey, /^agent:cmo-nori:subagent:cmo-member-/);
+  assert.deepEqual(state.calls, ['auth.test', 'conversations.info', 'conversations.members',
+    'auth.test', 'conversations.info', 'conversations.members']);
+  assert.equal(spawn({ ...direct, params: { ...direct.params, agentId: 'editor' } }, trustedUser(delegate)), undefined);
+  assert.equal(tools.get(EDITORIAL_TOOL).create(context), null);
+
+  const edit = tools.get(EDITORIAL_TOOL).create(child);
+  const { details: draft } = await edit.execute('draft', {
+    action: 'create_draft', kind: 'original', sourceUrl: 'https://public.example.invalid/mvp',
+    body: 'Initial review', audience: 'Developers', cta: 'Check the fixture',
+  });
+  const control = supervise.create(context);
+  const corrected = await control.execute('correct', {
+    action: 'correct_draft', draftId: draft.id, expectedVersion: 1, body: 'Corrected review', reason: 'Check facts',
+  });
+  assert.equal(corrected.details.version, 2);
+  assert.equal((await control.execute('pause', { action: 'pause', reason: 'Source is being checked' })).details.paused, true);
+  const audit = readStatus(settings.dbPath).audit;
+  assert.ok(audit.some(row => row.action === 'correct_draft' && row.actor === 'slack:TSYNTHETIC1:UMEMBER1234'));
+  assert.equal(state.calls.length, 15);
+  const repeated = await delegateTool.execute('repeat', { task: task.task });
+  assert.deepEqual(repeated.details, {
+    status: 'already_submitted', outcome: 'running', runId: accepted.runId, childSessionKey: accepted.childSessionKey,
+  });
+  assert.equal(readStatus(settings.dbPath).runs[0].actor, 'slack:TSYNTHETIC1:UMEMBER1234');
+  await assert.rejects(delegateTool.execute('while-paused', { task: 'New task when paused' }), /CMO is paused/);
+
+  state.members = [];
+  await assert.rejects(delegateTool.execute('after-leaving', { task: task.task }), /current member/);
+  await assert.rejects(control.execute('after-leaving', { action: 'pause', reason: 'Unauthorized' }), /authority/);
+  await assert.rejects(edit.execute('child-after-leaving', { action: 'status' }), /authority/);
+  assert.equal(readStatus(settings.dbPath).pauseReason, 'Source is being checked');
+});
+
+test('Slack workspace, API and native requester mismatches fail closed without affecting explicit owner access', async t => {
+  const state = slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel] };
+  const { hooks, tools } = register(hostConfig(settings));
+  const spawn = hooks.get('before_tool_call');
+  const act = hooks.get('before_agent_run');
+  const task = { toolName: 'sessions_spawn', params: { agentId: CMO_ID, task: 'Inspect CMO queue' } };
+  const { context, source } = memberContexts();
+  const control = tools.get(SUPERVISOR_TOOL).create(context);
+  const delegateTool = tools.get(DELEGATE_TOOL).create(context);
+  for (const invalid of [
+    { ...source, channelContext: { chat: { id: source.chatId, workspaceId: 'TOTHERSYNTH' } } },
+    { ...source, trigger: 'event', inputProvenance: { kind: 'internal_system' } },
+    { ...source, accountId: 'other-account' },
+  ]) {
+    await act({}, invalid);
+    await assert.rejects(delegateTool.execute('invalid-source', { task: task.params.task }), /current member/);
+    await assert.rejects(control.execute('invalid-source', { action: 'status' }), /authority/);
+  }
+  assert.equal(state.calls.length, 0);
+  await act({}, source);
+  for (const changes of [{ team: 'TOTHERSYNTH' }, { workspace: 'TOTHERSYNTH' }, { apiFailure: true }, { isPrivate: false }]) {
+    Object.assign(state, changes);
+    await assert.rejects(delegateTool.execute('invalid-workspace', { task: task.params.task }), /current member/);
+    await assert.rejects(control.execute('invalid-workspace', { action: 'status' }), /authority/);
+    Object.assign(state, { team: memberChannel.workspaceId, workspace: memberChannel.workspaceId, apiFailure: false, isPrivate: true });
+  }
+  const unlisted = memberContexts({ ...member, senderId: 'UOUTSIDER123' });
+  await act({}, unlisted.source);
+  await assert.rejects(tools.get(DELEGATE_TOOL).create(unlisted.context).execute('nonmember',
+    { task: task.params.task }), /current member/);
+  assert.equal(spawn(task, trustedUser(delegate)).params.agentId, CMO_ID);
+});
+
+
+test('disabled or omitted CMO adds no generic Slack delegation capability', t => {
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], sandbox: { backend: 'ssh' } };
+  const config = hostConfig(settings);
+  assert.equal(config.agents.entries[CMO_ID].sandbox.backend, 'ssh');
+  assert.equal(config.agents.entries[CMO_ID].sandbox.workspaceAccess, 'ro');
+  assert.equal(config.plugins.entries[PLUGIN_ID].enabled, true);
+  config.plugins.entries[PLUGIN_ID].enabled = false;
+  const { tools } = register(config);
+  const { context } = memberContexts();
+  assert.equal(tools.get(DELEGATE_TOOL).create(context), null);
+  const { allow } = config.channels.slack.accounts.operations.channels[memberChannel.channelId].tools;
+  assert.deepEqual(allow, ['automations', DELEGATE_TOOL, SUPERVISOR_TOOL]);
+  delete config.plugins.entries[PLUGIN_ID];
+  assert.equal(tools.get(DELEGATE_TOOL).create(context), null);
+  assert.ok(!allow.includes('sessions_spawn'));
 });
