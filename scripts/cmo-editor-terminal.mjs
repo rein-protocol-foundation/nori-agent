@@ -173,7 +173,7 @@ export async function main({ timeoutMs } = {}) {
       await identify(id);
       const envelope = await twitter.search(query, since);
       requireValue(account() === id, 'account_changed');
-      print(run('import_posts', { accountId: id, source, previousCursor: scan?.cursor, envelope }));
+      print(run('record_search', { accountId: id, source, previousCursor: scan?.cursor, envelope }));
     } else if (command === 'tweet') {
       const postId = extractPostId(args[0]);
       const post = await checkedRead(postId, configuredAccount());

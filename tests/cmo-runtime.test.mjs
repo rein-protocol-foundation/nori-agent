@@ -219,6 +219,11 @@ test('real SQLite status bounds model context and validates weekly evidence fiel
   const third = await editor.execute('page-3', { action: 'status', section: 'leads', offset: 10 });
   assert.equal(third.details.rows.length, 1);
   assert.equal(third.details.nextOffset, null);
+  // Move the original posts off the 100-row recent list while retaining their exact IDs.
+  runAction(settings.dbPath, 'import_posts', { accountId: '100', source: 'later posts',
+    envelope: { schema_version: '1', ok: true, data: Array.from({ length: 100 }, (_, i) => ({
+      id: String(i + 2000), text: 'Newer', author: { id: '101' },
+    })) } }, host);
   const detail = await editor.execute('detail', { action: 'status', section: 'leads', accountId: '100', postId: '1002' });
   assert.equal(detail.details.lead.quoteId, '200');
   assert.ok(detail.details.lead.quoteBody.length < 2000);

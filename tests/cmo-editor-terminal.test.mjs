@@ -304,6 +304,11 @@ test('search imports a bounded explicit read and measure preserves ambiguous cou
   const search = f.invoke(['search', '--since', '2026-01-01', 'agent safety'], [['Type READ', 'READ']]);
   assert.equal(search.status, 0, search.output);
   assert.equal(readStatus(f.db).leads[0].postId, POST);
+  const scanTime = () => readStatus(f.db).scans.find(scan => scan.source === 'twitter-cli Latest agent safety').importedAt;
+  const beforeRepeat = scanTime();
+  const repeated = f.invoke(['search', '--since', '2026-01-01', 'agent safety'], [['Type READ', 'READ']]);
+  assert.equal(repeated.status, 0, repeated.output);
+  assert.ok(scanTime() > beforeRepeat);
   assert.deepEqual(f.calls().find(([name]) => name === 'search'),
     ['search', '--json', '--product', 'Latest', '--max', '10', '--since', '2026-01-01', '--', 'agent safety']);
   const observed = f.invoke(['measure', POST, '24h'], [[`Type READ ${POST}`, `READ ${POST}`]]);

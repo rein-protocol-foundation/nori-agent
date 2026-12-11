@@ -101,6 +101,21 @@ test('twitter-cli v1 import preserves large IDs, missing context, cursor and pro
   assert.equal(act('status').leads.find(item => item.postId === POST).quoteBody, 'Full quote');
 });
 
+test('a fresh attended search advances coverage even when posts repeat or remain empty', t => {
+  const { act, at } = fixture(t);
+  for (const [source, data] of [['empty search', []], ['unchanged search', [importedPost()]]]) {
+    const request = { accountId: ACCOUNT, source, envelope: batch(data, null) };
+    at(MONDAY);
+    act('record_search', request);
+    at('2026-12-08T20:00:00.000Z');
+    act('import_posts', request);
+    const scanTime = () => act('status').scans.find(scan => scan.source === source).importedAt;
+    assert.equal(scanTime(), MONDAY);
+    assert.equal(act('record_search', request).inserted, 0);
+    assert.equal(scanTime(), '2026-12-08T20:00:00.000Z');
+  }
+});
+
 test('a persisted pause blocks new CMO work while supervisors can correct and active runs can settle', t => {
   const { act } = fixture(t);
   ready(act);

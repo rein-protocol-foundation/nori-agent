@@ -1,12 +1,12 @@
 import { approveDraft, authorizedSources, createDraft, draftHistory, editDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
-import { importPosts, reviewLead, viewLead } from './leads.mjs';
+import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
 import { requireValue, text, transaction, withStore } from './state.mjs';
 
 export { createPublicationCoordinator } from './publication.mjs';
 
-function status(db, at) {
+function status(db, at, args = {}) {
   const connection = 'connection_pending';
   if (!db) return {
     connection, accountId: null, paused: false, pauseReason: null,
@@ -14,11 +14,14 @@ function status(db, at) {
     authorizedSources: [], lastSuccessAt: null,
   };
   const { accountId, pauseReason } = settings(db);
+  const leads = args.section === 'leads' && args.accountId && args.postId
+    ? [findLead(db, args.accountId, args.postId)].filter(Boolean)
+    : db.prepare('SELECT * FROM leads ORDER BY importedAt DESC, rowid DESC LIMIT 100').all().map(viewLead);
   return {
     connection, accountId, paused: Boolean(pauseReason), pauseReason,
     drafts: db.prepare('SELECT id FROM drafts ORDER BY updatedAt DESC, rowid DESC LIMIT 100').all()
       .map(({ id }) => viewDraft(db, id, at)),
-    leads: db.prepare('SELECT * FROM leads ORDER BY importedAt DESC, rowid DESC LIMIT 100').all().map(viewLead),
+    leads,
     scans: db.prepare('SELECT accountId, source, cursor, importedAt FROM scans ORDER BY importedAt DESC, rowid DESC LIMIT 100').all(),
     ...reportingStatus(db),
     dueMetrics: dueMetrics(db, at),
@@ -40,7 +43,7 @@ const reads = {
   delegation_state: { roles: cmo, fn: (db, args) => ({
     paused: Boolean(db && settings(db).pauseReason), run: findRun(db, args.runId),
   }) },
-  status: { roles: editorial, fn: (db, args, id, at) => status(db, at) },
+  status: { roles: editorial, fn: (db, args, id, at) => status(db, at, args) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {
     requireValue(db, 'draft_not_found');
     return viewDraft(db, args.draftId, at);
@@ -54,7 +57,8 @@ const writes = {
   set_account:      { roles: [], fn: setAccount },
   approve_source:   { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, false) },
   revoke_source:    { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, true) },
-  import_posts:     { roles: [], fn: importPosts },
+  import_posts:     { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at) },
+  record_search:    { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at, { freshSearch: true }) },
   review_lead:      { roles: cmo, requiresActive: true, fn: reviewLead },
   create_draft:     { roles: cmo, requiresActive: true, fn: createDraft },
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at) => editDraft(db, args, id, at) },

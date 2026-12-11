@@ -38,13 +38,18 @@ export function viewLead(row) {
   return { ...lead, status: leadStatus(lead) };
 }
 
-export function getLead(db, accountId, postId) {
+export function findLead(db, accountId, postId) {
   const row = db.prepare('SELECT * FROM leads WHERE accountId = ? AND postId = ?').get(accountId, postId);
-  requireValue(row, 'lead_not_found');
-  return viewLead(row);
+  return row ? viewLead(row) : null;
 }
 
-export function importPosts(db, args, actor, at) {
+export function getLead(db, accountId, postId) {
+  const lead = findLead(db, accountId, postId);
+  requireValue(lead, 'lead_not_found');
+  return lead;
+}
+
+export function importPosts(db, args, actor, at, { freshSearch = false } = {}) {
   const accountId = digitalId(args.accountId, 'accountId');
   const source = text(args.source, 'source', 200);
   const envelope = args.envelope;
@@ -71,7 +76,12 @@ export function importPosts(db, args, actor, at) {
   const batchDigest = createHash('sha256').update(JSON.stringify(posts)).digest('hex');
   const replay = existingScan?.priorCursor === previousCursor && cursor === scanCursor
     && existingScan?.batchDigest === batchDigest;
-  if (replay) return { status: 'imported', inserted: 0, updated: 0, cursor: scanCursor };
+  if (replay) {
+    if (freshSearch) {
+      db.prepare('UPDATE scans SET importedAt = ? WHERE accountId = ? AND source = ?').run(at, accountId, source);
+    }
+    return { status: 'imported', inserted: 0, updated: 0, cursor: scanCursor };
+  }
   requireValue(previousCursor === scanCursor, 'cursor_conflict');
   let inserted = 0;
   let updated = 0;
