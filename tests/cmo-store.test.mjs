@@ -101,6 +101,24 @@ test('twitter-cli v1 import preserves large IDs, missing context, cursor and pro
   assert.equal(act('status').leads.find(item => item.postId === POST).quoteBody, 'Full quote');
 });
 
+test('a persisted pause blocks new CMO work while supervisors can correct and active runs can settle', t => {
+  const { act } = fixture(t);
+  ready(act);
+  const { draft, request } = original(act);
+  act('start_run', { runId: 'in-flight', job: 'delegation' }, CMO);
+  act('pause', { reason: 'Review the campaign' }, SUPERVISOR);
+  for (const action of ['create_draft', 'update_draft', 'start_run', 'review_lead', 'weekly_review']) {
+    assert.throws(() => act(action, {}, CMO), { code: 'cmo_paused' });
+  }
+  act('finish_run', { runId: 'in-flight', outcome: 'interrupted' }, CMO);
+  assert.equal(act('status', {}, SUPERVISOR).runs[0].outcome, 'interrupted');
+  const corrected = act('correct_draft', { ...request, patch: { body: 'Revised during review.' },
+    reason: 'Correct a public claim' }, SUPERVISOR);
+  assert.equal(corrected.version, draft.version + 1);
+  act('resume', { reason: 'Review complete' });
+  assert.equal(act('start_run', { runId: 'next', job: 'delegation' }, CMO).outcome, 'running');
+});
+
 test('editorial approval follows the draft version and ordinary callers cannot inherit supervisor permissions', t => {
   const { act } = fixture(t);
   ready(act);

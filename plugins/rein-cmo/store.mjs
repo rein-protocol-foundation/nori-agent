@@ -52,9 +52,9 @@ const writes = {
   approve_source:   { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, false) },
   revoke_source:    { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, true) },
   import_posts:     { roles: [], fn: importPosts },
-  review_lead:      { roles: cmo, fn: reviewLead },
-  create_draft:     { roles: cmo, fn: createDraft },
-  update_draft:     { roles: cmo, fn: (db, args, id, at) => editDraft(db, args, id, at) },
+  review_lead:      { roles: cmo, requiresActive: true, fn: reviewLead },
+  create_draft:     { roles: cmo, requiresActive: true, fn: createDraft },
+  update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at) => editDraft(db, args, id, at) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
   pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },
@@ -62,23 +62,26 @@ const writes = {
   publish_due:      { roles: [], fn: checkPublication },
   record_manual_receipt: { roles: [], fn: recordManualReceipt },
   reconcile_publication: { roles: [], fn: reconcilePublication },
-  start_run:        { roles: cmo, fn: startRun },
+  start_run:        { roles: cmo, requiresActive: true, fn: startRun },
   finish_run:       { roles: cmo, fn: (db, args, id, at, actor) => finishRun(db, args, id, at, actor.role === 'operator') },
   recover_runs:     { roles: [], fn: recoverRuns },
   record_metric:    { roles: [], fn: recordMetric },
-  weekly_review:    { roles: cmo, fn: weeklyReview },
+  weekly_review:    { roles: cmo, requiresActive: true, fn: weeklyReview },
 };
 
 export function runAction(dbPath, action, args, actor, { now = () => new Date() } = {}) {
   const readOnly = Object.hasOwn(reads, action);
   const actions = readOnly ? reads : writes;
   requireValue(Object.hasOwn(actions, action), 'unknown_action');
-  const { fn, roles } = actions[action];
+  const { fn, roles, requiresActive } = actions[action];
   requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
   const id = text(actor.id, 'actor ID', 150);
   requireValue(args && typeof args === 'object' && !Array.isArray(args), 'invalid_input', 'args must be an object');
   const at = now().toISOString();
   return withStore(dbPath, readOnly, db => db
-    ? transaction(db, !readOnly, () => fn(db, args, id, at, actor))
+    ? transaction(db, !readOnly, () => {
+      if (requiresActive) requireValue(!settings(db).pauseReason, 'cmo_paused', 'A supervisor paused CMO tasks');
+      return fn(db, args, id, at, actor);
+    })
     : fn(null, args, id, at, actor));
 }
