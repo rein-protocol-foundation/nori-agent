@@ -9,7 +9,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
   const lastFinal = messages.findLastIndex(message => message.role === 'assistant' && !message.tool_calls?.length);
   const current = messages.slice(lastFinal + 1);
   const index = current.findLastIndex(message => message.role === 'user' &&
-    /CMO_FIXTURE_(UNTRUSTED|PARENT|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST)|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
+    /CMO_FIXTURE_(UNTRUSTED|PARENT|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX)|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
     !JSON.stringify(message.content).includes('[Internal task completion event]'));
   const latestInput = JSON.stringify(current[index]?.content ?? '');
   const result = current.slice(index + 1).filter(message => message.role === 'tool').map(message => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
@@ -48,6 +48,12 @@ export function cmoNativeModel({ messages, tools }, calls) {
     if (result.length) return { content: result.some(text => text.includes('CMO is paused'))
       ? 'CMO_PAUSED_REQUEST_DENIED' : 'CMO_PAUSED_REQUEST_UNEXPECTED' };
     return toolCall('rein_cmo_delegate', { task: 'Attempt a new editorial task while paused' }, available, calls);
+  }
+  if (latestInput.includes('CMO_FIXTURE_NO_SANDBOX')) {
+    if (result.length) return { content: 'CMO_SANDBOX_FAILURE_PROBE_SUBMITTED' };
+    return toolCall('rein_cmo_delegate', {
+      task: 'CMO_FIXTURE_CHILD Attempt a second draft when the isolated backend fails to start.',
+    }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_CHILD')) {
     if (result.length) return { content: 'CMO_CHILD_COMPLETED: synthetic draft operation returned' };

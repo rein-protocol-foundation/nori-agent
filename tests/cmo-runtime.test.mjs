@@ -47,7 +47,11 @@ function register(config, { launch = () => assert.fail('Unexpected native launch
     config, pluginConfig, lifecycle: { onDispose() {} },
     logger: { warn: message => assert.fail(message) },
     runtime: { config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
-      subagent: { run: launch } },
+      subagent: { run: launch },
+      sandbox: { resolveWorkspaceAuthority: ({ config, agentId }) => ({
+        sandboxed: config.agents.entries[agentId].sandbox?.mode === 'all',
+        workspaceAccess: config.agents.entries[agentId].sandbox?.workspaceAccess,
+      }) } },
     on: (name, callback) => hooks.set(name, callback),
     registerTool: (registration, { names: [name] }) => tools.set(name, registration),
   });
@@ -325,6 +329,12 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
   await assert.rejects(supervise.create(context).execute('unbound', { action: 'status' }), /authority/);
   assert.equal(state.calls.length, 0);
   await act({}, source);
+  const sandbox = config.agents.entries[CMO_ID].sandbox;
+  sandbox.mode = 'off';
+  await assert.rejects(delegateTool.execute('unsandboxed', { task: task.task }), /sandbox is unavailable/);
+  assert.equal(child, undefined);
+  sandbox.mode = 'all';
+  state.calls.length = 0;
   const { details: accepted } = await delegateTool.execute('delegate', { task: task.task });
   assert.equal(accepted.status, 'accepted');
   assert.match(accepted.childSessionKey, /^agent:cmo-nori:subagent:cmo-member-/);

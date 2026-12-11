@@ -140,7 +140,7 @@ const blockRun = (reason, message) => ({ outcome: 'block', reason, message });
 
 export function createEditorialRuntime({
   currentConfig, runAction, warn, loadBindings = readCronBindings, now = Date.now, pause = delay,
-  authorizeSlack = makeSlackAuthorization(),
+  authorizeSlack = makeSlackAuthorization(), memberWorkerSandboxed = () => false,
 }) {
   const pending = new Map();
   const children = new Map();
@@ -250,6 +250,7 @@ export function createEditorialRuntime({
     ])).digest('hex').slice(0, 32);
     const runId = `cmo-member-${key}`;
     const sessionKey = `agent:${CMO_ID}:subagent:${runId}`;
+    if (!memberWorkerSandboxed(sessionKey)) throw new Error('The CMO worker sandbox is unavailable.');
     const assertion = () => {
       ctx.assertInvocationCurrent();
       if (!currentSlackScope(source) || !sourceForRequester(ctx, candidate.requester, scope) ||
@@ -318,7 +319,7 @@ export function createEditorialRuntime({
         while (!managedChildren.has(ctx.runId) && !children.has(ctx.runId) && pending.size && now() < deadline) await pause(25);
         child = managedChildren.get(ctx.runId) ?? children.get(ctx.runId);
         if (child?.childSessionKey === ctx.sessionKey && currentDelegation(currentConfig(), child) &&
-            (!child.source || (ctx.sandboxed === true && await recheckSlack(child.source)))) job = 'delegation';
+            (!child.source || (memberWorkerSandboxed(ctx.sessionKey) && await recheckSlack(child.source)))) job = 'delegation';
       } else if (ctx.trigger === 'cron') {
         job = jobForCron(ctx, loadBindings(config.cronBindingsPath));
       }
@@ -376,7 +377,8 @@ export function createEditorialRuntime({
     if (run.child) {
       if (!currentDelegation(config, run.child) ||
           (run.child.source && (!await recheckSlack(run.child.source) ||
-            runs.get(ctx.runId) !== run || currentConfig()?.dbPath !== run.dbPath))) return undefined;
+            runs.get(ctx.runId) !== run || currentConfig()?.dbPath !== run.dbPath ||
+            !memberWorkerSandboxed(ctx.sessionKey)))) return undefined;
     } else if (jobForCron({
       ...ctx, trigger: 'cron', jobId: ctx.inputProvenance?.jobId,
     }, loadBindings(config.cronBindingsPath)) !== run.job) return undefined;

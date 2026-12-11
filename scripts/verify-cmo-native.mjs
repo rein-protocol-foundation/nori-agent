@@ -52,6 +52,7 @@ await new Promise(resolve => server.close(resolve));
 const channel = join(temp, 'fixture-channel');
 const startSignal = join(temp, 'send-synthetic-input');
 const superviseSignal = join(temp, 'send-supervision-input');
+const sandboxFailureSignal = join(temp, 'fail-synthetic-sandbox');
 const evidencePath = join(temp, 'fixture-evidence.json');
 const model = 'cmo-fixture/editorial-fixture';
 const settings = {
@@ -110,6 +111,7 @@ const env = {
   OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
   OPENCLAW_SKIP_BUNDLED_DOCTOR: '1',
   CMO_NATIVE_EVIDENCE: evidencePath, CMO_NATIVE_START: startSignal, CMO_NATIVE_SUPERVISE: superviseSignal,
+  CMO_NATIVE_NO_SANDBOX: sandboxFailureSignal,
   NORI_CMO_FIXTURE_SLACK_TOKEN: 'xoxb-cmo-fixture',
 };
 
@@ -196,6 +198,7 @@ try {
   assert.equal(evidence?.receipts?.length, 1, 'Exactly the current Slack member should receive a native run receipt.');
   const [receipt] = evidence.receipts;
   assert.match(receipt.childSessionKey, /^agent:cmo-nori:subagent:/);
+  assert.ok(evidence.sandboxSessions.includes(receipt.childSessionKey), 'The delegated CMO run did not provision its native sandbox.');
   assert.ok(evidence.replies.some(reply => reply.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   assert.ok(evidence.replies.some(reply => reply.includes('CMO_OPERATOR_ACCEPTED')), 'The Slack agent did not relay the delegation receipt.');
   assert.ok(evidence.replies.some(reply => reply.includes('CMO_WRONG_TARGET_DENIED')), 'The marketing channel could target another agent.');
@@ -237,7 +240,25 @@ try {
   assert.equal(revision.body, cmoPlanningDraft);
   assert.ok(afterPlanning.audit.some(row => row.action === 'update_draft' && row.actor === CMO_ID &&
     row.target === revision.id && row.version === 2));
-  console.log('Verified native Slack member delegation, pause and target scope, scheduled planning, two persistent editions, and runtime usage.');
+  writeFileSync(sandboxFailureSignal, 'send', { mode: 0o600 });
+  const sandboxDeadline = Date.now() + 30000;
+  do {
+    if (modelError) throw modelError;
+    evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
+    assert.ok(!evidence.error, evidence.error);
+    if (evidence.sandboxFailures?.length && evidence.replies.some(reply => reply.includes('CMO_SANDBOX_FAILURE_PROBE_SUBMITTED'))) break;
+    await delay(50);
+  } while (Date.now() < sandboxDeadline);
+  const [failedSandbox] = evidence.sandboxFailures;
+  assert.match(failedSandbox ?? '', /^agent:cmo-nori:subagent:cmo-member-/);
+  assert.notEqual(failedSandbox, receipt.childSessionKey);
+  const failedRunId = failedSandbox.slice(failedSandbox.lastIndexOf(':') + 1);
+  const failedWorker = rpc('agent.wait', { runId: failedRunId, timeoutMs: 10000 });
+  assert.equal(failedWorker.status, 'error', 'The native worker must fail when its sandbox cannot start.');
+  const afterSandboxFailure = readStatus(settings.dbPath);
+  assert.equal(afterSandboxFailure.drafts.length, 1);
+  assert.ok(!afterSandboxFailure.runs.some(run => run.runId === failedRunId && run.outcome === 'success'));
+  console.log('Verified native member delegation, pause, sandbox failure, scheduled planning, draft editions, and usage.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);
   throw error;

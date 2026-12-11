@@ -99,14 +99,25 @@ export default {
   name: 'Nori editorial operations',
   register(api) {
     validatePluginConfig(api.pluginConfig);
+    const currentHostConfig = () => api.runtime.config.current() ?? api.config;
     const currentConfig = () => {
-      const { plugins } = api.runtime.config.current() ?? api.config;
+      const { plugins } = currentHostConfig();
       const entry = plugins?.entries?.[PLUGIN_ID];
       if (!entry?.enabled || plugins.enabled === false || plugins.deny?.includes(PLUGIN_ID) ||
           (plugins.allow?.length && !plugins.allow.includes(PLUGIN_ID))) return undefined;
       return validatePluginConfig(entry.config);
     };
-    const runtime = createEditorialRuntime({ currentConfig, runAction, warn: message => api.logger.warn(message) });
+    const memberWorkerSandboxed = sessionKey => {
+      const config = currentHostConfig();
+      const agent = config.agents?.entries?.[CMO_ID];
+      if (agent?.sandbox?.mode !== 'all' || agent.sandbox.scope !== 'session' ||
+          agent.sandbox.workspaceAccess !== 'ro') return false;
+      // Embedded attempts may omit the sandbox handle from before_agent_run. Ask the
+      // public SDK how the host resolves the current CMO session's workspace authority.
+      const authority = api.runtime.sandbox?.resolveWorkspaceAuthority({ config, agentId: CMO_ID, sessionKey });
+      return authority?.sandboxed === true && authority.workspaceAccess === 'ro';
+    };
+    const runtime = createEditorialRuntime({ currentConfig, memberWorkerSandboxed, runAction, warn: message => api.logger.warn(message) });
     api.on('before_tool_call', runtime.beforeToolCall, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('subagent_spawned', runtime.subagentSpawned);
     api.on('before_agent_run', runtime.beforeAgentRun, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });

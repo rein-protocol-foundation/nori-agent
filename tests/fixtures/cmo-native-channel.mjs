@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { registerSandboxBackend } from 'openclaw/plugin-sdk/sandbox';
 
 const path = process.env.CMO_NATIVE_EVIDENCE;
-const evidence = { receipts: [], replies: [] };
+const evidence = { receipts: [], replies: [], sandboxSessions: [], sandboxFailures: [] };
 
 function save() {
   writeFileSync(path + '.next', JSON.stringify(evidence));
@@ -17,11 +17,20 @@ export default {
   register(api) {
     // Exercise native sandbox admission and tool filtering without running a container or shell.
     const neverExecute = async () => { throw new Error('Synthetic CMO sandbox cannot execute commands.'); };
-    const removeSandbox = registerSandboxBackend('docker', async ({ sessionKey }) => ({
-      id: 'docker', runtimeId: `cmo-fixture-${sessionKey.replace(/[^a-z0-9-]/gi, '-')}`,
-      runtimeLabel: 'Synthetic CMO sandbox', workdir: '/workspace',
-      buildExecSpec: neverExecute, runShellCommand: neverExecute,
-    }));
+    const removeSandbox = registerSandboxBackend('docker', async ({ sessionKey }) => {
+      if (sessionKey.startsWith('agent:cmo-nori:subagent:') && existsSync(process.env.CMO_NATIVE_NO_SANDBOX)) {
+        evidence.sandboxFailures.push(sessionKey);
+        save();
+        throw new Error('Expected synthetic CMO sandbox provisioning failure.');
+      }
+      evidence.sandboxSessions.push(sessionKey);
+      save();
+      return {
+        id: 'docker', runtimeId: `cmo-fixture-${sessionKey.replace(/[^a-z0-9-]/gi, '-')}`,
+        runtimeLabel: 'Synthetic CMO sandbox', workdir: '/workspace',
+        buildExecSpec: neverExecute, runShellCommand: neverExecute,
+      };
+    });
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
       if (!String(url).startsWith('https://slack.com/api/')) return originalFetch(url, options);
@@ -89,9 +98,14 @@ export default {
               ['UMEMBER01', 'CMO_FIXTURE_PARENT', '1000.003'],
               ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
               ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
+              ['UMEMBER01', 'CMO_FIXTURE_NO_SANDBOX', '1000.006'],
             ]) {
               if (text === 'CMO_FIXTURE_SUPERVISOR') {
                 while (!existsSync(process.env.CMO_NATIVE_SUPERVISE) && !ctx.abortSignal.aborted) await delay(50);
+                if (ctx.abortSignal.aborted) return;
+              }
+              if (text === 'CMO_FIXTURE_NO_SANDBOX') {
+                while (!existsSync(process.env.CMO_NATIVE_NO_SANDBOX) && !ctx.abortSignal.aborted) await delay(50);
                 if (ctx.abortSignal.aborted) return;
               }
               const accountId = 'default';
