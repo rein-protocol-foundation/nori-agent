@@ -30,6 +30,8 @@
 | [rein-member-introductions](../../plugins/rein-member-introductions/index.ts) | Recalls public introductions collected by the daily onboarding job for current members. Usage rules live in the tool description and the `member-introduction-recall` skill; it registers no prompt hook. Check membership and visibility. | 为当前成员检索每日入群任务收集的公开自我介绍。使用规则写在工具描述和 `member-introduction-recall` skill 中，不注册提示词 hook。检查成员资格和内容可见性。 |
 | [rein-partnership](../../plugins/rein-partnership/index.ts) | Coordinates Lobster approval of an exact draft and mail to a designated test recipient. Review approval binding, retries and receipts. | 协调 Lobster 对指定草稿的人工审批及向指定测试收件人的发信。检查审批绑定、重试与回执。 |
 
+[CMO editorial operations](../agent/reference/cmo-nori.md)
+
 ## Shared paths / 共用目录
 
 | Path / 路径 | How to review / 审查方法 |
@@ -44,7 +46,3 @@
 A PR changing only an unused package such as `packages/isolation-core/` needs its unit tests and any new caller reviewed. A configuration-only PR can affect a plugin even when the direct list is empty.
 
 只修改未被引用的包（如 `packages/isolation-core/`）时，审查它的单元测试和新增调用方。仅改配置的 PR 即使直接改动列表为空，也可能改变插件行为。
-
-### CMO editorial operations
-
-The optional `rein-cmo` plugin connects the named editorial agent to its queue. Review its caller identity checks, draft revisions, publication receipts and account scope together. The existing admin dashboard can read the same queue and runtime measurements. [Product requirements](../agent/requirements/cmo-nori.md) · [Architecture](../agent/reference/cmo-nori.md) · [Rollout](../agent/reference/cmo-nori-deployment.md)
