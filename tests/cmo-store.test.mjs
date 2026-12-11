@@ -152,6 +152,11 @@ test('manual replies require proof of the exact parent, account and edition and 
   assert.equal(observation.publicViews, 6);
   assert.equal(observation.clicks, null);
   assert.deepEqual(act('record_metric', { postId: REPLY, window: '24h' }), observation);
+  const enriched = act('record_metric', { postId: REPLY, window: '24h', publicViews: 9, returningParticipants: 3, source: 'Registrations' });
+  assert.equal(enriched.publicViews, 6);
+  assert.equal(enriched.returningParticipants, 3);
+  assert.deepEqual(enriched.supplements[0].fields, ['returningParticipants']);
+  assert.equal(enriched.supplements[0].source, 'Registrations');
   at('2026-12-14T20:02:00.000Z');
   assert.equal(act('due_metrics')[0].window, '7d');
   const missing = act('record_metric', { postId: REPLY, window: '7d' });

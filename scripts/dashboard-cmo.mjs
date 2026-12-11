@@ -41,7 +41,7 @@ export function cmoPage(report, now = Date.now()) {
     table('公开帖子指标', ['帖子 ID', '窗口', '公开浏览', '点赞', '转发', '回复', '引用', '收藏'], report.metrics.map(m =>
       [m.postId, m.window, m.publicViews, m.likes, m.reposts, m.replies, m.quotes, m.bookmarks])),
     table('参与和归因', ['帖子 ID', '窗口', '可归因访问', '外部参与者', '回访参与者', '数据来源'], report.metrics.map(m =>
-      [m.postId, m.window, m.attributableVisits, m.outsideParticipants, m.returningParticipants, m.source])),
+      [m.postId, m.window, m.attributableVisits, m.outsideParticipants, m.returningParticipants, [m.source, ...(m.supplements ?? []).map(s => s.source)].filter(Boolean).join(' · ') || null])),
     table('传播效果', ['帖子 ID', '测量窗口', '采样时间', '曝光', '互动', '点击', '有效回复'], report.metrics.map(m =>
       [m.postId, m.window, localTime(m.sampledAt), m.impressions, m.engagements, m.clicks, m.substantiveReplies])),
     table('待采样', ['帖子 ID', '缺失窗口', '发布时间'], (report.dueMetrics ?? []).map(m =>

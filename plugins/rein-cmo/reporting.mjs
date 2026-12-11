@@ -73,7 +73,7 @@ const METRIC_NAMES = ['impressions', 'engagements', 'clicks', 'substantiveReplie
 function metricView(row) {
   const { sample, ...fields } = row;
   const values = JSON.parse(sample);
-  return { ...fields, ...Object.fromEntries(METRIC_NAMES.map(name => [name, values[name] ?? null])), source: values.source };
+  return { ...fields, ...Object.fromEntries(METRIC_NAMES.map(name => [name, values[name] ?? null])), source: values.source, supplements: values.supplements ?? [] };
 }
 
 export function recordMetric(db, args, actor, at) {
@@ -84,12 +84,24 @@ export function recordMetric(db, args, actor, at) {
   requireValue(published, 'published_post_not_found');
   const sampledAt = args.sampledAt == null ? at : timestamp(args.sampledAt, 'sampledAt');
   const existing = db.prepare('SELECT * FROM metrics WHERE postId = ? AND window = ?').get(postId, window);
-  if (existing) return metricView(existing);
   requireValue(Date.parse(sampledAt) >= Date.parse(published.publishedAt) + WINDOWS[window] && sampledAt <= at,
     'metric_not_due');
   const sample = Object.fromEntries(METRIC_NAMES.map(name => [name, count(args[name], name)]));
   sample.source = args.source == null ? null : text(args.source, 'source', 250);
   requireValue(sample.source || METRIC_NAMES.every(name => sample[name] === null), 'metric_source_required');
+  if (existing) {
+    const prior = metricView(existing);
+    const additions = METRIC_NAMES.filter(name => prior[name] == null && sample[name] != null);
+    if (!additions.length) return prior;
+    const merged = JSON.parse(existing.sample);
+    for (const name of additions) merged[name] = sample[name];
+    (merged.supplements ??= []).push({ source: sample.source, sampledAt, fields: additions });
+    const encoded = JSON.stringify(merged);
+    db.prepare('UPDATE metrics SET sample = ? WHERE postId = ? AND window = ?').run(encoded, postId, window);
+    audit(db, 'record_metric', actor, at, `Added ${window} observations: ${additions.join(', ')}`, postId);
+    return metricView({ ...existing, sample: encoded });
+  }
+  sample.supplements = [];
   db.prepare('INSERT INTO metrics VALUES (?,?,?,?)').run(postId, window, sampledAt, JSON.stringify(sample));
   audit(db, 'record_metric', actor, at, `Recorded ${window} observation`, postId);
   return { postId, window, sampledAt, ...sample };

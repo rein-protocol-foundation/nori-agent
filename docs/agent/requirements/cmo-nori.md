@@ -14,7 +14,7 @@ CMO Nori 对应 R28 的 X 运营负责人。首个受众是评估 agent 权限�
 
 MVP 对人工通过 twitter-cli 采集的批次进行小时扫描、每周选题、每周最多三条原创发行名额、每日汇总已采集指标和周评为首批作业。活动提醒与自动回复留待后续。等待账号连接、来源失效、稿件过期、敏感议题和投递待核对在队列中分别显示。24 小时与七天的实际采样时间随指标保存，周报记录一个可在下一周验证的假设。
 
-没有新的人工采集时，显示最近批次时间及缺失窗口。本地或远程交互式编辑终端共用一份权威队列。登录失效提示人工登录，恢复前再次核实数字账号。
+没有新的人工采集时，显示最近批次时间及缺失窗口。OCI 浏览器和编辑终端使用同机权威队列。登录失效提示人工登录，恢复前再次核实数字账号。
 
 ### 首周编辑任务
 首个实验面向正在设计审批流程的开发者，使用已公开的治理演练案例 4。编辑授权该来源后，CMO 可以从“第一次写入发生在何时”切入。例如：“In a governance rehearsal, Nori drafted a proposal without writing a record. After confirmation, it saved one proposal and the team checked it through channel history. Where would your workflow put that first write?” 编辑附上案例链接并核对最终长度。24 小时记录可用浏览数，七天后记录与审批设计有关的实际问题，周评据此决定是否制作下一篇代码示例。[公开演练记录](../../archive/agent/governance-acceptance-2026-09-28.md#case-verdicts)
