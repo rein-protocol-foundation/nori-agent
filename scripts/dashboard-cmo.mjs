@@ -30,12 +30,18 @@ function stateLabel(value) {
   return Object.hasOwn(states, value) ? states[value] : value;
 }
 
-export function cmoPage(report) {
+export function cmoPage(report, now = Date.now()) {
   const content = [
     table('编辑队列', ['稿件 ID', '正文', '来源', '类别', '版本', '进度', '异常', '发布回执'], report.drafts.map(d =>
       [d.id, d.body, d.sourceUrl, stateLabel(d.kind), d.version, stateLabel(d.status), d.publication?.errorCode, d.publishedUrl])),
     table('选题线索', ['帖子', '来源', '项目证据', '处理状态', '跳过原因'], (report.leads ?? []).map(l =>
       [l.body, l.url, l.projectEvidence, stateLabel(l.status), l.skipReason])),
+    table('采集覆盖', ['来源', '最近批次', '此后缺少采集的完整小时数'], (report.scans ?? []).map(s =>
+      [s.source, localTime(s.importedAt), Math.max(0, Math.floor((now - Date.parse(s.importedAt)) / 3600000))])),
+    table('公开帖子指标', ['帖子 ID', '窗口', '公开浏览', '点赞', '转发', '回复', '引用', '收藏'], report.metrics.map(m =>
+      [m.postId, m.window, m.publicViews, m.likes, m.reposts, m.replies, m.quotes, m.bookmarks])),
+    table('参与和归因', ['帖子 ID', '窗口', '可归因访问', '外部参与者', '回访参与者', '数据来源'], report.metrics.map(m =>
+      [m.postId, m.window, m.attributableVisits, m.outsideParticipants, m.returningParticipants, m.source])),
     table('传播效果', ['帖子 ID', '测量窗口', '采样时间', '曝光', '互动', '点击', '有效回复'], report.metrics.map(m =>
       [m.postId, m.window, localTime(m.sampledAt), m.impressions, m.engagements, m.clicks, m.substantiveReplies])),
     table('待采样', ['帖子 ID', '缺失窗口', '发布时间'], (report.dueMetrics ?? []).map(m =>
