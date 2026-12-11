@@ -31,7 +31,8 @@
 - **原因：** 固定版本的 OpenClaw 在每个用过工具的用户轮次之后追加一次 `openclaw.plan-completion-check`，对它的回复会成为最终回复。Slack 开发频道在提示词里有相应说明，状态类问题也由插件自行定稿（#408）。Photon 没有这层处理。线上近 7 天的只读统计：`main` 的 iMessage 有 2 次检查，其中 1 次替换了答案；`main` 的 Slack 有 13 次检查，10 次继续调用了工具，3 次替换了答案；`nori-community` 的 Discord 有 1 次检查，回复为静默。检查经常会带来后续工作，所以保留。
 - **改动：** `rein-reply-presentation` 增加可选的 `keepAnswerAfterCompletionCheck.channels` 设置。检查之后模型没有再调用工具时：只有状态的回复由检查前的答案替换；简短的补充或更正接在原答案之后发出；完整的新答案原样发出（#409 的 Codex 审查意见）。详见[回复格式](../reference/reply-presentation.md#answers-replaced-by-the-completion-check)。
 - **检查：** `node --test tests/completion-check-answer.test.mjs tests/reply-markdown.test.mjs tests/reply-presentation-config.test.mjs`：27 项通过，新增 7 项，其中一项用合成数据重放了这次事件。本地只安装了该插件的依赖，没有 OpenClaw 构建产物，原生网关检查交由 CI。
-- **待授权：** 部署；在计划内重启中给插件条目加上 `config` 和 `hooks.allowConversationAccess`；之后在 iMessage 问一个需要调用工具的问题，确认收到答案。
+- **部署：** 19:29 PST 确认没有在途请求、token 用量正常后，合并 #409（`0348cd4`），19:33 由自动更新部署。19:35 持更新锁做计划内重启，给插件条目加上 `"hooks": {"allowConversationAccess": true}` 和 `"config": {"keepAnswerAfterCompletionCheck": {"channels": ["photon"]}}`。重启前 OpenClaw 校验了候选配置，插件的三个钩子都能加载。19:36:20 网关就绪，Photon 重新连接，token 用量和陈旧唤醒检查均正常。备份和 `rollback.sh` 在 `/var/lib/nori-updater/config-backups/reply-pres-409-20261209T033524Z/`。
+- **验收：** 21:11 PST 左右，负责人在 iMessage 问了一个需要联网搜索的问题，完整收到了搜索结果。网关在 21:11:37 PST 为这次运行记录了 `sent its answer from before the completion check`，说明检查的回复只有状态，实际送达的是检查前的答案。之后 token 用量检查仍正常。重启手册要求的 Slack 基线消息未发送，以负责人的 iMessage 测试作为验收。
 
 ## 2026-12-07（PST）开发频道状态回复
 
