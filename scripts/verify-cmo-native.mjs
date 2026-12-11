@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { CMO_ID, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } from '../plugins/rein-cmo/runtime.mjs';
+import { configureCmo, seedCmoWorkspace } from './configure-cmo.mjs';
+import { installCmoCron } from './install-cmo-cron.mjs';
+import { environment, requireSource, root, upstream } from './runtime-env.mjs';
+import { readStatus } from '../plugins/rein-cmo/store.mjs';
+import { cmoFixtureDraft, cmoNativeModel } from '../tests/fixtures/cmo-native-model.mjs';
+
+requireSource();
+let calls = 0;
+let modelError;
+const inference = createHttpServer(async (req, res) => {
+  try {
+    if (req.method === 'GET') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'editorial-fixture' }] }));
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const request = JSON.parse(body);
+    const delta = cmoNativeModel(request, ++calls);
+    const metadata = { id: 'cmo-native-fixture', object: 'chat.completion.chunk',
+      created: Math.floor(Date.now() / 1000), model: request.model };
+    const sse = event => 'data: ' + JSON.stringify(event) + '\n\n';
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      sse({ ...metadata, choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] }) +
+      sse({ ...metadata, choices: [{ index: 0, delta: {}, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }] }) +
+      sse({ ...metadata, choices: [], usage: { prompt_tokens: 31, completion_tokens: 7, total_tokens: 38,
+        prompt_tokens_details: { cached_tokens: 2 } } }) +
+      'data: [DONE]\n\n',
+    );
+  } catch (error) {
+    modelError = error;
+    res.writeHead(500).end(JSON.stringify({ error: { message: String(error) } }));
+  }
+});
+await new Promise(resolve => inference.listen(0, '127.0.0.1', resolve));
+const temp = mkdtempSync(join(tmpdir(), 'nori-cmo-native-'));
+const server = createServer();
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+await new Promise(resolve => server.close(resolve));
+const channel = join(temp, 'fixture-channel');
+const startSignal = join(temp, 'send-synthetic-input');
+const evidencePath = join(temp, 'fixture-evidence.json');
+const model = 'cmo-fixture/editorial-fixture';
+const settings = {
+  workspace: join(temp, 'cmo-workspace'),
+  agentDir: join(temp, 'cmo-agent'),
+  dbPath: join(temp, 'editorial.sqlite'),
+  cronBindingsPath: join(temp, 'cron-bindings.json'),
+  model,
+  delegates: [{ agentId: 'main', channel: 'slack', accountId: 'default', conversationId: 'CFIXTURE1', senderId: 'UFIXTURE1' }],
+};
+const config = configureCmo({
+  agents: {
+    ownership: 'explicit',
+    defaults: {
+      model: { primary: model, fallbacks: [] }, systemAgent: { agentId: 'main' },
+      compaction: { memoryFlush: { enabled: false } },
+    },
+    entries: { main: { workspace: join(temp, 'main-workspace'), tools: { allow: ['sessions_spawn'] } } },
+  },
+  models: {
+    catalogRefresh: { enabled: false },
+    providers: {
+      'cmo-fixture': {
+        baseUrl: `http://127.0.0.1:${inference.address().port}/v1`,
+        apiKey: 'synthetic-cmo-provider-key',
+        api: 'openai-completions',
+        models: [{ id: 'editorial-fixture', name: 'CMO synthetic fixture', contextWindow: 32768, maxTokens: 1024 }],
+      },
+    },
+  },
+  commands: { ownerAllowFrom: ['slack:UFIXTURE1'] },
+  channels: { slack: { enabled: true } },
+  bindings: [{ agentId: 'main', match: { channel: 'slack' } }],
+  gateway: {
+    mode: 'local', bind: 'loopback', port,
+    auth: { mode: 'token', token: 'synthetic-cmo-native-probe-token' },
+  },
+  plugins: {
+    allow: [PLUGIN_ID, 'openai', 'cmo-native-channel'], slots: { memory: 'none' },
+    load: { paths: [channel] },
+    entries: {
+      slack: { enabled: false },
+      'cmo-native-channel': { enabled: true, hooks: { allowConversationAccess: true } },
+    },
+  },
+  cron: { enabled: true },
+}, settings);
+const configPath = join(temp, 'openclaw.json');
+const cli = join(upstream, 'openclaw.mjs');
+const state = join(temp, 'state');
+const fixtureHome = join(temp, 'home');
+const env = {
+  PATH: environment().PATH, HOME: fixtureHome,
+  OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
+  OPENCLAW_SKIP_BUNDLED_DOCTOR: '1',
+  CMO_NATIVE_EVIDENCE: evidencePath, CMO_NATIVE_START: startSignal,
+};
+
+function command(args) {
+  const proc = spawnSync(process.execPath, [cli, ...args], {
+    cwd: upstream, env, encoding: 'utf8', timeout: 45000, maxBuffer: 4 * 1024 * 1024,
+  });
+  if (proc.error) throw proc.error;
+  assert.equal(proc.status, 0, proc.stderr || proc.stdout);
+  return JSON.parse(proc.stdout);
+}
+const rpc = (method, params = {}) => command(['gateway', 'call', method,
+  '--url', `ws://127.0.0.1:${port}`, '--token', config.gateway.auth.token,
+  '--params', JSON.stringify(params), '--json']);
+
+let gateway;
+let gatewayOutput = '';
+try {
+  mkdirSync(fixtureHome, { mode: 0o700 });
+  mkdirSync(state, { mode: 0o700 });
+  mkdirSync(channel, { mode: 0o700 });
+  copyFileSync(join(root, 'tests/fixtures/cmo-native-channel.mjs'), join(channel, 'index.mjs'));
+  writeFileSync(join(channel, 'package.json'), JSON.stringify({
+    name: '@rein/cmo-native-fixture', version: '0.1.0', type: 'module', openclaw: { extensions: ['./index.mjs'] },
+  }));
+  writeFileSync(join(channel, 'openclaw.plugin.json'), JSON.stringify({
+    id: 'cmo-native-channel', channels: ['slack'], activation: { onStartup: true },
+    channelConfigs: { slack: { label: 'Synthetic Slack',
+      schema: { type: 'object', properties: { enabled: { type: 'boolean' } }, additionalProperties: false } } },
+    configSchema: { type: 'object', properties: {}, additionalProperties: false },
+  }));
+  await seedCmoWorkspace(settings.workspace);
+  writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
+
+  const report = command(['plugins', 'inspect', PLUGIN_ID, '--runtime', '--json']);
+  assert.equal(report.plugin.imported, true);
+  assert.notEqual(report.plugin.status, 'error', report.plugin.error);
+  assert.deepEqual(report.tools.flatMap(tool => tool.names).sort(), [EDITORIAL_TOOL, SUPERVISOR_TOOL].sort());
+  const agents = command(['agents', 'list', '--json']);
+  assert.ok(agents.some(agent => agent.id === CMO_ID && agent.workspace === settings.workspace));
+
+  gateway = spawn(process.execPath, [cli, 'gateway', 'run'], {
+    cwd: upstream, env, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  gateway.stdout.on('data', data => { gatewayOutput = (gatewayOutput + data).slice(-12000); });
+  gateway.stderr.on('data', data => { gatewayOutput = (gatewayOutput + data).slice(-12000); });
+  let ready = false;
+  for (let attempt = 0; attempt < 160 && gateway.exitCode === null; attempt++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1000) });
+      if (response.ok) { ready = true; break; }
+    } catch { /* Gateway starting. */ }
+    await delay(250);
+  }
+  assert.ok(ready, 'Native CMO gateway did not become ready.');
+  const session = rpc('sessions.create', { agentId: CMO_ID, key: `agent:${CMO_ID}:main`, label: 'CMO catalog probe' });
+  const inventory = rpc('tools.effective', { agentId: CMO_ID, sessionKey: session.key });
+  const names = inventory.groups.flatMap(group => group.tools.map(tool => tool.id));
+  assert.ok(names.includes(EDITORIAL_TOOL), `Native effective editorial tool missing: ${names.join(', ')}`);
+  for (const denied of [SUPERVISOR_TOOL, 'exec', 'read', 'write', 'message', 'sessions_spawn']) {
+    assert.ok(!names.includes(denied), `${denied} should be absent from the CMO agent`);
+  }
+  const bindings = await installCmoCron(config, spec => rpc('cron.add', spec));
+  const repeated = await installCmoCron(config, spec => rpc('cron.add', spec));
+  assert.equal(Object.keys(bindings).length, 5);
+  assert.deepEqual(bindings, repeated);
+  writeFileSync(startSignal, 'send', { mode: 0o600 });
+  const deadline = Date.now() + 60000;
+  let evidence;
+  let stored;
+  while (Date.now() < deadline) {
+    if (modelError) throw modelError;
+    evidence = existsSync(evidencePath) ? JSON.parse(readFileSync(evidencePath, 'utf8')) : {};
+    assert.ok(!evidence.error, evidence.error);
+    const [receipt] = evidence.receipts ?? [];
+    stored = readStatus(settings.dbPath);
+    if (receipt && stored.runs.some(run => run.runId === receipt.runId && run.outcome !== 'running') &&
+        evidence.replies.some(reply => reply.includes('CMO_PARENT_RECEIVED'))) break;
+    await delay(100);
+  }
+  assert.equal(evidence?.receipts?.length, 1, 'Exactly the trusted native sessions_spawn should succeed.');
+  const [receipt] = evidence.receipts;
+  assert.match(receipt.childSessionKey, /^agent:cmo-nori:subagent:/);
+  assert.ok(evidence.replies.some(reply => reply.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
+  assert.ok(evidence.replies.some(reply => reply.includes('CMO_PARENT_RECEIVED')), 'The native parent did not relay the child completion.');
+  assert.equal(stored.drafts.length, 1);
+  assert.equal(stored.drafts[0].body, cmoFixtureDraft);
+  const childRun = stored.runs.find(run => run.runId === receipt.runId);
+  assert.equal(childRun?.job, 'delegation');
+  assert.equal(childRun?.outcome, 'success', childRun?.errorCode);
+  assert.ok(childRun?.durationMs >= 0);
+  assert.ok(childRun?.usage?.input > 0);
+  console.log('Verified pinned OpenClaw loader, effective CMO tools, native delegation receipt, SQLite edit and usage, and disabled cron installation.');
+} catch (error) {
+  if (gatewayOutput) process.stderr.write(gatewayOutput);
+  throw error;
+} finally {
+  if (gateway && gateway.exitCode === null) {
+    const stopped = new Promise(resolve => gateway.once('exit', resolve));
+    gateway.kill();
+    await Promise.race([stopped, delay(4000)]);
+    if (gateway.exitCode === null) gateway.kill('SIGKILL');
+  }
+  inference.closeAllConnections();
+  await new Promise(resolve => inference.close(resolve));
+  rmSync(temp, { recursive: true, force: true });
+}
