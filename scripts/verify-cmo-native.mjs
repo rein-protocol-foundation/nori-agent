@@ -11,7 +11,7 @@ import { configureCmo, seedCmoWorkspace } from './configure-cmo.mjs';
 import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
 import { readStatus } from '../plugins/rein-cmo/store.mjs';
-import { cmoFixtureDraft, cmoNativeModel } from '../tests/fixtures/cmo-native-model.mjs';
+import { cmoFixtureDraft, cmoNativeModel, cmoPlanningDraft } from '../tests/fixtures/cmo-native-model.mjs';
 
 requireSource();
 let calls = 0;
@@ -198,7 +198,31 @@ try {
   assert.equal(childRun?.outcome, 'success', childRun?.errorCode);
   assert.ok(childRun?.durationMs >= 0);
   assert.ok(childRun?.usage?.input > 0);
-  console.log('Verified pinned OpenClaw loader, effective CMO tools, native delegation receipt, SQLite edit and usage, and disabled cron installation.');
+  const [planningId] = Object.entries(bindings).find(([, job]) => job === 'planning');
+  const scheduled = rpc('cron.run', { id: planningId, mode: 'force' });
+  assert.equal(scheduled.enqueued, true, 'The scheduler must acknowledge the planning request.');
+  assert.ok(scheduled.runId);
+  const planningDeadline = Date.now() + 60000;
+  let afterPlanning;
+  let planningRun;
+  do {
+    if (modelError) throw modelError;
+    afterPlanning = readStatus(settings.dbPath);
+    planningRun = afterPlanning.runs.find(run => run.job === 'planning');
+    if (planningRun && planningRun.outcome !== 'running') break;
+    await delay(100);
+  } while (Date.now() < planningDeadline);
+  assert.equal(planningRun?.outcome, 'success', planningRun?.errorCode ?? 'The native planning job did not settle.');
+  assert.notEqual(planningRun.runId, receipt.runId);
+  assert.ok(planningRun.durationMs >= 0 && planningRun.usage.input > 0 && planningRun.usage.output > 0);
+  assert.equal(afterPlanning.drafts.length, 1);
+  const [revision] = afterPlanning.drafts;
+  assert.equal(revision.id, stored.drafts[0].id);
+  assert.equal(revision.version, 2);
+  assert.equal(revision.body, cmoPlanningDraft);
+  assert.ok(afterPlanning.audit.some(row => row.action === 'update_draft' && row.actor === CMO_ID &&
+    row.target === revision.id && row.version === 2));
+  console.log('Verified native delegation and scheduled planning, two persistent editions, runtime usage and parent delivery.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);
   throw error;
