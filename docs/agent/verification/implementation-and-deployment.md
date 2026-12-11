@@ -36,7 +36,17 @@ Owner Claude Opus 5.5. At 17:55 PST the owner asked over iMessage for tonight's 
 
 ## December 7, 2026 (PST) · Slack development-channel status replies
 
-Owner Codex · #380, #394, #395. The patch covers standalone status questions, preserves the admitted turn's grounded answer and distinguishes Slack receipt file IDs from message timestamps. The existing profile migration now has a read-only registration check. `pnpm check` and focused synthetic tests passed. Local native checks lacked the pinned OpenClaw build and are assigned to CI. Deployment, retained-profile migration, restart and real Slack acceptance require operator authorization. Check active runs first, use the updater lock, retain a dated backup and validate the candidate before activation.
+Owner Codex · #380, #394, #395. The patch covers standalone status questions, preserves the admitted turn's grounded answer and distinguishes Slack receipt file IDs from message timestamps. The existing profile migration now has a read-only registration check. `pnpm check` and focused synthetic tests passed. Local native checks lacked the pinned OpenClaw build and are assigned to CI. **PR #408 merged at 15:05 PST (`04a7403`) and deployed at 15:08:47 PST; live config written in a planned restart at 15:11:16–15:11:21 PST.** The owner authorized the merge and config write on Dec 7.
+- **Pre-merge:** no active run, token check OK.
+- **Config write (one planned restart):** only four keys changed. The candidate builder asserted that.
+  - `rein-reply-presentation` added to `plugins.entries` (`enabled: true`), `plugins.allow` and `plugins.load.paths`. Before this the #387 formatter had never loaded on the live profile, so Slack replies were not reformatted.
+  - `rein-acp` `selfStatus.receiptReplyChannelId` set to the development channel. This is the channel whose threads may receive the recorded receipt PNG as a reply in the requester's own thread. It is not a destination channel.
+  - The other `configureReplyPresentation` defaults (table mode, typing reaction, per-channel `full` usage footers) were left out because they change replies in every channel.
+  - Steps: active-run check clear, updater lock, sha check against the prepare snapshot, dated backup, stop → install → native `config validate` → start. Config sha `fb7b9ab6` → `e66ad84f`. Backup and rollback script: `/var/lib/nori-updater/config-backups/reply-pres-408-20261207T231116Z`.
+  - Before the write the candidate passed native validation, `--check-registration`, and `plugins inspect --runtime` for both plugins (imported, loaded).
+- **Post-restart (15:12:11 PST gateway ready):** startup resumed no session. `rein-reply-presentation` and `rein-acp` loaded with 0 load and 0 register failures. No error lines since the restart. Token check OK. Wake check healthy (0 wake or resume turns). The baseline message in `#rein-agent-test` was skipped; the owner's re-test served as the baseline.
+- **Owner acceptance (confirmed Dec 9):** the re-test in `#nori-development` passed for token usage, the scheduled-job list, the receipt image in the original thread and Slack formatting. #380, #394 and #395 are closed.
+- **Rollback:** run the backup's `rollback.sh` (stop → restore → start). Reverting #408 alone also requires removing `receiptReplyChannelId`, which the older `rein-acp` schema rejects.
 
 ## December 7, 2026 (PST) · Daily receipt: OpenClaw transcript rows no longer show "Price unavailable" (SA-OBS-02)
 
@@ -2927,7 +2937,7 @@ SA-M2 · Owner Claude Opus 5.5 (High), coordinated under #265.
 
 ## 2026-12-09 PST — Development-channel Codex routing
 
-Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). Status: pending deployment authorization.
+Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). Status: deployed December 10, 2026; owner acceptance pending.
 
 - **Cause.** At 03:19 PST a request to add a member through `rein-people` and open a PR ran in the main session instead of Codex. It made 35 tool calls, grew the prompt from 36k to 126k tokens and used 2.85M tokens before the upstream limit stopped it at 03:21:48. The development prompt and the trusted Slack template described delegation as optional, and `rein-people` told the current session to run the checks and create the PR.
 - **Change.** The development prompt, the trusted Slack template, `nori-task-loop`, `rein-people` and `nori-rsi` now send repository changes, pull requests and multi-step investigations to `codex-development` by default. They explain the reason (each tool call resends the thread's full context) and how main dispatches, follows up and reports. Quick reads and operational checks stay direct.
@@ -2935,4 +2945,11 @@ Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). S
 - **Progress wakes.** The development Codex is spawned without `streamTo`, so intermediate progress no longer wakes main; the completion still does. Repeated cooldown notices from independent wakes are #412.
 - **Compaction.** No change. OpenClaw 2026.11.13 has no per-agent or per-session context cap, and `rein-router` writes its `contextTokens` (live 200,000) to every generated model. Main compacts at about 150,000 tokens. The rejected candidate, 65,536 on one shared entry, would have reached every channel and been overwritten at the next catalog sync. The narrowest option, a development-scope route model with its own cap, needs a `rein-router` change and is left for a follow-up.
 - **Checks.** `pnpm check` and the targeted task-loop tests passed locally.
-- **Deployment, after authorization.** Merge, then let the updater deploy the plugin and workspace skills. Run `scripts/configure-trusted-slack-guidance.mjs` to rewrite the Slack channel prompt from the updated template (one config write with the updater lock, a dated backup and native validation), then restart once after checking active runs. Acceptance: a synthetic repository request in the development channel goes to Codex, main stays small, and the completion is reported in the thread.
+- **Deployment, December 10, 2026 (PST).** The owner authorized the merge and rollout.
+  - 10:48: active runs were clear and #413 was merged as `3f98fb3`.
+  - The updater first deferred the deploy with `checkout_has_local_changes`. The cause was three untracked usage-receipt files that Nori wrote under `workspace/artifacts/` on December 9. They were left in place, and `/workspace/artifacts/` was added to the deployment checkout's `.git/info/exclude`.
+  - The next retry built and deployed. The gateway restarted at 10:51:51 and the updater reported `updated` at 10:52:55.
+  - 11:03: after another active-run check, `scripts/configure-trusted-slack-guidance.mjs` rewrote the guidance block in two Slack prompts, the `*` entry and the development channel. Nothing outside the managed block changed, and native validation passed for base and candidate.
+  - The write used the updater lock, sha `f20cd886`→`54fcbf11`, with the backup and `rollback.sh` in `/var/lib/nori-updater/config-backups/dev-codex-413-20261210T190315Z`. The gateway was stopped for the write and started at 11:03:20.
+  - Post-restart: the service is active, the token-burn check is OK (0 calls) and the wake check is healthy (0 wake or resume turns).
+  - Acceptance is pending: a repository request in the development channel, such as the Sam Liu retry, should go to `codex-development`, and its completion should be reported in the thread.
