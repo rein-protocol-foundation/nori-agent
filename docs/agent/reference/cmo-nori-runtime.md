@@ -37,7 +37,7 @@ node scripts/configure-cmo.mjs current-openclaw.json candidate-openclaw.json cmo
 OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 ```
 
-检查配置差异、全局工具限制和安装路径，再按现有流程启用候选配置。操作者入口需要原生 `sessions_spawn`。全局工具策略若已使用显式许可名单，确认该入口及 CMO 编辑工具也受允许。CMO 本体仍独立约束工作区、模型和工具面。
+检查配置差异、全局工具限制和安装路径，再按现有流程启用候选配置。如果保留独立 owner 入口，核对原生 `sessions_spawn` 可用。全局工具策略若已使用显式许可名单，确认获授权频道可用两个 CMO 专用工具，CMO agent 可用编辑工具。CMO 本体独立约束工作区、模型和工具面。
 
 ## 委派与调度
 

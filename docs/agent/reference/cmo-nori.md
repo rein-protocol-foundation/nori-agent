@@ -1,9 +1,9 @@
 # CMO Nori 技术设计
 
 ### 身份与入口
-由宿主配置程序增量注册 OpenClaw 命名 agent `cmo-nori`，工作区只包含公开资料与编辑说明。两个获授权的 Slack 频道通过专用委派工具启动 CMO。插件从入站消息识别频道和操作者，向 Slack 核实当前成员关系，固定目标为 `cmo-nori`。保留单独配置的原生 owner 委派入口。部署者创建以同一 CMO 身份执行的隔离 cron 作业。验收将宿主返回的 runId 与同一运行的队列变更、耗时和用量对应起来。
+由宿主配置程序增量注册 OpenClaw 命名 agent `cmo-nori`，工作区只包含公开资料与编辑说明。两个获授权的 Slack 频道通过 `rein_cmo_delegate` 委派 CMO。插件从原生入站消息识别频道和操作者，向 Slack 核实工作区与当前成员关系，再通过 OpenClaw 的 `runtime.subagent.run` 启动固定的 `cmo-nori` 目标。会话使用独立的只读工作区沙箱。Slack 收到提交回执，运行的启动和完成以 SQLite 记录为准。相同入站运行重复提交同一任务会复用已有记录。独立配置的 owner 入口沿用原生 `sessions_spawn`。部署者创建以同一 CMO 身份执行的隔离 cron 作业。验收将宿主返回的 runId 与同一运行的队列变更、耗时和用量对应起来。
 
-CMO 通过专用结构化工具读写稿件。主机保存凭证，agent 无通用 shell 和文件写入权限。监管工具从受信上下文解析获授权的 agent，主机 CLI 从系统身份识别操作者。每次纠正绑定当前版本并记录理由。撤销监管绑定后复测操作。共用登录的管理看板提供只读报告。
+CMO 通过专用结构化工具读写稿件。主机保存凭证，agent 无通用 shell 和文件写入权限。Slack 监管工具 `rein_cmo_supervise` 在每次读取、纠稿或暂停前重新检查频道成员资格。独立监管绑定从受信上下文解析获授权的 agent，主机 CLI 从系统身份识别操作者。每次纠正绑定当前版本并记录理由。撤销监管绑定后复测操作。共用登录的管理看板提供只读报告。
 
 ### 输入与发行
 路线图引用的 public-clis/twitter-cli 现重定向至 [jackwener/twitter-cli](https://github.com/jackwener/twitter-cli)。离线兼容范围为其 JSON v1 成功信封。把正文作为资料，按帖子 ID 去重，批次与游标一并提交。引用上下文不全时先存线索，取得原文后再归因。
