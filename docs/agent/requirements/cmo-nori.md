@@ -18,3 +18,6 @@ MVP 对人工通过 twitter-cli 采集的批次进行小时扫描、每周选题
 
 ### 首周编辑任务
 首个实验面向正在设计审批流程的开发者，使用已公开的治理演练案例 4。编辑授权该来源后，CMO 可以从“第一次写入发生在何时”切入。例如：“In a governance rehearsal, Nori drafted a proposal without writing a record. After confirmation, it saved one proposal and the team checked it through channel history. Where would your workflow put that first write?” 编辑附上案例链接并核对最终长度。24 小时记录可用浏览数，七天后记录与审批设计有关的实际问题，周评据此决定是否制作下一篇代码示例。[公开演练记录](../../archive/agent/governance-acceptance-2026-09-28.md#case-verdicts)
+
+### 生产运营入口
+基金会的私有 Slack 频道 `#nori-development` 和 `#nori-marketing` 是首批运营入口。两个频道的当前成员均可委派 CMO、检查进展、按版本纠稿和暂停。Slack 成员退出频道后，再次调用应立即拒绝；验证成员关系的请求失败时保留原稿和运行状态。营销频道沿用既有频道能力，新增的委派权限只面向 CMO。实际发送继续由 OCI 编辑终端执行。
