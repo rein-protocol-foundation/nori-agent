@@ -1,0 +1,84 @@
+import { approveDraft, authorizedSources, createDraft, draftHistory, editDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
+import { importPosts, reviewLead, viewLead } from './leads.mjs';
+import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
+import { dueMetrics, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
+import { requireValue, text, transaction, withStore } from './state.mjs';
+
+export { createPublicationCoordinator } from './publication.mjs';
+
+function status(db, at) {
+  const connection = 'connection_pending';
+  if (!db) return {
+    connection, accountId: null, paused: false, pauseReason: null,
+    drafts: [], leads: [], scans: [], runs: [], metrics: [], dueMetrics: [], weekly: [], audit: [],
+    authorizedSources: [], lastSuccessAt: null,
+  };
+  const { accountId, pauseReason } = settings(db);
+  return {
+    connection, accountId, paused: Boolean(pauseReason), pauseReason,
+    drafts: db.prepare('SELECT id FROM drafts ORDER BY updatedAt DESC, rowid DESC LIMIT 100').all()
+      .map(({ id }) => viewDraft(db, id, at)),
+    leads: db.prepare('SELECT * FROM leads ORDER BY importedAt DESC, rowid DESC LIMIT 100').all().map(viewLead),
+    scans: db.prepare('SELECT accountId, source, cursor, importedAt FROM scans ORDER BY importedAt DESC, rowid DESC LIMIT 100').all(),
+    ...reportingStatus(db),
+    dueMetrics: dueMetrics(db, at),
+    authorizedSources: authorizedSources(db, at),
+    audit: db.prepare('SELECT * FROM audit ORDER BY sequence DESC LIMIT 100').all(),
+  };
+}
+
+export function readStatus(dbPath, { now = () => new Date() } = {}) {
+  return withStore(dbPath, true, db => db
+    ? transaction(db, false, () => status(db, now().toISOString()))
+    : status(null));
+}
+
+const cmo = ['cmo'];
+const supervisor = ['supervisor'];
+const editorial = ['cmo', 'supervisor'];
+const reads = {
+  status: { roles: editorial, fn: (db, args, id, at) => status(db, at) },
+  get_draft: { roles: editorial, fn: (db, args, id, at) => {
+    requireValue(db, 'draft_not_found');
+    return viewDraft(db, args.draftId, at);
+  } },
+  get_publication: { roles: [], fn: getPublication },
+  draft_history: { roles: editorial, fn: (db, args) => { requireValue(db, 'draft_not_found'); return draftHistory(db, args); } },
+  due_metrics: { roles: cmo, fn: (db, args, id, at) => db ? dueMetrics(db, at) : [] },
+};
+
+const writes = {
+  set_account:      { roles: [], fn: setAccount },
+  approve_source:   { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, false) },
+  revoke_source:    { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, true) },
+  import_posts:     { roles: [], fn: importPosts },
+  review_lead:      { roles: cmo, fn: reviewLead },
+  create_draft:     { roles: cmo, fn: createDraft },
+  update_draft:     { roles: cmo, fn: editDraft },
+  correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
+  approve_draft:    { roles: [], fn: approveDraft },
+  pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },
+  resume:           { roles: [], fn: (db, args, id, at) => setPause(db, args, id, at, false) },
+  publish_due:      { roles: [], fn: checkPublication },
+  record_manual_receipt: { roles: [], fn: recordManualReceipt },
+  reconcile_publication: { roles: [], fn: reconcilePublication },
+  start_run:        { roles: cmo, fn: startRun },
+  finish_run:       { roles: cmo, fn: (db, args, id, at, actor) => finishRun(db, args, id, at, actor.role === 'operator') },
+  recover_runs:     { roles: [], fn: recoverRuns },
+  record_metric:    { roles: [], fn: recordMetric },
+  weekly_review:    { roles: cmo, fn: weeklyReview },
+};
+
+export function runAction(dbPath, action, args, actor, { now = () => new Date() } = {}) {
+  const readOnly = Object.hasOwn(reads, action);
+  const actions = readOnly ? reads : writes;
+  requireValue(Object.hasOwn(actions, action), 'unknown_action');
+  const { fn, roles } = actions[action];
+  requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
+  const id = text(actor.id, 'actor ID', 150);
+  requireValue(args && typeof args === 'object' && !Array.isArray(args), 'invalid_input', 'args must be an object');
+  const at = now().toISOString();
+  return withStore(dbPath, readOnly, db => db
+    ? transaction(db, !readOnly, () => fn(db, args, id, at, actor))
+    : fn(null, args, id, at, actor));
+}
