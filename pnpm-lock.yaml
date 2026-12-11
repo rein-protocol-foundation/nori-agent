@@ -259,6 +259,12 @@ importers:
         specifier: link:../../vendor/openclaw
         version: link:../../vendor/openclaw
 
+  plugins/rein-querit-search:
+    devDependencies:
+      openclaw:
+        specifier: link:../../vendor/openclaw
+        version: link:../../vendor/openclaw
+
   plugins/rein-reply-presentation:
     dependencies:
       '@rein-protocol/reply-presentation':

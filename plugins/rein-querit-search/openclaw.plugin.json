@@ -1,0 +1,37 @@
+{
+  "id": "rein-querit-search",
+  "name": "Nori Querit web search",
+  "description": "Registers Querit Search as a native web_search provider (provider id \"querit\").",
+  "categories": ["web"],
+  "activation": { "onStartup": false },
+  "setup": {
+    "providers": [{ "id": "querit", "envVars": ["QUERIT_API_KEY"] }]
+  },
+  "uiHints": {
+    "webSearch.apiKey": {
+      "label": "Querit API Key",
+      "help": "Querit Search API key (fallback: QUERIT_API_KEY env var).",
+      "sensitive": true,
+      "placeholder": "querit-sk-..."
+    },
+    "webSearch.baseUrl": {
+      "label": "Querit API Base URL",
+      "help": "Optional https base URL override. /v1/search is appended when missing."
+    }
+  },
+  "contracts": { "webSearchProviders": ["querit"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "webSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": { "type": ["string", "object"] },
+          "baseUrl": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -384,6 +384,9 @@ test('development-channel prompt describes direct host work, not a sandbox-only 
   const dev = await runtime.beforePromptBuild({}, source({ sessionKey: 'agent:main:slack:channel:cdev0001:thread:1.2', chatId: 'CDEV0001' }));
   assert.match(dev.prependContext, /may use host tools \(exec, read, write, edit, apply_patch, process\) directly/);
   assert.match(dev.prependContext, /gh creates pull requests/);
+  assert.match(dev.prependContext, /Hand repository work to Codex ACP by default/);
+  assert.match(dev.prependContext, /every tool call here resends its full context/);
+  assert.match(dev.prependContext, /Dispatch: .* Follow up: .* Report: /);
   assert.match(dev.prependContext, /Do not merge, deploy or print credentials/);
   assert.doesNotMatch(dev.prependContext, /Use rein_continuation write_development_file for project files/);
   const primary = await runtime.beforePromptBuild({}, source({}));
@@ -474,6 +477,10 @@ test('only a current private development member can bind and launch credentialed
     const spawn = { toolName: 'sessions_spawn', params: { runtime: 'acp', agentId: 'codex', task: 'work' } };
     const route = await runtime.beforeToolCall(spawn, ctx);
     assert.equal(route.params.agentId, dev ? 'codex-development' : 'codex');
+    assert.equal(route.params.streamTo, dev ? undefined : 'parent');
+    // Owner decision 2026-12-09: delegation is guided by the prompt and skills; repository commands are not refused.
+    for (const command of ['git clone fixture', 'git -C fixture commit -m update', 'git push', 'gh pr create'])
+      assert.equal(await runtime.beforeToolCall({ toolName: 'exec', params: { command } }, ctx), undefined, command);
     assert.equal(route.params.cwd, dev ? target.cwd : config.cwd);
     if (!dev) assert.equal((await runtime.beforeToolCall({ ...spawn, params: { ...spawn.params, agentId: 'codex-development' } }, ctx)).block, true);
     member = false;
