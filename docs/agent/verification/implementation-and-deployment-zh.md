@@ -6,6 +6,8 @@
 
 本地测试覆盖插件访问真实 SQLite、伪终端操作、并发投递、重启恢复和看板登录。OCI 已准备独立系统用户、Chrome、固定版 twitter-cli 0.9.0 和 SSH 隧道桌面。操作者已登录。前台 twitter-cli 核实 @reinfoundation，读回既有帖子的作者和正文，队列已绑定数字账号。生产 Nori 已加入新建的私有营销频道。运行时激活、频道权限及新发帖回执仍待验收。[验收记录](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
 
+OCI 上的固定版网关已验证从两个真实 Slack 频道及 SSH 沙箱生成的候选配置。本地固定版网关使用成员专用委派工具启动了独立 CMO。暂停与新运行、稿件写入在同一数据库事务中互斥，监管纠正和在途结算仍可完成。
+
 ## 2026-12-08（PST）· 默认联网搜索改为 Querit
 
 负责人 Claude Opus 5.5，PR #410。负责人要求：在 OCI 上配置 Querit Search API key，接入 Querit 并设为默认搜索方式，再在 Slack 中测试。详见 [Querit web search](../reference/querit-web-search.md)。
