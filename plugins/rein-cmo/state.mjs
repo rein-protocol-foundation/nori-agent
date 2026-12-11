@@ -1,4 +1,4 @@
-import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -71,14 +71,45 @@ export function transaction(db, write, handler) {
   }
 }
 
-export function withStore(path, readOnly, handler) {
-  if (!readOnly) {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    try {
-      closeSync(openSync(path, 'wx', 0o600));
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
+function databaseGroup() {
+  const id = process.env.NORI_CMO_DB_GROUP_ID;
+  if (id == null) return null;
+  requireValue(/^[1-9]\d{0,9}$/.test(id) && Number(id) < 4_294_967_295,
+    'invalid_state_group', 'NORI_CMO_DB_GROUP_ID must be the dedicated numeric operations group ID');
+  return Number(id);
+}
+
+function checkGroupDirectory(path, groupId) {
+  const directory = lstatSync(dirname(path), { throwIfNoEntry: false });
+  requireValue(directory?.isDirectory() && directory.gid === groupId && (directory.mode & 0o3777) === 0o2770,
+    'invalid_state_directory', 'The CMO database directory must be owned by the configured group with mode 2770');
+}
+
+function createStateFile(path, groupId) {
+  let fd;
+  try {
+    fd = openSync(path, 'wx', groupId == null ? 0o600 : 0o660);
+  } catch (error) {
+    if (error.code === 'EEXIST') return;
+    throw error;
+  }
+  try {
+    if (groupId != null) {
+      const info = fstatSync(fd);
+      requireValue(info.gid === groupId, 'invalid_state_group', 'The database did not inherit the operations group');
+      if ((info.mode & 0o777) !== 0o660) fchmodSync(fd, 0o660);
     }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function withStore(path, readOnly, handler) {
+  const groupId = databaseGroup();
+  if (!readOnly) {
+    if (groupId == null) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    else checkGroupDirectory(path, groupId);
+    createStateFile(path, groupId);
   }
   let info;
   try {
@@ -87,9 +118,11 @@ export function withStore(path, readOnly, handler) {
     if (readOnly && error.code === 'ENOENT') return handler(null);
     throw error;
   }
-  if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o037) !== 0) {
-    throw new CmoError('invalid_state_file', 'The CMO database must be a private regular file');
-  }
+  if (groupId != null && readOnly) checkGroupDirectory(path, groupId);
+  const allowedPermissions = groupId == null ? (info.mode & 0o037) === 0
+    : info.gid === groupId && (info.mode & 0o777) === 0o660;
+  requireValue(info.isFile() && info.nlink === 1 && allowedPermissions,
+    'invalid_state_file', 'The CMO database must be a private regular file or use its configured operations group');
   const db = new DatabaseSync(path, { readOnly });
   try {
     db.exec('PRAGMA busy_timeout = 5000');

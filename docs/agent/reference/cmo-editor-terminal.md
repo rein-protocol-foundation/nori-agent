@@ -1,6 +1,23 @@
 # CMO Nori 编辑终端
 
-编辑终端与 CMO SQLite 队列在同一台主机上运行。账号管理员授权的编辑使用独立的系统登录和专用 Chromium 或 Chrome 配置，在图形浏览器里只登录基金会的 X 账号。网关、定时作业及看板服务使用各自的系统身份，保持与编辑的浏览器目录隔离。使用主机已有的文件授权让编辑可写运营库及其 SQLite 附属文件。 [部署与回滚](cmo-nori-deployment.md)
+编辑终端与 CMO SQLite 队列在同一台 OCI 主机上运行。账号管理员授权的编辑使用独立的系统登录和专用 Chromium 或 Chrome 配置，在图形浏览器里只登录基金会的 X 账号。网关、定时作业及看板服务使用各自的系统身份，保持与编辑的浏览器目录隔离。 [部署与回滚](cmo-nori-deployment.md)
+
+## 配置运营库权限
+
+默认模式下，新库以 `0600` 创建。服务与编辑使用不同的 Linux 系统账号时，建立专用运营组，只把网关写服务和获授权的编辑加入组。这些账号都能写队列和 SQLite journal，组成员资格属于运营授权。
+
+在可信父目录内，由系统管理员预先创建运营库目录并将其设为 `2770`，所属组设为专用运营组。setgid 位使新数据库和 SQLite 附属文件继承该组。网关写进程与编辑终端均设置 `NORI_CMO_DB_GROUP_ID` 为该组的十进制 GID，并使用 `umask 007`。数据库以 `0660` 创建，SQLite journal 沿用组写权限。已有库应在暂停发行并停止队列写进程后调整所属组和模式，保留 SQLite 附属文件和发布记录。
+
+看板账号通过 Linux 文件 ACL 获得只读权限。为该账号授予运营目录 `r-x`，并设置相同的默认 ACL，使新建文件继承访问权限。已有数据库单独授予该账号 `r--`。看板服务也设置 `NORI_CMO_DB_GROUP_ID`，使用只读数据库连接。看板账号保持在运营写组之外。下例使用管理员已在 OCI 建好的系统账号和组。
+
+```sh
+sudo install -d -m 2770 -o NORI_WRITER -g NORI_OPERATIONS_GROUP /var/lib/nori-cmo
+sudo setfacl -m u:NORI_DASHBOARD:r-x,d:u:NORI_DASHBOARD:r-x /var/lib/nori-cmo
+sudo setfacl -m u:NORI_DASHBOARD:r-- /var/lib/nori-cmo/state.sqlite
+getent group NORI_OPERATIONS_GROUP
+```
+
+首次建库前配置目录 ACL，建库后核对数据库和已有附属文件的 GID 与访问模式。分别以网关系统身份和编辑系统身份在独立合成库里验证写入与 journal 权限，再以看板身份核对读取。系统服务更新组成员后重新启动相关服务，编辑重新登录使组授权生效。
 
 ## 准备终端
 
@@ -8,6 +25,7 @@
 
 ```sh
 export NORI_CMO_DB='/absolute/path/to/cmo.sqlite'
+export NORI_CMO_DB_GROUP_ID='OPERATIONS_GROUP_NUMERIC_GID'
 export NORI_CMO_TWITTER_BIN='/absolute/path/to/twitter'
 export NORI_CMO_EDITOR_CHROMIUM_DIR='/absolute/path/to/editor-chromium-data'
 export NORI_CMO_EDITOR_CHROME_PROFILE='Default'
