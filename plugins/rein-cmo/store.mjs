@@ -54,7 +54,7 @@ const writes = {
   import_posts:     { roles: [], fn: importPosts },
   review_lead:      { roles: cmo, fn: reviewLead },
   create_draft:     { roles: cmo, fn: createDraft },
-  update_draft:     { roles: cmo, fn: editDraft },
+  update_draft:     { roles: cmo, fn: (db, args, id, at) => editDraft(db, args, id, at) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
   pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },

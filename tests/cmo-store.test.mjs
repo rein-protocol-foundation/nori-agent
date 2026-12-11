@@ -124,6 +124,18 @@ test('editorial approval follows the draft version and ordinary callers cannot i
   assert.equal(act('status').audit.find(event => event.action === 'correct_draft').actor, SUPERVISOR.id);
 });
 
+test('an editorial revision preserves sensitive review and records the editing action', t => {
+  const { act } = fixture(t);
+  const draft = act('create_draft', { kind: 'original', ...draftArgs, sensitive: true }, CMO);
+  const revision = { draftId: draft.id, expectedVersion: 1, body: 'Refined evidence', reason: 'Clarified the result' };
+  assert.throws(() => act('update_draft', { ...revision, sensitive: false }, CMO), { code: 'sensitive_review' });
+  const updated = act('update_draft', revision, CMO);
+  assert.equal(updated.version, 2);
+  assert.equal(updated.sensitive, true);
+  const [audit] = act('status').audit;
+  assert.deepEqual([audit.actor, audit.action, audit.version], [CMO.id, 'update_draft', 2]);
+});
+
 test('manual replies require proof of the exact parent, account and edition and preserve unknown metrics', t => {
   const { act, path, at, now } = fixture(t);
   ready(act);
