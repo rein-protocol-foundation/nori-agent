@@ -11,7 +11,7 @@ export const escapeHtml = (value) =>
 
 // Native links preserve upstream frame-ancestors policies and session UX. Do not
 // embed, patch, or combine the Control UIs or their private session stores.
-export function homePage(instances) {
+export function homePage(instances, cmoEnabled = false) {
   const unified = instances.length === 1;
   const links = unified
     ? '<a href="/dashboard">打开 Nori <span aria-hidden="true">↗</span></a>'
@@ -21,7 +21,7 @@ export function homePage(instances) {
         `<a href="/dashboard?instance=${encodeURIComponent(instance.id)}">${escapeHtml(instance.label)} <span aria-hidden="true">↗</span></a>`,
     )
     .join("");
-  return home.replace("{{INSTANCE_LINKS}}", links).replace(
+  return home.replace("{{INSTANCE_LINKS}}", links + (cmoEnabled ? '<a href="/_dashboard/cmo">CMO 运营</a>' : "")).replace(
     "{{AGENT_DESCRIPTION}}",
     unified ? "统一管理智能体、渠道消息与网页对话。" : "管理智能体、渠道消息与网页对话。",
   );

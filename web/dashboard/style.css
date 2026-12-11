@@ -322,3 +322,13 @@ footer span:last-child {
   outline: 3px solid #d7ecaa;
   outline-offset: 4px;
 }
+
+.cmo-report { padding-block: 36px; }
+.cmo-report h1 { font-size: clamp(2rem, 5vw, 3.5rem); margin-block: 24px; }
+.cmo-report h2 { font-size: 1.4rem; margin: 32px 0 12px; }
+.cmo-report a { color: inherit; }
+.cmo-report .scroll { overflow-x: auto; }
+.cmo-report table { border-collapse: collapse; width: 100%; background: #faf9f4; }
+.cmo-report td, .cmo-report th { text-align: start; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.cmo-report th { color: var(--muted); white-space: nowrap; }
+.cmo-report td { overflow-wrap: anywhere; min-width: 5rem; }
