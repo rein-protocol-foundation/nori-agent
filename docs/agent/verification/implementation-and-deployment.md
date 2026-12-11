@@ -4,7 +4,7 @@
 
 Owner Codex. Five design reviews covered account scope, delegation, operator supervision, publication recovery and the editorial desktop. The chosen production layout keeps the browser, foreground twitter-cli and authoritative SQLite queue on OCI. The authenticated admin dashboard reads operational reports.
 
-Local tests exercised the plugin against SQLite, the foreground terminal in a pseudoterminal, concurrency, restart recovery and dashboard authentication. OCI desktop provisioning installed Chrome, a dedicated editor login and pinned twitter-cli 0.9.0. The remote desktop uses an SSH tunnel. Browser login belongs to the operator. Production rollout still requires native CI, supervision bindings, account identity readback and a verified Foundation post. [Acceptance record](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
+Local tests exercised the plugin against SQLite, the foreground terminal in a pseudoterminal, concurrency, restart recovery and dashboard authentication. OCI desktop provisioning installed Chrome, a dedicated editor login and pinned twitter-cli 0.9.0. The remote desktop uses an SSH tunnel. The operator logged in. Foreground twitter-cli verified @reinfoundation, read an existing post and bound the queue to the verified numeric account. The production Nori app joined the new private marketing channel. Runtime activation, channel authority and a newly published Foundation post still need acceptance. [Acceptance record](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
 
 ## December 8, 2026 (PST) · Querit becomes the default web search provider
 

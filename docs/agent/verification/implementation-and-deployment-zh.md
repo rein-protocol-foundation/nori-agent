@@ -4,7 +4,7 @@
 
 负责人 Codex。五轮设计评审核对了账号范围、原生委派、运营监督、投递恢复及编辑桌面。生产方案在 OCI 同机保留专用浏览器、前台 twitter-cli 和权威 SQLite 队列，管理看板读取运营报告。
 
-本地测试覆盖插件访问真实 SQLite、伪终端操作、并发投递、重启恢复和看板登录。OCI 已准备独立系统用户、Chrome、固定版 twitter-cli 0.9.0 和 SSH 隧道桌面。由操作者在远端浏览器登录 X。上线验收还需原生 CI、监督身份绑定、账号 ID 回读及基金会首篇发布回执。[验收记录](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
+本地测试覆盖插件访问真实 SQLite、伪终端操作、并发投递、重启恢复和看板登录。OCI 已准备独立系统用户、Chrome、固定版 twitter-cli 0.9.0 和 SSH 隧道桌面。操作者已登录。前台 twitter-cli 核实 @reinfoundation，读回既有帖子的作者和正文，队列已绑定数字账号。生产 Nori 已加入新建的私有营销频道。运行时激活、频道权限及新发帖回执仍待验收。[验收记录](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
 
 ## 2026-12-08（PST）· 默认联网搜索改为 Querit
 
