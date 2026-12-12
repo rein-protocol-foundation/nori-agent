@@ -117,11 +117,34 @@ export default {
       const authority = api.runtime.sandbox?.resolveWorkspaceAuthority({ config, agentId: CMO_ID, sessionKey });
       return authority?.sandboxed === true && authority.workspaceAccess === 'ro';
     };
-    const runtime = createEditorialRuntime({ currentConfig, memberWorkerSandboxed, runAction, warn: message => api.logger.warn(message) });
+    const runtime = createEditorialRuntime({ currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    let recoveryTimer;
+    let recovering = false;
+    async function checkInterruptedReturns() {
+      if (recovering) return;
+      recovering = true;
+      try { await runtime.recoverReturns(); }
+      catch { api.logger.warn('CMO could not reconcile interrupted thread returns.'); }
+      finally { recovering = false; }
+    }
+    api.registerService?.({
+      id: 'rein-cmo-thread-returns',
+      start() {
+        recoveryTimer = setInterval(checkInterruptedReturns, 60000);
+        recoveryTimer.unref();
+        void checkInterruptedReturns();
+      },
+      stop() { clearInterval(recoveryTimer); },
+    });
     api.on('before_tool_call', runtime.beforeToolCall, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('subagent_spawned', runtime.subagentSpawned);
     api.on('before_agent_run', runtime.beforeAgentRun, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
+    api.on('reply_dispatch', runtime.replyDispatch, { eligibleDispatchKinds: ['agent'] });
+    api.on('reply_payload_sending', runtime.finalPayload);
+    api.on('message_sending', runtime.messageSending);
+    api.on('message_sent', runtime.messageSent);
     api.on('llm_output', runtime.llmOutput);
+    api.on('before_prompt_build', runtime.returnPrompt);
     const unsubscribe = api.runtime.events.onAgentEvent(runtime.executionSettled);
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(unsubscribe);
     else api.lifecycle.registerRuntimeLifecycle({ id: PLUGIN_ID, dispose: unsubscribe });
@@ -140,7 +163,7 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Start a private CMO Nori editorial task on behalf of a current member of a configured Slack channel. Returns the OpenClaw run receipt. Publishing still requires the operator workflow.',
+          description: 'Use for social media on any platform: 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false, required: ['task'],
             properties: { task: { type: 'string', minLength: 1, maxLength: 8000 } },
@@ -159,7 +182,7 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Inspect editorial state (status), correct a specific draft by expected version and reason (correct_draft), or pause publishing with a reason (pause).',
+      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. Look up draft IDs and versions internally; report the change or blocker in ordinary language.',
       select: ctx => runtime.supervisorCandidate(ctx)
         ? { actions: supervisionActions, authorize: runtime.supervisorCaller }
         : undefined,

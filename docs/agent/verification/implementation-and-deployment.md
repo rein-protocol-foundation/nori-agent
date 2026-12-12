@@ -1,5 +1,13 @@
 # Nori-Agent development, verification and deployment record
 
+## 2026-12-11 (PST) · R28
+
+Main delegates social writing, campaigns and performance reviews to CMO. Queue, progress and correction requests use supervision. The main bootstrap has 19,592 characters against a limit of 20,000. Existing Slack channel prompts migrate in place. OpenClaw 2026.11.13 with synthetic Slack and model inputs returned a single saved draft in the initiating thread and read the queue without starting a second worker. Live Slack and Gemini require separate acceptance.
+
+With a shortened wait in a temporary test copy, the same native gateway returned the draft to the originating simulated Slack thread after timeout. The dashboard distinguishes handoff to Main, host delivery, a Slack receipt and an unconfirmed send.
+
+Known risk. A reworded retry in the same Main run reuses the assignment. If Slack redelivers the same message in a new Main run, OpenClaw 2026.11.13 may lack the identifiers needed to match it to the original assignment. That redelivery can create a second draft. Check the originating thread and editorial queue before retrying an ambiguous request.
+
 ## December 11, 2026 (PST) · R28 offline X status
 
 Owner Codex. The account status, editor and supervisor tool results, discovery instructions and dashboard now distinguish a configured account from a live login check. Upgrade steps cover existing workspace instructions and installed cron jobs. Production verification is pending.

@@ -24,6 +24,9 @@ const states = {
   account_not_bound: '尚未绑定账号', attended_access: '账号已绑定，由编辑在终端操作', paused: '已暂停', expired: '已过期', sensitive_review: '敏感内容待审',
   source_invalid: '来源授权无效', lead_not_ready: '线索待核实', retry_later: '等待重试时间',
   success: '成功', failed: '失败', running: '运行中', interrupted: '已中断',
+  foreground: '等待编辑结果', foreground_untracked: '等待本轮结果', waiting: '等待回到原线程',
+  returned_to_main: '已交给 Main', sending: '正在回报', slack_confirmed: '已取得 Slack 消息回执', host_delivered: '宿主已确认送达',
+  unconfirmed: '请核对原线程', original_session_unavailable: '原会话已不可用', authority_unavailable: '频道权限不可用',
   needs_context: '缺少上下文', needs_project: '待关联项目', skipped: '已跳过', ready: '已关联项目',
 };
 function stateLabel(value) {
@@ -47,8 +50,8 @@ export function cmoPage(report, now = Date.now()) {
       [m.postId, m.window, localTime(m.sampledAt), m.impressions, m.engagements, m.clicks, m.substantiveReplies])),
     table('待采样', ['帖子 ID', '缺失窗口', '发布时间'], (report.dueMetrics ?? []).map(m =>
       [m.postId, m.window, localTime(m.publishedAt)])),
-    table('运行与异常', ['任务', '开始时间', '运行毫秒', '结果', '异常', '输入 token', '其中缓存', '输出 token'], report.runs.map(r =>
-      [r.job, localTime(r.startedAt), r.durationMs, stateLabel(r.outcome), r.errorCode, r.usage?.input, r.usage?.cached, r.usage?.output])),
+    table('运行与异常', ['任务', '开始时间', '运行毫秒', '结果', '频道回报', '异常', '输入 token', '其中缓存', '输出 token'], report.runs.map(r =>
+      [r.job, localTime(r.startedAt), r.durationMs, stateLabel(r.outcome), stateLabel(r.returnState) ?? '—', r.errorCode, r.usage?.input, r.usage?.cached, r.usage?.output])),
     table('每周运营实验', ['周', '已核验发布', '上轮结果', '实验', '假设', '成功指标', '证据'], report.weekly.map(w =>
       [w.week, w.verified, w.previousOutcome, w.experiment, w.hypothesis, w.successMeasure, w.evidence])),
     table('监督记录', ['时间', '操作者', '操作', '对象', '原因'], (report.audit ?? []).map(a =>

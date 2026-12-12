@@ -1,3 +1,4 @@
+import { returnStates } from './thread-returns.mjs';
 import { audit, count, digitalId, HOUR, monday, requireValue, text, timestamp } from './state.mjs';
 
 const WINDOWS = { '24h': 24 * HOUR, '7d': 7 * 24 * HOUR };
@@ -183,6 +184,8 @@ export function weeklyReview(db, args, actor, at) {
 
 export function reportingStatus(db) {
   const runs = db.prepare('SELECT * FROM runs ORDER BY startedAt DESC, rowid DESC LIMIT 100').all().map(runView);
+  const deliveries = returnStates(db);
+  for (const run of runs) if (deliveries.has(run.runId)) run.returnState = deliveries.get(run.runId);
   const metrics = db.prepare('SELECT * FROM metrics ORDER BY sampledAt DESC, rowid DESC LIMIT 200').all().map(metricView);
   const weekly = db.prepare('SELECT * FROM weekly ORDER BY week DESC LIMIT 20').all()
     .map(({ report, ...fields }) => ({ ...fields, ...JSON.parse(report) }));

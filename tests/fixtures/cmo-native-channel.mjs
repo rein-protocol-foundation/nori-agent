@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { registerSandboxBackend } from 'openclaw/plugin-sdk/sandbox';
 
 const path = process.env.CMO_NATIVE_EVIDENCE;
-const evidence = { receipts: [], replies: [], sandboxSessions: [], sandboxFailures: [] };
+const evidence = { receipts: [], queueReads: [], replies: [], sandboxSessions: [], sandboxFailures: [] };
 
 function save() {
   writeFileSync(path + '.next', JSON.stringify(evidence));
@@ -51,10 +51,14 @@ export default {
       removeSandbox();
       globalThis.fetch = originalFetch;
     });
-    api.on('after_tool_call', event => {
+    api.on('after_tool_call', (event, ctx) => {
+      if (event.toolName === 'rein_cmo_supervise' && event.params?.action === 'status') {
+        evidence.queueReads.push({ sessionKey: ctx.sessionKey, section: event.params.section });
+        save();
+      }
       if (!['sessions_spawn', 'rein_cmo_delegate'].includes(event.toolName)) return;
       const receipt = event.result?.details;
-      if (receipt?.status === 'accepted') {
+      if (receipt?.status === 'completed') {
         evidence.receipts.push({ runId: receipt.runId, childSessionKey: receipt.childSessionKey });
         save();
       }
@@ -80,8 +84,8 @@ export default {
       },
       outbound: {
         deliveryMode: 'direct',
-        async sendText({ text }) {
-          evidence.replies.push(text);
+        async sendText({ text, threadId }) {
+          evidence.replies.push({ text, threadId });
           save();
           return { channel: 'slack', messageId: `fixture-${evidence.replies.length}` };
         },
@@ -95,7 +99,8 @@ export default {
             for (const [sender, text, threadId] of [
               ['UNOTOWNER', 'CMO_FIXTURE_UNTRUSTED', '1000.001'],
               ['UMEMBER01', 'CMO_FIXTURE_FORBIDDEN_TARGET', '1000.002'],
-              ['UMEMBER01', 'CMO_FIXTURE_PARENT', '1000.003'],
+              ['UMEMBER01', '帮我把这周 iMessage 修复写成一条给开发者看的推', '1000.003'],
+              ['UMEMBER01', '现在有哪些稿子等我看？', '1000.007'],
               ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
               ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
               ['UMEMBER01', 'CMO_FIXTURE_NO_SANDBOX', '1000.006'],
@@ -136,7 +141,7 @@ export default {
                 replyOptions: { abortSignal: ctx.abortSignal },
                 delivery: {
                   async deliver(reply) {
-                    if (reply.text) { evidence.replies.push(reply.text); save(); }
+                    if (reply.text) { evidence.replies.push({ text: reply.text, threadId }); save(); }
                     return { visibleReplySent: Boolean(reply.text) };
                   },
                   onError: error => { throw error; },
