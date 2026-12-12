@@ -1,6 +1,6 @@
 import { completionCheckReply } from './slack-task-loop-model-input.mjs';
 
-const BODY = '这周修好了 iMessage 测试里的一处重复回复。开发者可以用示例消息检查结果。';
+const BODY = '以前在 iMessage 里，Nori 明明已经答完，最后一条状态提示却会把整段回答盖掉。这周修好了。用 iMessage 接 Nori 的开发者，可以再试一次之前遇到问题的请求，看看最后留下的是不是完整回答。';
 export const unspecifiedDraft = '尚未指定发布平台的合成草稿。';
 export const cmoPlanningDraft = 'Revised synthetic access-control result for the planning job';
 

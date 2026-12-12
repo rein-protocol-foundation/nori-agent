@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · 2026-12-11 PST
+
+The local gateway fixture replays an addressed Slack writing brief with connector attribution, saves one reader-facing iMessage draft, and returns its copy. The model is scripted. This change also puts draft topics before blockers and limits diagnostics in the delegating turn while the child is pending. Production acceptance is outstanding.
+
 ## December 11, 2026 (PST) · R28 publication authorization
 
 CMO can save copy when a member leaves the destination open. The queue records whether the original member request specified X. An ambiguous or pre-upgrade draft needs a configured owner’s agreement to publish that edition on X. The attended terminal checks the decision when preparing to send. A correction requires fresh agreement. The previous acceptance draft and its two editions remain in the production queue.

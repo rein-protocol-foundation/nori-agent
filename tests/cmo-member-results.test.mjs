@@ -45,3 +45,15 @@ test('both the writing receipt and queue view explain the outstanding owner deci
     assert.doesNotMatch(message, /internal-id|ownerConfirmationRequired/);
   }
 });
+
+test('a pending assignment promises a thread return only when registered', () => {
+  assert.match(delegateText({ status: 'accepted', followup: 'on_settlement' }), /自动发回本线程/);
+  assert.doesNotMatch(delegateText({ status: 'accepted', followup: 'unavailable' }), /自动/);
+});
+
+test('queue topics and member decisions precede source details', () => {
+  const other = { ...row, body: '第二份稿件。完整正文。', status: 'editorial_review' };
+  const text = supervisionText('status', {}, { drafts: [row, other] }, {});
+  assert.ok(text.indexOf('第二份稿件') < text.indexOf(row.sourceUrl));
+  assert.match(text, /第二份稿件（待审）。请审阅正文/);
+});

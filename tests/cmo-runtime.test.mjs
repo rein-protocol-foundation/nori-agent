@@ -368,7 +368,9 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
     action: 'create_draft', kind: 'original', sourceUrl: 'https://public.example.invalid/mvp',
     body: 'Initial review', audience: 'Developers', cta: 'Check the fixture',
   });
-  const control = supervise.create(context);
+  const reviewRun = 'review-current-draft';
+  await act({}, { ...source, runId: reviewRun });
+  const control = supervise.create({ ...context, runId: reviewRun });
   const selection = await control.execute('prepare', { action: 'prepare_correction' });
   assert.ok(selection.content[0].text.includes('Initial review'));
   assert.ok(!selection.content[0].text.includes(draft.id));
@@ -539,6 +541,10 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const nextTool = await inbound('next-request', '1000.020', '1000.010');
   const { details: next } = await nextTool.execute('later', { task: '再起草一条活动通知' });
   assert.equal(next.followup, 'on_settlement');
+  const sameTurn = harness.tools.get(SUPERVISOR_TOOL).create({ ...context, runId: 'next-request' });
+  for (const action of ['status', 'draft_history']) {
+    await assert.rejects(sameTurn.execute('inspect', { action }), /仍在处理/);
+  }
   assert.equal(wakes.length, 0);
   settle();
   settle();

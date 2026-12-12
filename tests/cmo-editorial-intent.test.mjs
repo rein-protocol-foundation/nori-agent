@@ -80,12 +80,12 @@ test('a fresh mixed request delegates once with its authenticated text, without 
 });
 
 test('only an explicit X writing brief attests the platform', () => {
-  for (const text of ['帮我把这周 iMessage 修复写成一条给开发者看的推', '写一条推文', '帮我把 https://github.com/example/project/pull/9 写成一条推',
+  for (const text of ['推', '推文', '发推', 'tweet', 'X 帖子', '<@UFIXTUREBOT> 帮我把这周 iMessage 修复写成一条给开发者看的推\n*Sent using* <@UFIXTUREAPP|ChatGPT>', '帮我把这周 iMessage 修复写成一条给开发者看的推', '写一条推文', '帮我把 https://github.com/example/project/pull/9 写成一条推',
     '把 <https://github.com/org/pr/9|查看 PR> 改写成一条推文',
     '请在 X 上发一条动态', 'Draft an X post about the update', 'Turn the release notes into a tweet']) {
     assert.equal(requestsXCopy(text), true, text);
   }
-  for (const text of [undefined, '帮我写一条动态', '消息来源 https://x.com/test', '写点东西 https://x.com/status/123', '发条动态 <https://x.com/post/1|发推文>', '请写一条动态，参考这条推',
+  for (const text of [undefined, '<@UFIXTUREBOT> 发个动态\n*Sent using* <@UFIXTUREAPP|发推>', '帮我写一条动态', '消息来源 https://x.com/test', '写点东西 https://x.com/status/123', '发条动态 <https://x.com/post/1|发推文>', '请写一条动态，参考这条推',
     '不要发到 X', '请帮忙解读「帮我写条推」', 'Draft an X post or a LinkedIn post',
     'Write a Mastodon post about Twitter', '把宽泛的内容改得更接近示例：“发一条推”', 'What is ready for X?']) {
     assert.equal(requestsXCopy(text), false, text);
