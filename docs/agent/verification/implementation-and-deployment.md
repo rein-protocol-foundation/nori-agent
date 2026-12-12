@@ -2,7 +2,9 @@
 
 ## 2026-12-11 (PST) · R28
 
-R28 Main Nori editorial handoffs. The main workspace instructions and scoped tool descriptions route natural-language editorial work to CMO. Main checks the existing assignment and reports outcomes in plain language, retaining receipt and draft details internally. Scaffold and eight CMO runtime checks passed. Live routing and reply delivery remain unverified for this change.
+Main delegates social writing, campaigns and performance reviews to CMO. Queue, progress and correction requests use supervision. The main bootstrap has 19,592 characters against a limit of 20,000. Existing Slack channel prompts migrate in place. OpenClaw 2026.11.13 with synthetic Slack and model inputs returned a single saved draft in the initiating thread and read the queue without starting a second worker. Live Slack and Gemini require separate acceptance.
+
+With a shortened wait in a temporary test copy, the same native gateway returned the draft to the originating simulated Slack thread after timeout. The dashboard distinguishes handoff to Main, host delivery, a Slack receipt and an unconfirmed send.
 
 ## December 11, 2026 (PST) · R28 CMO Nori
 

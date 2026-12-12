@@ -192,19 +192,28 @@ try {
     stored = readStatus(settings.dbPath);
     if (receipt && stored.runs.some(run => run.runId === receipt.runId && run.outcome === 'success') &&
         !existsSync(superviseSignal)) writeFileSync(superviseSignal, 'send', { mode: 0o600 });
-    if (stored.paused && evidence.replies?.some(reply => reply.includes('CMO_PAUSED_REQUEST_DENIED'))) break;
+    if (stored.paused && evidence.replies?.some(reply => reply.text.includes('CMO_PAUSED_REQUEST_DENIED'))) break;
     await delay(100);
   }
   assert.equal(evidence?.receipts?.length, 1, 'Exactly the current Slack member should receive a native run receipt.');
   const [receipt] = evidence.receipts;
   assert.match(receipt.childSessionKey, /^agent:cmo-nori:subagent:/);
   assert.ok(evidence.sandboxSessions.includes(receipt.childSessionKey), 'The delegated CMO run did not provision its native sandbox.');
-  assert.ok(evidence.replies.some(reply => reply.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
-  assert.ok(evidence.replies.some(reply => reply.includes('CMO_OPERATOR_ACCEPTED')), 'The Slack agent did not relay the delegation receipt.');
-  assert.ok(evidence.replies.some(reply => reply.includes('CMO_WRONG_TARGET_DENIED')), 'The marketing channel could target another agent.');
-  assert.ok(evidence.replies.some(reply => reply.includes('CMO_SUPERVISION_PAUSED')), 'The ordinary Slack member could not pause through native tools.');
+  assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
+  const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
+  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['推文写好了，已经存进待审队列。\n\n' + cmoFixtureDraft],
+    'Main must return one final reply containing the saved full draft to the requesting thread.');
+  assert.deepEqual(evidence.queueReads, [{
+    sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.007', section: 'drafts',
+  }]);
+  assert.deepEqual(evidence.replies.filter(reply => reply.threadId === '1000.007').map(reply => reply.text.trim()),
+    ['有一条推文等你看。' + cmoFixtureDraft]);
+  assert.equal(stored.runs.filter(run => run.job === 'delegation').length, 1,
+    'Queue inspection must use supervision without launching a worker.');
+  assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_WRONG_TARGET_DENIED')), 'The marketing channel could target another agent.');
+  assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_SUPERVISION_PAUSED')), 'The ordinary Slack member could not pause through native tools.');
   assert.ok(stored.audit.some(item => item.action === 'pause' && item.actor === 'slack:TFIXTURE1:UMEMBER01'));
-  assert.ok(evidence.replies.some(reply => reply.includes('CMO_PAUSED_REQUEST_DENIED')), 'Pause did not block a new member task.');
+  assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_PAUSED_REQUEST_DENIED')), 'Pause did not block a new member task.');
   const marketing = rpc('tools.effective', { agentId: 'main', sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.002' });
   assert.ok(!marketing.groups.some(group => group.tools.some(tool => tool.id === 'sessions_spawn')));
   runAction(settings.dbPath, 'resume', { reason: 'Continue fixture with authoritative scheduled planning' },
@@ -246,7 +255,7 @@ try {
     if (modelError) throw modelError;
     evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
     assert.ok(!evidence.error, evidence.error);
-    if (evidence.sandboxFailures?.length && evidence.replies.some(reply => reply.includes('CMO_SANDBOX_FAILURE_PROBE_SUBMITTED'))) break;
+    if (evidence.sandboxFailures?.length && evidence.replies.some(reply => reply.text.includes('CMO_SANDBOX_FAILURE_PROBE_SUBMITTED'))) break;
     await delay(50);
   } while (Date.now() < sandboxDeadline);
   const [failedSandbox] = evidence.sandboxFailures;
@@ -258,7 +267,7 @@ try {
   const afterSandboxFailure = readStatus(settings.dbPath);
   assert.equal(afterSandboxFailure.drafts.length, 1);
   assert.ok(!afterSandboxFailure.runs.some(run => run.runId === failedRunId && run.outcome === 'success'));
-  console.log('Verified native member delegation, pause, sandbox failure, scheduled planning, draft editions, and usage.');
+  console.log('Verified one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, draft editions, and usage.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);
   throw error;

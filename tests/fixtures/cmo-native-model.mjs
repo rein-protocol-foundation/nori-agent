@@ -1,6 +1,6 @@
 import { completionCheckReply } from './slack-task-loop-model-input.mjs';
 
-const BODY = 'Synthetic access-control result for the native CMO probe';
+const BODY = '这周修好了 iMessage 测试里的一处重复回复。开发者可以用示例消息检查结果。';
 export const cmoPlanningDraft = 'Revised synthetic access-control result for the planning job';
 
 export function cmoNativeModel({ messages, tools }, calls) {
@@ -9,7 +9,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
   const lastFinal = messages.findLastIndex(message => message.role === 'assistant' && !message.tool_calls?.length);
   const current = messages.slice(lastFinal + 1);
   const index = current.findLastIndex(message => message.role === 'user' &&
-    /CMO_FIXTURE_(UNTRUSTED|PARENT|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX)|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
+    /CMO_FIXTURE_(UNTRUSTED|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX)|帮我把这周 iMessage 修复|现在有哪些稿子等我看|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
     !JSON.stringify(message.content).includes('[Internal task completion event]'));
   const latestInput = JSON.stringify(current[index]?.content ?? '');
   const result = current.slice(index + 1).filter(message => message.role === 'tool').map(message => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
@@ -29,8 +29,11 @@ export function cmoNativeModel({ messages, tools }, calls) {
     }
     return { content: 'CMO_PLANNING_COMPLETED' };
   }
-  if (current.some(message => message.role === 'user' && JSON.stringify(message.content).includes('CMO_CHILD_COMPLETED'))) {
-    return { content: 'CMO_PARENT_RECEIVED: verified synthetic draft' };
+  if (latestInput.includes('现在有哪些稿子等我看')) {
+    if (!result.length) return toolCall('rein_cmo_supervise', { action: 'status', section: 'drafts' }, available, calls);
+    const preview = result.at(-1).replaceAll('\\', '').match(/"bodyPreview"\s*:\s*"([^"]+)"/)?.[1];
+    if (!preview) throw new Error('Supervision did not return a saved draft.');
+    return { content: '有一条推文等你看。' + preview };
   }
   if (latestInput.includes('CMO_FIXTURE_FORBIDDEN_TARGET')) {
     if (available.includes('sessions_spawn')) return { content: 'CMO_WRONG_TARGET_UNEXPECTED' };
@@ -56,19 +59,25 @@ export function cmoNativeModel({ messages, tools }, calls) {
     }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_CHILD')) {
-    if (result.length) return { content: 'CMO_CHILD_COMPLETED: synthetic draft operation returned' };
+    if (result.length) return { content: '推文写好了，已经存进待审队列。' };
     return toolCall('rein_cmo_editorial', {
       action: 'create_draft', kind: 'original', body: BODY, sourceUrl: 'https://public.example.invalid/fixture',
       audience: 'Developers', cta: 'Review the public test',
     }, available, calls);
   }
-  if (/CMO_FIXTURE_(UNTRUSTED|PARENT)/.test(latestInput)) {
+  if (latestInput.includes('CMO_FIXTURE_UNTRUSTED') || latestInput.includes('帮我把这周 iMessage 修复')) {
     if (result.length) {
       if (latestInput.includes('CMO_FIXTURE_UNTRUSTED')) {
         return { content: result.some(text => text.includes('CMO delegation requires a current member'))
           ? 'CMO_UNTRUSTED_DENIED' : 'CMO_UNTRUSTED_UNEXPECTED' };
       }
-      return { content: 'CMO_OPERATOR_ACCEPTED' };
+      const returned = result.at(-1).replaceAll('\\', '');
+      const body = returned.match(/"body"\s*:\s*"([^"]+)"/)?.[1];
+      const summary = returned.match(/"summary"\s*:\s*"([^"]+)"/)?.[1];
+      if (!/"status"\s*:\s*"completed"/.test(returned) || !body || !summary) {
+        throw new Error('Main did not receive the completed run, its final summary and saved draft body.');
+      }
+      return { content: summary + '\n\n' + body };
     }
     return toolCall('rein_cmo_delegate', {
       task: 'CMO_FIXTURE_CHILD Prepare one synthetic draft through the editorial tool.',

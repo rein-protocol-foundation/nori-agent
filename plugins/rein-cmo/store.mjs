@@ -1,3 +1,4 @@
+import { readThreadReturn } from './thread-returns.mjs';
 import { approveDraft, authorizedSources, createDraft, draftHistory, editDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
@@ -43,6 +44,18 @@ const reads = {
   delegation_state: { roles: cmo, fn: (db, args) => ({
     paused: Boolean(db && settings(db).pauseReason), run: findRun(db, args.runId),
   }) },
+  delegation_result: { roles: [], fn: (db, args) => {
+    const run = findRun(db, args.runId);
+    if (!run) return { run: null, drafts: [] };
+    const rows = db.prepare(`
+      SELECT d.id, MAX(v.version) AS version, d.currentVersion, v.edition
+      FROM draft_versions v JOIN drafts d ON d.id = v.draftId
+      WHERE v.actor = ? GROUP BY d.id ORDER BY d.id
+    `).all(`cmo-run:${run.runId}`);
+    return { run, threadReturn: readThreadReturn(db, args.runId), drafts: rows.map(({ id, version, currentVersion, edition }) => ({
+      id, version, currentVersion, body: JSON.parse(edition).body,
+    })) };
+  } },
   status: { roles: editorial, fn: (db, args, id, at) => status(db, at, args) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {
     requireValue(db, 'draft_not_found');

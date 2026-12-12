@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { withStore } from '../plugins/rein-cmo/state.mjs';
 import plugin from '../plugins/rein-cmo/index.mjs';
 import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, readCronBindings } from '../plugins/rein-cmo/runtime.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
@@ -38,24 +39,25 @@ function hostConfig(settings) {
   }, settings);
 }
 
-function register(config, { launch = () => assert.fail('Unexpected native launch') } = {}) {
+function register(config, { launch = () => assert.fail('Unexpected native launch'), waitForRun, system, session } = {}) {
   const hooks = new Map();
   const tools = new Map();
-  let terminal;
+  let terminal, service;
   const { config: pluginConfig } = config.plugins.entries[PLUGIN_ID];
   plugin.register({
     config, pluginConfig, lifecycle: { onDispose() {} },
     logger: { warn: message => assert.fail(message) },
     runtime: { config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
-      subagent: { run: launch },
+      subagent: { run: launch, waitForRun }, system, agent: { session },
       sandbox: { resolveWorkspaceAuthority: ({ config, agentId }) => ({
         sandboxed: config.agents.entries[agentId].sandbox?.mode === 'all',
         workspaceAccess: config.agents.entries[agentId].sandbox?.workspaceAccess,
       }) } },
     on: (name, callback) => hooks.set(name, callback),
+    registerService: value => { service = value; },
     registerTool: (registration, { names: [name] }) => tools.set(name, registration),
   });
-  return { hooks, tools, terminal };
+  return { hooks, tools, terminal, get service() { return service; } };
 }
 
 function trustedUser(binding) {
@@ -302,6 +304,13 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
   assert.deepEqual(channels[memberChannel.channelId].tools.allow, ['automations', DELEGATE_TOOL, SUPERVISOR_TOOL]);
   assert.deepEqual(channels[memberChannel.channelId].toolsBySender['id:USPECIFIC1'].allow,
     ['automations', DELEGATE_TOOL, SUPERVISOR_TOOL]);
+  const priorConfig = structuredClone(config);
+  const priorRule = priorConfig.channels.slack.accounts.operations.channels[memberChannel.channelId];
+  priorRule.systemPrompt = 'Keep this channel guidance.\n\nFor CMO Nori editorial requests in this channel, call rein_cmo_delegate with the specific task. An accepted receipt confirms submission. Use rein_cmo_supervise to inspect results, correct a draft by version, or pause editorial work.';
+  const upgraded = configureCmo(priorConfig, settings);
+  assert.equal(upgraded.channels.slack.accounts.operations.channels[memberChannel.channelId].systemPrompt,
+    'Keep this channel guidance.\n\n' + channels[memberChannel.channelId].systemPrompt);
+  assert.deepEqual(configureCmo(upgraded, settings), upgraded);
   assert.deepEqual(config.agents.entries[CMO_ID].tools.sandbox.tools.allow, [EDITORIAL_TOOL]);
   assert.deepEqual(configureCmo(config, settings), config);
   assert.deepEqual(config.agents.entries.main.subagents.allowAgents, ['editor']);
@@ -367,7 +376,13 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
     status: 'already_submitted', outcome: 'running', runId: accepted.runId, childSessionKey: accepted.childSessionKey,
   });
   assert.equal(readStatus(settings.dbPath).runs[0].actor, 'slack:TSYNTHETIC1:UMEMBER1234');
-  await assert.rejects(delegateTool.execute('while-paused', { task: 'New task when paused' }), /CMO is paused/);
+  const { details: rephrased } = await delegateTool.execute('retry-with-new-wording', { task: 'Check progress on the same request' });
+  assert.equal(rephrased.runId, accepted.runId);
+  assert.equal(readStatus(settings.dbPath).runs.length, 1);
+  const nextTurn = { ...context, runId: 'new-request-while-paused' };
+  await act({}, { ...source, runId: nextTurn.runId });
+  await assert.rejects(tools.get(DELEGATE_TOOL).create(nextTurn).execute('while-paused',
+    { task: 'New task when paused' }), /CMO is paused/);
 
   state.members = [];
   await assert.rejects(delegateTool.execute('after-leaving', { task: task.task }), /current member/);
@@ -410,6 +425,148 @@ test('Slack workspace, API and native requester mismatches fail closed without a
   assert.equal(spawn(task, trustedUser(delegate)).params.agentId, CMO_ID);
 });
 
+
+test('member result returns only this run’s saved editions; a timeout wakes the original top-level Slack thread once', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  const { context, source } = memberContexts();
+  context.deliveryContext = { channel: 'slack', accountId: source.accountId, to: source.chatId };
+  const target = {};
+  let child, finishInline = true, saveDraft = true;
+  const wakes = [];
+  const waiting = Promise.withResolvers();
+  const sdk = {
+    launch: async request => {
+      child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey, assertInvocationCurrent() {} };
+      await harness.hooks.get('before_agent_run')({}, child);
+      const tool = harness.tools.get(EDITORIAL_TOOL).create(child);
+      if (!saveDraft) await tool.execute('review', { action: 'status' });
+      else await tool.execute('draft', { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/change',
+        body: '完整稿件'.repeat(120), audience: '开发者', cta: '查看修复' });
+      return { runId: child.runId, sessionKey: child.sessionKey };
+    },
+    waitForRun: async ({ runId, timeoutMs }) => {
+      assert.equal(runId, child.runId);
+      assert.ok(timeoutMs <= 90000);
+      if (!finishInline) return { status: 'timeout' };
+      settle();
+      await new Promise(resolve => setImmediate(resolve));
+      return { status: 'ok', endedAt: Date.now(), terminalReply: { disposition: 'visible', text: '已写好。' } };
+    },
+    session: { listSessionEntries: () => [{ sessionKey: source.sessionKey,
+      entry: { sessionId: source.sessionId, lifecycleRevision: 'revision' } }] },
+    system: {
+      captureSessionEventTarget: async (agentId, sessionKey) => {
+        assert.equal(agentId, 'main');
+        assert.equal(sessionKey, source.sessionKey);
+        return target;
+      },
+      enqueueSessionEvent(message, options) {
+        wakes.push({ message, options });
+        if (wakes.length > 1) harness.hooks.get('before_prompt_build')({ currentUserMessage: message },
+          { ...source, inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } });
+        return { settled: waiting.promise };
+      },
+    },
+  };
+  const harness = register(config, sdk);
+  function settle() {
+    harness.terminal({ stream: 'lifecycle', runId: child.runId, agentId: CMO_ID,
+      sessionKey: child.sessionKey, data: { phase: 'end', executionSettled: true } });
+  }
+  async function inbound(runId, messageId, threadId) {
+    const current = { ...source, runId };
+    harness.hooks.get('reply_dispatch')({ runId, sessionKey: source.sessionKey,
+      ctx: { Provider: 'slack', Surface: 'slack', GroupSpace: memberChannel.workspaceId, InboundEventKind: 'user_request',
+        AccountId: source.accountId, NativeChannelId: source.chatId, SenderId: source.senderId, MessageSid: messageId,
+        MessageThreadId: threadId } });
+    await harness.hooks.get('before_agent_run')({}, current);
+    return harness.tools.get(DELEGATE_TOOL).create({ ...context, runId });
+  }
+  const tool = await inbound(source.runId, '1000.010');
+  const { details: first } = await tool.execute('inline', { task: '帮我写条推' });
+  assert.equal(first.status, 'completed');
+  assert.equal(first.summary, '已写好。');
+  assert.equal(first.drafts.length, 1);
+  assert.equal(first.drafts[0].body, '完整稿件'.repeat(120));
+  assert.equal(wakes.length, 0);
+  const duplicate = await inbound('main-retried', '1000.010');
+  const repeated = await duplicate.execute('retry', { task: '换一种说法交代同一件事' });
+  assert.deepEqual(repeated.details, first);
+  assert.equal(readStatus(settings.dbPath).drafts.length, 1);
+
+  const sentContext = { channelId: 'slack', sessionKey: source.sessionKey, accountId: source.accountId, runId: source.runId };
+  harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack', sessionKey: source.sessionKey,
+    runId: source.runId, payload: { text: '写好了。' } }, sentContext);
+  harness.terminal({ stream: 'lifecycle', runId: source.runId, agentId: source.agentId, sessionKey: source.sessionKey,
+    data: { phase: 'error', executionSettled: true } });
+  const returnState = runId => readStatus(settings.dbPath).runs.find(run => run.runId === runId).returnState;
+  assert.equal(returnState(first.runId), 'unconfirmed');
+  const sent = { success: true, messageId: '1000.018', content: '写好了。', runId: source.runId,
+    to: 'channel:' + source.chatId + ':thread:1000.010' };
+  const observeSent = harness.hooks.get('message_sent');
+  observeSent({ ...sent, to: 'channel:' + source.chatId }, sentContext);
+  observeSent({ ...sent, runId: 'wrong-run' }, sentContext);
+  observeSent({ ...sent, content: '先等等。' }, sentContext);
+  assert.equal(returnState(first.runId), 'unconfirmed');
+  observeSent(sent, sentContext);
+  assert.equal(returnState(first.runId), 'slack_confirmed');
+
+  saveDraft = false;
+  const campaign = await (await inbound('campaign', '1000.019', '1000.010')).execute('strategy', { task: '写领英选题' });
+  const campaignRetry = await (await inbound('campaign-retry', '1000.019', '1000.010'))
+    .execute('again', { task: '同一条领英内容策划' });
+  assert.deepEqual(campaign.details.drafts, []);
+  assert.deepEqual(campaignRetry.details, campaign.details);
+  assert.equal(campaignRetry.details.summary, '已写好。');
+  saveDraft = true;
+  finishInline = false;
+  const nextTool = await inbound('next-request', '1000.020', '1000.010');
+  const { details: next } = await nextTool.execute('later', { task: '再起草一条活动通知' });
+  assert.equal(next.followup, 'on_settlement');
+  assert.equal(wakes.length, 0);
+  settle();
+  settle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(wakes.length, 1);
+  const [{ message, options }] = wakes;
+  assert.equal(options.expectedTarget, target);
+  assert.equal(options.deliveryContext.threadId, '1000.010');
+  assert.equal(options.deliveryContext.to, 'channel:' + source.chatId);
+  const internal = { ...source, inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } };
+  const prompt = harness.hooks.get('before_prompt_build');
+  assert.equal(prompt({ currentUserMessage: message }, source), undefined);
+  assert.equal(prompt({ currentUserMessage: message }, { ...internal, sessionId: 'changed' }), undefined);
+  assert.deepEqual(prompt({ currentUserMessage: message }, internal).toolsAllow, []);
+  assert.match(prompt({ currentUserMessage: message }, internal).prependContext, /完整稿件/);
+  assert.ok(!prompt({ currentUserMessage: message }, internal).prependContext.includes(first.drafts[0].id));
+  assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === next.runId).returnState, 'sending');
+  waiting.resolve({ status: 'completed', delivered: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === next.runId).returnState, 'host_delivered');
+
+  // Simulate an interrupted previous process before enqueue versus after a possible send.
+  withStore(settings.dbPath, false, db => db.exec(`UPDATE thread_returns SET bootId = 'previous',
+    state = CASE WHEN state = 'host_delivered' THEN 'waiting' ELSE 'sending' END`));
+  harness.service.start();
+  t.after(() => harness.service.stop());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(wakes.length, 2);
+  assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === first.runId).returnState, 'unconfirmed');
+  assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === next.runId).returnState, 'host_delivered');
+  // Main may have sent before the restart; mark the result unconfirmed without another send.
+  harness.service.stop();
+  withStore(settings.dbPath, false, db => {
+    db.prepare("UPDATE thread_returns SET bootId='previous', state='returned_to_main' WHERE runId=?").run(first.runId);
+    db.prepare("UPDATE thread_returns SET bootId='previous', state='waiting', ownerSessionId='stale' WHERE runId=?").run(next.runId);
+  });
+  harness.service.start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(wakes.length, 2);
+  assert.equal(returnState(first.runId), 'unconfirmed');
+  assert.equal(returnState(next.runId), 'original_session_unavailable');
+});
 
 test('disabled or omitted CMO adds no generic Slack delegation capability', t => {
   const settings = { ...fixture(t), slackMemberChannels: [memberChannel], sandbox: { backend: 'ssh' } };

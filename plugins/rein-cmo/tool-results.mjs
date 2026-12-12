@@ -39,7 +39,7 @@ const sections = {
   drafts: draftSummary,
   leads: row => leadSummary(row),
   scans: row => ({ ...pick(row, ['accountId', 'importedAt']), source: clip(row.source), hasCursor: Boolean(row.cursor) }),
-  runs: row => pick(row, ['runId', 'job', 'outcome', 'startedAt', 'finishedAt', 'durationMs', 'errorCode', 'usage']),
+  runs: row => pick(row, ['runId', 'job', 'outcome', 'startedAt', 'finishedAt', 'durationMs', 'errorCode', 'usage', 'returnState']),
   metrics: row => ({ ...row, source: clip(row.source) }),
   weekly: weeklySummary,
   authorizedSources: row => ({
