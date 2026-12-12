@@ -6,6 +6,8 @@ Owner: Codex. The previous Slack acceptance found four differences between the m
 
 The final Slack reply now carries the saved copy and credits from the editorial queue. The intent parser recognizes the observed Slack footer. A missing draft receives one correction while the original invocation is current or an explicit failure in the original thread. Native call IDs count requests per route. Historical token totals stay available, with historical runs lacking per-call evidence shown separately.
 
+English and Chinese member replies use the request language for queue status, attribution labels and retry guidance. The original draft text is preserved. The return record keeps the language for recovery after restart.
+
 Local checks passed on the pinned gateway with synthetic accounts. The full suite passed 2,381 tests and skipped 33. Production acceptance requires a separately authorized write and queue query after rollout. Verify the shared history limit of five and compare each request with the router ledger.
 
 ## December 12, 2026 (PST) · Shared Slack history set to five

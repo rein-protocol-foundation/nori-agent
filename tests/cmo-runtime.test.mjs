@@ -527,12 +527,12 @@ test('member result returns only this run’s saved editions; a timeout wakes th
     harness.terminal({ stream: 'lifecycle', runId: child.runId, agentId: CMO_ID,
       sessionKey: child.sessionKey, data: { phase: 'end', executionSettled: true } });
   }
-  async function inbound(runId, messageId, threadId) {
+  async function inbound(runId, messageId, threadId, memberText) {
     const current = { ...source, runId };
     harness.hooks.get('reply_dispatch')({ runId, sessionKey: source.sessionKey,
       ctx: { Provider: 'slack', Surface: 'slack', GroupSpace: memberChannel.workspaceId, InboundEventKind: 'user_request',
         AccountId: source.accountId, NativeChannelId: source.chatId, SenderId: source.senderId, MessageSid: messageId,
-        MessageThreadId: threadId } });
+        MessageThreadId: threadId, CommandBody: memberText } });
     await harness.hooks.get('before_agent_run')({}, current);
     return harness.tools.get(DELEGATE_TOOL).create({ ...context, runId });
   }
@@ -565,6 +565,14 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   observeSent(sent, sentContext);
   assert.equal(returnState(first.runId), 'slack_confirmed');
 
+  const lookup = { ...context, runId: 'english-queue' };
+  await inbound(lookup.runId, '1000.021', '1000.010', 'Which drafts need my review?');
+  const queueText = await harness.tools.get(SUPERVISOR_TOOL).create(lookup).execute('read', { action: 'status' });
+  const englishFinal = harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    sessionKey: source.sessionKey, runId: lookup.runId, payload: { text: 'One draft.' } }, { ...sentContext, runId: lookup.runId });
+  assert.equal(englishFinal.payload.text, queueText.content[0].text);
+  assert.match(englishFinal.payload.text, /Drafts in the queue[\s\S]*Co-author: CMO Nori/);
+
   saveDraft = false;
   const campaign = await (await inbound('campaign', '1000.019', '1000.010')).execute('strategy', { task: '写领英选题' });
   const campaignRetry = await (await inbound('campaign-retry', '1000.019', '1000.010'))
@@ -574,7 +582,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   assert.equal(campaignRetry.details.summary, '已写好。');
   saveDraft = true;
   finishInline = false;
-  const nextTool = await inbound('next-request', '1000.020', '1000.010');
+  const nextTool = await inbound('next-request', '1000.020', '1000.010', 'Please write a tweet.');
   const { details: next } = await nextTool.execute('later', { task: '再起草一条活动通知' });
   assert.equal(next.followup, 'on_settlement');
   const sameTurn = harness.tools.get(SUPERVISOR_TOOL).create({ ...context, runId: 'next-request' });
@@ -600,7 +608,8 @@ test('member result returns only this run’s saved editions; a timeout wakes th
     runId: internal.runId, payload: { text: '稿子已保存。' } };
   const sendWake = harness.hooks.get('reply_payload_sending');
   assert.equal(sendWake({ ...wakePayload, runId: 'unrelated' }, { ...sentContext, runId: 'unrelated' }), undefined);
-  assert.match(sendWake(wakePayload, sentContext).payload.text, /发起人：.+共同作者：CMO Nori.+使用模型：/);
+  assert.match(sendWake(wakePayload, sentContext).payload.text, /^Draft saved\.[\s\S]+Requested by .+Co-author: CMO Nori.+Model:/);
+  assert.equal(withStore(settings.dbPath, true, db => db.prepare('SELECT language FROM cmo_reply_languages WHERE runId=?').get(next.runId)).language, 'en');
   assert.ok(!prompt({ currentUserMessage: message }, internal).prependContext.includes(first.drafts[0].id));
   assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === next.runId).returnState, 'sending');
   waiting.resolve({ status: 'completed', delivered: true });

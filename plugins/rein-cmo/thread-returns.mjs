@@ -17,10 +17,14 @@ const observationSchema = `CREATE TABLE IF NOT EXISTS cmo_return_observations (
 ) STRICT`;
 const hasObservations = db => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cmo_return_observations'").get();
 
-export function prepareReturn(dbPath, runId, source, route, workspaceId, entry, captured) {
+export function prepareReturn(dbPath, runId, source, route, workspaceId, entry, captured, language) {
   return withStore(dbPath, false, db => transaction(db, true, () => {
     db.exec(schema);
     db.exec(observationSchema);
+    if (language) {
+      db.exec('CREATE TABLE IF NOT EXISTS cmo_reply_languages (runId TEXT PRIMARY KEY, language TEXT NOT NULL) STRICT');
+      db.prepare('INSERT OR IGNORE INTO cmo_reply_languages VALUES (?,?)').run(runId, language);
+    }
     db.prepare('INSERT OR IGNORE INTO cmo_return_observations (runId,createdAt) VALUES (?,?)')
       .run(runId, new Date().toISOString());
     db.prepare(`INSERT INTO thread_returns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
@@ -57,11 +61,13 @@ export function saveReturnSummary(dbPath, runId, summary) {
 export function interruptedReturns(dbPath, afterRunId, overdueBefore) {
   return withStore(dbPath, true, db => {
     if (!db?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='thread_returns'").get()) return [];
+    const withLanguage = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='cmo_reply_languages'").get();
     const withObservation = hasObservations(db);
     const started = withObservation ? 'COALESCE(r.startedAt, o.createdAt, t.changedAt)' : 'COALESCE(r.startedAt, t.changedAt)';
     const closeInspection = withObservation ? `o.condition IN ('active','unknown','paused','blocked') AND
       t.state IN ('slack_confirmed','host_delivered','continued')` : '0';
-    return db.prepare(`SELECT t.*, ${started} AS startedAt, (${closeInspection}) AS closeInspection FROM thread_returns t LEFT JOIN runs r ON r.runId=t.runId
+    return db.prepare(`SELECT t.*, ${withLanguage ? 'l.language' : 'NULL'} AS replyLanguage, ${started} AS startedAt, (${closeInspection}) AS closeInspection FROM thread_returns t LEFT JOIN runs r ON r.runId=t.runId
+      ${withLanguage ? 'LEFT JOIN cmo_reply_languages l ON l.runId=t.runId' : ''}
       ${withObservation ? 'LEFT JOIN cmo_return_observations o ON o.runId=t.runId' : ''}
       WHERE t.runId > ? AND ((${closeInspection}) OR t.state = 'waiting' OR (bootId <> ? AND t.state IN ('foreground','foreground_untracked','returned_to_main','sending'))
         OR (${started} <= ? AND t.state IN ('unconfirmed','foreground','foreground_untracked','returned_to_main','sending')))

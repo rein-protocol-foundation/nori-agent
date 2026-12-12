@@ -134,10 +134,9 @@ function toolRegistration({ name, label, description, select }) {
               observed.set(scope, raw.drafts.slice(offset, offset + (args.section ? 5 : 2))
                 .map(({ id, version, body }) => ({ id, version, body })));
             }
-            const text = supervisionText(action, args, raw, result);
-            if (action === 'status' && (!args.section || args.section === 'drafts') && raw.drafts?.length) {
-              capability.rememberMemberReply?.(ctx, text);
-            }
+            const render = language => supervisionText(action, args, raw, result, language);
+            const queue = action === 'status' && (!args.section || args.section === 'drafts') && raw.drafts?.length;
+            const text = queue ? capability.rememberMemberReply(ctx, render) : render();
             return { content: [{ type: 'text', text }], details: result };
           }
           return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
@@ -210,8 +209,9 @@ export default {
     else api.lifecycle.registerRuntimeLifecycle({ id: PLUGIN_ID, dispose: unsubscribe });
 
     function memberDelegateResult(ctx, result) {
-      const text = delegateText(result);
-      if (result.drafts?.length || result.errorCode === 'draft_not_saved') runtime.rememberMemberReply(ctx, text);
+      const render = language => delegateText(result, language);
+      const text = result.drafts?.length || result.errorCode === 'draft_not_saved'
+        ? runtime.rememberMemberReply(ctx, render) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
     api.registerTool(toolRegistration({

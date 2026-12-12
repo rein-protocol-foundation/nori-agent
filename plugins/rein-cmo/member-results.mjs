@@ -9,25 +9,46 @@ const states = {
   needs_context: '缺少上下文', needs_project: '待关联项目', skipped: '已跳过', ready: '已关联',
 };
 
-const confirmationNotice = '发布前需要账号所有者确认发到哪个平台，以及要发的正文。';
+const englishStates = {
+  published: 'published', scheduled: 'scheduled', editorial_review: 'awaiting review',
+  ready_to_publish: 'ready to publish', manual_publish: 'awaiting manual publication',
+  sensitive_review: 'needs a sensitivity review', platform_confirmation_required: 'awaiting platform confirmation',
+  expired: 'expired', account_not_bound: 'no account connected', paused: 'paused',
+  reconcile_pending: 'delivery needs verification', lead_not_ready: 'source needs checking', retry_later: 'awaiting retry',
+};
+const confirmation = language => language === 'en'
+  ? 'Before publication, the account owner needs to confirm the platform and the final text.'
+  : '发布前需要账号所有者确认发到哪个平台，以及要发的正文。';
 
-function draft(row) {
-  return [states[row.status], row.body, row.sourceUrl, row.publishedUrl, !['published', 'reconcile_pending'].includes(row.status) && row.ownerConfirmationRequired && confirmationNotice].filter(Boolean).join('\n');
+export function replyLanguage(text) {
+  if (typeof text !== 'string' || !text) return;
+  const words = text.replace(/<[^>]+>|https?:\/\/\S+|"[^"\n]*"|“[^”]*”|「[^」]*」/gu, '').trim();
+  if (/\p{Script=Han}/u.test(words)) return 'zh';
+  if (/[A-Za-z]/u.test(words)) return 'en';
 }
 
-export function delegateText(result) {
-  if (result.status === 'needs_input') return '还需要补充资料。' + result.question;
-  if (result.errorCode === 'supplement_exhausted') return '补充资料后仍需编辑判断。' + result.question;
-  if (result.errorCode === 'supplement_no_draft_change') return '已经补充过一次资料，稿件仍未完成，需要编辑接手。';
+function draft(row, language) {
+  const labels = language === 'en' ? englishStates : states;
+  return [labels[row.status], row.body, row.sourceUrl, row.publishedUrl,
+    !['published', 'reconcile_pending'].includes(row.status) && row.ownerConfirmationRequired && confirmation(language)].filter(Boolean).join('\n');
+}
+
+export function delegateText(result, language = 'zh') {
+  const en = language === 'en';
+  if (result.status === 'needs_input') return (en ? 'I need more information. ' : '还需要补充资料。') + result.question;
+  if (result.errorCode === 'supplement_exhausted') return (en ? 'An editor needs to review this question. ' : '补充资料后仍需编辑判断。') + result.question;
+  if (result.errorCode === 'supplement_no_draft_change') return en ? 'The draft still needs an editor after the follow-up.' : '已经补充过一次资料，稿件仍未完成，需要编辑接手。';
   const saved = result.drafts ?? [];
   if (saved.length) {
-    const copies = saved.map(row => [row.version === row.currentVersion ? row.body : '稿件后来有修改，请查看队列里的最新正文。',
-      row.credits && creditText(row.credits, true)].filter(Boolean).join('\n'));
-    const outcome = result.status === 'completed' ? '稿件已保存。' : '本次工作未全部完成，以下是已保存的稿件。';
-    return [outcome, ...copies, ...(saved.some(row => row.ownerConfirmationRequired) ? [confirmationNotice] : [])].join('\n\n');
+    const revised = en ? 'The draft has changed. See the queue for its latest text.' : '稿件后来有修改，请查看队列里的最新正文。';
+    const copies = saved.map(row => [row.version === row.currentVersion ? row.body : revised,
+      row.credits && creditText(row.credits, true, language)].filter(Boolean).join('\n'));
+    const outcome = result.status === 'completed' ? (en ? 'Draft saved.' : '稿件已保存。')
+      : (en ? 'Part of the assignment is unfinished. These drafts were saved.' : '本次工作未全部完成，以下是已保存的稿件。');
+    return [outcome, ...copies, ...(saved.some(row => row.ownerConfirmationRequired) ? [confirmation(language)] : [])].join('\n\n');
   }
   if (result.errorCode === 'draft_not_saved') {
-    return '起草已经结束，编辑队列里没有这次的草稿。需要重写的话，请在这个线程再发一次写稿要求，带上主题和目标读者。';
+    return en ? 'No draft was saved. To try again, send a writing request in this thread with the topic and intended audience.' : '起草已经结束，编辑队列里没有这次的草稿。需要重写的话，请在这个线程再发一次写稿要求，带上主题和目标读者。';
   }
   if (result.errorCode === 'stalled_editorial_cutoff') return '编辑任务卡住了。我已停止它继续改稿。后台进程是否已经退出还没有确认。';
   if (result.status === 'completed') return result.summary || '编辑工作已结束，本次没有保存新稿。';
@@ -54,7 +75,8 @@ function sectionLine(section, row) {
 }
 
 // Structured tracking data stays in details. Editorial copy is returned verbatim.
-export function supervisionText(action, args, raw, details) {
+export function supervisionText(action, args, raw, details, language = 'zh') {
+  const en = language === 'en';
   if (action === 'pause') return '已暂停运营。';
   if (action === 'correct_draft') return '改稿已保存。\n\n' + draft(raw);
   if (action === 'draft_history') return details.version ? draft(details.version) : '没有找到这份稿件的对应修订。';
@@ -73,43 +95,52 @@ export function supervisionText(action, args, raw, details) {
   const page = section === 'drafts' ? rows.slice(offset, offset + limit) : details.rows;
   const blocks = [];
   if (section === 'drafts' && page.length) {
-    blocks.push('队列里的稿件：');
+    blocks.push(en ? 'Drafts in the queue' : '队列里的稿件：');
     for (const row of page) {
       const opening = row.body.trim().split(/[。！？\n]/u)[0];
       const topic = opening.length > 72 ? opening.slice(0, 72) + '…' : opening;
-      const status = states[row.status] || '待核对';
+      const status = en ? englishStates[row.status] || 'status needs checking' : states[row.status] || '待核对';
+      if (en) {
+        const next = row.status === 'published' ? 'No review needed.' : row.ownerConfirmationRequired
+          ? 'Owner to confirm the platform and text.' : row.status === 'editorial_review' ? 'Please review the text.' : 'Editor to follow up.';
+        blocks.push('• ' + (topic || 'Draft') + ' (' + status + '). ' + next + ' ' + creditText(row.credits, true, language));
+        continue;
+      }
       const next = row.status === 'published' ? '无需审稿' : row.ownerConfirmationRequired
         ? '请所有者确认平台和正文' : row.status === 'editorial_review'
           ? '请审阅正文' : '由编辑跟进';
-      blocks.push('• ' + (topic || '稿件') + '（' + status + '）。' + next + '。' + creditText(row.credits, true));
+      blocks.push('• ' + (topic || '稿件') + '（' + status + '）。' + next + '。' + creditText(row.credits, true, language));
     }
-    blocks.push('稿件正文与发布条件：');
+    blocks.push(en ? 'Draft text and publication details' : '稿件正文与发布条件：');
   }
-  blocks.push(...page.map(row => sectionLine(section, row)));
+  blocks.push(...page.map(row => section === 'drafts' ? draft(row, language) : sectionLine(section, row)));
+  if (!blocks.length && en) blocks.push(rows.length ? 'No entries on this page.' : 'The queue is empty.');
   if (!blocks.length) blocks.push(section === 'drafts' && !rows.length ? '编辑队列里没有稿件。' : '这一页没有记录。');
-  if (offset + limit < rows.length) blocks.push(`还有记录，可以从第 ${offset + limit + 1} 条继续查看。`);
+  if (offset + limit < rows.length) blocks.push(en ? `More entries are available starting at ${offset + limit + 1}.` : `还有记录，可以从第 ${offset + limit + 1} 条继续查看。`);
   if (!args.section && !offset) {
-    const overview = queueOverview(raw);
+    const overview = queueOverview(raw, language);
     if (overview) blocks.unshift(overview);
   }
   return blocks.join('\n\n');
 }
 
 // Summarize the queue and its account in a single status call.
-function queueOverview(raw) {
+function queueOverview(raw, language) {
+  const en = language === 'en';
   const drafts = raw.drafts ?? [];
   const lines = [];
   if (drafts.length) {
     const counts = new Map();
     for (const row of drafts) {
-      const label = states[row.status] ?? '其他状态';
+      const label = en ? englishStates[row.status] ?? 'other' : states[row.status] ?? '其他状态';
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
-    lines.push(`编辑队列最近 ${drafts.length} 份稿件：${[...counts].map(([label, count]) => `${label} ${count}`).join('，')}。`);
+    lines.push(en ? 'Recent drafts: ' + [...counts].map(([label, n]) => n + ' ' + label).join(', ') + '.' : `编辑队列最近 ${drafts.length} 份稿件：${[...counts].map(([label, count]) => `${label} ${count}`).join('，')}。`);
   }
   if ('accountId' in raw) {
-    lines.push(raw.accountId ? '已绑定账号，本次没有检查在线登录。' : '尚未绑定账号。');
-    if (raw.paused) lines.push('运营已暂停。');
+    if (en) lines.push(raw.accountId ? 'Account connected. Login was not checked.' : 'No account connected.');
+    else lines.push(raw.accountId ? '已绑定账号，本次没有检查在线登录。' : '尚未绑定账号。');
+    if (raw.paused) lines.push(en ? 'Operations are paused.' : '运营已暂停。');
   }
   return lines.length ? lines.join('\n') : undefined;
 }

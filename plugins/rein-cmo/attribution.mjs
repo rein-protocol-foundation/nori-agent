@@ -66,11 +66,14 @@ export function draftCredits(db, draftId) {
     coAuthor: origin?.coAuthor ?? (run || first.actor === 'cmo-nori' ? 'CMO Nori' : null), models };
 }
 
-export function creditText(credit, slack = false) {
-  if (!credit) return '署名未记录';
-  let member = credit.initiator ?? '未记录';
+export function creditText(credit, slack = false, language = 'zh') {
+  if (!credit) return language === 'en' ? 'Credits not recorded' : '署名未记录';
+  const unknown = language === 'en' ? 'not recorded' : '未记录';
+  let member = credit.initiator ?? unknown;
   const user = /^slack:[^:]+:([UW][A-Z0-9]+)$/.exec(member)?.[1];
   if (user) member = slack ? '<@' + user + '>' : user;
+  if (language === 'en') return 'Requested by ' + member + ' · Co-author: ' + (credit.coAuthor ?? unknown) +
+    ' · Model: ' + (credit.models.join(', ') || unknown);
   return '发起人：' + member + '；共同作者：' + (credit.coAuthor ?? '未记录') +
     '；使用模型：' + (credit.models.join('、') || '未记录');
 }
