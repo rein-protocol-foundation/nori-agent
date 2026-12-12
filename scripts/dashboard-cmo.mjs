@@ -21,7 +21,7 @@ function table(title, headers, rows) {
 const states = {
   original: '原创', trend_reply: '热点回复', published: '已核验发布', reconcile_pending: '等待核对回执',
   manual_publish: '等待编辑发送', ready_to_publish: '可发送', editorial_review: '待审稿', scheduled: '已排期',
-  connection_pending: '等待编辑终端连接', paused: '已暂停', expired: '已过期', sensitive_review: '敏感内容待审',
+  account_not_bound: '尚未绑定账号', attended_access: '账号已绑定，由编辑在终端操作', paused: '已暂停', expired: '已过期', sensitive_review: '敏感内容待审',
   source_invalid: '来源授权无效', lead_not_ready: '线索待核实', retry_later: '等待重试时间',
   success: '成功', failed: '失败', running: '运行中', interrupted: '已中断',
   foreground: '等待编辑结果', foreground_untracked: '等待本轮结果', waiting: '等待回到原线程',
@@ -34,8 +34,7 @@ function stateLabel(value) {
 }
 
 export function cmoPage(report, now = Date.now()) {
-  const accountAccess = report.accountId && report.connection === 'connection_pending'
-    ? '由编辑在 OCI 终端核验会话后执行' : stateLabel(report.connection);
+  const accountAccess = stateLabel(report.connection);
   const content = [
     table('编辑队列', ['稿件 ID', '正文', '来源', '类别', '版本', '进度', '异常', '发布回执'], report.drafts.map(d =>
       [d.id, d.body, d.sourceUrl, stateLabel(d.kind), d.version, stateLabel(d.status), d.publication?.errorCode, d.publishedUrl])),
@@ -61,7 +60,7 @@ export function cmoPage(report, now = Date.now()) {
   return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<title>CMO 运营 · Nori</title><link rel="stylesheet" href="/_dashboard/style.css"></head><body><div class="shell"><main class="cmo-report">' +
     '<a href="/apps">返回应用</a><h1>CMO 运营</h1><p>基金会账号 ID · ' + escapeHtml(report.accountId ?? '待绑定') + '</p><p>最近一次采集 · ' +
-    escapeHtml(localTime(report.scans?.[0]?.importedAt) ?? '暂无记录') + '</p><p>账号操作 · ' + escapeHtml(accountAccess) +
+    escapeHtml(localTime(report.lastScanAt) ?? '暂无记录') + '</p><p>账号操作 · ' + escapeHtml(accountAccess) + '（本次查看未检查登录）' +
     '</p><p>CMO 任务与发行 · ' + (report.paused ? '已暂停 ' + escapeHtml(report.pauseReason ?? '') : '未暂停') +
     '</p><p>最近成功 · ' + escapeHtml(localTime(report.lastSuccessAt) ?? '暂无记录') + '</p>' + content + '</main></div></body></html>';
 }

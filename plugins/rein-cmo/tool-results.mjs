@@ -61,9 +61,8 @@ export function projectToolResult(action, result, args) {
   switch (action) {
     case 'status': {
       const overall = {
-        ...pick(result, ['connection', 'paused', 'accountId', 'lastSuccessAt']),
+        ...pick(result, ['connection', 'sessionCheck', 'lastScanAt', 'paused', 'accountId', 'lastSuccessAt']),
         pauseReason: clip(result.pauseReason),
-        lastScanAt: result.scans[0]?.importedAt ?? null,
       };
       if (args.section === 'leads' && args.postId) {
         const lead = result.leads.find(row => row.postId === args.postId && row.accountId === args.accountId);

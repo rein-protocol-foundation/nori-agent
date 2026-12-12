@@ -6,6 +6,10 @@ Main delegates social writing, campaigns and performance reviews to CMO. Queue, 
 
 With a shortened wait in a temporary test copy, the same native gateway returned the draft to the originating simulated Slack thread after timeout. The dashboard distinguishes handoff to Main, host delivery, a Slack receipt and an unconfirmed send.
 
+## December 11, 2026 (PST) · R28 offline X status
+
+Owner Codex. The account status, editor and supervisor tool results, discovery instructions and dashboard now distinguish a configured account from a live login check. Upgrade steps cover existing workspace instructions and installed cron jobs. Production verification is pending.
+
 ## December 11, 2026 (PST) · R28 CMO Nori
 
 Owner Codex. Five design reviews covered account scope, delegation, operator supervision, publication recovery and the editorial desktop. The chosen production layout keeps the browser, foreground twitter-cli and authoritative SQLite queue on OCI. The authenticated admin dashboard reads operational reports.

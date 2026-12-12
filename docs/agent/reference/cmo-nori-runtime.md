@@ -50,7 +50,9 @@ node scripts/install-cmo-cron.mjs "$PWD/active-openclaw.json" /path/to/openclaw
 OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agent cmo-nori --json
 ```
 
-安装器以声明键复用 job ID，新建作业初始禁用。作业使用 CMO 身份和隔离会话，结果保留在宿主，无频道投递。按实际需要启用并单次触发作业，核对运行记录、耗时与模型返回的用量。发帖窗口每周二、四、六，时间按洛杉矶时区。测量和发帖作业在离线阶段检查队列与可用观测。连接状态单独显示 `connection_pending`。小时扫描可以处理已导入的线索，同时报告线上发现不可用。
+安装器以声明键复用 job ID，新建作业初始禁用。作业使用 CMO 身份和隔离会话，结果保留在宿主，无频道投递。按实际需要启用并单次触发作业，核对运行记录、耗时与模型返回的用量。发帖窗口每周二、四、六，时间按洛杉矶时区。测量和发帖作业在离线阶段检查队列与可用观测。状态页分别返回账号绑定、最近一次导入和暂停原因。本次查询不会检测 X 登录。小时作业处理已导入的线索；尚无导入时应告知成员还没有采集帖子。
+
+从旧版本升级时，核对私有 CMO 工作区中的 AGENTS.md 和 skills/cmo-editorial/SKILL.md，将本次改动合入这两份说明，保留本地定制。工作区初始化会跳过现有文件。按上面的 install-cmo-cron.mjs 命令重新登记原有作业，核对 discovery 和 publishing 的提示以及各作业原有的启停状态。
 
 操作者在有人工在场的 twitter-cli 会话中读取或处理获准发送的帖子，再将线索、回执或指标录入运营台账。若登录过期，先由操作者在本地登录并确认账号，再重试读取。通过发送意图、回读正文和作者数字 ID 核对状态。模糊回执进入人工核对，保持领稿与发送历史。 [部署与人工操作](cmo-nori-deployment.md)
 

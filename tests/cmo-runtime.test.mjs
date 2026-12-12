@@ -147,7 +147,13 @@ test('delegated runtime only serves a matching host receipt and records actual S
   assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
   assert.equal(readStatus(settings.dbPath).runs[0].outcome, 'running');
   await assert.rejects(editor.execute('forged', { action: 'status', actor: host }), /Invalid fields/);
-  assert.equal((await editor.execute('status', { action: 'status' })).details.connection, 'connection_pending');
+  assert.equal((await editor.execute('status', { action: 'status' })).details.connection, 'account_not_bound');
+  runAction(settings.dbPath, 'set_account', { accountId: '123', reason: 'Fixture account' }, host);
+  const bound = (await editor.execute('status', { action: 'status' })).details;
+  assert.equal(bound.connection, 'attended_access');
+  assert.equal(bound.sessionCheck, 'not_performed');
+  assert.equal(bound.lastScanAt, null);
+  assert.equal(bound.pauseReason, null);
   hooks.get('llm_output')({ runId: ctx.runId, usage: { input: 30, cacheRead: 10, cacheWrite: 2, output: 0 } }, ctx);
   hooks.get('llm_output')({ runId: ctx.runId, usage: { input: 6, cacheRead: 0, output: 7 } }, ctx);
   assert.equal(spawn({ toolName: 'exec', params: { command: 'echo unsafe' } }, ctx).block, true);
@@ -177,7 +183,7 @@ test('cron provenance and supervisor binding are both rechecked; offline checks 
   const editor = tools.get(EDITORIAL_TOOL).create(ctx);
   const result = await editor.execute('status', { action: 'status', section: 'dueMetrics' });
   assert.deepEqual(result.details.rows, []);
-  assert.equal(result.details.connection, 'connection_pending');
+  assert.equal(result.details.connection, 'account_not_bound');
   terminal({ stream: 'lifecycle', runId: ctx.runId, data: { phase: 'end', executionSettled: true } });
   await Promise.resolve();
   assert.equal(readStatus(settings.dbPath).runs[0].outcome, 'success');
