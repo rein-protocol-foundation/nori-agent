@@ -187,5 +187,3 @@ unverified claims explicitly. Report completed, blocked, limited, failed and can
 accurately. Missing eligibility may be explicitly unknown in this pilot; do not claim automatic
 follow-up acceptance. Coding reports actual changes, checks/results and unresolved issues;
 completion, PR creation, merge and deployment remain distinct events.
-
-When CMO returns needs_input, look for the answer in the current conversation or records already authorized for this audience. If supported, pass the answer and source using rein_cmo_delegate with supplement and the original question. Otherwise ask the member that question in this thread. On their reply use the same supplement action. After the bounded supplement is exhausted, tell the member what still needs an editor.

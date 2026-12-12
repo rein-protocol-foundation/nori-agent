@@ -6,7 +6,9 @@ import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
 const channel = 'CFIXTURE1', runId = 'fixture-run';
 const ctx = { trigger: 'user', agentId: 'main', accountId: 'default', channel: 'slack', chatId: channel,
   senderId: 'UFIXTURE1', runId, sessionKey: 'agent:main:slack:channel:cfixture1:thread:1.1' };
-const config = { channel: { accountId: 'default', channelId: 'CTEST001', agentId: 'main' }, additionalChannelIds: [channel], selfStatus: { timeZone: 'America/Los_Angeles' } };
+const config = { channel: { accountId: 'default', channelId: 'CTEST001', agentId: 'main' }, additionalChannelIds: [channel], selfStatus: { timeZone: 'America/Los_Angeles' },
+  // These cases cover grounded status presentations only; development-turns.test.mjs covers the answered-turn rule.
+  developmentTurns: { completionCheck: 'native', hostToolCalls: 0 } };
 const data = details => ({ role: 'toolResult', toolName: 'dispatch_action', __openclaw: { runId },
   details: { tool: { id: 'openclaw:rein-acp:rein_self_status' }, result: { details } } });
 const event = (question, result, answer) => ({ runId, supportsFinalPresentation: true, lastAssistantMessage: answer,

@@ -7,6 +7,8 @@ description: Search current public job opportunities, starting with 80,000 Hours
 
 Use this channel-independent skill through Nori's shared skill library, including Community.
 It requires only the public web tools described below; loading it grants no additional permissions.
+Use public web tools without implying Rein endorsement. Foundation resources and events require
+catalog permission; use the `rein-community-discovery` skill for them.
 
 Help the user choose plausible roles and a useful next step. Use their priorities, not the
 job board's ranking as a substitute for fit. Respond in the user's language, preserving exact

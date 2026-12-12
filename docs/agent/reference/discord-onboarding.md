@@ -62,8 +62,9 @@ Failure is reported as failure and never replaced by web search, a static direct
 The directory described below remains a source for public channel/discussion/contribution navigation;
 its course/event arrays are legacy rehearsal data, not the current organization query source.
 
-The workspace's [AGENTS.md](../../../workspace/AGENTS.md) routes Discord turns to
-[DISCORD_ONBOARDING.md](../../../workspace/DISCORD_ONBOARDING.md). The Agent reads
+The workspace's [AGENTS.md](../../../workspace/AGENTS.md) indexes the
+[rein-discord-participation](../../../workspace/skills/rein-discord-participation/SKILL.md) skill, which routes
+Discord turns to [DISCORD_ONBOARDING.md](../../../workspace/DISCORD_ONBOARDING.md). The Agent reads
 [community-directory.json](../../../workspace/community-directory.json) for public entries from exactly
 one guild matched by trusted host context, never a guild ID supplied in chat. The directory starts
 unconfigured. The [complete example](../../../templates/discord-community-directory.example.json) contains
