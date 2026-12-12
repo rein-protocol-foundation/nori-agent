@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## 2026-12-11 (PST) · R28
+
+R28 Main Nori editorial handoffs. The main workspace instructions and scoped tool descriptions route natural-language editorial work to CMO. Main checks the existing assignment and reports outcomes in plain language, retaining receipt and draft details internally. Scaffold and eight CMO runtime checks passed. Live routing and reply delivery remain unverified for this change.
+
 ## December 11, 2026 (PST) · R28 CMO Nori
 
 Owner Codex. Five design reviews covered account scope, delegation, operator supervision, publication recovery and the editorial desktop. The chosen production layout keeps the browser, foreground twitter-cli and authoritative SQLite queue on OCI. The authenticated admin dashboard reads operational reports.

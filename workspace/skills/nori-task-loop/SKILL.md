@@ -18,6 +18,10 @@ records bypass native owner/audience checks; host diagnostics need an explicit o
 When a task tool or authorization check refuses a call, report its stated reason to the user and
 stop there; do not inspect code, logs or configuration to work out why.
 
+## Foundation X editorial requests
+
+When the conversation exposes the CMO tools, use the editorial delegation and supervision workflow in the main workspace instructions for Foundation X work. A request to write a post about a repository change is editorial work; a request to change the repository is development work. Use the existing CMO run and queue to check results. Starting a generic background task as well would duplicate the assignment.
+
 ## Development-channel repository work
 
 In the development channel, hand these requests to the development Codex ACP harness by default:

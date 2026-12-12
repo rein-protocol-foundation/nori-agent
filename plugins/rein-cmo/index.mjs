@@ -140,7 +140,7 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Start a private CMO Nori editorial task on behalf of a current member of a configured Slack channel. Returns the OpenClaw run receipt. Publishing still requires the operator workflow.',
+          description: 'Delegate Foundation X topic selection, drafting, substantial rewrites and campaign reviews here, including requests that do not name CMO. For progress on existing work use rein_cmo_supervise. The receipt confirms submission; verify the requested editorial result before reporting completion. Keep receipt IDs internal unless requested.',
           parameters: {
             type: 'object', additionalProperties: false, required: ['task'],
             properties: { task: { type: 'string', minLength: 1, maxLength: 8000 } },
@@ -159,7 +159,7 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Inspect editorial state (status), correct a specific draft by expected version and reason (correct_draft), or pause publishing with a reason (pause).',
+      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. Look up draft IDs and versions internally; report the change or blocker in ordinary language.',
       select: ctx => runtime.supervisorCandidate(ctx)
         ? { actions: supervisionActions, authorize: runtime.supervisorCaller }
         : undefined,
