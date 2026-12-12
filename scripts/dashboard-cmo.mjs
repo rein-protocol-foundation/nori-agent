@@ -60,8 +60,8 @@ export function cmoPage(report, now = Date.now()) {
       [m.postId, m.window, localTime(m.sampledAt), m.impressions, m.engagements, m.clicks, m.substantiveReplies])),
     table('待采样', ['帖子 ID', '缺失窗口', '发布时间'], (report.dueMetrics ?? []).map(m =>
       [m.postId, m.window, localTime(m.publishedAt)])),
-    table('CMO 路由用量', ['路由', '调用', '输入 token', '其中缓存', '输出 token'],
-      (report.routeUsage ?? []).map(row => [row.route, row.calls, row.input, row.cached, row.output])),
+    table('CMO 路由用量', ['路由', '已记录调用', '缺少调用明细的运行', '输入 token', '其中缓存', '输出 token'],
+      (report.routeUsage ?? []).map(row => [row.route, row.calls, row.unmeteredRuns ?? 0, row.input, row.cached, row.output])),
     table('运行与异常', ['任务', '开始时间', '运行毫秒', '结果', '频道回报', '异常', '输入 token', '其中缓存', '输出 token'], report.runs.map(r =>
       [r.job, localTime(r.startedAt), r.durationMs, stateLabel(r.outcome), stateLabel(r.returnState) ?? '—', [r.errorCode, investigationLabel(r.investigation)].filter(Boolean).join(' · ') || null, r.usage?.input, r.usage?.cached, r.usage?.output])),
     table('每周运营实验', ['周', '已核验发布', '上轮结果', '实验', '假设', '成功指标', '证据'], report.weekly.map(w =>

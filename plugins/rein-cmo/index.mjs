@@ -134,7 +134,10 @@ function toolRegistration({ name, label, description, select }) {
               observed.set(scope, raw.drafts.slice(offset, offset + (args.section ? 5 : 2))
                 .map(({ id, version, body }) => ({ id, version, body })));
             }
-            return { content: [{ type: 'text', text: supervisionText(action, args, raw, result) }], details: result };
+            const render = language => supervisionText(action, args, raw, result, language);
+            const queue = action === 'status' && (!args.section || args.section === 'drafts') && raw.drafts?.length;
+            const text = queue ? capability.rememberMemberReply(ctx, render) : render();
+            return { content: [{ type: 'text', text }], details: result };
           }
           return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
         },
@@ -198,12 +201,19 @@ export default {
     api.on('reply_payload_sending', runtime.finalPayload);
     api.on('message_sending', runtime.messageSending);
     api.on('message_sent', runtime.messageSent);
+    api.on('model_call_started', runtime.modelCallStarted);
     api.on('llm_output', runtime.llmOutput);
     api.on('before_prompt_build', (event, ctx) => runtime.returnPrompt(event, ctx) ?? runtime.inputPrompt(event, ctx));
     const unsubscribe = api.runtime.events.onAgentEvent(runtime.executionSettled);
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(unsubscribe);
     else api.lifecycle.registerRuntimeLifecycle({ id: PLUGIN_ID, dispose: unsubscribe });
 
+    function memberDelegateResult(ctx, result) {
+      const render = language => delegateText(result, language);
+      const text = result.drafts?.length || result.errorCode === 'draft_not_saved'
+        ? runtime.rememberMemberReply(ctx, render) : render();
+      return { content: [{ type: 'text', text }], details: result };
+    }
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
@@ -236,7 +246,7 @@ export default {
               ctx.assertInvocationCurrent();
               const result = await runtime.delegateSlack(ctx, params.supplement, request => api.runtime.subagent.run(request),
                 'other', { question: params.question });
-              return { content: [{ type: 'text', text: delegateText(result) }], details: result };
+              return memberDelegateResult(ctx, result);
             }
             if (Object.keys(params ?? {}).some(key => !['task', 'deliverable'].includes(key)) || typeof params?.task !== 'string' ||
                 ![undefined, 'x_draft', 'other'].includes(params.deliverable)) {
@@ -244,7 +254,7 @@ export default {
             }
             ctx.assertInvocationCurrent();
             const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request), params.deliverable);
-            return { content: [{ type: 'text', text: delegateText(result) }], details: result };
+            return memberDelegateResult(ctx, result);
           },
         };
       },
@@ -258,7 +268,7 @@ export default {
             prepare_platform_confirmation: { properties: { offset: status.properties.offset }, required: [] },
             confirm_platform: { properties: {}, required: [] },
           } : supervisionActions,
-          authorize: runtime.supervisorCaller, platformConfirmation: runtime.platformConfirmation }
+          rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller, platformConfirmation: runtime.platformConfirmation }
         : undefined,
     }), { names: [SUPERVISOR_TOOL], optional: true });
   },

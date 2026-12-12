@@ -6,7 +6,7 @@ export function requestsXCopy(text) {
   if (typeof text !== 'string' || !text || text.length > 8000) return false;
   // Connector attribution and leading Slack addresses are outside the brief.
   text = text.trim().replace(/^(?:<@[A-Z0-9]+(?:\|[^<>\r\n]+)?>[ \t]*)+/u, '')
-    .replace(/\r?\n[ \t]*\*?Sent using\*?[ \t]+<@[A-Z0-9]+(?:\|[^<>\r\n]+)?>[ \t]*$/iu, '').trim();
+    .replace(/(?:[ \t]+|\r?\n[ \t]*)\*?Sent using\*?[ \t]+<@[A-Z0-9]+(?:\|[^<>\r\n]+)?>[ \t]*$/iu, '').trim();
   // Slack link labels and URLs may name X without choosing it as the destination.
   text = text.replace(/<(?:https?:\/\/|www\.)[^<>\r\n]+>/giu, 'source')
     .replace(/(?:https?:\/\/|www\.)[^\s<>“”‘’「」『』，。？！）]+/giu, 'source');

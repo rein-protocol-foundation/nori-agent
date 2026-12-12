@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { delegateText, supervisionText } from '../plugins/rein-cmo/member-results.mjs';
+import { delegateText, replyLanguage, supervisionText } from '../plugins/rein-cmo/member-results.mjs';
 import { projectToolResult } from '../plugins/rein-cmo/tool-results.mjs';
 
 const body = '详细正文。'.repeat(120);
@@ -56,4 +56,22 @@ test('queue topics and member decisions precede source details', () => {
   const text = supervisionText('status', {}, { drafts: [row, other] }, {});
   assert.ok(text.indexOf('第二份稿件') < text.indexOf(row.sourceUrl));
   assert.match(text, /第二份稿件（待审）。请审阅正文/);
+});
+
+test('English member replies keep the original draft, verified credits and publication conditions', () => {
+  assert.equal(replyLanguage('<@UFIXTURE> Draft a post about “修复”.'), 'en');
+  const pending = { ...row, ownerConfirmationRequired: true, credits: {
+    initiator: 'slack:TFIXTURE:UMEMBER', coAuthor: 'CMO Nori', models: ['recorded-model'],
+  } };
+  for (const text of [
+    delegateText({ status: 'completed', drafts: [pending] }, 'en'),
+    supervisionText('status', {}, { accountId: '123', drafts: [pending] }, {}, 'en'),
+  ]) {
+    assert.ok(text.includes(body));
+    assert.ok(text.includes('Requested by <@UMEMBER> · Co-author: CMO Nori · Model: recorded-model'));
+    assert.ok(text.includes('the account owner needs to confirm'));
+    assert.doesNotMatch(text, /发起人|待审|绑定账号|稿件已保存/);
+  }
+  assert.match(delegateText({ status: 'failed', errorCode: 'draft_not_saved' }, 'en'),
+    /No draft was saved.*in this thread/);
 });
