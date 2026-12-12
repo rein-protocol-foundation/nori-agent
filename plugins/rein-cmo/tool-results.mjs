@@ -42,10 +42,6 @@ const sections = {
   runs: row => pick(row, ['runId', 'job', 'outcome', 'startedAt', 'finishedAt', 'durationMs', 'errorCode', 'usage', 'returnState']),
   metrics: row => ({ ...row, source: clip(row.source) }),
   weekly: weeklySummary,
-  authorizedSources: row => ({
-    ...pick(row, ['expiresAt']), sourceUrl: clip(row.sourceUrl),
-    title: clip(row.title), summary: clip(row.summary, 600),
-  }),
   dueMetrics: row => ({ ...pick(row, ['postId', 'publishedAt', 'window']), url: clip(row.url) }),
 };
 

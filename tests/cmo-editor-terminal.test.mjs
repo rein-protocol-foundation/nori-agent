@@ -119,7 +119,6 @@ console.error('synthetic-private-provider-detail');
   const run = (action, args, at) => runAction(db, action, args, ACTOR, at ? { now: () => new Date(at) } : undefined);
   function seed(edition = {}, at) {
     run('set_account', { accountId: ACCOUNT, reason: 'Synthetic account' }, at);
-    run('approve_source', { sourceUrl: SOURCE, reason: 'Synthetic public source' }, at);
     if (edition.kind === 'trend_reply') {
       run('import_posts', { accountId: ACCOUNT, source: 'Synthetic search', envelope: {
         schema_version: '1', ok: true, data: [{ id: PARENT, author: { id: OTHER }, text: 'Synthetic lead' }],

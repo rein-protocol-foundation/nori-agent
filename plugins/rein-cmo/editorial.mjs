@@ -30,29 +30,6 @@ export function setPause(db, args, actor, at, paused) {
   return { paused, pauseReason: paused ? reason : null };
 }
 
-export function setSource(db, args, actor, at, revoked) {
-  const sourceUrl = httpsUrl(args.sourceUrl, 'sourceUrl');
-  const reason = text(args.reason, 'reason');
-  const expiresAt = !revoked && args.expiresAt != null ? timestamp(args.expiresAt, 'expiresAt') : null;
-  requireValue(!expiresAt || expiresAt > at, 'source_expired');
-  const title = revoked || args.title == null ? null : text(args.title, 'title', 250);
-  const summary = revoked || args.summary == null ? null : text(args.summary, 'summary', 3000);
-  db.prepare(`
-    INSERT INTO sources (sourceUrl, expiresAt, revoked, title, summary) VALUES (?,?,?,?,?)
-    ON CONFLICT (sourceUrl) DO UPDATE SET expiresAt = excluded.expiresAt, revoked = excluded.revoked,
-      title = COALESCE(excluded.title, sources.title), summary = COALESCE(excluded.summary, sources.summary)
-  `).run(sourceUrl, expiresAt, revoked ? 1 : 0, title, summary);
-  audit(db, revoked ? 'revoke_source' : 'approve_source', actor, at, reason, sourceUrl);
-  return { ...db.prepare('SELECT * FROM sources WHERE sourceUrl = ?').get(sourceUrl), revoked };
-}
-
-export function authorizedSources(db, at) {
-  return db.prepare(`
-    SELECT * FROM sources WHERE revoked = 0 AND (expiresAt IS NULL OR expiresAt > ?)
-    ORDER BY rowid DESC LIMIT 100
-  `).all(at).map(({ sourceUrl, expiresAt, title = null, summary = null }) => ({ sourceUrl, expiresAt, title, summary }));
-}
-
 function editFields(args, previous, at) {
   const expiration = Object.hasOwn(args, 'expiresAt') ? args.expiresAt : previous?.expiresAt;
   const expiresAt = expiration == null ? new Date(Date.parse(at) + 7 * 24 * HOUR).toISOString()
@@ -100,8 +77,6 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   if (draft.expiresAt <= at) return 'expired';
   const lead = draft.parentPostId ? getLead(db, draft.accountId, draft.parentPostId) : null;
   if (draft.sensitive || lead?.sensitive) return 'sensitive_review';
-  const source = db.prepare('SELECT * FROM sources WHERE sourceUrl = ?').get(draft.sourceUrl);
-  if (!source || source.revoked || (source.expiresAt && source.expiresAt <= at)) return 'source_invalid';
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
   if (draft.ownerConfirmationRequired) return 'platform_confirmation_required';
   if (requireApproval && draft.approvedVersion !== draft.version) return 'editorial_review';

@@ -19,7 +19,7 @@ const correction = {
 };
 const status = {
   properties: {
-    section: { type: 'string', enum: ['drafts', 'leads', 'scans', 'runs', 'metrics', 'weekly', 'authorizedSources', 'dueMetrics'] },
+    section: { type: 'string', enum: ['drafts', 'leads', 'scans', 'runs', 'metrics', 'weekly', 'dueMetrics'] },
     offset: { type: 'integer', minimum: 0, maximum: 200 },
     postId: string,
     accountId: string,
@@ -218,7 +218,7 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Use for social media on any platform: 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. When the result is needs_input, use available authorized sources or ask the member for the missing fact. Continue the same assignment in the original thread with supplement and question. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: 'Use for social media on any platform: 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. When the result is needs_input, use records the member may access or ask the member for the missing fact. Continue the same assignment in the original thread with supplement and question. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],

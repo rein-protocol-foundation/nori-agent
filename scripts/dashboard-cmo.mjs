@@ -23,7 +23,7 @@ const states = {
   original: '原创', trend_reply: '热点回复', published: '已核验发布', reconcile_pending: '等待核对回执',
   manual_publish: '等待编辑发送', ready_to_publish: '可发送', editorial_review: '待审稿', scheduled: '已排期',
   account_not_bound: '尚未绑定账号', attended_access: '账号已绑定，由编辑在终端操作', paused: '已暂停', expired: '已过期', sensitive_review: '敏感内容待审',
-  platform_confirmation_required: '待所有者确认发布平台和正文', source_invalid: '来源授权无效', lead_not_ready: '线索待核实', retry_later: '等待重试时间',
+  platform_confirmation_required: '待所有者确认发布平台和正文', lead_not_ready: '线索待核实', retry_later: '等待重试时间',
   success: '成功', failed: '失败', running: '运行中', interrupted: '已中断',
   foreground: '等待编辑结果', foreground_untracked: '等待本轮结果', waiting: '等待回到原线程',
   returned_to_main: '已交给 Main', sending: '正在回报', slack_confirmed: '已取得 Slack 消息回执', host_delivered: '宿主已确认送达',

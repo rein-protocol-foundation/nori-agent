@@ -1,8 +1,8 @@
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
-import { routeUsage } from './attribution.mjs';
+import { draftCredits, routeUsage } from './attribution.mjs';
 import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { approveDraft, authorizedSources, confirmPlatform, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
+import { approveDraft, confirmPlatform, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
@@ -14,7 +14,7 @@ function status(db, at, args = {}) {
   if (!db) return {
     connection: 'account_not_bound', sessionCheck: 'not_performed', lastScanAt: null, accountId: null, paused: false, pauseReason: null,
     drafts: [], leads: [], scans: [], runs: [], routeUsage: [], metrics: [], dueMetrics: [], weekly: [], audit: [],
-    authorizedSources: [], lastSuccessAt: null,
+    lastSuccessAt: null,
   };
   const { accountId, pauseReason } = settings(db);
   const leads = args.section === 'leads' && args.accountId && args.postId
@@ -31,7 +31,6 @@ function status(db, at, args = {}) {
     scans: db.prepare('SELECT accountId, source, cursor, importedAt FROM scans ORDER BY importedAt DESC, rowid DESC LIMIT 100').all(),
     ...reportingStatus(db), routeUsage: routeUsage(db),
     dueMetrics: dueMetrics(db, at),
-    authorizedSources: authorizedSources(db, at),
     audit: db.prepare('SELECT * FROM audit ORDER BY sequence DESC LIMIT 100').all(),
   };
 }
@@ -76,7 +75,7 @@ const reads = {
     `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, input?.supplementRunId ? `cmo-run:${input.supplementRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
     const drafts = rows.map(({ id, version, currentVersion, edition }) => {
       const { platformAttested, platformConfirmed, ownerConfirmationRequired } = getDraft(db, id);
-      return { id, version, currentVersion, body: JSON.parse(edition).body,
+      return { id, version, currentVersion, body: JSON.parse(edition).body, credits: draftCredits(db, id),
         platformAttested, platformConfirmed, ownerConfirmationRequired };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
@@ -112,8 +111,6 @@ const writes = {
   ).run(args.runId) },
   claim_supplement: { roles: [], requiresActive: true, fn: claimSupplement },
   set_account:      { roles: [], fn: setAccount },
-  approve_source:   { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, false) },
-  revoke_source:    { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, true) },
   import_posts:     { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at) },
   record_search:    { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at, { freshSearch: true }) },
   review_lead:      { roles: cmo, requiresActive: true, fn: reviewLead },

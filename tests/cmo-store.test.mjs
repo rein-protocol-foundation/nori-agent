@@ -36,7 +36,6 @@ function fixture(t) {
 
 function ready(act) {
   act('set_account', { accountId: ACCOUNT, reason: CONFIG_REASON });
-  act('approve_source', { sourceUrl: SOURCE, reason: CONFIG_REASON });
 }
 
 function original(act, overrides = {}) {
@@ -173,8 +172,6 @@ test('editorial approval follows the draft version and ordinary callers cannot i
   assert.throws(() => act('publish_due', request), { code: 'version_conflict' });
   assert.throws(() => act('correct_draft', request, CMO), { code: 'forbidden' });
   assert.equal(act('draft_history', { draftId: draft.id }).versions[1].body, draft.body);
-  act('revoke_source', { sourceUrl: SOURCE, reason: 'No longer approved' });
-  assert.equal(act('status').drafts[0].status, 'source_invalid');
   assert.equal(act('status').audit.find(event => event.action === 'correct_draft').actor, SUPERVISOR.id);
 });
 
@@ -371,27 +368,17 @@ test('three original publications consume the Los Angeles weekly allowance and m
   assert.equal(count, 4);
 });
 
-test('existing authorization rows are visible before migration and can retain an editor-supplied summary', t => {
-  const { act, path, now, at } = fixture(t);
+test('legacy revoked and expired links remain visible for ordinary draft review', t => {
+  const { act, path } = fixture(t);
   ready(act);
-  const { draft } = original(act);
   const db = new DatabaseSync(path);
   try {
-    db.exec('ALTER TABLE sources DROP COLUMN title; ALTER TABLE sources DROP COLUMN summary; PRAGMA user_version = 1');
-  } finally {
-    db.close();
-  }
-  assert.deepEqual(readStatus(path, { now }).authorizedSources, [
-    { sourceUrl: SOURCE, expiresAt: null, title: null, summary: null },
-  ]);
-  const expiresAt = '2026-12-08T20:00:00.000Z';
-  act('approve_source', { sourceUrl: SOURCE, reason: 'Added a verifiable public source',
-    title: 'Synthetic case', summary: 'Publicly attributed example', expiresAt });
-  assert.equal(readStatus(path, { now }).authorizedSources[0].summary, 'Publicly attributed example');
-  assert.equal(act('get_draft', { draftId: draft.id }).version, 1);
-  at(expiresAt);
-  assert.deepEqual(readStatus(path, { now }).authorizedSources, []);
-  assert.equal(act('get_draft', { draftId: draft.id }).status, 'source_invalid');
+    db.prepare('INSERT INTO sources (sourceUrl,expiresAt,revoked) VALUES (?,?,1)').run(SOURCE, '2000-01-01');
+  } finally { db.close(); }
+  const { draft } = original(act);
+  const reviewed = act('get_draft', { draftId: draft.id });
+  assert.equal(reviewed.sourceUrl, SOURCE);
+  assert.equal(reviewed.status, 'ready_to_publish');
 });
 
 test('a host can confirm the previewed account and leave readback pending without logging a failure', async t => {

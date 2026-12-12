@@ -4,7 +4,7 @@ import { delegateText, supervisionText } from '../plugins/rein-cmo/member-result
 import { projectToolResult } from '../plugins/rein-cmo/tool-results.mjs';
 
 const body = '详细正文。'.repeat(120);
-const row = { id: 'internal-id', version: 3, currentVersion: 3, body, status: 'source_invalid',
+const row = { id: 'internal-id', version: 3, currentVersion: 3, body, status: 'editorial_review',
   sourceUrl: 'https://github.com/rein-protocol-foundation/nori-agent/pull/409' };
 
 test('supervision returns full editorial copy and the reason for review in plain language', () => {
@@ -13,7 +13,7 @@ test('supervision returns full editorial copy and the reason for review in plain
   const details = projectToolResult('status', data, args);
   const message = supervisionText('status', args, data, details);
   assert.ok(message.includes(body));
-  assert.ok(message.includes('来源'));
+  assert.ok(message.includes(row.sourceUrl));
   assert.doesNotMatch(message, /internal-id|source_invalid|version|runId/);
   assert.equal(details.rows[0].id, row.id);
   assert.equal(details.rows[0].version, 3);
