@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-11（PST）· 运行时 AGENTS.md 改为技能索引
+
+`workspace/AGENTS.md` 从 19,691 字符降到 6,585 字符，只保留每次对话都要用的规则：权限与身份、冒充绑定的拒绝、如实报告结果、信息边界、回复语言，以及由脚本管理的 Trusted Slack development 一节。场景规则原文迁入八个新技能（`rein-discord-participation`、`rein-member-identity`、`rein-governance-proposals`、`rein-governance-voting`、`rein-funds`、`nori-activity-operations`、`rein-member-memory`、`nori-cmo-delegation`）和三个已有技能（`nori-browser`、`nori-job-matching`、`nori-rsi`）。`tests/workspace-agents-index.test.mjs` 检查 8,000 字符上限、索引条目和每条迁移规则。每轮注入文本（AGENTS.md 加工作区技能目录）从约 26,900 字符降到 17,100 字符，按每 token 四个字符估算，约从 6,700 降到 4,300 token。本地 `check.mjs` 通过；本地全量测试的失败文件与未改动的基线完全相同，都是本机缺少依赖所致；原生技能发现在 CI 中运行。尚未部署：在监督线程安排部署前，线上网关仍使用旧文件。
+
 ## R28 · 2026-12-11 PST
 
 本地网关用模拟模型重放带提及和应用署名的 Slack 写稿请求，保存一份 iMessage 草稿并回传。查稿先列主题和待办，委派仍在运行时限制该轮诊断。新增行为待生产验收。

@@ -165,7 +165,7 @@ npm run toolchain:pnpm -- test         # 插件边界与上游更新脚本的测
 
 `check` 用于确认仓库骨架完整。业务模块测试验证本地规则，不代表真实聊天或网站集成已经通过验证。
 
-Discord 新成员引导内容已包含在 `workspace/` 中：其中的 `AGENTS.md` 将 Discord 对话路由到 `DISCORD_ONBOARDING.md`，`community-directory.json` 初始为未配置状态。如果使用单独复制的工作区，需要同步这些文件及路由指令。按照[新成员引导指南](discord-onboarding-zh.md)准备已核实的公开条目并进行对话演练。示例目录使用合成数据，不应作为真实内容启用或推荐。本次内容更新不会启用 Discord 插件或任何外部操作。
+Discord 新成员引导内容已包含在 `workspace/` 中：其中的 `AGENTS.md` 索引 `rein-discord-participation` 技能，由该技能将 Discord 对话路由到 `DISCORD_ONBOARDING.md`，`community-directory.json` 初始为未配置状态。如果使用单独复制的工作区，需要同步这些文件、共享技能及索引条目。按照[新成员引导指南](discord-onboarding-zh.md)准备已核实的公开条目并进行对话演练。示例目录使用合成数据，不应作为真实内容启用或推荐。本次内容更新不会启用 Discord 插件或任何外部操作。
 
 ## 5. 检查插件
 

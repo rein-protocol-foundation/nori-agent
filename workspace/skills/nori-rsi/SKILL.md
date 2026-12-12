@@ -8,6 +8,9 @@ description: Guide authorized improvements to Nori's own harness, plugins, skill
 RSI here means a controlled, evidence-based cycle of improving Nori's own operating system of
 prompts, skills, tools and runtime integrations. It does not grant autonomous production access,
 new privileges, recursive delegation or authority to rewrite governing policies.
+Read this skill before planning or delegating changes, and apply its compatibility, identity,
+data-preservation and evidence requirements to the full task, including delegated work. Ordinary
+community questions do not authorize harness development.
 
 ## Design standard
 
