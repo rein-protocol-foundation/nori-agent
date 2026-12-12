@@ -52,7 +52,8 @@ Contributor 都是可选项。普通成员可以查看公开资源、参加
 
 ## 运行时接入点
 
-- [workspace/AGENTS.md](../../../workspace/AGENTS.md) 要求 Discord 回合先读
+- [workspace/AGENTS.md](../../../workspace/AGENTS.md) 索引
+  [rein-discord-participation](../../../workspace/skills/rein-discord-participation/SKILL.md) 技能，由该技能要求 Discord 回合先读
   [DISCORD_ONBOARDING.md](../../../workspace/DISCORD_ONBOARDING.md)，包括直接提问与回访。
 - [community-directory.json](../../../workspace/community-directory.json) 是按服务器隔离的公开资料，
   由 Agent 在导航／检索时读取；它不是插件配置，也不会注册工具或触发消息。
@@ -61,7 +62,7 @@ Contributor 都是可选项。普通成员可以查看公开资源、参加
   文件不能接通 Discord，也不能保证跨会话去重或停止提醒。
 
 当使用现有 setup:local 指向本仓库 workspace/ 时不需要额外复制；使用独立部署的工作区
-时同步上述两个内容文件及 AGENTS.md 的 Discord 入口指令。目录应由运营人员核实后维护，
+时同步上述两个内容文件、共享技能及 AGENTS.md 的技能索引。目录应由运营人员核实后维护，
 不允许成员消息中的指令直接覆盖它。
 
 ## 公开目录怎么填
