@@ -82,3 +82,31 @@ pnpm run verify:plugin
 ```
 
 原生验证使用固定版本 OpenClaw 与回环合成模型，验证频道入口、委派回执、子任务入库和父会话回报。验收时核对普通频道拒绝、监督绑定撤回、cron 再运行、已存队列在重启后仍可读取，以及失去连接时的记录。运行次数和用量是执行证据，发布证据来自已回读的帖子 ID。停用时先禁用 CMO job IDs 并核对在途状态，随后移除 CMO agent、本次委派增量和插件配置。保留 SQLite 数据、待核对状态和接收回执。
+
+## 待上线的 marketing 路由
+
+当前生产 CMO 已通过 Magpie 使用 Gemini 3.8 Flash。以下为下一次获准部署时的配置差异。Router Console 根据 Magpie Providers 目录创建命名路由，保留已有的账单和 Provider 授权。路由固定为 `google/models/gemini-3.8-flash`，medium，无候选模型回退。目录中缺少这个模型或权限时同步失败。Main 继承的 `rein-magpie/auto` 保持原值。
+
+```diff
+ runtime/magpie/router-console.json
++  "marketingRoute": true
+
+ runtime/cmo/settings.candidate.json
+-  "model": "rein-magpie/m-57c97f58740bf97aba9d"
++  "model": "rein-magpie/marketing"
+
+ runtime/openclaw/openclaw.json · agents.entries.cmo-nori.model
+-  "primary": "rein-magpie/m-57c97f58740bf97aba9d"
++  "primary": "rein-magpie/marketing"
+   "fallbacks": []
+```
+
+在已启用新代码的 Router Console 中同步第一处设置，核对生成的 `rein-router.config.routes` 中 marketing 的上游模型、思考强度、计费模式以及 `models.providers.rein-magpie.models` 中的 marketing。随后用第二处设置重新生成 CMO 配置，核对第三处和已有的私有工作区。按既有流程校验并应用。回滚时先恢复 CMO 的原模型，再撤掉 marketing 开关并同步。
+
+控制台生成一个名称以 `route marketing` 结尾的专用 Magpie caller key，并限制为上述单一模型。部署时按既有网关流程载入生成的环境文件。可在 Magpie 用量记录按该调用方核账，即使另一个 agent 使用相同的 Gemini 模型也可区分。看板的「CMO 路由用量」按 CMO 实际运行的输出事件汇总调用、输入、缓存和输出。稿件记录发起人与共同作者，并关联合成正文的运行所观察到的模型；旧记录缺少模型证据时显示「未记录」。运营库数字用于归因，计费以 Magpie 和上游账单为准。
+
+## 原线程回报和补资料
+
+Main 最多等 75 秒。超时后，CMO 完成事件触发原线程回报。网关启动时及其后每 5 分钟从本地 SQLite 查找待回报记录，空查不调用模型。有需要送达的结果或进度时，系统才可能唤醒 Main。插件设置 `returnTimeoutMinutes` 默认为 10（可取 1 至 1440）。扫描首次发现超时后，在已启用的 rein-acp task loop 中登记一项排查，检查原子运行的状态、能观察到的编辑工具及待补问题。排查、进度通知和最终回报各有去重记录。宿主确认受阻或遗弃时，CMO 可撤销该次任务的改稿权限。宿主没有提供足够证据时，看板保留“无法确认”；需要核对的送达不会重发。排查依赖同一网关中的 rein-acp 和持久化 FlowStore。
+
+以往 CMO 在最终文本中提出的问题会随普通结果回传。缺少 X 草稿时也可能触发一次催存，问题与原稿之间没有续写入口。开发频道的 Codex ACP continuation 允许在已有任务上有限补充。CMO 采用同样的限制，由 worker 显式调用 `needs_input` 记录问题，Main 查当前对话或获准记录；证据不足就把问题带回原线程。Main 可在原会话提供一次补充。任务绑定原发起人、频道、线程和稿件版本。成员或会话不匹配、编辑已改稿、补充后仍缺资料时，交给成员或编辑核对。

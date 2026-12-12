@@ -16,6 +16,7 @@ import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@
 import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp, DIRECTOR_REFUSAL } from './runtime.mjs';
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedTaskTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
+import { createReturnInvestigator } from './return-investigation.mjs';
 import { createTaskContinuation } from './continuation.mjs';
 import { createWakeGuard } from './wake-guard.mjs';
 import { createTaskFlowStore } from './flow-store.mjs';
@@ -67,6 +68,16 @@ export default definePluginEntry({
       // Without native Tasks, run records come from a spawn ledger in the plugin sqlite database.
       const runControl = nativeTasks ? createTaskRunControl({ tasks: nativeTasks, subagent: api.runtime.subagent })
         : createNativeRunControl({ ledger: sqliteStore.spawns, subagent: api.runtime.subagent, logger: api.logger });
+      // Service instances share only owner-bound diagnosis, never a raw store or cancellation authority.
+      if (sqliteStore) {
+        const registry = process[Symbol.for('rein.task.return-investigations')] ??= new Map();
+        const stateDir = api.runtime.state.resolveStateDir();
+        const investigator = createReturnInvestigator({ flowStore: sqliteStore, runControl });
+        api.registerService?.({ id: 'rein-task-return-investigations',
+          start() { registry.set(stateDir, investigator); },
+          stop() { if (registry.get(stateDir) === investigator) registry.delete(stateDir); },
+        });
+      }
       // #329: a request steered into a background turn gets a resend notice on the normal reply path.
       // The host Slack adapter sends it (no managed-report metadata); 11.13 runs no message_sending hook
       // for adapter sends, and Slack ingress drops the bot's own messages, so it starts no run or wake.

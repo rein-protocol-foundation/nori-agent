@@ -514,3 +514,35 @@ test('validated Console intent stays coherent with host if key activation fails 
   assert.deepEqual((await hostPolicy(f)).nativeAgentRoutes,{main:['general']});
   assert.ok(f.keys.every(key=>key.off));
 });
+
+test('marketing pins the authorized Gemini model and preserves the Main auto default', async t => {
+  const raw = metadata();
+  raw.providers.push({ id: 'google', name: 'Gemini', models: [
+    { id: 'models/gemini-3.8-flash', on: true, efforts: ['medium'], context: 1000000, output: 32000 },
+  ] });
+  const cfg = settings();
+  cfg.funding.google = { mode: 'subscription', confirmed: true };
+  cfg.marketingRoute = true;
+  const { fragment } = compile(readMagpieCatalog(raw), validateConsoleSettings(cfg));
+  const named = fragment.plugins.entries['rein-router'].config.routes.find(r => r.id === 'marketing');
+  assert.equal(named.gatewayModel, 'google/models/gemini-3.8-flash');
+  assert.equal(named.effort, 'medium');
+  const f = await fixture(t);
+  f.raw = raw;
+  await f.sync.save(cfg);
+  const key = f.keys.find(entry => entry.name.endsWith(' route marketing'));
+  assert.deepEqual(key.models, [named.gatewayModel]);
+  const env = loadMagpieGatewayEnvironment({ root: f.root, environment: { OPENCLAW_CONFIG_PATH: f.hostPath } });
+  assert.equal(env[named.gatewayKeyEnvVar], key.secret);
+  const router = createRouter({ config: fragment.plugins.entries['rein-router'].config, environment: env });
+  const request = { id: 'marketing', provider: 'rein-magpie', baseUrl: gateway.baseUrl, api: 'openai-completions' };
+  const probe = router.wrapStreamFn({ agentId: 'cmo-nori', streamFn(model, context, options) {
+    assert.equal(model.id, named.gatewayModel + ':medium');
+    assert.equal(options.apiKey, key.secret);
+    throw new Error('end of local transport probe');
+  } });
+  assert.throws(() => probe(request, {}, {}), /end of local transport probe/);
+
+  assert.equal(fragment.agents.defaults.model.primary, 'rein-magpie/auto');
+  assert.throws(() => compile(readMagpieCatalog(metadata()), cfg), /marketing_model_unavailable/);
+});

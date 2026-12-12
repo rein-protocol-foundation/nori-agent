@@ -223,6 +223,10 @@ try {
     { role: 'operator', id: 'host:cmo-native-fixture' });
   assert.equal(stored.drafts.length, 1);
   assert.equal(stored.drafts[0].body, cmoFixtureDraft);
+  assert.equal(stored.drafts[0].credits.initiator, 'slack:TFIXTURE1:UMEMBER01');
+  assert.equal(stored.drafts[0].credits.coAuthor, 'CMO Nori');
+  assert.ok(stored.drafts[0].credits.models.includes(model));
+  assert.ok(stored.routeUsage.some(row => row.route === model && row.calls > 0));
   assert.equal(stored.drafts[0].platformAttested, true, 'The original human Slack brief explicitly requested a tweet.');
   const childRun = stored.runs.find(run => run.runId === receipt.runId);
   const correction = withStore(settings.dbPath, true, db =>

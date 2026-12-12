@@ -1,5 +1,6 @@
+import { inputForRun } from './editorial-input.mjs';
 import { expectXDraft, xDraftRequest } from './x-draft-request.mjs';
-import { returnStates } from './thread-returns.mjs';
+import { returnStates, runInvestigations } from './thread-returns.mjs';
 import { audit, count, digitalId, HOUR, monday, requireValue, text, timestamp } from './state.mjs';
 
 const WINDOWS = { '24h': 24 * HOUR, '7d': 7 * 24 * HOUR };
@@ -58,7 +59,17 @@ export function finishRun(db, args, actor, at, operator = false) {
   requireValue(errorCode == null || /^[a-z][a-z0-9_]*$/.test(errorCode), 'invalid_error_code');
   requireValue(outcome !== 'success' || errorCode == null, 'invalid_error_code');
   const request = xDraftRequest(db, runId);
-  if (request && !request.draftId && (outcome === 'success' || errorCode === 'editorial_tool_not_used')) {
+  const input = inputForRun(db, runId);
+  if (input && outcome === 'success' && runId === input.askingRunId) {
+    outcome = 'needs_input';
+  } else if (input && outcome === 'success' && runId === input.supplementRunId && input.lastQuestion) {
+    outcome = 'failed';
+    errorCode = 'supplement_exhausted';
+  } else if (input && runId === input.supplementRunId && xDraftRequest(db, input.rootRunId) &&
+      outcome === 'success' && !db.prepare('SELECT 1 FROM draft_versions WHERE actor=?').get('cmo-run:' + runId)) {
+    outcome = 'failed';
+    errorCode = 'supplement_no_draft_change';
+  } else if (request && !request.draftId && (outcome === 'success' || errorCode === 'editorial_tool_not_used')) {
     outcome = 'failed';
     errorCode = 'draft_not_saved';
   }
@@ -194,6 +205,7 @@ export function weeklyReview(db, args, actor, at) {
 
 export function reportingStatus(db) {
   const runs = db.prepare('SELECT * FROM runs ORDER BY startedAt DESC, rowid DESC LIMIT 100').all().map(runView);
+  runInvestigations(db, runs);
   const deliveries = returnStates(db);
   for (const run of runs) if (deliveries.has(run.runId)) run.returnState = deliveries.get(run.runId);
   const metrics = db.prepare('SELECT * FROM metrics ORDER BY sampledAt DESC, rowid DESC LIMIT 200').all().map(metricView);

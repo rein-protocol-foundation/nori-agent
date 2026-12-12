@@ -28,6 +28,7 @@ const status = {
 };
 const draftHistory = { properties: { draftId: string, expectedVersion: version }, required: ['draftId'] };
 const editorialActions = {
+  needs_input: { properties: { question: { type: 'string', minLength: 1, maxLength: 800 } }, required: ['question'] },
   status,
   draft_history: draftHistory,
   review_lead: {
@@ -169,7 +170,8 @@ export default {
       const { createDiagnosticTraceContextFromActiveScope } = await import('openclaw/plugin-sdk/diagnostic-runtime');
       return createDiagnosticTraceContextFromActiveScope();
     };
-    const runtime = createEditorialRuntime({ dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    const getInvestigator = () => process[Symbol.for('rein.task.return-investigations')]?.get(api.runtime.state?.resolveStateDir());
+    const runtime = createEditorialRuntime({ getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     let recoveryTimer;
     let recovering = false;
     async function checkInterruptedReturns() {
@@ -182,13 +184,14 @@ export default {
     api.registerService?.({
       id: 'rein-cmo-thread-returns',
       start() {
-        recoveryTimer = setInterval(checkInterruptedReturns, 60000);
+        recoveryTimer = setInterval(checkInterruptedReturns, 5 * 60000);
         recoveryTimer.unref();
         void checkInterruptedReturns();
       },
       stop() { clearInterval(recoveryTimer); },
     });
     api.on('before_tool_call', runtime.beforeToolCall, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    api.on('after_tool_call', runtime.afterToolCall);
     api.on('subagent_spawned', runtime.subagentSpawned);
     api.on('before_agent_run', runtime.beforeAgentRun, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
     api.on('reply_dispatch', runtime.replyDispatch, { eligibleDispatchKinds: ['agent'] });
@@ -196,7 +199,7 @@ export default {
     api.on('message_sending', runtime.messageSending);
     api.on('message_sent', runtime.messageSent);
     api.on('llm_output', runtime.llmOutput);
-    api.on('before_prompt_build', runtime.returnPrompt);
+    api.on('before_prompt_build', (event, ctx) => runtime.returnPrompt(event, ctx) ?? runtime.inputPrompt(event, ctx));
     const unsubscribe = api.runtime.events.onAgentEvent(runtime.executionSettled);
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(unsubscribe);
     else api.lifecycle.registerRuntimeLifecycle({ id: PLUGIN_ID, dispose: unsubscribe });
@@ -204,7 +207,7 @@ export default {
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
-      description: 'Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), stage a draft (create_draft), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
+      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), stage a draft (create_draft), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
         ? { actions: editorialActions, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
@@ -215,12 +218,26 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Use for social media on any platform: 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: 'Use for social media on any platform: 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. When the result is needs_input, use available authorized sources or ask the member for the missing fact. Continue the same assignment in the original thread with supplement and question. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
-            type: 'object', additionalProperties: false, required: ['task', 'deliverable'],
-            properties: { task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other'], description: 'Choose x_draft for a new X post or reply, or for a writing brief with no destination; save the latter for owner review. Choose other for a named alternative platform or a non-drafting task.' } },
+            type: 'object', additionalProperties: false,
+            oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],
+            properties: { supplement: { type: 'string', minLength: 1, maxLength: 8000 },
+              question: { type: 'string', minLength: 1, maxLength: 800 },
+              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other'], description: 'Choose x_draft for a new X post or reply, or for a writing brief with no destination; save the latter for owner review. Choose other for a named alternative platform or a non-drafting task.' } },
           },
           async execute(_toolCallId, params) {
+            if (params?.supplement !== undefined) {
+              if (Object.keys(params).some(key => !['supplement', 'question'].includes(key)) ||
+                  typeof params.supplement !== 'string' || (params.question !== undefined &&
+                  (typeof params.question !== 'string' || !params.question.trim() || params.question.length > 800))) {
+                throw new Error('Supply only the missing information and its original question.');
+              }
+              ctx.assertInvocationCurrent();
+              const result = await runtime.delegateSlack(ctx, params.supplement, request => api.runtime.subagent.run(request),
+                'other', { question: params.question });
+              return { content: [{ type: 'text', text: delegateText(result) }], details: result };
+            }
             if (Object.keys(params ?? {}).some(key => !['task', 'deliverable'].includes(key)) || typeof params?.task !== 'string' ||
                 ![undefined, 'x_draft', 'other'].includes(params.deliverable)) {
               throw new Error('Supply a CMO editorial task.');

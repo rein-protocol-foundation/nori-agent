@@ -1,10 +1,11 @@
+import { creditText } from './attribution.mjs';
 const states = {
   original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
   editorial_review: '待审', ready_to_publish: '等待发布', manual_publish: '等待人工发布',
   source_invalid: '引用的来源尚未获准使用或授权已过期', sensitive_review: '敏感内容需要人工审核',
   platform_confirmation_required: '待确认发布平台', expired: '稿件已过期', account_not_bound: '尚未绑定账号', paused: '运营已暂停',
   reconcile_pending: '发送结果待核对', lead_not_ready: '线索仍需核实', retry_later: '等待重试',
-  running: '进行中', success: '已完成', failed: '未完成', interrupted: '已中断',
+  running: '进行中', success: '已完成', failed: '未完成', interrupted: '已中断', needs_input: '等待补充资料',
   needs_context: '缺少上下文', needs_project: '待关联项目', skipped: '已跳过', ready: '已关联',
 };
 
@@ -15,12 +16,16 @@ function draft(row) {
 }
 
 export function delegateText(result) {
+  if (result.status === 'needs_input') return '还需要补充资料。' + result.question;
+  if (result.errorCode === 'supplement_exhausted') return '补充资料后仍需编辑判断。' + result.question;
+  if (result.errorCode === 'supplement_no_draft_change') return '已经补充过一次资料，稿件仍未完成，需要编辑接手。';
   const saved = result.drafts ?? [];
   if (saved.length) {
     const copies = saved.map(row => row.version === row.currentVersion ? row.body : '稿件后来有修改，请查看队列里的最新正文。');
     const outcome = result.status === 'completed' ? '稿件已保存。' : '本次工作未全部完成，以下是已保存的稿件。';
     return [outcome, ...copies, ...(saved.some(row => row.ownerConfirmationRequired) ? [confirmationNotice] : [])].join('\n\n');
   }
+  if (result.errorCode === 'stalled_editorial_cutoff') return '编辑任务卡住了。我已停止它继续改稿。后台进程是否已经退出还没有确认。';
   if (result.status === 'completed') return result.summary || '编辑工作已结束，本次没有保存新稿。';
   if (result.status === 'accepted' && result.followup === 'on_settlement') {
     return 'CMO 仍在工作，结果会自动发回本线程。本轮只需告诉成员已经开始。';
@@ -73,7 +78,7 @@ export function supervisionText(action, args, raw, details) {
       const next = row.status === 'published' ? '无需审稿' : row.ownerConfirmationRequired
         ? '请所有者确认平台和正文' : row.status === 'editorial_review' || row.status === 'source_invalid'
           ? '请审阅正文' : '由编辑跟进';
-      blocks.push('• ' + (topic || '稿件') + '（' + status + '）。' + next + '。');
+      blocks.push('• ' + (topic || '稿件') + '（' + status + '）。' + next + '。' + creditText(row.credits, true));
     }
     blocks.push('稿件正文与发布条件：');
   }

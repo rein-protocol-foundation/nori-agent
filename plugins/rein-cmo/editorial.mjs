@@ -1,3 +1,4 @@
+import { draftCredits } from './attribution.mjs';
 import { randomUUID } from 'node:crypto';
 import { getLead } from './leads.mjs';
 import { audit, count, digitalId, HOUR, httpsUrl, requireValue, text, timestamp } from './state.mjs';
@@ -121,7 +122,7 @@ export function viewDraft(db, id, at) {
   const publication = lastPublication(db, id);
   const state = publicationEligibility(db, draft, at);
   return {
-    ...draft, status: state === 'connection_pending' ? 'account_not_bound' : state,
+    ...draft, credits: draftCredits(db, id), status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,
     publication: publication ? {
       id: publication.id, state: publication.state, accountId: publication.accountId,
@@ -136,14 +137,14 @@ function saveVersion(db, draftId, version, edition, actor, reason, at) {
     .run(draftId, version, JSON.stringify(edition), actor, reason, at);
 }
 
-export function createDraft(db, args, actor, at, platformAttested = false) {
+export function createDraft(db, args, actor, at, platformAttested = false, origin) {
   const kind = args.kind;
   requireValue(kind === 'original' || kind === 'trend_reply', 'invalid_input', 'Unsupported draft kind');
   requireValue(kind !== 'original' || (args.accountId == null && args.parentPostId == null), 'invalid_input',
     'An original draft cannot reference a parent post');
   const accountId = kind === 'trend_reply' ? digitalId(args.accountId, 'accountId') : null;
   const parentPostId = kind === 'trend_reply' ? digitalId(args.parentPostId, 'parentPostId') : null;
-  const edition = { ...editFields(args, null, at), platformAttested };
+  const edition = { ...editFields(args, null, at), platformAttested, ...(origin ? { origin } : {}) };
   if (parentPostId) getLead(db, accountId, parentPostId);
   const id = randomUUID();
   db.prepare('INSERT INTO drafts VALUES (?,?,?,?,1,NULL,?)').run(id, kind, accountId, parentPostId, at);
@@ -159,14 +160,14 @@ export function expectedDraft(db, args) {
   return draft;
 }
 
-export function editDraft(db, args, actor, at, correction = false) {
+export function editDraft(db, args, actor, at, correction = false, origin) {
   const draft = expectedDraft(db, args);
   requireValue(['kind', 'accountId', 'parentPostId'].every(field => !Object.hasOwn(args, field)),
     'immutable_draft_origin', 'Draft kind and parent are fixed');
   const state = lastPublication(db, draft.id)?.state;
   requireValue(state !== 'published' && state !== 'reconcile_pending', 'publication_locked');
   const reason = text(args.reason, 'reason');
-  const edition = { ...editFields(args, draft, at), platformAttested: draft.platformAttested };
+  const edition = { ...editFields(args, draft, at), platformAttested: draft.platformAttested, ...(origin ? { origin } : {}) };
   requireValue(correction || !draft.sensitive || edition.sensitive, 'sensitive_review');
   const version = draft.version + 1;
   saveVersion(db, draft.id, version, edition, actor, reason, at);
