@@ -10,6 +10,7 @@ import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } fro
 import { configureCmo, seedCmoWorkspace } from './configure-cmo.mjs';
 import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
+import { withStore } from '../plugins/rein-cmo/state.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { cmoFixtureDraft, cmoNativeModel, cmoPlanningDraft } from '../tests/fixtures/cmo-native-model.mjs';
 
@@ -190,7 +191,7 @@ try {
     assert.ok(!evidence.error, evidence.error);
     const [receipt] = evidence.receipts ?? [];
     stored = readStatus(settings.dbPath);
-    if (receipt && stored.runs.some(run => run.runId === receipt.runId && run.outcome === 'success') &&
+    if (receipt && stored.runs.some(run => run.runId === receipt.runId + '-correct' && run.outcome === 'success') &&
         !existsSync(superviseSignal)) writeFileSync(superviseSignal, 'send', { mode: 0o600 });
     if (stored.paused && evidence.replies?.some(reply => reply.text.includes('CMO_PAUSED_REQUEST_DENIED'))) break;
     await delay(100);
@@ -201,15 +202,16 @@ try {
   assert.ok(evidence.sandboxSessions.includes(receipt.childSessionKey), 'The delegated CMO run did not provision its native sandbox.');
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
-  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['推文写好了，已经存进待审队列。\n\n' + cmoFixtureDraft],
+  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['稿件已保存。\n\n' + cmoFixtureDraft],
     'Main must return one final reply containing the saved full draft to the requesting thread.');
   assert.deepEqual(evidence.queueReads, [{
     sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.007', section: 'drafts',
   }]);
   assert.deepEqual(evidence.replies.filter(reply => reply.threadId === '1000.007').map(reply => reply.text.trim()),
     ['有一条推文等你看。' + cmoFixtureDraft]);
-  assert.equal(stored.runs.filter(run => run.job === 'delegation').length, 1,
-    'Queue inspection must use supervision without launching a worker.');
+  assert.deepEqual(stored.runs.filter(run => run.job === 'delegation').map(run => run.runId).sort(),
+    [receipt.runId, receipt.runId + '-correct'].sort(),
+    'Only the original writing assignment and its correction may launch.');
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_WRONG_TARGET_DENIED')), 'The marketing channel could target another agent.');
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_SUPERVISION_PAUSED')), 'The ordinary Slack member could not pause through native tools.');
   assert.ok(stored.audit.some(item => item.action === 'pause' && item.actor === 'slack:TFIXTURE1:UMEMBER01'));
@@ -221,8 +223,14 @@ try {
   assert.equal(stored.drafts.length, 1);
   assert.equal(stored.drafts[0].body, cmoFixtureDraft);
   const childRun = stored.runs.find(run => run.runId === receipt.runId);
+  const correction = withStore(settings.dbPath, true, db =>
+    db.prepare('SELECT draftId, revisionRequested FROM x_draft_requests WHERE runId = ?').get(receipt.runId));
+  assert.equal(correction?.revisionRequested, 1, 'One corrective attempt should follow the initial status-only answer.');
+  assert.equal(correction.draftId, stored.drafts[0].id);
   assert.equal(childRun?.job, 'delegation');
-  assert.equal(childRun?.outcome, 'success', childRun?.errorCode);
+  assert.equal(childRun?.outcome, 'failed');
+  assert.equal(childRun?.errorCode, 'draft_not_saved');
+  assert.equal(stored.runs.find(run => run.runId === receipt.runId + '-correct')?.outcome, 'success');
   assert.ok(childRun?.durationMs >= 0);
   assert.ok(childRun?.usage?.input > 0);
   const [planningId] = Object.entries(bindings).find(([, job]) => job === 'planning');

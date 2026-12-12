@@ -17,7 +17,12 @@ test('supervision returns full editorial copy and the reason for review in plain
   assert.doesNotMatch(message, /internal-id|source_invalid|version|runId/);
   assert.equal(details.rows[0].id, row.id);
   assert.equal(details.rows[0].version, 3);
-  assert.deepEqual(supervisionText('status', args, { drafts: [] }, {}), '编辑队列里没有稿件。');
+  assert.equal(supervisionText('status', {}, { drafts: [] }, {}), '编辑队列里没有稿件。');
+  const account = { accountId: '12345', lastScanAt: null };
+  const section = { section: 'account' };
+  const accountText = supervisionText('status', section, account, projectToolResult('status', account, section));
+  assert.match(accountText, /已绑定账号/);
+  assert.ok(!accountText.includes(account.accountId));
 });
 
 test('completion and failure text distinguish a saved draft from worker commentary', () => {

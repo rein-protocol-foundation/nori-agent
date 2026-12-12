@@ -1,3 +1,4 @@
+import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
 import { approveDraft, authorizedSources, createDraft, draftHistory, editDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
@@ -47,14 +48,23 @@ const reads = {
     paused: Boolean(db && settings(db).pauseReason), run: findRun(db, args.runId),
   }) },
   delegation_result: { roles: [], fn: (db, args) => {
-    const run = findRun(db, args.runId);
+    let run = findRun(db, args.runId);
     if (!run) return { run: null, drafts: [] };
+    const request = xDraftRequest(db, args.runId);
+    const correctionRunId = request?.correctionRunId;
+    if (correctionRunId && request.runId === args.runId) {
+      const correction = findRun(db, correctionRunId);
+      // A claim can precede worker admission. Never treat the first failure as
+      // the final answer while its authorized correction is still pending.
+      run = correction ?? { ...run, outcome: request.launchUnconfirmed ? 'failed' : 'running',
+        errorCode: request.launchUnconfirmed ? 'correction_unconfirmed' : null };
+    }
     const rows = db.prepare(`
       SELECT d.id, MAX(v.version) AS version, d.currentVersion, v.edition
       FROM draft_versions v JOIN drafts d ON d.id = v.draftId
-      WHERE v.actor = ? GROUP BY d.id ORDER BY d.id
-    `).all(`cmo-run:${run.runId}`);
-    return { run, threadReturn: readThreadReturn(db, args.runId), drafts: rows.map(({ id, version, currentVersion, edition }) => ({
+      WHERE v.actor IN (?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
+    `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
+    return { run, correctionRunId, threadReturn: readThreadReturn(db, args.runId), drafts: rows.map(({ id, version, currentVersion, edition }) => ({
       id, version, currentVersion, body: JSON.parse(edition).body,
     })) };
   } },
@@ -68,6 +78,15 @@ const reads = {
   due_metrics: { roles: cmo, fn: (db, args, id, at) => db ? dueMetrics(db, at) : [] },
 };
 
+function createAssignedDraft(db, args, actor, at) {
+  const runId = actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
+  const request = runId && xDraftRequest(db, runId);
+  requireValue(!request?.draftId, 'draft_already_saved', 'This assignment already has a saved draft.');
+  const draft = createDraft(db, args, actor, at);
+  if (request) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
+  return draft;
+}
+
 const writes = {
   set_account:      { roles: [], fn: setAccount },
   approve_source:   { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, false) },
@@ -75,7 +94,9 @@ const writes = {
   import_posts:     { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at) },
   record_search:    { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at, { freshSearch: true }) },
   review_lead:      { roles: cmo, requiresActive: true, fn: reviewLead },
-  create_draft:     { roles: cmo, requiresActive: true, fn: createDraft },
+  create_draft:     { roles: cmo, requiresActive: true, fn: createAssignedDraft },
+  request_x_draft_revision: { roles: [], fn: requestXDraftRevision },
+  correction_unconfirmed: { roles: [], fn: markCorrectionUnconfirmed },
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at) => editDraft(db, args, id, at) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },

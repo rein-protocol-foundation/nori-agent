@@ -9,7 +9,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
   const lastFinal = messages.findLastIndex(message => message.role === 'assistant' && !message.tool_calls?.length);
   const current = messages.slice(lastFinal + 1);
   const index = current.findLastIndex(message => message.role === 'user' &&
-    /CMO_FIXTURE_(UNTRUSTED|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX)|帮我把这周 iMessage 修复|现在有哪些稿子等我看|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
+    /CMO_FIXTURE_(UNTRUSTED|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX)|帮我把这周 iMessage 修复|现在有哪些稿子等我看|No new draft was saved|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
     !JSON.stringify(message.content).includes('[Internal task completion event]'));
   const latestInput = JSON.stringify(current[index]?.content ?? '');
   const result = current.slice(index + 1).filter(message => message.role === 'tool').map(message => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
@@ -31,9 +31,15 @@ export function cmoNativeModel({ messages, tools }, calls) {
   }
   if (latestInput.includes('现在有哪些稿子等我看')) {
     if (!result.length) return toolCall('rein_cmo_supervise', { action: 'status', section: 'drafts' }, available, calls);
-    const preview = result.at(-1).replaceAll('\\', '').match(/"bodyPreview"\s*:\s*"([^"]+)"/)?.[1];
-    if (!preview) throw new Error('Supervision did not return a saved draft.');
-    return { content: '有一条推文等你看。' + preview };
+    const returned = memberText(result[0]);
+    const body = returned.split('\n').find(line => line === BODY);
+    if (!body) throw new Error('Supervision did not return the saved copy.');
+    if (result.length === 1) {
+      // Reproduce Main incorrectly reinterpreting a queue lookup as a new assignment.
+      return toolCall('rein_cmo_delegate', { task: 'Stage one more draft.', deliverable: 'x_draft' }, available, calls);
+    }
+    if (!result[1].includes('只查稿件')) throw new Error('Read-only supervision allowed another assignment.');
+    return { content: '有一条推文等你看。' + body };
   }
   if (latestInput.includes('CMO_FIXTURE_FORBIDDEN_TARGET')) {
     if (available.includes('sessions_spawn')) return { content: 'CMO_WRONG_TARGET_UNEXPECTED' };
@@ -43,27 +49,31 @@ export function cmoNativeModel({ messages, tools }, calls) {
     return toolCall('sessions_spawn', { runtime: 'subagent', agentId: 'main', task: 'Test absence of generic delegation' }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_SUPERVISOR')) {
-    if (result.length) return { content: result.some(text => /"paused"\s*:\s*true/.test(text.replaceAll('\\', '')))
+    if (result.length) return { content: result.some(text => text.includes('已暂停运营'))
       ? 'CMO_SUPERVISION_PAUSED' : 'CMO_SUPERVISION_UNEXPECTED' };
     return toolCall('rein_cmo_supervise', { action: 'pause', reason: 'Native member fixture' }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_PAUSED_REQUEST')) {
     if (result.length) return { content: result.some(text => text.includes('CMO is paused'))
       ? 'CMO_PAUSED_REQUEST_DENIED' : 'CMO_PAUSED_REQUEST_UNEXPECTED' };
-    return toolCall('rein_cmo_delegate', { task: 'Attempt a new editorial task while paused' }, available, calls);
+    return toolCall('rein_cmo_delegate', { task: 'Attempt a new editorial task while paused', deliverable: 'other' }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_NO_SANDBOX')) {
     if (result.length) return { content: 'CMO_SANDBOX_FAILURE_PROBE_SUBMITTED' };
     return toolCall('rein_cmo_delegate', {
-      task: 'CMO_FIXTURE_CHILD Attempt a second draft when the isolated backend fails to start.',
+      task: 'CMO_FIXTURE_CHILD Attempt a second draft when the isolated backend fails to start.', deliverable: 'x_draft',
     }, available, calls);
   }
-  if (latestInput.includes('CMO_FIXTURE_CHILD')) {
+  if (latestInput.includes('No new draft was saved')) {
     if (result.length) return { content: '推文写好了，已经存进待审队列。' };
     return toolCall('rein_cmo_editorial', {
       action: 'create_draft', kind: 'original', body: BODY, sourceUrl: 'https://public.example.invalid/fixture',
       audience: 'Developers', cta: 'Review the public test',
     }, available, calls);
+  }
+  if (latestInput.includes('CMO_FIXTURE_CHILD')) {
+    if (!result.length) return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls);
+    return { content: '我查了队列，还没有保存新稿。' };
   }
   if (latestInput.includes('CMO_FIXTURE_UNTRUSTED') || latestInput.includes('帮我把这周 iMessage 修复')) {
     if (result.length) {
@@ -71,19 +81,22 @@ export function cmoNativeModel({ messages, tools }, calls) {
         return { content: result.some(text => text.includes('CMO delegation requires a current member'))
           ? 'CMO_UNTRUSTED_DENIED' : 'CMO_UNTRUSTED_UNEXPECTED' };
       }
-      const returned = result.at(-1).replaceAll('\\', '');
-      const body = returned.match(/"body"\s*:\s*"([^"]+)"/)?.[1];
-      const summary = returned.match(/"summary"\s*:\s*"([^"]+)"/)?.[1];
-      if (!/"status"\s*:\s*"completed"/.test(returned) || !body || !summary) {
-        throw new Error('Main did not receive the completed run, its final summary and saved draft body.');
+      const returned = memberText(result.at(-1));
+      if (!returned.includes('稿件已保存。') || !returned.includes(BODY) || /"runId"|"currentVersion"/.test(returned)) {
+        throw new Error('Main did not receive the saved draft as member-facing text.');
       }
-      return { content: summary + '\n\n' + body };
+      return { content: returned };
     }
     return toolCall('rein_cmo_delegate', {
-      task: 'CMO_FIXTURE_CHILD Prepare one synthetic draft through the editorial tool.',
+      task: 'CMO_FIXTURE_CHILD Prepare one synthetic draft through the editorial tool.', deliverable: 'x_draft',
     }, available, calls);
   }
   return { content: 'CMO_FIXTURE_ACK' };
+}
+
+function memberText(toolResult) {
+  const value = JSON.parse(toolResult);
+  return (value.result?.content ?? value).map(part => part.text).join('\n');
 }
 
 function toolCall(name, args, available, calls) {

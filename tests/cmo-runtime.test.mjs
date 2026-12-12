@@ -369,14 +369,17 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
     body: 'Initial review', audience: 'Developers', cta: 'Check the fixture',
   });
   const control = supervise.create(context);
+  const selection = await control.execute('prepare', { action: 'prepare_correction' });
+  assert.ok(selection.content[0].text.includes('Initial review'));
+  assert.ok(!selection.content[0].text.includes(draft.id));
   const corrected = await control.execute('correct', {
-    action: 'correct_draft', draftId: draft.id, expectedVersion: 1, body: 'Corrected review', reason: 'Check facts',
+    action: 'correct_draft', originalBody: 'Initial review', body: 'Corrected review', reason: 'Check facts',
   });
   assert.equal(corrected.details.version, 2);
   assert.equal((await control.execute('pause', { action: 'pause', reason: 'Source is being checked' })).details.paused, true);
   const audit = readStatus(settings.dbPath).audit;
   assert.ok(audit.some(row => row.action === 'correct_draft' && row.actor === 'slack:TSYNTHETIC1:UMEMBER1234'));
-  assert.equal(state.calls.length, 15);
+  assert.equal(state.calls.length, 18);
   const repeated = await delegateTool.execute('repeat', { task: task.task });
   assert.deepEqual(repeated.details, {
     status: 'already_submitted', outcome: 'running', runId: accepted.runId, childSessionKey: accepted.childSessionKey,
@@ -589,4 +592,161 @@ test('disabled or omitted CMO adds no generic Slack delegation capability', t =>
   delete config.plugins.entries[PLUGIN_ID];
   assert.equal(tools.get(DELEGATE_TOOL).create(context), null);
   assert.ok(!allow.includes('sessions_spawn'));
+});
+
+test('one X assignment can launch one corrective worker after a read-only attempt', async t => {
+  const membership = slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  const { source, context } = memberContexts();
+  const edition = { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/notes',
+    body: '这项修复让收件人能看到完整回复。', audience: '开发者', cta: '查看修复记录' };
+  const workers = [];
+  const budgets = [];
+  let child;
+  const { hooks, tools, terminal } = register(config, { launch: async request => {
+    request.assertCurrent();
+    child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey,
+      sessionId: 'synthetic-worker-session', assertInvocationCurrent() {} };
+    if (workers.length) assert.match(request.message, /No new draft was saved/);
+    workers.push(child);
+    await hooks.get('before_agent_run')({}, child);
+    return { runId: child.runId, sessionKey: child.sessionKey };
+  }, waitForRun: async ({ runId, timeoutMs }) => {
+    assert.equal(runId, child.runId);
+    budgets.push(timeoutMs);
+    const editor = tools.get(EDITORIAL_TOOL).create(child);
+    if (workers.length === 1) {
+      await editor.execute('check', { action: 'status' });
+    } else {
+      membership.members = [];
+      await assert.rejects(editor.execute('revoked', edition), /authority/);
+      membership.members = [member.senderId];
+      const attempts = await Promise.allSettled([editor.execute('save', edition), editor.execute('retry', edition)]);
+      assert.equal(attempts.filter(attempt => attempt.status === 'fulfilled').length, 1);
+      assert.equal(attempts.find(attempt => attempt.status === 'rejected').reason.code, 'draft_already_saved');
+    }
+    hooks.get('llm_output')({ runId, usage: { input: 8, cacheRead: 1, output: 4 } }, child);
+    terminal({ stream: 'lifecycle', runId, sessionKey: child.sessionKey, data: { phase: 'end', executionSettled: true } });
+    await new Promise(resolve => setImmediate(resolve));
+    return { status: 'ok', endedAt: Date.now() };
+  } });
+  await hooks.get('before_agent_run')({}, source);
+  const delegateTool = tools.get(DELEGATE_TOOL).create(context);
+  const task = { task: '把这项修复写成一条推', deliverable: 'x_draft' };
+  const [{ details, content }, duplicate] = await Promise.all([
+    delegateTool.execute('first', task), delegateTool.execute('parallel-duplicate', task),
+  ]);
+  assert.equal(duplicate.details.runId, details.runId);
+  assert.equal(details.status, 'completed');
+  assert.equal(details.drafts.length, 1);
+  assert.equal(details.drafts[0].body, edition.body);
+  assert.ok(content[0].text.includes(edition.body));
+  const replay = await delegateTool.execute('same-assignment', task);
+  assert.equal(replay.details.runId, details.runId);
+  assert.equal(replay.details.correctionRunId, details.runId + '-correct');
+  assert.deepEqual(replay.details.drafts, details.drafts);
+  assert.equal(workers.length, 2);
+  assert.equal(workers[0].sessionKey, workers[1].sessionKey);
+  assert.ok(budgets[1] <= budgets[0] && budgets[0] <= 75000);
+  const stored = readStatus(settings.dbPath);
+  assert.equal(stored.drafts.length, 1);
+  assert.ok(stored.runs.every(row => row.usage.input === 9 && row.usage.output === 4));
+  assert.equal(stored.runs.find(row => row.runId === details.runId).errorCode, 'draft_not_saved');
+  assert.equal(stored.runs.find(row => row.runId === details.correctionRunId).outcome, 'success');
+});
+
+test('X draft completion requires its own creation receipt; inspecting, editing and non-X research remain distinct', t => {
+  const { dbPath } = fixture(t);
+  const edition = { kind: 'original', body: '已有的稿件', sourceUrl: 'https://example.invalid/project',
+    audience: '开发者', cta: '查看更新' };
+  const actor = id => ({ role: 'cmo', id: 'cmo-run:' + id });
+  const operator = (action, args) => runAction(dbPath, action, args, host);
+  const other = runAction(dbPath, 'create_draft', edition, host);
+  function start(id, deliverable) {
+    operator('start_run', { job: 'delegation', runId: id, deliverable });
+    return { claim: () => operator('request_x_draft_revision', { runId: id, correctionRunId: id + '-correct' }),
+      settle: () => operator('finish_run', { runId: id, outcome: 'success' }),
+      result: () => operator('delegation_result', { runId: id }) };
+  }
+  const missed = start('missed', 'x_draft');
+  assert.equal(missed.claim(), false);
+  assert.equal(missed.settle().errorCode, 'draft_not_saved');
+  assert.equal(missed.claim(), true);
+  assert.equal(missed.claim(), false);
+  assert.deepEqual(missed.result().drafts, []);
+  const editing = start('editing', 'x_draft');
+  runAction(dbPath, 'update_draft', { draftId: other.id, expectedVersion: 1, reason: '校正译名', body: '已校正' }, actor('editing'));
+  assert.equal(editing.settle().outcome, 'failed');
+  assert.equal(editing.claim(), false);
+  assert.deepEqual(editing.result().drafts, []);
+  const paused = start('paused', 'x_draft');
+  paused.settle();
+  operator('pause', { reason: '编辑暂停' });
+  assert.equal(paused.claim(), false);
+  operator('resume', { reason: '恢复' });
+  for (const type of ['other', undefined]) {
+    const research = start('research-' + (type ?? 'legacy'), type);
+    assert.equal(research.claim(), false);
+    assert.equal(research.settle().outcome, 'success');
+  }
+});
+
+test('a no-tool initial attempt and slow correction return the saved copy once to the initiating Slack thread', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  const { source, context } = memberContexts();
+  const threadId = '1000.025';
+  context.deliveryContext = { channel: 'slack', accountId: source.accountId, to: 'channel:' + source.chatId, threadId };
+  const workers = [];
+  const wakes = [];
+  const settled = Promise.withResolvers();
+  const { hooks, tools, terminal } = register(config, {
+    launch: async request => {
+      const worker = { agentId: CMO_ID, sessionKey: request.sessionKey, runId: request.idempotencyKey, assertInvocationCurrent() {} };
+      workers.push(worker);
+      await hooks.get('before_agent_run')({}, worker);
+      return { runId: worker.runId, sessionKey: worker.sessionKey };
+    },
+    waitForRun: async ({ runId }) => {
+      if (workers.length === 2) return { status: 'timeout' };
+      terminal({ stream: 'lifecycle', runId, data: { phase: 'end', executionSettled: true } });
+      await new Promise(resolve => setImmediate(resolve));
+      return { status: 'ok', endedAt: Date.now(), terminalReply: { disposition: 'visible', text: 'Here are draft instructions.' } };
+    },
+    system: {
+      captureSessionEventTarget: async () => ({}),
+      enqueueSessionEvent(message, options) {
+        wakes.push({ message, options });
+        return { settled: settled.promise };
+      },
+    },
+  });
+  await hooks.get('before_agent_run')({}, source);
+  const { details: pending } = await tools.get(DELEGATE_TOOL).create(context).execute('new-request',
+    { task: '给开发者写条推', deliverable: 'x_draft' });
+  assert.equal(pending.status, 'accepted');
+  assert.equal(pending.followup, 'on_settlement');
+  assert.equal(workers.length, 2);
+  assert.equal(workers[0].sessionKey, workers[1].sessionKey);
+  assert.equal(wakes.length, 0);
+  const body = '现在可以核对收件人看到的回复。';
+  await tools.get(EDITORIAL_TOOL).create(workers[1]).execute('save', { action: 'create_draft', kind: 'original', body,
+    sourceUrl: 'https://example.invalid/change', audience: '开发者', cta: '查看修复' });
+  const event = { stream: 'lifecycle', runId: workers[1].runId, data: { phase: 'end', executionSettled: true } };
+  terminal(event);
+  terminal(event);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(wakes.length, 1);
+  const [{ message, options }] = wakes;
+  assert.equal(options.deliveryContext.threadId, threadId);
+  assert.equal(options.sessionKey, source.sessionKey);
+  const prompt = hooks.get('before_prompt_build')({ currentUserMessage: message },
+    { ...source, inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } });
+  assert.ok(prompt.prependContext.includes(body));
+  assert.ok(!prompt.prependContext.includes(workers[1].runId));
+  settled.resolve({ status: 'completed', delivered: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readStatus(settings.dbPath).runs.find(row => row.runId === pending.runId).returnState, 'host_delivered');
 });

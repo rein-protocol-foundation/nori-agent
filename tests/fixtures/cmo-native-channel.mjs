@@ -132,7 +132,7 @@ export default {
                 conversation: { kind: 'channel', id: nativeChannelId, nativeChannelId, spaceId: 'TFIXTURE1' },
                 reply: { to: `channel:${nativeChannelId}`, originatingTo: `channel:${nativeChannelId}`,
                   nativeChannelId, messageThreadId: threadId },
-                message: { rawBody: text, bodyForAgent: text, inboundEventKind: 'user_request' },
+                message: { rawBody: text, bodyForAgent: text, commandBody: text, inboundEventKind: 'user_request' },
                 command: { kind: 'normal', authorized: false },
                 access: { commands: { authorized: false }, mentions: { canDetectMention: true, wasMentioned: true } },
               });

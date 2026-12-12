@@ -46,6 +46,13 @@ export function supervisionText(action, args, raw, details) {
   if (action === 'correct_draft') return '改稿已保存。\n\n' + draft(raw);
   if (action === 'draft_history') return details.version ? draft(details.version) : '没有找到这份稿件的对应修订。';
   if (args.postId) return details.lead ? sectionLine('leads', details.lead) : '没有找到这条线索。';
+  if (args.section === 'account') {
+    const blocks = [];
+    blocks.push(raw.accountId ? '已绑定账号，本次没有检查在线登录。' : '尚未绑定账号。');
+    blocks.push(raw.lastScanAt ? `最近采集于 ${raw.lastScanAt}。` : '还没有采集记录。');
+    if (raw.paused) blocks.push('运营已暂停。');
+    return blocks.join('\n');
+  }
   const section = args.section || 'drafts';
   const limit = args.section ? 5 : 2;
   const rows = raw[section] ?? [];
@@ -54,10 +61,5 @@ export function supervisionText(action, args, raw, details) {
   const blocks = page.map(row => sectionLine(section, row));
   if (!blocks.length) blocks.push(section === 'drafts' && !rows.length ? '编辑队列里没有稿件。' : '这一页没有记录。');
   if (offset + limit < rows.length) blocks.push(`还有记录，可以从第 ${offset + limit + 1} 条继续查看。`);
-  if (!args.section) {
-    blocks.push(raw.accountId ? '已绑定账号，本次没有检查在线登录。' : '尚未绑定账号。');
-    blocks.push(raw.lastScanAt ? `最近采集于 ${raw.lastScanAt}。` : '还没有采集记录。');
-    if (raw.paused) blocks.push('运营已暂停。');
-  }
   return blocks.join('\n\n');
 }
