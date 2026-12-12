@@ -102,11 +102,11 @@ function toolRegistration({ name, label, description, select }) {
           const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.sessionKey, ctx.sessionId, ctx.runId]);
           if (member && ['draft_history', 'correct_draft'].includes(action)) {
             if (args.originalBody !== undefined) {
-              if (args.draftId || args.expectedVersion) throw new Error('Choose one way to identify the draft.');
+              if (args.draftId || (action === 'correct_draft' && args.expectedVersion !== undefined)) throw new Error('Choose one way to identify the draft.');
               const matches = (observed.get(scope) ?? []).filter(row => row.body === args.originalBody);
               if (matches.length !== 1) throw new Error('请先查看稿件，选出正文唯一匹配的一篇。');
               args.draftId = matches[0].id;
-              args.expectedVersion = matches[0].version;
+              if (action === 'correct_draft') args.expectedVersion = matches[0].version;
               delete args.originalBody;
             }
             if (!args.draftId || (action === 'correct_draft' && !args.expectedVersion)) {
@@ -235,7 +235,7 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page. For account binding or last collection use status with section=account. For a queue question read status, answer and stop, including when the queue is empty. For a platform decision use prepare_platform_confirmation to show the full draft and confirmation phrase. After the owner replies with the phrase, or with 确认发到 X followed on a new line by the full displayed draft, call confirm_platform.',
+      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. For a queue question read status, answer and stop, including when the queue is empty. For a platform decision use prepare_platform_confirmation to show the full draft and confirmation phrase. After the owner replies with the phrase, or with 确认发到 X followed on a new line by the full displayed draft, call confirm_platform.',
       select: ctx => runtime.supervisorCandidate(ctx)
         ? { actions: runtime.platformOwner(ctx) ? { ...supervisionActions,
             prepare_platform_confirmation: { properties: { offset: status.properties.offset }, required: [] },

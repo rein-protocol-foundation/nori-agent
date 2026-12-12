@@ -376,10 +376,15 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
     action: 'correct_draft', originalBody: 'Initial review', body: 'Corrected review', reason: 'Check facts',
   });
   assert.equal(corrected.details.version, 2);
+  await control.execute('read-current', { action: 'status', section: 'drafts' });
+  const history = await control.execute('read-first', {
+    action: 'draft_history', originalBody: 'Corrected review', expectedVersion: 1,
+  });
+  assert.equal(history.details.version.body, 'Initial review');
   assert.equal((await control.execute('pause', { action: 'pause', reason: 'Source is being checked' })).details.paused, true);
   const audit = readStatus(settings.dbPath).audit;
   assert.ok(audit.some(row => row.action === 'correct_draft' && row.actor === 'slack:TSYNTHETIC1:UMEMBER1234'));
-  assert.equal(state.calls.length, 18);
+  assert.equal(state.calls.length, 24);
   const repeated = await delegateTool.execute('repeat', { task: task.task });
   assert.deepEqual(repeated.details, {
     status: 'already_submitted', outcome: 'running', runId: accepted.runId, childSessionKey: accepted.childSessionKey,

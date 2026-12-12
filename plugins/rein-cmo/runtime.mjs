@@ -162,13 +162,17 @@ export function createEditorialRuntime({
 
   async function replyDispatch(event) {
     const { ctx, runId, sessionKey } = event;
-    if (!nonempty(sessionKey) || ctx.Provider !== 'slack' || ctx.Surface !== 'slack' ||
+    if (!nonempty(sessionKey) || !nonempty(ctx.Provider) || ctx.Surface !== ctx.Provider ||
         ctx.InboundEventKind !== 'user_request' || ctx.SenderIsBot || ctx.SenderIsSelf) return;
-    const scope = currentConfig()?.slackMemberChannels?.find(scope => scope.workspaceId === ctx.GroupSpace &&
+    const config = currentConfig();
+    const ownerBinding = config?.supervisors?.find(entry => sessionKey.startsWith('agent:' + entry.agentId + ':') &&
+      entry.channel === ctx.Provider && entry.accountId === ctx.AccountId &&
+      entry.conversationId === ctx.NativeChannelId && entry.senderId === ctx.SenderId);
+    const scope = ctx.Provider === 'slack' && config?.slackMemberChannels?.find(scope => scope.workspaceId === ctx.GroupSpace &&
       scope.accountId === ctx.AccountId && scope.channelId === ctx.NativeChannelId);
-    const messageId = [ctx.MessageSidFull, ctx.MessageSid].find(id => /^\d+\.\d+$/.test(id));
+    const messageId = [ctx.MessageSidFull, ctx.MessageSid].find(id => ctx.Provider === 'slack' ? /^\d+\.\d+$/.test(id) : nonempty(id));
     const threadId = String(event.originatingThreadId ?? ctx.MessageThreadId ?? messageId ?? '');
-    if (!scope || !/^\d+\.\d+$/.test(threadId)) return;
+    if ((!scope || !/^\d+\.\d+$/.test(threadId)) && (!ownerBinding || !messageId)) return;
     for (const [id, entry] of slackIngress) if (entry.expires <= now()) slackIngress.delete(id);
     const body = ctx.CommandBody ?? ctx.BodyForCommands;
     const memberText = messageId && typeof body === 'string' && body.length <= 8000 ? body.trim() : undefined;
@@ -188,7 +192,7 @@ export function createEditorialRuntime({
       return;
     }
     if (slackIngress.size >= 4096) return;
-    slackIngress.set(key, { sessionKey, senderId: ctx.SenderId, scope, memberText,
+    slackIngress.set(key, { sessionKey, senderId: ctx.SenderId, scope, memberText, ownerBinding,
       threadId, messageId, expires: now() + 3600000 });
   }
 
@@ -315,7 +319,7 @@ export function createEditorialRuntime({
   function trustedIngress(source) {
     const inbound = slackIngress.get(source.runId) ?? slackIngress.get(source.ingressTrace);
     if (inbound?.expires > now() && inbound.sessionKey === source.sessionKey &&
-        inbound.senderId === source.senderId && inbound.scope.accountId === source.accountId &&
+        inbound.senderId === source.senderId && inbound.scope?.accountId === source.accountId &&
         inbound.scope.workspaceId === currentSlackScope(source)?.workspaceId && inbound.scope.channelId === source.chatId &&
         (!inbound.ownerRunId || inbound.ownerRunId === source.runId)) {
       inbound.ownerRunId = source.runId;
@@ -637,6 +641,17 @@ export function createEditorialRuntime({
   async function beforeAgentRun(_event, ctx) {
     if (ctx.agentId !== CMO_ID) {
       observeSlackTurn(ctx);
+      // Independent supervisor bindings have no member-channel turn. Correlate
+      // the original human dispatch with its host-issued run before tool use.
+      const key = traceKey(ctx.trace);
+      const inbound = slackIngress.get(ctx.runId) ?? slackIngress.get(key);
+      if (inbound?.ownerBinding && inbound.expires > now() && inbound.sessionKey === ctx.sessionKey &&
+          inbound.ownerBinding.agentId === ctx.agentId && nonempty(ctx.runId) &&
+          (!inbound.ownerRunId || inbound.ownerRunId === ctx.runId)) {
+        inbound.ownerRunId = ctx.runId;
+        slackIngress.set(ctx.runId, inbound);
+        if (key && slackIngress.get(key) === inbound) slackIngress.delete(key);
+      }
       return;
     }
     const config = currentConfig();
@@ -762,7 +777,7 @@ export function createEditorialRuntime({
   }
 
   function platformOwner(ctx) {
-    return ctx.senderIsOwner === true && Boolean(slackSupervisorCandidate(ctx));
+    return ctx.senderIsOwner === true && Boolean(supervisorCandidate(ctx));
   }
 
   function platformConfirmation(ctx, action, args, caller) {
@@ -776,7 +791,12 @@ export function createEditorialRuntime({
       return confirmations.prepare(scope, rows.slice(start, start + 5));
     }
     const source = slackTurns.get(ctx.runId)?.source;
-    const offer = confirmations.claim(scope, source && trustedIngress(source)?.memberText);
+    const inbound = slackIngress.get(ctx.runId);
+    const independent = inbound?.ownerRunId === ctx.runId && inbound.expires > now() &&
+      inbound.sessionKey === ctx.sessionKey && inbound.ownerBinding &&
+      matchesRequester([inbound.ownerBinding], toolRequester(ctx));
+    const memberText = independent ? inbound.memberText : source && trustedIngress(source)?.memberText;
+    const offer = confirmations.claim(scope, memberText);
     const current = runAction(caller.dbPath, 'get_draft', { draftId: offer.id }, caller.actor);
     if (current.version !== offer.version || current.body !== offer.body) throw new Error('稿件已修改，请重新查看要用于 X 的正文。');
     runAction(caller.dbPath, 'confirm_platform', { draftId: offer.id, expectedVersion: offer.version, platform: 'x' }, caller.actor);
@@ -798,7 +818,7 @@ export function createEditorialRuntime({
     }
     return { dbPath: config.dbPath, actor: { role: 'supervisor', id: [
       requester.agentId, requester.channel, requester.accountId, requester.senderId,
-    ].join(':') } };
+    ].join(':'), senderIsOwner: requester.owner === true } };
   }
 
   return {

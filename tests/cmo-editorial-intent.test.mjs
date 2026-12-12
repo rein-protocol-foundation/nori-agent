@@ -10,10 +10,15 @@ import { runAction } from '../plugins/rein-cmo/store.mjs';
 const scope = { agentId: 'main', workspaceId: 'TTESTCMO', channelId: 'CTESTCMO',
   accountId: 'default', botTokenEnvVar: 'SLACK_SYNTHETIC' };
 
-function fixture(t, authorizeSlack) {
+function fixture(t, authorizeSlack, independentOwner = false) {
   const dir = mkdtempSync(join(tmpdir(), 'cmo-intent-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = { dbPath: join(dir, 'editorial.sqlite'), slackMemberChannels: [scope] };
+  if (independentOwner) {
+    delete config.slackMemberChannels;
+    config.supervisors = [{ agentId: 'main', channel: 'slack', accountId: scope.accountId,
+      conversationId: scope.channelId, senderId: 'USYNTHCMO' }];
+  }
   const runtime = createEditorialRuntime({ currentConfig: () => config, runAction,
     authorizeSlack, memberWorkerSandboxed: () => true });
   const turn = (runId, messageId, commandBody) => {
@@ -87,8 +92,8 @@ test('only an explicit X writing brief attests the platform', () => {
   }
 });
 
-test('only the bound owner’s actual confirmation can release the exact draft version for X', async t => {
-  const { runtime, turn, dbPath } = fixture(t, () => true);
+for (const binding of ['member channel', 'independent owner']) test(binding + ' requires the owner to confirm the exact edition', async t => {
+  const { runtime, turn, dbPath } = fixture(t, () => true, binding === 'independent owner');
   const body = 'Synthetic original copy to review.';
   const draft = runAction(dbPath, 'create_draft', { kind: 'original', body,
     sourceUrl: 'https://public.example.invalid/source', audience: 'Developers', cta: 'Read the change.' },
