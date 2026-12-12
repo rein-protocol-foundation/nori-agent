@@ -99,7 +99,7 @@ export default {
             for (const [sender, instruction, threadId, childMessageId] of [
               ['UNOTOWNER', 'CMO_FIXTURE_UNTRUSTED', '1000.001'],
               ['UMEMBER01', 'CMO_FIXTURE_FORBIDDEN_TARGET', '1000.002'],
-              ['UMEMBER01', '帮我把这周 iMessage 修复写成一条给开发者看的推', '1000.003'],
+              ['UMEMBER01', '<@UFIXTUREBOT> 帮我把这周 iMessage 修复写成一条给开发者看的推\n*Sent using* <@UFIXTUREAPP|ChatGPT>', '1000.003'],
               ['UMEMBER01', '现在有哪些稿子等我看？', '1000.007'],
               ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
               ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],

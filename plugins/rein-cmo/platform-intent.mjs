@@ -4,6 +4,9 @@ import { randomBytes } from 'node:crypto';
 // competing destinations and negation leave the draft pending for an editor.
 export function requestsXCopy(text) {
   if (typeof text !== 'string' || !text || text.length > 8000) return false;
+  // Connector attribution and leading Slack addresses are outside the brief.
+  text = text.trim().replace(/^(?:<@[A-Z0-9]+(?:\|[^<>\r\n]+)?>[ \t]*)+/u, '')
+    .replace(/\r?\n[ \t]*\*?Sent using\*?[ \t]+<@[A-Z0-9]+(?:\|[^<>\r\n]+)?>[ \t]*$/iu, '').trim();
   // Slack link labels and URLs may name X without choosing it as the destination.
   text = text.replace(/<(?:https?:\/\/|www\.)[^<>\r\n]+>/giu, 'source')
     .replace(/(?:https?:\/\/|www\.)[^\s<>“”‘’「」『』，。？！）]+/giu, 'source');
@@ -11,6 +14,7 @@ export function requestsXCopy(text) {
   if (/不|勿|别|无法|禁止|如果|假如|是否|还是|以外|而非|只查|为例|例如|比如|引用|提及|链接|脚本|\b(?:not|never|except|rather|unless|whether|example|quote|if|instead|without|or)\b/iu.test(text)) return false;
   if (/微博|小红书|公众号|微信|抖音|领英|\b(?:linkedin|reddit|threads|mastodon|bluesky|instagram|facebook|tiktok|wechat|weibo|youtube|discord|slack)\b/iu.test(text)) return false;
   const brief = text.trim().replace(/[。.!！]+$/u, '');
+  if (/^(?:推|推文|发推|tweet|X\s*帖子)$/iu.test(brief)) return true;
   return /^(?:(?:请|帮我|麻烦|帮忙|我们需要|给我)\s*)*(?:把[^，,。！？]{1,160})?(?:写成|整理成|改写成|起草|写|发|准备)(?:一)?(?:条|个|篇|则|串)?(?:(?:给[^，,。！？]{1,40}看的)|(?:关于[^，,。！？]{1,100}的))?(?:推文?|推特帖(?:子)?|(?:X|Twitter)\s*(?:帖(?:子)?|推文))$/iu.test(brief) ||
     /^(?:(?:请|帮我|麻烦)\s*)*(?:在|为)\s*(?:X|Twitter|推特)(?:\s*上)?\s*(?:起草|写|发|准备)(?:一)?(?:条|篇|则)(?:推文?|动态|帖子|回复)(?:[：:]\s*[^，,。！？]+)?$/iu.test(brief) ||
     /^(?:(?:please|can you|could you)\s+)?(?:draft|write|prepare|compose)\s+(?:an?\s+)?(?:tweet|(?:X|Twitter)\s+(?:post|reply|thread))(?:\s+(?:about|on)\s+[^;.!?]+)?$/iu.test(brief) ||
