@@ -128,6 +128,8 @@ console.error('synthetic-private-provider-detail');
     }
     const draft = run('create_draft', { kind: 'original', body: BODY, sourceUrl: SOURCE,
       audience: 'Developers', cta: 'Read the project notes', ...edition }, at);
+    runAction(db, 'confirm_platform', { draftId: draft.id, expectedVersion: draft.version, platform: 'x' },
+      { role: 'supervisor', id: 'fixture-owner', senderIsOwner: true }, at ? { now: () => new Date(at) } : {});
     return run('approve_draft', { draftId: draft.id, expectedVersion: draft.version, reason: 'Synthetic review' }, at);
   }
   function invoke(args, replies, { tty = true, timeoutMs } = {}) {
@@ -320,4 +322,14 @@ test('search imports a bounded explicit read and measure preserves ambiguous cou
   assert.equal(sample.likes, null);
   assert.equal(sample.engagements, null);
   assert.match(observed.output, /P[DS]T/);
+});
+
+test('the editor terminal cannot publish an updated edition with stale owner confirmation', t => {
+  const f = fixture(t);
+  const draft = f.seed();
+  const edited = f.run('correct_draft', { draftId: draft.id, expectedVersion: 1, body: 'Edited edition', reason: 'Member correction' });
+  assert.equal(edited.ownerConfirmationRequired, true);
+  const result = f.invoke(['publish', draft.id, '2'], []);
+  assert.match(result.output, /platform_confirmation_required/);
+  assert.deepEqual(f.calls(), []);
 });

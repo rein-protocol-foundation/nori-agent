@@ -67,7 +67,7 @@ function toolRegistration({ name, label, description, select }) {
       // Native tool assembly precedes per-run admission. Scope eligibility only selects the catalog.
       const capability = select(ctx);
       if (!capability) return null;
-      const { actions, authorize, onAction } = capability;
+      const { actions, authorize, onAction, platformConfirmation } = capability;
       const properties = Object.assign({}, ...Object.values(actions).map(action => action.properties));
       return {
         name, label, description,
@@ -95,6 +95,10 @@ function toolRegistration({ name, label, description, select }) {
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
           const member = name === SUPERVISOR_TOOL;
+          if (action === 'prepare_platform_confirmation' || action === 'confirm_platform') {
+            const text = platformConfirmation(ctx, action, args, caller);
+            return { content: [{ type: 'text', text }], details: { action } };
+          }
           const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.sessionKey, ctx.sessionId, ctx.runId]);
           if (member && ['draft_history', 'correct_draft'].includes(action)) {
             if (args.originalBody !== undefined) {
@@ -161,7 +165,11 @@ export default {
       const authority = api.runtime.sandbox?.resolveWorkspaceAuthority({ config, agentId: CMO_ID, sessionKey });
       return authority?.sandboxed === true && authority.workspaceAccess === 'ro';
     };
-    const runtime = createEditorialRuntime({ currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    const dispatchTrace = async () => {
+      const { createDiagnosticTraceContextFromActiveScope } = await import('openclaw/plugin-sdk/diagnostic-runtime');
+      return createDiagnosticTraceContextFromActiveScope();
+    };
+    const runtime = createEditorialRuntime({ dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     let recoveryTimer;
     let recovering = false;
     async function checkInterruptedReturns() {
@@ -210,7 +218,7 @@ export default {
           description: 'Use for social media on any platform: 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false, required: ['task', 'deliverable'],
-            properties: { task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other'], description: 'Choose x_draft for a new Foundation X post or reply; choose other for all other assignments.' } },
+            properties: { task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other'], description: 'Choose x_draft for a new X post or reply, or for a writing brief with no destination; save the latter for owner review. Choose other for a named alternative platform or a non-drafting task.' } },
           },
           async execute(_toolCallId, params) {
             if (Object.keys(params ?? {}).some(key => !['task', 'deliverable'].includes(key)) || typeof params?.task !== 'string' ||
@@ -227,9 +235,13 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page. For account binding or last collection use status with section=account. For a queue question read status, answer and stop, including when the queue is empty.',
+      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page. For account binding or last collection use status with section=account. For a queue question read status, answer and stop, including when the queue is empty. For a platform decision use prepare_platform_confirmation to show the full draft and confirmation phrase. After the owner replies with the phrase, or with 确认发到 X followed on a new line by the full displayed draft, call confirm_platform.',
       select: ctx => runtime.supervisorCandidate(ctx)
-        ? { actions: supervisionActions, authorize: runtime.supervisorCaller }
+        ? { actions: runtime.platformOwner(ctx) ? { ...supervisionActions,
+            prepare_platform_confirmation: { properties: { offset: status.properties.offset }, required: [] },
+            confirm_platform: { properties: {}, required: [] },
+          } : supervisionActions,
+          authorize: runtime.supervisorCaller, platformConfirmation: runtime.platformConfirmation }
         : undefined,
     }), { names: [SUPERVISOR_TOOL], optional: true });
   },

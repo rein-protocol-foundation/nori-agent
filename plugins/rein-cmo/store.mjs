@@ -1,6 +1,6 @@
 import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { approveDraft, authorizedSources, createDraft, draftHistory, editDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
+import { approveDraft, authorizedSources, confirmPlatform, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
@@ -64,9 +64,12 @@ const reads = {
       FROM draft_versions v JOIN drafts d ON d.id = v.draftId
       WHERE v.actor IN (?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
     `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
-    return { run, correctionRunId, threadReturn: readThreadReturn(db, args.runId), drafts: rows.map(({ id, version, currentVersion, edition }) => ({
-      id, version, currentVersion, body: JSON.parse(edition).body,
-    })) };
+    const drafts = rows.map(({ id, version, currentVersion, edition }) => {
+      const { platformAttested, platformConfirmed, ownerConfirmationRequired } = getDraft(db, id);
+      return { id, version, currentVersion, body: JSON.parse(edition).body,
+        platformAttested, platformConfirmed, ownerConfirmationRequired };
+    });
+    return { run, correctionRunId, threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
   status: { roles: editorial, fn: (db, args, id, at) => status(db, at, args) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {
@@ -78,11 +81,15 @@ const reads = {
   due_metrics: { roles: cmo, fn: (db, args, id, at) => db ? dueMetrics(db, at) : [] },
 };
 
-function createAssignedDraft(db, args, actor, at) {
-  const runId = actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
+function createAssignedDraft(db, args, actor, at, principal) {
+  const runId = principal?.role === 'cmo' && actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
   const request = runId && xDraftRequest(db, runId);
   requireValue(!request?.draftId, 'draft_already_saved', 'This assignment already has a saved draft.');
-  const draft = createDraft(db, args, actor, at);
+  const attested = Boolean(runId && db.prepare(`SELECT 1 FROM audit
+    WHERE action = 'x_platform_attested' AND target = ? LIMIT 1`).get(request?.runId ?? runId));
+  // Creation parameters are authored by a model or terminal. The immutable
+  // edition records only the platform observed at trusted run admission.
+  const draft = createDraft(db, args, actor, at, attested);
   if (request) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
   return draft;
 }
@@ -100,6 +107,7 @@ const writes = {
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at) => editDraft(db, args, id, at) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
+  confirm_platform: { roles: supervisor, fn: confirmPlatform },
   pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },
   resume:           { roles: [], fn: (db, args, id, at) => setPause(db, args, id, at, false) },
   publish_due:      { roles: [], fn: checkPublication },
@@ -117,7 +125,11 @@ export function runAction(dbPath, action, args, actor, { now = () => new Date() 
   const actions = readOnly ? reads : writes;
   requireValue(Object.hasOwn(actions, action), 'unknown_action');
   const { fn, roles, requiresActive } = actions[action];
-  requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
+  if (action === 'confirm_platform') {
+    requireValue(actor?.role === 'supervisor' && actor.senderIsOwner === true, 'forbidden');
+  } else {
+    requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
+  }
   const id = text(actor.id, 'actor ID', 150);
   requireValue(args && typeof args === 'object' && !Array.isArray(args), 'invalid_input', 'args must be an object');
   const at = now().toISOString();

@@ -7,7 +7,7 @@ description: Write social media copy, plan campaigns and review results. Use the
 
 Use the host-authorized editorial queue tools to inspect current state. Import and publication are operator actions through the attended twitter-cli workflow in the CMO deployment guide.
 
-Write for the named audience and platform. Say who did what and what readers can try. Preserve the source’s scope and uncertainty. Use a concrete change or example in place of promotional filler. Complete a Foundation X writing assignment by saving the post with `create_draft`. For other platforms give the copy directly to Main. For Nori changes the canonical repository is https://github.com/rein-protocol-foundation/nori-agent. Use the verified source URL as supplied. Keep drafts for other platforms out of the X publication queue.
+Write for the named audience and platform. Say who did what and what readers can try. Preserve the source’s scope and uncertainty. Use a concrete change or example in place of promotional filler. Complete a Foundation X writing assignment by saving the post with `create_draft`. For a named platform other than X give the copy directly to Main. When the destination is unspecified, save the proposed wording with the editorial tool. Ask the owner to confirm where it will be published and the exact copy. For Nori changes the canonical repository is https://github.com/rein-protocol-foundation/nori-agent. Use the verified source URL as supplied. Keep drafts for other platforms out of the X publication queue.
 
 | Task | Editorial queue action |
 | --- | --- |

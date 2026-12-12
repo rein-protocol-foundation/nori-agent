@@ -15,7 +15,7 @@ export function findRun(db, runId) {
   return row ? runView(row) : null;
 }
 
-export function startRun(db, args, actor, at) {
+export function startRun(db, args, actor, at, principal) {
   const runId = text(args.runId, 'runId', 150);
   const job = text(args.job, 'job', 120);
   const leaseSeconds = count(args.leaseSeconds, 'leaseSeconds') ?? 1800;
@@ -31,6 +31,9 @@ export function startRun(db, args, actor, at) {
     VALUES (?,?,?,'running',?,?,?)
   `).run(runId, job, actor, at, leaseUntil, JSON.stringify(UNKNOWN_USAGE));
   if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId);
+  if (job === 'delegation' && args.platformAttested === true && principal?.role === 'cmo') {
+    audit(db, 'x_platform_attested', actor, at, 'The bound member request named X', runId);
+  }
   return runView(db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId));
 }
 

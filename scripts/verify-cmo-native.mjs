@@ -12,7 +12,7 @@ import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
-import { cmoFixtureDraft, cmoNativeModel, cmoPlanningDraft } from '../tests/fixtures/cmo-native-model.mjs';
+import { cmoFixtureDraft, cmoNativeModel, cmoPlanningDraft, unspecifiedDraft } from '../tests/fixtures/cmo-native-model.mjs';
 
 requireSource();
 let calls = 0;
@@ -55,6 +55,7 @@ const startSignal = join(temp, 'send-synthetic-input');
 const superviseSignal = join(temp, 'send-supervision-input');
 const sandboxFailureSignal = join(temp, 'fail-synthetic-sandbox');
 const evidencePath = join(temp, 'fixture-evidence.json');
+const platformSignal = join(temp, 'confirm-draft-platform');
 const model = 'cmo-fixture/editorial-fixture';
 const settings = {
   workspace: join(temp, 'cmo-workspace'),
@@ -112,7 +113,7 @@ const env = {
   OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
   OPENCLAW_SKIP_BUNDLED_DOCTOR: '1',
   CMO_NATIVE_EVIDENCE: evidencePath, CMO_NATIVE_START: startSignal, CMO_NATIVE_SUPERVISE: superviseSignal,
-  CMO_NATIVE_NO_SANDBOX: sandboxFailureSignal,
+  CMO_NATIVE_NO_SANDBOX: sandboxFailureSignal, CMO_NATIVE_PLATFORM: platformSignal,
   NORI_CMO_FIXTURE_SLACK_TOKEN: 'xoxb-cmo-fixture',
 };
 
@@ -222,6 +223,7 @@ try {
     { role: 'operator', id: 'host:cmo-native-fixture' });
   assert.equal(stored.drafts.length, 1);
   assert.equal(stored.drafts[0].body, cmoFixtureDraft);
+  assert.equal(stored.drafts[0].platformAttested, true, 'The original human Slack brief explicitly requested a tweet.');
   const childRun = stored.runs.find(run => run.runId === receipt.runId);
   const correction = withStore(settings.dbPath, true, db =>
     db.prepare('SELECT draftId, revisionRequested FROM x_draft_requests WHERE runId = ?').get(receipt.runId));
@@ -275,7 +277,24 @@ try {
   const afterSandboxFailure = readStatus(settings.dbPath);
   assert.equal(afterSandboxFailure.drafts.length, 1);
   assert.ok(!afterSandboxFailure.runs.some(run => run.runId === failedRunId && run.outcome === 'success'));
-  console.log('Verified one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, draft editions, and usage.');
+  rmSync(sandboxFailureSignal);
+  writeFileSync(platformSignal, 'go', { mode: 0o600 });
+  const confirmationDeadline = Date.now() + 30000;
+  do {
+    if (modelError) throw modelError;
+    evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
+    assert.ok(!evidence.error, evidence.error);
+    if (evidence.inputDelivered) break;
+    await delay(50);
+  } while (Date.now() < confirmationDeadline);
+  assert.ok(evidence.replies.some(reply => reply.threadId === '1000.008' && reply.text.includes(unspecifiedDraft)));
+  assert.ok(evidence.replies.some(reply => reply.threadId === '1000.008' && reply.text.includes('已确认这份稿件用于 X')));
+  const confirmed = readStatus(settings.dbPath).drafts.find(row => row.body === unspecifiedDraft);
+  assert.equal(confirmed.platformAttested, false, 'Main must not attest the destination through a rewritten task.');
+  assert.ok(evidence.replies.some(reply => reply.threadId === '1000.010' && reply.text.includes(unspecifiedDraft) && reply.text.includes('确认')));
+  assert.equal(confirmed.platformConfirmed, true);
+  assert.equal(confirmed.ownerConfirmationRequired, false);
+  console.log('Verified one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, exact-version owner platform confirmation, and usage.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);
   throw error;

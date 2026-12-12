@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 11, 2026 (PST) · R28 publication authorization
+
+CMO can save copy when a member leaves the destination open. The queue records whether the original member request specified X. An ambiguous or pre-upgrade draft needs a configured owner’s agreement to publish that edition on X. The attended terminal checks the decision when preparing to send. A correction requires fresh agreement. The previous acceptance draft and its two editions remain in the production queue.
+
 ## December 11, 2026 (PST) · CMO production acceptance and usage review
 
 Both replies reached their Slack threads. The X writing request started one Gemini worker and saved no draft. The subsequent queue inspection created one acceptance-test draft at 18:26:11 and corrected its repository URL at 18:26:41. This unpublished test draft remains in the queue with two editions.

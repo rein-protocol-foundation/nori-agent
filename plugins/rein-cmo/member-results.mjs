@@ -8,8 +8,10 @@ const states = {
   needs_context: '缺少上下文', needs_project: '待关联项目', skipped: '已跳过', ready: '已关联',
 };
 
+const confirmationNotice = '发布前需要账号所有者确认发到哪个平台，以及要发的正文。';
+
 function draft(row) {
-  return [states[row.status], row.body, row.sourceUrl, row.publishedUrl].filter(Boolean).join('\n');
+  return [states[row.status], row.body, row.sourceUrl, row.publishedUrl, !['published', 'reconcile_pending'].includes(row.status) && row.ownerConfirmationRequired && confirmationNotice].filter(Boolean).join('\n');
 }
 
 export function delegateText(result) {
@@ -17,7 +19,7 @@ export function delegateText(result) {
   if (saved.length) {
     const copies = saved.map(row => row.version === row.currentVersion ? row.body : '稿件后来有修改，请查看队列里的最新正文。');
     const outcome = result.status === 'completed' ? '稿件已保存。' : '本次工作未全部完成，以下是已保存的稿件。';
-    return [outcome, ...copies].join('\n\n');
+    return [outcome, ...copies, ...(saved.some(row => row.ownerConfirmationRequired) ? [confirmationNotice] : [])].join('\n\n');
   }
   if (result.status === 'completed') return result.summary || '编辑工作已结束，本次没有保存新稿。';
   if (result.status === 'accepted' || result.outcome === 'running') return '任务已开始，目前还没有可交付的结果。';

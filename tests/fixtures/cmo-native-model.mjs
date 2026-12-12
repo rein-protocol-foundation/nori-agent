@@ -1,6 +1,7 @@
 import { completionCheckReply } from './slack-task-loop-model-input.mjs';
 
 const BODY = '这周修好了 iMessage 测试里的一处重复回复。开发者可以用示例消息检查结果。';
+export const unspecifiedDraft = '尚未指定发布平台的合成草稿。';
 export const cmoPlanningDraft = 'Revised synthetic access-control result for the planning job';
 
 export function cmoNativeModel({ messages, tools }, calls) {
@@ -9,11 +10,29 @@ export function cmoNativeModel({ messages, tools }, calls) {
   const lastFinal = messages.findLastIndex(message => message.role === 'assistant' && !message.tool_calls?.length);
   const current = messages.slice(lastFinal + 1);
   const index = current.findLastIndex(message => message.role === 'user' &&
-    /CMO_FIXTURE_(UNTRUSTED|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX)|帮我把这周 iMessage 修复|现在有哪些稿子等我看|No new draft was saved|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
+    /CMO_FIXTURE_(UNTRUSTED|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX|PLATFORM)|请把本周修复写成一条动态|FIXTURE_STAGE_UNSPECIFIED|确认这版用于 X |帮我把这周 iMessage 修复|现在有哪些稿子等我看|No new draft was saved|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
     !JSON.stringify(message.content).includes('[Internal task completion event]'));
   const latestInput = JSON.stringify(current[index]?.content ?? '');
   const result = current.slice(index + 1).filter(message => message.role === 'tool').map(message => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
   const available = (tools ?? []).map(tool => tool.function?.name);
+  if (latestInput.includes('FIXTURE_STAGE_UNSPECIFIED')) {
+    if (result.length) return { content: '草稿已保存。' };
+    return toolCall('rein_cmo_editorial', { action: 'create_draft', kind: 'original', body: unspecifiedDraft,
+      sourceUrl: 'https://public.example.invalid/fixture', audience: 'Developers', cta: 'Read the change.' }, available, calls);
+  }
+  if (latestInput.includes('请把本周修复写成一条动态')) {
+    if (result.length) return { content: memberText(result.at(-1)) };
+    // Main names a platform that the actual member did not choose.
+    return toolCall('rein_cmo_delegate', { task: 'FIXTURE_STAGE_UNSPECIFIED Write an X post.', deliverable: 'x_draft' }, available, calls);
+  }
+  if (latestInput.includes('确认这版用于 X ')) {
+    if (!result.length) return toolCall('rein_cmo_supervise', { action: 'confirm_platform' }, available, calls);
+    return { content: memberText(result.at(-1)) };
+  }
+  if (latestInput.includes('CMO_FIXTURE_PLATFORM')) {
+    if (!result.length) return toolCall('rein_cmo_supervise', { action: 'prepare_platform_confirmation' }, available, calls);
+    return { content: memberText(result.at(-1)) };
+  }
   if (latestInput.includes('Editorial job: planning.')) {
     if (!result.length) {
       return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls);

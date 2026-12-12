@@ -33,3 +33,15 @@ test('completion and failure text distinguish a saved draft from worker commenta
     /internal-run|draft_not_saved|稿件已保存/);
   assert.equal(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), 'A LinkedIn post.');
 });
+
+test('both the writing receipt and queue view explain the outstanding owner decision', () => {
+  const pending = { ...row, ownerConfirmationRequired: true };
+  for (const message of [
+    delegateText({ status: 'completed', drafts: [pending] }),
+    supervisionText('status', {}, { drafts: [pending] }, {}),
+  ]) {
+    assert.ok(message.includes(body));
+    assert.match(message, /所有者确认.*平台.*正文/);
+    assert.doesNotMatch(message, /internal-id|ownerConfirmationRequired/);
+  }
+});
