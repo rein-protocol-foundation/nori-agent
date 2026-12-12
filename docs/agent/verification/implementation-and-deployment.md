@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+## December 12, 2026 (PST) · Shared Slack history set to five
+
+At 02:38 PST the gateway accepted the owner-approved change from the 50-message default to `channels.slack.historyLimit: 5`. This supersedes the December 1 #371 decision. It applies to #nori-development, the other 17 configured rooms and rooms reached through the shared account's wildcard. Initial context on entry to an existing thread is now capped at 5 (previously 20). Comparing the verified private backup with the live config showed this single change. The Slack socket reported ready. The protected backup directory contains the previous config and an executable rollback script that unsets this field.
+
+The one authorized writing retry started before this change. It saved exactly one new edition and delivered its body in the original thread after a 91.6-second Gemini run. Requester and co-author were stored and the runtime recorded Gemini, but the reply omitted these credits. The draft still required platform confirmation despite the member explicitly asking for a tweet. Main's four prompt counts with the 50-message setting were 32,933 / 34,230 / 34,952 / 43,352 (147,117 tokens including output); Gemini consumed 72,975 tokens. The final burn check returned OK (220,092 tokens). A comparable writing run under the five-message setting has not been measured.
+
 ## December 12, 2026 (PST) · CMO production acceptance
 
 OCI deployed #421–#423 at `0baaab3`. Preflight found no active human runs. Main retained its auto route. The CMO used a dedicated marketing credential. Its private workspace instructions were synced. The shared default Slack account retained the 50-message limit. The previous estimate for room context was approximately 5.8k prompt tokens per call, including its wrapper. Billing does not provide a separate history count.
