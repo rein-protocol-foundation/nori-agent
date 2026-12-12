@@ -103,13 +103,13 @@ test('the development prompt states the call budget and the one-call fact lookup
 test('the default CMO status view answers a queue question in one call', () => {
   const row = status => ({ id: 'internal', version: 1, currentVersion: 1, body: `正文 ${status}`, status,
     sourceUrl: 'https://github.com/rein-protocol-foundation/nori-agent/pull/409' });
-  const raw = { accountId: '12345', lastScanAt: null, paused: false, authorizedSources: [], leads: [], runs: [],
-    drafts: [row('source_invalid'), row('source_invalid'), row('editorial_review')] };
+  const raw = { accountId: '12345', lastScanAt: null, paused: false, leads: [], runs: [],
+    drafts: [row('published'), row('published'), row('editorial_review')] };
   const text = supervisionText('status', {}, raw, projectToolResult('status', raw, {}));
-  assert.match(text, /编辑队列最近 3 份稿件：引用的来源尚未获准使用或授权已过期 2，待审 1。/);
+  assert.match(text, /编辑队列最近 3 份稿件：已发布 2，待审 1。/);
   assert.match(text, /已绑定账号/);
-  assert.match(text, /还没有已授权来源/);
-  assert.match(text, /正文 source_invalid/);
+  assert.doesNotMatch(text, /授权来源/);
+  assert.match(text, /正文 published/);
   assert.match(text, /还有记录，可以从第 3 条继续查看/);
   assert.ok(!text.includes('12345') && !text.includes('internal'));
   // Section and later-page views stay as they were.
@@ -117,6 +117,6 @@ test('the default CMO status view answers a queue question in one call', () => {
   assert.doesNotMatch(page, /编辑队列最近/);
   assert.doesNotMatch(supervisionText('status', { offset: 2 }, raw, {}), /编辑队列最近/);
   assert.equal(supervisionText('status', {}, { drafts: [] }, {}), '编辑队列里没有稿件。');
-  assert.equal(supervisionText('status', {}, { ...raw, drafts: [], authorizedSources: [{}] }, {}),
-    '已绑定账号，本次没有检查在线登录。\n已授权来源 1 条。\n\n编辑队列里没有稿件。');
+  assert.equal(supervisionText('status', {}, { ...raw, drafts: [] }, {}),
+    '已绑定账号，本次没有检查在线登录。\n\n编辑队列里没有稿件。');
 });

@@ -387,7 +387,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       const channel = ctx.channel ?? ctx.messageProvider;
       const admin = await verifiedAdmin(ctx);
       if (currentRun && runs.get(ctx.runId) === currentRun) currentRun.admin = admin;
-      const candidates = config.routes.filter(route => accessAllowed(route, { admin, developer }));
+      const candidates = config.routes.filter(route => route.id !== 'marketing' && accessAllowed(route, { admin, developer }));
       let outcome;
       let reason;
       const prompt = typeof event.prompt === 'string' ? event.prompt : '';
@@ -585,7 +585,9 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
         if (simpleCompletion && restricted(route)) throw new Error('rein_router_admin_complex_coding_required');
         // Managed keys plus Origin:null enforce authentication in Magpie's
         // loopback handler; arbitrary local tokens have no model restrictions.
-        const gatewayKey = environment[scoped ? route.gatewayKeyEnvVar : config.gateway.apiKeyEnvVar];
+        const marketing = route.id === 'marketing' && route.gatewayKeyEnvVar;
+        if (marketing && agentId !== 'cmo-nori') throw new Error('rein_router_route_disallowed');
+        const gatewayKey = environment[scoped || marketing ? route.gatewayKeyEnvVar : config.gateway.apiKeyEnvVar];
         if (typeof gatewayKey !== 'string' || !/^sk-magpie-key-[A-Za-z0-9_-]{16,240}$/.test(gatewayKey))
           throw new Error('rein_router_managed_gateway_key_required');
         // Magpie credentials belong to the validated router configuration, never to caller

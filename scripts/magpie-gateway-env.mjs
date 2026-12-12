@@ -70,7 +70,7 @@ export function loadMagpieGatewayEnvironment({ root = projectRoot, environment =
     const name = gateway.apiKeyEnvVar;
     if (!isGatewayCredentialEnvironmentName(name)) refuse('variable_disallowed');
     const scopedIds = new Set(Object.values(entry.config.scopedPolicies ?? {}).flatMap(policy => policy.allowedRoutes ?? []));
-    const routeNames = (entry.config.routes ?? []).filter(route => scopedIds.has(route.id)).map(route => route.gatewayKeyEnvVar);
+    const routeNames = (entry.config.routes ?? []).filter(route => scopedIds.has(route.id) || (route.id === 'marketing' && route.gatewayKeyEnvVar)).map(route => route.gatewayKeyEnvVar);
     const allowed = new Set([name, ...routeNames]);
     if ([...allowed].some(variable => !isGatewayCredentialEnvironmentName(variable))) refuse('variable_disallowed');
     const text = readRegular(privateEnvironmentPath(canonicalRoot), allowed.size === 1 ? 4096 : 32768, { privateMode: true });

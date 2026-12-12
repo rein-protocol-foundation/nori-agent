@@ -100,12 +100,12 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
   };
   return {
     backend: 'sqlite',
-    async create(ctx, { goal, stateJson }) {
+    async create(ctx, { goal, stateJson, controllerId = FLOW_CONTROLLER, flowId = randomUUID() }) {
       const owner = typeof ctx?.sessionKey === 'string' ? ctx.sessionKey.trim() : '';
       if (!owner) throw Error('rein_flow_store_session_required');
       const now = clock();
-      return execute('create', { retentionMs: FLOW_RETENTION_MS, flow: { flowId: randomUUID(), ownerKey: owner,
-        controllerId: FLOW_CONTROLLER, revision: 1, status: 'waiting', goal, stateJson,
+      return execute('create', { retentionMs: FLOW_RETENTION_MS, flow: { flowId, ownerKey: owner,
+        controllerId, revision: 1, status: 'waiting', goal, stateJson,
         requesterOrigin: origin(ctx.deliveryContext), createdAt: now, updatedAt: now } });
     },
     get: async (owner, flowId) => (await execute('get', { owner, flowId })) ?? undefined,

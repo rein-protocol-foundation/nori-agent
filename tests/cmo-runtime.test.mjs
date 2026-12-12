@@ -154,7 +154,16 @@ test('delegated runtime only serves a matching host receipt and records actual S
   assert.equal(bound.sessionCheck, 'not_performed');
   assert.equal(bound.lastScanAt, null);
   assert.equal(bound.pauseReason, null);
-  hooks.get('llm_output')({ runId: ctx.runId, usage: { input: 30, cacheRead: 10, cacheWrite: 2, output: 0 } }, ctx);
+  const draft = await editor.execute('new-copy', { action: 'create_draft', kind: 'original',
+    body: 'A public change.', audience: 'Developers', cta: 'Read the change.', sourceUrl: 'https://example.invalid/change' });
+  hooks.get('llm_output')({ runId: ctx.runId, provider: 'rein-magpie', model: 'marketing',
+    lastAssistant: { model: 'google/models/gemini-3.8-flash:medium', responseId: 'fixture-output' },
+    usage: { input: 30, cacheRead: 10, cacheWrite: 2, output: 0 } }, ctx);
+  const report = readStatus(settings.dbPath);
+  assert.equal(report.drafts.find(d => d.id === draft.details.id).credits.initiator, 'slack:operations:USYNTHETIC1');
+  assert.deepEqual(report.drafts[0].credits.models, ['google/models/gemini-3.8-flash:medium']);
+  assert.equal(report.drafts[0].credits.coAuthor, 'CMO Nori');
+  assert.deepEqual({ ...report.routeUsage[0] }, { route: 'rein-magpie/marketing', calls: 1, input: 42, cached: 10, output: 0 });
   hooks.get('llm_output')({ runId: ctx.runId, usage: { input: 6, cacheRead: 0, output: 7 } }, ctx);
   assert.equal(spawn({ toolName: 'exec', params: { command: 'echo unsafe' } }, ctx).block, true);
   terminal({ stream: 'lifecycle', runId: ctx.runId, agentId: CMO_ID, sessionKey: ctx.sessionKey, data: { phase: 'end', executionSettled: true } });

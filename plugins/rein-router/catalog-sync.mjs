@@ -80,12 +80,19 @@ export function compileCatalog({ catalog, settings, gateway, pluginPath }) {
     if (role !== 'code' && funding[model.providerId].mode === 'coding-plan') throw new Error('router_coding_plan_scope');
     routes.push(makeRoute(model, role, selected.effort, purpose));
   }
+  if (settings.marketingRoute === true) {
+    const fixed = eligible.find(m => m.id === 'google/models/gemini-3.8-flash');
+    if (!fixed || isRestrictedRoute(funding[fixed.providerId]) || funding[fixed.providerId].mode === 'coding-plan' ||
+        !fixed.efforts.includes('medium')) throw new Error('router_marketing_model_unavailable');
+    routes.push({ ...makeRoute(fixed, 'marketing', 'medium', 'Foundation social media writing and review.'),
+      gatewayKeyEnvVar: scopedGatewayKeyEnv('marketing') });
+  }
   if (routes.length > 64) throw new Error('router_catalog_limit');
   const fallbackRoutes = settings.fallbacks ?? [];
   if (!Array.isArray(fallbackRoutes) || fallbackRoutes.some(r => !Object.hasOwn(roles, r))) throw new Error('router_fallback_invalid');
   if (settings.scopedPolicies) {
     const selected = new Set(Object.values(settings.scopedPolicies).flatMap(policy => policy.allowedRoutes ?? []));
-    for (const route of routes) if (selected.has(route.id)) route.gatewayKeyEnvVar = scopedGatewayKeyEnv(route.gatewayModel);
+    for (const route of routes) if (selected.has(route.id) && !route.gatewayKeyEnvVar) route.gatewayKeyEnvVar = scopedGatewayKeyEnv(route.gatewayModel);
   }
   const raw = { ...(settings.scopedPolicies ? { scopedPolicies: settings.scopedPolicies } : {}), enabled: true, gateway, routes, defaultRoute: 'general', fallbackRoutes,
     allowPaidUsage: paid, channels: ['discord', 'slack'], adminSenders: settings.adminSenders ?? [], developmentChannels: settings.developmentChannels ?? [],

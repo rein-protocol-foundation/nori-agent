@@ -1,6 +1,8 @@
+import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
+import { draftCredits, routeUsage } from './attribution.mjs';
 import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { approveDraft, authorizedSources, confirmPlatform, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, setSource, settings, viewDraft } from './editorial.mjs';
+import { approveDraft, confirmPlatform, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
@@ -11,8 +13,8 @@ export { createPublicationCoordinator } from './publication.mjs';
 function status(db, at, args = {}) {
   if (!db) return {
     connection: 'account_not_bound', sessionCheck: 'not_performed', lastScanAt: null, accountId: null, paused: false, pauseReason: null,
-    drafts: [], leads: [], scans: [], runs: [], metrics: [], dueMetrics: [], weekly: [], audit: [],
-    authorizedSources: [], lastSuccessAt: null,
+    drafts: [], leads: [], scans: [], runs: [], routeUsage: [], metrics: [], dueMetrics: [], weekly: [], audit: [],
+    lastSuccessAt: null,
   };
   const { accountId, pauseReason } = settings(db);
   const leads = args.section === 'leads' && args.accountId && args.postId
@@ -27,9 +29,8 @@ function status(db, at, args = {}) {
       .map(({ id }) => viewDraft(db, id, at)),
     leads,
     scans: db.prepare('SELECT accountId, source, cursor, importedAt FROM scans ORDER BY importedAt DESC, rowid DESC LIMIT 100').all(),
-    ...reportingStatus(db),
+    ...reportingStatus(db), routeUsage: routeUsage(db),
     dueMetrics: dueMetrics(db, at),
-    authorizedSources: authorizedSources(db, at),
     audit: db.prepare('SELECT * FROM audit ORDER BY sequence DESC LIMIT 100').all(),
   };
 }
@@ -44,10 +45,12 @@ const cmo = ['cmo'];
 const supervisor = ['supervisor'];
 const editorial = ['cmo', 'supervisor'];
 const reads = {
+  supplement_candidate: { roles: [], fn: supplementCandidate },
+  input_questions: { roles: [], fn: (db, args) => openInputQuestions(db, args) },
   delegation_state: { roles: cmo, fn: (db, args) => ({
     paused: Boolean(db && settings(db).pauseReason), run: findRun(db, args.runId),
   }) },
-  delegation_result: { roles: [], fn: (db, args) => {
+  delegation_result: { roles: [], fn: (db, args, _id, at) => {
     let run = findRun(db, args.runId);
     if (!run) return { run: null, drafts: [] };
     const request = xDraftRequest(db, args.runId);
@@ -59,17 +62,23 @@ const reads = {
       run = correction ?? { ...run, outcome: request.launchUnconfirmed ? 'failed' : 'running',
         errorCode: request.launchUnconfirmed ? 'correction_unconfirmed' : null };
     }
+    const input = inputForRun(db, args.runId);
+    if (input?.supplementRunId && args.runId === input.rootRunId) {
+      const unconfirmed = input.launchUnconfirmed || Date.parse(at) - Date.parse(input.claimedAt) > 2 * 60 * 60 * 1000;
+      run = findRun(db, input.supplementRunId) ?? { ...run, outcome: unconfirmed ? 'failed' : 'running',
+        errorCode: unconfirmed ? 'supplement_unconfirmed' : null };
+    }
     const rows = db.prepare(`
       SELECT d.id, MAX(v.version) AS version, d.currentVersion, v.edition
       FROM draft_versions v JOIN drafts d ON d.id = v.draftId
-      WHERE v.actor IN (?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
-    `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
+      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
+    `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, input?.supplementRunId ? `cmo-run:${input.supplementRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
     const drafts = rows.map(({ id, version, currentVersion, edition }) => {
       const { platformAttested, platformConfirmed, ownerConfirmationRequired } = getDraft(db, id);
-      return { id, version, currentVersion, body: JSON.parse(edition).body,
+      return { id, version, currentVersion, body: JSON.parse(edition).body, credits: draftCredits(db, id),
         platformAttested, platformConfirmed, ownerConfirmationRequired };
     });
-    return { run, correctionRunId, threadReturn: readThreadReturn(db, args.runId), drafts };
+    return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
   status: { roles: editorial, fn: (db, args, id, at) => status(db, at, args) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {
@@ -83,28 +92,32 @@ const reads = {
 
 function createAssignedDraft(db, args, actor, at, principal) {
   const runId = principal?.role === 'cmo' && actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
-  const request = runId && xDraftRequest(db, runId);
+  const input = runId && inputForRun(db, runId);
+  const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
   requireValue(!request?.draftId, 'draft_already_saved', 'This assignment already has a saved draft.');
   const attested = Boolean(runId && db.prepare(`SELECT 1 FROM audit
     WHERE action = 'x_platform_attested' AND target = ? LIMIT 1`).get(request?.runId ?? runId));
   // Creation parameters are authored by a model or terminal. The immutable
   // edition records only the platform observed at trusted run admission.
-  const draft = createDraft(db, args, actor, at, attested);
+  const draft = createDraft(db, args, actor, at, attested, principal?.role === 'cmo' ? principal.origin : undefined);
   if (request) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
   return draft;
 }
 
 const writes = {
+  needs_input: { roles: cmo, requiresActive: true, fn: requestInput },
+  supplement_unconfirmed: { roles: [], fn: (db, args) => db.prepare(
+    'UPDATE editorial_inputs SET launchUnconfirmed=1 WHERE supplementRunId=?'
+  ).run(args.runId) },
+  claim_supplement: { roles: [], requiresActive: true, fn: claimSupplement },
   set_account:      { roles: [], fn: setAccount },
-  approve_source:   { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, false) },
-  revoke_source:    { roles: [], fn: (db, args, id, at) => setSource(db, args, id, at, true) },
   import_posts:     { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at) },
   record_search:    { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at, { freshSearch: true }) },
   review_lead:      { roles: cmo, requiresActive: true, fn: reviewLead },
   create_draft:     { roles: cmo, requiresActive: true, fn: createAssignedDraft },
   request_x_draft_revision: { roles: [], fn: requestXDraftRevision },
   correction_unconfirmed: { roles: [], fn: markCorrectionUnconfirmed },
-  update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at) => editDraft(db, args, id, at) },
+  update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => editDraft(db, args, id, at, false, actor.origin) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
   confirm_platform: { roles: supervisor, fn: confirmPlatform },
@@ -136,6 +149,13 @@ export function runAction(dbPath, action, args, actor, { now = () => new Date() 
   return withStore(dbPath, readOnly, db => db
     ? transaction(db, !readOnly, () => {
       if (requiresActive) requireValue(!settings(db).pauseReason, 'cmo_paused', 'A supervisor paused CMO tasks');
+      if (requiresActive && actor.role === 'cmo' && id.startsWith('cmo-run:')) {
+        const worker = db.prepare('SELECT outcome FROM runs WHERE runId=?').get(id.slice('cmo-run:'.length));
+        requireValue(!worker || worker.outcome === 'running', 'editorial_run_ended');
+      }
+      if (['create_draft','update_draft','review_lead','weekly_review'].includes(action)) {
+        guardInputWrite(db, id, action, args);
+      }
       return fn(db, args, id, at, actor);
     })
     : fn(null, args, id, at, actor));

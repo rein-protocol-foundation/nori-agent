@@ -1,3 +1,4 @@
+import { draftCredits } from './attribution.mjs';
 import { randomUUID } from 'node:crypto';
 import { getLead } from './leads.mjs';
 import { audit, count, digitalId, HOUR, httpsUrl, requireValue, text, timestamp } from './state.mjs';
@@ -27,29 +28,6 @@ export function setPause(db, args, actor, at, paused) {
   db.prepare('UPDATE settings SET pauseReason = ? WHERE singleton = 1').run(paused ? reason : null);
   audit(db, paused ? 'pause' : 'resume', actor, at, reason);
   return { paused, pauseReason: paused ? reason : null };
-}
-
-export function setSource(db, args, actor, at, revoked) {
-  const sourceUrl = httpsUrl(args.sourceUrl, 'sourceUrl');
-  const reason = text(args.reason, 'reason');
-  const expiresAt = !revoked && args.expiresAt != null ? timestamp(args.expiresAt, 'expiresAt') : null;
-  requireValue(!expiresAt || expiresAt > at, 'source_expired');
-  const title = revoked || args.title == null ? null : text(args.title, 'title', 250);
-  const summary = revoked || args.summary == null ? null : text(args.summary, 'summary', 3000);
-  db.prepare(`
-    INSERT INTO sources (sourceUrl, expiresAt, revoked, title, summary) VALUES (?,?,?,?,?)
-    ON CONFLICT (sourceUrl) DO UPDATE SET expiresAt = excluded.expiresAt, revoked = excluded.revoked,
-      title = COALESCE(excluded.title, sources.title), summary = COALESCE(excluded.summary, sources.summary)
-  `).run(sourceUrl, expiresAt, revoked ? 1 : 0, title, summary);
-  audit(db, revoked ? 'revoke_source' : 'approve_source', actor, at, reason, sourceUrl);
-  return { ...db.prepare('SELECT * FROM sources WHERE sourceUrl = ?').get(sourceUrl), revoked };
-}
-
-export function authorizedSources(db, at) {
-  return db.prepare(`
-    SELECT * FROM sources WHERE revoked = 0 AND (expiresAt IS NULL OR expiresAt > ?)
-    ORDER BY rowid DESC LIMIT 100
-  `).all(at).map(({ sourceUrl, expiresAt, title = null, summary = null }) => ({ sourceUrl, expiresAt, title, summary }));
 }
 
 function editFields(args, previous, at) {
@@ -99,8 +77,6 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   if (draft.expiresAt <= at) return 'expired';
   const lead = draft.parentPostId ? getLead(db, draft.accountId, draft.parentPostId) : null;
   if (draft.sensitive || lead?.sensitive) return 'sensitive_review';
-  const source = db.prepare('SELECT * FROM sources WHERE sourceUrl = ?').get(draft.sourceUrl);
-  if (!source || source.revoked || (source.expiresAt && source.expiresAt <= at)) return 'source_invalid';
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
   if (draft.ownerConfirmationRequired) return 'platform_confirmation_required';
   if (requireApproval && draft.approvedVersion !== draft.version) return 'editorial_review';
@@ -121,7 +97,7 @@ export function viewDraft(db, id, at) {
   const publication = lastPublication(db, id);
   const state = publicationEligibility(db, draft, at);
   return {
-    ...draft, status: state === 'connection_pending' ? 'account_not_bound' : state,
+    ...draft, credits: draftCredits(db, id), status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,
     publication: publication ? {
       id: publication.id, state: publication.state, accountId: publication.accountId,
@@ -136,14 +112,14 @@ function saveVersion(db, draftId, version, edition, actor, reason, at) {
     .run(draftId, version, JSON.stringify(edition), actor, reason, at);
 }
 
-export function createDraft(db, args, actor, at, platformAttested = false) {
+export function createDraft(db, args, actor, at, platformAttested = false, origin) {
   const kind = args.kind;
   requireValue(kind === 'original' || kind === 'trend_reply', 'invalid_input', 'Unsupported draft kind');
   requireValue(kind !== 'original' || (args.accountId == null && args.parentPostId == null), 'invalid_input',
     'An original draft cannot reference a parent post');
   const accountId = kind === 'trend_reply' ? digitalId(args.accountId, 'accountId') : null;
   const parentPostId = kind === 'trend_reply' ? digitalId(args.parentPostId, 'parentPostId') : null;
-  const edition = { ...editFields(args, null, at), platformAttested };
+  const edition = { ...editFields(args, null, at), platformAttested, ...(origin ? { origin } : {}) };
   if (parentPostId) getLead(db, accountId, parentPostId);
   const id = randomUUID();
   db.prepare('INSERT INTO drafts VALUES (?,?,?,?,1,NULL,?)').run(id, kind, accountId, parentPostId, at);
@@ -159,14 +135,14 @@ export function expectedDraft(db, args) {
   return draft;
 }
 
-export function editDraft(db, args, actor, at, correction = false) {
+export function editDraft(db, args, actor, at, correction = false, origin) {
   const draft = expectedDraft(db, args);
   requireValue(['kind', 'accountId', 'parentPostId'].every(field => !Object.hasOwn(args, field)),
     'immutable_draft_origin', 'Draft kind and parent are fixed');
   const state = lastPublication(db, draft.id)?.state;
   requireValue(state !== 'published' && state !== 'reconcile_pending', 'publication_locked');
   const reason = text(args.reason, 'reason');
-  const edition = { ...editFields(args, draft, at), platformAttested: draft.platformAttested };
+  const edition = { ...editFields(args, draft, at), platformAttested: draft.platformAttested, ...(origin ? { origin } : {}) };
   requireValue(correction || !draft.sensitive || edition.sensitive, 'sensitive_review');
   const version = draft.version + 1;
   saveVersion(db, draft.id, version, edition, actor, reason, at);

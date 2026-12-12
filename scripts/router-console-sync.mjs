@@ -26,9 +26,9 @@ function plain(value) {
 }
 
 export function validateConsoleSettings(s) {
-  if (!object(s) || !plain(s) || Object.keys(s).some(k => !['enabled','dynamic','allowPaidUsage','funding','policy','fallbacks','minProbability','adminSenders','developmentChannels','targetAgent','scopedPolicies'].includes(k)))
+  if (!object(s) || !plain(s) || Object.keys(s).some(k => !['enabled','dynamic','allowPaidUsage','funding','policy','fallbacks','minProbability','adminSenders','developmentChannels','targetAgent','scopedPolicies','marketingRoute'].includes(k)))
     throw new Error('router_settings_invalid');
-  for (const k of ['enabled','dynamic','allowPaidUsage']) if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new Error('router_settings_invalid');
+  for (const k of ['enabled','dynamic','allowPaidUsage','marketingRoute']) if (s[k] !== undefined && typeof s[k] !== 'boolean') throw new Error('router_settings_invalid');
   if (s.funding && (!object(s.funding) || Object.entries(s.funding).some(([id,v]) =>
     !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) || !object(v) || Object.keys(v).some(k => !['mode','confirmed','access'].includes(k)) ||
     !['subscription','coding-plan','pay-as-you-go'].includes(v.mode) || typeof v.confirmed !== 'boolean' ||
@@ -96,7 +96,7 @@ export function createConsoleSync({ root, native, gatewayBaseUrl = 'http://127.0
     const routeCredentials = [];
     for (const route of routerConfig.routes.filter(route => route.gatewayKeyEnvVar)) {
       if (routeCredentials.some(item => item.env === route.gatewayKeyEnvVar)) continue;
-      const credential = await ownedKey(`${keyName} route ${route.gatewayKeyEnvVar}`);
+      const credential = await ownedKey(`${keyName} route ${route.id === 'marketing' ? 'marketing' : route.gatewayKeyEnvVar}`);
       routeCredentials.push({ env: route.gatewayKeyEnvVar, model: route.gatewayModel, credential });
     }
     const routeScoped = routeCredentials.every(item => !item.credential.off &&

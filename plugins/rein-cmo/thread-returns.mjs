@@ -12,9 +12,17 @@ const schema = `CREATE TABLE IF NOT EXISTS thread_returns (
   state TEXT NOT NULL, changedAt TEXT NOT NULL, summary TEXT, slackReceipt TEXT
 ) STRICT`;
 
+const observationSchema = `CREATE TABLE IF NOT EXISTS cmo_return_observations (
+  runId TEXT PRIMARY KEY, createdAt TEXT NOT NULL, flowId TEXT, condition TEXT, tool TEXT
+) STRICT`;
+const hasObservations = db => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cmo_return_observations'").get();
+
 export function prepareReturn(dbPath, runId, source, route, workspaceId, entry, captured) {
   return withStore(dbPath, false, db => transaction(db, true, () => {
     db.exec(schema);
+    db.exec(observationSchema);
+    db.prepare('INSERT OR IGNORE INTO cmo_return_observations (runId,createdAt) VALUES (?,?)')
+      .run(runId, new Date().toISOString());
     db.prepare(`INSERT INTO thread_returns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
       ON CONFLICT(runId) DO NOTHING`).run(runId, source.sessionKey, source.sessionId, source.accountId,
       source.chatId, route?.threadId ?? '', source.runId, source.senderId, workspaceId, source.agentId, entry?.lifecycleRevision ?? null,
@@ -36,7 +44,7 @@ export function readThreadReturn(db, runId) {
 
 export function confirmReply(dbPath, runId, messageId) {
   withStore(dbPath, false, db => db.prepare(`UPDATE thread_returns SET state = 'slack_confirmed',
-    changedAt = ?, slackReceipt = ? WHERE runId = ? AND state IN ('returned_to_main','unconfirmed')`)
+    changedAt = ?, slackReceipt = ? WHERE runId = ? AND state IN ('returned_to_main','unconfirmed','investigated_unconfirmed')`)
     .run(new Date().toISOString(), messageId, runId));
 }
 
@@ -46,12 +54,18 @@ export function saveReturnSummary(dbPath, runId, summary) {
     .run(summary, runId));
 }
 
-export function interruptedReturns(dbPath, afterRunId) {
+export function interruptedReturns(dbPath, afterRunId, overdueBefore) {
   return withStore(dbPath, true, db => {
     if (!db?.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='thread_returns'").get()) return [];
-    return db.prepare(`SELECT * FROM thread_returns WHERE runId > ? AND
-      (state = 'waiting' OR (bootId <> ? AND state IN ('foreground','foreground_untracked','returned_to_main','sending')))
-      ORDER BY runId LIMIT 100`).all(afterRunId, bootId);
+    const withObservation = hasObservations(db);
+    const started = withObservation ? 'COALESCE(r.startedAt, o.createdAt, t.changedAt)' : 'COALESCE(r.startedAt, t.changedAt)';
+    const closeInspection = withObservation ? `o.condition IN ('active','unknown','paused','blocked') AND
+      t.state IN ('slack_confirmed','host_delivered','continued')` : '0';
+    return db.prepare(`SELECT t.*, ${started} AS startedAt, (${closeInspection}) AS closeInspection FROM thread_returns t LEFT JOIN runs r ON r.runId=t.runId
+      ${withObservation ? 'LEFT JOIN cmo_return_observations o ON o.runId=t.runId' : ''}
+      WHERE t.runId > ? AND ((${closeInspection}) OR t.state = 'waiting' OR (bootId <> ? AND t.state IN ('foreground','foreground_untracked','returned_to_main','sending'))
+        OR (${started} <= ? AND t.state IN ('unconfirmed','foreground','foreground_untracked','returned_to_main','sending')))
+      ORDER BY t.runId LIMIT 100`).all(afterRunId, bootId, overdueBefore);
   });
 }
 
@@ -59,4 +73,31 @@ export function returnStates(db) {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='thread_returns'").get()) return new Map();
   return new Map(db.prepare('SELECT runId, state FROM thread_returns ORDER BY changedAt DESC LIMIT 100')
     .all().map(row => [row.runId, row.state]));
+}
+
+export function moveProgressNotice(dbPath, runId, from, to) {
+  return withStore(dbPath, false, db => transaction(db, true, () => {
+    db.exec('CREATE TABLE IF NOT EXISTS cmo_progress_notices(runId TEXT PRIMARY KEY, state TEXT NOT NULL) STRICT');
+    if (from === 'waiting') return db.prepare(`INSERT OR IGNORE INTO cmo_progress_notices
+      SELECT runId, ? FROM thread_returns WHERE runId=? AND state='waiting'`).run(to, runId).changes === 1;
+    return db.prepare('UPDATE cmo_progress_notices SET state=? WHERE runId=? AND state=?').run(to, runId, from).changes === 1;
+  }));
+}
+
+export function recordInvestigation(dbPath, row, { flowId, condition, tool }) {
+  withStore(dbPath, false, db => transaction(db, true, () => {
+    db.exec(observationSchema);
+    db.prepare(`INSERT INTO cmo_return_observations (runId,createdAt,flowId,condition,tool) VALUES (?,?,?,?,?)
+      ON CONFLICT(runId) DO UPDATE SET flowId=excluded.flowId, condition=excluded.condition, tool=excluded.tool`)
+      .run(row.runId, row.startedAt, flowId, condition, tool ?? null);
+  }));
+}
+
+export function runInvestigations(db, runs) {
+  if (!hasObservations(db)) return;
+  const query = db.prepare('SELECT flowId, condition, tool FROM cmo_return_observations WHERE runId=? AND flowId IS NOT NULL');
+  for (const run of runs) {
+    const observation = query.get(run.runId);
+    if (observation) run.investigation = { ...observation };
+  }
 }

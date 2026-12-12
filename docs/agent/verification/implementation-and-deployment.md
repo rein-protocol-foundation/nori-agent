@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+## December 11, 2026 (PST) · CMO release and follow-up
+
+PR #420 reached OCI main at `210b01e` after all seven checks passed. The pre-deploy check found no active human requests. The deployed revision and two CMO workspace instructions were verified. The post-deploy 15-minute burn window showed zero calls and zero tokens, status OK. No live Slack acceptance messages were sent.
+
+The follow-up branch changes overdue return investigation, one bounded editorial supplement, runtime attribution and a dedicated Magpie marketing route. Its acceptance uses local SQLite fixtures and a pinned OpenClaw gateway with a scripted model. Live Slack delivery, Gemini quality and Magpie billing on the new route await a separate rollout.
+
 ## December 11, 2026 (PST) · Main token cost of simple development-channel requests
 
 Owner Claude Opus 5.5. Read-only evidence from OCI: Magpie `usage.jsonl`, and the main agent's session transcripts and `systemPromptReport` snapshots for the 18:20 and 21:30 rounds.

@@ -1,5 +1,11 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-11（PST）· CMO 部署与后续验收
+
+#420 的七项检查通过，部署前未发现进行中的真人请求。OCI 已运行合并提交 `210b01e`，两份 CMO 工作区指令已同步。部署后 15 分钟用量窗口为 0 次调用、0 token，状态 OK。本轮未发送 Slack 验收消息。
+
+后续分支包含超时排查、一次原稿补充、运行署名及专用 Magpie 路由。本地验收使用 SQLite 合成数据和固定版本 OpenClaw 网关及模拟模型。新路由的实际账单、Gemini 成稿和真人 Slack 回程留待获准部署后核对。
+
 ## 2026-12-11（PST）· 开发频道简单请求的 Main token 消耗
 
 负责人 Claude Opus 5.5。证据均为 OCI 只读数据：Magpie `usage.jsonl`，以及 18:20 和 21:30 两轮 main agent 的会话记录和 `systemPromptReport`。

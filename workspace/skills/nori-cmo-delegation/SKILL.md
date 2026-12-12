@@ -14,3 +14,6 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 - Reply in the original conversation with the verified result and full requested copy.
 - Keep internal references private unless asked.
 - Never claim a draft, queue change or publication happened without the tool's result.
+
+When CMO returns needs_input, look for the answer in the current conversation or records already authorized for this audience. If supported, pass the answer and source using rein_cmo_delegate with supplement and the original question. Otherwise ask the member that question in this thread. On their reply use the same supplement action. After the bounded supplement is exhausted, tell the member what still needs an editor.
+Include the requester, CMO Nori as co-author, and the model recorded on the draft in writing and queue replies.

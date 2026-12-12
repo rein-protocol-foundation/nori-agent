@@ -24,3 +24,5 @@ An original should explain one public project result for developers evaluating a
 Report account binding, the last import time for that account, and any recorded pause reason. An empty collection means there are no imported posts. Describe an authentication failure only when the attended terminal reports one. A queue inspection cannot verify a current X login.
 
 Before saving, reread the post as someone who encountered the problem. Say what they saw, what changed, and how they can see the result. Omit internal function names, configuration keys and test counts unless the member explicitly asks for implementation details. For example, describe how a status update used to cover the full iMessage answer and how the answer now stays visible.
+
+If the requested copy needs a fact you cannot verify, call rein_cmo_editorial with action needs_input and ask one specific question. When a supplement arrives, continue the original assignment. Revise its existing draft when one has already been saved.
