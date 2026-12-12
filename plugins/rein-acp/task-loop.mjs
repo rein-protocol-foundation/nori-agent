@@ -208,7 +208,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         return deny('The development Codex requires a current trusted development-channel turn.');
       if (selected(ctx) && developmentSession(config, ctx, turn)) {
         // One human request may spend only a bounded number of host tool calls in this shared session.
-        if (developmentTurns.hostToolCalls > 0 && HOST_TOOLS.has(tool.name) && turn?.kind === 'interactive' && validTurn(turn, ctx)) {
+        // A dispatched host tool fires this hook twice (envelope, then canonical call); count the canonical one.
+        if (developmentTurns.hostToolCalls > 0 && !isDispatchEnvelope(event) && HOST_TOOLS.has(tool.name) && turn?.kind === 'interactive' && validTurn(turn, ctx)) {
           turn.hostToolCalls = (turn.hostToolCalls ?? 0) + 1;
           if (turn.hostToolCalls > developmentTurns.hostToolCalls) return deny(hostBudgetReason(developmentTurns.hostToolCalls));
         }

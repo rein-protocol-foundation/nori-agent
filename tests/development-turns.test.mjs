@@ -75,6 +75,13 @@ test('one development request may use a bounded number of host tool calls; other
   const refused = await runtime.beforeToolCall(...call(src, 'read', { path: 'README.md' }));
   assert.equal(refused.block, true);
   assert.match(refused.blockReason, /not an authorization refusal.*6 host tool calls.*Codex ACP.*rein_cmo_delegate/s);
+  // A dispatched host call fires the envelope and then the canonical hook; only the canonical call counts.
+  const dispatched = await admitted();
+  for (let index = 0; index < 6; index++) {
+    assert.equal(await dispatched.runtime.beforeToolCall(...call(dispatched.src, 'dispatch_action', { id: 'openclaw:core:exec', args: { command: 'ls' } })), undefined);
+    assert.equal(await dispatched.runtime.beforeToolCall(...call(dispatched.src, 'exec', { command: 'ls' })), undefined);
+  }
+  assert.equal((await dispatched.runtime.beforeToolCall(...call(dispatched.src, 'exec', { command: 'ls' }))).block, true);
   // A new run of the same thread starts a fresh budget.
   await runtime.beforeAgentRun({}, { ...src, runId: 'run-2' });
   assert.equal(await runtime.beforeToolCall(...call({ ...src, runId: 'run-2' }, 'exec', { command: 'ls' })), undefined);
