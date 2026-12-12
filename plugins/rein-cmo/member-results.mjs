@@ -26,6 +26,9 @@ export function delegateText(result) {
     const outcome = result.status === 'completed' ? '稿件已保存。' : '本次工作未全部完成，以下是已保存的稿件。';
     return [outcome, ...copies, ...(saved.some(row => row.ownerConfirmationRequired) ? [confirmationNotice] : [])].join('\n\n');
   }
+  if (result.errorCode === 'draft_not_saved') {
+    return '起草已经结束，编辑队列里没有这次的草稿。需要重写的话，请在这个线程再发一次写稿要求，带上主题和目标读者。';
+  }
   if (result.errorCode === 'stalled_editorial_cutoff') return '编辑任务卡住了。我已停止它继续改稿。后台进程是否已经退出还没有确认。';
   if (result.status === 'completed') return result.summary || '编辑工作已结束，本次没有保存新稿。';
   if (result.status === 'accepted' && result.followup === 'on_settlement') {

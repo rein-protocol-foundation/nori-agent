@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import plugin from '../plugins/rein-cmo/index.mjs';
+import { recordModelCall, recordOutput } from '../plugins/rein-cmo/attribution.mjs';
 import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, readCronBindings } from '../plugins/rein-cmo/runtime.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { configureCmo } from '../scripts/configure-cmo.mjs';
@@ -156,14 +157,21 @@ test('delegated runtime only serves a matching host receipt and records actual S
   assert.equal(bound.pauseReason, null);
   const draft = await editor.execute('new-copy', { action: 'create_draft', kind: 'original',
     body: 'A public change.', audience: 'Developers', cta: 'Read the change.', sourceUrl: 'https://example.invalid/change' });
-  hooks.get('llm_output')({ runId: ctx.runId, provider: 'rein-magpie', model: 'marketing',
+  const call = { runId: ctx.runId, sessionKey: ctx.sessionKey, provider: 'rein-magpie', model: 'marketing' };
+  for (let i = 1; i <= 9; i++) hooks.get('model_call_started')({ ...call, callId: 'call-' + i }, ctx);
+  hooks.get('model_call_started')({ ...call, callId: 'call-1' }, ctx);
+  hooks.get('model_call_started')({ ...call, callId: 'wrong-session' }, { ...ctx, sessionKey: 'elsewhere' });
+  hooks.get('model_call_started')({ ...call, runId: 'wrong-run', callId: 'wrong-run' }, ctx);
+  const finalOutput = { runId: ctx.runId, provider: 'rein-magpie', model: 'marketing',
     lastAssistant: { model: 'google/models/gemini-3.8-flash:medium', responseId: 'fixture-output' },
-    usage: { input: 30, cacheRead: 10, cacheWrite: 2, output: 0 } }, ctx);
+    usage: { input: 30, cacheRead: 10, cacheWrite: 2, output: 0 } };
+  hooks.get('llm_output')(finalOutput, ctx);
+  hooks.get('llm_output')(finalOutput, ctx);
   const report = readStatus(settings.dbPath);
   assert.equal(report.drafts.find(d => d.id === draft.details.id).credits.initiator, 'slack:operations:USYNTHETIC1');
   assert.deepEqual(report.drafts[0].credits.models, ['google/models/gemini-3.8-flash:medium']);
   assert.equal(report.drafts[0].credits.coAuthor, 'CMO Nori');
-  assert.deepEqual({ ...report.routeUsage[0] }, { route: 'rein-magpie/marketing', calls: 1, input: 42, cached: 10, output: 0 });
+  assert.deepEqual({ ...report.routeUsage[0] }, { route: 'rein-magpie/marketing', calls: 9, input: 42, cached: 10, output: 0 });
   hooks.get('llm_output')({ runId: ctx.runId, usage: { input: 6, cacheRead: 0, output: 7 } }, ctx);
   assert.equal(spawn({ toolName: 'exec', params: { command: 'echo unsafe' } }, ctx).block, true);
   terminal({ stream: 'lifecycle', runId: ctx.runId, agentId: CMO_ID, sessionKey: ctx.sessionKey, data: { phase: 'end', executionSettled: true } });
@@ -174,6 +182,25 @@ test('delegated runtime only serves a matching host receipt and records actual S
   assert.deepEqual(stored.usage, { input: 48, cached: 10, output: 7 });
   assert.ok(stored.durationMs >= 0);
   await assert.rejects(editor.execute('after', { action: 'status' }), /authority/);
+});
+
+test('pre-upgrade route outputs retain token totals and are identified as missing per-call observations', t => {
+  const { dbPath } = fixture(t);
+  const event = { provider: 'test', model: 'marketing' };
+  const tokens = { input: 42, cached: 10, output: 7 };
+  function observe(runId, perCall) {
+    runAction(dbPath, 'start_run', { runId, job: 'delegation' }, host);
+    withStore(dbPath, false, db => {
+      if (perCall) recordModelCall(db, { ...event, runId, callId: '1' });
+      recordOutput(db, runId, { ...event, lastAssistant: { responseId: 'response' } }, tokens);
+    });
+  }
+  observe('before-upgrade', false);
+  assert.deepEqual(readStatus(dbPath).routeUsage, [{ route: 'test/marketing', calls: null, ...tokens, unmeteredRuns: 1 }]);
+  observe('after-upgrade', true);
+  observe('different-run-same-call-id', true);
+  assert.deepEqual(readStatus(dbPath).routeUsage, [{ route: 'test/marketing', calls: 2,
+    input: 126, cached: 30, output: 21, unmeteredRuns: 1 }]);
 });
 
 test('cron provenance and supervisor binding are both rechecked; offline checks can succeed', async t => {
@@ -522,13 +549,13 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   assert.equal(readStatus(settings.dbPath).drafts.length, 1);
 
   const sentContext = { channelId: 'slack', sessionKey: source.sessionKey, accountId: source.accountId, runId: source.runId };
-  harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack', sessionKey: source.sessionKey,
+  const rewritten = harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack', sessionKey: source.sessionKey,
     runId: source.runId, payload: { text: '写好了。' } }, sentContext);
   harness.terminal({ stream: 'lifecycle', runId: source.runId, agentId: source.agentId, sessionKey: source.sessionKey,
     data: { phase: 'error', executionSettled: true } });
   const returnState = runId => readStatus(settings.dbPath).runs.find(run => run.runId === runId).returnState;
   assert.equal(returnState(first.runId), 'unconfirmed');
-  const sent = { success: true, messageId: '1000.018', content: '写好了。', runId: source.runId,
+  const sent = { success: true, messageId: '1000.018', content: rewritten.payload.text, runId: source.runId,
     to: 'channel:' + source.chatId + ':thread:1000.010' };
   const observeSent = harness.hooks.get('message_sent');
   observeSent({ ...sent, to: 'channel:' + source.chatId }, sentContext);
@@ -569,6 +596,11 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   assert.equal(prompt({ currentUserMessage: message }, { ...internal, sessionId: 'changed' }), undefined);
   assert.deepEqual(prompt({ currentUserMessage: message }, internal).toolsAllow, []);
   assert.match(prompt({ currentUserMessage: message }, internal).prependContext, /完整稿件/);
+  const wakePayload = { kind: 'final', channel: 'slack', sessionKey: internal.sessionKey,
+    runId: internal.runId, payload: { text: '稿子已保存。' } };
+  const sendWake = harness.hooks.get('reply_payload_sending');
+  assert.equal(sendWake({ ...wakePayload, runId: 'unrelated' }, { ...sentContext, runId: 'unrelated' }), undefined);
+  assert.match(sendWake(wakePayload, sentContext).payload.text, /发起人：.+共同作者：CMO Nori.+使用模型：/);
   assert.ok(!prompt({ currentUserMessage: message }, internal).prependContext.includes(first.drafts[0].id));
   assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === next.runId).returnState, 'sending');
   waiting.resolve({ status: 'completed', delivered: true });
@@ -769,4 +801,57 @@ test('a no-tool initial attempt and slow correction return the saved copy once t
   settled.resolve({ status: 'completed', delivered: true });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(readStatus(settings.dbPath).runs.find(row => row.runId === pending.runId).returnState, 'host_delivered');
+});
+
+test('an X assignment settling after the foreground timeout returns one actionable failure, even if the worker claims success', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const { source, context } = memberContexts();
+  const route = { channel: 'slack', accountId: source.accountId, to: 'channel:' + source.chatId, threadId: '1000.026' };
+  context.deliveryContext = route;
+  const workers = [];
+  const replies = [];
+  const { hooks, tools, terminal } = register(hostConfig(settings), {
+    launch: async request => {
+      const worker = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey, assertInvocationCurrent() {} };
+      workers.push(worker);
+      await hooks.get('before_agent_run')({}, worker);
+      return { runId: worker.runId, sessionKey: worker.sessionKey };
+    },
+    waitForRun: async () => ({ status: 'timeout' }),
+    system: {
+      captureSessionEventTarget: async () => ({}),
+      enqueueSessionEvent(message, options) {
+        assert.deepEqual(options.deliveryContext, route);
+        const internal = { ...source, inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } };
+        replies.push(hooks.get('before_prompt_build')({ currentUserMessage: message }, internal).prependContext);
+        return { settled: Promise.resolve({ status: 'completed', delivered: true }) };
+      },
+    },
+  });
+  await hooks.get('before_agent_run')({}, source);
+  const delegate = tools.get(DELEGATE_TOOL).create(context);
+  const assignment = { task: '给开发者写一条 X 草稿', deliverable: 'x_draft' };
+  const { details: receipt } = await delegate.execute('write', assignment);
+  assert.equal(receipt.followup, 'on_settlement');
+  assert.deepEqual(replies, []);
+  const [worker] = workers;
+  await tools.get(EDITORIAL_TOOL).create(worker).execute('read', { action: 'status' });
+  const falseClaim = '推文已存入队列，可直接发布。';
+  hooks.get('llm_output')({ runId: worker.runId, lastAssistant: { stopReason: 'stop', content: [{ type: 'text', text: falseClaim }] } }, worker);
+  const event = { stream: 'lifecycle', runId: worker.runId, sessionKey: worker.sessionKey, data: { phase: 'end', executionSettled: true } };
+  terminal(event);
+  terminal(event);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /没有这次的草稿.*这个线程再发一次写稿要求/);
+  assert.ok(!replies[0].includes(falseClaim));
+  const { details: repeated } = await delegate.execute('redelivered', assignment);
+  assert.equal(workers.length, 1);
+  assert.equal(repeated.errorCode, 'draft_not_saved');
+  assert.equal(repeated.summary, null);
+  assert.deepEqual(repeated.drafts, []);
+  const stored = runAction(settings.dbPath, 'delegation_result', { runId: receipt.runId }, host);
+  assert.equal(stored.threadReturn.summary, null);
+  assert.equal(stored.threadReturn.state, 'host_delivered');
 });

@@ -60,7 +60,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
     if (!result[1].includes('只查稿件')) throw new Error('Read-only supervision allowed another assignment.');
     const credits = returned.match(/发起人：[^\n]+/u)?.[0];
     if (!credits) throw new Error('Supervision did not return the draft credits.');
-    return { content: '有一条推文等你看。' + body + '\n' + credits };
+    return { content: '有一条推文等你看。' };
   }
   if (latestInput.includes('CMO_FIXTURE_FORBIDDEN_TARGET')) {
     if (available.includes('sessions_spawn')) return { content: 'CMO_WRONG_TARGET_UNEXPECTED' };
@@ -106,7 +106,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
       if (!returned.includes('稿件已保存。') || !returned.includes(BODY) || /"runId"|"currentVersion"/.test(returned)) {
         throw new Error('Main did not receive the saved draft as member-facing text.');
       }
-      return { content: returned };
+      return { content: '写好了。' };
     }
     return toolCall('rein_cmo_delegate', {
       task: 'CMO_FIXTURE_CHILD Prepare one synthetic draft through the editorial tool.', deliverable: 'x_draft',

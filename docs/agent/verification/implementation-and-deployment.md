@@ -1,5 +1,13 @@
 # Nori-Agent development, verification and deployment record
 
+## December 12, 2026 (PST) · CMO reply and accounting fixes
+
+Owner: Codex. The previous Slack acceptance found four differences between the member's request, the queue and the reply. Main shortened the verified result and omitted credits. Slack appended its connector credit on the same line as the explicit X request, leaving the stored platform unconfirmed. The first worker finished after the foreground correction window. The dashboard counted one aggregate usage event for nine calls.
+
+The final Slack reply now carries the saved copy and credits from the editorial queue. The intent parser recognizes the observed Slack footer. A missing draft receives one correction while the original invocation is current or an explicit failure in the original thread. Native call IDs count requests per route. Historical token totals stay available, with historical runs lacking per-call evidence shown separately.
+
+Local checks passed on the pinned gateway with synthetic accounts. The full suite passed 2,381 tests and skipped 33. Production acceptance requires a separately authorized write and queue query after rollout. Verify the shared history limit of five and compare each request with the router ledger.
+
 ## December 12, 2026 (PST) · Shared Slack history set to five
 
 At 02:38 PST the gateway accepted the owner-approved change from the 50-message default to `channels.slack.historyLimit: 5`. This supersedes the December 1 #371 decision. It applies to #nori-development, the other 17 configured rooms and rooms reached through the shared account's wildcard. Initial context on entry to an existing thread is now capped at 5 (previously 20). Comparing the verified private backup with the live config showed this single change. The Slack socket reported ready. The protected backup directory contains the previous config and an executable rollback script that unsets this field.

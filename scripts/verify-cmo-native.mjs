@@ -209,8 +209,10 @@ try {
   assert.deepEqual(evidence.queueReads, [{
     sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.007', section: 'drafts',
   }]);
-  assert.deepEqual(evidence.replies.filter(reply => reply.threadId === '1000.007').map(reply => reply.text.trim()),
-    ['有一条推文等你看。' + cmoFixtureDraft + '\n' + credits]);
+  const queueReplies = evidence.replies.filter(reply => reply.threadId === '1000.007');
+  assert.equal(queueReplies.length, 1);
+  assert.ok(queueReplies[0].text.includes(cmoFixtureDraft) && queueReplies[0].text.includes(credits),
+    'The queue reply must retain the full draft and its verified credits even when Main omits them.');
   assert.deepEqual(stored.runs.filter(run => run.job === 'delegation').map(run => run.runId).sort(),
     [receipt.runId, receipt.runId + '-correct'].sort(),
     'Only the original writing assignment and its correction may launch.');
@@ -227,7 +229,9 @@ try {
   assert.equal(stored.drafts[0].credits.initiator, 'slack:TFIXTURE1:UMEMBER01');
   assert.equal(stored.drafts[0].credits.coAuthor, 'CMO Nori');
   assert.ok(stored.drafts[0].credits.models.includes(model));
-  assert.ok(stored.routeUsage.some(row => row.route === model && row.calls > 0));
+  const cmoUsage = stored.routeUsage.find(row => row.route === model);
+  assert.ok(cmoUsage.calls >= 4, 'Both workers made multiple provider calls.');
+  assert.equal(cmoUsage.calls * 7, cmoUsage.output, 'The model fixture reports seven output tokens per provider response.');
   assert.equal(stored.drafts[0].platformAttested, true, 'The original human Slack brief explicitly requested a tweet.');
   const childRun = stored.runs.find(run => run.runId === receipt.runId);
   const correction = withStore(settings.dbPath, true, db =>
