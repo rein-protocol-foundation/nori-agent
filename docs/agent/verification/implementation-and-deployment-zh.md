@@ -1,5 +1,16 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-11（PST）· 开发频道简单请求的 Main token 消耗
+
+负责人 Claude Opus 5.5。证据均为 OCI 只读数据：Magpie `usage.jsonl`，以及 18:20 和 21:30 两轮 main agent 的会话记录和 `systemPromptReport`。
+
+- **单次调用。** 每次 Main 调用起步约 35.4k 输入 token：工具 schema 约 7.7k，工作区文件约 6.7k（`AGENTS.md` 约 4.4k），延迟加载工具目录约 4.0k（82 个工具），skills 列表约 3.8k，其他 OpenClaw 提示约 3.9k，Slack 频道提示约 1.4k，运行时上下文约 5.8k（含 50 条频道历史），本轮提示和 task-loop 前置文字约 2.0k。之后每次调用再加 0.5–1k 工具结果。
+- **调用次数。** OpenClaw 的 plan-completion check 在每个用过工具的回答后再追问一次，Main 随即重新开工：第一轮两条请求分别多出 4 次和 13 次，第二轮多出 6 次和 3 次。第一轮“有哪些稿子等我看”的追问还新建并修改了一份稿件。查事实最多用了 14 次命令和搜索，其中两次是 host guard 拒绝在部署目录 `grep -r`。CMO 工具是延迟加载的，需要 `tool_search`/`tool_describe` 来回，查队列要分三四个分区读。
+- **缓存。** 一次运行内缓存读取单调增长，跨线程复用了 27,392 个前缀 token，没有每轮变化的内容破坏缓存。Magpie 单独记录缓存输入；Token Plan 对缓存输入的扣费比例官方没有公布。
+- **改动。** `rein-acp` 新增 `developmentTurns`（默认 `completionCheck: answered`、`hostToolCalls: 6`）：开发频道真人请求已给出回答时直接收尾，不再追问；回复里承诺继续做、保存过进度计划或已追问过时保持原生行为。同一请求超过 6 次宿主工具调用时拒绝并提示改派。开发频道前置文字写明一次查事实、一次委派 CMO。`rein_cmo_supervise` 默认 status 一次返回各状态稿件数、账号绑定和已授权来源。两个 CMO 工具描述开头写明调用方式。
+- **检查。** `node --test tests/development-turns.test.mjs`（6 通过），相关 CMO、状态和 host guard 测试（160 通过），`node scripts/check.mjs` 通过。未初始化 OpenClaw 子模块时全量 `node --test tests/*.test.mjs` 有 97 个失败，与未改动的 `HEAD` 相同，另有一个计时测试单独重跑通过。原生 OpenClaw 检查在 CI 运行。
+- **待办。** 部署后由协调线程安排线上验收：查稿 ≤ 3 次 Main 调用，写稿 ≤ 5 次。单次前缀需另行处理：开发频道 `historyLimit`、`AGENTS.md` 拆分、收窄 Main 的工具目录。
+
 ## R28 · 2026-12-11 PST
 
 本地网关用模拟模型重放带提及和应用署名的 Slack 写稿请求，保存一份 iMessage 草稿并回传。查稿先列主题和待办，委派仍在运行时限制该轮诊断。新增行为待生产验收。

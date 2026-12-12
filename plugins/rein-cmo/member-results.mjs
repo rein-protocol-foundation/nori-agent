@@ -80,5 +80,33 @@ export function supervisionText(action, args, raw, details) {
   blocks.push(...page.map(row => sectionLine(section, row)));
   if (!blocks.length) blocks.push(section === 'drafts' && !rows.length ? '编辑队列里没有稿件。' : '这一页没有记录。');
   if (offset + limit < rows.length) blocks.push(`还有记录，可以从第 ${offset + limit + 1} 条继续查看。`);
+  if (!args.section && !offset) {
+    const overview = queueOverview(raw);
+    if (overview) blocks.unshift(overview);
+  }
   return blocks.join('\n\n');
+}
+
+// The default status view answers a queue question in one call: how many drafts in which state,
+// and the account and authorized-source facts that explain a blocked draft. Without it the
+// channel agent read drafts, account and authorizedSources one section at a time.
+function queueOverview(raw) {
+  const drafts = raw.drafts ?? [];
+  const lines = [];
+  if (drafts.length) {
+    const counts = new Map();
+    for (const row of drafts) {
+      const label = states[row.status] ?? '其他状态';
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    lines.push(`编辑队列最近 ${drafts.length} 份稿件：${[...counts].map(([label, count]) => `${label} ${count}`).join('，')}。`);
+  }
+  if ('accountId' in raw) {
+    lines.push(raw.accountId ? '已绑定账号，本次没有检查在线登录。' : '尚未绑定账号。');
+    if (raw.paused) lines.push('运营已暂停。');
+  }
+  if (Array.isArray(raw.authorizedSources)) {
+    lines.push(raw.authorizedSources.length ? `已授权来源 ${raw.authorizedSources.length} 条。` : '还没有已授权来源。');
+  }
+  return lines.length ? lines.join('\n') : undefined;
 }

@@ -57,6 +57,12 @@
           "skillsDirs": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512 }, "description": "Absolute skill roots whose skill names and one-line descriptions are listed." },
           "timeZone": { "type": "string", "minLength": 1, "maxLength": 64, "default": "America/Los_Angeles", "description": "IANA time zone for the tool's dates." }
         } },
+      "developmentTurns": { "type": "object", "additionalProperties": false,
+        "description": "Bounds on one development-channel request in the shared main session. completionCheck=answered accepts a reply that answers the request instead of running OpenClaw's plan-completion follow-up; native keeps the follow-up. hostToolCalls caps exec/read/process/file tool calls per request (0 turns the cap off).",
+        "properties": {
+          "completionCheck": { "type": "string", "enum": ["answered", "native"], "default": "answered" },
+          "hostToolCalls": { "type": "integer", "minimum": 0, "maximum": 64, "default": 6 }
+        } },
       "additionalChannelIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{5,31}$" } },
       "channel": {
         "type": "object", "additionalProperties": false,
