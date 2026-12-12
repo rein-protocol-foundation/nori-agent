@@ -2,7 +2,7 @@ const states = {
   original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
   editorial_review: '待审', ready_to_publish: '等待发布', manual_publish: '等待人工发布',
   source_invalid: '引用的来源尚未获准使用或授权已过期', sensitive_review: '敏感内容需要人工审核',
-  expired: '稿件已过期', account_not_bound: '尚未绑定账号', paused: '运营已暂停',
+  platform_confirmation_required: '待确认发布平台', expired: '稿件已过期', account_not_bound: '尚未绑定账号', paused: '运营已暂停',
   reconcile_pending: '发送结果待核对', lead_not_ready: '线索仍需核实', retry_later: '等待重试',
   running: '进行中', success: '已完成', failed: '未完成', interrupted: '已中断',
   needs_context: '缺少上下文', needs_project: '待关联项目', skipped: '已跳过', ready: '已关联',
@@ -22,6 +22,9 @@ export function delegateText(result) {
     return [outcome, ...copies, ...(saved.some(row => row.ownerConfirmationRequired) ? [confirmationNotice] : [])].join('\n\n');
   }
   if (result.status === 'completed') return result.summary || '编辑工作已结束，本次没有保存新稿。';
+  if (result.status === 'accepted' && result.followup === 'on_settlement') {
+    return 'CMO 仍在工作，结果会自动发回本线程。本轮只需告诉成员已经开始。';
+  }
   if (result.status === 'accepted' || result.outcome === 'running') return '任务已开始，目前还没有可交付的结果。';
   return '本次编辑任务未能确认完成，没有可核实的新稿。';
 }
@@ -60,7 +63,21 @@ export function supervisionText(action, args, raw, details) {
   const rows = raw[section] ?? [];
   const offset = args.offset || 0;
   const page = section === 'drafts' ? rows.slice(offset, offset + limit) : details.rows;
-  const blocks = page.map(row => sectionLine(section, row));
+  const blocks = [];
+  if (section === 'drafts' && page.length) {
+    blocks.push('队列里的稿件：');
+    for (const row of page) {
+      const opening = row.body.trim().split(/[。！？\n]/u)[0];
+      const topic = opening.length > 72 ? opening.slice(0, 72) + '…' : opening;
+      const status = row.status === 'source_invalid' ? '待核实来源' : states[row.status] || '待核对';
+      const next = row.status === 'published' ? '无需审稿' : row.ownerConfirmationRequired
+        ? '请所有者确认平台和正文' : row.status === 'editorial_review' || row.status === 'source_invalid'
+          ? '请审阅正文' : '由编辑跟进';
+      blocks.push('• ' + (topic || '稿件') + '（' + status + '）。' + next + '。');
+    }
+    blocks.push('稿件正文与发布条件：');
+  }
+  blocks.push(...page.map(row => sectionLine(section, row)));
   if (!blocks.length) blocks.push(section === 'drafts' && !rows.length ? '编辑队列里没有稿件。' : '这一页没有记录。');
   if (offset + limit < rows.length) blocks.push(`还有记录，可以从第 ${offset + limit + 1} 条继续查看。`);
   return blocks.join('\n\n');

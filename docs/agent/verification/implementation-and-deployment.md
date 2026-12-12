@@ -4,6 +4,10 @@
 
 `workspace/AGENTS.md` drops from 19,691 to 6,585 characters. It keeps the rules every conversation needs: authority and identity, the impersonation refusal, honesty about outcomes, information boundaries, reply language and the managed Trusted Slack development section. Scenario rules moved verbatim into eight new skills (`rein-discord-participation`, `rein-member-identity`, `rein-governance-proposals`, `rein-governance-voting`, `rein-funds`, `nori-activity-operations`, `rein-member-memory`, `nori-cmo-delegation`) and three existing ones (`nori-browser`, `nori-job-matching`, `nori-rsi`). `tests/workspace-agents-index.test.mjs` checks the 8,000-character budget, the index entries and each migrated rule. Per-turn injected text (AGENTS.md plus the workspace skill catalog) falls from about 26,900 to 17,100 characters, roughly 6,700 to 4,300 tokens at four characters per token. Local `check.mjs` passed. The full local test run fails in the same files as the unchanged base, all because local dependencies are missing; native skill discovery runs in CI. Not deployed: the live gateway keeps the previous file until the supervising thread schedules a deployment.
 
+## R28 · 2026-12-11 PST
+
+The local gateway fixture replays an addressed Slack writing brief with connector attribution, saves one reader-facing iMessage draft, and returns its copy. The model is scripted. This change also puts draft topics before blockers and limits diagnostics in the delegating turn while the child is pending. Production acceptance is outstanding.
+
 ## December 11, 2026 (PST) · R28 publication authorization
 
 CMO can save copy when a member leaves the destination open. The queue records whether the original member request specified X. An ambiguous or pre-upgrade draft needs a configured owner’s agreement to publish that edition on X. The attended terminal checks the decision when preparing to send. A correction requires fresh agreement. The previous acceptance draft and its two editions remain in the production queue.
