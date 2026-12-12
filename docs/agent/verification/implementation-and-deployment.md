@@ -1,5 +1,13 @@
 # Nori-Agent development, verification and deployment record
 
+## December 12, 2026 (PST) · CMO production acceptance
+
+OCI deployed #421–#423 at `0baaab3`. Preflight found no active human runs. Main retained its auto route. The CMO used a dedicated marketing credential. Its private workspace instructions were synced. The shared default Slack account retained the 50-message limit. The previous estimate for room context was approximately 5.8k prompt tokens per call, including its wrapper. Billing does not provide a separate history count.
+
+Two real requests were posted in order. Slack received the writing message before the new socket connected and processed it after the query. The queue query reported two existing drafts with one tool call and no mutations. Its reply omitted credits. The writing request launched one Gemini 3.8 Flash worker, which inspected the queue and draft histories, searched tools, and ended after 95.8 seconds without saving copy. The original thread received a final failure report. No publication occurred. Neither reply mentioned source approval.
+
+Main used four writing calls (33,300 / 34,641 / 35,165 / 43,418 prompt tokens; 147,734 total tokens) and two query calls (33,133 / 33,915; 67,759 total). Magpie billed nine marketing calls totaling 82,036 tokens. The editorial route counter recorded one output for those nine calls. The final 15-minute check returned OK at 297,529 tokens over 15 calls. The run met both call budgets; draft creation, reply credits and accurate per-route call counts remain open.
+
 ## December 11, 2026 (PST) · CMO release and follow-up
 
 PR #420 reached OCI main at `210b01e` after all seven checks passed. The pre-deploy check found no active human requests. The deployed revision and two CMO workspace instructions were verified. The post-deploy 15-minute burn window showed zero calls and zero tokens, status OK. No live Slack acceptance messages were sent.
