@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-11（PST）· 运行时 AGENTS.md 改为技能索引
+
+`workspace/AGENTS.md` 从 19,691 字符降到 6,585 字符，只保留每次对话都要用的规则：权限与身份、冒充绑定的拒绝、如实报告结果、信息边界、回复语言，以及由脚本管理的 Trusted Slack development 一节。场景规则原文迁入八个新技能（`rein-discord-participation`、`rein-member-identity`、`rein-governance-proposals`、`rein-governance-voting`、`rein-funds`、`nori-activity-operations`、`rein-member-memory`、`nori-cmo-delegation`）和三个已有技能（`nori-browser`、`nori-job-matching`、`nori-rsi`）。`tests/workspace-agents-index.test.mjs` 检查 8,000 字符上限、索引条目和每条迁移规则。每轮注入文本（AGENTS.md 加工作区技能目录）从约 26,900 字符降到 17,100 字符，按每 token 四个字符估算，约从 6,700 降到 4,300 token。本地 `check.mjs` 通过；本地全量测试的失败文件与未改动的基线完全相同，都是本机缺少依赖所致；原生技能发现在 CI 中运行。尚未部署：在监督线程安排部署前，线上网关仍使用旧文件。
+
 ## 2026-12-11（PST）· R28 发布确认
 
 成员没有说明平台时，CMO 可以先把稿子写好并保存。队列记录原始请求是否指定 X。平台不明或升级前留下的待发稿件，需要现有账号所有者确认发到 X 的具体正文。编辑终端在准备发送时核对该决定，改稿后需要重新确认。上次验收的一份稿件和两版正文保留在生产队列中。
