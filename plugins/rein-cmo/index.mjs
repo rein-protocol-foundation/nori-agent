@@ -1,6 +1,8 @@
 import {
   CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
+import { delegateText, supervisionText } from './member-results.mjs';
+import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
 import { DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { projectToolResult } from './tool-results.mjs';
@@ -43,21 +45,29 @@ const editorialActions = {
     required: ['week', 'experiment', 'hypothesis', 'successMeasure'],
   },
 };
+const memberStatus = {
+  ...status,
+  properties: { ...status.properties, section: { type: 'string', enum: [...status.properties.section.enum, 'account'] } },
+};
 const supervisionActions = {
-  status,
-  draft_history: draftHistory,
-  correct_draft: correction,
+  status: memberStatus,
+  prepare_correction: { properties: { offset: status.properties.offset }, required: [] },
+  draft_history: { properties: { ...draftHistory.properties, originalBody: string }, required: [] },
+  correct_draft: { properties: { ...correction.properties, originalBody: string }, required: ['body', 'reason'] },
   pause: { properties: { reason: string }, required: ['reason'] },
 };
 
 function toolRegistration({ name, label, description, select }) {
+  // A member identifies a draft by its displayed wording. Keep the optimistic version
+  // check on the host even when Main never sees the internal draft identifiers.
+  const observed = new Map();
   return {
     contextVersion: 2,
     create(ctx) {
       // Native tool assembly precedes per-run admission. Scope eligibility only selects the catalog.
       const capability = select(ctx);
       if (!capability) return null;
-      const { actions, authorize, onAction } = capability;
+      const { actions, authorize, onAction, platformConfirmation } = capability;
       const properties = Object.assign({}, ...Object.values(actions).map(action => action.properties));
       return {
         name, label, description,
@@ -75,18 +85,56 @@ function toolRegistration({ name, label, description, select }) {
             throw new Error('Invalid fields for the CMO editorial action.');
           }
           ctx.assertInvocationCurrent();
-          if (action === 'status' && (
-            (args.section !== undefined && !status.properties.section.enum.includes(args.section)) ||
+          if ((action === 'status' || action === 'prepare_correction') && (
+            (args.section !== undefined && !properties.section?.enum.includes(args.section)) ||
             (args.offset !== undefined && (!Number.isInteger(args.offset) || args.offset < 0 || args.offset > 200)) ||
             ((args.postId !== undefined || args.accountId !== undefined) &&
               (args.section !== 'leads' || typeof args.postId !== 'string' || typeof args.accountId !== 'string'))
           )) throw new Error('Invalid CMO status view.');
-          const caller = await authorize(ctx);
+          const caller = await authorize(ctx, action);
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
-          const raw = runAction(caller.dbPath, action, args, caller.actor);
-          const result = projectToolResult(action, raw, args);
+          const member = name === SUPERVISOR_TOOL;
+          if (action === 'prepare_platform_confirmation' || action === 'confirm_platform') {
+            const text = platformConfirmation(ctx, action, args, caller);
+            return { content: [{ type: 'text', text }], details: { action } };
+          }
+          const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.sessionKey, ctx.sessionId, ctx.runId]);
+          if (member && ['draft_history', 'correct_draft'].includes(action)) {
+            if (args.originalBody !== undefined) {
+              if (args.draftId || (action === 'correct_draft' && args.expectedVersion !== undefined)) throw new Error('Choose one way to identify the draft.');
+              const matches = (observed.get(scope) ?? []).filter(row => row.body === args.originalBody);
+              if (matches.length !== 1) throw new Error('请先查看稿件，选出正文唯一匹配的一篇。');
+              args.draftId = matches[0].id;
+              if (action === 'correct_draft') args.expectedVersion = matches[0].version;
+              delete args.originalBody;
+            }
+            if (!args.draftId || (action === 'correct_draft' && !args.expectedVersion)) {
+              throw new Error('请使用刚查看的原稿全文来选定稿件。');
+            }
+          }
+          const operation = action === 'prepare_correction' ? 'status' : action;
+          if (action === 'prepare_correction') args.section = 'drafts';
+          let raw;
+          try {
+            raw = runAction(caller.dbPath, operation, args, caller.actor);
+          } catch (error) {
+            if (!member || !(error instanceof CmoError)) throw error;
+            const message = error.code === 'version_conflict' ? '稿件已被修改，请重新查看正文。' :
+              error.code === 'publication_locked' ? '稿件的发布状态已锁定，无法修改。' : '这次操作没有完成，请核对稿件或队列状态。';
+            return { content: [{ type: 'text', text: message }], details: { status: 'failed', errorCode: error.code } };
+          }
+          const result = projectToolResult(operation, raw, args);
           onAction?.(ctx);
+          if (member) {
+            if (operation === 'status' && (!args.section || args.section === 'drafts')) {
+              if (!observed.has(scope) && observed.size >= 128) observed.delete(observed.keys().next().value);
+              const offset = args.offset || 0;
+              observed.set(scope, raw.drafts.slice(offset, offset + (args.section ? 5 : 2))
+                .map(({ id, version, body }) => ({ id, version, body })));
+            }
+            return { content: [{ type: 'text', text: supervisionText(action, args, raw, result) }], details: result };
+          }
           return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
         },
       };
@@ -117,7 +165,11 @@ export default {
       const authority = api.runtime.sandbox?.resolveWorkspaceAuthority({ config, agentId: CMO_ID, sessionKey });
       return authority?.sandboxed === true && authority.workspaceAccess === 'ro';
     };
-    const runtime = createEditorialRuntime({ currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    const dispatchTrace = async () => {
+      const { createDiagnosticTraceContextFromActiveScope } = await import('openclaw/plugin-sdk/diagnostic-runtime');
+      return createDiagnosticTraceContextFromActiveScope();
+    };
+    const runtime = createEditorialRuntime({ dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     let recoveryTimer;
     let recovering = false;
     async function checkInterruptedReturns() {
@@ -165,16 +217,17 @@ export default {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
           description: 'Use for social media on any platform: 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
-            type: 'object', additionalProperties: false, required: ['task'],
-            properties: { task: { type: 'string', minLength: 1, maxLength: 8000 } },
+            type: 'object', additionalProperties: false, required: ['task', 'deliverable'],
+            properties: { task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other'], description: 'Choose x_draft for a new X post or reply, or for a writing brief with no destination; save the latter for owner review. Choose other for a named alternative platform or a non-drafting task.' } },
           },
           async execute(_toolCallId, params) {
-            if (Object.keys(params ?? {}).length !== 1 || typeof params?.task !== 'string') {
+            if (Object.keys(params ?? {}).some(key => !['task', 'deliverable'].includes(key)) || typeof params?.task !== 'string' ||
+                ![undefined, 'x_draft', 'other'].includes(params.deliverable)) {
               throw new Error('Supply a CMO editorial task.');
             }
             ctx.assertInvocationCurrent();
-            const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request));
-            return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
+            const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request), params.deliverable);
+            return { content: [{ type: 'text', text: delegateText(result) }], details: result };
           },
         };
       },
@@ -182,9 +235,13 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. Look up draft IDs and versions internally; report the change or blocker in ordinary language.',
+      description: 'Use status for existing work, including progress after delegation. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. For a queue question read status, answer and stop, including when the queue is empty. For a platform decision use prepare_platform_confirmation to show the full draft and confirmation phrase. After the owner replies with the phrase, or with 确认发到 X followed on a new line by the full displayed draft, call confirm_platform.',
       select: ctx => runtime.supervisorCandidate(ctx)
-        ? { actions: supervisionActions, authorize: runtime.supervisorCaller }
+        ? { actions: runtime.platformOwner(ctx) ? { ...supervisionActions,
+            prepare_platform_confirmation: { properties: { offset: status.properties.offset }, required: [] },
+            confirm_platform: { properties: {}, required: [] },
+          } : supervisionActions,
+          authorize: runtime.supervisorCaller, platformConfirmation: runtime.platformConfirmation }
         : undefined,
     }), { names: [SUPERVISOR_TOOL], optional: true });
   },

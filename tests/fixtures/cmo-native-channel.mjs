@@ -44,7 +44,7 @@ export default {
         ok: true, channel: { id: 'CFIXTURE1', context_team_id: 'TFIXTURE1', is_private: true,
           is_member: true, is_archived: false, is_im: false, is_mpim: false },
       });
-      if (method === 'conversations.members') return Response.json({ ok: true, members: ['UMEMBER01'] });
+      if (method === 'conversations.members') return Response.json({ ok: true, members: ['UMEMBER01', 'UFIXTURE1'] });
       throw new Error('Unexpected fixture Slack method: ' + method);
     };
     api.lifecycle.onDispose(() => {
@@ -96,7 +96,7 @@ export default {
             while (!existsSync(process.env.CMO_NATIVE_START) && !ctx.abortSignal.aborted) await delay(50);
             if (ctx.abortSignal.aborted) return;
             const runtime = ctx.channelRuntime;
-            for (const [sender, text, threadId] of [
+            for (const [sender, instruction, threadId, childMessageId] of [
               ['UNOTOWNER', 'CMO_FIXTURE_UNTRUSTED', '1000.001'],
               ['UMEMBER01', 'CMO_FIXTURE_FORBIDDEN_TARGET', '1000.002'],
               ['UMEMBER01', '帮我把这周 iMessage 修复写成一条给开发者看的推', '1000.003'],
@@ -104,7 +104,20 @@ export default {
               ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
               ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
               ['UMEMBER01', 'CMO_FIXTURE_NO_SANDBOX', '1000.006'],
+              ['UMEMBER01', '请把本周修复写成一条动态', '1000.010'],
+              ['UFIXTURE1', 'CMO_FIXTURE_PLATFORM', '1000.008'],
+              ['UFIXTURE1', 'confirm_platform', '1000.008', '1000.009'],
             ]) {
+              let text = instruction;
+              if (instruction === '请把本周修复写成一条动态') {
+                while (!existsSync(process.env.CMO_NATIVE_PLATFORM) && !ctx.abortSignal.aborted) await delay(50);
+                if (ctx.abortSignal.aborted) return;
+              }
+              if (instruction === 'confirm_platform') {
+                const prompt = evidence.replies.find(reply => reply.threadId === threadId)?.text;
+                text = prompt?.match(/「(确认这版用于 X [0-9a-f]{16})」/u)?.[1];
+                if (!text) throw Error('Owner did not receive the exact draft and confirmation phrase.');
+              }
               if (text === 'CMO_FIXTURE_SUPERVISOR') {
                 while (!existsSync(process.env.CMO_NATIVE_SUPERVISE) && !ctx.abortSignal.aborted) await delay(50);
                 if (ctx.abortSignal.aborted) return;
@@ -116,7 +129,7 @@ export default {
               const accountId = 'default';
               const nativeChannelId = 'CFIXTURE1';
               const agentId = 'main';
-              const messageId = 'fixture-' + threadId;
+              const messageId = childMessageId ?? threadId;
               const sessionKey = `agent:main:slack:channel:cfixture1:thread:${threadId}`;
               const route = { agentId, accountId, routeSessionKey: sessionKey, dispatchSessionKey: sessionKey };
               const channelIngress = await runtime.inbound.ingress.resolveStable({
@@ -132,7 +145,7 @@ export default {
                 conversation: { kind: 'channel', id: nativeChannelId, nativeChannelId, spaceId: 'TFIXTURE1' },
                 reply: { to: `channel:${nativeChannelId}`, originatingTo: `channel:${nativeChannelId}`,
                   nativeChannelId, messageThreadId: threadId },
-                message: { rawBody: text, bodyForAgent: text, inboundEventKind: 'user_request' },
+                message: { rawBody: text, bodyForAgent: text, commandBody: text, inboundEventKind: 'user_request' },
                 command: { kind: 'normal', authorized: false },
                 access: { commands: { authorized: false }, mentions: { canDetectMention: true, wasMentioned: true } },
               });

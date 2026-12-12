@@ -10,7 +10,7 @@ function pick(row, keys) {
 function draftSummary(row) {
   return {
     ...pick(row, ['id', 'kind', 'version', 'approvedVersion', 'status', 'accountId', 'parentPostId',
-      'scheduledAt', 'expiresAt', 'publishedUrl']),
+      'scheduledAt', 'expiresAt', 'publishedUrl', 'ownerConfirmationRequired']),
     sourceUrl: clip(row.sourceUrl),
     audience: clip(row.audience),
     cta: clip(row.cta),
@@ -64,6 +64,7 @@ export function projectToolResult(action, result, args) {
         ...pick(result, ['connection', 'sessionCheck', 'lastScanAt', 'paused', 'accountId', 'lastSuccessAt']),
         pauseReason: clip(result.pauseReason),
       };
+      if (args.section === 'account') return overall;
       if (args.section === 'leads' && args.postId) {
         const lead = result.leads.find(row => row.postId === args.postId && row.accountId === args.accountId);
         return { ...overall, lead: lead ? leadSummary(lead, true) : null };

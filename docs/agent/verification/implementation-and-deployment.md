@@ -1,5 +1,17 @@
 # Nori-Agent development, verification and deployment record
 
+## December 11, 2026 (PST) · R28 publication authorization
+
+CMO can save copy when a member leaves the destination open. The queue records whether the original member request specified X. An ambiguous or pre-upgrade draft needs a configured owner’s agreement to publish that edition on X. The attended terminal checks the decision when preparing to send. A correction requires fresh agreement. The previous acceptance draft and its two editions remain in the production queue.
+
+## December 11, 2026 (PST) · CMO production acceptance and usage review
+
+Both replies reached their Slack threads. The X writing request started one Gemini worker and saved no draft. The subsequent queue inspection created one acceptance-test draft at 18:26:11 and corrected its repository URL at 18:26:41. This unpublished test draft remains in the queue with two editions.
+
+From 18:20 to 18:27, 56 model response IDs matched the billing log to the two Main runs and their two CMO workers. Writing consumed 1,292,033 tokens in 29 Main calls and 4,235 in one Gemini call. Inspection consumed 692,678 in 17 Main calls and 48,193 in nine Gemini calls. The 2,037,139 total included 1,920,227 cached input tokens, 96,604 uncached input and 20,308 output. Main repeatedly inspected the host and redispatched tools. Neither Main transcript contained a return-event marker or an additional wake.
+
+The follow-up requires a new release decision. Once token burn returns to normal and the owner approves, send the same two Slack requests in order. Compare saved drafts and model calls per originating thread: the first must save one X draft, and the second must return it without starting a worker or changing an edition. Check exact Slack replies for tracking details and measure token burn again.
+
 ## 2026-12-11 (PST) · R28
 
 Main delegates social writing, campaigns and performance reviews to CMO. Queue, progress and correction requests use supervision. The main bootstrap has 19,592 characters against a limit of 20,000. Existing Slack channel prompts migrate in place. OpenClaw 2026.11.13 with synthetic Slack and model inputs returned a single saved draft in the initiating thread and read the queue without starting a second worker. Live Slack and Gemini require separate acceptance.

@@ -1,3 +1,4 @@
+import { expectXDraft, xDraftRequest } from './x-draft-request.mjs';
 import { returnStates } from './thread-returns.mjs';
 import { audit, count, digitalId, HOUR, monday, requireValue, text, timestamp } from './state.mjs';
 
@@ -14,7 +15,7 @@ export function findRun(db, runId) {
   return row ? runView(row) : null;
 }
 
-export function startRun(db, args, actor, at) {
+export function startRun(db, args, actor, at, principal) {
   const runId = text(args.runId, 'runId', 150);
   const job = text(args.job, 'job', 120);
   const leaseSeconds = count(args.leaseSeconds, 'leaseSeconds') ?? 1800;
@@ -29,6 +30,10 @@ export function startRun(db, args, actor, at) {
     INSERT INTO runs (runId, job, actor, outcome, startedAt, leaseUntil, usage)
     VALUES (?,?,?,'running',?,?,?)
   `).run(runId, job, actor, at, leaseUntil, JSON.stringify(UNKNOWN_USAGE));
+  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId);
+  if (job === 'delegation' && args.platformAttested === true && principal?.role === 'cmo') {
+    audit(db, 'x_platform_attested', actor, at, 'The bound member request named X', runId);
+  }
   return runView(db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId));
 }
 
@@ -43,15 +48,20 @@ function normalizeUsage(raw) {
 
 export function finishRun(db, args, actor, at, operator = false) {
   const runId = text(args.runId, 'runId', 150);
-  const outcome = args.outcome;
+  let outcome = args.outcome;
   requireValue(['success', 'failed', 'connection_pending', 'interrupted'].includes(outcome), 'invalid_run_outcome');
   const run = db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId);
   requireValue(run, 'run_not_found');
   requireValue(operator || run.actor === actor, 'forbidden');
   const usage = JSON.stringify(normalizeUsage(args.usage));
-  const errorCode = args.errorCode == null ? null : text(args.errorCode, 'errorCode', 64);
+  let errorCode = args.errorCode == null ? null : text(args.errorCode, 'errorCode', 64);
   requireValue(errorCode == null || /^[a-z][a-z0-9_]*$/.test(errorCode), 'invalid_error_code');
   requireValue(outcome !== 'success' || errorCode == null, 'invalid_error_code');
+  const request = xDraftRequest(db, runId);
+  if (request && !request.draftId && (outcome === 'success' || errorCode === 'editorial_tool_not_used')) {
+    outcome = 'failed';
+    errorCode = 'draft_not_saved';
+  }
   if (run.outcome !== 'running') {
     requireValue(run.outcome === outcome && run.errorCode === errorCode && run.usage === usage, 'run_conflict');
     return runView(run);

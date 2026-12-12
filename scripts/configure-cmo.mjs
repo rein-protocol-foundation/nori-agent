@@ -20,7 +20,9 @@ function appendUnique(values, value) {
 
 const previousSlackCmoGuidance = 'For CMO Nori editorial requests in this channel, call rein_cmo_delegate with the specific task. An accepted receipt confirms submission. Use rein_cmo_supervise to inspect results, correct a draft by version, or pause editorial work.';
 
-const slackCmoGuidance = 'Delegate social media writing, planning and analysis to rein_cmo_delegate. Use rein_cmo_supervise for the queue, progress, corrections and pauses. Reply here with the verified outcome and requested copy. Keep tracking IDs internal unless asked.';
+const priorMemberGuidance = 'Delegate social media writing, planning and analysis to rein_cmo_delegate. Use rein_cmo_supervise for the queue, progress, corrections and pauses. Reply here with the verified outcome and requested copy. Keep tracking IDs internal unless asked.';
+
+const slackCmoGuidance = 'Delegate social media writing, planning and analysis to rein_cmo_delegate. For a queue or progress question use rein_cmo_supervise, report what it found and finish. If the queue is empty, say so. A new draft requires a writing request. For a combined inspection and writing request, delegate once and let CMO inspect the queue. Use supervision for requested corrections and pauses. Reply in this thread with the verified result and requested copy.';
 
 function addScopedSlackTools(config, scope) {
   const slack = (config.channels ??= {}).slack ??= {};
@@ -32,8 +34,8 @@ function addScopedSlackTools(config, scope) {
     .flatMap(key => [key, key.toLowerCase()]).find(key => Object.hasOwn(channels, key));
   const rule = channels[exact ?? scope.channelId] ??= structuredClone(channels['*'] ?? {});
   if (rule.enabled === false) throw new Error('CMO may not activate a disabled Slack channel.');
-  if (rule.systemPrompt?.includes(previousSlackCmoGuidance)) {
-    rule.systemPrompt = rule.systemPrompt.replace(previousSlackCmoGuidance, slackCmoGuidance);
+  for (const previous of [previousSlackCmoGuidance, priorMemberGuidance]) {
+    if (rule.systemPrompt?.includes(previous)) rule.systemPrompt = rule.systemPrompt.replace(previous, slackCmoGuidance);
   }
   if (!rule.systemPrompt?.includes(slackCmoGuidance)) {
     rule.systemPrompt = [rule.systemPrompt, slackCmoGuidance].filter(Boolean).join('\n\n');

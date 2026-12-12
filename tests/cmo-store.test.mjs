@@ -12,6 +12,7 @@ const execFileAsync = promisify(execFile);
 const HOST = { id: 'host:uid:1000', role: 'operator' };
 const CMO = { id: 'cmo-nori', role: 'cmo' };
 const SUPERVISOR = { id: 'editorial-supervisor', role: 'supervisor' };
+const OWNER = { ...SUPERVISOR, senderIsOwner: true };
 const ACCOUNT = '9007199254740993101';
 const AUTHOR = '9007199254740993102';
 const POST = '9007199254740993103';
@@ -41,6 +42,7 @@ function ready(act) {
 function original(act, overrides = {}) {
   const draft = act('create_draft', { kind: 'original', ...draftArgs, ...overrides }, CMO);
   const request = { draftId: draft.id, expectedVersion: draft.version };
+  act('confirm_platform', { ...request, platform: 'x' }, OWNER);
   act('approve_draft', { ...request, reason: 'Approved exact original' });
   return { draft, request };
 }
@@ -167,7 +169,7 @@ test('editorial approval follows the draft version and ordinary callers cannot i
     { code: 'immutable_draft_origin' });
   const edited = act('correct_draft', { ...request, reason: 'Clarify evidence', body: 'Revised draft' }, SUPERVISOR);
   assert.equal(edited.version, 2);
-  assert.equal(edited.status, 'editorial_review');
+  assert.equal(edited.status, 'platform_confirmation_required');
   assert.throws(() => act('publish_due', request), { code: 'version_conflict' });
   assert.throws(() => act('correct_draft', request, CMO), { code: 'forbidden' });
   assert.equal(act('draft_history', { draftId: draft.id }).versions[1].body, draft.body);
@@ -195,8 +197,14 @@ test('manual replies require proof of the exact parent, account and edition and 
   act('review_lead', { accountId: ACCOUNT, postId: POST, projectUrl: SOURCE, projectEvidence: 'Same project' }, CMO);
   const draft = act('create_draft', { ...draftArgs, kind: 'trend_reply', accountId: ACCOUNT, parentPostId: POST }, CMO);
   const request = { draftId: draft.id, expectedVersion: 1 };
+  act('confirm_platform', { ...request, platform: 'x' }, OWNER);
   assert.equal(act('approve_draft', { ...request, reason: 'Approved exact reply' }).status, 'manual_publish');
   assert.throws(() => act('publish_due', request), { code: 'wrong_publication_path' });
+  // Simulate an approved manual reply from before platform confirmation existed.
+  const legacy = new DatabaseSync(path);
+  try { legacy.prepare("DELETE FROM audit WHERE action='confirm_x_platform' AND target=?").run(draft.id); }
+  finally { legacy.close(); }
+  assert.equal(act('get_draft', request).ownerConfirmationRequired, true);
   const proof = { postId: REPLY, authorId: ACCOUNT, parentPostId: POST, body: draft.body, publishedAt: MONDAY };
   const receipt = { ...request, reason: 'Read back the manually posted reply', proof };
   assert.throws(() => act('record_manual_receipt', { ...receipt, proof: { ...proof, parentPostId: QUOTE } }),
@@ -207,6 +215,7 @@ test('manual replies require proof of the exact parent, account and edition and 
     { code: 'receipt_mismatch' });
   assert.equal(act('record_manual_receipt', receipt).status, 'published');
   assert.equal(act('record_manual_receipt', receipt).status, 'published');
+  assert.equal(act('get_draft', request).platformConfirmed, false);
   assert.throws(() => act('record_metric', { postId: REPLY, window: '24h' }), { code: 'metric_not_due' });
   at('2026-12-08T20:01:00.000Z');
   assert.equal(act('status').dueMetrics[0].window, '24h');
@@ -408,8 +417,15 @@ test('a host can confirm the previewed account and leave readback pending withou
   assert.equal(pending.postId, POST);
   assert.equal(pending.errorCode, null);
   assert.equal(readbacks, 0);
+  // A legacy claim can be reconciled even if its edition has no platform attestation.
+  const legacy = new DatabaseSync(path);
+  try { legacy.prepare("DELETE FROM audit WHERE action='confirm_x_platform' AND target=?").run(draft.id); }
+  finally { legacy.close(); }
+  assert.equal((await coordinator.publish(request, HOST)).status, 'reconcile_pending');
+  assert.equal(calls, 1);
   assert.equal((await coordinator.readback(result.publicationId, HOST)).status, 'published');
   assert.equal(readbacks, 1);
+  assert.equal(act('get_draft', request).platformConfirmed, false);
 });
 
 test('a definite rejection with a retry time can retry once the window opens', async t => {
@@ -445,4 +461,76 @@ test('host CLI verifies public receipts through the editor terminal', () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /interactive twitter-cli editor/);
   }
+});
+
+test('unattested and legacy editions require a verified owner choice before any X send', async t => {
+  const { act, path, now } = fixture(t);
+  ready(act);
+  const args = { kind: 'original', ...draftArgs, platformAttested: true, platformConfirmed: true, ownerConfirmationRequired: false };
+  const draft = act('create_draft', args, CMO);
+  const request = { draftId: draft.id, expectedVersion: 1 };
+  const confirmation = { ...request, platform: 'x' };
+  assert.equal(draft.platformAttested, false);
+  assert.equal(draft.platformConfirmed, false);
+  assert.equal(draft.ownerConfirmationRequired, true);
+  for (const actor of [CMO, SUPERVISOR, { ...HOST, senderIsOwner: true }]) {
+    assert.throws(() => act('confirm_platform', { ...confirmation, senderIsOwner: true }, actor), { code: 'forbidden' });
+  }
+  assert.throws(() => act('confirm_platform', { ...confirmation, platform: 'linkedin' }, OWNER), { code: 'invalid_platform' });
+  assert.throws(() => act('approve_draft', { ...confirmation, reason: 'Terminal approval' }), { code: 'platform_confirmation_required' });
+
+  // Pending approvals written by an earlier release carry no owner choice.
+  const legacy = new DatabaseSync(path);
+  try {
+    legacy.prepare("UPDATE draft_versions SET edition=json_remove(edition,'$.platformAttested') WHERE draftId=?").run(draft.id);
+    legacy.prepare('UPDATE drafts SET approvedVersion=1 WHERE id=?').run(draft.id);
+  } finally { legacy.close(); }
+  const coordinator = createPublicationCoordinator(path, {
+    identify() { assert.fail('No live account lookup before platform confirmation'); },
+    publishOriginal() { assert.fail('No external send'); },
+  }, { now });
+  assert.equal((await coordinator.publish(confirmation, HOST)).status, 'platform_confirmation_required');
+  assert.equal(act('get_draft', request).ownerConfirmationRequired, true);
+  const confirmed = act('confirm_platform', confirmation, OWNER);
+  assert.equal(confirmed.ownerConfirmationRequired, false);
+  assert.equal(confirmed.platformConfirmed, true);
+  assert.equal(confirmed.platformAttested, false);
+  const updated = act('correct_draft', { ...request, body: 'Updated edition', reason: 'Member edit' }, SUPERVISOR);
+  assert.equal(updated.ownerConfirmationRequired, true);
+  assert.equal(updated.approvedVersion, null);
+  assert.throws(() => act('confirm_platform', confirmation, OWNER), { code: 'version_conflict' });
+  const version2 = { ...confirmation, expectedVersion: 2 };
+  assert.equal((await coordinator.publish(version2, HOST)).status, 'platform_confirmation_required');
+  act('confirm_platform', version2, OWNER);
+  act('confirm_platform', version2, OWNER);
+  assert.equal(act('get_draft', request).status, 'editorial_review');
+  assert.equal(act('status').audit.filter(row => row.action === 'confirm_x_platform' && row.version === 2).length, 1);
+});
+
+test('platform choice originates at trusted run admission and a correction inherits the original assignment', t => {
+  const { act } = fixture(t);
+  ready(act);
+  const submitter = { role: 'cmo', id: 'slack:TFIXTURE:UFIXTURE' };
+  function start(runId, platformAttested, principal = submitter) {
+    act('start_run', { runId, job: 'delegation', deliverable: 'x_draft', platformAttested }, principal);
+  }
+  function stage(runId) {
+    return act('create_draft', { kind: 'original', ...draftArgs, platformAttested: true }, { role: 'cmo', id: 'cmo-run:' + runId });
+  }
+  start('explicit-x', true);
+  const explicit = stage('explicit-x');
+  assert.equal(explicit.platformAttested, true);
+  assert.equal(explicit.platformConfirmed, false);
+  assert.equal(explicit.ownerConfirmationRequired, false);
+  assert.equal(act('approve_draft', { draftId: explicit.id, expectedVersion: 1, reason: 'Content approved' }).status, 'ready_to_publish');
+
+  start('forged-by-terminal', true, HOST);
+  assert.equal(stage('forged-by-terminal').ownerConfirmationRequired, true);
+  start('ambiguous', false);
+  act('finish_run', { runId: 'ambiguous', outcome: 'success' }, submitter);
+  assert.equal(act('request_x_draft_revision', { runId: 'ambiguous', correctionRunId: 'ambiguous-correct' }), true);
+  start('ambiguous-correct', true); // The correction cannot attest what the initial requester meant.
+  const corrected = stage('ambiguous-correct');
+  assert.equal(corrected.ownerConfirmationRequired, true);
+  assert.equal(act('delegation_result', { runId: 'ambiguous' }).drafts[0].ownerConfirmationRequired, true);
 });

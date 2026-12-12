@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { delegateText, supervisionText } from '../plugins/rein-cmo/member-results.mjs';
+import { projectToolResult } from '../plugins/rein-cmo/tool-results.mjs';
+
+const body = '详细正文。'.repeat(120);
+const row = { id: 'internal-id', version: 3, currentVersion: 3, body, status: 'source_invalid',
+  sourceUrl: 'https://github.com/rein-protocol-foundation/nori-agent/pull/409' };
+
+test('supervision returns full editorial copy and the reason for review in plain language', () => {
+  const data = { drafts: [row] };
+  const args = { section: 'drafts' };
+  const details = projectToolResult('status', data, args);
+  const message = supervisionText('status', args, data, details);
+  assert.ok(message.includes(body));
+  assert.ok(message.includes('来源'));
+  assert.doesNotMatch(message, /internal-id|source_invalid|version|runId/);
+  assert.equal(details.rows[0].id, row.id);
+  assert.equal(details.rows[0].version, 3);
+  assert.equal(supervisionText('status', {}, { drafts: [] }, {}), '编辑队列里没有稿件。');
+  const account = { accountId: '12345', lastScanAt: null };
+  const section = { section: 'account' };
+  const accountText = supervisionText('status', section, account, projectToolResult('status', account, section));
+  assert.match(accountText, /已绑定账号/);
+  assert.ok(!accountText.includes(account.accountId));
+});
+
+test('completion and failure text distinguish a saved draft from worker commentary', () => {
+  const result = { status: 'completed', runId: 'internal-run', drafts: [row], summary: 'runId: internal-run' };
+  assert.equal(delegateText(result), '稿件已保存。\n\n' + body);
+  assert.doesNotMatch(delegateText({ ...result, drafts: [{ ...row, currentVersion: 4 }] }), /详细正文/);
+  assert.doesNotMatch(delegateText({ ...result, status: 'failed', drafts: [], errorCode: 'draft_not_saved' }),
+    /internal-run|draft_not_saved|稿件已保存/);
+  assert.equal(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), 'A LinkedIn post.');
+});
+
+test('both the writing receipt and queue view explain the outstanding owner decision', () => {
+  const pending = { ...row, ownerConfirmationRequired: true };
+  for (const message of [
+    delegateText({ status: 'completed', drafts: [pending] }),
+    supervisionText('status', {}, { drafts: [pending] }, {}),
+  ]) {
+    assert.ok(message.includes(body));
+    assert.match(message, /所有者确认.*平台.*正文/);
+    assert.doesNotMatch(message, /internal-id|ownerConfirmationRequired/);
+  }
+});
