@@ -203,13 +203,14 @@ try {
   assert.ok(evidence.sandboxSessions.includes(receipt.childSessionKey), 'The delegated CMO run did not provision its native sandbox.');
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
-  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['稿件已保存。\n\n' + cmoFixtureDraft],
+  const credits = '发起人：<@UMEMBER01>；共同作者：CMO Nori；使用模型：' + model;
+  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['稿件已保存。\n\n' + cmoFixtureDraft + '\n' + credits],
     'Main must return one final reply containing the saved full draft to the requesting thread.');
   assert.deepEqual(evidence.queueReads, [{
     sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.007', section: 'drafts',
   }]);
   assert.deepEqual(evidence.replies.filter(reply => reply.threadId === '1000.007').map(reply => reply.text.trim()),
-    ['有一条推文等你看。' + cmoFixtureDraft]);
+    ['有一条推文等你看。' + cmoFixtureDraft + '\n' + credits]);
   assert.deepEqual(stored.runs.filter(run => run.job === 'delegation').map(run => run.runId).sort(),
     [receipt.runId, receipt.runId + '-correct'].sort(),
     'Only the original writing assignment and its correction may launch.');

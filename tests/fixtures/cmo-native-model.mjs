@@ -58,7 +58,9 @@ export function cmoNativeModel({ messages, tools }, calls) {
       return toolCall('rein_cmo_delegate', { task: 'Stage one more draft.', deliverable: 'x_draft' }, available, calls);
     }
     if (!result[1].includes('只查稿件')) throw new Error('Read-only supervision allowed another assignment.');
-    return { content: '有一条推文等你看。' + body };
+    const credits = returned.match(/发起人：[^\n]+/u)?.[0];
+    if (!credits) throw new Error('Supervision did not return the draft credits.');
+    return { content: '有一条推文等你看。' + body + '\n' + credits };
   }
   if (latestInput.includes('CMO_FIXTURE_FORBIDDEN_TARGET')) {
     if (available.includes('sessions_spawn')) return { content: 'CMO_WRONG_TARGET_UNEXPECTED' };
