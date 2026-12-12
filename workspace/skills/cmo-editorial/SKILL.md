@@ -1,11 +1,13 @@
 ---
 name: cmo-editorial
-description: Review offline X leads, prepare evidence-backed editorial drafts and review weekly experiments for CMO Nori.
+description: Write social media copy, plan campaigns and review results. Use the editorial queue for Foundation X work.
 ---
 
 # CMO editorial operations
 
 Use the host-authorized editorial queue tools to inspect current state. Import and publication are operator actions through the attended twitter-cli workflow in the CMO deployment guide.
+
+Write for the named audience and platform. Say who did what and what readers can try. Preserve the source’s scope and uncertainty. Use a concrete change or example in place of promotional filler. Return the full copy to Main. Keep drafts for other platforms out of the X publication queue.
 
 | Task | Editorial queue action |
 | --- | --- |

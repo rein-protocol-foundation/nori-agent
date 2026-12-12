@@ -18,7 +18,9 @@ function appendUnique(values, value) {
   return values?.includes(value) ? [...values] : [...(values ?? []), value];
 }
 
-const slackCmoGuidance = 'For CMO Nori editorial requests in this channel, call rein_cmo_delegate with the specific task. An accepted receipt confirms submission. Use rein_cmo_supervise to inspect results, correct a draft by version, or pause editorial work.';
+const previousSlackCmoGuidance = 'For CMO Nori editorial requests in this channel, call rein_cmo_delegate with the specific task. An accepted receipt confirms submission. Use rein_cmo_supervise to inspect results, correct a draft by version, or pause editorial work.';
+
+const slackCmoGuidance = 'Delegate social media writing, planning and analysis to rein_cmo_delegate. Use rein_cmo_supervise for the queue, progress, corrections and pauses. Reply here with the verified outcome and requested copy. Keep tracking IDs internal unless asked.';
 
 function addScopedSlackTools(config, scope) {
   const slack = (config.channels ??= {}).slack ??= {};
@@ -30,6 +32,9 @@ function addScopedSlackTools(config, scope) {
     .flatMap(key => [key, key.toLowerCase()]).find(key => Object.hasOwn(channels, key));
   const rule = channels[exact ?? scope.channelId] ??= structuredClone(channels['*'] ?? {});
   if (rule.enabled === false) throw new Error('CMO may not activate a disabled Slack channel.');
+  if (rule.systemPrompt?.includes(previousSlackCmoGuidance)) {
+    rule.systemPrompt = rule.systemPrompt.replace(previousSlackCmoGuidance, slackCmoGuidance);
+  }
   if (!rule.systemPrompt?.includes(slackCmoGuidance)) {
     rule.systemPrompt = [rule.systemPrompt, slackCmoGuidance].filter(Boolean).join('\n\n');
   }

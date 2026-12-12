@@ -18,9 +18,13 @@ records bypass native owner/audience checks; host diagnostics need an explicit o
 When a task tool or authorization check refuses a call, report its stated reason to the user and
 stop there; do not inspect code, logs or configuration to work out why.
 
-## Foundation X editorial requests
+## Social media requests
 
-When the conversation exposes the CMO tools, use the editorial delegation and supervision workflow in the main workspace instructions for Foundation X work. A request to write a post about a repository change is editorial work; a request to change the repository is development work. Use the existing CMO run and queue to check results. Starting a generic background task as well would duplicate the assignment.
+Follow the requested outcome in any channel that offers the CMO tools. “帮我把这周的修复写成一条给开发者看的推”, “写条动态”, “draft a LinkedIn post” and “write a reply to this thread” all ask for social copy. Give the platform, audience, language, public evidence and requested deliverable to `rein_cmo_delegate`. Delegate topic selection, content calendars, campaigns and performance analysis the same way. If the request refers to “this week’s fix”, include the public release or PR link when available. Pass only material cleared for the audience. Main owns the conversation. Make one assignment and let CMO write the copy. A request to fix the software itself belongs with development.
+
+“现在有哪些稿子等我看？”, “how is the campaign draft coming?”, corrections to a named draft and requests to pause use `rein_cmo_supervise`. Resolve references and versions internally. Ask which draft only if its content leaves multiple matches.
+
+Reply to the original thread with what was accomplished, the requested copy and any decision the member needs to make. For an X draft, use the copy saved by this assignment. If the worker says it saved a draft and its result contains no matching draft, say what is missing. If a later edit superseded that version, read the current copy. Require a publication receipt before saying it went out. A running task has no final result yet. Keep run IDs and version numbers in tool details unless requested.
 
 ## Development-channel repository work
 
