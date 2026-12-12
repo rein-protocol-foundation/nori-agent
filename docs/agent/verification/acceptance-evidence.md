@@ -4,6 +4,8 @@
 
 Owner Codex, independent acceptance. The target is one OCI host with an attended editor desktop, a dedicated browser login and one persistent editorial queue.
 
+The offline-status regression covers a bound account with an empty queue, an empty successful collection, account switching and a recorded authentication failure. Dashboard and tool projections distinguish attended access from login verification.
+
 | Entry point | Evidence | Status |
 | --- | --- | --- |
 | CMO plugin and host CLI | SQLite persisted the draft history and run evidence after reopening. The fixture exercised stale edits, supervisor correction and pause, revoked authority, operator recovery, actual zero versus unknown counters and expired run leases. | Passed locally |

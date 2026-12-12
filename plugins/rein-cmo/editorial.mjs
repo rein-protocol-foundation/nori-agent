@@ -115,7 +115,7 @@ export function viewDraft(db, id, at) {
   const publication = lastPublication(db, id);
   const state = publicationEligibility(db, draft, at);
   return {
-    ...draft, status: state === 'ready_to_publish' ? 'connection_pending' : state,
+    ...draft, status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,
     publication: publication ? {
       id: publication.id, state: publication.state, accountId: publication.accountId,

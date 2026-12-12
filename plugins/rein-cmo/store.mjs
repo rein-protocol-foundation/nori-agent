@@ -7,9 +7,8 @@ import { requireValue, text, transaction, withStore } from './state.mjs';
 export { createPublicationCoordinator } from './publication.mjs';
 
 function status(db, at, args = {}) {
-  const connection = 'connection_pending';
   if (!db) return {
-    connection, accountId: null, paused: false, pauseReason: null,
+    connection: 'account_not_bound', sessionCheck: 'not_performed', lastScanAt: null, accountId: null, paused: false, pauseReason: null,
     drafts: [], leads: [], scans: [], runs: [], metrics: [], dueMetrics: [], weekly: [], audit: [],
     authorizedSources: [], lastSuccessAt: null,
   };
@@ -18,7 +17,10 @@ function status(db, at, args = {}) {
     ? [findLead(db, args.accountId, args.postId)].filter(Boolean)
     : db.prepare('SELECT * FROM leads ORDER BY importedAt DESC, rowid DESC LIMIT 100').all().map(viewLead);
   return {
-    connection, accountId, paused: Boolean(pauseReason), pauseReason,
+    connection: accountId ? 'attended_access' : 'account_not_bound',
+    sessionCheck: 'not_performed',
+    lastScanAt: db.prepare('SELECT MAX(importedAt) AS at FROM scans WHERE accountId = ?').get(accountId).at,
+    accountId, paused: Boolean(pauseReason), pauseReason,
     drafts: db.prepare('SELECT id FROM drafts ORDER BY updatedAt DESC, rowid DESC LIMIT 100').all()
       .map(({ id }) => viewDraft(db, id, at)),
     leads,
