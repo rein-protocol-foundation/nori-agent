@@ -4,6 +4,15 @@ Owner: Codex. Date: 2026-11-12, America/Los_Angeles.
 This is the daily receipt slice of #68, not completion of channel attribution,
 Axiom dashboards or allowance alerts. Apply through a dedicated PR.
 
+## Registered databases outside the profile root
+
+For a custom agent directory, set `externalAgentDatabases` on the corresponding
+entry in `profiles`, for example `{"cmo-nori":"/srv/nori/cmo/agent/openclaw-agent.sqlite"}`.
+Use the canonical absolute filename registered for that agent. The main receipt
+still reads each in-profile database and deduplicates by file and usage identity.
+The exception covers only that database. External cold archive files remain
+outside the profile boundary and will produce a coverage gap if required.
+
 ## Coverage correction under verification — November 12, 2026
 
 The original gateway-only receipt is **not total Nori usage**. A read-only audit
