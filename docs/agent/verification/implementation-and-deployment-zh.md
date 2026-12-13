@@ -28,6 +28,16 @@ OCI 已部署 #421 至 #423，运行提交为 `0baaab3`。变更前未发现真�
 
 写稿 Main 共 4 次，逐次输入 33,300、34,641、35,165、43,418，总用量 147,734 token。查稿 Main 共 2 次，逐次输入 33,133、33,915，总用量 67,759 token。Magpie 记账 9 次 marketing 调用，共 82,036 token；运营库路由计数只记到 1 条输出。最后 15 分钟用量检查为 OK，15 次调用共 297,529 token。两项调用次数达标，成稿入队、回复署名及看板路由计数仍待修复。
 
+## 2026-12-11（PST）· 所有聊天路由恢复百炼
+
+负责人为 Claude Opus 5.5，经负责人批准。百炼 Token Plan 于 08:00 PST 重置，#280 的 Gemini 临时方案随之结束。11:03 直接向 Magpie 请求 `bailian-token-plan/deepseek-v4.1-flash`，返回 200，未发往任何频道。
+
+所有改动都通过 Router Console API 完成：持有更新锁，每步都有带日期的备份，热加载，没有重启（`NRestarts=0`）。第一步在 11:03 把 `general` 从 Gemini 3.8 Flash `medium` 改为百炼 `high`。控制台不接受该模型使用 `medium`，被拒的那次保存没有留下改动。第二步在 11:04 把 `research` 和 `quick` 改为百炼，并把社区范围的 `allowPaidUsage` 改回 `false`。`quick` 也由负责人决定改回百炼。`code` 和 `fallbackRoutes: []` 没有变化。备份位于 `/var/lib/nori-updater/config-backups/` 下的 `bailian-revert-281-stage1-20261211T190352Z` 和 `bailian-revert-281-stage2-20261211T190454Z`。
+
+第二步在 Slack 验证通过后才执行。11:04:07，`rein-test-lead` 在 `#rein-agent-test` 发出 `[验收测试 #281]` 提及，11:04:42 收到回复。Magpie 记录该轮使用 `deepseek-v4.1-flash` `high`，状态 200。token 检查为 OK，唤醒检查为 HEALTHY。只读扫描未发现固定在 Gemini 上的会话、定时任务或 agent。Lark、Discord 和 iMessage 共用 `general`，没有单独发测试消息。
+
+百炼是常驻路由。额度用完时，Nori 会返回额度错误；按负责人的决定，不会自动切换到 Gemini。当天稍后新增的 CMO `marketing` 路由仍使用 Gemini 3.8 Flash，这也是负责人的选择。[路由布局](../reference/unified-subscription-access.md#live-oci-route-layout-and-model-refresh)
+
 ## 2026-12-11（PST）· CMO 部署与后续验收
 
 #420 的七项检查通过，部署前未发现进行中的真人请求。OCI 已运行合并提交 `210b01e`，两份 CMO 工作区指令已同步。部署后 15 分钟用量窗口为 0 次调用、0 token，状态 OK。本轮未发送 Slack 验收消息。
