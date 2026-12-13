@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Installed root-owned; invoked as the dedicated, unprivileged development UID."""
+"""Installed root-owned; invoked as the dedicated development UID (root through sudo, by owner decision)."""
 import os
 import pwd
 import re
@@ -11,22 +11,30 @@ base = Path('/var/lib/nori-codex-development')
 bindings = Path('/etc/nori-codex-development/bindings')
 runtime = Path('/opt/nori-acp-pilot')
 
+# Development agents run with full access by owner decision (2026-12-12): the gated #nori-development
+# entry (verified developer, private channel) is the boundary, not the Codex sandbox. codex-acp starts
+# every session in its "agent" mode (workspace-write, network off, on-request approvals) whatever
+# config.toml says, so the launcher selects its full-access mode: danger-full-access, approvals never.
+# The worker is a dedicated Unix account with passwordless sudo (Docker, test environments): nothing in
+# this launcher, codex-acp or the gateway unit sets no_new_privs, so setuid sudo works inside Codex.
+AGENT_MODE = 'agent-full-access'
+# GitHub: the worker shares the gateway's existing gh login. apply-development-codex-full-access copies it
+# into HOME/.config/gh (worker-owned, git_protocol https) and runs gh auth setup-git, so gh and plain git
+# over HTTPS authenticate from HOME; this launcher passes no token.
 
-def launch():
-    account = pwd.getpwnam('nori-codex-development')
-    if os.getuid() != account.pw_uid or os.geteuid() != account.pw_uid:
-        raise ValueError('unexpected launcher identity')
-    env = {
-        'HOME': str(base),
-        'CODEX_HOME': str(base / 'codex-home'),
-        'LANG': 'C.UTF-8',
-        'PATH': f'{runtime}:/usr/bin:/bin',
-        'CODEX_PATH': '/opt/nori-codex-candidate-0.170.0/node_modules/.bin/codex',
-        'OPENAI_API_KEY': (bindings.parent / 'provider-key').read_text().strip(),
-    }
-    if not env['OPENAI_API_KEY']:
-        raise ValueError('provider credential missing')
-    for path in bindings.iterdir():
+
+def private_home(account, root=base):
+    """The worker's own writable HOME ($HOME/dev-checkouts, gh, git and npm state). Fails closed without it."""
+    home = root / 'home'
+    info = home.lstat()
+    if stat.S_ISDIR(info.st_mode) and info.st_uid == account.pw_uid and not stat.S_IMODE(info.st_mode) & 0o022:
+        return home
+    raise ValueError('invalid home')
+
+
+def bound_values(account, directory=bindings):
+    values = {}
+    for path in directory.iterdir():
         if path.name.startswith('.'):
             continue
         info = path.lstat()
@@ -34,7 +42,33 @@ def launch():
                 or not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o640
                 or info.st_gid != account.pw_gid or info.st_uid == account.pw_uid):
             raise ValueError('invalid binding')
-        env[path.name] = path.read_text()
+        values[path.name] = path.read_text()
+    return values
+
+
+def environment(account, provider_key, bound, root=base):
+    env = {
+        'HOME': str(private_home(account, root)),
+        'CODEX_HOME': str(root / 'codex-home'),
+        'LANG': 'C.UTF-8',
+        'PATH': f'{runtime}:/usr/bin:/bin',
+        'CODEX_PATH': '/opt/nori-codex-candidate-0.170.0/node_modules/.bin/codex',
+        'INITIAL_AGENT_MODE': AGENT_MODE,
+        'GIT_TERMINAL_PROMPT': '0',
+        'GH_PROMPT_DISABLED': '1',
+        'OPENAI_API_KEY': provider_key,
+    }
+    if not env['OPENAI_API_KEY']:
+        raise ValueError('provider credential missing')
+    env.update(bound)
+    return env
+
+
+def launch():
+    account = pwd.getpwnam('nori-codex-development')
+    if os.getuid() != account.pw_uid or os.geteuid() != account.pw_uid:
+        raise ValueError('unexpected launcher identity')
+    env = environment(account, (bindings.parent / 'provider-key').read_text().strip(), bound_values(account))
     os.chdir(base / 'workspace')
     adapter = runtime / 'node_modules/@agentclientprotocol/codex-acp/dist/index.js'
     os.execve(runtime / 'node', ['node', str(adapter)], env)

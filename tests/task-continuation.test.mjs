@@ -70,8 +70,10 @@ function fixture() {
       const flow = await f.call({ action: 'begin', goal: 'Compare nonprofit tools', criteria: 'Three tools with sources', runtime: 'subagent' });
       return f.call({ action: 'delegate', flow: flow.flowId, instruction: 'Research the tools' });
     },
+    // ACP delegate results carry only the short spawnTask; the full assignment stays in the durable record.
+    storedTask: prepared => prepared.task ?? flows.get(prepared.flowId)?.stateJson.attempts.at(-1).task,
     async spawn(prepared, params = {}) {
-      const event = { toolName: 'sessions_spawn', params: { task: prepared.task, ...params } };
+      const event = { toolName: 'sessions_spawn', params: { task: f.storedTask(prepared), ...params } };
       const ctx = { ...context, toolCallId: `spawn-${++number}` };
       return { gate: await runtime.beforeToolCall(event, ctx), event, ctx };
     },
@@ -1589,7 +1591,8 @@ test('short ACP assignment reference expands only at canonical launch for its pr
     assert.equal((await f.spawn(assignment, { ...params, task })).gate.block, true);
   }
   assert.equal((await f.spawn(assignment, { ...params, runtime: 'subagent' })).gate.block, true);
-  assert.deepEqual((await f.spawn(assignment, params)).gate.params, { ...params, task: assignment.task });
+  assert.equal(assignment.task, undefined);
+  assert.deepEqual((await f.spawn(assignment, params)).gate.params, { ...params, task: f.storedTask(assignment) });
   assert.equal((await f.spawn(assignment, params)).gate.block, true);
 });
 
@@ -2032,4 +2035,46 @@ test('a human follow-up injected into the reviewing run after the report keeps i
   now = 2500; // OpenClaw injects "can you also check X?" into the same run
   f.runtime.messageReceived({}, { channelId: 'slack', accountId: origin.accountId, sessionKey: src.sessionKey });
   assert.equal(await reply('Here is X.'), undefined);
+});
+
+// 2026-12-12: a development Codex run stopped on gh authentication, sandbox DNS and an unwritable checkout parent,
+// yet ended natively "succeeded"; the parent then redid the work itself and reviewed it complete.
+const ENVIRONMENT_REPORT = 'The GitHub CLI has no authenticated session, and the public GitHub requests failed DNS resolution. ' +
+  'The required `$HOME/dev-checkouts` directory is also absent, and this process cannot create it. Blocked before branch creation. No PR was opened.';
+
+test('an environment-blocked ACP run shows its failure analysis and can only be reviewed blocked', async t => {
+  const probe = await acpEventFixture(t);
+  const { f, begun, task } = probe;
+  task.terminalSummary = ENVIRONMENT_REPORT;
+  probe.settle(); probe.emit();
+  await f.runtime.gatewayStop(); await f.restart();
+  const status = await f.call({ action: 'status', flow: begun.flowId });
+  assert.equal(status.failureAnalysis.category, 'environment');
+  assert.deepEqual(status.failureAnalysis.signals, ['github_auth', 'network', 'filesystem']);
+  // Views name the assignment's size instead of resending it.
+  assert.equal(status.attempts[0].task, undefined);
+  assert.equal(status.attempts[0].taskChars, f.storedTask(status).length);
+  for (const outcome of ['complete', 'continue'])
+    await assert.rejects(f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome,
+      evidence: 'Parent finished the change in its own checkout', gaps: outcome === 'continue' ? 'Retry' : undefined, effects: 'confirmed' }),
+    /rein_continuation_environment_blocked: .*github_auth, network, filesystem.*outcome=blocked.*--sync-gh/s);
+  const blocked = await f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome: 'blocked',
+    evidence: 'Codex stopped before editing: no gh authentication, no DNS, no writable checkout', effects: 'none' });
+  assert.equal(blocked.report.outcome, 'blocked');
+  assert.notEqual(blocked.phase, 'review');
+});
+
+test('a task-level ACP shortfall keeps the corrected supplement path', async t => {
+  const probe = await acpEventFixture(t);
+  const { f, begun, task } = probe;
+  task.terminalSummary = 'Tests failed: 2 failing tests in tests/people.test.ts after the change; no PR opened.';
+  probe.settle(); probe.emit();
+  await f.runtime.gatewayStop(); await f.restart();
+  assert.equal((await f.call({ action: 'status', flow: begun.flowId })).failureAnalysis.category, 'task');
+  const reviewed = await f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome: 'continue',
+    evidence: 'Two people tests fail', gaps: 'Fix the failing people tests', effects: 'none', progress: true });
+  assert.equal(reviewed.phase, 'ready');
+  const supplement = await f.call({ action: 'delegate', flow: begun.flowId, instruction: 'Fix the two failing tests, then rerun them' });
+  assert.match(supplement.spawnTask, /^assignment:/);
+  assert.equal(supplement.task, undefined);
 });

@@ -29,14 +29,14 @@ async function admitted(config = base, chatId = channel) {
 }
 
 test('development turn bounds default to an answered-turn finalize and six host calls, and reject unknown settings', () => {
-  assert.deepEqual(validateDevelopmentTurns(undefined), { completionCheck: 'answered', hostToolCalls: 6 });
-  assert.deepEqual(validateDevelopmentTurns({ completionCheck: 'native' }), { completionCheck: 'native', hostToolCalls: 6 });
-  assert.deepEqual(validateDevelopmentTurns({ hostToolCalls: 0 }), { completionCheck: 'answered', hostToolCalls: 0 });
+  assert.deepEqual(validateDevelopmentTurns(undefined), { completionCheck: 'answered', hostToolCalls: 6, wakeHostToolCalls: 2 });
+  assert.deepEqual(validateDevelopmentTurns({ completionCheck: 'native' }), { completionCheck: 'native', hostToolCalls: 6, wakeHostToolCalls: 2 });
+  assert.deepEqual(validateDevelopmentTurns({ hostToolCalls: 0 }), { completionCheck: 'answered', hostToolCalls: 0, wakeHostToolCalls: 2 });
   for (const bad of [null, [], { completionCheck: 'off' }, { hostToolCalls: -1 }, { hostToolCalls: 65 }, { hostToolCalls: 1.5 }, { other: 1 }])
     assert.throws(() => validateDevelopmentTurns(bad), /rein_development_turns_invalid/);
   const loop = validateAcpConfig({ enabled: true, taskLoop: true, ...base,
     channel: { ...base.channel, workspaceId: 'TWORK0001', botTokenEnvVar: 'SLACK_BOT_TOKEN' } });
-  assert.deepEqual(loop.developmentTurns, { completionCheck: 'answered', hostToolCalls: 6 });
+  assert.deepEqual(loop.developmentTurns, { completionCheck: 'answered', hostToolCalls: 6, wakeHostToolCalls: 2 });
   assert.throws(() => validateAcpConfig({ enabled: true, ...base, additionalChannelIds: [],
     channel: { ...base.channel, workspaceId: 'TWORK0001', botTokenEnvVar: 'SLACK_BOT_TOKEN' }, developmentTurns: {} }),
   /rein_development_turns_requires_task_loop/);
