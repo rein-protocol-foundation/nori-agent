@@ -203,10 +203,10 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       const bindingHelp = config.developmentCodex && developmentSession({ ...config, additionalChannelIds: [config.developmentCodex.channelId] }, ctx)
         ? 'For a request to give Codex a managed OCI credential, call rein_task action=bind_credential with credential set to the requested variable name, then delegate to a new Codex process. Never read or include its value in a prompt. ' : '';
       // The development Codex runs with full access as its own Unix account, HOME /var/lib/nori-codex-development/home;
-      // GitHub access is the bound NORI_GITHUB_TOKEN exported as GH_TOKEN (HTTPS), not the gateway's SSH key.
+      // GitHub access is a worker-owned copy of the gateway's gh login in that HOME (HTTPS, gh as git's credential helper).
       const dedicatedHere = Boolean(config.developmentCodex && developmentSession({ ...config, additionalChannelIds: [config.developmentCodex.channelId] }, ctx));
       const codexCheckout = dedicatedHere
-        ? 'In the assignment, tell the development Codex to clone into $HOME/dev-checkouts/<repository> (its own HOME, /var/lib/nori-codex-development/home) with gh repo clone over HTTPS, push with git over HTTPS and open the pull request with gh; GH_TOKEN comes from the bound NORI_GITHUB_TOKEN credential. It runs with full access and never edits the live deployment.'
+        ? 'In the assignment, tell the development Codex to clone into $HOME/dev-checkouts/<repository> (its own HOME, /var/lib/nori-codex-development/home) with gh repo clone over HTTPS, push with git over HTTPS and open the pull request with gh; gh is already logged in from its HOME and git uses gh for HTTPS. It runs with full access and never edits the live deployment.'
         : 'The harness clones into a separate checkout under $HOME/dev-checkouts and never edits the live deployment; git push uses the configured GitHub SSH key and gh creates pull requests.';
       const channel = config.cronDiagnosticsChannelId;
       const diagnosisHelp = channel && developmentSession({ ...config, additionalChannelIds: [channel] }, ctx)

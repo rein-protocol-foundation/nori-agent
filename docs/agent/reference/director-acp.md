@@ -116,7 +116,7 @@ By owner decision of December 12, 2026, development agents in #nori-development 
 - **Per session.** codex-acp starts each session in its `agent` mode whatever `config.toml` says: a workspace-write sandbox with network off and on-request approvals. The launcher therefore sets `INITIAL_AGENT_MODE=agent-full-access`. codex-acp then sends `danger-full-access` and approvals `never` for every session.
 - **In config.** `codex-home/config.toml` sets `sandbox_mode = "danger-full-access"` and `approval_policy = "never"`, with no `[sandbox_workspace_write]` table.
 - **HOME.** `HOME` is `/var/lib/nori-codex-development/home`, owned by the worker with mode 0700. The launcher fails closed without it. Checkouts go to `$HOME/dev-checkouts`, and gh, git and npm keep their state there.
-- **GitHub.** A bound `NORI_GITHUB_TOKEN` is exported as `GH_TOKEN`. Git uses `gh auth git-credential` for `https://github.com` through `GIT_CONFIG_*` variables, equivalent to `gh auth setup-git` without writing a file.
+- **GitHub.** The worker shares the gateway user's existing gh login. The apply script copies `/home/ubuntu/.config/gh` into `$HOME/.config/gh`, owned by the worker (directory 0700, files 0600), and sets `git_protocol https`, because the worker has no SSH key. It then runs `gh auth setup-git` as the worker, so plain `git clone` and `git push` over HTTPS authenticate through gh. The launcher passes no GitHub token. After the gateway's gh login changes, `deploy/acp/apply-development-codex-full-access --sync-gh` copies it again and verifies it, without printing the token.
 - **Claude Code.** No development Claude Code adapter exists. The `claude` adapter is the bwrap-sandboxed pilot harness and is not used by #nori-development. A future development Claude adapter must run in `bypassPermissions` mode. claude-agent-acp reads the mode from `permissions.defaultMode` in its user settings; it takes no `--permission-mode` flag.
 
 `deploy/acp/apply-development-codex-full-access` applies the host side. Without arguments it is a dry run. With `--apply` it does the following:
@@ -124,9 +124,9 @@ By owner decision of December 12, 2026, development agents in #nori-development 
 1. refuses while a development Codex or a human Slack run is active;
 2. backs up `config.toml` and the launcher, and writes a rollback script;
 3. creates the HOME, rewrites `config.toml` and installs the launcher;
-4. binds `NORI_GITHUB_TOKEN` if the owner-only credential file has it;
+4. copies the gateway's gh login into the worker HOME (HTTPS, `gh auth setup-git`);
 5. installs the sudoers drop-in after `visudo -cf`, then checks the whole configuration with `visudo -c`;
-6. verifies as the worker: launcher environment, writable HOME, DNS, the GitHub login and `sudo -n id -u`.
+6. verifies as the worker: launcher environment, writable HOME, DNS, `sudo -n id -u`, `gh auth status`, `gh api user` and `git ls-remote` over HTTPS.
 
 The general `codex` ACP adapter (`nori-acp-pilot`) keeps its sandbox.
 

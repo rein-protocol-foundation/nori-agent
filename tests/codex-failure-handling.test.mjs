@@ -34,7 +34,7 @@ test('a failed development Codex run is classified as an environment or a task-l
   const environment = classifyAcpOutcome({ status: 'succeeded', report: ENVIRONMENT_REPORT });
   assert.equal(environment.category, 'environment');
   assert.deepEqual(environment.signals, ['github_auth', 'network', 'filesystem']);
-  assert.match(environment.administratorFix.join(' '), /NORI_GITHUB_TOKEN.*INITIAL_AGENT_MODE=agent-full-access.*danger-full-access.*\/var\/lib\/nori-codex-development\/home/s);
+  assert.match(environment.administratorFix.join(' '), /--sync-gh.*INITIAL_AGENT_MODE=agent-full-access.*danger-full-access.*\/var\/lib\/nori-codex-development\/home/s);
   for (const report of ['fatal: could not read Username for https://github.com: terminal prompts disabled; blocked',
     'curl: (6) Could not resolve host: api.github.com. Stopped.', 'mkdir: cannot create directory: Permission denied'])
     assert.equal(classifyAcpOutcome({ status: 'succeeded', report })?.category, 'environment', report);
@@ -151,13 +151,13 @@ test('a silent final reply after a push or pull request gets a notice in the ori
 
 test('the development prompt routes the dedicated Codex to its writable checkout and requires failure analysis', async () => {
   const config = { ...base, continuation: {}, developmentCodex: { channelId: channel, cwd: '/var/lib/nori-codex-development/workspace',
-    sourceFile: '/x', bindingDir: '/etc/nori-codex-development/bindings', names: ['NORI_GITHUB_TOKEN'] } };
+    sourceFile: '/x', bindingDir: '/etc/nori-codex-development/bindings', names: ['NORI_LINEAR_TOKEN'] } };
   const { runtime } = loop(config, { admitsNativeWake: ctx => ctx.inputProvenance?.sourceTool === 'background-task' });
   const person = human();
   await runtime.beforeAgentRun({}, person);
   const { prependContext } = await runtime.beforePromptBuild({}, person);
   assert.match(prependContext, /agentId="codex-development", cwd="\/var\/lib\/nori-codex-development\/workspace"/);
-  assert.match(prependContext, /clone into \$HOME\/dev-checkouts\/<repository> \(its own HOME, \/var\/lib\/nori-codex-development\/home\).*NORI_GITHUB_TOKEN.*full access/s);
+  assert.match(prependContext, /clone into \$HOME\/dev-checkouts\/<repository> \(its own HOME, \/var\/lib\/nori-codex-development\/home\).*gh is already logged in.*full access/s);
   assert.doesNotMatch(prependContext, /configured GitHub SSH key/);
   assert.match(prependContext, /Never end with NO_REPLY after you or a child pushed/);
   const woken = wake();
@@ -173,15 +173,15 @@ test('the development prompt routes the dedicated Codex to its writable checkout
   assert.match(text, /configured GitHub SSH key/);
 });
 
-test('the development Codex launcher enables network, a writable HOME and GitHub credentials', async t => {
+test('the development Codex launcher enables full access and a writable HOME, and passes no GitHub token', async t => {
   const python = spawnSync('python3', ['-c', 'import sys; print(sys.version_info >= (3, 8))'], { encoding: 'utf8' });
   if (python.status !== 0 || python.stdout.trim() !== 'True') return t.skip('python3 >= 3.8 unavailable');
   const root = await mkdtemp(join(tmpdir(), 'codex-launcher-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bindings = join(root, 'bindings');
   await mkdir(bindings);
-  await writeFile(join(bindings, 'NORI_GITHUB_TOKEN'), 'synthetic-token\n', { mode: 0o640 });
-  await chmod(join(bindings, 'NORI_GITHUB_TOKEN'), 0o640);
+  await writeFile(join(bindings, 'NORI_LINEAR_TOKEN'), 'synthetic-token\n', { mode: 0o640 });
+  await chmod(join(bindings, 'NORI_LINEAR_TOKEN'), 0o640);
   const run = (script, ...args) => spawnSync('python3', ['-I', '-c', `
 import importlib.machinery, importlib.util, json, os, sys
 from pathlib import Path
@@ -202,25 +202,26 @@ print(json.dumps(launcher.environment(worker, 'provider', bound, root)))`);
   await chmod(join(root, 'home'), 0o700);
   const full = run(`
 worker = SimpleNamespace(pw_uid=me, pw_gid=group)
-print(json.dumps(launcher.environment(worker, 'provider', {'NORI_GITHUB_TOKEN': 'synthetic-token\\n'}, root)))`);
+print(json.dumps(launcher.environment(worker, 'provider', {'NORI_LINEAR_TOKEN': 'synthetic-token\\n'}, root)))`);
   assert.equal(full.status, 0, full.stderr);
   const value = JSON.parse(full.stdout);
   assert.equal(value.INITIAL_AGENT_MODE, 'agent-full-access');
   assert.equal(value.HOME, join(root, 'home'));
-  assert.equal(value.GH_TOKEN, 'synthetic-token');
-  assert.equal(value.GIT_CONFIG_KEY_0, 'credential.https://github.com.helper');
-  assert.equal(value.GIT_CONFIG_VALUE_0, '!/usr/bin/gh auth git-credential');
+  // GitHub comes from the gh login copied into HOME, never from the launcher environment.
+  assert.equal(value.GH_TOKEN, undefined);
+  assert.equal(value.GIT_CONFIG_COUNT, undefined);
+  assert.equal(value.NORI_LINEAR_TOKEN, 'synthetic-token\n');
   assert.equal(value.GIT_TERMINAL_PROMPT, '0');
   // Bindings owned by another account in the worker group are read.
   const bound = run(`print(json.dumps(launcher.bound_values(SimpleNamespace(pw_uid=me + 1, pw_gid=group), root / 'bindings')))`);
-  assert.deepEqual(JSON.parse(bound.stdout), { NORI_GITHUB_TOKEN: 'synthetic-token\n' }, bound.stderr);
+  assert.deepEqual(JSON.parse(bound.stdout), { NORI_LINEAR_TOKEN: 'synthetic-token\n' }, bound.stderr);
   // A home owned by another account or group-writable is refused.
   assert.notEqual(run(`launcher.private_home(SimpleNamespace(pw_uid=me + 1, pw_gid=group), root)`).status, 0);
   const home = run(`print(launcher.private_home(SimpleNamespace(pw_uid=me, pw_gid=group), root))`);
   assert.equal(home.stdout.trim(), join(root, 'home'), home.stderr);
   await chmod(join(root, 'home'), 0o770);
   assert.notEqual(run(`launcher.private_home(SimpleNamespace(pw_uid=me, pw_gid=group), root)`).status, 0);
-  // No GitHub binding: no GH_TOKEN or credential helper, and the provider key stays required.
+  // No bindings: the provider key stays required.
   await chmod(join(root, 'home'), 0o700);
   const plain = run(`print(json.dumps(launcher.environment(SimpleNamespace(pw_uid=me, pw_gid=group), 'provider', {}, root)))`);
   assert.equal(JSON.parse(plain.stdout).GH_TOKEN, undefined, plain.stderr);
@@ -273,4 +274,19 @@ test('the full-access apply script rewrites config.toml to danger-full-access an
   assert.equal(text, ['model = "gpt-6.2-astra"', '', 'sandbox_mode = "danger-full-access"', 'approval_policy = "never"', '',
     '[model_providers."pilot-openai"]', 'wire_api = "responses"', '',
     '[shell_environment_policy]', 'inherit = "all"', 'exclude = ["OPENAI_*"]', ''].join('\n'));
+});
+
+test('the apply script shares the gateway gh login with the worker over HTTPS without printing it', async () => {
+  const script = (await import('node:fs')).readFileSync('deploy/acp/apply-development-codex-full-access', 'utf8');
+  assert.match(script, /--sync-gh\) MODE=sync/);
+  assert.match(script, /SOURCE_GH=\/home\/ubuntu\/\.config\/gh/);
+  assert.match(script, /GH_DIR="\$HOME_DIR\/\.config\/gh"/);
+  assert.match(script, /install -o "\$WORKER" -g "\$WORKER" -m 0600 "\$SOURCE_GH\/\$name"/);
+  assert.match(script, /gh config set -h github\.com git_protocol https/);
+  assert.match(script, /gh auth setup-git -h github\.com/);
+  assert.match(script, /gh auth status -h github\.com 2>&1 \| grep -E 'Logged in to\|Git operations protocol\|Token scopes'/);
+  assert.match(script, /gh api user --jq \.login/);
+  assert.match(script, /git ls-remote "\$TEST_REPO" HEAD/);
+  assert.match(script, /worker-gh/, 'backs up and restores an existing worker gh copy');
+  assert.doesNotMatch(script, /--show-token|gh auth token|cat [^\n]*hosts\.yml|NORI_GITHUB_TOKEN|\.env\.local/);
 });

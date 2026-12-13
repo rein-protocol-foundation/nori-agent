@@ -4,59 +4,92 @@
 # and with passwordless root through sudo. Run on OCI as the gateway user (passwordless sudo), from the
 # deployed checkout that contains this script, the matching launcher and the sudoers drop-in.
 #
-#   deploy/acp/apply-development-codex-full-access            dry run: checks and the planned changes only
-#   deploy/acp/apply-development-codex-full-access --apply    back up, change, verify, write a rollback script
+#   deploy/acp/apply-development-codex-full-access             dry run: checks and the planned changes only
+#   deploy/acp/apply-development-codex-full-access --apply     back up, change, verify, write a rollback script
+#   deploy/acp/apply-development-codex-full-access --sync-gh   re-copy the gateway's gh login to the worker
 #
 # Changes (each backed up first):
 #   1. /var/lib/nori-codex-development/home: worker-owned 0700 HOME with dev-checkouts/.
 #   2. codex-home/config.toml: sandbox_mode="danger-full-access", approval_policy="never", and the
 #      [sandbox_workspace_write] table removed. The launcher also selects codex-acp's per-session
 #      agent-full-access mode, which sends danger-full-access and approvals never for every session.
-#   3. /usr/local/bin/nori-launch-development-codex: the repository launcher (HOME, full-access mode,
-#      NORI_GITHUB_TOKEN as GH_TOKEN with gh as git's credential helper).
-#   4. If NORI_GITHUB_TOKEN is in the owner-only credential file and not yet bound, it is bound the way
-#      rein_task bind_credential does (0640, gateway owner, worker group). The value is never printed.
+#   3. /usr/local/bin/nori-launch-development-codex: the repository launcher (HOME, full-access mode).
+#   4. The gateway's gh login (/home/ubuntu/.config/gh) copied into HOME/.config/gh, worker-owned (0700
+#      directory, 0600 files), with git_protocol https for the worker (it has no SSH key), then
+#      gh auth setup-git as the worker so plain git over HTTPS uses gh. The token is never printed.
+#      --sync-gh repeats only this step, e.g. after the gateway's gh login is refreshed.
 #   5. /etc/sudoers.d/nori-codex-development (root 0440, validated with visudo -cf before and after
-#      install): nori-codex-development ALL=(ALL) NOPASSWD: ALL. Root work such as Docker goes through
-#      sudo; the worker gets no docker group.
-# Not changed: the worker's groups, gateway config. Adding NORI_GITHUB_TOKEN to rein-acp
-# developmentCodex.names (for Slack-driven refresh) is printed as a separate step.
+#      install): nori-codex-development ALL=(ALL) NOPASSWD: ALL.
+# Not changed: the worker's groups, gateway config.
 set -euo pipefail
 umask 077
 
 case "${1:-}" in
-  "") APPLY=0 ;;
-  --apply) APPLY=1 ;;
-  *) echo "usage: $0 [--apply]" >&2; exit 64 ;;
+  "") MODE=dry ;;
+  --apply) MODE=apply ;;
+  --sync-gh) MODE=sync ;;
+  *) echo "usage: $0 [--apply|--sync-gh]" >&2; exit 64 ;;
 esac
 
 WORKER=nori-codex-development
 BASE=/var/lib/nori-codex-development
 HOME_DIR="$BASE/home"
+GH_DIR="$HOME_DIR/.config/gh"
 CONFIG="$BASE/codex-home/config.toml"
 LAUNCHER=/usr/local/bin/nori-launch-development-codex
-BINDINGS=/etc/nori-codex-development/bindings
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 SOURCE_LAUNCHER="$REPO/deploy/acp/launch-development-codex"
 SOURCE_SUDOERS="$REPO/deploy/acp/sudoers-nori-codex-development"
 SUDOERS=/etc/sudoers.d/nori-codex-development
 LIVE=/home/ubuntu/rein-agent
 STATE_DB="$LIVE/runtime/openclaw/state/openclaw.sqlite"
-CREDENTIALS="$LIVE/.env.local"
+SOURCE_GH=/home/ubuntu/.config/gh
+TEST_REPO=https://github.com/rein-protocol-foundation/nori-agent
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 BACKUP=/var/lib/nori-updater/config-backups/codex-development-full-access-$STAMP
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
+as_worker() { sudo -n -u "$WORKER" env HOME="$HOME_DIR" PATH=/usr/bin:/bin GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 "$@"; }
 
 sudo -n true 2>/dev/null || die "passwordless sudo for the gateway user is required"
 id "$WORKER" >/dev/null 2>&1 || die "worker account $WORKER is missing"
+sudo -n test -f "$SOURCE_GH/hosts.yml" || die "$SOURCE_GH/hosts.yml is missing: log the gateway user in with gh first"
+
+# Copy the gateway's gh login into the worker HOME and switch the worker to HTTPS. Files are staged and
+# moved into place, so a running Codex sees either the old or the new login. Values are never printed.
+sync_gh() {
+  sudo -n test -d "$HOME_DIR" || die "$HOME_DIR is missing; run --apply first"
+  sudo -n install -d -o "$WORKER" -g "$WORKER" -m 0700 "$HOME_DIR/.config" "$GH_DIR"
+  for name in hosts.yml config.yml; do
+    sudo -n test -f "$SOURCE_GH/$name" || continue
+    sudo -n install -o "$WORKER" -g "$WORKER" -m 0600 "$SOURCE_GH/$name" "$GH_DIR/.$name.new"
+    sudo -n mv -f "$GH_DIR/.$name.new" "$GH_DIR/$name"
+  done
+  as_worker gh config set git_protocol https >/dev/null
+  as_worker gh config set -h github.com git_protocol https >/dev/null
+  as_worker gh auth setup-git -h github.com >/dev/null
+  say "gh login copied to $GH_DIR (worker-owned, git_protocol https, git credential helper set)"
+}
+
+verify_gh() {
+  as_worker gh auth status -h github.com 2>&1 | grep -E 'Logged in to|Git operations protocol|Token scopes' | sed 's/^ *//' || say "WARN: gh auth status failed as the worker"
+  login=$(as_worker gh api user --jq .login 2>/dev/null) && say "gh api user: $login" || say "WARN: gh api user failed as the worker"
+  as_worker git ls-remote "$TEST_REPO" HEAD >/dev/null 2>&1 && say "git ls-remote over https ok" || say "WARN: git ls-remote $TEST_REPO failed as the worker"
+}
+
+if [ "$MODE" = sync ]; then
+  sync_gh
+  verify_gh
+  exit 0
+fi
+
 grep -q "INITIAL_AGENT_MODE" "$SOURCE_LAUNCHER" && grep -q "Fails closed without it" "$SOURCE_LAUNCHER" \
   || die "$SOURCE_LAUNCHER is not the full-access launcher; deploy the reviewed commit first"
 sudo -n test -f "$CONFIG" || die "$CONFIG is missing"
 sudo -n visudo -cf "$SOURCE_SUDOERS" >/dev/null || die "$SOURCE_SUDOERS does not pass visudo -cf"
 
-# --- 1. No person's request may be running: a development Codex or a human Slack run (owner rule 2026-12-01).
+# --- No person's request may be running: a development Codex or a human Slack run (owner rule 2026-12-01).
 if pgrep -u "$WORKER" >/dev/null; then
   pgrep -a -u "$WORKER" | cut -c1-160
   die "a development Codex process is running; wait for it to finish"
@@ -88,36 +121,36 @@ sys.exit(1 if busy else 0)
 PY
 
 # --- Planned changes.
-github_bound=no; sudo -n test -f "$BINDINGS/NORI_GITHUB_TOKEN" && github_bound=yes
-github_source=no; sudo -n grep -q '^NORI_GITHUB_TOKEN=.' "$CREDENTIALS" 2>/dev/null && github_source=yes
 say "plan:"
 say "  HOME        $HOME_DIR ($(sudo -n test -d "$HOME_DIR" && echo exists || echo 'create 0700 '$WORKER))"
 say "  config.toml $(sudo -n grep -E '^(sandbox_mode|approval_policy)' "$CONFIG" | tr '\n' ' ')-> sandbox_mode=danger-full-access approval_policy=never"
 say "  launcher    $(sudo -n cmp -s "$SOURCE_LAUNCHER" "$LAUNCHER" && echo 'already current' || echo "install from $SOURCE_LAUNCHER")"
-say "  GitHub      bound=$github_bound credential-file=$github_source"
+say "  gh login    copy $SOURCE_GH to $GH_DIR ($(sudo -n test -d "$GH_DIR" && echo 'replace existing copy' || echo new)), git_protocol https, gh auth setup-git"
 say "  sudoers     $SUDOERS $(sudo -n cmp -s "$SOURCE_SUDOERS" "$SUDOERS" 2>/dev/null && echo 'already current' || echo "install (worker NOPASSWD: ALL)")"
-[ "$APPLY" = 1 ] || { say "dry run: nothing changed. Re-run with --apply."; exit 0; }
+[ "$MODE" = apply ] || { say "dry run: nothing changed. Re-run with --apply."; exit 0; }
 
 # --- Back up, then change.
 sudo -n install -d -m 0700 -o root -g root "$BACKUP"
 sudo -n cp -p "$CONFIG" "$BACKUP/config.toml"
 sudo -n cp -p "$LAUNCHER" "$BACKUP/nori-launch-development-codex"
-sudo -n ls -la "$BINDINGS" | sudo -n tee "$BACKUP/bindings.list" >/dev/null
 if sudo -n test -e "$SUDOERS"; then sudo -n cp -p "$SUDOERS" "$BACKUP/sudoers"; fi
+if sudo -n test -d "$GH_DIR"; then sudo -n cp -a "$GH_DIR" "$BACKUP/worker-gh"; fi
+if sudo -n test -f "$HOME_DIR/.gitconfig"; then sudo -n cp -p "$HOME_DIR/.gitconfig" "$BACKUP/worker-gitconfig"; fi
 home_created=0; sudo -n test -d "$HOME_DIR" || home_created=1
-binding_created=0
 sudo -n tee "$BACKUP/rollback.sh" >/dev/null <<EOF
 #!/bin/bash
-# Roll back $STAMP: restore config.toml, the launcher and the sudoers drop-in (or remove it if this run
-# added it); remove the GitHub binding if this run created it.
-# The private HOME is kept (it only holds the worker's checkouts and tool state); the old launcher ignores it.
+# Roll back $STAMP: restore config.toml, the launcher, the sudoers drop-in (or remove it if this run added
+# it) and the worker's gh login and git config (or remove the copies this run added). The private HOME and
+# its checkouts are kept; the old launcher ignores it.
 set -euo pipefail
 pgrep -u $WORKER >/dev/null && { echo 'STOP: a development Codex is running'; exit 1; }
 sudo -n install -o $WORKER -g $WORKER -m 0600 "$BACKUP/config.toml" "$CONFIG"
 sudo -n install -o root -g root -m 0755 "$BACKUP/nori-launch-development-codex" "$LAUNCHER"
-if [ -f "$BACKUP/binding-created" ]; then sudo -n rm -f "$BINDINGS/NORI_GITHUB_TOKEN"; fi
 if [ -f "$BACKUP/sudoers" ]; then sudo -n install -o root -g root -m 0440 "$BACKUP/sudoers" "$SUDOERS"; else sudo -n rm -f "$SUDOERS"; fi
 sudo -n visudo -c >/dev/null
+sudo -n rm -rf "$GH_DIR"
+if [ -d "$BACKUP/worker-gh" ]; then sudo -n cp -a "$BACKUP/worker-gh" "$GH_DIR"; fi
+if [ -f "$BACKUP/worker-gitconfig" ]; then sudo -n cp -p "$BACKUP/worker-gitconfig" "$HOME_DIR/.gitconfig"; else sudo -n rm -f "$HOME_DIR/.gitconfig"; fi
 echo "rolled back $STAMP"
 EOF
 sudo -n chmod 0700 "$BACKUP/rollback.sh"
@@ -162,25 +195,9 @@ if ! sudo -n visudo -c >/dev/null; then
   die "sudo configuration failed visudo -c after install; the drop-in was reverted"
 fi
 
-if [ "$github_bound" = no ] && [ "$github_source" = yes ]; then
-  group_id=$(id -g "$WORKER")
-  sudo -n python3 -I - "$CREDENTIALS" "$BINDINGS" "$group_id" <<'PY'
-import os, sys
-source, directory, group = sys.argv[1], sys.argv[2], int(sys.argv[3])
-value = next((line.split('=', 1)[1].strip().strip('"').strip("'") for line in open(source, encoding='utf-8')
-              if line.startswith('NORI_GITHUB_TOKEN=')), '')
-if not value or any(c in value for c in '\r\n\0'): sys.exit('credential unavailable')
-owner = os.stat(directory).st_uid
-tmp = os.path.join(directory, '.nori-github-token.tmp')
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-with os.fdopen(fd, 'w') as handle: handle.write(value)
-os.chown(tmp, owner, group); os.chmod(tmp, 0o640)
-os.replace(tmp, os.path.join(directory, 'NORI_GITHUB_TOKEN'))
-PY
-  sudo -n touch "$BACKUP/binding-created"; binding_created=1
-fi
+sync_gh
 
-# --- Verify as the worker: launcher environment (names only), writable HOME, DNS, GitHub identity.
+# --- Verify as the worker: launcher environment (names only), writable HOME, DNS, root, GitHub.
 sudo -n -u "$WORKER" /usr/bin/python3 -I - "$LAUNCHER" <<'PY'
 import importlib.machinery, importlib.util, pwd, sys
 loader = importlib.machinery.SourceFileLoader('launcher', sys.argv[1])
@@ -188,19 +205,13 @@ spec = importlib.util.spec_from_loader('launcher', loader); launcher = importlib
 loader.exec_module(launcher)
 account = pwd.getpwnam('nori-codex-development')
 env = launcher.environment(account, 'verification-placeholder', launcher.bound_values(account))
-print('launcher HOME', env['HOME'], 'mode', env['INITIAL_AGENT_MODE'], 'GH_TOKEN', 'set' if env.get('GH_TOKEN') else 'MISSING')
+print('launcher HOME', env['HOME'], 'mode', env['INITIAL_AGENT_MODE'])
 PY
-sudo -n -u "$WORKER" sh -c "cd '$HOME_DIR' && touch .write-check && rm .write-check && echo 'HOME writable'"
-sudo -n -u "$WORKER" getent hosts github.com >/dev/null && say "DNS github.com ok" || say "WARN: DNS for github.com failed as the worker"
+as_worker sh -c "cd '$HOME_DIR' && touch .write-check && rm .write-check && echo 'HOME writable'"
+as_worker getent hosts github.com >/dev/null && say "DNS github.com ok" || say "WARN: DNS for github.com failed as the worker"
 sudo -n grep -E '^(sandbox_mode|approval_policy)' "$CONFIG"
 [ "$(sudo -n -u "$WORKER" sudo -n id -u)" = 0 ] && say "worker sudo ok (root)" || say "WARN: worker sudo failed"
 gateway=$(pgrep -o -f openclaw-gateway || true)
 [ -n "$gateway" ] && say "gateway $(grep -E '^NoNewPrivs' /proc/"$gateway"/status | tr -s '\t' ' ') (0: setuid sudo works for its children)"
-if sudo -n test -f "$BINDINGS/NORI_GITHUB_TOKEN"; then
-  login=$(sudo -n -u "$WORKER" sh -c "HOME='$HOME_DIR' GH_TOKEN=\$(cat '$BINDINGS/NORI_GITHUB_TOKEN') gh api user --jq .login" 2>/dev/null) \
-    && say "GitHub token works as $login" || say "WARN: gh api user failed with the bound token"
-else
-  say "WARN: no NORI_GITHUB_TOKEN binding: add it to $CREDENTIALS, then re-run --apply or bind it from #nori-development"
-fi
-say "applied $STAMP; backup and rollback: $BACKUP/rollback.sh (binding created: $binding_created)"
-say "optional, separate gateway config step: add NORI_GITHUB_TOKEN to plugins.entries.rein-acp.config.developmentCodex.names"
+verify_gh
+say "applied $STAMP; backup and rollback: $BACKUP/rollback.sh"

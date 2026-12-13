@@ -74,7 +74,7 @@ When main itself runs a quick repository command, it uses the gateway user's Git
 authenticated `gh` CLI, under `$HOME/dev-checkouts`. The development Codex is a different Unix
 account and runs with full access by owner decision; see [development agents](director-acp.md#development-agents-run-with-full-access).
 It clones into `$HOME/dev-checkouts` under its own HOME (`/var/lib/nori-codex-development/home`) and
-reaches GitHub over HTTPS with `GH_TOKEN` from the bound `NORI_GITHUB_TOKEN` credential. Neither edits the live deployment, merges
+reaches GitHub over HTTPS with a worker-owned copy of the gateway user's gh login (`$HOME/.config/gh`, git through `gh auth setup-git`). Neither edits the live deployment, merges
 or deploys without explicit authorization.
 
 ### When a development Codex run fails

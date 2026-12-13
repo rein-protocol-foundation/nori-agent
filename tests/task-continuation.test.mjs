@@ -2057,7 +2057,7 @@ test('an environment-blocked ACP run shows its failure analysis and can only be 
   for (const outcome of ['complete', 'continue'])
     await assert.rejects(f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome,
       evidence: 'Parent finished the change in its own checkout', gaps: outcome === 'continue' ? 'Retry' : undefined, effects: 'confirmed' }),
-    /rein_continuation_environment_blocked: .*github_auth, network, filesystem.*outcome=blocked.*NORI_GITHUB_TOKEN/s);
+    /rein_continuation_environment_blocked: .*github_auth, network, filesystem.*outcome=blocked.*--sync-gh/s);
   const blocked = await f.call({ action: 'review', flow: begun.flowId, scopeRevision: 1, outcome: 'blocked',
     evidence: 'Codex stopped before editing: no gh authentication, no DNS, no writable checkout', effects: 'none' });
   assert.equal(blocked.report.outcome, 'blocked');

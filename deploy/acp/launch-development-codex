@@ -18,7 +18,9 @@ runtime = Path('/opt/nori-acp-pilot')
 # The worker is a dedicated Unix account with passwordless sudo (Docker, test environments): nothing in
 # this launcher, codex-acp or the gateway unit sets no_new_privs, so setuid sudo works inside Codex.
 AGENT_MODE = 'agent-full-access'
-GITHUB_BINDING = 'NORI_GITHUB_TOKEN'
+# GitHub: the worker shares the gateway's existing gh login. apply-development-codex-full-access copies it
+# into HOME/.config/gh (worker-owned, git_protocol https) and runs gh auth setup-git, so gh and plain git
+# over HTTPS authenticate from HOME; this launcher passes no token.
 
 
 def private_home(account, root=base):
@@ -59,16 +61,6 @@ def environment(account, provider_key, bound, root=base):
     if not env['OPENAI_API_KEY']:
         raise ValueError('provider credential missing')
     env.update(bound)
-    token = bound.get(GITHUB_BINDING, '').strip()
-    if token:
-        # gh reads GH_TOKEN; git uses gh as its credential helper for github.com over HTTPS, with no
-        # file in HOME. Commands that run gh or git inherit both through Codex's shell environment.
-        env['GH_TOKEN'] = token
-        env.update({
-            'GIT_CONFIG_COUNT': '1',
-            'GIT_CONFIG_KEY_0': 'credential.https://github.com.helper',
-            'GIT_CONFIG_VALUE_0': '!/usr/bin/gh auth git-credential',
-        })
     return env
 
 
