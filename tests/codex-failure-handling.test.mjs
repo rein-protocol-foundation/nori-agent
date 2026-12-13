@@ -222,3 +222,13 @@ test('a run without task-loop turn state keeps its previous host tool behavior',
   const ctx = { agentId: 'main', runId: 'untracked', sessionKey: threadKey };
   for (let index = 0; index < 4; index++) assert.equal(await runtime.beforeToolCall(...call(ctx, 'exec', { command: 'ls' })), undefined);
 });
+
+test('review findings: a DNS topic is not a network failure, and quoted or commented commands are not actions', () => {
+  assert.equal(classifyAcpOutcome({ status: 'succeeded', report: 'Tests failed: DNS cache unit tests have two assertion failures. No PR opened.' }).category, 'task');
+  assert.deepEqual(classifyAcpOutcome({ status: 'succeeded', report: 'curl: (6) Temporary failure in name resolution. Blocked.' }).signals, ['network']);
+  for (const command of ["rg 'git push' README.md", 'echo "gh pr create --fill"', '# git push later\nls', 'grep -n "npm publish" docs/x.md'])
+    assert.deepEqual(externalActions(command), [], command);
+  assert.deepEqual(externalActions("cat > /tmp/body <<'EOF'\ngit push origin main\nEOF\ngh pr create -F /tmp/body"), ['gh pr']);
+  assert.deepEqual(externalActions('GIT_SSH_COMMAND=ssh git push'), ['git push']);
+  assert.deepEqual(externalActions('sudo -n systemctl restart nori-router'), ['deployment']);
+});

@@ -86,22 +86,35 @@ export const wakeBudgetReason = limit =>
   'review outcome=blocked with finalReply naming the cause and the exact administrator fix; do not retry it.';
 
 // Commands with effects outside this host: a push, a pull request or issue change, a release, a
-// workflow dispatch, a package publish or a deployment. Read-only gh commands are not listed.
+// workflow dispatch, a package publish or a deployment. Read-only gh commands are not listed. Each
+// pattern matches only at a command position (after an optional env assignment, sudo or npx), so a
+// search for 'git push' or an echoed example is not taken for an action that ran.
 const EXTERNAL_ACTIONS = [
-  ['git push', /\bgit\b(?:\s+-[cC]\s+\S+)*\s+push\b/],
-  ['gh pr', /\bgh\s+pr\s+(create|merge|close|reopen|edit|comment|review|ready)\b/],
-  ['gh issue', /\bgh\s+issue\s+(create|close|reopen|edit|comment|delete|transfer)\b/],
-  ['gh release', /\bgh\s+release\s+(create|upload|edit|delete)\b/],
-  ['gh workflow run', /\bgh\s+(workflow\s+run|run\s+rerun)\b/],
-  ['gh api write', /\bgh\s+api\b[^\n;&|]*(?:-X|--method)\s*(POST|PATCH|PUT|DELETE)\b/i],
-  ['package publish', /\b(npm|pnpm|yarn)\s+publish\b/],
-  ['deployment', /\b(vercel\b[^\n;&|]*(\bdeploy\b|--prod\b)|wrangler\s+(deploy|publish)\b|kubectl\s+(apply|rollout)\b|systemctl\s+(--user\s+)?(restart|reload|start|stop)\b)/],
+  ['git push', /^git(?:\s+-[cC]\s+\S+)*\s+push\b/],
+  ['gh pr', /^gh\s+pr\s+(create|merge|close|reopen|edit|comment|review|ready)\b/],
+  ['gh issue', /^gh\s+issue\s+(create|close|reopen|edit|comment|delete|transfer)\b/],
+  ['gh release', /^gh\s+release\s+(create|upload|edit|delete)\b/],
+  ['gh workflow run', /^gh\s+(workflow\s+run|run\s+rerun)\b/],
+  ['gh api write', /^gh\s+api\b.*(?:-X|--method)\s*(POST|PATCH|PUT|DELETE)\b/i],
+  ['package publish', /^(npm|pnpm|yarn)\s+publish\b/],
+  ['deployment', /^(vercel\b.*(\bdeploy\b|--prod\b)|wrangler\s+(deploy|publish)\b|kubectl\s+(apply|rollout)\b|systemctl\s+(--user\s+)?(restart|reload|start|stop)\b)/],
 ];
+const COMMAND_PREFIX = /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|sudo(?:\s+-\S+)*|npx|env|command|exec|time|timeout\s+\S+)\s+)*/;
+
+// Shell text with heredoc bodies, quoted strings and comments removed, split into simple commands.
+function commandSegments(command) {
+  const code = command
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, '')
+    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
+    .replace(/(^|\s)#[^\n]*/g, '$1');
+  return code.split(/&&|\|\||[;|&\n()`]|\$\(/).map(part => part.trim().replace(COMMAND_PREFIX, '')).filter(Boolean);
+}
 
 /** Labels of external actions a host command performs, in a stable order. */
 export function externalActions(command) {
   if (typeof command !== 'string') return [];
-  return EXTERNAL_ACTIONS.filter(([, pattern]) => pattern.test(command)).map(([label]) => label);
+  const segments = commandSegments(command);
+  return EXTERNAL_ACTIONS.filter(([, pattern]) => segments.some(segment => pattern.test(segment))).map(([label]) => label);
 }
 
 const LINK = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues|releases\/tag|commit)\/[\w.-]+/g;
