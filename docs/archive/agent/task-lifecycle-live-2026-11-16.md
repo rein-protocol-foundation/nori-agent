@@ -1,5 +1,7 @@
 # 任务闭环、摘要保留与自主开发验收（2026-11-16）
 
+> 2026-12-12 补注：本记录中的 workspace-write 隔离要求针对通用 ACP 账号 `nori-acp-pilot`，至今不变。#nori-development 的开发 Codex（`nori-codex-development`）已由负责人决定改为完全访问（danger-full-access、approvals never），边界为受控的开发频道入口，见 [Director ACP 参考](../../agent/reference/director-acp.md#development-agents-run-with-full-access)。
+
 负责人：Codex（运行时 GPT-6 Astra High）。状态：进行中；以下准备不代表真实任务验收通过。
 本次用户授权必要实现/部署/配置/重启、既有测试频道最少量消息、现有 ACP 调用及专用测试摘要删除。
 并行社区迁移对话已明确将 Slack/部署窗口交给本任务；未提交共享 checkout 修改保留。

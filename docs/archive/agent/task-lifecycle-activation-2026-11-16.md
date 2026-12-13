@@ -1,5 +1,7 @@
 # 任务配置、沙箱修复与真实验收 — 2026-11-16
 
+> 2026-12-12 补注：本记录中的 workspace-write 隔离要求针对通用 ACP 账号 `nori-acp-pilot`，至今不变。#nori-development 的开发 Codex（`nori-codex-development`）已由负责人决定改为完全访问（danger-full-access、approvals never），边界为受控的开发频道入口，见 [Director ACP 参考](../../agent/reference/director-acp.md#development-agents-run-with-full-access)。
+
 Owner：Codex / Astra High；跟进 SA-M1、SA-M2、SA-M2-06。代码基线9ed4cb2。
 用户明确批准既有私有频道的 taskLoop/continuation、两个任务工具、上下文注入、原线程回复及
 仅重启 nori-slack；另批准 bubblewrap 0.9.0-1ubuntu0.3 与官方定向 AppArmor profile，

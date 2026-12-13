@@ -72,9 +72,9 @@ keeps credentials unreadable in this channel (see the
 [host access runbook](../runbooks/trusted-slack-host-access.md#channel-read-boundary-for-runtime-state-and-credentials)).
 When main itself runs a quick repository command, it uses the gateway user's GitHub SSH key and
 authenticated `gh` CLI, under `$HOME/dev-checkouts`. The development Codex is a different Unix
-account: it clones into `dev-checkouts/` under its configured working directory
-(`/var/lib/nori-codex-development/workspace`), never `$HOME`, and reaches GitHub over HTTPS with
-`GH_TOKEN` from the bound `NORI_GITHUB_TOKEN` credential. Neither edits the live deployment, merges
+account and runs with full access by owner decision; see [development agents](director-acp.md#development-agents-run-with-full-access).
+It clones into `$HOME/dev-checkouts` under its own HOME (`/var/lib/nori-codex-development/home`) and
+reaches GitHub over HTTPS with `GH_TOKEN` from the bound `NORI_GITHUB_TOKEN` credential. Neither edits the live deployment, merges
 or deploys without explicit authorization.
 
 ### When a development Codex run fails

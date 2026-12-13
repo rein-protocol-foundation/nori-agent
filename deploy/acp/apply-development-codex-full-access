@@ -1,0 +1,181 @@
+#!/bin/bash
+# Switch the development Codex (#nori-development) to full access, by owner decision of 2026-12-12.
+# The gated development entry is the boundary; the worker stays the unprivileged nori-codex-development
+# account and gets no sudo. Run on OCI as the gateway user (passwordless sudo), from the deployed checkout
+# that contains this script and the matching launcher.
+#
+#   deploy/acp/apply-development-codex-full-access            dry run: checks and the planned changes only
+#   deploy/acp/apply-development-codex-full-access --apply    back up, change, verify, write a rollback script
+#
+# Changes (each backed up first):
+#   1. /var/lib/nori-codex-development/home: worker-owned 0700 HOME with dev-checkouts/.
+#   2. codex-home/config.toml: sandbox_mode="danger-full-access", approval_policy="never", and the
+#      [sandbox_workspace_write] table removed. The launcher also selects codex-acp's per-session
+#      agent-full-access mode, which sends danger-full-access and approvals never for every session.
+#   3. /usr/local/bin/nori-launch-development-codex: the repository launcher (HOME, full-access mode,
+#      NORI_GITHUB_TOKEN as GH_TOKEN with gh as git's credential helper).
+#   4. If NORI_GITHUB_TOKEN is in the owner-only credential file and not yet bound, it is bound the way
+#      rein_task bind_credential does (0640, gateway owner, worker group). The value is never printed.
+# Not changed: sudoers, the worker's groups, gateway config. Adding NORI_GITHUB_TOKEN to
+# rein-acp developmentCodex.names (for Slack-driven refresh) is printed as a separate step.
+set -euo pipefail
+umask 077
+
+case "${1:-}" in
+  "") APPLY=0 ;;
+  --apply) APPLY=1 ;;
+  *) echo "usage: $0 [--apply]" >&2; exit 64 ;;
+esac
+
+WORKER=nori-codex-development
+BASE=/var/lib/nori-codex-development
+HOME_DIR="$BASE/home"
+CONFIG="$BASE/codex-home/config.toml"
+LAUNCHER=/usr/local/bin/nori-launch-development-codex
+BINDINGS=/etc/nori-codex-development/bindings
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+SOURCE_LAUNCHER="$REPO/deploy/acp/launch-development-codex"
+LIVE=/home/ubuntu/rein-agent
+STATE_DB="$LIVE/runtime/openclaw/state/openclaw.sqlite"
+CREDENTIALS="$LIVE/.env.local"
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+BACKUP=/var/lib/nori-updater/config-backups/codex-development-full-access-$STAMP
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
+
+sudo -n true 2>/dev/null || die "passwordless sudo for the gateway user is required"
+id "$WORKER" >/dev/null 2>&1 || die "worker account $WORKER is missing"
+grep -q "INITIAL_AGENT_MODE" "$SOURCE_LAUNCHER" && grep -q "Fails closed without it" "$SOURCE_LAUNCHER" \
+  || die "$SOURCE_LAUNCHER is not the full-access launcher; deploy the reviewed commit first"
+sudo -n test -f "$CONFIG" || die "$CONFIG is missing"
+
+# --- 1. No person's request may be running: a development Codex or a human Slack run (owner rule 2026-12-01).
+if pgrep -u "$WORKER" >/dev/null; then
+  pgrep -a -u "$WORKER" | cut -c1-160
+  die "a development Codex process is running; wait for it to finish"
+fi
+sudo -n python3 - "$STATE_DB" <<'PY' || die "active-run check reported BUSY or failed; wait up to 10 min and retry, or postpone"
+import sqlite3, sys, time
+now = time.time() * 1000
+TEST = {'c0c4l0yn814', 'c0c5kgg01a4', 'c0cngbcmjbc', 'c0cnje4lbmf'}
+def kind(key):
+    parts = (key or '').lower().split(':')
+    if len(parts) > 4 and parts[3] in ('channel', 'group', 'dm', 'direct', 'im') and parts[2] in ('slack', 'discord', 'feishu', 'lark'):
+        return 'test' if parts[4] in TEST else 'human'
+    if len(parts) > 2 and parts[2] in ('subagent', 'acp'): return 'child'
+    return 'other'
+db = sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True, timeout=5)
+runs = {}
+for at, key, run, action in db.execute("select occurred_at, session_key, run_id, action from audit_events "
+        "where occurred_at >= ? and run_id is not null order by occurred_at", (int(now - 30 * 60_000),)):
+    r = runs.setdefault(run, {'key': key, 'start': None, 'end': None, 'last': at})
+    r['last'] = at
+    if action == 'agent.run.started' and r['start'] is None: r['start'] = at
+    if action == 'agent.run.finished': r['end'] = at
+busy = [r for r in runs.values() if kind(r['key']) in ('human', 'child') and (
+    (r['start'] is not None and r['end'] is None and now - r['last'] <= 10 * 60_000) or
+    (kind(r['key']) == 'human' and now - r['last'] <= 2 * 60_000))]
+for r in busy: print('BUSY', (r['key'] or '?')[-44:])
+print('active runs:', 'BUSY' if busy else 'CLEAR', f'({len(runs)} runs in the last 30 min)')
+sys.exit(1 if busy else 0)
+PY
+
+# --- Planned changes.
+github_bound=no; sudo -n test -f "$BINDINGS/NORI_GITHUB_TOKEN" && github_bound=yes
+github_source=no; sudo -n grep -q '^NORI_GITHUB_TOKEN=.' "$CREDENTIALS" 2>/dev/null && github_source=yes
+say "plan:"
+say "  HOME        $HOME_DIR ($(sudo -n test -d "$HOME_DIR" && echo exists || echo 'create 0700 '$WORKER))"
+say "  config.toml $(sudo -n grep -E '^(sandbox_mode|approval_policy)' "$CONFIG" | tr '\n' ' ')-> sandbox_mode=danger-full-access approval_policy=never"
+say "  launcher    $(sudo -n cmp -s "$SOURCE_LAUNCHER" "$LAUNCHER" && echo 'already current' || echo "install from $SOURCE_LAUNCHER")"
+say "  GitHub      bound=$github_bound credential-file=$github_source"
+[ "$APPLY" = 1 ] || { say "dry run: nothing changed. Re-run with --apply."; exit 0; }
+
+# --- Back up, then change.
+sudo -n install -d -m 0700 -o root -g root "$BACKUP"
+sudo -n cp -p "$CONFIG" "$BACKUP/config.toml"
+sudo -n cp -p "$LAUNCHER" "$BACKUP/nori-launch-development-codex"
+sudo -n ls -la "$BINDINGS" | sudo -n tee "$BACKUP/bindings.list" >/dev/null
+home_created=0; sudo -n test -d "$HOME_DIR" || home_created=1
+binding_created=0
+sudo -n tee "$BACKUP/rollback.sh" >/dev/null <<EOF
+#!/bin/bash
+# Roll back $STAMP: restore config.toml and the launcher; remove the GitHub binding if this run created it.
+# The private HOME is kept (it only holds the worker's checkouts and tool state); the old launcher ignores it.
+set -euo pipefail
+pgrep -u $WORKER >/dev/null && { echo 'STOP: a development Codex is running'; exit 1; }
+sudo -n install -o $WORKER -g $WORKER -m 0600 "$BACKUP/config.toml" "$CONFIG"
+sudo -n install -o root -g root -m 0755 "$BACKUP/nori-launch-development-codex" "$LAUNCHER"
+if [ -f "$BACKUP/binding-created" ]; then sudo -n rm -f "$BINDINGS/NORI_GITHUB_TOKEN"; fi
+echo "rolled back $STAMP"
+EOF
+sudo -n chmod 0700 "$BACKUP/rollback.sh"
+
+if [ "$home_created" = 1 ]; then
+  sudo -n install -d -o "$WORKER" -g "$WORKER" -m 0700 "$HOME_DIR"
+fi
+sudo -n install -d -o "$WORKER" -g "$WORKER" -m 0700 "$HOME_DIR/dev-checkouts"
+
+# config.toml: set the two keys at top level and drop the workspace-write table; everything else is kept.
+sudo -n -u "$WORKER" python3 -I - "$CONFIG" <<'PY'
+import os, re, sys
+path = sys.argv[1]
+lines = open(path, encoding='utf-8').read().splitlines()
+out, table, skipping = [], None, False
+for line in lines:
+    header = re.match(r'^\s*\[([^\]]+)\]\s*$', line)
+    if header:
+        table = header.group(1).strip(); skipping = table == 'sandbox_workspace_write'
+        if skipping: continue
+    if skipping: continue
+    if table is None and re.match(r'^\s*(sandbox_mode|approval_policy)\s*=', line): continue
+    out.append(line)
+first_table = next((i for i, line in enumerate(out) if re.match(r'^\s*\[', line)), len(out))
+while first_table and not out[first_table - 1].strip(): first_table -= 1
+out[first_table:first_table] = ['', 'sandbox_mode = "danger-full-access"', 'approval_policy = "never"']
+tmp = path + '.tmp'
+with open(tmp, 'w', encoding='utf-8') as handle: handle.write('\n'.join(out) + '\n')
+os.chmod(tmp, 0o600); os.replace(tmp, path)
+PY
+
+sudo -n install -o root -g root -m 0755 "$SOURCE_LAUNCHER" "$LAUNCHER"
+
+if [ "$github_bound" = no ] && [ "$github_source" = yes ]; then
+  group_id=$(id -g "$WORKER")
+  sudo -n python3 -I - "$CREDENTIALS" "$BINDINGS" "$group_id" <<'PY'
+import os, sys
+source, directory, group = sys.argv[1], sys.argv[2], int(sys.argv[3])
+value = next((line.split('=', 1)[1].strip().strip('"').strip("'") for line in open(source, encoding='utf-8')
+              if line.startswith('NORI_GITHUB_TOKEN=')), '')
+if not value or any(c in value for c in '\r\n\0'): sys.exit('credential unavailable')
+owner = os.stat(directory).st_uid
+tmp = os.path.join(directory, '.nori-github-token.tmp')
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, 'w') as handle: handle.write(value)
+os.chown(tmp, owner, group); os.chmod(tmp, 0o640)
+os.replace(tmp, os.path.join(directory, 'NORI_GITHUB_TOKEN'))
+PY
+  sudo -n touch "$BACKUP/binding-created"; binding_created=1
+fi
+
+# --- Verify as the worker: launcher environment (names only), writable HOME, DNS, GitHub identity.
+sudo -n -u "$WORKER" /usr/bin/python3 -I - "$LAUNCHER" <<'PY'
+import importlib.machinery, importlib.util, pwd, sys
+loader = importlib.machinery.SourceFileLoader('launcher', sys.argv[1])
+spec = importlib.util.spec_from_loader('launcher', loader); launcher = importlib.util.module_from_spec(spec)
+loader.exec_module(launcher)
+account = pwd.getpwnam('nori-codex-development')
+env = launcher.environment(account, 'verification-placeholder', launcher.bound_values(account))
+print('launcher HOME', env['HOME'], 'mode', env['INITIAL_AGENT_MODE'], 'GH_TOKEN', 'set' if env.get('GH_TOKEN') else 'MISSING')
+PY
+sudo -n -u "$WORKER" sh -c "cd '$HOME_DIR' && touch .write-check && rm .write-check && echo 'HOME writable'"
+sudo -n -u "$WORKER" getent hosts github.com >/dev/null && say "DNS github.com ok" || say "WARN: DNS for github.com failed as the worker"
+sudo -n grep -E '^(sandbox_mode|approval_policy)' "$CONFIG"
+if sudo -n test -f "$BINDINGS/NORI_GITHUB_TOKEN"; then
+  login=$(sudo -n -u "$WORKER" sh -c "HOME='$HOME_DIR' GH_TOKEN=\$(cat '$BINDINGS/NORI_GITHUB_TOKEN') gh api user --jq .login" 2>/dev/null) \
+    && say "GitHub token works as $login" || say "WARN: gh api user failed with the bound token"
+else
+  say "WARN: no NORI_GITHUB_TOKEN binding: add it to $CREDENTIALS, then re-run --apply or bind it from #nori-development"
+fi
+say "applied $STAMP; backup and rollback: $BACKUP/rollback.sh (binding created: $binding_created)"
+say "optional, separate gateway config step: add NORI_GITHUB_TOKEN to plugins.entries.rein-acp.config.developmentCodex.names"

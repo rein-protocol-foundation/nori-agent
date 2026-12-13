@@ -107,6 +107,26 @@ Live pilot acceptance remains a separate operator action: verify the deployed re
 
 With the native task loop enabled, operators can configure `developmentCodex` for one existing private development channel. Its `channelId` must be one of the configured additional channels. Set `names` to the managed development variables, `sourceFile` to an owner-only dotenv file, `bindingDir` to `/etc/nori-codex-development/bindings` and `cwd` to `/var/lib/nori-codex-development/workspace`. A current member can then ask Nori to give Codex a named credential. The `rein_task` action `bind_credential` takes only `credential`, returns its name and binding status, and refreshes the value for new launches. Existing running processes retain their original environments.
 
-Configure a separate `codex-development` acpx adapter with command `/usr/bin/sudo` and arguments `["-n","-H","-u","nori-codex-development","--","/usr/local/bin/nori-launch-development-codex"]`. Install the repository launcher root-owned. Its dedicated Unix account needs a private Codex home, workspace, provider configuration and provider credential. The Gateway owns the setgid bindings directory with mode 2750 and the worker's private group. The worker reads bound values with mode 0640. The normal shared ACP adapter and other Slack routes retain their existing execution identities. The launcher starts codex-acp with `INITIAL_AGENT_MODE=agent-full-access`: the adapter's default `agent` mode runs a workspace-write sandbox with network off whatever `config.toml` says, so DNS fails for `gh`, `git` and `npm`; the dedicated Unix account is the boundary. If `/var/lib/nori-codex-development/home` exists, is owned by the account and is not group- or world-writable, it becomes `HOME`. A bound `NORI_GITHUB_TOKEN` is exported as `GH_TOKEN`, and git uses `gh auth git-credential` for `https://github.com` through `GIT_CONFIG_*` variables, with no file in `HOME`.
+Configure a separate `codex-development` acpx adapter with command `/usr/bin/sudo` and arguments `["-n","-H","-u","nori-codex-development","--","/usr/local/bin/nori-launch-development-codex"]`. Install the repository launcher root-owned. Its dedicated Unix account needs a private Codex home, workspace, provider configuration and provider credential. The Gateway owns the setgid bindings directory with mode 2750 and the worker's private group. The worker reads bound values with mode 0640. The normal shared ACP adapter and other Slack routes retain their existing execution identities. The launcher reads only those bindings and the provider key.
+
+#### Development agents run with full access
+
+By owner decision of December 12, 2026, development agents in #nori-development run with full access. The boundary is the gated entry: a verified developer in the private channel. The Codex sandbox is not the boundary. The worker stays the unprivileged `nori-codex-development` account. It has no sudo, and its sudoers rule only lets the gateway start the launcher as that account.
+
+- **Per session.** codex-acp starts each session in its `agent` mode whatever `config.toml` says: a workspace-write sandbox with network off and on-request approvals. The launcher therefore sets `INITIAL_AGENT_MODE=agent-full-access`. codex-acp then sends `danger-full-access` and approvals `never` for every session.
+- **In config.** `codex-home/config.toml` sets `sandbox_mode = "danger-full-access"` and `approval_policy = "never"`, with no `[sandbox_workspace_write]` table.
+- **HOME.** `HOME` is `/var/lib/nori-codex-development/home`, owned by the worker with mode 0700. The launcher fails closed without it. Checkouts go to `$HOME/dev-checkouts`, and gh, git and npm keep their state there.
+- **GitHub.** A bound `NORI_GITHUB_TOKEN` is exported as `GH_TOKEN`. Git uses `gh auth git-credential` for `https://github.com` through `GIT_CONFIG_*` variables, equivalent to `gh auth setup-git` without writing a file.
+- **Claude Code.** No development Claude Code adapter exists. The `claude` adapter is the bwrap-sandboxed pilot harness and is not used by #nori-development. A future development Claude adapter must run in `bypassPermissions` mode. claude-agent-acp reads the mode from `permissions.defaultMode` in its user settings; it takes no `--permission-mode` flag.
+
+`deploy/acp/apply-development-codex-full-access` applies the host side. Without arguments it is a dry run. With `--apply` it does the following:
+
+1. refuses while a development Codex or a human Slack run is active;
+2. backs up `config.toml` and the launcher, and writes a rollback script;
+3. creates the HOME, rewrites `config.toml` and installs the launcher;
+4. binds `NORI_GITHUB_TOKEN` if the owner-only credential file has it;
+5. verifies as the worker: launcher environment, writable HOME, DNS and the GitHub login.
+
+The general `codex` ACP adapter (`nori-acp-pilot`) keeps its sandbox.
 
 Verify with a synthetic value first, including a refresh and a denied read from the shared worker. For live acceptance require a fresh delegated Codex run, an authenticated provider read, the requested operation and a readback. To withdraw a binding, remove its name from configuration and its matching binding file. Terminate affected sessions and revoke the provider credential if immediate withdrawal is necessary.
