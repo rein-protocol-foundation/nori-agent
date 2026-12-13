@@ -8,5 +8,10 @@
   "targets": {
     "slack": "channel:REPLACE_WITH_SLACK_CHANNEL_ID",
     "discord": "channel:REPLACE_WITH_DISCORD_CHANNEL_ID"
+  },
+  "posters": {
+    "enabled": false,
+    "platform": "slack",
+    "mediaDirectory": "/absolute/path/to/already-authorized/native/media"
   }
 }

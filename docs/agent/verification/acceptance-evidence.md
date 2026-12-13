@@ -1,5 +1,11 @@
 # Acceptance evidence
 
+## NORI-AI-NEWS · Daily posters · December 12, 2026 (PST)
+
+Codex collected five candidates from eight available feeds. The selected [TechCrunch report](https://techcrunch.com/2026/12/12/ex-openai-and-anthropic-safety-insiders-turn-to-lawmakers-to-rein-in-former-employers/) covers Jasmine Wang and Gavin Weinberg joining Encode. Both PNGs decoded at 2160 × 2880 and reproduced byte-for-byte. Chromium drew all 98 distinct Han glyphs with the bundled Noto Sans SC font. All 15 Chinese and 18 English text line rectangles fit within the margins at full type size. Both images were visually inspected. [Chinese PNG](ai-news-posters/2026-12-12/zh.png) · [English PNG](ai-news-posters/2026-12-12/en.png)
+
+All 54 focused Python tests passed with the real-browser test enabled. Coverage includes incomplete text, missing render dependencies, restart, receipt mismatch, a separate poster lock and byte-identical text ledgers on retry. OpenClaw 2026.11.13 discovered both skills as eligible. Native Slack and Discord media commands returned dry-run payloads for synthetic targets, with the expected PNG paths. Live channel delivery awaits approval.
+
 ## December 12, 2026 (PST) · CMO acceptance fixes
 
 The pinned native gateway delivered the full stored draft and its requester, co-author and runtime model to synthetic Slack for both writing and query replies, even when Main omitted them all. A separate pinned-gateway replay shortened the foreground wait to zero and verified that the native session wake delivered the same complete reply in the originating thread. The explicit X request included a same-line Slack connector footer. A queue query created no new run. The simulated model reported seven output tokens per call, and the native route counter matched the output total across its tool loop. Runtime tests exercised late settlement without a saved draft, duplicate events and historical runs without call records. English-language fixtures also checked a query and late reply for a Chinese draft, a missing-draft retry message, and the stored return language. Live Slack retesting awaits owner authorization.

@@ -192,3 +192,11 @@ python3 scripts/news.py publish-translation --config /absolute/private/config.js
 
 运行候选、快照、编辑稿、预览及投递账本只保存在已配置的外部运行目录。
 不要把渠道凭证、私人资料、组织内部消息或运行记录写回技能、来源清单或仓库。
+
+## 日报海报
+
+日报的 `publish --send` 会在两端双语文字投递成功后检查可选的 `posters` 配置。启用时，优先选成稿中标题或摘要涉及安全、监管、隐私等的第一条；没有匹配就选头条。两张图使用同一来源、日期和双语成稿，各自保留 Nori 点评。空刊、周报及旧刊英文补发均跳过海报。
+
+本地只生成图片可运行 `python3 scripts/news.py preview-posters --snapshot 快照 --draft 双语稿 --output-dir 输出目录`。渲染依赖相邻的 `xiaohongshu-note` 技能及其 Playwright、Chromium 和中文字体。配置中的 `posters.platform` 只可选 slack 或 discord；频道直接使用已有 `targets`。PNG 保存在 `posters.mediaDirectory/ai-news/版次`，该路径需在原生发送器已有的媒体读取范围内。
+
+顶层 status 和 delivery 账本反映文字投递。另查 `posters.status` 和 `stateDirectory/posters/版次/delivery.json`。渲染失败时可用同一快照和稿件重试；已有 intent 或 uncertain 的海报须先核对原生频道记录。不要删除文字或海报账本。

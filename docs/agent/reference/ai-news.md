@@ -60,6 +60,53 @@ candidate IDs, excessive lengths and a bounded set of promotional clichés. This
 structural check supports editorial review; it cannot prove every claim or guarantee
 that arbitrary future model prose is natural.
 
+## Optional posters for daily editions
+
+The optional `posters` block in [the example config](../../../config/ai-news.example.json) selects
+one existing text destination by platform. Set `mediaDirectory` to an absolute directory the native
+launcher can already read. Omit the block or set `enabled` to `false` for text-only delivery.
+When enabled, a successful bilingual daily `publish --send` releases the text lock, selects the
+first published story whose headline or summary matches a safety topic (otherwise the lead story),
+renders both languages, and sends each PNG with its original URL using `message send --media`.
+An empty edition has no poster. Weekly editions, previews and translation supplements send no media.
+
+Text status and receipts retain their existing meaning. Inspect the separate `posters` result.
+The image ledger in `stateDirectory/posters/<editionId>/delivery.json` freezes the item, text
+fingerprint, target and PNG hashes. Re-running the same edition verifies existing text receipts and
+completes pending images, including when first enabling posters for an already completed daily edition.
+Confirmed images are skipped. After a timeout, crash with a saved intent, or ambiguous receipt,
+reconcile the image against channel history. The text verification alarm continues to check text.
+
+### Renderer provenance and local setup
+
+The development checkout includes [@kpdmiao/xiaohongshu-note 1.0.0](https://clawhub.ai/kpdmiao/xiaohongshu-note)
+(MIT-0). The ClawHub versioned ZIP has SHA-256
+`e5a402670373c0bf01e235e522ab886f23ead72992278d6339be2f8c9a2e2604`.
+Its seven files contain the skill instructions, metadata, template, copywriting guide, skill card,
+theme definitions and CommonJS [renderer](../../../workspace/skills/xiaohongshu-note/scripts/render.js).
+The renderer reads local HTML, injects theme colors, launches Playwright Chromium and captures
+1080 × 1440 CSS pixels at 2×. Its local export path is `export/图01.png`, then `图02.png`.
+Rendering needs no external API key. Dependency installation and news collection use public networks.
+
+Two upstream files have local edits. The skill description is YAML-quoted to preserve embedded colons.
+The renderer retains its CLI and exposes a function accepting a private HTML path and a pre-screenshot
+callback. The daily adapter escapes article text, uses inline local fonts and measures text and actual
+Han glyphs in Chromium before exporting. It renders in a fresh staging directory on each attempt.
+The other five upstream files are byte-identical to the archive.
+
+Use Node 20 or later and the normal Linux shared libraries for headless Chromium. Run the following from the project root.
+
+```sh
+npm ci --prefix workspace/skills/xiaohongshu-note --ignore-scripts
+PLAYWRIGHT_BROWSERS_PATH=0 node workspace/skills/xiaohongshu-note/node_modules/playwright/cli.js install chromium --only-shell
+python3 workspace/skills/ai-news/scripts/news.py preview-posters --snapshot /path/to/snapshot.json --draft /path/to/draft.json --output-dir /path/to/preview
+NORI_TEST_POSTER_BROWSER=1 python3 tests/ai-news.test.py
+```
+
+The lockfile pins Playwright 1.66.0 and Noto Sans SC Variable 5.3.2. The sample pair uses one
+TechCrunch story from the December 12, 2026 daily snapshot.
+[Chinese PNG](../verification/ai-news-posters/2026-12-12/zh.png) · [English PNG](../verification/ai-news-posters/2026-12-12/en.png)
+
 ## Schedule, delivery and recovery
 
 Defaults are 09:00 every day and 09:15 on Mondays, `America/Los_Angeles`, exact scheduling

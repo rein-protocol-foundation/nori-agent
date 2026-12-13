@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-12（PST）· 双语 AI 日报海报
+
+Codex · NORI-AI-NEWS。日报文字发布后可从本期成稿选一条新闻，优先安全议题，通过 ClawHub 技能 xiaohongshu-note 1.0.0 渲染中英海报。图片原生投递使用独立账本。示例配置默认关闭。开发验证通过 54 项新闻测试和 10 项 CI 范围选择测试。生产启用有待另行授权。[样图和验证记录](acceptance-evidence.md#nori-ai-news--daily-posters--december-12-2026-pst)
+
 ## 2026-12-12（PST）日报读取自定义 Agent 目录
 
 Codex · SA-OBS-02。主日报按环境、Agent ID 和规范绝对路径读取额外登记的数据库，保留 CMO 两份登记。本地测试通过 43 项，跳过两项原生集成测试。刷新独立导出后，预检覆盖四个来源，用量标识冲突为零。待部署后重跑并确认送达。

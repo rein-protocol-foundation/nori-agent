@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 12, 2026 (PST) · Bilingual daily news posters
+
+Codex · NORI-AI-NEWS. The daily publisher can select a safety-related item from its published text and render it with ClawHub xiaohongshu-note 1.0.0. A separate image ledger records the two native uploads. The example config leaves the feature disabled. Development checks passed for 54 news tests and 10 CI-scope tests. Production activation awaits authorization. [Samples and checks](acceptance-evidence.md#nori-ai-news--daily-posters--december-12-2026-pst)
+
 ## December 12, 2026 (PST) · Daily receipt and custom agent directories
 
 Codex · SA-OBS-02. The main receipt now accepts a registered external database pinned by profile, agent ID and canonical path. Both CMO registrations remain in the scan. Local checks passed 43 tests and skipped two native integrations. A preflight after refreshing the isolated export covered all four sources with zero identity conflicts. Deployment and a scheduler retry with delivery confirmation remain pending.

@@ -4,7 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -394,6 +396,148 @@ class DeliveryTests(unittest.TestCase):
                 result = news.read_json(Path(directory) / (platform + ".json"))
                 self.assertIn("message", result["messages"][0])
                 self.assertIn("presentation", result["messages"][0])
+
+
+class PosterTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.cfg = config(self.root)
+        self.cfg["posters"] = {"enabled": True, "platform": "slack", "mediaDirectory": str(self.root / "media")}
+        self.value = snapshot()
+        self.data = draft(self.value)
+        self.calls = []
+        self.poster_dir = self.root / "posters" / self.value["editionId"]
+
+    def publish(self, runner=None):
+        return news.publish(self.cfg, self.value, self.data, send=True, runner=runner or sender(self.calls))
+
+    def images(self, node, item, directory):
+        # Text is committed and no longer owns the shared lock when rendering begins.
+        with news.state_lock(self.root):
+            self.assertTrue((self.root / "delivery" / (self.value["editionId"] + ".json")).exists())
+        directory.mkdir(parents=True, exist_ok=True)
+        paths = {lang: directory / (lang + ".png") for lang in ("zh", "en")}
+        for lang, path in paths.items():
+            path.write_bytes(lang.encode())
+        return paths
+
+    def test_selects_published_safety_story_and_falls_back_in_editorial_order(self):
+        value = snapshot(3)
+        data = draft(value)
+        data["items"].pop(0)
+        self.assertEqual(news.poster_item(value, data)["id"], data["items"][0]["id"])
+        data["items"][1]["en"]["summary"] += " The paper evaluates safety."
+        item = news.poster_item(value, data)
+        self.assertEqual(item["id"], data["items"][1]["id"])
+        self.assertEqual(item["zh"], data["items"][1]["zh"])
+        self.assertEqual(item["url"], value["candidates"][2]["url"])
+
+    def test_media_follows_confirmed_text_and_restart_skips_both(self):
+        self.cfg["posters"]["platform"] = "discord"
+        with patch.object(news, "render_posters", side_effect=self.images) as render_images:
+            result = self.publish()
+            self.assertEqual(result["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 6)
+            self.assertTrue(all("--presentation" in cmd for cmd in self.calls[:4]))
+            for lang, cmd in zip(("zh", "en"), self.calls[4:]):
+                self.assertEqual(cmd[cmd.index("--channel") + 1], "discord")
+                self.assertEqual(cmd[cmd.index("--target") + 1], self.cfg["targets"]["discord"])
+                self.assertEqual(Path(cmd[cmd.index("--media") + 1]).name, lang + ".png")
+            original = Path(result["ledger"]).read_bytes()
+            image_ledger = Path(result["posters"]["ledger"]).read_bytes()
+            self.assertEqual(self.publish()["posters"], result["posters"])
+            self.assertEqual(Path(result["ledger"]).read_bytes(), original)
+            self.assertEqual(Path(result["posters"]["ledger"]).read_bytes(), image_ledger)
+            self.assertEqual((len(self.calls), render_images.call_count), (6, 1))
+            self.cfg["posters"]["platform"] = "slack"
+            self.assertEqual(self.publish()["posters"]["status"], "incomplete")
+            self.assertEqual(len(self.calls), 6)
+
+    def test_failed_render_then_retry_preserves_text_ledger_bytes(self):
+        with patch.object(news, "render_posters", side_effect=OSError("missing Chromium")):
+            result = self.publish()
+        self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
+        self.assertIn("Chromium", result["posters"]["reason"])
+        original = Path(result["ledger"]).read_bytes()
+        with patch.object(news, "render_posters", side_effect=self.images):
+            self.assertEqual(self.publish()["posters"]["status"], "sent")
+        self.assertEqual(Path(result["ledger"]).read_bytes(), original)
+        self.assertEqual(sum("--presentation" in cmd for cmd in self.calls), 4)
+
+    def test_uncertain_second_image_blocks_resend(self):
+        def wrong_target(cmd, **kwargs):
+            result = sender(self.calls)(cmd, **kwargs)
+            if "--media" in cmd and cmd[cmd.index("--media") + 1].endswith("/en.png"):
+                ledger = news.read_json(self.poster_dir / "delivery.json")
+                self.assertEqual(ledger["languages"]["en"]["status"], "intent")
+                result.stdout = result.stdout.replace("C123456789", "C999999999")
+            return result
+        with patch.object(news, "render_posters", side_effect=self.images):
+            result = self.publish(wrong_target)
+            self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
+            statuses = news.read_json(self.poster_dir / "delivery.json")["languages"]
+            self.assertEqual([statuses[lang]["status"] for lang in ("zh", "en")], ["sent", "uncertain"])
+            self.assertEqual(self.publish()["posters"]["status"], "incomplete")
+        self.assertEqual(len(self.calls), 6)
+
+    def test_concurrent_poster_work_does_not_lock_out_text_verification(self):
+        with news.state_lock(self.poster_dir):
+            result = self.publish()
+        self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
+        self.assertEqual(len(self.calls), 4)
+
+    @unittest.skipUnless(os.environ.get("NORI_TEST_POSTER_BROWSER") == "1", "requires the poster browser install")
+    def test_real_browser_fits_long_copy_and_native_upload_arguments_reference_both_pngs(self):
+        self.cfg["nodeExecutable"] = shutil.which("node")
+        item = self.data["items"][0]
+        # Exercise both face loading and text fitting near the newsletter's size limits.
+        for lang, limits in {"zh": (80, 280, 180), "en": (140, 600, 420)}.items():
+            for field, limit in zip(("title", "summary", "comment"), limits):
+                item[lang][field] = ((item[lang][field] + " ") * 20)[:limit].rstrip()
+        result = self.publish()
+        self.assertEqual(result["posters"]["status"], "sent", result)
+        for cmd in self.calls[-2:]:
+            image = Path(cmd[cmd.index("--media") + 1]).read_bytes()
+            self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual((int.from_bytes(image[16:20], "big"), int.from_bytes(image[20:24], "big")), (2160, 2880))
+        self.assertEqual(self.publish()["posters"], result["posters"])
+
+    def test_invalid_disabled_and_preview_settings_never_send_media(self):
+        with patch.object(news, "render_posters") as renderer:
+            self.assertEqual(news.publish(self.cfg, self.value, self.data, runner=sender(self.calls))["status"], "preview")
+            self.assertFalse(self.calls)
+            self.cfg["posters"] = {"enabled": False}
+            self.assertEqual(self.publish()["posters"]["status"], "disabled")
+            for invalid in ({"enabled": "true"}, {"enabled": True, "platform": "another-channel"}, None):
+                self.cfg["posters"] = invalid
+                self.assertEqual(self.publish()["posters"]["status"], "incomplete")
+            renderer.assert_not_called()
+        self.assertEqual(len(self.calls), 4)
+
+    def test_weekly_legacy_empty_and_incomplete_text_skip_images(self):
+        with patch.object(news, "render_posters") as renderer:
+            self.value = snapshot(1, "weekly")
+            self.data = draft(self.value)
+            self.assertNotIn("posters", self.publish())
+            self.value = snapshot(0)
+            self.data = draft(self.value)
+            self.assertEqual(self.publish()["posters"]["status"], "empty")
+            self.value = snapshot()
+            self.data = draft(self.value)
+            with tempfile.TemporaryDirectory() as other:
+                self.cfg["stateDirectory"] = other
+                failed = self.publish(lambda *a, **kw: subprocess.CompletedProcess(a, 1, "", ""))
+                self.assertEqual(failed["status"], "incomplete")
+                self.assertNotIn("posters", failed)
+            with tempfile.TemporaryDirectory() as other:
+                self.cfg["stateDirectory"] = other
+                completed_legacy(other, self.value)
+                self.assertNotIn("posters", self.publish())
+                supplement = news.publish_translation(self.cfg, self.value, self.data, send=True, runner=sender(self.calls))
+                self.assertNotIn("posters", supplement)
+            renderer.assert_not_called()
 
 
 class BilingualTests(unittest.TestCase):

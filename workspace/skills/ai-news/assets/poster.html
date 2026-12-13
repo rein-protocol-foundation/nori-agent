@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">
+<style>
+/* FONTS */
+<!-- THEME -->
+* { box-sizing: border-box; }
+body { margin: 0; font-family: 'Noto Sans SC Variable', sans-serif; color: var(--ink); }
+.slide { display: none; width: 1080px; height: 1440px; padding: 56px 72px;
+  flex-direction: column; background: var(--cream); --unit: 1px; overflow-wrap: anywhere; }
+.slide.active { display: flex; }
+.slide:lang(en) { font-family: Arial, 'Liberation Sans', 'Noto Sans SC Variable', sans-serif; }
+.slide > * { flex: none; }
+header { border-top: 10px solid var(--ink); border-bottom: 2px solid var(--matcha);
+  display: flex; align-items: baseline; justify-content: space-between; padding: 16px 0 20px; }
+.masthead { font-size: 34px; font-weight: 800; }
+time { font-size: 26px; font-variant-numeric: tabular-nums; }
+h1 { font-size: calc(78 * var(--unit)); line-height: 1.15; letter-spacing: -.035em;
+  margin: calc(65 * var(--unit)) 0 calc(32 * var(--unit)); font-weight: 800; text-wrap: balance; }
+h1:lang(zh-CN) { line-height: 1.24; letter-spacing: 0; }
+.summary { font-size: calc(43 * var(--unit)); line-height: 1.47; margin: 0; }
+aside { margin: calc(52 * var(--unit)) 0 calc(32 * var(--unit)); background: var(--oat);
+  border-left: 8px solid var(--caramel); padding: calc(26 * var(--unit)) calc(34 * var(--unit)); }
+h2 { font-size: calc(29 * var(--unit)); line-height: 1.4; margin: 0 0 calc(10 * var(--unit)); }
+.comment { font-size: calc(37 * var(--unit)); line-height: 1.48; margin: 0; }
+footer { margin-top: auto; border-top: 2px solid var(--caramel); padding: 18px 0 0; }
+.citation { margin: 0 0 5px; font-size: 26px; font-weight: 650; }
+.url { font-size: 22px; color: var(--cocoa); line-height: 1.4; margin: 0; }
+</style></head><body>
+<!-- SLIDE -->
+<article class="slide" lang="{{lang}}">
+  <header><span class="masthead" data-text>Nori / {{edition}}</span><time data-text>{{date}}</time></header>
+  <h1 data-text>{{title}}</h1>
+  <p class="summary" data-text>{{summary}}</p>
+  <aside><h2 data-text>{{opinion}}</h2><p class="comment" data-text>{{comment}}</p></aside>
+  <footer><p class="citation" data-text>{{sourceLabel}} · {{source}}</p><p class="url" data-text>{{url}}</p></footer>
+</article>
+<!-- SLIDE -->
+</body></html>

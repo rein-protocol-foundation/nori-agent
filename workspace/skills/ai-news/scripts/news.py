@@ -762,8 +762,9 @@ def verified_receipt(output, platform, target):
 
 
 def validate_config(config):
-    if not isinstance(config, dict) or set(config) != {"stateDirectory", "nodeExecutable", "launchers", "targets"}:
-        raise NewsError("config requires stateDirectory, nodeExecutable, launchers, targets only")
+    text_fields = {"stateDirectory", "nodeExecutable", "launchers", "targets"}
+    if not isinstance(config, dict) or set(config) - {"posters"} != text_fields:
+        raise NewsError("config requires stateDirectory, nodeExecutable, launchers, targets and optional posters")
     for field in ("stateDirectory", "nodeExecutable"):
         if not isinstance(config[field], str) or not Path(config[field]).is_absolute():
             raise NewsError(field + " must be an absolute path")
@@ -865,6 +866,111 @@ def _deliver(config, messages, path, binding, kind, runner):
             else "incomplete", "platforms": outcomes, "ledger": str(path)}
 
 
+def poster_item(snapshot, draft):
+    if snapshot["edition"] != "daily":
+        raise NewsError("posters require a daily edition")
+    items = validate(snapshot, draft)
+    if not items:
+        return None
+    safety = re.compile(r"\b(safety|safeguards?|oversight|privacy|alignment|misuse|audits?)\b|安全|监管|隐私|滥用", re.I)
+    # Preserve editorial order within each group. Only published items are candidates.
+    item = items[0]
+    for candidate in items:
+        if any(safety.search(candidate[lang][field]) for lang in ("zh", "en") for field in ("title", "summary")):
+            item = candidate
+            break
+    date = parse_date(item["publishedAt"]).astimezone(ZoneInfo(snapshot["timezone"])).date()
+    return {"id": item["id"], "source": clean_text(item["source"], 80), "url": item["url"],
+            "date": date.isoformat(), "zh": item["zh"], "en": item["en"]}
+
+
+def render_posters(node, item, directory):
+    directory = Path(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    script = Path(__file__).with_name("render-posters.cjs")
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        result = subprocess.run([node, str(script), staging], input=json.dumps(item, ensure_ascii=False),
+                                capture_output=True, text=True, timeout=120, check=False)
+        if result.returncode:
+            raise NewsError("poster renderer failed: " + result.stderr.strip()[-500:])
+        exported = Path(staging) / "export"
+        images = {"zh": exported / "图01.png", "en": exported / "图02.png"}
+        paths = {lang: directory / (lang + ".png") for lang in images}
+        for image in images.values():
+            with image.open("rb") as stream:
+                header = stream.read(24)
+            if (header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR" or
+                    (int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")) != (2160, 2880)):
+                raise NewsError("poster renderer produced an invalid PNG")
+        for language, image in images.items():
+            os.replace(image, paths[language])
+    return paths
+
+
+def deliver_posters(config, snapshot, draft, text_fingerprint, runner):
+    settings = config["posters"]
+    if not isinstance(settings, dict) or type(settings.get("enabled")) is not bool:
+        raise NewsError("posters.enabled must be a boolean")
+    if not settings["enabled"]:
+        return {"status": "disabled"}
+    platform = settings.get("platform")
+    if set(settings) != {"enabled", "platform", "mediaDirectory"} or platform not in ("slack", "discord"):
+        raise NewsError("enabled posters require platform (slack or discord) and mediaDirectory")
+    if not isinstance(settings["mediaDirectory"], str) or not Path(settings["mediaDirectory"]).is_absolute():
+        raise NewsError("posters.mediaDirectory must be absolute")
+    item = poster_item(snapshot, draft)
+    if not item:
+        return {"status": "empty"}
+    target = config["targets"][platform]
+    edition = snapshot["editionId"]
+    state = Path(config["stateDirectory"]) / "posters" / edition
+    media = Path(settings["mediaDirectory"]) / "ai-news" / edition
+    path = state / "delivery.json"
+    binding = {"textFingerprint": text_fingerprint, "item": item, "platform": platform, "target": target}
+    with state_lock(state):
+        if path.exists():
+            ledger = read_json(path)
+            if ledger["binding"] != binding or set(ledger["languages"]) != {"zh", "en"}:
+                raise NewsError("poster inputs or route changed; inspect the original poster ledger")
+        else:
+            paths = render_posters(config["nodeExecutable"], item, media)
+            ledger = {"binding": binding, "languages": {
+                lang: {"status": "ready", "sha256": hashlib.sha256(png.read_bytes()).hexdigest()}
+                for lang, png in paths.items()}}
+            write_json(path, ledger)
+        for lang in ("zh", "en"):
+            entry = ledger["languages"][lang]
+            if entry["status"] == "sent":
+                receipt = entry.get("receipt", {})
+                if (receipt.get("channel") != platform or receipt.get("target") != target
+                        or not isinstance(receipt.get("messageId"), str) or not receipt["messageId"].strip()):
+                    raise NewsError("stored poster receipt is invalid")
+                continue
+            if entry["status"] != "ready":
+                raise NewsError(lang + " poster delivery uncertain; reconcile before retry")
+            png = media / (lang + ".png")
+            if hashlib.sha256(png.read_bytes()).hexdigest() != entry["sha256"]:
+                raise NewsError("poster PNG changed after rendering")
+            command = [config["nodeExecutable"], config["launchers"][platform], "message", "send",
+                       "--channel", platform, "--target", target, "--media", str(png),
+                       "--message", item[lang]["title"] + "\n" + item["url"], "--json"]
+            entry["status"] = "intent"
+            write_json(path, ledger)
+            try:
+                result = runner(command, capture_output=True, text=True, timeout=90, check=False)
+                if result.returncode:
+                    raise NewsError("native media send failed")
+                receipt = verified_receipt(result.stdout, platform, target)
+            except Exception as exc:
+                entry["status"] = "uncertain"
+                write_json(path, ledger)
+                raise NewsError(lang + " poster delivery uncertain; reconcile before retry") from exc
+            entry.update(status="sent", receipt=receipt)
+            write_json(path, ledger)
+        return {"status": "sent", "itemId": item["id"], "ledger": str(path),
+                "receipts": {lang: entry["receipt"] for lang, entry in ledger["languages"].items()}}
+
+
 def publish(config, snapshot, draft, send=False, runner=subprocess.run):
     validate_config(config)
     path = Path(config["stateDirectory"]) / "delivery" / (snapshot["editionId"] + ".json")
@@ -881,7 +987,14 @@ def publish(config, snapshot, draft, send=False, runner=subprocess.run):
         if not send:
             return {"status": "preview", **messages}
         binding = {"schemaVersion": 2, "draft": draft, **_route_binding(config, messages)}
-        return _deliver(config, messages, path, binding, "bilingual", runner)
+        result = _deliver(config, messages, path, binding, "bilingual", runner)
+    # All text receipts are durable and the text lock is released before any image work.
+    if result["status"] == "sent" and snapshot["edition"] == "daily" and "posters" in config:
+        try:
+            result["posters"] = deliver_posters(config, snapshot, draft, _fingerprint(binding), runner)
+        except Exception as exc:
+            result["posters"] = {"status": "incomplete", "reason": str(exc)}
+    return result
 
 
 def publish_translation(config, snapshot, draft, send=False, runner=subprocess.run):
@@ -1025,11 +1138,11 @@ def main(argv=None):
     check.add_argument("--timezone", default="America/Los_Angeles")
     check.add_argument("--now", help="timezone-aware ISO timestamp; checks of past editions only")
     check.add_argument("--no-readback", action="store_true", help="check the ledger without reading the channels")
-    for name in ("preview", "publish", "publish-translation"):
+    for name in ("preview", "preview-posters", "publish", "publish-translation"):
         sub = commands.add_parser(name)
         sub.add_argument("--snapshot", required=True)
         sub.add_argument("--draft", required=True)
-        if name == "preview":
+        if name in ("preview", "preview-posters"):
             sub.add_argument("--output-dir", required=True)
         else:
             sub.add_argument("--config", required=True)
@@ -1049,6 +1162,13 @@ def main(argv=None):
                                      not args.no_readback)
         elif args.command == "preview":
             result = preview(read_json(args.snapshot), read_json(args.draft), args.output_dir)
+        elif args.command == "preview-posters":
+            item = poster_item(read_json(args.snapshot), read_json(args.draft))
+            result = {"status": "empty"}
+            if item:
+                images = render_posters("node", item, args.output_dir)
+                result = {"status": "preview", "itemId": item["id"],
+                          "images": {lang: str(png) for lang, png in images.items()}}
         else:
             operation = publish_translation if args.command == "publish-translation" else publish
             result = operation(read_json(args.config), read_json(args.snapshot), read_json(args.draft), args.send)
