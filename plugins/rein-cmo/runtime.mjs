@@ -1,7 +1,6 @@
 import { recordModelCall, recordOutput } from './attribution.mjs';
 import { withStore } from './state.mjs';
 import { delegateText, replyLanguage } from './member-results.mjs';
-import { createPlatformConfirmations, requestsXCopy } from './platform-intent.mjs';
 import { editorialAssignment, selectEditorialAction } from './editorial-intent.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -157,7 +156,6 @@ export function createEditorialRuntime({
   const slackTurns = new Map();
 
   const slackIngress = new Map();
-  const confirmations = createPlatformConfirmations(now);
   function traceKey(trace) {
     return /^[a-f0-9]{32}$/.test(trace?.traceId) && /^[a-f0-9]{16}$/.test(trace?.parentSpanId) ?
       'trace:' + trace.traceId + ':' + trace.parentSpanId : undefined;
@@ -179,8 +177,7 @@ export function createEditorialRuntime({
     for (const [id, entry] of slackIngress) if (entry.expires <= now()) slackIngress.delete(id);
     const body = ctx.CommandBody ?? ctx.BodyForCommands;
     const memberText = messageId && typeof body === 'string' && body.length <= 8000 ? body.trim() : undefined;
-    const platformText = ctx.RawBody ?? body;
-    const explicitX = Boolean(messageId) && requestsXCopy(platformText);
+    const rawText = ctx.RawBody ?? body;
     let key = runId;
     if (!nonempty(key)) {
       // Slack 2026.11.13 does not assign runId at reply_dispatch. The host
@@ -190,15 +187,15 @@ export function createEditorialRuntime({
     if (!key) return;
     const existing = slackIngress.get(key);
     if (existing) {
-      if (!messageId || existing.messageId !== messageId || existing.memberText !== memberText || existing.explicitX !== explicitX ||
+      if (!messageId || existing.messageId !== messageId || existing.memberText !== memberText ||
           existing.senderId !== ctx.SenderId || existing.sessionKey !== sessionKey) {
         slackIngress.set(key, { expires: now() + 3600000 });
       }
       return;
     }
     if (slackIngress.size >= 4096) return;
-    slackIngress.set(key, { sessionKey, senderId: ctx.SenderId, scope, memberText, explicitX, ownerBinding,
-      language: replyLanguage(memberText ?? platformText),
+    slackIngress.set(key, { sessionKey, senderId: ctx.SenderId, scope, memberText, ownerBinding,
+      language: replyLanguage(memberText ?? rawText),
       threadId, messageId, expires: now() + 3600000 });
   }
 
@@ -699,7 +696,6 @@ export function createEditorialRuntime({
 
     const inbound = trustedIngress(source);
     const grant = { actorId, source, deliverable, language: inbound?.language,
-      platformAttested: input ? input.platformAttested : inbound?.explicitX === true,
       activeRunId: runId, workspaceId: scope.workspaceId, childSessionKey: sessionKey, dbPath: config.dbPath,
       route: replyRoute(ctx, source), expires: now() + LAUNCH_WINDOW_MS };
     managedChildren.set(runId, grant);
@@ -848,7 +844,7 @@ export function createEditorialRuntime({
 
       await runAction(config.dbPath, 'recover_runs', {}, RECOVERY_ACTOR);
       const actor = child?.actorId ? { ...HOST_ACTOR, id: child.actorId } : HOST_ACTOR;
-      const started = await runAction(config.dbPath, 'start_run', { runId: ctx.runId, job, deliverable: child?.deliverable, ...(child?.source ? { platformAttested: child.platformAttested === true } : {}) }, actor);
+      const started = await runAction(config.dbPath, 'start_run', { runId: ctx.runId, job, deliverable: child?.deliverable }, actor);
       if (started.outcome !== 'running') {
         return blockRun('cmo_run_already_settled', 'This CMO run has already been recorded.');
       }
@@ -964,33 +960,6 @@ export function createEditorialRuntime({
     return supervisorCandidate(ctx)?.scope;
   }
 
-  function platformOwner(ctx) {
-    return ctx.senderIsOwner === true && Boolean(supervisorCandidate(ctx));
-  }
-
-  function platformConfirmation(ctx, action, args, caller) {
-    if (!platformOwner(ctx) || caller.actor.senderIsOwner !== true) throw new Error('只有获授权的所有者可以确认发布平台。');
-    const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.agentAccountId, ctx.nativeChannelId, ctx.sessionKey, ctx.sessionId]);
-    ctx.assertInvocationCurrent();
-    if (action === 'prepare_platform_confirmation') {
-      const status = runAction(caller.dbPath, 'status', { section: 'drafts' }, caller.actor);
-      const rows = status.drafts.filter(row => row.ownerConfirmationRequired);
-      const start = args.offset ?? 0;
-      return confirmations.prepare(scope, rows.slice(start, start + 5));
-    }
-    const source = slackTurns.get(ctx.runId)?.source;
-    const inbound = slackIngress.get(ctx.runId);
-    const independent = inbound?.ownerRunId === ctx.runId && inbound.expires > now() &&
-      inbound.sessionKey === ctx.sessionKey && inbound.ownerBinding &&
-      matchesRequester([inbound.ownerBinding], toolRequester(ctx));
-    const memberText = independent ? inbound.memberText : source && trustedIngress(source)?.memberText;
-    const offer = confirmations.claim(scope, memberText);
-    const current = runAction(caller.dbPath, 'get_draft', { draftId: offer.id }, caller.actor);
-    if (current.version !== offer.version || current.body !== offer.body) throw new Error('稿件已修改，请重新查看要用于 X 的正文。');
-    runAction(caller.dbPath, 'confirm_platform', { draftId: offer.id, expectedVersion: offer.version, platform: 'x' }, caller.actor);
-    return '已确认这份稿件用于 X。';
-  }
-
   async function supervisorCaller(ctx, action) {
     const candidate = supervisorCandidate(ctx);
     if (!candidate) return undefined;
@@ -1006,16 +975,16 @@ export function createEditorialRuntime({
         throw new Error('CMO 仍在处理这次委派。本轮只需告诉成员已经开始。');
       }
       return { dbPath: config.dbPath, actor: {
-        role: 'supervisor', id: `slack:${scope.workspaceId}:${source.senderId}`, ...(platformOwner(ctx) ? { senderIsOwner: true } : {}),
+        role: 'supervisor', id: `slack:${scope.workspaceId}:${source.senderId}`,
       } };
     }
     return { dbPath: config.dbPath, actor: { role: 'supervisor', id: [
       requester.agentId, requester.channel, requester.accountId, requester.senderId,
-    ].join(':'), senderIsOwner: requester.owner === true } };
+    ].join(':') } };
   }
 
   return {
     afterToolCall: (event, ctx) => trackTool(event, ctx, false), inputPrompt, beforeToolCall, subagentSpawned, beforeAgentRun, modelCallStarted, llmOutput, executionSettled, returnPrompt, replyDispatch, recoverReturns, finalPayload, messageSending, messageSent,
-    rememberMemberReply, editorialCaller, editorialActionCompleted, platformOwner, platformConfirmation, supervisorCaller, supervisorCandidate, slackSupervisorCandidate, delegateSlack,
+    rememberMemberReply, editorialCaller, editorialActionCompleted, supervisorCaller, supervisorCandidate, slackSupervisorCandidate, delegateSlack,
   };
 }

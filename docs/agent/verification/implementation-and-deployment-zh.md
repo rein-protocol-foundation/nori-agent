@@ -1,5 +1,15 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-13（PST）· CMO 只为 X 写稿，并使用基金会的语气
+
+Claude Opus 5.5，受主管线程委托。基金会目前只有 X 一个社交平台，CMO 的稿件因此都是 X 稿。平台确认环节已经取消：稿件不会再进入「待确认发布平台」状态，Main 不再请所有者确认稿件发到哪个平台，`prepare_platform_confirmation` 和 `confirm_platform` 两个操作也已移除。成员要求为其他平台写稿时，Main 选择新的 `unsupported_platform` 交付类型，插件回复目前只支持 X，不会启动 CMO 运行。每一版正文仍须所有者批准后才能发布，改稿后批准失效。原先停在平台确认的稿件，获得批准后即可发布，不需要迁移。如需在审计记录里留痕，主管可在部署后运行一次 `scripts/cmo-mark-drafts-x.mjs`。脚本默认只预览；加 `--apply` 后，每个受影响版本写入一条 `x_only_platform` 审计，重复运行不会重复写入。生产环境尚未运行。
+
+Slack 查稿回复里，正文最后一行已经是来源链接（例如 `Fix: <…/pull/409>`）时，回复又把同一链接附了一遍。现在只要正文已含该链接，无论是 `<url>`、`<url|标签>` 还是纯文本形式，回复都不再追加。
+
+CMO Nori 工作区改为精简的 AGENTS.md，另增 CMO 专用的 SOUL.md 和四项技能：`cmo-brand-voice`、`cmo-positioning`、`cmo-x-formats`、`cmo-prepublish-checklist`。内容依据 rein-protocol.org、nori.rein-protocol.org、组织的公开 GitHub 仓库和仓库内需求文档，每项技能都列出了来源。@reinfoundation 的时间线未登录无法读取。配置脚本会把 SOUL.md 和全部 CMO 技能放入工作区，并为 agent 登记这五项技能。已有工作区文件不会被覆盖，升级时按 [CMO 运行配置](../reference/cmo-nori-runtime.md) 的说明合入。
+
+本地检查：CMO、工作区索引和迁移脚本测试 74 项全部通过；`node scripts/check.mjs` 通过。本工作树未安装 OpenClaw，全量测试中引用 `openclaw` 的文件共 101 项无法加载，其余测试全部通过。原生 CMO 验证脚本（`scripts/verify-cmo-native.mjs`）已按只支持 X 的场景更新，由 CI 运行。没有发送 Slack 消息、没有发布 X 帖子、没有部署，也没有写入生产数据。
+
 ## 2026-12-12（PST）· 开发 Codex 失败处理及其运行环境
 
 Claude Opus 5.5，受主管线程委托。18:17 PST，成员在 #nori-development 重试 Sam Liu 资料任务。开发 Codex（flow `66d92f39`，run `5077379c`）在改动前停止，原因有三。一是 `gh` 没有凭据：专用账号只拿到已绑定的 `NORI_*` 变量，而配置里只有 `NORI_LINEAR_TOKEN`。二是 DNS 失败：codex-acp 1.12.0 默认以 `agent` 模式启动，这是关闭网络的 workspace-write 沙箱，无论 `config.toml` 怎么写都一样；11 月 21 日以来每次开发会话记录都是 `network_access:false`。三是 `$HOME` 归 root 所有，提示词却让 Codex 克隆到 `$HOME/dev-checkouts`，而不是它可写的工作目录。原生运行仍记为 succeeded。Main 在结算唤醒中调用模型 21 次，执行 12 次 exec 和 3 次 process，在自己的 checkout 里重做改动、推送并开出 PR #62，再把 flow 评审为 `complete`。续跑发送器已于 18:22:33 PST 把 PR 链接发到原线程（Slack 回执 `1797128553.299359`），Main 随后按提示词返回 `NO_REPLY`。

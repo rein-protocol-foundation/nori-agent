@@ -1,6 +1,7 @@
 import { draftCredits } from './attribution.mjs';
 import { randomUUID } from 'node:crypto';
 import { getLead } from './leads.mjs';
+import { PLATFORM } from './platform-intent.mjs';
 import { audit, count, digitalId, HOUR, httpsUrl, requireValue, text, timestamp } from './state.mjs';
 
 export function settings(db) {
@@ -56,13 +57,10 @@ export function getDraft(db, id) {
     WHERE d.id = ?
   `).get(draftId);
   requireValue(row, 'draft_not_found');
-  const { edition, currentVersion, ...fields } = row;
-  const copy = JSON.parse(edition);
-  const platformAttested = copy.platformAttested === true;
-  const platformConfirmed = Boolean(db.prepare(`SELECT 1 FROM audit
-    WHERE action = 'confirm_x_platform' AND target = ? AND version = ? LIMIT 1`).get(draftId, currentVersion));
-  return { ...fields, ...copy, platformAttested, platformConfirmed,
-    ownerConfirmationRequired: !platformAttested && !platformConfirmed };
+  const { edition, currentVersion: _current, ...fields } = row;
+  // Editions saved before X became the only platform may carry a platform attestation flag.
+  const { platformAttested: _legacy, ...copy } = JSON.parse(edition);
+  return { ...fields, ...copy, platform: PLATFORM };
 }
 
 export function lastPublication(db, id) {
@@ -78,7 +76,6 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   const lead = draft.parentPostId ? getLead(db, draft.accountId, draft.parentPostId) : null;
   if (draft.sensitive || lead?.sensitive) return 'sensitive_review';
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
-  if (draft.ownerConfirmationRequired) return 'platform_confirmation_required';
   if (requireApproval && draft.approvedVersion !== draft.version) return 'editorial_review';
   if (publication?.version === draft.version) {
     if (publication.state === 'confirmed_absent') return 'editorial_review';
@@ -112,14 +109,14 @@ function saveVersion(db, draftId, version, edition, actor, reason, at) {
     .run(draftId, version, JSON.stringify(edition), actor, reason, at);
 }
 
-export function createDraft(db, args, actor, at, platformAttested = false, origin) {
+export function createDraft(db, args, actor, at, origin) {
   const kind = args.kind;
   requireValue(kind === 'original' || kind === 'trend_reply', 'invalid_input', 'Unsupported draft kind');
   requireValue(kind !== 'original' || (args.accountId == null && args.parentPostId == null), 'invalid_input',
     'An original draft cannot reference a parent post');
   const accountId = kind === 'trend_reply' ? digitalId(args.accountId, 'accountId') : null;
   const parentPostId = kind === 'trend_reply' ? digitalId(args.parentPostId, 'parentPostId') : null;
-  const edition = { ...editFields(args, null, at), platformAttested, ...(origin ? { origin } : {}) };
+  const edition = { ...editFields(args, null, at), ...(origin ? { origin } : {}) };
   if (parentPostId) getLead(db, accountId, parentPostId);
   const id = randomUUID();
   db.prepare('INSERT INTO drafts VALUES (?,?,?,?,1,NULL,?)').run(id, kind, accountId, parentPostId, at);
@@ -142,24 +139,13 @@ export function editDraft(db, args, actor, at, correction = false, origin) {
   const state = lastPublication(db, draft.id)?.state;
   requireValue(state !== 'published' && state !== 'reconcile_pending', 'publication_locked');
   const reason = text(args.reason, 'reason');
-  const edition = { ...editFields(args, draft, at), platformAttested: draft.platformAttested, ...(origin ? { origin } : {}) };
+  const edition = { ...editFields(args, draft, at), ...(origin ? { origin } : {}) };
   requireValue(correction || !draft.sensitive || edition.sensitive, 'sensitive_review');
   const version = draft.version + 1;
   saveVersion(db, draft.id, version, edition, actor, reason, at);
   db.prepare('UPDATE drafts SET currentVersion = ?, approvedVersion = NULL, updatedAt = ? WHERE id = ?')
     .run(version, at, draft.id);
   audit(db, correction ? 'correct_draft' : 'update_draft', actor, at, reason, draft.id, version);
-  return viewDraft(db, draft.id, at);
-}
-
-export function confirmPlatform(db, args, actor, at) {
-  requireValue(args.platform === 'x', 'invalid_platform');
-  const draft = expectedDraft(db, args);
-  const state = lastPublication(db, draft.id)?.state;
-  requireValue(state !== 'published' && state !== 'reconcile_pending', 'publication_locked');
-  if (!draft.platformConfirmed) {
-    audit(db, 'confirm_x_platform', actor, at, 'Owner selected X for this edition', draft.id, draft.version);
-  }
   return viewDraft(db, draft.id, at);
 }
 
@@ -178,6 +164,9 @@ export function draftHistory(db, args) {
   const { id, kind, accountId, parentPostId } = getDraft(db, args.draftId);
   const versions = db.prepare(`
     SELECT version, edition, actor, reason, createdAt FROM draft_versions WHERE draftId = ? ORDER BY version DESC
-  `).all(id).map(({ edition, ...fields }) => ({ ...fields, ...JSON.parse(edition) }));
+  `).all(id).map(({ edition, ...fields }) => {
+    const { platformAttested: _legacy, ...copy } = JSON.parse(edition);
+    return { ...fields, ...copy };
+  });
   return { id, kind, accountId, parentPostId, versions };
 }

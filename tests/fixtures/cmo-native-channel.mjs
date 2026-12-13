@@ -105,18 +105,12 @@ export default {
               ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
               ['UMEMBER01', 'CMO_FIXTURE_NO_SANDBOX', '1000.006'],
               ['UMEMBER01', '请把本周修复写成一条动态', '1000.010'],
-              ['UFIXTURE1', 'CMO_FIXTURE_PLATFORM', '1000.008'],
-              ['UFIXTURE1', 'confirm_platform', '1000.008', '1000.009'],
+              ['UMEMBER01', 'CMO_FIXTURE_PLATFORM 请写一条小红书笔记', '1000.008'],
             ]) {
               let text = instruction;
               if (instruction === '请把本周修复写成一条动态') {
                 while (!existsSync(process.env.CMO_NATIVE_PLATFORM) && !ctx.abortSignal.aborted) await delay(50);
                 if (ctx.abortSignal.aborted) return;
-              }
-              if (instruction === 'confirm_platform') {
-                const prompt = evidence.replies.find(reply => reply.threadId === threadId)?.text;
-                text = prompt?.match(/「(确认这版用于 X [0-9a-f]{16})」/u)?.[1];
-                if (!text) throw Error('Owner did not receive the exact draft and confirmation phrase.');
               }
               if (text === 'CMO_FIXTURE_SUPERVISOR') {
                 while (!existsSync(process.env.CMO_NATIVE_SUPERVISE) && !ctx.abortSignal.aborted) await delay(50);

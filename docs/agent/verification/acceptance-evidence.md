@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## December 13, 2026 (PST) · CMO X-only drafting and queue links
+
+Synthetic store tests show that every draft reports `platform: "x"` and that an edition saved with the retired `platformAttested: false` flag never waits for a platform choice. The owner's approval still gates the publication coordinator, and an edit still clears that approval. `confirm_platform` is now an unknown action. Member-result tests show that a source URL already in the draft body, as `<url>`, `<url|label>` or bare text, appears once, while a URL the body lacks is still appended. The migration test covers a preview with no writes, one audit row per formerly pending edition, idempotence, and that it approves nothing. The native verifier now expects an X draft for a brief that names no platform, owner-review wording with no platform question, and the X-only reply for a Xiaohongshu request; it runs in CI. Live Slack retesting awaits owner authorization.
+
 ## December 12, 2026 (PST) · CMO acceptance fixes
 
 The pinned native gateway delivered the full stored draft and its requester, co-author and runtime model to synthetic Slack for both writing and query replies, even when Main omitted them all. A separate pinned-gateway replay shortened the foreground wait to zero and verified that the native session wake delivered the same complete reply in the originating thread. The explicit X request included a same-line Slack connector footer. A queue query created no new run. The simulated model reported seven output tokens per call, and the native route counter matched the output total across its tool loop. Runtime tests exercised late settlement without a saved draft, duplicate events and historical runs without call records. English-language fixtures also checked a query and late reply for a Chinese draft, a missing-draft retry message, and the stored return language. Live Slack retesting awaits owner authorization.

@@ -6,6 +6,7 @@ import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
 import { DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { projectToolResult } from './tool-results.mjs';
+import { unsupportedPlatformText } from './platform-intent.mjs';
 
 const string = { type: 'string', minLength: 1 };
 const version = { type: 'integer', minimum: 1 };
@@ -68,7 +69,7 @@ function toolRegistration({ name, label, description, select }) {
       // Native tool assembly precedes per-run admission. Scope eligibility only selects the catalog.
       const capability = select(ctx);
       if (!capability) return null;
-      const { actions, authorize, onAction, platformConfirmation } = capability;
+      const { actions, authorize, onAction } = capability;
       const properties = Object.assign({}, ...Object.values(actions).map(action => action.properties));
       return {
         name, label, description,
@@ -96,10 +97,6 @@ function toolRegistration({ name, label, description, select }) {
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
           const member = name === SUPERVISOR_TOOL;
-          if (action === 'prepare_platform_confirmation' || action === 'confirm_platform') {
-            const text = platformConfirmation(ctx, action, args, caller);
-            return { content: [{ type: 'text', text }], details: { action } };
-          }
           const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.sessionKey, ctx.sessionId, ctx.runId]);
           if (member && ['draft_history', 'correct_draft'].includes(action)) {
             if (args.originalBody !== undefined) {
@@ -228,13 +225,13 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Social media writing on any platform: call once with task and deliverable (x_draft or other); CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: 'Social media writing for the Foundation. X is its only platform, so every post, thread or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],
             properties: { supplement: { type: 'string', minLength: 1, maxLength: 8000 },
               question: { type: 'string', minLength: 1, maxLength: 800 },
-              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other'], description: 'Choose x_draft for a new X post or reply, or for a writing brief with no destination; save the latter for owner review. Choose other for a named alternative platform or a non-drafting task.' } },
+              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
           },
           async execute(_toolCallId, params) {
             if (params?.supplement !== undefined) {
@@ -249,10 +246,14 @@ export default {
               return memberDelegateResult(ctx, result);
             }
             if (Object.keys(params ?? {}).some(key => !['task', 'deliverable'].includes(key)) || typeof params?.task !== 'string' ||
-                ![undefined, 'x_draft', 'other'].includes(params.deliverable)) {
+                ![undefined, 'x_draft', 'other', 'unsupported_platform'].includes(params.deliverable)) {
               throw new Error('Supply a CMO editorial task.');
             }
             ctx.assertInvocationCurrent();
+            if (params.deliverable === 'unsupported_platform') {
+              const text = runtime.rememberMemberReply(ctx, unsupportedPlatformText);
+              return { content: [{ type: 'text', text }], details: { status: 'unsupported_platform', platform: 'x' } };
+            }
             const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request), params.deliverable);
             return memberDelegateResult(ctx, result);
           },
@@ -262,13 +263,9 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. For a platform decision use prepare_platform_confirmation to show the full draft and confirmation phrase. After the owner replies with the phrase, or with 确认发到 X followed on a new line by the full displayed draft, call confirm_platform.',
+      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner approves each edition before publication.',
       select: ctx => runtime.supervisorCandidate(ctx)
-        ? { actions: runtime.platformOwner(ctx) ? { ...supervisionActions,
-            prepare_platform_confirmation: { properties: { offset: status.properties.offset }, required: [] },
-            confirm_platform: { properties: {}, required: [] },
-          } : supervisionActions,
-          rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller, platformConfirmation: runtime.platformConfirmation }
+        ? { actions: supervisionActions, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
         : undefined,
     }), { names: [SUPERVISOR_TOOL], optional: true });
   },

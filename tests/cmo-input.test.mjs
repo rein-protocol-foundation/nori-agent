@@ -118,7 +118,7 @@ test('a missing sandbox preserves the supplement, which can create the first dra
   assert.equal(result.status, 'completed');
   const aggregate = runAction(f.dbPath, 'delegation_result', { runId: root.runId }, { role: 'operator', id: 'test' });
   assert.equal(aggregate.drafts[0].body, draft.body);
-  assert.equal(aggregate.drafts[0].ownerConfirmationRequired, true);
+  assert.equal(aggregate.drafts[0].platform, 'x');
   assert.equal(aggregate.threadReturn.state, 'continued');
   assert.equal(f.launches.length, 2);
 });

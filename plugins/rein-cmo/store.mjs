@@ -2,7 +2,7 @@ import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requ
 import { draftCredits, routeUsage } from './attribution.mjs';
 import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { approveDraft, confirmPlatform, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
+import { approveDraft, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
@@ -74,9 +74,8 @@ const reads = {
       WHERE v.actor IN (?, ?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
     `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, input?.supplementRunId ? `cmo-run:${input.supplementRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
     const drafts = rows.map(({ id, version, currentVersion, edition }) => {
-      const { platformAttested, platformConfirmed, ownerConfirmationRequired } = getDraft(db, id);
       return { id, version, currentVersion, body: JSON.parse(edition).body, credits: draftCredits(db, id),
-        platformAttested, platformConfirmed, ownerConfirmationRequired };
+        platform: getDraft(db, id).platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
@@ -95,11 +94,7 @@ function createAssignedDraft(db, args, actor, at, principal) {
   const input = runId && inputForRun(db, runId);
   const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
   requireValue(!request?.draftId, 'draft_already_saved', 'This assignment already has a saved draft.');
-  const attested = Boolean(runId && db.prepare(`SELECT 1 FROM audit
-    WHERE action = 'x_platform_attested' AND target = ? LIMIT 1`).get(request?.runId ?? runId));
-  // Creation parameters are authored by a model or terminal. The immutable
-  // edition records only the platform observed at trusted run admission.
-  const draft = createDraft(db, args, actor, at, attested, principal?.role === 'cmo' ? principal.origin : undefined);
+  const draft = createDraft(db, args, actor, at, principal?.role === 'cmo' ? principal.origin : undefined);
   if (request) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
   return draft;
 }
@@ -120,7 +115,6 @@ const writes = {
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => editDraft(db, args, id, at, false, actor.origin) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
-  confirm_platform: { roles: supervisor, fn: confirmPlatform },
   pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },
   resume:           { roles: [], fn: (db, args, id, at) => setPause(db, args, id, at, false) },
   publish_due:      { roles: [], fn: checkPublication },
@@ -138,11 +132,7 @@ export function runAction(dbPath, action, args, actor, { now = () => new Date() 
   const actions = readOnly ? reads : writes;
   requireValue(Object.hasOwn(actions, action), 'unknown_action');
   const { fn, roles, requiresActive } = actions[action];
-  if (action === 'confirm_platform') {
-    requireValue(actor?.role === 'supervisor' && actor.senderIsOwner === true, 'forbidden');
-  } else {
-    requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
-  }
+  requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
   const id = text(actor.id, 'actor ID', 150);
   requireValue(args && typeof args === 'object' && !Array.isArray(args), 'invalid_input', 'args must be an object');
   const at = now().toISOString();
