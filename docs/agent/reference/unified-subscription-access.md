@@ -747,12 +747,12 @@ routes and billing. Bailian has none, so an exhausted Bailian route has no Magpi
 model. Adding one, for example Bailian to paid Gemini, changes paid usage and the Router catalog
 rule. It needs the owner's explicit approval and a separate change.
 
-The #280 stopgap moved `general` and `research` off Bailian while its Token Plan was exhausted.
-`quick` stays on Gemini 3.8 Flash by the owner's choice. Revert `general` and `research` only when
-both of these hold: the Token Plan quota has reset (2026-12-11 08:00 PST) or a replacement
-allowance is confirmed, and one live Bailian reply has succeeded. This fix makes an exhausted route
-fail fast, but it still does not answer the turn. Moving production routes back to an exhausted
-plan would return an error for every message, unless the owner first approves a fallback for them.
+Bailian `deepseek-v4.1-flash` is the standing model for every chat route. The #280 Gemini stopgap
+ended on December 11, 2026 (PST), after the Token Plan reset and one live Bailian reply succeeded.
+When the Token Plan runs out again, Nori returns the normalized quota error rather than switching
+to Gemini. This is the owner's decision: there is no automatic fallback to a paid model, in
+`fallbackRoutes` or in Magpie. Moving routes to another model while Bailian is exhausted is a
+manual, owner-approved change, made the way #280 made it.
 
 ### Tool-call IDs and per-run budget
 
@@ -1076,17 +1076,23 @@ remain `pay-as-you-go`; these declarations do not enforce the provider's balance
 
 Magpie owns the model catalog and routing. The Router Console compiles its policy into
 `openclaw.json`, and the gateway hot-reloads the result without a restart. OpenClaw model
-fallbacks stay empty (`fallbackRoutes: []` and every agent `model.fallbacks: []`). Handling for
-provider quota exhaustion and Magpie-side failover is tracked in #281.
+fallbacks stay empty (`fallbackRoutes: []` and every agent `model.fallbacks: []`). See
+[Route ownership and quota exhaustion](#route-ownership-and-quota-exhaustion) for what happens
+when a provider runs out.
 
-Role routes on December 1, 2026 (UTC):
+Routes since December 11, 2026 (PST):
 
 | Route | Magpie model | Effort | Notes |
 | --- | --- | --- | --- |
-| `general` | `google/models/gemini-3.8-flash` | high | Temporary #280 stopgap while the Bailian Token Plan quota is exhausted. Normally `bailian-token-plan/deepseek-v4.1-flash`. |
-| `research` | `google/models/gemini-3.8-flash` | high | Same stopgap. |
-| `quick` | `google/models/gemini-3.8-flash` | high | Permanent owner choice: the newest text Flash. `gemini-omni-*` is multimodal and excluded. Not part of the stopgap revert. |
+| `general` | `bailian-token-plan/deepseek-v4.1-flash` | high | Default route for Slack, Lark, iMessage, Discord and the Lark community. The Console rejects `medium` for this model. |
+| `research` | `bailian-token-plan/deepseek-v4.1-flash` | high | |
+| `quick` | `bailian-token-plan/deepseek-v4.1-flash` | high | The owner moved it back from Gemini on December 11. |
 | `code` | `openai/gpt-6.2-astra` | high | OpenAI Usage scope stays `development-complex-coding`. |
+| `marketing` | `google/models/gemini-3.8-flash` | medium | Owner's choice for CMO writing. It uses its own caller key (`… route marketing`); see [CMO runtime](cmo-nori-runtime.md). |
+
+`director-control` uses `rein-magpie/general`, so it also runs on Bailian. The community scope
+(`nori-community`) has `allowPaidUsage: false` again; its Bailian route needs no paid usage.
+Gemini and OpenAI remain in the catalog as manual routes, and no channel defaults to them.
 
 Magpie exposes exactly these OpenAI models: `gpt-6.2-astra` and `gpt-6.2-sol`. They replace
 `gpt-6-astra` and `gpt-6.1-sol`. Both are restricted catalog routes.
