@@ -50,7 +50,9 @@ BACKUP=/var/lib/nori-updater/config-backups/codex-development-full-access-$STAMP
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
-as_worker() { sudo -n -u "$WORKER" env HOME="$HOME_DIR" PATH=/usr/bin:/bin GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 "$@"; }
+# Run from / : the worker cannot stat the gateway checkout this script is started from, and git (used by
+# gh auth setup-git) fails on an unreadable working directory.
+as_worker() { (cd / && sudo -n -u "$WORKER" env HOME="$HOME_DIR" PATH=/usr/bin:/bin GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 "$@"); }
 
 sudo -n true 2>/dev/null || die "passwordless sudo for the gateway user is required"
 id "$WORKER" >/dev/null 2>&1 || die "worker account $WORKER is missing"
