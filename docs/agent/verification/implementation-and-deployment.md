@@ -24,6 +24,16 @@ Two real requests were posted in order. Slack received the writing message befor
 
 Main used four writing calls (33,300 / 34,641 / 35,165 / 43,418 prompt tokens; 147,734 total tokens) and two query calls (33,133 / 33,915; 67,759 total). Magpie billed nine marketing calls totaling 82,036 tokens. The editorial route counter recorded one output for those nine calls. The final 15-minute check returned OK at 297,529 tokens over 15 calls. The run met both call budgets; draft creation, reply credits and accurate per-route call counts remain open.
 
+## December 11, 2026 (PST) · Bailian restored on every chat route
+
+Owner Claude Opus 5.5, with the owner's approval. The #280 Gemini stopgap ended after the Bailian Token Plan reset at 08:00 PST. At 11:03 a direct Magpie request to `bailian-token-plan/deepseek-v4.1-flash` returned 200; no channel received it.
+
+All changes went through the Router Console API under the updater lock, each with a dated backup, and hot-reloaded without a restart (`NRestarts=0`). Stage 1 at 11:03 moved `general` from Gemini 3.8 Flash `medium` to Bailian `high`. The Console rejected `medium` for this model, and the rejected save left nothing behind. Stage 2 at 11:04 moved `research` and `quick` to Bailian and set the community scope's `allowPaidUsage` back to `false`. The owner moved `quick` back from Gemini as well. `code` and `fallbackRoutes: []` did not change. Backups: `bailian-revert-281-stage1-20261211T190352Z` and `bailian-revert-281-stage2-20261211T190454Z` under `/var/lib/nori-updater/config-backups/`.
+
+Stage 2 waited for Slack. A `[验收测试 #281]` mention from `rein-test-lead` in `#rein-agent-test` at 11:04:07 got a reply at 11:04:42. Magpie recorded the turn on `deepseek-v4.1-flash` `high`, status 200. The token check returned OK and the wake check HEALTHY. A read-only scan found no session, cron job or agent pinned to Gemini. Lark, Discord and iMessage share `general` and were not messaged.
+
+Bailian is the standing route. When its quota runs out, Nori returns the quota error; by the owner's decision nothing switches to Gemini automatically. The CMO `marketing` route added later that day stays on Gemini 3.8 Flash, also by the owner's choice. [Route layout](../reference/unified-subscription-access.md#live-oci-route-layout-and-model-refresh)
+
 ## December 11, 2026 (PST) · CMO release and follow-up
 
 PR #420 reached OCI main at `210b01e` after all seven checks passed. The pre-deploy check found no active human requests. The deployed revision and two CMO workspace instructions were verified. The post-deploy 15-minute burn window showed zero calls and zero tokens, status OK. No live Slack acceptance messages were sent.
