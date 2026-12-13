@@ -6,7 +6,7 @@ Claude Opus 5.5，受主管线程委托。18:17 PST，成员在 #nori-developmen
 
 改动：`rein_continuation status` 给出 `failureAnalysis`（`environment` 或 `task`）。被环境挡住的尝试，评审拒绝 `complete` 和 `continue`。开发线程的唤醒轮有独立的宿主工具上限 `developmentTurns.wakeHostToolCalls`，默认 2。开发线程中的运行若推送、开 PR 或部署后静默结束，又没有续跑报告，就在原线程发固定提醒。提示词让专用 Codex 经 HTTPS 克隆到 `<cwd>/dev-checkouts`。启动器设置 `INITIAL_AGENT_MODE=agent-full-access`，私有 HOME 存在时改用它，并把绑定的 `NORI_GITHUB_TOKEN` 导出为 `GH_TOKEN`，同时配置 gh 凭据助手。续跑结果不再重复完整任务书，重试线程中五条结果从 35,953 字符降到 18,812。
 
-当晚负责人决定，开发 agent 以完全访问运行，边界是受控的 #nori-development 入口，而不是 Codex 沙箱。Codex 在每次会话（由启动器设置）和 `config.toml` 中都使用 `danger-full-access`、approvals `never`。HOME 改为归 worker 所有的 `/var/lib/nori-codex-development/home`，checkout 放在 `$HOME/dev-checkouts`。worker 仍是没有 sudo 的专用 Unix 用户。负责人已授权主机变更，由主管审阅后执行 `deploy/acp/apply-development-codex-full-access --apply`。脚本先检查有无进行中的运行，再备份、生成回滚脚本，并以 worker 身份验证。GitHub token 要先写入 `.env.local` 才能绑定。现场验收需要在执行后跑一次开发 Codex，完成克隆、推送和开 PR。
+当晚负责人决定，开发 agent 以完全访问运行，边界是受控的 #nori-development 入口，而不是 Codex 沙箱。Codex 在每次会话（由启动器设置）和 `config.toml` 中都使用 `danger-full-access`、approvals `never`。HOME 改为归 worker 所有的 `/var/lib/nori-codex-development/home`，checkout 放在 `$HOME/dev-checkouts`。负责人随后又决定给 worker 免密 root：经 visudo 校验的 sudoers 片段，用于 Docker、测试环境等，安全边界仍是受控入口。负责人已授权主机变更，由主管审阅后执行 `deploy/acp/apply-development-codex-full-access --apply`。脚本先检查有无进行中的运行，再备份、生成回滚脚本，并以 worker 身份验证。GitHub token 要先写入 `.env.local` 才能绑定。现场验收需要在执行后跑一次开发 Codex，完成克隆、推送和开 PR。
 
 ## 2026-12-12（PST）日报读取自定义 Agent 目录
 

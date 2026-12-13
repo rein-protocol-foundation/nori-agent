@@ -250,7 +250,16 @@ test('the full-access apply script rewrites config.toml to danger-full-access an
   assert.match(script, /pgrep -u "\$WORKER"/, 'refuses while a development Codex runs');
   assert.match(script, /active runs:.*BUSY/s, 'checks for an active human run');
   assert.match(script, /rollback\.sh/);
-  assert.doesNotMatch(script, /visudo|\/etc\/sudoers|usermod|gpasswd|NOPASSWD/, 'grants no sudo');
+  // Root through sudo, by owner decision: a validated drop-in with backup and rollback, and no group changes.
+  assert.match(script, /visudo -cf "\$SOURCE_SUDOERS"/);
+  assert.match(script, /visudo -cf "\$staged"/);
+  assert.match(script, /sudo -n visudo -c >\/dev\/null/);
+  assert.match(script, /rm -f "\$SUDOERS"/, 'rollback removes a drop-in this run added');
+  assert.doesNotMatch(script, /usermod|gpasswd/, 'no group changes');
+  const sudoers = (await import('node:fs')).readFileSync('deploy/acp/sudoers-nori-codex-development', 'utf8');
+  assert.deepEqual(sudoers.split('\n').filter(line => line && !line.startsWith('#')), ['nori-codex-development ALL=(ALL) NOPASSWD: ALL']);
+  const visudo = ['/usr/sbin/visudo', '/usr/bin/visudo'].find(path => (spawnSync('test', ['-x', path]).status === 0));
+  if (visudo) assert.equal(spawnSync(visudo, ['-cf', 'deploy/acp/sudoers-nori-codex-development']).status, 0, 'visudo -cf');
   const edit = script.match(/sudo -n -u "\$WORKER" python3 -I - "\$CONFIG" <<'PY'\n([\s\S]*?)\nPY\n/)[1];
   const root = await mkdtemp(join(tmpdir(), 'codex-config-'));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -111,7 +111,7 @@ Configure a separate `codex-development` acpx adapter with command `/usr/bin/sud
 
 #### Development agents run with full access
 
-By owner decision of December 12, 2026, development agents in #nori-development run with full access. The boundary is the gated entry: a verified developer in the private channel. The Codex sandbox is not the boundary. The worker stays the unprivileged `nori-codex-development` account. It has no sudo, and its sudoers rule only lets the gateway start the launcher as that account.
+By owner decision of December 12, 2026, development agents in #nori-development run with full access and root. The boundary is the gated entry: a verified developer in the private channel. The Codex sandbox and the worker account are not the boundary. The `nori-codex-development` worker has no sandbox. It has passwordless sudo through `/etc/sudoers.d/nori-codex-development` (`ALL=(ALL) NOPASSWD: ALL`), so it can use Docker, set up test environments and do similar root work. Docker goes through sudo; the worker gets no docker group. Nothing in the launcher, codex-acp or the gateway unit sets `no_new_privs`, so setuid sudo works from inside Codex: the gateway runs with `NoNewPrivs: 0`, and `nori-slack` has `NoNewPrivileges=no` and `RestrictSUIDSGID=no`. With root the worker can read every host credential, including the gateway's. The credential-binding and read-protection rules that keep secrets out of main's Slack context still apply to main; they do not limit this worker.
 
 - **Per session.** codex-acp starts each session in its `agent` mode whatever `config.toml` says: a workspace-write sandbox with network off and on-request approvals. The launcher therefore sets `INITIAL_AGENT_MODE=agent-full-access`. codex-acp then sends `danger-full-access` and approvals `never` for every session.
 - **In config.** `codex-home/config.toml` sets `sandbox_mode = "danger-full-access"` and `approval_policy = "never"`, with no `[sandbox_workspace_write]` table.
@@ -125,7 +125,8 @@ By owner decision of December 12, 2026, development agents in #nori-development 
 2. backs up `config.toml` and the launcher, and writes a rollback script;
 3. creates the HOME, rewrites `config.toml` and installs the launcher;
 4. binds `NORI_GITHUB_TOKEN` if the owner-only credential file has it;
-5. verifies as the worker: launcher environment, writable HOME, DNS and the GitHub login.
+5. installs the sudoers drop-in after `visudo -cf`, then checks the whole configuration with `visudo -c`;
+6. verifies as the worker: launcher environment, writable HOME, DNS, the GitHub login and `sudo -n id -u`.
 
 The general `codex` ACP adapter (`nori-acp-pilot`) keeps its sandbox.
 

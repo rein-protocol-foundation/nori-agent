@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Installed root-owned; invoked as the dedicated, unprivileged development UID."""
+"""Installed root-owned; invoked as the dedicated development UID (root through sudo, by owner decision)."""
 import os
 import pwd
 import re
@@ -15,7 +15,8 @@ runtime = Path('/opt/nori-acp-pilot')
 # entry (verified developer, private channel) is the boundary, not the Codex sandbox. codex-acp starts
 # every session in its "agent" mode (workspace-write, network off, on-request approvals) whatever
 # config.toml says, so the launcher selects its full-access mode: danger-full-access, approvals never.
-# The worker stays a dedicated, unprivileged Unix account without sudo.
+# The worker is a dedicated Unix account with passwordless sudo (Docker, test environments): nothing in
+# this launcher, codex-acp or the gateway unit sets no_new_privs, so setuid sudo works inside Codex.
 AGENT_MODE = 'agent-full-access'
 GITHUB_BINDING = 'NORI_GITHUB_TOKEN'
 
