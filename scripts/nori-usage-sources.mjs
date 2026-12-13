@@ -293,7 +293,13 @@ async function collectProfile(source, config, bounds, accept, seenFiles) {
       let database;
       try {
         const file = await realpath(resolve(root, agent.path));
-        if (!within(file, root)) throw new Error('Agent database outside trusted root');
+        // A profile can register both the default DB and an explicit agentDir.
+        // Pin the canonical file per agent without expanding the profile or archive root.
+        if (!within(file, root)) {
+          const allowed = source.externalAgentDatabases?.[agent.agent_id];
+          if (allowed !== file || !isAbsolute(agent.path) || resolve(agent.path) !== file)
+            throw new Error('Agent database outside trusted root');
+        }
         const info = await stat(file), physical = `${info.dev}:${info.ino}`;
         if (seenFiles.has(physical)) { entry.duplicates++; continue; }
         seenFiles.add(physical);

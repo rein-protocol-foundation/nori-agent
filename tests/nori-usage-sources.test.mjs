@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, cpSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, chmodSync, cpSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
@@ -64,6 +64,35 @@ function nativeService() {
   };
   return { reported, requests, gateway, fetchImpl };
 }
+
+test('a profile can pin a second registered database for the same agent without trusting sibling files', async t => {
+  const base = realpathSync(fixture(t)), root = join(base, 'slack'), other = join(base, 'custom');
+  profile(root, { cmo: [event('shared'), event('default')] });
+  profile(other, { cmo: [event('shared'), event('custom')], sibling: [event('unrelated')] });
+  const file = join(other, 'agents/cmo/agent/openclaw-agent.sqlite');
+  const registry = new DatabaseSync(join(root, 'state/openclaw.sqlite'));
+  t.after(() => registry.close());
+  registry.prepare('INSERT INTO agent_databases VALUES (?,?)').run('cmo', file);
+  const source = { id: 'slack', root };
+  const collect = () => collectNoriUsageSources({ config: { profiles: [source] }, bounds, readNativePrices: false });
+  assert.equal((await collect()).coverage.complete, false);
+  source.externalAgentDatabases = { cmo: file };
+  const result = await collect();
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.rows.length, 3);
+  assert.equal(result.coverage.sources[0].duplicates, 1);
+  const update = registry.prepare('UPDATE agent_databases SET agent_id=?, path=? WHERE rowid=2');
+  update.run('another', file);
+  assert.equal((await collect()).coverage.complete, false);
+  const sibling = join(other, 'agents/sibling/agent/openclaw-agent.sqlite');
+  update.run('cmo', sibling);
+  assert.equal((await collect()).coverage.complete, false);
+  const link = join(other, 'alias.sqlite');
+  symlinkSync(sibling, link);
+  source.externalAgentDatabases.cmo = link;
+  update.run('cmo', link);
+  assert.equal((await collect()).coverage.complete, false);
+});
 
 test('all dynamic agent DBs, compressed events and historical branches count; gateway routes and copied profiles dedupe', async t => {
   const root = fixture(t), original = join(root, 'slack'), copy = join(root, 'copy');

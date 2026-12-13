@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 12, 2026 (PST) · Daily receipt and custom agent directories
+
+Codex · SA-OBS-02. The main receipt now accepts a registered external database pinned by profile, agent ID and canonical path. Both CMO registrations remain in the scan. Local checks passed 43 tests and skipped two native integrations. A preflight after refreshing the isolated export covered all four sources with zero identity conflicts. Deployment and a scheduler retry with delivery confirmation remain pending.
+
 ## December 12, 2026 (PST) · CMO reply and accounting fixes
 
 Owner: Codex. The previous Slack acceptance found four differences between the member's request, the queue and the reply. Main shortened the verified result and omitted credits. Slack appended its connector credit on the same line as the explicit X request, leaving the stored platform unconfirmed. The first worker finished after the foreground correction window. The dashboard counted one aggregate usage event for nine calls.
