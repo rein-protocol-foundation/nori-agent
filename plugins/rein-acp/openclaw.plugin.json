@@ -58,10 +58,11 @@
           "timeZone": { "type": "string", "minLength": 1, "maxLength": 64, "default": "America/Los_Angeles", "description": "IANA time zone for the tool's dates." }
         } },
       "developmentTurns": { "type": "object", "additionalProperties": false,
-        "description": "Bounds on one development-channel request in the shared main session. completionCheck=answered accepts a reply that answers the request instead of running OpenClaw's plan-completion follow-up; native keeps the follow-up. hostToolCalls caps exec/read/process/file tool calls per request (0 turns the cap off).",
+        "description": "Bounds on one development-channel request in the shared main session. completionCheck=answered accepts a reply that answers the request instead of running OpenClaw's plan-completion follow-up; native keeps the follow-up. hostToolCalls caps exec/read/process/file tool calls per request (0 turns the cap off). wakeHostToolCalls caps them for each background wake in a development thread session (ACP settlement, process exit, recovery hint), so a wake reviews, reports, re-dispatches or escalates instead of redoing the child's work (0 turns the cap off).",
         "properties": {
           "completionCheck": { "type": "string", "enum": ["answered", "native"], "default": "answered" },
-          "hostToolCalls": { "type": "integer", "minimum": 0, "maximum": 64, "default": 6 }
+          "hostToolCalls": { "type": "integer", "minimum": 0, "maximum": 64, "default": 6 },
+          "wakeHostToolCalls": { "type": "integer", "minimum": 0, "maximum": 64, "default": 2 }
         } },
       "additionalChannelIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{5,31}$" } },
       "channel": {

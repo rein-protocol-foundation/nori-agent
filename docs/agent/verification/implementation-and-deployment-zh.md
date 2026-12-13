@@ -1,5 +1,13 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-12（PST）· 开发 Codex 失败处理及其运行环境
+
+Claude Opus 5.5，受主管线程委托。18:17 PST，成员在 #nori-development 重试 Sam Liu 资料任务。开发 Codex（flow `66d92f39`，run `5077379c`）在改动前停止，原因有三。一是 `gh` 没有凭据：专用账号只拿到已绑定的 `NORI_*` 变量，而配置里只有 `NORI_LINEAR_TOKEN`。二是 DNS 失败：codex-acp 1.12.0 默认以 `agent` 模式启动，这是关闭网络的 workspace-write 沙箱，无论 `config.toml` 怎么写都一样；11 月 21 日以来每次开发会话记录都是 `network_access:false`。三是 `$HOME` 归 root 所有，提示词却让 Codex 克隆到 `$HOME/dev-checkouts`，而不是它可写的工作目录。原生运行仍记为 succeeded。Main 在结算唤醒中调用模型 21 次，执行 12 次 exec 和 3 次 process，在自己的 checkout 里重做改动、推送并开出 PR #62，再把 flow 评审为 `complete`。续跑发送器已于 18:22:33 PST 把 PR 链接发到原线程（Slack 回执 `1797128553.299359`），Main 随后按提示词返回 `NO_REPLY`。
+
+改动：`rein_continuation status` 给出 `failureAnalysis`（`environment` 或 `task`）。被环境挡住的尝试，评审拒绝 `complete` 和 `continue`。开发线程的唤醒轮有独立的宿主工具上限 `developmentTurns.wakeHostToolCalls`，默认 2。开发线程中的运行若推送、开 PR 或部署后静默结束，又没有续跑报告，就在原线程发固定提醒。提示词让专用 Codex 经 HTTPS 克隆到 `<cwd>/dev-checkouts`。启动器设置 `INITIAL_AGENT_MODE=agent-full-access`，私有 HOME 存在时改用它，并把绑定的 `NORI_GITHUB_TOKEN` 导出为 `GH_TOKEN`，同时配置 gh 凭据助手。续跑结果不再重复完整任务书，重试线程中五条结果从 35,953 字符降到 18,812。
+
+生产步骤待负责人批准，尚未执行：建立私有 HOME、安装启动器、在 `.env.local` 和 `developmentCodex.names` 加入 GitHub token 并绑定。检查结果见 PR。现场验收需要在完成上述步骤后跑一次开发 Codex，完成克隆、推送和开 PR。
+
 ## 2026-12-12（PST）日报读取自定义 Agent 目录
 
 Codex · SA-OBS-02。主日报按环境、Agent ID 和规范绝对路径读取额外登记的数据库，保留 CMO 两份登记。本地测试通过 43 项，跳过两项原生集成测试。刷新独立导出后，预检覆盖四个来源，用量标识冲突为零。待部署后重跑并确认送达。
