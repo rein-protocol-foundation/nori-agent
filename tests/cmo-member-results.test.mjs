@@ -27,18 +27,18 @@ test('supervision returns full editorial copy and the reason for review in plain
 
 test('completion and failure text distinguish a saved draft from worker commentary', () => {
   const result = { status: 'completed', runId: 'internal-run', drafts: [row], summary: 'runId: internal-run' };
-  assert.equal(delegateText(result), '稿件已保存。\n\n' + body + '\n\n这份稿件发在 X 上，发布前由账号所有者审核正文。');
+  assert.equal(delegateText(result), '稿件已保存。\n\n' + body);
   assert.doesNotMatch(delegateText({ ...result, drafts: [{ ...row, currentVersion: 4 }] }), /详细正文/);
   assert.doesNotMatch(delegateText({ ...result, status: 'failed', drafts: [], errorCode: 'draft_not_saved' }),
     /internal-run|draft_not_saved|稿件已保存/);
   assert.equal(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), 'A LinkedIn post.');
 });
 
-test('X is the only platform: replies never ask for a platform and the owner still approves the text', () => {
+test('X is the only platform: replies never ask for a platform and the queue still asks for review', () => {
   // A legacy row may still carry the retired flag; it must not bring the platform question back.
   const legacy = { ...row, ownerConfirmationRequired: true };
   const receipt = delegateText({ status: 'completed', drafts: [legacy] });
-  assert.match(receipt, /X.*所有者审核正文/);
+  assert.doesNotMatch(receipt, /发在 X 上|审核正文/);
   const queue = supervisionText('status', {}, { drafts: [legacy] }, {});
   for (const message of [receipt, queue]) {
     assert.ok(message.includes(body));
@@ -89,7 +89,7 @@ test('English member replies keep the original draft, verified credits and publi
     assert.ok(text.includes('Requested by <@UMEMBER> · Co-author: CMO Nori · Model: recorded-model'));
     assert.doesNotMatch(text, /发起人|待审|绑定账号|稿件已保存|platform/);
   }
-  assert.ok(delegateText({ status: 'completed', drafts: [pending] }, 'en').includes('This draft is for X. The account owner approves'));
+  assert.doesNotMatch(delegateText({ status: 'completed', drafts: [pending] }, 'en'), /This draft is for X/);
   assert.match(delegateText({ status: 'failed', errorCode: 'draft_not_saved' }, 'en'),
     /No draft was saved.*in this thread/);
 });

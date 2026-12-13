@@ -301,8 +301,7 @@ try {
   assert.equal(unspecified.status, 'editorial_review', 'The owner still approves the exact text before publication.');
   const unspecifiedReply = evidence.replies.find(reply => reply.threadId === '1000.010' && reply.text.includes(unspecifiedDraft));
   assert.ok(unspecifiedReply, 'The member receives the saved X draft.');
-  assert.match(unspecifiedReply.text, /发在 X 上，发布前由账号所有者审核正文/);
-  assert.doesNotMatch(unspecifiedReply.text, /哪个平台|确认平台|待确认发布平台/);
+  assert.doesNotMatch(unspecifiedReply.text, /哪个平台|确认平台|待确认发布平台|发在 X 上/);
   const otherPlatform = evidence.replies.find(reply => reply.threadId === '1000.008');
   assert.match(otherPlatform?.text ?? '', /目前只支持 X/, 'A request for another platform is answered with the X-only reply.');
   assert.equal(readStatus(settings.dbPath).drafts.length, 2, 'The unsupported platform request starts no editorial run.');

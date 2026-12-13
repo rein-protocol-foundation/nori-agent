@@ -16,10 +16,7 @@ const englishStates = {
   expired: 'expired', account_not_bound: 'no account connected', paused: 'paused',
   reconcile_pending: 'delivery needs verification', lead_not_ready: 'source needs checking', retry_later: 'awaiting retry',
 };
-// X is the only platform. Publication still waits for the owner's approval of the exact text.
-const approval = language => language === 'en'
-  ? 'This draft is for X. The account owner approves the final text before it is published.'
-  : '这份稿件发在 X 上，发布前由账号所有者审核正文。';
+// X is the only platform, so a saved draft needs no platform note; the owner still approves the exact text.
 
 export function replyLanguage(text) {
   if (typeof text !== 'string' || !text) return;
@@ -54,7 +51,7 @@ export function delegateText(result, language = 'zh') {
       row.credits && creditText(row.credits, true, language)].filter(Boolean).join('\n'));
     const outcome = result.status === 'completed' ? (en ? 'Draft saved.' : '稿件已保存。')
       : (en ? 'Part of the assignment is unfinished. These drafts were saved.' : '本次工作未全部完成，以下是已保存的稿件。');
-    return [outcome, ...copies, approval(language)].join('\n\n');
+    return [outcome, ...copies].join('\n\n');
   }
   if (result.errorCode === 'draft_not_saved') {
     return en ? 'No draft was saved. To try again, send a writing request in this thread with the topic and intended audience.' : '起草已经结束，编辑队列里没有这次的草稿。需要重写的话，请在这个线程再发一次写稿要求，带上主题和目标读者。';
