@@ -1028,19 +1028,20 @@ test('recovered backing cannot clear unrelated uncertainty or override expiry an
 });
 
 
-async function acpEventFixture(t, { accepted = true, development = false, system, reportTransport, clock } = {}) {
+async function acpEventFixture(t, { accepted = true, development = false, system, reportTransport, clock, handoff } = {}) {
   const f = fixture(), listeners = new Set();
   if (development) f.dependencies.config = { ...config, channel: { ...config.channel, channelId: 'CTEST001' }, additionalChannelIds: [src.chatId] };
   f.dependencies.events = { onAgentEvent(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
   f.dependencies.system = system ?? { enqueueSystemEvent() {}, requestHeartbeat() {} };
   if (reportTransport) f.dependencies.reportTransport = reportTransport;
+  if (handoff) f.dependencies.readFileWithinRoot = handoff.read;
   if (clock) f.dependencies.clock = clock;
   f.dependencies.subagent.waitForRun = async () => ({ status: 'timeout' });
   f.dependencies.session.listSessionEntries = ({ agentId }) => agentId === 'codex'
     ? ['event-child', 'event-child-2'].map(name => ({ sessionKey: `agent:codex:acp:${name}`, entry: { sessionId: `${name}-uuid` } }))
     : [{ sessionKey: src.sessionKey, entry: { sessionId: src.sessionId } }];
   await f.restart();
-  const begun = await f.call({ action: 'begin', goal: 'ACP lifecycle evidence', criteria: 'Verified settled coding result', runtime: 'acp' });
+  const begun = await f.call({ action: 'begin', goal: 'ACP lifecycle evidence', ...handoff?.requirements, criteria: 'Verified settled coding result', runtime: 'acp' });
   const prepared = await f.call({ action: 'delegate', flow: begun.flowId, instruction: 'Perform synthetic bounded coding work' });
   const spawn = await f.spawn(prepared, { runtime: 'acp' });
   const task = { id: 'event-task', runId: 'event-run', ownerKey: src.sessionKey, scope: 'session', runtime: 'acp',
@@ -2077,4 +2078,64 @@ test('a task-level ACP shortfall keeps the corrected supplement path', async t =
   const supplement = await f.call({ action: 'delegate', flow: begun.flowId, instruction: 'Fix the two failing tests, then rerun them' });
   assert.match(supplement.spawnTask, /^assignment:/);
   assert.equal(supplement.task, undefined);
+});
+
+test('development handoff survives lost ACK and restart, then requires independent file and PR evidence', async t => {
+  const calls = [], reports = [];
+  let visible = false;
+  const transport = {
+    async stageFile({ name }) { calls.push(name); return 'F' + calls.length; },
+    async shareFiles({ channelId, thread, files }) {
+      assert.equal(channelId, src.chatId);
+      assert.equal(thread, origin.threadId);
+      assert.deepEqual(files.map(x => x.fileId), ['F1', 'F2']);
+      calls.push('share');
+      throw Error('lost response');
+    },
+    async lookup({ fileId }) { return fileId === 'F1' || visible ? { ts: '2.01' } : {}; },
+    async post({ text }) { reports.push(text); return { ts: '3.01' }; },
+  };
+  const probe = await acpEventFixture(t, { development: true, reportTransport: transport, handoff: {
+    requirements: { artifacts: ['zh.jpg', 'en.jpg'], requiresPr: true },
+    read: async args => {
+      if (args.relativePath.endsWith('.pr.json')) return { buffer: Buffer.from(JSON.stringify({
+        url, headRefOid: 'a'.repeat(40), mergeable: 'MERGEABLE', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+      })) };
+      assert.match(args.relativePath, /^acp-review-[a-f0-9]{64}-files\/(zh|en)\.jpg$/);
+      assert.equal(args.rejectHardlinks, true);
+      assert.equal(args.allowSymlinkTargetWithinRoot, false);
+      return { buffer: Buffer.from('ffd8ffe0ffd9', 'hex') };
+    },
+  } });
+  const { f, begun } = probe;
+  const send = { action: 'deliver_artifacts', flow: begun.flowId, scopeRevision: 1 };
+  const url = 'https://github.com/example/demo/pull/8';
+  const review = { ...send, action: 'review', evidence: 'checked', outcome: 'complete', effects: 'confirmed', finalReply: url };
+  await assert.rejects(f.call(send), /handoff_unavailable/);
+  assert.match(f.storedTask(begun), /Preflight.*mergeability.*pr.json.*zh.jpg.*en.jpg/s);
+  probe.settle(); probe.emit();
+  await f.runtime.gatewayStop(); await f.restart();
+  await assert.rejects(f.call({ ...send, scopeRevision: 2 }), /handoff_unavailable/);
+  await assert.rejects(f.call(review), /artifact_receipts_required/);
+  const announce = { ...src, trigger: undefined, senderId: undefined, runId: 'announce-test',
+    inputProvenance: { kind: 'inter_session', sourceTool: 'subagent_announce', sourceSessionKey: probe.task.childSessionKey } };
+  await f.runtime.beforeAgentRun({}, announce);
+  f.runtime.agentEnd({}, announce);
+  assert.equal((await f.runtime.reviewedReplySending({ kind: 'final', runId: announce.runId, payload: { mediaUrl: '/bad' } },
+    { ...announce, channelId: 'slack' }))?.cancel, true);
+  const first = await f.call(send);
+  assert.deepEqual(first.artifacts.map(a => a.status), ['delivered', 'unconfirmed']);
+  await assert.rejects(f.call(review), /artifact_receipts_required/);
+  await f.runtime.gatewayStop(); await f.restart();
+  visible = true;
+  const result = await f.call(send);
+  assert.equal(result.artifacts[1].receipt.thread, origin.threadId);
+  assert.deepEqual(calls, ['zh.jpg', 'en.jpg', 'share']);
+  await assert.rejects(f.call(review), /pr_evidence_required/);
+  const pr = { ...review, prUrl: url, prHead: 'a'.repeat(40), mergeable: true };
+  await assert.rejects(f.call({ ...pr, checks: 'unobserved' }), /pr_evidence_required/);
+  await assert.rejects(f.call({ ...pr, checks: 'passing', prHead: 'b'.repeat(40) }), /snapshot_unverified/);
+  assert.equal((await f.call({ ...pr, checks: 'passing' })).phase, 'complete');
+  assert.equal(reports.length, 1);
+  assert.match(reports[0], /zh.jpg ✓ F1.*en.jpg ✓ F2/);
 });

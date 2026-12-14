@@ -290,3 +290,10 @@ test('the apply script shares the gateway gh login with the worker over HTTPS wi
   assert.match(script, /worker-gh/, 'backs up and restores an existing worker gh copy');
   assert.doesNotMatch(script, /--show-token|gh auth token|cat [^\n]*hosts\.yml|NORI_GITHUB_TOKEN|\.env\.local/);
 });
+
+test('PR conflicts survive an opened PR and a superseded gateway-copy failure', () => {
+  const report = 'Opened https://github.com/example/demo/pull/1. CONFLICTING against main.\nGateway copy blocked: Permission denied';
+  assert.equal(classifyAcpOutcome({ status: 'succeeded', report }).category, 'environment');
+  assert.equal(classifyAcpOutcome({ status: 'succeeded', report, artifactsDelivered: true }).category, 'task');
+  assert.equal(classifyAcpOutcome({ status: 'succeeded', report: report + '\nCould not resolve host: github.com', artifactsDelivered: true }).category, 'environment');
+});

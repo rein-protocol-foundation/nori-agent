@@ -28,19 +28,25 @@ const text = value => typeof value === 'string' ? value : value == null ? '' : (
  *   fix and does not retry or take over the work.
  * task: the run fell short for a task-level reason; the parent corrects the assignment and re-dispatches.
  */
-export function classifyAcpOutcome({ status, terminalOutcome, report, error } = {}) {
+export function classifyAcpOutcome({ status, terminalOutcome, report, error, artifactsDelivered } = {}) {
   const body = [report, error].map(text).join('\n');
   const failedNatively = ['failed', 'timed_out', 'lost'].includes(status) || terminalOutcome === 'blocked';
-  const stopped = failedNatively || STOPPED.test(body);
+  // A failed copy to a suggested gateway path is incidental once every declared file has a receipt.
+  // Do not mask checkout, authentication or network failures elsewhere in the report.
+  const diagnosis = artifactsDelivered ? body.split('\n').filter(line =>
+    !/(?:gateway (?:copy|staging)|copy.{0,50}to .{0,20}\/home\/ubuntu)/i.test(line) ||
+    /github|checkout|git push|DNS/i.test(line)).join('\n') : body;
+  const unresolved = /\bCONFLICTING\b|merge conflicts? (?:with|against)|checks? (?:failed|failing)|failing tests?/i.test(diagnosis);
+  const stopped = failedNatively || STOPPED.test(diagnosis) || unresolved;
   // A run that opened a pull request and does not call itself blocked finished its deliverable.
-  if (!stopped || (DELIVERED.test(body) && !/\bblocked\b|阻塞/i.test(body) && !failedNatively)) return undefined;
-  const environment = ENVIRONMENT.filter(([, pattern]) => pattern.test(body));
+  if (!stopped || (!unresolved && DELIVERED.test(body) && !/\bblocked\b|阻塞/i.test(body) && !failedNatively)) return undefined;
+  const environment = ENVIRONMENT.filter(([, pattern]) => pattern.test(diagnosis));
   if (environment.length) return {
     category: 'environment', signals: environment.map(([signal]) => signal),
     administratorFix: environment.map(([, , fix]) => fix),
     next: 'Report the cause and the exact administrator fix in the original thread with review outcome=blocked. Do not retry, and do not do the repository work in this session.',
   };
-  if (failedNatively || TASK.test(body)) return {
+  if (failedNatively || unresolved || TASK.test(diagnosis)) return {
     category: 'task', signals: [failedNatively ? `native_${terminalOutcome === 'blocked' ? 'blocked' : status}` : 'task_report'],
     next: 'Report the cause in the original thread, then review outcome=continue with the corrected gaps and delegate one corrected assignment.',
   };

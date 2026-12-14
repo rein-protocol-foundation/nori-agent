@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## SA2 · December 13, 2026 (PST) · Development artifact handoff
+
+Codex verified a two-file synthetic handoff across TaskFlow, SQLite and native RunControl. Missing receipts, stale scope, a lost upload acknowledgement, restart, wrong bot or thread, and a mismatched PR head cannot establish completion. A delivered file survives reconciliation. Live two-file delivery and permission checks in an authorized Slack thread remain pending.
+
 ## R28 · December 13, 2026 (PST) · CMO research and skill access
 
 The pinned OpenClaw gateway exposed `read`, `web_search`, `web_fetch` and the editorial tool to the delegated synthetic Slack worker. The model found the advertised path in its prompt and read the skill and a nested reference from the synchronized session directory through a synthetic filesystem bridge. Main returned the saved draft in the original thread. A synthetic Querit configuration verified tool availability without external searches. Tests also covered repeat seeding, local edits, rejected links, blocked direct and wrapped tools, and the narrower offline job policy. Production SSH login succeeded but no CMO session tree existed. Live configuration and a fresh SSH read remain unverified.

@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## SA2 · December 13, 2026 (PST) · Development artifact handoff
+
+Codex added per-attempt output directories, Slack file receipts, announcement suppression and PR evidence checks. The local checkout lacked built SDK assets. Reran with the existing 2026.11.13 SDK build and Node 24.16.0. Focused tests and scaffold checks passed. Hosted checks and an authorized live two-file rehearsal remain pending. No manual deployment or Slack send.
+
 ## December 13, 2026 (PST) · R28 · CMO skill reads and web research
 
 Codex implemented workspace-only reads, web research and recursive skill seeding. The pinned gateway rejected adding core tools through the plugin's launch grant, so only the editorial tool uses that grant. The agent and sandbox policies supply the native tools. Planning gets web access and offline checks retain their narrower scope. Image generation stays disabled pending private, versioned review.
