@@ -1,3 +1,4 @@
+import { stageImages } from './images.mjs';
 import { recordModelCall, recordOutput } from './attribution.mjs';
 import { withStore } from './state.mjs';
 import { delegateText, replyLanguage } from './member-results.mjs';
@@ -59,7 +60,8 @@ export function validatePluginConfig(value) {
   const invalid = () => { throw new Error('Invalid CMO host configuration.'); };
   const slackMemberChannels = parseMemberChannels(value?.slackMemberChannels, invalid);
   const delegates = value?.delegates ?? [];
-  if ((value?.returnTimeoutMinutes !== undefined && (!Number.isSafeInteger(value.returnTimeoutMinutes) ||
+  if ((value?.imageProviderStore !== undefined && (!nonempty(value.imageProviderStore) || !isAbsolute(value.imageProviderStore))) ||
+      (value?.returnTimeoutMinutes !== undefined && (!Number.isSafeInteger(value.returnTimeoutMinutes) ||
       value.returnTimeoutMinutes < 1 || value.returnTimeoutMinutes > 1440)) || typeof value?.dbPath !== 'string' || typeof value.cronBindingsPath !== 'string' ||
       !isAbsolute(value.dbPath) || !isAbsolute(value.cronBindingsPath) ||
       value.dbPath === value.cronBindingsPath ||
@@ -148,7 +150,7 @@ const blockTool = blockReason => ({ block: true, blockReason });
 const blockRun = (reason, message) => ({ outcome: 'block', reason, message });
 
 export function createEditorialRuntime({
-  currentHostTools, currentConfig, runAction, warn, loadBindings = readCronBindings, now = Date.now, pause = delay,
+  currentHostTools, currentConfig, runAction, warn, media, loadBindings = readCronBindings, now = Date.now, pause = delay,
   getInvestigator = () => undefined, dispatchTrace, authorizeSlack = makeSlackAuthorization(), memberWorkerSandboxed = () => false, subagent, system, session,
 }) {
   const pending = new Map();
@@ -329,7 +331,7 @@ export function createEditorialRuntime({
           entry.source.sessionKey !== ctx.sessionKey || !request.includes(key)) continue;
       entry.consumed = true;
       if (!entry.notice && (entry.result.drafts?.length || entry.result.errorCode === 'draft_not_saved')) {
-        rememberMemberReply(ctx, lang => delegateText(entry.result, lang), entry.language);
+        rememberMemberReply(ctx, lang => delegateText(entry.result, lang), entry.language, entry.result.drafts, entry.source);
       }
       return { toolsAllow: [], prependContext:
         'Reply to the member in their language. Use the saved draft text and report what changed or is still missing. ' +
@@ -545,7 +547,7 @@ export function createEditorialRuntime({
   // thread so a second member or a concurrent task cannot inherit an editorial reply.
   const memberReplies = process[Symbol.for('rein.cmo.member-replies')] ??= new Map();
   const replyKey = (runId, sessionKey) => JSON.stringify([currentConfig()?.dbPath, runId, sessionKey]);
-  function rememberMemberReply(ctx, render, language) {
+  function rememberMemberReply(ctx, render, language, drafts, source) {
     const turn = slackTurns.get(ctx.runId);
     if (!language && turn && ctx.inputProvenance?.kind !== 'internal_system' && turn.source.sessionKey === ctx.sessionKey) {
       language = trustedIngress(turn.source)?.language;
@@ -555,8 +557,28 @@ export function createEditorialRuntime({
     const key = replyKey(ctx.runId, ctx.sessionKey);
     for (const [id, item] of memberReplies) if (item.expires <= now()) memberReplies.delete(id);
     if (memberReplies.size >= 2048) memberReplies.delete(memberReplies.keys().next().value);
-    memberReplies.set(key, { text, englishFallback: language ? undefined : render('en'), expires: now() + 30 * 60000 });
+    const images = drafts?.some(row => row.image && row.version === row.currentVersion)
+      ? { drafts, source: source ?? turn?.source, dbPath: currentConfig()?.dbPath } : undefined;
+    memberReplies.set(key, { text, images, englishFallback: language ? undefined : render('en'), expires: now() + 30 * 60000 });
     return text;
+  }
+
+  async function withImages({ dbPath, drafts, source }, replacement, ctx) {
+    if (!source || source.sessionKey !== ctx.sessionKey || ctx.accountId !== source.accountId ||
+        ctx.channelId !== 'slack' || !await recheckSlack(source) || currentConfig()?.dbPath !== dbPath) {
+      return { cancel: true };
+    }
+    try {
+      const mediaUrls = await stageImages(dbPath, drafts, media);
+      const current = withStore(dbPath, true, db => drafts.every(row => !row.image ||
+        row.version !== row.currentVersion ||
+        db.prepare('SELECT currentVersion FROM drafts WHERE id=?').get(row.id)?.currentVersion === row.version));
+      if (!current) return { payload: { text: '稿件已有更新，请查看队列里的最新版本。' } };
+      return { payload: { ...replacement.payload, mediaUrl: undefined, mediaUrls } };
+    } catch {
+      warn('CMO reviewed media could not be prepared.');
+      return { payload: { text: replacement.payload.text + '\n配图未能附上，请暂缓审批。' } };
+    }
   }
 
   function finalPayload(event, ctx) {
@@ -571,6 +593,7 @@ export function createEditorialRuntime({
         const english = item.englishFallback && replyLanguage(event.payload.text.split('\n')[0]) === 'en';
         replacement = { payload: { ...event.payload, text: english ? item.englishFallback : item.text } };
         memberReplies.delete(key);
+        if (item.images) return withImages(item.images, replacement, ctx);
       }
     }
     const record = foreground.get(event.runId);
@@ -726,7 +749,7 @@ export function createEditorialRuntime({
         await launchWorker(runId, deliverable === 'x_draft'
           ? (draftCount ? `Save ${draftCount} distinct drafts. ` : '') +
             'Save each requested item in order. For N standalone posts make N create_draft calls. Save a thread as one draft with posts, an article with title and body. ' +
-            'Keep only publishable copy in body. Use notes, alternatives and imageBrief for supporting material.\n' + assignment
+            'Keep only publishable copy in body. Use notes, alternatives and imageBrief for supporting material. For requested illustrations include imageBrief with generate=true on EACH create_draft. The host generates and reviews on save.\n' + assignment
           : assignment);
         rememberPending();
         if (!subagent?.waitForRun) return { ...receipt, status: 'accepted', followup: 'unavailable' };
@@ -951,6 +974,13 @@ export function createEditorialRuntime({
       origin: { runId: ctx.runId, initiator, coAuthor: 'CMO Nori' } } };
   }
 
+  function reserveImage(ctx) {
+    const run = runs.get(ctx.runId);
+    if (!run?.child?.source || run.sessionKey !== ctx.sessionKey) return false;
+    run.images = (run.images ?? 0) + 1;
+    return run.images <= Math.min(10, run.child.draftCount ?? 1);
+  }
+
   function editorialActionCompleted(ctx) {
     const run = runs.get(ctx.runId);
     if (run?.sessionKey === ctx.sessionKey) run.editorialActionCompleted = true;
@@ -995,6 +1025,6 @@ export function createEditorialRuntime({
 
   return {
     afterToolCall: (event, ctx) => trackTool(event, ctx, false), inputPrompt, beforeToolCall, subagentSpawned, beforeAgentRun, modelCallStarted, llmOutput, executionSettled, returnPrompt, replyDispatch, recoverReturns, finalPayload, messageSending, messageSent,
-    rememberMemberReply, editorialCaller, editorialActionCompleted, supervisorCaller, supervisorCandidate, slackSupervisorCandidate, delegateSlack,
+    rememberMemberReply, reserveImage, editorialCaller, editorialActionCompleted, supervisorCaller, supervisorCandidate, slackSupervisorCandidate, delegateSlack,
   };
 }

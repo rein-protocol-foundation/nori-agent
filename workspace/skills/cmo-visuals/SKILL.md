@@ -71,26 +71,26 @@ tiny desk reviewing a long scroll labelled with tool calls, one ear tilted in su
 background, plenty of empty space, no extra text, 1:1, 1080x1080.
 ```
 
-Generate two or three variants and pick the strongest one. Reject anything with garbled text, an
-off-model Nori, extra fingers or a drawn logo. Add text and the real logo afterwards when the
-editing route allows it, or describe the overlay in the brief.
+## Generating a reviewed draft image
 
-## How to get the image made
+Read the bundled `creative-project` skill when available and follow its review workflow. Choose the audience, one visual idea and a crop
+before writing the prompt. Give each post in a batch a distinct subject and a consistent palette.
+For news, prefer a text-free paper collage. Keep sensitive technical details out of the prompt.
 
-Use the first route that is available to you:
+When an image helps or the member requests one, include an independent `imageBrief` in each
+`create_draft` call. Set `generate` to true, include a self-contained `prompt`, `size` (16:9
+or 1:1) and a one-sentence `altText`. For Nori, include the exact avatar URL above in
+`references`. Only the repository avatar is passed as a reference. Leave the real Rein mark
+for the editor to place. For a request for a plan alone set `generate` to false.
 
-1. The `image_generate` tool, with review before delivery, using a Gemini image model and the
-   reference images above. Attach the chosen image to the draft.
-2. Ask Main to generate it with the local Codex image tool: hand over the final prompt, size,
-   reference images and alt text in the draft brief.
-3. If neither route is available, save the draft with the full image brief (prompt, size,
-   references, alt text, overlay text) so the owner can produce it.
+On a configured member assignment the host generates one private Gemini candidate per item,
+visually checks it and saves a new edition with the accepted image. Check the returned version
+and `image` field. If absent, the copy and brief are still saved. Tell Main the image is missing.
+Never duplicate the save. To replace art pass a new brief with the revised post on `update_draft`.
+To remove art pass null. Keep prompts and notes out of the body.
 
-Use the separate `imageBrief` object on create or update. Include `prompt`, `size`, `altText`,
-optional `overlayText` and `references` (an array of public HTTPS image URLs). Keep every part
-of the brief out of `body`. Explain the image decision in `notes`.
-
-Never publish or send an image anywhere yourself; images ride with the draft for owner approval.
+Main returns the saved copy and reviewed images together for owner approval. Never publish or
+send an image yourself. A successful visual check does not grant approval.
 
 ## References
 

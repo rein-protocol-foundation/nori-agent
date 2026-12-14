@@ -45,7 +45,11 @@ function savedCopy(row, language, number) {
   }
   if (row.notes) lines.push(en ? 'Notes' : '编辑说明', row.notes);
   const image = row.imageBrief;
-  if (image) {
+  if (row.image) {
+    lines.push(en ? 'Reviewed illustration · awaiting owner approval' : '配图已审，等待所有者确认图文', image?.altText);
+    if (linkMissingFrom(lines.join('\n'), row.sourceUrl)) lines.push(row.sourceUrl);
+  } else if (image) {
+    if (image.generate) lines.push(en ? 'No reviewed image is attached.' : '尚无通过审核的配图。');
     lines.push(en ? 'Image brief' : '配图方案', image.prompt, image.size);
     if (image.overlayText) lines.push(en ? 'Overlay text' : '图中文字', image.overlayText);
     if (image.altText) lines.push(en ? 'Alt text' : '替代文本', image.altText);

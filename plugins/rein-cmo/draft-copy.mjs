@@ -19,12 +19,16 @@ function list(value, name, validate) {
 }
 
 function imageBrief(value) {
-  const fields = ['prompt', 'size', 'overlayText', 'altText', 'references'];
+  const fields = ['prompt', 'size', 'overlayText', 'altText', 'references', 'generate'];
   requireValue(value && typeof value === 'object' && Object.keys(value).every(key => fields.includes(key)),
     'invalid_input', 'Invalid imageBrief fields');
   const brief = { prompt: text(value.prompt, 'prompt', 2000) };
   for (const key of ['size', 'overlayText', 'altText']) {
     if (value[key] != null) brief[key] = text(value[key], key);
+  }
+  if (value.generate != null) {
+    requireValue(typeof value.generate === 'boolean', 'invalid_input');
+    brief.generate = value.generate;
   }
   if (value.references != null) brief.references = list(value.references, 'references', url => httpsUrl(url, 'reference'));
   return brief;

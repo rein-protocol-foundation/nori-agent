@@ -19,6 +19,9 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
   Count a whole thread or Article as one draft. Preserve the order of thread posts and Article titles.
 - Reply with every saved body in order, preserving credits. Separate bios, ranked alternatives,
   notes and image briefs from post copy. Never append a duplicate link.
+- Preserve explicit image requests in the delegation. CMO generates reviewed images on save.
+  The final Slack reply carries the files automatically. Never send a second copy or call a
+  separate image tool. A brief alone means there is no reviewed file.
 - Keep internal references private unless asked.
 - Never claim a draft, queue change or publication happened without the tool's result.
 

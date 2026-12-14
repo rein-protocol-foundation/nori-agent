@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 13, 2026 (PST) · Reviewed CMO media
+
+Codex verified 12 Firecrawl results and three fetches in the delegated transcript from 18:28 PST. Main supplied the topic. Isolated native Gemini generation and visual review returned a JPEG. Synthetic coverage includes failed review, stale editions, digest mismatch, approval invalidation and delayed Slack payloads. Hosted integration and a private Slack image receipt are pending.
+
 ## R28 · December 13, 2026 (PST) · CMO draft batches and sandbox search
 
 Synthetic CMO tests exercise three ordered posts, per-item attribution, duplicate retries, incomplete batches, link handling, weighted copy limits, profile-only status and versioned supporting material. Batches resume after zero, one or two initial saves. A single supplemental save cannot satisfy a three-item request. Synthetic checks cover a 25,000-character Article, ordered thread posts, per-post weights, edits, Main replies and rejection by the single-post publisher. The pinned host runtime selected bundled Firecrawl with a synthetic configuration and stopped before the network request. Its SDK resolved the configured search SecretRef to a nonempty value. These checks establish neither provider account validity nor successful live search. The native gateway fixture now requires the scoped tool and a two-item reply with a bio, alternatives and an image brief.

@@ -1,3 +1,4 @@
+import { readImage, saveImage } from './images.mjs';
 import { draftCopy } from './draft-copy.mjs';
 import { draftCredits } from './attribution.mjs';
 import { randomUUID } from 'node:crypto';
@@ -86,7 +87,7 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   const { accountId, pauseReason } = settings(db);
   if (pauseReason) return 'paused';
   if (!accountId) return 'connection_pending';
-  if (draft.kind !== 'original') return 'manual_publish';
+  if (draft.image || draft.kind !== 'original') return 'manual_publish';
   if (draft.scheduledAt && draft.scheduledAt > at) return 'scheduled';
   return 'ready_to_publish';
 }
@@ -134,7 +135,7 @@ export function expectedDraft(db, args) {
   return draft;
 }
 
-export function editDraft(db, args, actor, at, correction = false, origin) {
+export function editDraft(db, args, actor, at, correction = false, origin, reviewedImage) {
   const draft = expectedDraft(db, args);
   requireValue(['kind', 'accountId', 'parentPostId'].every(field => !Object.hasOwn(args, field)),
     'immutable_draft_origin', 'Draft kind and parent are fixed');
@@ -144,6 +145,12 @@ export function editDraft(db, args, actor, at, correction = false, origin) {
   const edition = { ...editFields(args, draft, at), ...(origin ? { origin } : {}) };
   requireValue(correction || !draft.sensitive || edition.sensitive, 'sensitive_review');
   const version = draft.version + 1;
+  if (reviewedImage) {
+    requireValue(draft.actor === actor && !draft.approvedVersion && draft.imageBrief && !draft.image, 'stale_image');
+    edition.image = saveImage(db, draft.id, version, reviewedImage);
+  } else if (draft.image && !Object.hasOwn(args, 'imageBrief')) {
+    edition.image = saveImage(db, draft.id, version, readImage(db, draft));
+  }
   saveVersion(db, draft.id, version, edition, actor, reason, at);
   db.prepare('UPDATE drafts SET currentVersion = ?, approvedVersion = NULL, updatedAt = ? WHERE id = ?')
     .run(version, at, draft.id);
@@ -157,6 +164,7 @@ export function approveDraft(db, args, actor, at) {
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
   requireValue(['ready_to_publish', 'scheduled', 'manual_publish', 'profile_copy', 'connection_pending', 'paused'].includes(state),
     state, 'Draft is ineligible for approval');
+  if (draft.image) readImage(db, draft);
   db.prepare('UPDATE drafts SET approvedVersion = ?, updatedAt = ? WHERE id = ?').run(draft.version, at, draft.id);
   audit(db, 'approve_draft', actor, at, reason, draft.id, draft.version);
   return viewDraft(db, draft.id, at);

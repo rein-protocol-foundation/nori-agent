@@ -22,7 +22,9 @@ verify three different saves before reporting completion. Use `kind: bio` only f
 (up to 160 characters). For posts and replies allow 280 weighted characters. `body` contains
 only the exact copy. Keep ranked alternate versions in `alternatives` (strings), editorial
 context in `notes` and visual instructions in `imageBrief`. On `update_draft` omit fields to
-preserve them or pass null to clear optional metadata.
+preserve them or pass null to clear optional metadata. Keep notes to one short sentence about
+the angle. Leave out exploit instructions, credential details and other sensitive specifics
+silently. Never add a redaction marker, apology or an explanation of what you left out.
 
 Count each Article or whole thread as one draft. For `kind: article`, supply a single-line
 `title` of up to 100 characters and a `body` of up to 25,000 characters including headings.
