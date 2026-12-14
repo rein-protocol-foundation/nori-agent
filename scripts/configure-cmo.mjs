@@ -16,7 +16,10 @@ const distinct = (left, right) => {
 
 // Skills CMO Nori loads from its own workspace. Brand and format guidance live in
 // skills so the workspace AGENTS.md stays short.
-export const CMO_SKILLS = ['cmo-editorial', 'cmo-brand-voice', 'cmo-positioning', 'cmo-x-formats', 'cmo-prepublish-checklist'];
+export const CMO_SKILLS = [
+  'cmo-editorial', 'cmo-positioning', 'cmo-brand-voice', 'cmo-x-playbook',
+  'cmo-trend-jacking', 'cmo-visuals', 'cmo-humanizer',
+];
 
 function appendUnique(values, value) {
   return values?.includes(value) ? [...values] : [...(values ?? []), value];

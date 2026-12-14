@@ -4,6 +4,16 @@
 
 Codex added per-attempt output directories, Slack file receipts, announcement suppression and PR evidence checks. The local checkout lacked built SDK assets. Reran with the existing 2026.11.13 SDK build and Node 24.16.0. Focused tests and scaffold checks passed. Hosted checks and an authorized live two-file rehearsal remain pending. No manual deployment or Slack send.
 
+Definite refusals and failures before transmission allow a retry. Ambiguous outcomes remain lookup-only.
+
+## December 13, 2026 (PST) · CMO Nori rewritten as a growth marketer
+
+Claude Opus 5.5, for the supervisor thread. The owner judged the first CMO workspace unusable: it hedged, called Nori's site scenarios "illustrative", framed Rein as "people accountable" and asked for restraint where a marketer needs conviction. Production also showed why CMO drafts were thin: the CMO workspace still had OpenClaw's template SOUL.md, and its tool policy (`rein_cmo_editorial` only) means it cannot open its skill files or search the web. PR #433 added the read and web tools; image generation is still to come.
+
+This change rewrites AGENTS.md and SOUL.md and replaces the skills with seven: `cmo-editorial`, `cmo-positioning`, `cmo-brand-voice`, `cmo-x-playbook`, `cmo-trend-jacking`, `cmo-visuals` and `cmo-humanizer`. `cmo-x-formats` and `cmo-prepublish-checklist` are retired. The X ranking mechanics, hook and format patterns, image workflow and AI-tell lists adapt coreyhaines31/marketingskills (commit `64d38bd`) and blader/humanizer v5.0.0 (commit `a7d8ee0`), both MIT; `workspace/skills/THIRD-PARTY-NOTICES.md` carries their licenses. Owner decisions recorded in the skills: Rein uses AI agents to make AI agents safe at runtime (transparency, stability, controllability, capability); Nori is Rein's open-source operations super agent across every nonprofit function; Rein is a US-registered nonprofit and actively seeks partners and funders, who may be named; English by default with Chinese posts allowed; emoji and hashtags encouraged; no X Premium, so 280-character posts, unnumbered threads and Articles; the Foundation account is the only account; images may use the Nori avatar and Rein mark and are attached when they help.
+
+nori.rein-protocol.org is the public product website (served by Vercel). The admin dashboard is https://nori-admin.rein-protocol.org/. README, README-zh, the repository development reference and both dashboard guides now say so. The repository AGENTS.md now says development and fix PRs merge automatically once required checks pass, without waiting for owner approval.
+
 ## December 13, 2026 (PST) · R28 · CMO skill reads and web research
 
 Codex implemented workspace-only reads, web research and recursive skill seeding. The pinned gateway rejected adding core tools through the plugin's launch grant, so only the editorial tool uses that grant. The agent and sandbox policies supply the native tools. Planning gets web access and offline checks retain their narrower scope. Image generation stays disabled pending private, versioned review.
@@ -1070,6 +1080,7 @@ Checks (02:43–02:53 PST, OpenClaw v2026.11.13 build of the pinned submodule, N
 - `pnpm verify:slack-task-loop` still fails on 11.13 (#319 item 2, separate PR). Its CI step keeps `continue-on-error`.
 
 Remaining: deploy and run a real Slack acceptance with a second message during an active run; #319 item 2.
+
 ## November 30, 2026 (PST) · Channel sessions stop exploring the host
 
 #310 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #312 was merged as `85fd828` at 03:26 PST on December 1 and deployed in main `b83c323` at 03:29 PST; see the [acceptance evidence](acceptance-evidence.md#channel-read-boundary--december-1-2026).
@@ -1198,6 +1209,7 @@ Checks (21:33 PST, against built upstream `4a11f89e`):
 - `pnpm verify:plugin`, `pnpm verify:slack-task-loop`, `pnpm verify:director-acp` and `node scripts/verify-acp-settlement.mjs` passed on the real pinned gateway.
 
 Remaining: PR-2 adds the plugin-owned sqlite FlowStore with a one-time import of native `flow_runs`, then live cutover and acceptance on 2026.9.5. The cancellation downgrade agreed by the owner (stop intent recorded, the model calls native `subagents cancel <runId>`) comes with the native RunControl backend.
+
 ## November 30, 2026 (PST) · Restart wake token burn
 
 #282 (tracking #265), owner Claude Opus 5.5. **Restart wake burn fixed and verified; one acceptance item moved to #296.** Each gateway restart was re-waking stale Slack sessions at about 390k prompt tokens per turn: 41.15M wake tokens on November 30 UTC. There were two causes:
@@ -1960,6 +1972,7 @@ unverified-delivery observation above; M2 product limitations and live acceptanc
 Remote CI/review remain pending. No PR merge into main or deployment is authorized.
 After synchronization, the full suite passes: 1396 total / 1392 passed / 4 conditional skips /
 0 failures; scaffold and staged diff checks pass. This regression does not establish M2 live acceptance.
+
 ## 2026-11-14 — #58 authorized live restart observation
 
 Owner: Codex. Partial observation, not acceptance. Real Slack A/B tasks and OCI restart on
@@ -2026,6 +2039,7 @@ retention value was selected. Final parent checks are appended to the evidence r
 Next: review the minimal supported storage and per-event reply contracts, then continue #58.
 No vendor source changes, sidecar history platform, custom scheduler, push, PR, remote merge,
 deployment, real sends or M3 work. A local diagnostic commit is the handoff, not completion of #58.
+
 ## 2026-11-13 — SA-OBS-02 zero-usage failure accounting
 
 Owner: Codex. DEPLOYED / LIVE PREVIEW VERIFIED. Per operator instruction, identified-model failed

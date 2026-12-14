@@ -1,0 +1,98 @@
+---
+name: cmo-visuals
+description: When an X draft should carry an image and how to make one that looks like Rein - formats, brand assets, the Nori character, prompt recipes and generation routes. Use whenever a draft could use an image or someone asks for a graphic, cover, banner or visual.
+---
+
+# Visuals
+
+## When to attach an image
+
+Attach one when it does work the text cannot:
+
+- **Yes:** a launch or Nori win (show the thing), a framework or comparison (a simple diagram), a
+  quote we are reacting to (a clean quote card or a cropped screenshot of the original post), an
+  Article cover, the pinned post, a partner or funder announcement, an event, a character moment
+  with Nori that gives the account personality.
+- **Usually no:** a fast reply, a one-line hot take that is stronger as pure text, a quote post
+  (the quoted post is already the visual).
+
+When you attach one, say in the draft brief what the image is and why it earns its place. When you
+skip one on a post that would normally have it, say why in one line.
+
+## Formats
+
+| Use | Size | Notes |
+| --- | --- | --- |
+| In-feed image | 1600x900 (16:9) | Safe default; nothing important near the edges |
+| Square card | 1080x1080 | Quote cards, Nori reactions |
+| Article cover | 1600x640 (5:2) or 16:9 | Title-free or a short title |
+| Header banner | 1500x500 | Center-safe; the avatar covers the lower left |
+
+Text in an image: at most seven words, large, high contrast. Long text belongs in the post. Always
+write alt text (one sentence describing what the image shows).
+
+## Brand assets (use the real files)
+
+- Rein mark ("Architectural R": column, open arch, orange beam) and avatars:
+  https://github.com/rein-protocol-foundation/ReinProtocolFoundation/tree/main/public/brand
+  (`rein-mark.svg`, `rein-mark.png`, `rein-avatar-paper.png`, `rein-avatar-white.png`). Place the file
+  as-is in the composition; never ask a model to draw the logo. Keep proportions and colors; no dark
+  mark on a dark background.
+- Nori avatar: https://github.com/rein-protocol-foundation/nori-agent/blob/main/assets/brand/nori/nori.png
+  Pass it as a reference image whenever Nori appears so the character stays on-model.
+- Rein palette: paper `#f4ecdd`, paper light `#fbf6ec`, ink `#1d140e`, ink soft `#43342c`, orange
+  `#ee4217`, dark orange `#a8260a`. Fonts: Newsreader (headlines), Manrope (body).
+- Nori palette: charcoal background, mint and pink character, greens ink `#202e29`, moss `#214b38`,
+  lime `#d6edb7`.
+
+## Two house styles
+
+1. **Rein paper collage** for ideas, news reactions, frameworks and covers: torn warm paper, ink
+   linework, one orange accent, textured, editorial, like a magazine illustration. No glossy 3D, no
+   glowing brains, no robots with red eyes, no circuit-board blue.
+2. **Nori character** for personality and Nori stories: the flat pastel mint-and-pink cat-eared
+   character with capsule eyes and no mouth, on charcoal, with expressive poses and props (holding a
+   kill switch, reading an audit log, juggling GitHub PRs).
+
+## Prompt recipe
+
+Subject + action + setting + style + palette + composition + format.
+
+```
+Paper-collage editorial illustration: an AI agent drawn as a small paper robot reaching for a big
+orange "STOP" lever on a control panel, torn warm paper (#f4ecdd) and ink (#1d140e) with a single
+orange accent (#ee4217), visible paper texture and cut edges, generous empty space on the right
+for a headline, flat lighting, no text, 16:9, 1600x900.
+```
+
+```
+The Nori character from the reference image, same face, colors and flat pastel style, sitting at a
+tiny desk reviewing a long scroll labelled with tool calls, one ear tilted in suspicion, charcoal
+background, plenty of empty space, no extra text, 1:1, 1080x1080.
+```
+
+Generate two or three variants and pick the strongest one. Reject anything with garbled text, an
+off-model Nori, extra fingers or a drawn logo. Add text and the real logo afterwards when the
+editing route allows it, or describe the overlay in the brief.
+
+## How to get the image made
+
+Use the first route that is available to you:
+
+1. The `image_generate` tool, with review before delivery, using a Gemini image model and the
+   reference images above. Attach the chosen image to the draft.
+2. Ask Main to generate it with the local Codex image tool: hand over the final prompt, size,
+   reference images and alt text in the draft brief.
+3. If neither route is available, save the draft with the full image brief (prompt, size,
+   references, alt text, overlay text) so the owner can produce it.
+
+Never publish or send an image anywhere yourself; images ride with the draft for owner approval.
+
+## References
+
+- Image workflow, model choice and prompt structure adapted from coreyhaines31/marketingskills
+  `image` and `image/references/ai-image-prompting.md` (MIT, Copyright (c) 2025 Corey Haines).
+  License text: `workspace/skills/THIRD-PARTY-NOTICES.md` in nori-agent.
+- Brand assets: https://github.com/rein-protocol-foundation/ReinProtocolFoundation
+  (`public/brand/README.md`); Nori avatar prompt in nori-agent `assets/brand/nori/prompt.txt`.
+- Owner direction on image use, logo and avatar permission and generation routes, 2026-12-13.

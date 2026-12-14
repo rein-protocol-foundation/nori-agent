@@ -105,6 +105,13 @@ export async function deliverArtifacts({ state, attempt, rootDir, readFileWithin
   }
 }
 
+// Slack may have accepted the message before reporting one of these.
+const uncertain = new Set(['fatal_error', 'internal_error', 'service_unavailable', 'request_timeout']);
+export function definiteSlackRefusal(response) {
+  return response?.ok === false && typeof response.error === 'string' && response.error.trim().length > 0 &&
+    !uncertain.has(response.error);
+}
+
 export function slackFileTransport(api, fetchImpl, workspaceId) {
   return {
     async stageFile({ name, buffer }) {
@@ -125,12 +132,16 @@ export function slackFileTransport(api, fetchImpl, workspaceId) {
       return slot.file_id;
     },
     async shareFiles({ channelId, thread, files }) {
-      const response = await api('files.completeUploadExternal', {
-        channel_id: channelId, ...(thread ? { thread_ts: thread } : {}),
-        files: JSON.stringify(files.map(file => ({ id: file.fileId, title: file.name }))),
-      });
-      if (response.ok === false && ['channel_not_found', 'not_in_channel', 'missing_scope', 'thread_not_found', 'ratelimited'].includes(response.error))
-        return { rejected: response.error };
+      try {
+        const response = await api('files.completeUploadExternal', {
+          channel_id: channelId, ...(thread ? { thread_ts: thread } : {}),
+          files: JSON.stringify(files.map(file => ({ id: file.fileId, title: file.name }))),
+        });
+        if (definiteSlackRefusal(response)) return { rejected: response.error };
+      } catch (error) {
+        if (error?.unsent) return { rejected: error.message };
+        throw error;
+      }
     },
   };
 }
