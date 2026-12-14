@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+## December 13, 2026 (PST) · R28 · CMO skill reads and web research
+
+Codex implemented workspace-only reads, web research and recursive skill seeding. The pinned gateway rejected adding core tools through the plugin's launch grant, so only the editorial tool uses that grant. The agent and sandbox policies supply the native tools. Planning gets web access and offline checks retain their narrower scope. Image generation stays disabled pending private, versioned review.
+
+Local CMO tests passed 72 with one Linux root-only test skipped. The scaffold check and native CMO verifier passed using an isolated npm runtime matching the pinned commit. Production inspection was read-only. The updater preserves the private profile. Apply the [upgrade procedure](../reference/cmo-nori-runtime.md) under operator authorization and verify a fresh SSH session before live acceptance.
+
 ## December 13, 2026 (PST) · CMO writes for X only, in the Foundation's voice
 
 Claude Opus 5.5, for the supervisor thread. X is the Foundation's only social platform, so every CMO draft is now an X draft. The platform-confirmation gate is gone: no draft reaches `platform_confirmation_required`, Main no longer asks the owner which platform a draft is for, and the `prepare_platform_confirmation` and `confirm_platform` actions are retired. A request for another platform uses the new `unsupported_platform` deliverable, which replies that only X is supported for now and starts no CMO run. The owner still approves every edition before publication, and an edit still clears that approval. Drafts that were waiting for a platform choice publish once approved, with no migration required. For the audit trail the supervisor can run `scripts/cmo-mark-drafts-x.mjs` once after deployment. It previews by default, writes one `x_only_platform` audit row per edition with `--apply`, and does nothing on a second run. It has not been run in production.

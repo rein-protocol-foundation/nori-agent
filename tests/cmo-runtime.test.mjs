@@ -91,7 +91,7 @@ test('config merges native entries and refuses an existing unrelated agent or wo
   const config = hostConfig(settings);
   assert.equal(config.agents.entries.main.subagents.requireAgentId, true);
   assert.deepEqual(config.agents.entries.main.subagents.allowAgents, ['editor', CMO_ID]);
-  assert.deepEqual(config.agents.entries[CMO_ID].tools.allow, [EDITORIAL_TOOL]);
+  assert.deepEqual(config.agents.entries[CMO_ID].tools.allow, [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch']);
   assert.deepEqual(config.agents.entries.editor.tools.alsoAllow, [SUPERVISOR_TOOL]);
   assert.deepEqual(config.plugins.allow, ['slack', PLUGIN_ID]);
   assert.equal(config.plugins.entries.slack.enabled, true);
@@ -100,6 +100,28 @@ test('config merges native entries and refuses an existing unrelated agent or wo
   assert.throws(() => configureCmo({ agents: { defaults: { workspace: settings.workspace } } }, settings), /separate/);
   assert.throws(() => configureCmo({ agents: { list: [] } }, settings), /legacy/);
   assert.throws(() => configureCmo({ agents: { entries: { [CMO_ID]: { name: 'Other existing agent' } } } }, settings), /conflicts/);
+});
+
+test('CMO allows workspace reads and research but cannot send, generate images or change files', t => {
+  const config = hostConfig(fixture(t));
+  const { tools, subagents } = config.agents.entries[CMO_ID];
+  assert.deepEqual(tools.fs, { workspaceOnly: true });
+  assert.deepEqual(tools.sandbox.tools.allow, tools.allow);
+  assert.deepEqual(tools.agentToAgent.send, []);
+  assert.deepEqual(subagents.allowAgents, []);
+  assert.equal(tools.elevated.enabled, false);
+  assert.equal(tools.codeMode.enabled, false);
+  const check = register(config).hooks.get('before_tool_call');
+  const ctx = { agentId: CMO_ID };
+  for (const toolName of [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch']) {
+    assert.equal(check({ toolName }, ctx), undefined);
+    assert.equal(check({ toolName: 'tool_call', params: { id: toolName } }, ctx), undefined);
+  }
+  for (const toolName of ['exec', 'write', 'edit', 'image_generate', 'sessions_send', 'sessions_spawn',
+    'message', 'browser', 'apply_patch', DELEGATE_TOOL, SUPERVISOR_TOOL, 'plugin:other:read']) {
+    assert.equal(check({ toolName }, ctx).block, true);
+    assert.equal(check({ toolName: 'dispatch_action', params: { id: toolName } }, ctx).block, true);
+  }
 });
 
 test('installer preserves native declaration identity, delivery restrictions and disabled defaults', async t => {
@@ -116,7 +138,8 @@ test('installer preserves native declaration identity, delivery restrictions and
     assert.equal(request.agentId, CMO_ID);
     assert.equal(request.sessionTarget, 'isolated');
     assert.deepEqual(request.delivery, { mode: 'none' });
-    assert.deepEqual(request.payload.toolsAllow, [EDITORIAL_TOOL]);
+    assert.deepEqual(request.payload.toolsAllow, request.declarationKey === 'cmo-nori-planning' ?
+      [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch'] : [EDITORIAL_TOOL, 'read']);
   }
   assert.ok(cron.requests.slice(5).every(request => !Object.hasOwn(request, 'enabled')));
 });
@@ -353,7 +376,7 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
   assert.equal(upgraded.channels.slack.accounts.operations.channels[memberChannel.channelId].systemPrompt,
     'Keep this channel guidance.\n\n' + channels[memberChannel.channelId].systemPrompt);
   assert.deepEqual(configureCmo(upgraded, settings), upgraded);
-  assert.deepEqual(config.agents.entries[CMO_ID].tools.sandbox.tools.allow, [EDITORIAL_TOOL]);
+  assert.deepEqual(config.agents.entries[CMO_ID].tools.sandbox.tools.allow, [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch']);
   assert.deepEqual(configureCmo(config, settings), config);
   assert.deepEqual(config.agents.entries.main.subagents.allowAgents, ['editor']);
   assert.deepEqual(config.agents.entries[CMO_ID].sandbox, {

@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } from '../plugins/rein-cmo/runtime.mjs';
+import { CMO_ID, CMO_TOOLS, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } from '../plugins/rein-cmo/runtime.mjs';
 import { configureCmo, seedCmoWorkspace } from './configure-cmo.mjs';
 import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
@@ -87,6 +87,7 @@ const config = configureCmo({
       },
     },
   },
+  tools: { web: { search: { enabled: true, provider: 'querit' }, fetch: { enabled: true } } },
   commands: { ownerAllowFrom: ['slack:UFIXTURE1'] },
   channels: { slack: { enabled: true, channels: { '*': { tools: { allow: ['automations'] } } } } },
   bindings: [{ agentId: 'main', match: { channel: 'slack' } }],
@@ -95,10 +96,11 @@ const config = configureCmo({
     auth: { mode: 'token', token: 'synthetic-cmo-native-probe-token' },
   },
   plugins: {
-    allow: [PLUGIN_ID, 'openai', 'cmo-native-channel'], slots: { memory: 'none' },
-    load: { paths: [channel] },
+    allow: [PLUGIN_ID, 'rein-querit-search', 'openai', 'cmo-native-channel'], slots: { memory: 'none' },
+    load: { paths: [channel, join(root, 'plugins', 'rein-querit-search')] },
     entries: {
       slack: { enabled: false },
+      'rein-querit-search': { enabled: true, config: { webSearch: { apiKey: 'synthetic-querit-key' } } },
       'cmo-native-channel': { enabled: true, hooks: { allowConversationAccess: true } },
     },
   },
@@ -148,6 +150,9 @@ try {
     configSchema: { type: 'object', properties: {}, additionalProperties: false },
   }));
   await seedCmoWorkspace(settings.workspace);
+  const references = join(settings.workspace, 'skills', 'cmo-editorial', 'references');
+  mkdirSync(references, { recursive: true });
+  writeFileSync(join(references, 'native-probe.md'), 'CMO_SYNTHETIC_REFERENCE');
   writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
 
   const report = command(['plugins', 'inspect', PLUGIN_ID, '--runtime', '--json']);
@@ -174,8 +179,8 @@ try {
   const session = rpc('sessions.create', { agentId: CMO_ID, key: `agent:${CMO_ID}:main`, label: 'CMO catalog probe' });
   const inventory = rpc('tools.effective', { agentId: CMO_ID, sessionKey: session.key });
   const names = inventory.groups.flatMap(group => group.tools.map(tool => tool.id));
-  assert.ok(names.includes(EDITORIAL_TOOL), `Native effective editorial tool missing: ${names.join(', ')}`);
-  for (const denied of [SUPERVISOR_TOOL, 'exec', 'read', 'write', 'message', 'sessions_spawn']) {
+  for (const tool of CMO_TOOLS) assert.ok(names.includes(tool), `Native tool ${tool} missing: ${names.join(', ')}`);
+  for (const denied of [SUPERVISOR_TOOL, 'exec', 'image_generate', 'write', 'edit', 'message', 'sessions_spawn', 'sessions_send']) {
     assert.ok(!names.includes(denied), `${denied} should be absent from the CMO agent`);
   }
   const bindings = await installCmoCron(config, spec => rpc('cron.add', spec));
@@ -201,6 +206,9 @@ try {
   const [receipt] = evidence.receipts;
   assert.match(receipt.childSessionKey, /^agent:cmo-nori:subagent:/);
   assert.ok(evidence.sandboxSessions.includes(receipt.childSessionKey), 'The delegated CMO run did not provision its native sandbox.');
+  const worker = rpc('tools.effective', { agentId: CMO_ID, sessionKey: receipt.childSessionKey });
+  const workerTools = worker.groups.flatMap(group => group.tools.map(tool => tool.id));
+  for (const tool of CMO_TOOLS) assert.ok(workerTools.includes(tool), `Delegated CMO missing ${tool}`);
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
   const credits = '发起人：<@UMEMBER01>；共同作者：CMO Nori；使用模型：' + model;
@@ -305,7 +313,7 @@ try {
   const otherPlatform = evidence.replies.find(reply => reply.threadId === '1000.008');
   assert.match(otherPlatform?.text ?? '', /目前只支持 X/, 'A request for another platform is answered with the X-only reply.');
   assert.equal(readStatus(settings.dbPath).drafts.length, 2, 'The unsupported platform request starts no editorial run.');
-  console.log('Verified one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, X-only drafting with owner review, the unsupported-platform reply, and usage.');
+  console.log('Verified skill and reference reads, web tool availability, one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, X-only drafting with owner review, the unsupported-platform reply, and usage.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);
   throw error;

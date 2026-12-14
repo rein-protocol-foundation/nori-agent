@@ -12,6 +12,7 @@ import { makeSlackAuthorization, normalizeSlackSource, parseMemberChannels, same
 export const CMO_ID = 'cmo-nori';
 export const PLUGIN_ID = 'rein-cmo';
 export const EDITORIAL_TOOL = 'rein_cmo_editorial';
+export const CMO_TOOLS = Object.freeze([EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch']);
 export const SUPERVISOR_TOOL = 'rein_cmo_supervise';
 export const DELEGATE_TOOL = 'rein_cmo_delegate';
 
@@ -281,8 +282,9 @@ export function createEditorialRuntime({
   function beforeToolCall(event, ctx) {
     trackTool(event, ctx, true);
     const safeToolGateway = event.toolName === 'tool_search' ||
-      (['dispatch_action', 'tool_call', 'tool_describe'].includes(event.toolName) && [EDITORIAL_TOOL, `plugin:${PLUGIN_ID}:${EDITORIAL_TOOL}`].includes(event.params?.id));
-    if (ctx.agentId === CMO_ID && event.toolName !== EDITORIAL_TOOL && !safeToolGateway) {
+      (['dispatch_action', 'tool_call', 'tool_describe'].includes(event.toolName) &&
+        (CMO_TOOLS.includes(event.params?.id) || event.params?.id === `plugin:${PLUGIN_ID}:${EDITORIAL_TOOL}`));
+    if (ctx.agentId === CMO_ID && !CMO_TOOLS.includes(event.toolName) && !safeToolGateway) {
       return blockTool('This action is outside the CMO editorial tools.');
     }
     if (event.toolName !== 'sessions_spawn' ||
