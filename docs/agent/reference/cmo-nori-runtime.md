@@ -40,7 +40,7 @@ OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 ### 升级已有工作区
 
 1. 合并后的自动更新会保留私有配置和工作区。先备份两者，核对设置文件中的模型和沙箱仍与线上一致，再用上面的命令重新生成、校验候选配置。保留原频道的其他提示和工具权限。
-2. 生成候选配置时就会补齐私有工作区。按 `scripts/configure-cmo.mjs` 的 `CMO_SKILLS` 清单逐个核对完整目录（含 `references/` 等子目录）。已有文件一律保留。对比仓库里的 AGENTS.md、SOUL.md、SKILL.md 和引用文件，手动合入更新并保留本地定制。不要用符号链接指向工作区外的文件。
+2. 生成候选配置时就会补齐私有工作区。按 `scripts/configure-cmo.mjs` 的 `CMO_SKILLS` 清单逐个核对完整目录（含 `references/` 等子目录）。已有文件一律保留。删除已停用的 cmo-x-formats 和 cmo-prepublish-checklist 目录。对比仓库里的 AGENTS.md、SOUL.md、SKILL.md 和引用文件，手动合入更新并保留本地定制。不要用符号链接指向工作区外的文件。
 3. 核对 CMO 的 `tools.allow` 和 `tools.sandbox.tools.allow` 都只含 `rein_cmo_editorial`、`read`、`web_search`、`web_fetch`，且 `tools.fs.workspaceOnly=true`。确认宿主启用了搜索提供方和网页抓取。CMO 无权执行命令、写文件、生成图片、跨会话发送或发布。委派时 `toolsAlsoAllow` 只能追加插件自己的编辑工具。
 4. 获准应用配置后，在新委派会话中按技能目录给出的路径读取 SKILL.md 和一份已有的引用文件。SSH 后端首次访问时才把会话工作区上传到 `<ssh.workspaceRoot>/<运行目录>/workspace/`，目录中的技能位于 `skills/<技能名>/`。以 SSH 目标账号对实际路径执行 `test -r`，核对读取结果。只读会话的旧副本不会自动刷新，升级后用新会话验收。不要把网关私有路径当成沙箱路径。
 
