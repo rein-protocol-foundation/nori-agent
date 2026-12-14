@@ -581,7 +581,7 @@ export function createEditorialRuntime({
     }
   }
 
-  function finalPayload(event, ctx) {
+  async function finalPayload(event, ctx) {
     const runId = event.runId ?? ctx.runId;
     const sessionKey = event.sessionKey ?? ctx.sessionKey;
     let replacement;
@@ -593,7 +593,10 @@ export function createEditorialRuntime({
         const english = item.englishFallback && replyLanguage(event.payload.text.split('\n')[0]) === 'en';
         replacement = { payload: { ...event.payload, text: english ? item.englishFallback : item.text } };
         memberReplies.delete(key);
-        if (item.images) return withImages(item.images, replacement, ctx);
+        if (item.images) {
+          replacement = await withImages(item.images, replacement, ctx);
+          if (replacement.cancel) return replacement;
+        }
       }
     }
     const record = foreground.get(event.runId);
