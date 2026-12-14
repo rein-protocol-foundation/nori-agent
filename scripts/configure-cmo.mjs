@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
+  CMO_ID, CMO_TOOLS, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
@@ -119,10 +119,11 @@ export function configureCmo(original, {
     ...(cmoSandbox ? { sandbox: cmoSandbox } : {}),
     subagents: { allowAgents: [] },
     tools: {
-      allow: [EDITORIAL_TOOL],
+      allow: [...CMO_TOOLS],
+      fs: { workspaceOnly: true },
       elevated: { enabled: false },
       codeMode: { enabled: false },
-      ...(memberAgents.length ? { sandbox: { tools: { allow: [EDITORIAL_TOOL] } } } : {}),
+      sandbox: { tools: { allow: [...CMO_TOOLS] } },
       agentToAgent: { send: [] },
     },
   };
@@ -145,21 +146,39 @@ export function configureCmo(original, {
   return config;
 }
 
-export async function seedCmoWorkspace(workspace) {
-  await mkdir(workspace, { recursive: true, mode: 0o700 });
-  const files = ['AGENTS.md', 'SOUL.md'].map(name => [join(repository, 'workspace', CMO_ID, name), join(workspace, name)]);
-  for (const skill of CMO_SKILLS) {
-    const targetSkill = join(workspace, 'skills', skill);
-    await mkdir(targetSkill, { recursive: true, mode: 0o700 });
-    files.push([join(repository, 'workspace', 'skills', skill, 'SKILL.md'), join(targetSkill, 'SKILL.md')]);
+async function ensureDirectory(path) {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  if (!(await lstat(path)).isDirectory()) throw new Error('CMO workspace directories must not be links.');
+}
+
+async function seedFile(source, target) {
+  if (!(await lstat(source)).isFile()) throw new Error('Expected a regular CMO workspace file.');
+  try {
+    await copyFile(source, target, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (error.code !== 'EEXIST' || !(await lstat(target)).isFile()) throw error;
   }
-  for (const [source, target] of files) {
-    // Existing workspace policies stay intact on candidate regeneration.
-    try {
-      await copyFile(source, target, constants.COPYFILE_EXCL);
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-    }
+}
+
+async function seedSkill(source, target) {
+  if (!(await lstat(source)).isDirectory()) throw new Error('Expected a CMO skill directory.');
+  await ensureDirectory(target);
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    const seed = entry.isDirectory() ? seedSkill : seedFile;
+    await seed(join(source, entry.name), join(target, entry.name));
+  }
+}
+
+export async function seedCmoWorkspace(workspace, templates = join(repository, 'workspace')) {
+  await ensureDirectory(workspace);
+  for (const name of ['AGENTS.md', 'SOUL.md']) {
+    await seedFile(join(templates, CMO_ID, name), join(workspace, name));
+  }
+  await ensureDirectory(join(workspace, 'skills'));
+  for (const skill of CMO_SKILLS) {
+    const source = join(templates, 'skills', skill);
+    if (!(await lstat(join(source, 'SKILL.md'))).isFile()) throw new Error('Missing CMO skill instructions.');
+    await seedSkill(source, join(workspace, 'skills', skill));
   }
 }
 

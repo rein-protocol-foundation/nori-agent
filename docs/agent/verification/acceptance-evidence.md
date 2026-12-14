@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 13, 2026 (PST) · CMO research and skill access
+
+The pinned OpenClaw gateway exposed `read`, `web_search`, `web_fetch` and the editorial tool to the delegated synthetic Slack worker. The model found the advertised path in its prompt and read the skill and a nested reference from the synchronized session directory through a synthetic filesystem bridge. Main returned the saved draft in the original thread. A synthetic Querit configuration verified tool availability without external searches. Tests also covered repeat seeding, local edits, rejected links, blocked direct and wrapped tools, and the narrower offline job policy. Production SSH login succeeded but no CMO session tree existed. Live configuration and a fresh SSH read remain unverified.
+
 ## December 13, 2026 (PST) · CMO X-only drafting and queue links
 
 Synthetic store tests show that every draft reports `platform: "x"` and that an edition saved with the retired `platformAttested: false` flag never waits for a platform choice. The owner's approval still gates the publication coordinator, and an edit still clears that approval. `confirm_platform` is now an unknown action. Member-result tests show that a source URL already in the draft body, as `<url>`, `<url|label>` or bare text, appears once, while a URL the body lacks is still appended. The migration test covers a preview with no writes, one audit row per formerly pending edition, idempotence, and that it approves nothing. The native verifier now expects an X draft for a brief that names no platform, owner-review wording with no platform question, and the X-only reply for a Xiaohongshu request; it runs in CI. Live Slack retesting awaits owner authorization.

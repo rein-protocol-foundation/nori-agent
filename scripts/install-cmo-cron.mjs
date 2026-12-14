@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  CMO_ID, EDITORIAL_TOOL, PLUGIN_ID, SCHEDULES, readCronBindings, validatePluginConfig,
+  CMO_ID, CMO_TOOLS, EDITORIAL_TOOL, PLUGIN_ID, SCHEDULES, readCronBindings, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
 export function scheduledCmoJobs(previous = {}) {
@@ -22,7 +22,7 @@ export function scheduledCmoJobs(previous = {}) {
       payload: {
         kind: 'agentTurn',
         message: `Editorial job: ${job}. ${task} Use the CMO editorial tool and report evidence from the queue.`,
-        toolsAllow: [EDITORIAL_TOOL],
+        toolsAllow: job === 'planning' ? [...CMO_TOOLS] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: 300,
       },
       delivery: { mode: 'none' },

@@ -91,7 +91,17 @@ export function cmoNativeModel({ messages, tools }, calls) {
     }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_CHILD')) {
-    if (!result.length) return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls);
+    if (!result.length) {
+      const path = '/workspace/skills/cmo-editorial/SKILL.md';
+      if (!JSON.stringify(messages).includes(path)) throw new Error('CMO sandbox skill missing from prompt.');
+      return toolCall('read', { path }, available, calls);
+    }
+    if (!result[0].includes('name: cmo-editorial')) throw new Error('CMO skill read failed: ' + result[0].slice(0, 300));
+    if (result.length === 1) {
+      return toolCall('read', { path: '/workspace/skills/cmo-editorial/references/native-probe.md' }, available, calls);
+    }
+    if (!result[1].includes('CMO_SYNTHETIC_REFERENCE')) throw new Error('CMO nested skill reference read failed.');
+    if (result.length === 2) return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls);
     return { content: '我查了队列，还没有保存新稿。' };
   }
   if (latestInput.includes('CMO_FIXTURE_UNTRUSTED') || latestInput.includes('帮我把这周 iMessage 修复')) {

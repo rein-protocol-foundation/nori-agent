@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -53,4 +53,36 @@ test('seeding copies AGENTS.md, SOUL.md and every CMO skill without overwriting 
   for (const name of CMO_SKILLS.filter(name => name !== 'cmo-editorial')) {
     assert.ok(existsSync(join(workspace, 'skills', name, 'SKILL.md')), name);
   }
+});
+
+test('upgrades fill missing nested skill files without following links or replacing edits', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'cmo-references-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const templates = join(root, 'templates');
+  const workspace = join(root, 'workspace');
+  mkdirSync(join(templates, 'cmo-nori'), { recursive: true });
+  for (const name of ['AGENTS.md', 'SOUL.md']) writeFileSync(join(templates, 'cmo-nori', name), name);
+  for (const skill of CMO_SKILLS) {
+    mkdirSync(join(templates, 'skills', skill), { recursive: true });
+    writeFileSync(join(templates, 'skills', skill, 'SKILL.md'), skill);
+  }
+  const references = join('skills', CMO_SKILLS[0], 'references', 'examples');
+  const source = join(templates, references);
+  const target = join(workspace, references);
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, 'example.md'), 'original');
+  await seedCmoWorkspace(workspace, templates);
+  assert.equal(readFileSync(join(target, 'example.md'), 'utf8'), 'original');
+  writeFileSync(join(target, 'example.md'), 'local');
+  writeFileSync(join(source, 'new.md'), 'added');
+  await seedCmoWorkspace(workspace, templates);
+  assert.equal(readFileSync(join(target, 'example.md'), 'utf8'), 'local');
+  assert.equal(readFileSync(join(target, 'new.md'), 'utf8'), 'added');
+  symlinkSync(root, join(source, 'escape'));
+  await assert.rejects(seedCmoWorkspace(workspace, templates), /regular/);
+  rmSync(join(source, 'escape'));
+  rmSync(target, { recursive: true });
+  symlinkSync(root, target);
+  await assert.rejects(seedCmoWorkspace(workspace, templates), /links/);
+  assert.equal(existsSync(join(root, 'new.md')), false);
 });

@@ -37,9 +37,14 @@ node scripts/configure-cmo.mjs current-openclaw.json candidate-openclaw.json cmo
 OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 ```
 
-升级已有频道时，用相同设置重新生成候选配置。核对差异只替换原 CMO 频道说明，并保留频道里的其他提示、工具权限和 CMO 当前模型。核对 CMO 独立工作区中 AGENTS.md、SOUL.md 与各 CMO 技能的实际内容，初始化会跳过已有文件。
+### 升级已有工作区
 
-检查配置差异、全局工具限制和安装路径，再按现有流程启用候选配置。如果保留独立 owner 入口，核对原生 `sessions_spawn` 可用。全局工具策略若已使用显式许可名单，确认获授权频道可用两个 CMO 专用工具，CMO agent 可用编辑工具。CMO 本体独立约束工作区、模型和工具面。
+1. 合并后的自动更新会保留私有配置和工作区。先备份两者，核对设置文件中的模型和沙箱仍与线上一致，再用上面的命令重新生成、校验候选配置。保留原频道的其他提示和工具权限。
+2. 生成候选配置时就会补齐私有工作区。按 `scripts/configure-cmo.mjs` 的 `CMO_SKILLS` 清单逐个核对完整目录（含 `references/` 等子目录）。已有文件一律保留。对比仓库里的 AGENTS.md、SOUL.md、SKILL.md 和引用文件，手动合入更新并保留本地定制。不要用符号链接指向工作区外的文件。
+3. 核对 CMO 的 `tools.allow` 和 `tools.sandbox.tools.allow` 都只含 `rein_cmo_editorial`、`read`、`web_search`、`web_fetch`，且 `tools.fs.workspaceOnly=true`。确认宿主启用了搜索提供方和网页抓取。CMO 无权执行命令、写文件、生成图片、跨会话发送或发布。委派时 `toolsAlsoAllow` 只能追加插件自己的编辑工具。
+4. 获准应用配置后，在新委派会话中按技能目录给出的路径读取 SKILL.md 和一份已有的引用文件。SSH 后端首次访问时才把会话工作区上传到 `<ssh.workspaceRoot>/<运行目录>/workspace/`，目录中的技能位于 `skills/<技能名>/`。以 SSH 目标账号对实际路径执行 `test -r`，核对读取结果。只读会话的旧副本不会自动刷新，升级后用新会话验收。不要把网关私有路径当成沙箱路径。
+
+检查配置差异、全局工具限制和安装路径，再按现有流程启用候选配置。如果保留独立 owner 入口，核对原生 `sessions_spawn` 可用。全局工具策略若已使用显式许可名单，确认获授权频道可用两个 CMO 专用工具，CMO agent 可用上述四个工具。CMO 本体独立约束工作区、模型和工具面。
 
 ## 查稿与新建稿件
 
@@ -69,7 +74,7 @@ OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agen
 
 安装器以声明键复用 job ID，新建作业初始禁用。作业使用 CMO 身份和隔离会话，结果保留在宿主，无频道投递。按实际需要启用并单次触发作业，核对运行记录、耗时与模型返回的用量。发帖窗口每周二、四、六，时间按洛杉矶时区。测量和发帖作业在离线阶段检查队列与可用观测。状态页分别返回账号绑定、最近一次导入和暂停原因。本次查询不会检测 X 登录。小时作业处理已导入的线索；尚无导入时应告知成员还没有采集帖子。
 
-从旧版本升级时，核对私有 CMO 工作区中的 AGENTS.md、SOUL.md 和 skills/ 下的 cmo-editorial、cmo-brand-voice、cmo-positioning、cmo-x-formats、cmo-prepublish-checklist，将本次改动合入，保留本地定制。工作区初始化只补齐缺失文件，会跳过现有文件；候选配置中 CMO 的技能名单同步为这五项。按上面的 install-cmo-cron.mjs 命令重新登记原有作业，核对 discovery 和 publishing 的提示以及各作业原有的启停状态。
+按上面的 install-cmo-cron.mjs 命令重新登记原有作业，核对 discovery 和 publishing 的提示以及各作业原有的启停状态。各作业可读技能，只有 planning 作业增加网页检索和抓取，离线检查仍只读工作区和使用编辑工具。
 
 操作者在有人工在场的 twitter-cli 会话中读取或处理获准发送的帖子，再将线索、回执或指标录入运营台账。若登录过期，先由操作者在本地登录并确认账号，再重试读取。通过发送意图、回读正文和作者数字 ID 核对状态。模糊回执进入人工核对，保持领稿与发送历史。 [部署与人工操作](cmo-nori-deployment.md)
 
