@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createEditorialRuntime } from '../plugins/rein-cmo/runtime.mjs';
-import { requestsXCopy } from '../plugins/rein-cmo/platform-intent.mjs';
+import { PLATFORM, unsupportedPlatformText } from '../plugins/rein-cmo/platform-intent.mjs';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
 
 const scope = { agentId: 'main', workspaceId: 'TTESTCMO', channelId: 'CTESTCMO',
@@ -79,53 +79,28 @@ test('a fresh mixed request delegates once with its authenticated text, without 
   assert.doesNotMatch(launches[0].message, /unrelated thread history|看一下上一条/);
 });
 
-test('only an explicit X writing brief attests the platform', () => {
-  for (const text of ['推', '推文', '发推', 'tweet', 'X 帖子', '<@UFIXTUREBOT> 帮我把这周 iMessage 修复写成一条给开发者看的推\n*Sent using* <@UFIXTUREAPP|ChatGPT>', '<@UFIXTUREBOT> 帮我把这周 iMessage 修复写成一条给开发者看的推 *Sent using* <@UFIXTUREAPP>', '帮我把这周 iMessage 修复写成一条给开发者看的推', '写一条推文', '帮我把 https://github.com/example/project/pull/9 写成一条推',
-    '把 <https://github.com/org/pr/9|查看 PR> 改写成一条推文',
-    '请在 X 上发一条动态', 'Draft an X post about the update', 'Turn the release notes into a tweet']) {
-    assert.equal(requestsXCopy(text), true, text);
-  }
-  for (const text of [undefined, '写条动态 *Sent using* <@UFIXTUREAPP|写一条推>', '不要发推 *Sent using* <@UFIXTUREAPP>', '<@UFIXTUREBOT> 发个动态\n*Sent using* <@UFIXTUREAPP|发推>', '帮我写一条动态', '消息来源 https://x.com/test', '写点东西 https://x.com/status/123', '发条动态 <https://x.com/post/1|发推文>', '请写一条动态，参考这条推',
-    '不要发到 X', '请帮忙解读「帮我写条推」', 'Draft an X post or a LinkedIn post',
-    'Write a Mastodon post about Twitter', '把宽泛的内容改得更接近示例：“发一条推”', 'What is ready for X?']) {
-    assert.equal(requestsXCopy(text), false, text);
-  }
+test('X is the only platform and other platforms receive a fixed reply', () => {
+  assert.equal(PLATFORM, 'x');
+  assert.match(unsupportedPlatformText('zh'), /目前只支持 X/);
+  assert.match(unsupportedPlatformText('en'), /Only X is supported for now/);
 });
 
-for (const binding of ['member channel', 'independent owner']) test(binding + ' requires the owner to confirm the exact edition', async t => {
+for (const binding of ['member channel', 'independent owner']) test(binding + ' sees an unattested draft as an X draft awaiting review', async t => {
   const { runtime, turn, dbPath } = fixture(t, () => true, binding === 'independent owner');
   const body = 'Synthetic original copy to review.';
-  const draft = runAction(dbPath, 'create_draft', { kind: 'original', body,
+  runAction(dbPath, 'create_draft', { kind: 'original', body,
     sourceUrl: 'https://public.example.invalid/source', audience: 'Developers', cta: 'Read the change.' },
     { role: 'cmo', id: 'cmo-nori' });
-  async function request(run, raw, isOwner) {
-    const ctx = { ...turn('owner-' + run, '1000.' + run, raw), senderIsOwner: isOwner };
-    await runtime.beforeAgentRun({}, ctx);
-    const caller = await runtime.supervisorCaller(ctx, 'confirm_platform');
-    return { ctx, caller };
-  }
-  function prepare(req) {
-    const text = runtime.platformConfirmation(req.ctx, 'prepare_platform_confirmation', {}, req.caller);
-    assert.ok(text.includes(body));
-    return text.match(/「(确认这版用于 X [0-9a-f]{16})」/u)[1];
-  }
-  const ordinary = await request(313, '让我确认平台', false);
-  assert.equal(runtime.platformOwner(ordinary.ctx), false);
-  assert.throws(() => prepare(ordinary), /所有者/);
-  const issuer = await request(314, '哪些稿需要我确认平台？', true);
-  const phrase = prepare(issuer);
-  // A model can see the phrase. Passing it in tool arguments does not attest a human reply.
-  assert.throws(() => runtime.platformConfirmation(issuer.ctx, 'confirm_platform', { phrase }, issuer.caller), /先查看/);
-  const reviewer = await request(315, phrase, true);
-  const foreign = { ...reviewer.ctx, requesterSenderId: 'UOTHERCMO' };
-  assert.equal(await runtime.supervisorCaller(foreign, 'confirm_platform'), undefined);
-  runAction(dbPath, 'correct_draft', { draftId: draft.id, expectedVersion: 1, body: body + ' Revised.',
-    reason: 'Fixture change' }, { role: 'supervisor', id: 'synthetic-reviewer' });
-  assert.throws(() => runtime.platformConfirmation(reviewer.ctx, 'confirm_platform', {}, reviewer.caller), /稿件已修改/);
-  prepare(await request(316, '看最新版', true));
-  const authorized = await request(317, '确认发到 X\n' + body + ' Revised.', true);
-  assert.match(runtime.platformConfirmation(authorized.ctx, 'confirm_platform', {}, authorized.caller), /已确认/);
-  const checked = runAction(dbPath, 'get_draft', { draftId: draft.id }, authorized.caller.actor);
-  assert.equal(checked.platformConfirmed, true);
-  assert.equal(checked.ownerConfirmationRequired, false);
+  const ctx = { ...turn('owner-313', '1000.313', '哪些稿等我看？'), senderIsOwner: true };
+  await runtime.beforeAgentRun({}, ctx);
+  assert.equal(runtime.platformConfirmation, undefined);
+  const caller = await runtime.supervisorCaller(ctx, 'status');
+  assert.equal(caller.actor.role, 'supervisor');
+  assert.equal(Object.hasOwn(caller.actor, 'senderIsOwner'), false);
+  const [draft] = runAction(dbPath, 'status', {}, caller.actor).drafts;
+  assert.equal(draft.body, body);
+  assert.equal(draft.platform, 'x');
+  assert.equal(draft.status, 'editorial_review');
+  assert.throws(() => runAction(dbPath, 'confirm_platform', { draftId: draft.id, expectedVersion: 1, platform: 'x' },
+    { ...caller.actor, senderIsOwner: true }), { code: 'unknown_action' });
 });

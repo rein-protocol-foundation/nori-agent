@@ -55,7 +55,7 @@ const startSignal = join(temp, 'send-synthetic-input');
 const superviseSignal = join(temp, 'send-supervision-input');
 const sandboxFailureSignal = join(temp, 'fail-synthetic-sandbox');
 const evidencePath = join(temp, 'fixture-evidence.json');
-const platformSignal = join(temp, 'confirm-draft-platform');
+const platformSignal = join(temp, 'send-platform-input');
 const model = 'cmo-fixture/editorial-fixture';
 const settings = {
   workspace: join(temp, 'cmo-workspace'),
@@ -232,7 +232,7 @@ try {
   const cmoUsage = stored.routeUsage.find(row => row.route === model);
   assert.ok(cmoUsage.calls >= 4, 'Both workers made multiple provider calls.');
   assert.equal(cmoUsage.calls * 7, cmoUsage.output, 'The model fixture reports seven output tokens per provider response.');
-  assert.equal(stored.drafts[0].platformAttested, true, 'The original human Slack brief explicitly requested a tweet.');
+  assert.equal(stored.drafts[0].platform, 'x', 'Every Foundation draft targets X.');
   const childRun = stored.runs.find(run => run.runId === receipt.runId);
   const correction = withStore(settings.dbPath, true, db =>
     db.prepare('SELECT draftId, revisionRequested FROM x_draft_requests WHERE runId = ?').get(receipt.runId));
@@ -296,14 +296,16 @@ try {
     if (evidence.inputDelivered) break;
     await delay(50);
   } while (Date.now() < confirmationDeadline);
-  assert.ok(evidence.replies.some(reply => reply.threadId === '1000.008' && reply.text.includes(unspecifiedDraft)));
-  assert.ok(evidence.replies.some(reply => reply.threadId === '1000.008' && reply.text.includes('已确认这份稿件用于 X')));
-  const confirmed = readStatus(settings.dbPath).drafts.find(row => row.body === unspecifiedDraft);
-  assert.equal(confirmed.platformAttested, false, 'Main must not attest the destination through a rewritten task.');
-  assert.ok(evidence.replies.some(reply => reply.threadId === '1000.010' && reply.text.includes(unspecifiedDraft) && reply.text.includes('确认')));
-  assert.equal(confirmed.platformConfirmed, true);
-  assert.equal(confirmed.ownerConfirmationRequired, false);
-  console.log('Verified one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, exact-version owner platform confirmation, and usage.');
+  const unspecified = readStatus(settings.dbPath).drafts.find(row => row.body === unspecifiedDraft);
+  assert.equal(unspecified.platform, 'x', 'A brief with no named platform is saved as an X draft.');
+  assert.equal(unspecified.status, 'editorial_review', 'The owner still approves the exact text before publication.');
+  const unspecifiedReply = evidence.replies.find(reply => reply.threadId === '1000.010' && reply.text.includes(unspecifiedDraft));
+  assert.ok(unspecifiedReply, 'The member receives the saved X draft.');
+  assert.doesNotMatch(unspecifiedReply.text, /哪个平台|确认平台|待确认发布平台|发在 X 上/);
+  const otherPlatform = evidence.replies.find(reply => reply.threadId === '1000.008');
+  assert.match(otherPlatform?.text ?? '', /目前只支持 X/, 'A request for another platform is answered with the X-only reply.');
+  assert.equal(readStatus(settings.dbPath).drafts.length, 2, 'The unsupported platform request starts no editorial run.');
+  console.log('Verified one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, X-only drafting with owner review, the unsupported-platform reply, and usage.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);
   throw error;

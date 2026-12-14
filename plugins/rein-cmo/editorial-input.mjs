@@ -69,8 +69,7 @@ export function claimSupplement(db, args, _actor, at) {
     .run(args.claimTurn, id, at, row.rootRunId);
   db.prepare("UPDATE thread_returns SET state='continued',changedAt=? WHERE runId=? AND state IN ('returned_to_main','waiting')")
     .run(at, row.rootRunId);
-  const attested = Boolean(db.prepare("SELECT 1 FROM audit WHERE action='x_platform_attested' AND target=?").get(row.rootRunId));
-  return { ...row, supplementRunId: id, platformAttested: attested, reused: false };
+  return { ...row, supplementRunId: id, reused: false };
 }
 
 export function guardInputWrite(db, actor, action, args) {

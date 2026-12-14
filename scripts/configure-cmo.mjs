@@ -14,6 +14,10 @@ const distinct = (left, right) => {
   return a.startsWith('../') && b.startsWith('../');
 };
 
+// Skills CMO Nori loads from its own workspace. Brand and format guidance live in
+// skills so the workspace AGENTS.md stays short.
+export const CMO_SKILLS = ['cmo-editorial', 'cmo-brand-voice', 'cmo-positioning', 'cmo-x-formats', 'cmo-prepublish-checklist'];
+
 function appendUnique(values, value) {
   return values?.includes(value) ? [...values] : [...(values ?? []), value];
 }
@@ -111,7 +115,7 @@ export function configureCmo(original, {
     workspace, agentDir,
     model: { primary: model, fallbacks: [] },
     runtime: { type: 'embedded' },
-    skills: ['cmo-editorial'],
+    skills: [...CMO_SKILLS],
     ...(cmoSandbox ? { sandbox: cmoSandbox } : {}),
     subagents: { allowAgents: [] },
     tools: {
@@ -142,12 +146,13 @@ export function configureCmo(original, {
 }
 
 export async function seedCmoWorkspace(workspace) {
-  const targetSkills = join(workspace, 'skills', 'cmo-editorial');
-  await mkdir(targetSkills, { recursive: true, mode: 0o700 });
-  const files = [
-    [join(repository, 'workspace', CMO_ID, 'AGENTS.md'), join(workspace, 'AGENTS.md')],
-    [join(repository, 'workspace', 'skills', 'cmo-editorial', 'SKILL.md'), join(targetSkills, 'SKILL.md')],
-  ];
+  await mkdir(workspace, { recursive: true, mode: 0o700 });
+  const files = ['AGENTS.md', 'SOUL.md'].map(name => [join(repository, 'workspace', CMO_ID, name), join(workspace, name)]);
+  for (const skill of CMO_SKILLS) {
+    const targetSkill = join(workspace, 'skills', skill);
+    await mkdir(targetSkill, { recursive: true, mode: 0o700 });
+    files.push([join(repository, 'workspace', 'skills', skill, 'SKILL.md'), join(targetSkill, 'SKILL.md')]);
+  }
   for (const [source, target] of files) {
     // Existing workspace policies stay intact on candidate regeneration.
     try {

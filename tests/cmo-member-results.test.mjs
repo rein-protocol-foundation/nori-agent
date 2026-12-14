@@ -34,16 +34,34 @@ test('completion and failure text distinguish a saved draft from worker commenta
   assert.equal(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), 'A LinkedIn post.');
 });
 
-test('both the writing receipt and queue view explain the outstanding owner decision', () => {
-  const pending = { ...row, ownerConfirmationRequired: true };
-  for (const message of [
-    delegateText({ status: 'completed', drafts: [pending] }),
-    supervisionText('status', {}, { drafts: [pending] }, {}),
-  ]) {
+test('X is the only platform: replies never ask for a platform and the queue still asks for review', () => {
+  // A legacy row may still carry the retired flag; it must not bring the platform question back.
+  const legacy = { ...row, ownerConfirmationRequired: true };
+  const receipt = delegateText({ status: 'completed', drafts: [legacy] });
+  assert.doesNotMatch(receipt, /发在 X 上|审核正文/);
+  const queue = supervisionText('status', {}, { drafts: [legacy] }, {});
+  for (const message of [receipt, queue]) {
     assert.ok(message.includes(body));
-    assert.match(message, /所有者确认.*平台.*正文/);
-    assert.doesNotMatch(message, /internal-id|ownerConfirmationRequired/);
+    assert.doesNotMatch(message, /平台|internal-id|ownerConfirmationRequired/);
   }
+  assert.match(queue, /（待审）。请审阅正文/);
+});
+
+test('a draft whose last line already carries its source link does not repeat it', () => {
+  const url = 'https://github.com/rein-protocol-foundation/nori-agent/pull/409';
+  const once = (text, link) => text.split(link).length - 1;
+  for (const ending of [`Fix: <${url}>`, `Fix: ${url}`, `Fix: <${url}|PR 409>`, `Fix: ${url}/`]) {
+    const draft = { ...row, body: 'Fixed a duplicate reply.\n' + ending, sourceUrl: url };
+    for (const text of [supervisionText('status', {}, { drafts: [draft] }, {}),
+      supervisionText('status', {}, { drafts: [draft] }, {}, 'en'),
+      supervisionText('correct_draft', {}, draft, {})]) {
+      assert.equal(once(text, url), 1, text);
+    }
+  }
+  const unlinked = { ...row, body: 'Fixed a duplicate reply.', sourceUrl: url };
+  assert.equal(once(supervisionText('status', {}, { drafts: [unlinked] }, {}), url), 1);
+  const otherPull = { ...row, body: `Related: ${url}0`, sourceUrl: url };
+  assert.ok(supervisionText('status', {}, { drafts: [otherPull] }, {}).split('\n').includes(url));
 });
 
 test('a pending assignment promises a thread return only when registered', () => {
@@ -60,7 +78,7 @@ test('queue topics and member decisions precede source details', () => {
 
 test('English member replies keep the original draft, verified credits and publication conditions', () => {
   assert.equal(replyLanguage('<@UFIXTURE> Draft a post about “修复”.'), 'en');
-  const pending = { ...row, ownerConfirmationRequired: true, credits: {
+  const pending = { ...row, credits: {
     initiator: 'slack:TFIXTURE:UMEMBER', coAuthor: 'CMO Nori', models: ['recorded-model'],
   } };
   for (const text of [
@@ -69,9 +87,9 @@ test('English member replies keep the original draft, verified credits and publi
   ]) {
     assert.ok(text.includes(body));
     assert.ok(text.includes('Requested by <@UMEMBER> · Co-author: CMO Nori · Model: recorded-model'));
-    assert.ok(text.includes('the account owner needs to confirm'));
-    assert.doesNotMatch(text, /发起人|待审|绑定账号|稿件已保存/);
+    assert.doesNotMatch(text, /发起人|待审|绑定账号|稿件已保存|platform/);
   }
+  assert.doesNotMatch(delegateText({ status: 'completed', drafts: [pending] }, 'en'), /This draft is for X/);
   assert.match(delegateText({ status: 'failed', errorCode: 'draft_not_saved' }, 'en'),
     /No draft was saved.*in this thread/);
 });

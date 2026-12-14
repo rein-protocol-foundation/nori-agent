@@ -3,7 +3,7 @@ const states = {
   original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
   editorial_review: '待审', ready_to_publish: '等待发布', manual_publish: '等待人工发布',
   sensitive_review: '敏感内容需要人工审核',
-  platform_confirmation_required: '待确认发布平台', expired: '稿件已过期', account_not_bound: '尚未绑定账号', paused: '运营已暂停',
+  expired: '稿件已过期', account_not_bound: '尚未绑定账号', paused: '运营已暂停',
   reconcile_pending: '发送结果待核对', lead_not_ready: '线索仍需核实', retry_later: '等待重试',
   running: '进行中', success: '已完成', failed: '未完成', interrupted: '已中断', needs_input: '等待补充资料',
   needs_context: '缺少上下文', needs_project: '待关联项目', skipped: '已跳过', ready: '已关联',
@@ -12,13 +12,11 @@ const states = {
 const englishStates = {
   published: 'published', scheduled: 'scheduled', editorial_review: 'awaiting review',
   ready_to_publish: 'ready to publish', manual_publish: 'awaiting manual publication',
-  sensitive_review: 'needs a sensitivity review', platform_confirmation_required: 'awaiting platform confirmation',
+  sensitive_review: 'needs a sensitivity review',
   expired: 'expired', account_not_bound: 'no account connected', paused: 'paused',
   reconcile_pending: 'delivery needs verification', lead_not_ready: 'source needs checking', retry_later: 'awaiting retry',
 };
-const confirmation = language => language === 'en'
-  ? 'Before publication, the account owner needs to confirm the platform and the final text.'
-  : '发布前需要账号所有者确认发到哪个平台，以及要发的正文。';
+// X is the only platform, so a saved draft needs no platform note; the owner still approves the exact text.
 
 export function replyLanguage(text) {
   if (typeof text !== 'string' || !text) return;
@@ -27,10 +25,18 @@ export function replyLanguage(text) {
   if (/[A-Za-z]/u.test(words)) return 'en';
 }
 
+// A link the draft already carries, as <url> or bare text, is not repeated after it.
+export function linkMissingFrom(body, url) {
+  if (typeof url !== 'string' || !url) return false;
+  if (typeof body !== 'string') return true;
+  const bare = url.replace(/\/+$/u, '');
+  return !body.split(/[\s<>|]+/u).some(token => token.replace(/[)\].,;:!?，。；：！？）]+$/u, '').replace(/\/+$/u, '') === bare);
+}
+
 function draft(row, language) {
   const labels = language === 'en' ? englishStates : states;
-  return [labels[row.status], row.body, row.sourceUrl, row.publishedUrl,
-    !['published', 'reconcile_pending'].includes(row.status) && row.ownerConfirmationRequired && confirmation(language)].filter(Boolean).join('\n');
+  return [labels[row.status], row.body, linkMissingFrom(row.body, row.sourceUrl) && row.sourceUrl,
+    linkMissingFrom(row.body, row.publishedUrl) && row.publishedUrl].filter(Boolean).join('\n');
 }
 
 export function delegateText(result, language = 'zh') {
@@ -45,7 +51,7 @@ export function delegateText(result, language = 'zh') {
       row.credits && creditText(row.credits, true, language)].filter(Boolean).join('\n'));
     const outcome = result.status === 'completed' ? (en ? 'Draft saved.' : '稿件已保存。')
       : (en ? 'Part of the assignment is unfinished. These drafts were saved.' : '本次工作未全部完成，以下是已保存的稿件。');
-    return [outcome, ...copies, ...(saved.some(row => row.ownerConfirmationRequired) ? [confirmation(language)] : [])].join('\n\n');
+    return [outcome, ...copies].join('\n\n');
   }
   if (result.errorCode === 'draft_not_saved') {
     return en ? 'No draft was saved. To try again, send a writing request in this thread with the topic and intended audience.' : '起草已经结束，编辑队列里没有这次的草稿。需要重写的话，请在这个线程再发一次写稿要求，带上主题和目标读者。';
@@ -101,14 +107,13 @@ export function supervisionText(action, args, raw, details, language = 'zh') {
       const topic = opening.length > 72 ? opening.slice(0, 72) + '…' : opening;
       const status = en ? englishStates[row.status] || 'status needs checking' : states[row.status] || '待核对';
       if (en) {
-        const next = row.status === 'published' ? 'No review needed.' : row.ownerConfirmationRequired
-          ? 'Owner to confirm the platform and text.' : row.status === 'editorial_review' ? 'Please review the text.' : 'Editor to follow up.';
+        const next = row.status === 'published' ? 'No review needed.'
+          : row.status === 'editorial_review' ? 'Please review the text.' : 'Editor to follow up.';
         blocks.push('• ' + (topic || 'Draft') + ' (' + status + '). ' + next + ' ' + creditText(row.credits, true, language));
         continue;
       }
-      const next = row.status === 'published' ? '无需审稿' : row.ownerConfirmationRequired
-        ? '请所有者确认平台和正文' : row.status === 'editorial_review'
-          ? '请审阅正文' : '由编辑跟进';
+      const next = row.status === 'published' ? '无需审稿'
+        : row.status === 'editorial_review' ? '请审阅正文' : '由编辑跟进';
       blocks.push('• ' + (topic || '稿件') + '（' + status + '）。' + next + '。' + creditText(row.credits, true, language));
     }
     blocks.push(en ? 'Draft text and publication details' : '稿件正文与发布条件：');

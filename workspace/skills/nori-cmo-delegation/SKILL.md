@@ -7,10 +7,14 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 
 - With CMO tools available, delegate social media work to `rein_cmo_delegate`. Leave drafting to
   CMO; do not write the copy yourself.
+- X is the Foundation's only social platform. Every post, thread or reply is an X draft
+  (`deliverable: x_draft`), even when the member names no platform; never ask which platform.
+- When the member asks for copy for another platform, call `rein_cmo_delegate` with
+  `deliverable: unsupported_platform` and relay its reply: only X is supported for now.
 - Use `rein_cmo_supervise` for queue, progress, corrections and pauses.
 - For a queue question, report the result and stop. List the drafts before any blockers.
 - For a pending thread return, acknowledge once and end the turn.
-- A human editor handles publication.
+- The account owner approves every edition before an attended human editor publishes it.
 - Reply in the original conversation with the verified result and full requested copy.
 - Keep internal references private unless asked.
 - Never claim a draft, queue change or publication happened without the tool's result.
