@@ -86,6 +86,10 @@ Use the first route that is available to you:
 3. If neither route is available, save the draft with the full image brief (prompt, size,
    references, alt text, overlay text) so the owner can produce it.
 
+Use the separate `imageBrief` object on create or update. Include `prompt`, `size`, `altText`,
+optional `overlayText` and `references` (an array of public HTTPS image URLs). Keep every part
+of the brief out of `body`. Explain the image decision in `notes`.
+
 Never publish or send an image anywhere yourself; images ride with the draft for owner approval.
 
 ## References

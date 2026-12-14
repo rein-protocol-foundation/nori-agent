@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 13, 2026 (PST) · CMO search and draft delivery
+
+Codex fixed sandbox provider selection for Querit hosts, removed the single-draft save and result filters, and separated post copy, bios and editorial fields. The initial dependency install flagged a core-js build script. Explicitly disabling that script allowed a frozen install. Scaffold and focused CMO tests passed locally, with the Linux-only permission test skipped. Native integration stays in CI. After merge and automatic deployment, check for active runs, back up the private configuration and workspace, then update only the CMO entry and changed workspace templates. Verify reload and a fresh session. No Slack or X send.
+
 ## SA2 · December 13, 2026 (PST) · Development artifact handoff
 
 Codex added per-attempt output directories, Slack file receipts, announcement suppression and PR evidence checks. The local checkout lacked built SDK assets. Reran with the existing 2026.11.13 SDK build and Node 24.16.0. Focused tests and scaffold checks passed. Hosted checks and an authorized live two-file rehearsal remain pending. No manual deployment or Slack send.

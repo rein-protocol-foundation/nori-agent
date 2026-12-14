@@ -1,7 +1,8 @@
 import {
-  CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
+  CMO_ID, SEARCH_TOOL, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
 import { delegateText, supervisionText } from './member-results.mjs';
+import { cmoSearch } from './search.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
 import { DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
@@ -11,7 +12,13 @@ import { unsupportedPlatformText } from './platform-intent.mjs';
 const string = { type: 'string', minLength: 1 };
 const version = { type: 'integer', minimum: 1 };
 const draftFields = {
-  body: string, sourceUrl: string, audience: string, cta: string,
+  body: { ...string, description: 'Publishable copy only. 280 weighted characters per post or 160 characters per bio.' },
+  notes: { type: ['string', 'null'], description: 'Ranking, rationale and editorial context.' },
+  alternatives: { type: ['array', 'null'], maxItems: 10, items: string, description: 'Other versions in ranked order, excluding the top pick.' },
+  imageBrief: { type: ['object', 'null'], additionalProperties: false, required: ['prompt'],
+    properties: { prompt: string, size: string, altText: string, overlayText: string,
+      references: { type: 'array', maxItems: 10, items: string } } },
+  sourceUrl: string, audience: string, cta: string,
   expiresAt: string, scheduledAt: string, sensitive: { type: 'boolean' },
 };
 const correction = {
@@ -37,7 +44,7 @@ const editorialActions = {
     required: ['accountId', 'postId'],
   },
   create_draft: {
-    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply'] }, accountId: string, parentPostId: string },
+    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply', 'bio'] }, accountId: string, parentPostId: string },
     required: ['kind', 'body', 'sourceUrl', 'audience', 'cta'],
   },
   update_draft: correction,
@@ -171,7 +178,8 @@ export default {
       return createDiagnosticTraceContextFromActiveScope();
     };
     const getInvestigator = () => process[Symbol.for('rein.task.return-investigations')]?.get(api.runtime.state?.resolveStateDir());
-    const runtime = createEditorialRuntime({ getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    const runtime = createEditorialRuntime({ currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
+      getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     let recoveryTimer;
     let recovering = false;
     async function checkInterruptedReturns() {
@@ -211,10 +219,12 @@ export default {
         ? runtime.rememberMemberReply(ctx, render) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
+    api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params)),
+      { names: [SEARCH_TOOL], optional: true });
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
-      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), stage a draft (create_draft), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
+      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post or bio in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
         ? { actions: editorialActions, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
@@ -231,7 +241,8 @@ export default {
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],
             properties: { supplement: { type: 'string', minLength: 1, maxLength: 8000 },
               question: { type: 'string', minLength: 1, maxLength: 800 },
-              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
+              draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For three posts use 3. For a bio and a pinned post with alternatives use 2.' },
+              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new bio, post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
           },
           async execute(_toolCallId, params) {
             if (params?.supplement !== undefined) {
@@ -245,7 +256,9 @@ export default {
                 'other', { question: params.question });
               return memberDelegateResult(ctx, result);
             }
-            if (Object.keys(params ?? {}).some(key => !['task', 'deliverable'].includes(key)) || typeof params?.task !== 'string' ||
+            if (Object.keys(params ?? {}).some(key => !['task', 'deliverable', 'draftCount'].includes(key)) || typeof params?.task !== 'string' ||
+                (params.draftCount !== undefined && (params.deliverable !== 'x_draft' ||
+                  !Number.isSafeInteger(params.draftCount) || params.draftCount < 1)) ||
                 ![undefined, 'x_draft', 'other', 'unsupported_platform'].includes(params.deliverable)) {
               throw new Error('Supply a CMO editorial task.');
             }
@@ -254,7 +267,8 @@ export default {
               const text = runtime.rememberMemberReply(ctx, unsupportedPlatformText);
               return { content: [{ type: 'text', text }], details: { status: 'unsupported_platform', platform: 'x' } };
             }
-            const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request), params.deliverable);
+            const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request),
+              params.deliverable, undefined, params.draftCount);
             return memberDelegateResult(ctx, result);
           },
         };

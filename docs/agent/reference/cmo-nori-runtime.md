@@ -41,7 +41,9 @@ OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 
 1. 合并后的自动更新会保留私有配置和工作区。先备份两者，核对设置文件中的模型和沙箱仍与线上一致，再用上面的命令重新生成、校验候选配置。保留原频道的其他提示和工具权限。
 2. 生成候选配置时就会补齐私有工作区。按 `scripts/configure-cmo.mjs` 的 `CMO_SKILLS` 清单逐个核对完整目录（含 `references/` 等子目录）。已有文件一律保留。删除已停用的 cmo-x-formats 和 cmo-prepublish-checklist 目录。对比仓库里的 AGENTS.md、SOUL.md、SKILL.md 和引用文件，手动合入更新并保留本地定制。不要用符号链接指向工作区外的文件。
-3. 核对 CMO 的 `tools.allow` 和 `tools.sandbox.tools.allow` 都只含 `rein_cmo_editorial`、`read`、`web_search`、`web_fetch`，且 `tools.fs.workspaceOnly=true`。确认宿主启用了搜索提供方和网页抓取。CMO 无权执行命令、写文件、生成图片、跨会话发送或发布。委派时 `toolsAlsoAllow` 只能追加插件自己的编辑工具。
+3. 核对 CMO 的 `tools.allow` 和 `tools.sandbox.tools.allow` 一致，只含 `rein_cmo_editorial`、`read`、一个搜索工具和 `web_fetch`，且 `tools.fs.workspaceOnly=true`。OpenClaw 2026.11.13 的沙箱只接受内置或已验证的官方搜索插件。原生 `web_search` 使用全局提供方，没有按 agent 选择的配置。若全局为外部 Querit 且 CMO 使用全沙箱，在两处名单用 `rein_cmo_web_search` 替换 `web_search`。其他配置继续使用原生搜索。委派只追加本插件的编辑工具和已配置的专用搜索工具。
+   - 保留 Main 的 Querit 和全局设置。确认内置 `firecrawl` 已启用且允许加载，`plugins.entries.firecrawl.config.webSearch.apiKey` 已配置并可解析。缺失时停止升级。网关通过公开 SDK 在每次调用时选择 Firecrawl，保持 `sandboxed: true`，凭证不进入工作区。只应用候选配置中 `agents.entries.cmo-nori` 的差异。回滚时还原备份的 agent 和工作区。
+   - 新会话用公开题目验证搜索返回来源，再用 `web_fetch` 打开来源。仅看到工具名不算通过。已安装的 planning 作业按下文另行更新。CMO 无权执行命令、写文件、生成图片、跨会话发送或发布。
 4. 获准应用配置后，在新委派会话中按技能目录给出的路径读取 SKILL.md 和一份已有的引用文件。SSH 后端首次访问时才把会话工作区上传到 `<ssh.workspaceRoot>/<运行目录>/workspace/`，目录中的技能位于 `skills/<技能名>/`。以 SSH 目标账号对实际路径执行 `test -r`，核对读取结果。只读会话的旧副本不会自动刷新，升级后用新会话验收。不要把网关私有路径当成沙箱路径。
 
 检查配置差异、全局工具限制和安装路径，再按现有流程启用候选配置。如果保留独立 owner 入口，核对原生 `sessions_spawn` 可用。全局工具策略若已使用显式许可名单，确认获授权频道可用两个 CMO 专用工具，CMO agent 可用上述四个工具。CMO 本体独立约束工作区、模型和工具面。
@@ -50,7 +52,7 @@ OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 
 成员问待审稿时，Main 先查看编辑队列，队列为空就回复为空。该 Main 运行首先选择查看队列或稿件历史后，CMO 插件拒绝其后续委派、纠稿和暂停。这个边界依据同一轮实际调用的操作；首次选择操作仍由 Main 根据成员原话判断。如果成员明确要求先看再写，Main 一次交给 CMO 处理。成员明确要求纠稿时，从准备纠稿入口按原文选择目标，宿主核对已有版本后保存。
 
-基金会目前只有 X 一个社交平台，所有稿件都是 X 稿，CMO 不再询问发布平台，队列里也不再有「待确认发布平台」状态。新建帖子、串推或回复时，工具表明交付物为 `x_draft`，成员没说平台时也一样。首次 CMO 运行正常结束却没有保存稿件时，若仍在前台等待、权限有效且没有其他已提交的编辑改动，插件会在同一私有会话启动一次补稿。两个运行共用 75 秒等待预算，后台各自记录用量，原任务最多保存一份稿件。迟到的首次结果、未确认的执行和过期授权不会触发补稿。成员要求为其他平台写稿时，Main 使用 `unsupported_platform`，插件直接回复目前只支持 X，不启动 CMO 运行。成员只说「写点东西宣传一下」时，CMO 写成 X 稿并保存，Main 把正文交给成员，不另加平台说明。每一版正文仍须所有者批准后才能发布，改稿后批准失效。终端编辑仍负责最后的审稿与发送。
+基金会目前只有 X 一个社交平台，所有稿件都是 X 稿，CMO 不再询问发布平台，队列里也不再有「待确认发布平台」状态。新建帖子、串推或回复时，工具表明交付物为 `x_draft`，成员没说平台时也一样。首次 CMO 运行正常结束却没有保存稿件时，若仍在前台等待、权限有效且没有其他已提交的编辑改动，插件会在同一私有会话启动一次补稿。两个运行共用 75 秒等待预算，后台各自记录用量，首份保存后不再自动补稿。批量任务由 Main 一次委派并传 `draftCount`。CMO 按顺序逐份调用 `create_draft`，同一份正文重试不会重复入库。数量不足时回报已保存部分。每条帖文或回复限 280 加权字符。个人简介使用独立的 `kind: bio`，上限 160 字符，只能人工更新。简介与置顶帖各选三版时保存两份首选稿，各自把其余候选按排名写入 `alternatives`。正文不含备注或配图要求，`notes`、`imageBrief` 与正文一起版本化，Main 分栏回报每份稿件及署名。迟到的首次结果、未确认的执行和过期授权不会触发补稿。成员要求为其他平台写稿时，Main 使用 `unsupported_platform`，插件直接回复目前只支持 X，不启动 CMO 运行。成员只说「写点东西宣传一下」时，CMO 写成 X 稿并保存，Main 把正文交给成员，不另加平台说明。每一版正文仍须所有者批准后才能发布，改稿后批准失效。终端编辑仍负责最后的审稿与发送。
 
 升级前停在「待确认发布平台」的旧稿，新代码上线后自动按 X 稿进入审稿，不需要迁移即可继续。若要在审计记录里留痕，由主管在部署后运行一次性脚本，先预览再写入；重复运行不会重复记录，脚本不会批准或发布任何稿件：
 

@@ -78,7 +78,9 @@ agent". Hook title, a 16:9 or wider cover, short sections, our point of view up 
 The bio (160 characters) and pinned post convert profile clicks into follows. The bio says what we
 do and why to follow, with a personality. The pinned post is our best single statement of the bet
 (agents get safe at runtime, and we prove it by running Rein on Nori) with an image and a clear ask.
-Draft three options of each, rank them, and save the top pick as a draft. Revisit both monthly or
+Draft three options of each and rank them. Save two drafts, one `kind: bio` and one
+`kind: original` for the pinned post. For each, put the top pick alone in `body`, the other two
+strings in `alternatives` in rank order and the reasoning in `notes`. Each thread post gets its own save. Revisit both monthly or
 when a post outperforms the pinned one.
 
 ## Cadence

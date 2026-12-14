@@ -1,6 +1,6 @@
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
 import { draftCredits, routeUsage } from './attribution.mjs';
-import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
+import { markCorrectionUnconfirmed, requestXDraftRevision, savedCount, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
 import { approveDraft, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
@@ -68,13 +68,18 @@ const reads = {
       run = findRun(db, input.supplementRunId) ?? { ...run, outcome: unconfirmed ? 'failed' : 'running',
         errorCode: unconfirmed ? 'supplement_unconfirmed' : null };
     }
+    const authors = [args.runId, correctionRunId, input?.supplementRunId].map(id => id ? `cmo-run:${id}` : null);
     const rows = db.prepare(`
-      SELECT d.id, MAX(v.version) AS version, d.currentVersion, v.edition
+      SELECT d.id, d.kind, MAX(v.version) AS version, d.currentVersion, v.edition
       FROM draft_versions v JOIN drafts d ON d.id = v.draftId
-      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
-    `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, input?.supplementRunId ? `cmo-run:${input.supplementRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
-    const drafts = rows.map(({ id, version, currentVersion, edition }) => {
-      return { id, version, currentVersion, body: JSON.parse(edition).body, credits: draftCredits(db, id),
+      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR EXISTS (
+        SELECT 1 FROM draft_versions first WHERE first.draftId = d.id AND first.version = 1
+          AND first.actor IN (?, ?, ?)
+      )) GROUP BY d.id ORDER BY d.rowid
+    `).all(...authors, request ? 1 : 0, ...authors);
+    const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
+      const { body, notes, alternatives, imageBrief } = JSON.parse(edition);
+      return { id, kind, version, currentVersion, body, notes, alternatives, imageBrief, credits: draftCredits(db, id),
         platform: getDraft(db, id).platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
@@ -93,9 +98,17 @@ function createAssignedDraft(db, args, actor, at, principal) {
   const runId = principal?.role === 'cmo' && actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
   const input = runId && inputForRun(db, runId);
   const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
-  requireValue(!request?.draftId, 'draft_already_saved', 'This assignment already has a saved draft.');
+  // Serialized with the insert. Repeated tool calls cannot duplicate a saved item.
+  if (request?.draftId) {
+    requireValue(!request.draftCount || savedCount(db, runId) < request.draftCount,
+      'draft_already_saved', 'All requested drafts are already saved.');
+    const duplicate = db.prepare(`SELECT 1 FROM draft_versions v JOIN drafts d ON d.id = v.draftId
+      WHERE v.actor = ? AND d.kind = ? AND d.parentPostId IS ? AND json_extract(v.edition, '$.body') = ?`)
+      .get(actor, text(args.kind, 'kind'), args.parentPostId ?? null, text(args.body, 'body', 4000));
+    requireValue(!duplicate, 'draft_already_saved', 'This copy was already saved for the assignment.');
+  }
   const draft = createDraft(db, args, actor, at, principal?.role === 'cmo' ? principal.origin : undefined);
-  if (request) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
+  if (request && !request.draftId) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
   return draft;
 }
 

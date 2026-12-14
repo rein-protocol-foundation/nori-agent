@@ -1,5 +1,5 @@
 import { inputForRun } from './editorial-input.mjs';
-import { expectXDraft, xDraftRequest } from './x-draft-request.mjs';
+import { expectXDraft, savedCount, xDraftRequest } from './x-draft-request.mjs';
 import { returnStates, runInvestigations } from './thread-returns.mjs';
 import { audit, count, digitalId, HOUR, monday, requireValue, text, timestamp } from './state.mjs';
 
@@ -31,7 +31,7 @@ export function startRun(db, args, actor, at) {
     INSERT INTO runs (runId, job, actor, outcome, startedAt, leaseUntil, usage)
     VALUES (?,?,?,'running',?,?,?)
   `).run(runId, job, actor, at, leaseUntil, JSON.stringify(UNKNOWN_USAGE));
-  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId);
+  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId, args.draftCount);
   return runView(db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId));
 }
 
@@ -69,6 +69,9 @@ export function finishRun(db, args, actor, at, operator = false) {
   } else if (request && !request.draftId && (outcome === 'success' || errorCode === 'editorial_tool_not_used')) {
     outcome = 'failed';
     errorCode = 'draft_not_saved';
+  } else if (request?.draftCount && outcome === 'success' && savedCount(db, runId) < request.draftCount) {
+    outcome = 'failed';
+    errorCode = 'draft_batch_incomplete';
   }
   if (run.outcome !== 'running') {
     requireValue(run.outcome === outcome && run.errorCode === errorCode && run.usage === usage, 'run_conflict');

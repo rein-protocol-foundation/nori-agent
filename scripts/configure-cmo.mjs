@@ -3,9 +3,10 @@ import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/pr
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  CMO_ID, CMO_TOOLS, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
+  CMO_ID, CMO_TOOLS, FIRECRAWL_TOOLS, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
+const missingSearchConfig = 'Sandboxed CMO with Querit requires enabled Firecrawl and plugins.entries.firecrawl.config.webSearch.apiKey.';
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const distinct = (left, right) => {
   if (!left || !right) return true;
@@ -111,6 +112,16 @@ export function configureCmo(original, {
     ...(sandbox ?? prior?.sandbox),
     mode: 'all', scope: 'session', workspaceAccess: 'ro',
   } : sandbox ?? prior?.sandbox;
+  // The native tool pins the global provider. Querit is external and therefore
+  // ineligible in a sandbox. Keep Main's choice and use the SDK's per-call selector.
+  const search = config.tools?.web?.search;
+  const useFirecrawl = cmoSandbox?.mode === 'all' && search?.enabled !== false && search?.provider === 'querit';
+  const firecrawl = config.plugins?.entries?.firecrawl;
+  if (useFirecrawl && (!firecrawl?.enabled || !firecrawl.config?.webSearch?.apiKey ||
+      config.plugins.deny?.includes('firecrawl') || (config.plugins.allow?.length && !config.plugins.allow.includes('firecrawl')))) {
+    throw new Error(missingSearchConfig);
+  }
+  const tools = useFirecrawl ? FIRECRAWL_TOOLS : CMO_TOOLS;
   // Restrict the named agent independently of the host's ordinary agent and channel tool policies.
   entries[CMO_ID] = {
     name: 'CMO Nori',
@@ -122,11 +133,11 @@ export function configureCmo(original, {
     ...(cmoSandbox ? { sandbox: cmoSandbox } : {}),
     subagents: { allowAgents: [] },
     tools: {
-      allow: [...CMO_TOOLS],
+      allow: [...tools],
       fs: { workspaceOnly: true },
       elevated: { enabled: false },
       codeMode: { enabled: false },
-      sandbox: { tools: { allow: [...CMO_TOOLS] } },
+      sandbox: { tools: { allow: [...tools] } },
       agentToAgent: { send: [] },
     },
   };
@@ -198,7 +209,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       await seedCmoWorkspace(settings.workspace);
       await writeFile(output, JSON.stringify(config, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     } catch (error) {
-      console.error(error.code === 'EEXIST' ? 'Choose a new output path.' :
+      console.error(error.message === missingSearchConfig ? missingSearchConfig : error.code === 'EEXIST' ? 'Choose a new output path.' :
         'Could not prepare CMO configuration. Check the settings and directory permissions.');
       process.exitCode = 1;
     }

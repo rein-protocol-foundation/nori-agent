@@ -1,3 +1,4 @@
+import { delegateText } from '../plugins/rein-cmo/member-results.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -518,7 +519,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
       const tool = harness.tools.get(EDITORIAL_TOOL).create(child);
       if (!saveDraft) await tool.execute('review', { action: 'status' });
       else await tool.execute('draft', { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/change',
-        body: '完整稿件'.repeat(120), audience: '开发者', cta: '查看修复' });
+        body: '完整稿件'.repeat(35), audience: '开发者', cta: '查看修复' });
       return { runId: child.runId, sessionKey: child.sessionKey };
     },
     waitForRun: async ({ runId, timeoutMs }) => {
@@ -564,7 +565,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   assert.equal(first.status, 'completed');
   assert.equal(first.summary, '已写好。');
   assert.equal(first.drafts.length, 1);
-  assert.equal(first.drafts[0].body, '完整稿件'.repeat(120));
+  assert.equal(first.drafts[0].body, '完整稿件'.repeat(35));
   assert.equal(wakes.length, 0);
   const duplicate = await inbound('main-retried', '1000.010');
   const repeated = await duplicate.execute('retry', { task: '换一种说法交代同一件事' });
@@ -886,4 +887,120 @@ test('an X assignment settling after the foreground timeout returns one actionab
   const stored = runAction(settings.dbPath, 'delegation_result', { runId: receipt.runId }, host);
   assert.equal(stored.threadReturn.summary, null);
   assert.equal(stored.threadReturn.state, 'host_delivered');
+});
+
+test('sandboxed CMO selects bundled Firecrawl per request and leaves Main on Querit', async t => {
+  const settings = { ...fixture(t), sandbox: { mode: 'all' } };
+  const original = hostConfig(fixture(t));
+  original.tools = { web: { search: { enabled: true, provider: 'querit' } } };
+  delete original.agents.entries[CMO_ID];
+  assert.throws(() => configureCmo(original, settings), /Firecrawl/);
+  original.plugins.allow.push('firecrawl');
+  original.plugins.entries.firecrawl = { enabled: true, config: { webSearch: { apiKey: 'fixture-only' } } };
+  const config = configureCmo(original, settings);
+  const { tools } = config.agents.entries[CMO_ID];
+  assert.deepEqual(config.tools, original.tools);
+  assert.deepEqual(config.agents.entries.main, original.agents.entries.main);
+  assert.deepEqual(tools.allow, [EDITORIAL_TOOL, 'read', 'rein_cmo_web_search', 'web_fetch']);
+  assert.deepEqual(tools.sandbox.tools.allow, tools.allow);
+  const registered = register(config);
+  const before = registered.hooks.get('before_tool_call');
+  const ctx = { agentId: CMO_ID, assertInvocationCurrent() {} };
+  assert.equal(before({ toolName: 'rein_cmo_web_search' }, ctx), undefined);
+  assert.ok(before({ toolName: 'web_search' }, ctx).block);
+  const factory = registered.tools.get('rein_cmo_web_search');
+  assert.equal(factory.create({ agentId: 'main' }), null);
+  await assert.rejects(factory.create(ctx).execute('id', { query: 'news' }), /active assignment/);
+  const { cmoSearch } = await import('../plugins/rein-cmo/search.mjs');
+  const tool = cmoSearch(() => config, async () => true, async params => {
+    assert.equal(params.providerId, 'firecrawl');
+    assert.equal(params.sandboxed, true);
+    assert.equal(params.preferInputConfig, true);
+    assert.equal(params.agentDir, settings.agentDir);
+    assert.deepEqual(params.args, { query: 'news', count: 5 });
+    return { result: { results: [{ title: 'Synthetic story' }] } };
+  }).create(ctx);
+  const reply = await tool.execute('id', { query: 'news', providerId: 'querit' });
+  assert.match(reply.content[0].text, /Synthetic story/);
+  assert.doesNotMatch(JSON.stringify(reply), /fixture-only/);
+});
+
+test('an X assignment returns every distinct saved post in order with its own credits and supporting material', t => {
+  const { dbPath } = fixture(t);
+  const runId = 'batch';
+  const actor = { role: 'cmo', id: 'cmo-run:' + runId, origin: { runId, initiator: 'slack:TTEST:UTEST', coAuthor: 'CMO Nori' } };
+  runAction(dbPath, 'start_run', { runId, job: 'delegation', deliverable: 'x_draft', draftCount: 3 }, host);
+  const edition = { kind: 'original', sourceUrl: 'https://example.org/story', audience: 'Readers', cta: 'Follow' };
+  const bodies = ['First https://example.org/story', 'Second', 'Third'];
+  const imageBrief = { prompt: 'A lighthouse', size: '1200x630', altText: 'Light at sea', overlayText: 'Safe',
+    references: [edition.sourceUrl] };
+  for (const [index, body] of bodies.entries()) runAction(dbPath, 'create_draft', { ...edition, body,
+    ...(index ? {} : { imageBrief, alternatives: ['Alternative two', 'Alternative three'], notes: 'Best hook' }) }, actor);
+  assert.throws(() => runAction(dbPath, 'create_draft', { ...edition, body: 'Extra' }, actor), /already saved/);
+  runAction(dbPath, 'finish_run', { runId, outcome: 'success' }, host);
+  const { drafts } = runAction(dbPath, 'delegation_result', { runId }, host);
+  assert.deepEqual(drafts.map(row => row.body), bodies);
+  assert.equal(new Set(drafts.map(row => row.id)).size, 3);
+  const message = delegateText({ status: 'completed', drafts }, 'en');
+  for (const value of [...bodies, imageBrief.prompt, imageBrief.size, imageBrief.altText, imageBrief.overlayText,
+    'Alternative two', 'Alternative three', 'Best hook']) assert.ok(message.includes(value), value);
+  assert.equal(message.split(edition.sourceUrl).length - 1, 1);
+  assert.equal(message.split('Requested by <@UTEST> · Co-author: CMO Nori').length - 1, 3);
+});
+
+test('post weights, bio limits and separate versioned fields apply to creates and edits', t => {
+  const { dbPath } = fixture(t);
+  function save(body, extra = {}) {
+    return runAction(dbPath, 'create_draft', { kind: 'original', body, sourceUrl: 'https://example.org/story',
+      audience: 'Readers', cta: 'Follow', ...extra }, host);
+  }
+  for (const body of ['x'.repeat(280), '字'.repeat(140), '👩‍💻'.repeat(140),
+    'x'.repeat(256) + ' https://example.org/' + 'z'.repeat(100)]) {
+    assert.equal(save(body).body, body);
+    assert.throws(() => save('y' + body), /280 weighted/);
+  }
+  assert.throws(() => save('Pinned post\n[Profile Bio Candidates]'), /editorial sections/);
+  assert.throws(() => save('Pinned post\n[Visual Brief: Test]'), /editorial sections/);
+  assert.throws(() => save('Post', { imageBrief: { prompt: 'Cover', references: ['file:///private'] } }), /HTTPS/);
+  const bio = save('字'.repeat(160), { kind: 'bio', alternatives: ['Second', 'Third'], notes: 'Ranked' });
+  assert.throws(() => save('x'.repeat(161), { kind: 'bio' }), /160 characters/);
+  assert.throws(() => save('Bio', { kind: 'bio', alternatives: ['y'.repeat(161)] }), /160 characters/);
+  const args = { draftId: bio.id, expectedVersion: 1, reason: 'Revision' };
+  assert.throws(() => runAction(dbPath, 'update_draft', { ...args, body: 'x'.repeat(161) }, host), /160 characters/);
+  const revision = runAction(dbPath, 'update_draft', { ...args, body: 'New bio', notes: null,
+    imageBrief: { prompt: 'A new cover' } }, host);
+  assert.deepEqual(revision.alternatives, bio.alternatives);
+  assert.equal(revision.notes, undefined);
+  assert.equal(revision.imageBrief.prompt, 'A new cover');
+  runAction(dbPath, 'set_account', { accountId: '123', reason: 'Test' }, host);
+  runAction(dbPath, 'approve_draft', { ...args, expectedVersion: 2 }, host);
+  assert.equal(runAction(dbPath, 'get_draft', args, host).status, 'profile_copy');
+  assert.match(delegateText({ drafts: [{ ...revision, currentVersion: 2 }] }, 'en'), /X bio\nNew bio\nRanked alternatives/);
+});
+
+test('an incomplete requested batch keeps its saved work and cannot trigger another worker', t => {
+  const { dbPath } = fixture(t);
+  const runId = 'partial';
+  runAction(dbPath, 'start_run', { runId, job: 'delegation', deliverable: 'x_draft', draftCount: 3 }, host);
+  runAction(dbPath, 'create_draft', { kind: 'original', body: 'Only one', sourceUrl: 'https://example.org/',
+    audience: 'Readers', cta: 'Follow' }, { role: 'cmo', id: 'cmo-run:' + runId });
+  const run = runAction(dbPath, 'finish_run', { runId, outcome: 'success' }, host);
+  assert.equal(run.errorCode, 'draft_batch_incomplete');
+  assert.equal(runAction(dbPath, 'request_x_draft_revision', { runId, correctionRunId: runId + '-correct' }, host), false);
+  const { drafts } = runAction(dbPath, 'delegation_result', { runId }, host);
+  assert.match(delegateText({ status: run.outcome, drafts }, 'en'), /unfinished[\s\S]*Only one/);
+});
+
+test('upgrading the single-draft request table preserves existing creation receipts', t => {
+  const { dbPath } = fixture(t);
+  const start = runId => runAction(dbPath, 'start_run',
+    { runId, job: 'delegation', deliverable: 'x_draft', draftCount: 2 }, host);
+  start('legacy');
+  const draft = runAction(dbPath, 'create_draft', { kind: 'original', body: 'Before upgrade',
+    sourceUrl: 'https://example.org/', audience: 'Readers', cta: 'Follow' }, { role: 'cmo', id: 'cmo-run:legacy' });
+  withStore(dbPath, false, db => db.exec('ALTER TABLE x_draft_requests DROP COLUMN draftCount'));
+  start('after');
+  assert.equal(runAction(dbPath, 'delegation_result', { runId: 'legacy' }, host).drafts[0].id, draft.id);
+  assert.equal(withStore(dbPath, true, db => db.prepare(
+    "SELECT draftCount FROM x_draft_requests WHERE runId='after'").get().draftCount), 2);
 });

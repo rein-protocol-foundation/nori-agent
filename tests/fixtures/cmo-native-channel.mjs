@@ -122,11 +122,11 @@ export default {
               ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
               ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
               ['UMEMBER01', 'CMO_FIXTURE_NO_SANDBOX', '1000.006'],
-              ['UMEMBER01', '请把本周修复写成一条动态', '1000.010'],
+              ['UMEMBER01', '请把本周修复写成一条动态，再写一份个人简介', '1000.010'],
               ['UMEMBER01', 'CMO_FIXTURE_PLATFORM 请写一条小红书笔记', '1000.008'],
             ]) {
               let text = instruction;
-              if (instruction === '请把本周修复写成一条动态') {
+              if (instruction === '请把本周修复写成一条动态，再写一份个人简介') {
                 while (!existsSync(process.env.CMO_NATIVE_PLATFORM) && !ctx.abortSignal.aborted) await delay(50);
                 if (ctx.abortSignal.aborted) return;
               }

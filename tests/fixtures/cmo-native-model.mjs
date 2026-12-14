@@ -10,20 +10,24 @@ export function cmoNativeModel({ messages, tools }, calls) {
   const lastFinal = messages.findLastIndex(message => message.role === 'assistant' && !message.tool_calls?.length);
   const current = messages.slice(lastFinal + 1);
   const index = current.findLastIndex(message => message.role === 'user' &&
-    /CMO_FIXTURE_(UNTRUSTED|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX|PLATFORM)|请把本周修复写成一条动态|FIXTURE_STAGE_UNSPECIFIED|帮我把这周 iMessage 修复|现在有哪些稿子等我看|No new draft was saved|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
+    /CMO_FIXTURE_(UNTRUSTED|CHILD|FORBIDDEN_TARGET|SUPERVISOR|PAUSED_REQUEST|NO_SANDBOX|PLATFORM)|请把本周修复写成一条动态，再写一份个人简介|FIXTURE_STAGE_UNSPECIFIED|帮我把这周 iMessage 修复|现在有哪些稿子等我看|No new draft was saved|Editorial job: planning\./.test(JSON.stringify(message.content)) &&
     !JSON.stringify(message.content).includes('[Internal task completion event]'));
   const latestInput = JSON.stringify(current[index]?.content ?? '');
   const result = current.slice(index + 1).filter(message => message.role === 'tool').map(message => (typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
   const available = (tools ?? []).map(tool => tool.function?.name);
   if (latestInput.includes('FIXTURE_STAGE_UNSPECIFIED')) {
-    if (result.length) return { content: '草稿已保存。' };
+    if (result.length > 1) return { content: '草稿已保存。' };
+    if (result.length) return toolCall('rein_cmo_editorial', { action: 'create_draft', kind: 'bio',
+      body: 'Synthetic profile', alternatives: ['Second profile', 'Third profile'],
+      sourceUrl: 'https://public.example.invalid/fixture', audience: 'Developers', cta: 'Follow.' }, available, calls);
     return toolCall('rein_cmo_editorial', { action: 'create_draft', kind: 'original', body: unspecifiedDraft,
+      imageBrief: { prompt: 'Synthetic illustration', altText: 'Synthetic alt' },
       sourceUrl: 'https://public.example.invalid/fixture', audience: 'Developers', cta: 'Read the change.' }, available, calls);
   }
-  if (latestInput.includes('请把本周修复写成一条动态')) {
+  if (latestInput.includes('请把本周修复写成一条动态，再写一份个人简介')) {
     if (result.length) return { content: memberText(result.at(-1)) };
     // A brief that names no platform is an X draft: X is the Foundation's only platform.
-    return toolCall('rein_cmo_delegate', { task: 'FIXTURE_STAGE_UNSPECIFIED Write an X post.', deliverable: 'x_draft' }, available, calls);
+    return toolCall('rein_cmo_delegate', { task: 'FIXTURE_STAGE_UNSPECIFIED Write an X post and a bio.', deliverable: 'x_draft', draftCount: 2 }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_PLATFORM')) {
     if (!result.length) {

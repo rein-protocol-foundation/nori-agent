@@ -1,3 +1,4 @@
+import { draftCopy } from './draft-copy.mjs';
 import { draftCredits } from './attribution.mjs';
 import { randomUUID } from 'node:crypto';
 import { getLead } from './leads.mjs';
@@ -41,7 +42,7 @@ function editFields(args, previous, at) {
   const sensitive = args.sensitive ?? previous?.sensitive ?? false;
   requireValue(typeof sensitive === 'boolean', 'invalid_input', 'sensitive must be boolean');
   return {
-    body: text(args.body ?? previous?.body, 'body', 4000),
+    ...draftCopy(args, previous),
     sourceUrl: httpsUrl(args.sourceUrl ?? previous?.sourceUrl, 'sourceUrl'),
     audience: text(args.audience ?? previous?.audience, 'audience', 300),
     cta: text(args.cta ?? previous?.cta, 'cta', 500),
@@ -81,6 +82,7 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
     if (publication.state === 'confirmed_absent') return 'editorial_review';
     if (publication.retryAt > at) return 'retry_later';
   }
+  if (draft.kind === 'bio') return 'profile_copy';
   const { accountId, pauseReason } = settings(db);
   if (pauseReason) return 'paused';
   if (!accountId) return 'connection_pending';
@@ -111,9 +113,9 @@ function saveVersion(db, draftId, version, edition, actor, reason, at) {
 
 export function createDraft(db, args, actor, at, origin) {
   const kind = args.kind;
-  requireValue(kind === 'original' || kind === 'trend_reply', 'invalid_input', 'Unsupported draft kind');
-  requireValue(kind !== 'original' || (args.accountId == null && args.parentPostId == null), 'invalid_input',
-    'An original draft cannot reference a parent post');
+  requireValue(['original', 'trend_reply', 'bio'].includes(kind), 'invalid_input', 'Unsupported draft kind');
+  requireValue(kind === 'trend_reply' || (args.accountId == null && args.parentPostId == null), 'invalid_input',
+    'Only a trend reply can reference a parent post');
   const accountId = kind === 'trend_reply' ? digitalId(args.accountId, 'accountId') : null;
   const parentPostId = kind === 'trend_reply' ? digitalId(args.parentPostId, 'parentPostId') : null;
   const edition = { ...editFields(args, null, at), ...(origin ? { origin } : {}) };
@@ -153,7 +155,7 @@ export function approveDraft(db, args, actor, at) {
   const draft = expectedDraft(db, args);
   const reason = text(args.reason, 'reason');
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
-  requireValue(['ready_to_publish', 'scheduled', 'manual_publish', 'connection_pending', 'paused'].includes(state),
+  requireValue(['ready_to_publish', 'scheduled', 'manual_publish', 'profile_copy', 'connection_pending', 'paused'].includes(state),
     state, 'Draft is ineligible for approval');
   db.prepare('UPDATE drafts SET approvedVersion = ?, updatedAt = ? WHERE id = ?').run(draft.version, at, draft.id);
   audit(db, 'approve_draft', actor, at, reason, draft.id, draft.version);
