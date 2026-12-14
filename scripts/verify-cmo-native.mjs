@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CMO_ID, CMO_TOOLS, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } from '../plugins/rein-cmo/runtime.mjs';
+import { CMO_ID, FIRECRAWL_TOOLS, SEARCH_TOOL, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL } from '../plugins/rein-cmo/runtime.mjs';
 import { configureCmo, seedCmoWorkspace } from './configure-cmo.mjs';
 import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
@@ -96,10 +96,11 @@ const config = configureCmo({
     auth: { mode: 'token', token: 'synthetic-cmo-native-probe-token' },
   },
   plugins: {
-    allow: [PLUGIN_ID, 'rein-querit-search', 'openai', 'cmo-native-channel'], slots: { memory: 'none' },
+    allow: [PLUGIN_ID, 'firecrawl', 'rein-querit-search', 'openai', 'cmo-native-channel'], slots: { memory: 'none' },
     load: { paths: [channel, join(root, 'plugins', 'rein-querit-search')] },
     entries: {
       slack: { enabled: false },
+      firecrawl: { enabled: true, config: { webSearch: { apiKey: 'synthetic-search-key' } } },
       'rein-querit-search': { enabled: true, config: { webSearch: { apiKey: 'synthetic-querit-key' } } },
       'cmo-native-channel': { enabled: true, hooks: { allowConversationAccess: true } },
     },
@@ -158,7 +159,7 @@ try {
   const report = command(['plugins', 'inspect', PLUGIN_ID, '--runtime', '--json']);
   assert.equal(report.plugin.imported, true);
   assert.notEqual(report.plugin.status, 'error', report.plugin.error);
-  assert.deepEqual(report.tools.flatMap(tool => tool.names).sort(), [DELEGATE_TOOL, EDITORIAL_TOOL, SUPERVISOR_TOOL].sort());
+  assert.deepEqual(report.tools.flatMap(tool => tool.names).sort(), [DELEGATE_TOOL, EDITORIAL_TOOL, SEARCH_TOOL, SUPERVISOR_TOOL].sort());
   const agents = command(['agents', 'list', '--json']);
   assert.ok(agents.some(agent => agent.id === CMO_ID && agent.workspace === settings.workspace));
 
@@ -179,7 +180,7 @@ try {
   const session = rpc('sessions.create', { agentId: CMO_ID, key: `agent:${CMO_ID}:main`, label: 'CMO catalog probe' });
   const inventory = rpc('tools.effective', { agentId: CMO_ID, sessionKey: session.key });
   const names = inventory.groups.flatMap(group => group.tools.map(tool => tool.id));
-  for (const tool of CMO_TOOLS) assert.ok(names.includes(tool), `Native tool ${tool} missing: ${names.join(', ')}`);
+  for (const tool of FIRECRAWL_TOOLS) assert.ok(names.includes(tool), `Native tool ${tool} missing: ${names.join(', ')}`);
   for (const denied of [SUPERVISOR_TOOL, 'exec', 'image_generate', 'write', 'edit', 'message', 'sessions_spawn', 'sessions_send']) {
     assert.ok(!names.includes(denied), `${denied} should be absent from the CMO agent`);
   }
@@ -208,7 +209,7 @@ try {
   assert.ok(evidence.sandboxSessions.includes(receipt.childSessionKey), 'The delegated CMO run did not provision its native sandbox.');
   const worker = rpc('tools.effective', { agentId: CMO_ID, sessionKey: receipt.childSessionKey });
   const workerTools = worker.groups.flatMap(group => group.tools.map(tool => tool.id));
-  for (const tool of CMO_TOOLS) assert.ok(workerTools.includes(tool), `Delegated CMO missing ${tool}`);
+  for (const tool of FIRECRAWL_TOOLS) assert.ok(workerTools.includes(tool), `Delegated CMO missing ${tool}`);
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
   const credits = '发起人：<@UMEMBER01>；共同作者：CMO Nori；使用模型：' + model;
@@ -309,10 +310,16 @@ try {
   assert.equal(unspecified.status, 'editorial_review', 'The owner still approves the exact text before publication.');
   const unspecifiedReply = evidence.replies.find(reply => reply.threadId === '1000.010' && reply.text.includes(unspecifiedDraft));
   assert.ok(unspecifiedReply, 'The member receives the saved X draft.');
+  const bio = readStatus(settings.dbPath).drafts.find(row => row.kind === 'bio');
+  assert.equal(bio.body, 'Synthetic profile');
+  for (const text of [bio.body, 'Second profile', 'Third profile', 'Synthetic illustration', 'Synthetic alt']) {
+    assert.ok(unspecifiedReply.text.includes(text), 'Missing batch copy or brief: ' + text);
+  }
+  assert.equal(unspecifiedReply.text.split(credits).length - 1, 2);
   assert.doesNotMatch(unspecifiedReply.text, /哪个平台|确认平台|待确认发布平台|发在 X 上/);
   const otherPlatform = evidence.replies.find(reply => reply.threadId === '1000.008');
   assert.match(otherPlatform?.text ?? '', /目前只支持 X/, 'A request for another platform is answered with the X-only reply.');
-  assert.equal(readStatus(settings.dbPath).drafts.length, 2, 'The unsupported platform request starts no editorial run.');
+  assert.equal(readStatus(settings.dbPath).drafts.length, 3, 'The unsupported platform request starts no editorial run.');
   console.log('Verified skill and reference reads, web tool availability, one same-thread saved draft reply, queue inspection without a new run, member delegation, pause, sandbox failure, scheduled planning, X-only drafting with owner review, the unsupported-platform reply, and usage.');
 } catch (error) {
   if (gatewayOutput) process.stderr.write(gatewayOutput);

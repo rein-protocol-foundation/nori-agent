@@ -1,14 +1,28 @@
 // This table records only member requests that explicitly require a new X draft.
 // Older databases and ordinary editorial runs have no assignment to backfill.
-export function expectXDraft(db, runId) {
+export function expectXDraft(db, runId, draftCount) {
   db.exec(`CREATE TABLE IF NOT EXISTS x_draft_requests (
     runId TEXT PRIMARY KEY REFERENCES runs(runId),
     revisionRequested INTEGER NOT NULL DEFAULT 0,
     correctionRunId TEXT UNIQUE, launchUnconfirmed INTEGER NOT NULL DEFAULT 0,
-    draftId TEXT REFERENCES drafts(id)
+    draftId TEXT REFERENCES drafts(id), draftCount INTEGER
   ) STRICT`);
-  // Both native attempts belong to one requested edition.
-  if (!xDraftRequest(db, runId)) db.prepare('INSERT INTO x_draft_requests (runId) VALUES (?)').run(runId);
+  if (!db.prepare('PRAGMA table_info(x_draft_requests)').all().some(row => row.name === 'draftCount')) {
+    db.exec('ALTER TABLE x_draft_requests ADD COLUMN draftCount INTEGER');
+  }
+  // draftId marks the first save for retry safety. Version authors identify every item in the batch.
+  if (!xDraftRequest(db, runId)) {
+    db.prepare('INSERT INTO x_draft_requests (runId, draftCount) VALUES (?, ?)').run(runId, draftCount ?? null);
+  }
+}
+
+export function assignmentAuthors(request, input) {
+  return [request.runId, request.correctionRunId, input?.supplementRunId].map(id => id ? 'cmo-run:' + id : null);
+}
+
+export function savedCount(db, request, input) {
+  return db.prepare('SELECT COUNT(*) AS n FROM draft_versions WHERE version = 1 AND actor IN (?, ?, ?)')
+    .get(...assignmentAuthors(request, input)).n;
 }
 
 export function xDraftRequest(db, runId) {

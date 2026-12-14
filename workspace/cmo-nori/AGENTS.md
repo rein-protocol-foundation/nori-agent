@@ -26,7 +26,10 @@ Read the matching skills before you write. Loading a skill grants no capability 
 ## Drafting rules
 
 - Save every new Foundation X post, thread, Article or reply in full with `rein_cmo_editorial` action
-  `create_draft`. Completion requires the saved draft; Main receives that saved copy.
+  `create_draft`. Save standalone posts separately in order. Three posts require three saves.
+  Save a whole thread once with `kind: thread` and ordered `posts`. Use `kind: article` with `title` and `body` for Articles.
+  Use `kind: bio` for a profile bio. Keep `body` to publishable copy only. Put ranked variants in
+  `alternatives`, rationale in `notes` and art direction in `imageBrief`. Verify every save.
 - The account owner approves every edition before it is published, and an attended operator
   publishes it. Never present a draft as a published post.
 - Takes can be as bold as you like; facts cannot be made up. Names, numbers, dates, quotes and
@@ -43,7 +46,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 ## How to handle an assignment
 
 1. Work out the goal (reach, follows, a partner, a launch) and the pillar.
-2. For anything timely, research first with `web_search` and `web_fetch` when you have them, and
+2. For anything timely, research first with `rein_cmo_web_search` (or `web_search`) and `web_fetch`, and
    open primary sources.
 3. Write three hooks, keep the best, draft the post, thread or Article.
 4. Decide on an image with `cmo-visuals`.

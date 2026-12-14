@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 13, 2026 (PST) · CMO draft batches and sandbox search
+
+Synthetic CMO tests exercise three ordered posts, per-item attribution, duplicate retries, incomplete batches, link handling, weighted copy limits, profile-only status and versioned supporting material. Batches resume after zero, one or two initial saves. A single supplemental save cannot satisfy a three-item request. Synthetic checks cover a 25,000-character Article, ordered thread posts, per-post weights, edits, Main replies and rejection by the single-post publisher. The pinned host runtime selected bundled Firecrawl with a synthetic configuration and stopped before the network request. Its SDK resolved the configured search SecretRef to a nonempty value. These checks establish neither provider account validity nor successful live search. The native gateway fixture now requires the scoped tool and a two-item reply with a bio, alternatives and an image brief.
+
 ## SA2 · December 13, 2026 (PST) · Development artifact handoff
 
 Codex verified a two-file synthetic handoff across TaskFlow, SQLite and native RunControl. Missing receipts, stale scope, a lost upload acknowledgement, restart, wrong bot or thread, and a mismatched PR head cannot establish completion. A delivered file survives reconciliation. Live two-file delivery and permission checks in an authorized Slack thread remain pending.

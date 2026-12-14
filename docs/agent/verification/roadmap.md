@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 13, 2026 (PST). Codex added scoped sandbox search, multi-draft delivery and separate X profile copy. Follow-up tests cover supplemental batches, Articles and threads. Hosted integration and live acceptance remain open.
+
 SA2 · December 13, 2026 (PST). Codex. Development ACP file receipts and PR review gates passed synthetic tests. Live Slack file acceptance and hosted verification pending.
 
 R28 · December 11, 2026 (PST). The pinned OpenClaw Gateway accepted CMO delegation and supervision from a synthetic private marketing channel, enforced pause, and ran a scheduled revision of the delegated draft. Two-channel tests passed for membership and revocation. OCI verified membership lookup in both Foundation channels and read back an existing X post under the confirmed account. Acceptance remains open for an authorized member in each live channel, the active dashboard and the first new publication with its measurement windows. [Evidence](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)

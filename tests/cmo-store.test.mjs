@@ -498,3 +498,33 @@ test('a delegated X draft and its correction save directly to the X queue', t =>
   assert.equal(Object.hasOwn(result, 'ownerConfirmationRequired'), false);
   assert.equal(act('status').audit.some(row => ['x_platform_attested', 'confirm_x_platform'].includes(row.action)), false);
 });
+
+test('Article and thread validation survives edits and keeps both out of single-post publishing', t => {
+  const { act } = fixture(t);
+  ready(act);
+  const { sourceUrl, audience, cta } = draftArgs;
+  const save = fields => act('create_draft', { sourceUrl, audience, cta, ...fields }, CMO);
+  const article = { kind: 'article', title: 'A deep dive', body: '## Results\n' + '字'.repeat(5000) };
+  const thread = { kind: 'thread', posts: ['First', 'x'.repeat(280)] };
+  for (const fields of [
+    { ...article, title: undefined }, { ...article, title: 'Two\nlines' }, { ...article, title: 'x'.repeat(101) },
+    { ...article, body: 'x'.repeat(25001) }, { ...article, body: '' }, { ...thread, posts: ['One'] },
+    { ...thread, posts: ['A', ' '] }, { ...thread, body: 'Ambiguous' }, { ...thread, posts: ['A', '字'.repeat(141)] },
+    { ...article, kind: 'original' },
+  ]) assert.throws(() => save(fields), { code: 'invalid_input' });
+  for (const copy of [article, thread]) {
+    const draft = save(copy);
+    const request = { draftId: draft.id, expectedVersion: 1, reason: 'Test revision' };
+    const update = fields => act('update_draft', { ...request, ...fields }, CMO);
+    if (copy.kind === 'article') {
+      assert.throws(() => update({ body: 'x'.repeat(25001) }), /25000/);
+      assert.equal(update({ title: 'New title' }).body, article.body);
+    } else {
+      assert.throws(() => update({ posts: ['A', 'x'.repeat(281)] }), /280 weighted/);
+      assert.equal(update({ posts: ['New', 'Order'] }).body, 'New\n\nOrder');
+    }
+    request.expectedVersion = 2;
+    assert.equal(act('approve_draft', request).status, 'manual_publish');
+    assert.throws(() => act('publish_due', request), { code: 'wrong_publication_path' });
+  }
+});

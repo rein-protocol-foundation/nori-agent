@@ -1,3 +1,6 @@
 packages:
   - plugins/*
   - packages/*
+
+allowBuilds:
+  core-js: false

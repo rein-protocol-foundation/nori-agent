@@ -9,6 +9,7 @@
   "contracts": {
     "tools": [
       "rein_cmo_editorial",
+      "rein_cmo_web_search",
       "rein_cmo_delegate",
       "rein_cmo_supervise"
     ]

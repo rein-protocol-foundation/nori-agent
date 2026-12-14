@@ -1,6 +1,6 @@
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
 import { draftCredits, routeUsage } from './attribution.mjs';
-import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
+import { assignmentAuthors, markCorrectionUnconfirmed, requestXDraftRevision, savedCount, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
 import { approveDraft, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
@@ -53,7 +53,8 @@ const reads = {
   delegation_result: { roles: [], fn: (db, args, _id, at) => {
     let run = findRun(db, args.runId);
     if (!run) return { run: null, drafts: [] };
-    const request = xDraftRequest(db, args.runId);
+    const input = inputForRun(db, args.runId);
+    const request = xDraftRequest(db, input?.rootRunId ?? args.runId);
     const correctionRunId = request?.correctionRunId;
     if (correctionRunId && request.runId === args.runId) {
       const correction = findRun(db, correctionRunId);
@@ -62,19 +63,23 @@ const reads = {
       run = correction ?? { ...run, outcome: request.launchUnconfirmed ? 'failed' : 'running',
         errorCode: request.launchUnconfirmed ? 'correction_unconfirmed' : null };
     }
-    const input = inputForRun(db, args.runId);
     if (input?.supplementRunId && args.runId === input.rootRunId) {
       const unconfirmed = input.launchUnconfirmed || Date.parse(at) - Date.parse(input.claimedAt) > 2 * 60 * 60 * 1000;
       run = findRun(db, input.supplementRunId) ?? { ...run, outcome: unconfirmed ? 'failed' : 'running',
         errorCode: unconfirmed ? 'supplement_unconfirmed' : null };
     }
+    const authors = assignmentAuthors(request ?? { runId: args.runId }, input);
     const rows = db.prepare(`
-      SELECT d.id, MAX(v.version) AS version, d.currentVersion, v.edition
+      SELECT d.id, d.kind, MAX(v.version) AS version, d.currentVersion, v.edition
       FROM draft_versions v JOIN drafts d ON d.id = v.draftId
-      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
-    `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, input?.supplementRunId ? `cmo-run:${input.supplementRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
-    const drafts = rows.map(({ id, version, currentVersion, edition }) => {
-      return { id, version, currentVersion, body: JSON.parse(edition).body, credits: draftCredits(db, id),
+      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR EXISTS (
+        SELECT 1 FROM draft_versions first WHERE first.draftId = d.id AND first.version = 1
+          AND first.actor IN (?, ?, ?)
+      )) GROUP BY d.id ORDER BY d.rowid
+    `).all(...authors, request ? 1 : 0, ...authors);
+    const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
+      const { body, title, posts, notes, alternatives, imageBrief } = JSON.parse(edition);
+      return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, credits: draftCredits(db, id),
         platform: getDraft(db, id).platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
@@ -93,9 +98,23 @@ function createAssignedDraft(db, args, actor, at, principal) {
   const runId = principal?.role === 'cmo' && actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
   const input = runId && inputForRun(db, runId);
   const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
-  requireValue(!request?.draftId, 'draft_already_saved', 'This assignment already has a saved draft.');
+  // Serialized with the insert. Repeated tool calls cannot duplicate a saved item.
+  if (request?.draftId) {
+    requireValue(!request.draftCount || savedCount(db, request, input) < request.draftCount,
+      'draft_already_saved', 'All requested drafts are already saved.');
+  }
   const draft = createDraft(db, args, actor, at, principal?.role === 'cmo' ? principal.origin : undefined);
-  if (request) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
+  if (request?.draftId) {
+    // Compare validated, versioned copy. A duplicate rolls back the entire write.
+    const duplicate = db.prepare(`SELECT 1 FROM draft_versions v JOIN drafts d ON d.id = v.draftId
+      WHERE v.actor IN (?, ?, ?) AND d.id <> ? AND d.kind = ? AND d.parentPostId IS ?
+        AND json_extract(v.edition, '$.body') = ? AND json_extract(v.edition, '$.title') IS ?
+        AND json_extract(v.edition, '$.posts') IS ?`)
+      .get(...assignmentAuthors(request, input), draft.id, draft.kind, draft.parentPostId, draft.body,
+        draft.title ?? null, draft.posts ? JSON.stringify(draft.posts) : null);
+    requireValue(!duplicate, 'draft_already_saved', 'This copy was already saved for the assignment.');
+  }
+  if (request && !request.draftId) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
   return draft;
 }
 
