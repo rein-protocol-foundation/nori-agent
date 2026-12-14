@@ -7,9 +7,9 @@
 [![Built on OpenClaw](https://img.shields.io/badge/built_on-OpenClaw-2563eb?style=flat)](https://github.com/openclaw/openclaw)
 [![Local Node.js toolchain: 24.16.0](https://img.shields.io/badge/Node.js-24.16.0-5fa04e?style=flat&logo=nodedotjs&logoColor=white)](docs/human/getting-started.md)
 [![pnpm 12.4.2](https://img.shields.io/badge/pnpm-12.4.2-f69220?style=flat&logo=pnpm&logoColor=white)](package.json)
-[![Dashboard: admins only](https://img.shields.io/badge/dashboard-admins_only-475569?style=flat)](https://nori.rein-protocol.org/)
+[![Website: nori.rein-protocol.org](https://img.shields.io/badge/website-nori.rein--protocol.org-214b38?style=flat)](https://nori.rein-protocol.org/)
 
-[简体中文](README-zh.md) · [GitHub](https://github.com/rein-protocol-foundation/nori-agent) · [Nori Dashboard](https://nori.rein-protocol.org/)
+[简体中文](README-zh.md) · [GitHub](https://github.com/rein-protocol-foundation/nori-agent) · [Nori website](https://nori.rein-protocol.org/)
 
 <img src="workspace/avatars/rein-agent.png" alt="Nori, the Nori-Agent mascot" width="160" height="160">
 
@@ -17,7 +17,7 @@ Nori helps organizations coordinate people, resources, decisions, and community 
 
 Built on **OpenClaw** by **Rein Protocol Foundation**, the agent goes by **Nori** in conversation. The Foundation provides the initial implementation context; each organization supplies its own mission, roles, policies, and integrations.
 
-> **Nori Dashboard is restricted to organization administrators.** Access requires authorized management credentials.
+> The admin dashboard at https://nori-admin.rein-protocol.org/ is restricted to organization administrators.
 
 ## Start here
 

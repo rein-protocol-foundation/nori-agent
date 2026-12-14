@@ -7,9 +7,9 @@
 [![基于 OpenClaw](https://img.shields.io/badge/built_on-OpenClaw-2563eb?style=flat)](https://github.com/openclaw/openclaw)
 [![本地 Node.js 工具链：24.16.0](https://img.shields.io/badge/Node.js-24.16.0-5fa04e?style=flat&logo=nodedotjs&logoColor=white)](docs/human/getting-started.md)
 [![pnpm 12.4.2](https://img.shields.io/badge/pnpm-12.4.2-f69220?style=flat&logo=pnpm&logoColor=white)](package.json)
-[![Dashboard：仅组织管理成员](https://img.shields.io/badge/dashboard-admins_only-475569?style=flat)](https://nori.rein-protocol.org/)
+[![官网：nori.rein-protocol.org](https://img.shields.io/badge/website-nori.rein--protocol.org-214b38?style=flat)](https://nori.rein-protocol.org/)
 
-[English](README.md) · [GitHub 仓库](https://github.com/rein-protocol-foundation/nori-agent) · [Nori Dashboard](https://nori.rein-protocol.org/)
+[English](README.md) · [GitHub 仓库](https://github.com/rein-protocol-foundation/nori-agent) · [Nori 官网](https://nori.rein-protocol.org/)
 
 <img src="workspace/avatars/rein-agent.png" alt="Nori，Nori-Agent 的正式形象" width="160" height="160">
 
@@ -17,7 +17,7 @@ Nori 围绕组织使命，协同处理人员、资源、决策与社区事务。
 
 项目由 **Rein Protocol Foundation** 基于 **OpenClaw** 开发，对话中称为 **Nori**。基金会是首个实现背景；其他组织应配置自己的使命、角色、制度和服务集成。
 
-> **Nori Dashboard 仅组织管理成员可访问。** 登录需要组织授权的管理凭据。
+> 管理看板 https://nori-admin.rein-protocol.org/ 仅组织管理成员可访问。
 
 ## 从哪里开始
 

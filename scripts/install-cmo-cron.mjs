@@ -4,10 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  CMO_ID, EDITORIAL_TOOL, PLUGIN_ID, SCHEDULES, readCronBindings, validatePluginConfig,
+  CMO_ID, CMO_TOOLS, FIRECRAWL_TOOLS, SEARCH_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SCHEDULES, readCronBindings, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
-export function scheduledCmoJobs(previous = {}) {
+export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS) {
   const installed = new Set(Object.values(previous));
   return Object.entries(SCHEDULES).map(([job, { expression, task }]) => ({
     job,
@@ -22,7 +22,7 @@ export function scheduledCmoJobs(previous = {}) {
       payload: {
         kind: 'agentTurn',
         message: `Editorial job: ${job}. ${task} Use the CMO editorial tool and report evidence from the queue.`,
-        toolsAllow: [EDITORIAL_TOOL],
+        toolsAllow: job === 'planning' ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: 300,
       },
       delivery: { mode: 'none' },
@@ -39,7 +39,8 @@ export async function installCmoCron(config, addJob) {
   const previous = readCronBindings(cronBindingsPath);
   await mkdir(dirname(cronBindingsPath), { recursive: true, mode: 0o700 });
   const jobs = {};
-  for (const { job, spec } of scheduledCmoJobs(previous)) {
+  for (const { job, spec } of scheduledCmoJobs(previous,
+    config.agents.entries[CMO_ID].tools?.allow?.includes(SEARCH_TOOL) ? FIRECRAWL_TOOLS : CMO_TOOLS)) {
     const result = await addJob(spec);
     const registered = result.job ?? result;
     if (typeof registered.id !== 'string' || !/^[\w-]{1,128}$/.test(registered.id) ||

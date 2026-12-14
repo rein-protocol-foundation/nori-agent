@@ -1,21 +1,31 @@
 import {
-  CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
+  CMO_ID, SEARCH_TOOL, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
 import { delegateText, supervisionText } from './member-results.mjs';
+import { cmoSearch } from './search.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
 import { DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { projectToolResult } from './tool-results.mjs';
+import { unsupportedPlatformText } from './platform-intent.mjs';
 
 const string = { type: 'string', minLength: 1 };
 const version = { type: 'integer', minimum: 1 };
 const draftFields = {
-  body: string, sourceUrl: string, audience: string, cta: string,
+  title: { ...string, description: 'Required for an article only. Single line, up to 100 characters.' },
+  posts: { type: 'array', minItems: 2, items: string, description: 'Ordered thread posts only, each up to 280 weighted characters. Omit body.' },
+  body: { ...string, description: 'Required except for threads. 280 weighted characters per post, 160 characters per bio or 25,000 characters per article.' },
+  notes: { type: ['string', 'null'], description: 'Ranking, rationale and editorial context.' },
+  alternatives: { type: ['array', 'null'], maxItems: 10, items: string, description: 'Other versions in ranked order, excluding the top pick.' },
+  imageBrief: { type: ['object', 'null'], additionalProperties: false, required: ['prompt'],
+    properties: { prompt: string, size: string, altText: string, overlayText: string,
+      references: { type: 'array', maxItems: 10, items: string } } },
+  sourceUrl: string, audience: string, cta: string,
   expiresAt: string, scheduledAt: string, sensitive: { type: 'boolean' },
 };
 const correction = {
   properties: { ...draftFields, draftId: string, expectedVersion: version, reason: string },
-  required: ['draftId', 'expectedVersion', 'body', 'reason'],
+  required: ['draftId', 'expectedVersion', 'reason'],
 };
 const status = {
   properties: {
@@ -36,8 +46,8 @@ const editorialActions = {
     required: ['accountId', 'postId'],
   },
   create_draft: {
-    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply'] }, accountId: string, parentPostId: string },
-    required: ['kind', 'body', 'sourceUrl', 'audience', 'cta'],
+    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply', 'bio', 'article', 'thread'] }, accountId: string, parentPostId: string },
+    required: ['kind', 'sourceUrl', 'audience', 'cta'],
   },
   update_draft: correction,
   weekly_review: {
@@ -54,7 +64,7 @@ const supervisionActions = {
   status: memberStatus,
   prepare_correction: { properties: { offset: status.properties.offset }, required: [] },
   draft_history: { properties: { ...draftHistory.properties, originalBody: string }, required: [] },
-  correct_draft: { properties: { ...correction.properties, originalBody: string }, required: ['body', 'reason'] },
+  correct_draft: { properties: { ...correction.properties, originalBody: string }, required: ['reason'] },
   pause: { properties: { reason: string }, required: ['reason'] },
 };
 
@@ -68,7 +78,7 @@ function toolRegistration({ name, label, description, select }) {
       // Native tool assembly precedes per-run admission. Scope eligibility only selects the catalog.
       const capability = select(ctx);
       if (!capability) return null;
-      const { actions, authorize, onAction, platformConfirmation } = capability;
+      const { actions, authorize, onAction } = capability;
       const properties = Object.assign({}, ...Object.values(actions).map(action => action.properties));
       return {
         name, label, description,
@@ -81,7 +91,8 @@ function toolRegistration({ name, label, description, select }) {
           const { action, ...args } = params ?? {};
           if (!Object.hasOwn(actions, action)) throw new Error('Invalid CMO editorial action.');
           const { properties, required } = actions[action];
-          if (Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
+          if ((['correct_draft', 'update_draft'].includes(action) && !['body', 'title', 'posts'].some(key => Object.hasOwn(args, key))) ||
+              Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
               required.some(key => !Object.hasOwn(args, key))) {
             throw new Error('Invalid fields for the CMO editorial action.');
           }
@@ -96,10 +107,6 @@ function toolRegistration({ name, label, description, select }) {
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
           const member = name === SUPERVISOR_TOOL;
-          if (action === 'prepare_platform_confirmation' || action === 'confirm_platform') {
-            const text = platformConfirmation(ctx, action, args, caller);
-            return { content: [{ type: 'text', text }], details: { action } };
-          }
           const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.sessionKey, ctx.sessionId, ctx.runId]);
           if (member && ['draft_history', 'correct_draft'].includes(action)) {
             if (args.originalBody !== undefined) {
@@ -174,7 +181,8 @@ export default {
       return createDiagnosticTraceContextFromActiveScope();
     };
     const getInvestigator = () => process[Symbol.for('rein.task.return-investigations')]?.get(api.runtime.state?.resolveStateDir());
-    const runtime = createEditorialRuntime({ getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    const runtime = createEditorialRuntime({ currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
+      getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     let recoveryTimer;
     let recovering = false;
     async function checkInterruptedReturns() {
@@ -214,10 +222,12 @@ export default {
         ? runtime.rememberMemberReply(ctx, render) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
+    api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params)),
+      { names: [SEARCH_TOOL], optional: true });
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
-      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), stage a draft (create_draft), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
+      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
         ? { actions: editorialActions, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
@@ -228,13 +238,14 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Social media writing on any platform: call once with task and deliverable (x_draft or other); CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: 'Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],
             properties: { supplement: { type: 'string', minLength: 1, maxLength: 8000 },
               question: { type: 'string', minLength: 1, maxLength: 800 },
-              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other'], description: 'Choose x_draft for a new X post or reply, or for a writing brief with no destination; save the latter for owner review. Choose other for a named alternative platform or a non-drafting task.' } },
+              draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For three standalone posts use 3. One thread or article counts as 1. For a bio and a pinned post with alternatives use 2.' },
+              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new bio, post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
           },
           async execute(_toolCallId, params) {
             if (params?.supplement !== undefined) {
@@ -248,12 +259,19 @@ export default {
                 'other', { question: params.question });
               return memberDelegateResult(ctx, result);
             }
-            if (Object.keys(params ?? {}).some(key => !['task', 'deliverable'].includes(key)) || typeof params?.task !== 'string' ||
-                ![undefined, 'x_draft', 'other'].includes(params.deliverable)) {
+            if (Object.keys(params ?? {}).some(key => !['task', 'deliverable', 'draftCount'].includes(key)) || typeof params?.task !== 'string' ||
+                (params.draftCount !== undefined && (params.deliverable !== 'x_draft' ||
+                  !Number.isSafeInteger(params.draftCount) || params.draftCount < 1)) ||
+                ![undefined, 'x_draft', 'other', 'unsupported_platform'].includes(params.deliverable)) {
               throw new Error('Supply a CMO editorial task.');
             }
             ctx.assertInvocationCurrent();
-            const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request), params.deliverable);
+            if (params.deliverable === 'unsupported_platform') {
+              const text = runtime.rememberMemberReply(ctx, unsupportedPlatformText);
+              return { content: [{ type: 'text', text }], details: { status: 'unsupported_platform', platform: 'x' } };
+            }
+            const result = await runtime.delegateSlack(ctx, params.task, request => api.runtime.subagent.run(request),
+              params.deliverable, undefined, params.draftCount);
             return memberDelegateResult(ctx, result);
           },
         };
@@ -262,13 +280,9 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. For a platform decision use prepare_platform_confirmation to show the full draft and confirmation phrase. After the owner replies with the phrase, or with 确认发到 X followed on a new line by the full displayed draft, call confirm_platform.',
+      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner approves each edition before publication.',
       select: ctx => runtime.supervisorCandidate(ctx)
-        ? { actions: runtime.platformOwner(ctx) ? { ...supervisionActions,
-            prepare_platform_confirmation: { properties: { offset: status.properties.offset }, required: [] },
-            confirm_platform: { properties: {}, required: [] },
-          } : supervisionActions,
-          rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller, platformConfirmation: runtime.platformConfirmation }
+        ? { actions: supervisionActions, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
         : undefined,
     }), { names: [SUPERVISOR_TOOL], optional: true });
   },

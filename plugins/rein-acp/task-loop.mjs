@@ -6,7 +6,7 @@ import { createTaskRunControl, MODEL_CANCEL_REQUIRED, modelCancelInstruction } f
 import { isHeartbeatWake } from './waker.mjs';
 import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
 import { completedStatusAnswer } from './status-answer.mjs';
-import { answeredDevelopmentTurn, DEFAULT_DEVELOPMENT_TURNS, HOST_TOOLS, hostBudgetReason } from './development-turns.mjs';
+import { answeredDevelopmentTurn, DEFAULT_DEVELOPMENT_TURNS, externalActions, HOST_TOOLS, hostBudgetReason, resultLinks, silentActionNotice, silentFinal, wakeBudgetReason } from './development-turns.mjs';
 import { SENSITIVE_NAME } from './self-status.mjs';
 
 const TASK_TOOLS = new Set(['sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'rein_task']);
@@ -69,6 +69,18 @@ function developmentSession(config, ctx, turn) {
   });
 }
 
+// The shared Slack session of a development channel or one of its threads (not cron, child or other sessions),
+// with the channel ID and thread timestamp it belongs to.
+function developmentThread(config, sessionKey) {
+  const key = typeof sessionKey === 'string' ? sessionKey.toLowerCase() : '';
+  for (const id of config.additionalChannelIds ?? []) {
+    const channelKey = `agent:${config.channel.agentId}:slack:channel:${id.toLowerCase()}`;
+    if (key === channelKey) return { channelId: id };
+    const thread = key.startsWith(channelKey + ':thread:') ? sessionKey.slice(channelKey.length + ':thread:'.length) : undefined;
+    if (thread && /^\d+\.\d+$/.test(thread)) return { channelId: id, thread };
+  }
+}
+
 /** Validate only the native prerequisites; retain existing tool policies and channel bindings. */
 export function assertTaskLoopRuntimeConfig(config, host) {
   const entry = host.plugins?.entries?.['rein-acp'];
@@ -92,8 +104,12 @@ export function assertTaskLoopRuntimeConfig(config, host) {
 
 /** Native records remain authoritative. This module retains only current tool-invocation custody.
  * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
-export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, cronReplies, receiptReplies, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS }) {
+export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, cronReplies, receiptReplies, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS,
+  reportedInRun = () => false, unreportedChildLinks = async () => [], notifyThread, logger }) {
   const turns = new Map(), calls = new Map(), reports = new Map();
+  // Development thread sessions only: host tool calls by background wake runs, and external actions
+  // (push, pull request, deployment) each run performed, so a silent final reply cannot hide them.
+  const wakeHostCalls = new Map(), runActions = new Map();
   // Native RunControl only: runs that rein_task stop/change left for the model to cancel, by owner session.
   const modelCancels = new Map();
   const modelCancelKey = (sessionKey, runId) => JSON.stringify([sessionKey, runId]);
@@ -176,20 +192,29 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (managedAcpAnnouncement) {
         return { prependContext: 'This ACP announcement relays child progress only. Give one short plain-text update that parent review is pending. End this announcement immediately without tool calls, file reads, summary claims or retries. The owning background-task turn handles review.' };
       }
+      const wakeBudget = developmentTurns.wakeHostToolCalls ? ` This wake may use at most ${developmentTurns.wakeHostToolCalls} host tool calls.` : '';
       const reviewWake = config.continuation && developmentSession(config, ctx) &&
         admitsNativeWake(ctx)
-        ? 'For a settled ACP flow, inspect its status, review against the current criteria and actual test evidence, and report the returned summaryRetention status. If an operation is unavailable, report the gap once and end this turn. Retained-copy reads and deletes require a current human turn. ' : '';
+        ? 'For a settled ACP flow, inspect its status, review against the current criteria and actual test evidence, and report the returned summaryRetention status. If an operation is unavailable, report the gap once and end this turn. Retained-copy reads and deletes require a current human turn. ' +
+          'When the Codex run fell short, analyze why from its report, the native result and the failureAnalysis in status, and state the cause in the original thread. A task-level cause (unclear requirements, conflicts, failing tests) gets review outcome=continue with corrected gaps and one corrected Codex dispatch. An environment cause (authentication, network, permissions, missing directories) gets review outcome=blocked with finalReply naming the cause and the exact administrator fix; never retry it blindly. ' +
+          `Never take over the child's repository work in this session.${wakeBudget} ` : '';
       const fileReview = config.continuation && developmentSession(config, ctx)
-        ? 'For ACP text deliverables use the assigned review file. On the tool-enabled parent turn call rein_continuation read_review_file with flow and scopeRevision, then review the actual content. A tool-less announcement leaves the review to the owning parent wake. ' : '';
+        ? 'For ACP text deliverables use the assigned review file. On the tool-enabled parent turn call rein_continuation read_review_file with flow and scopeRevision, then review the actual content. For managed files or PRs declare artifacts or requiresPr on begin. A tool-less announcement leaves the review to the owning parent wake and returns NO_REPLY. ' : '';
       const bindingHelp = config.developmentCodex && developmentSession({ ...config, additionalChannelIds: [config.developmentCodex.channelId] }, ctx)
         ? 'For a request to give Codex a managed OCI credential, call rein_task action=bind_credential with credential set to the requested variable name, then delegate to a new Codex process. Never read or include its value in a prompt. ' : '';
+      // The development Codex runs with full access as its own Unix account, HOME /var/lib/nori-codex-development/home;
+      // GitHub access is a worker-owned copy of the gateway's gh login in that HOME (HTTPS, gh as git's credential helper).
+      const dedicatedHere = Boolean(config.developmentCodex && developmentSession({ ...config, additionalChannelIds: [config.developmentCodex.channelId] }, ctx));
+      const codexCheckout = dedicatedHere
+        ? 'In the assignment, tell the development Codex to clone into $HOME/dev-checkouts/<repository> (its own HOME, /var/lib/nori-codex-development/home) with gh repo clone over HTTPS, push with git over HTTPS and open the pull request with gh; verify whether gh is already logged in from its HOME and git uses gh for HTTPS before relying on either. It runs with full access and never edits the live deployment.'
+        : 'The harness clones into a separate checkout under $HOME/dev-checkouts and never edits the live deployment; git push uses the configured GitHub SSH key and gh creates pull requests.';
       const channel = config.cronDiagnosticsChannelId;
       const diagnosisHelp = channel && developmentSession({ ...config, additionalChannelIds: [channel] }, ctx)
         ? 'For a schedule inventory use automations list and report names and schedules. Only when the user asks to diagnose a failure, use rein_task action=cron_diagnosis with jobs (exact job names) directly in this parent thread. Report latest completed run, latest failure, recorded reasons and local time. Do not delegate this read to a sandbox. ' : '';
       const createChannel = config.agentCreationChannelId;
       const creationHelp = createChannel && developmentSession({ ...config, additionalChannelIds: [createChannel] }, ctx)
         ? 'To create a persistent OpenClaw agent, use rein_task action=create_agent with agentId in this parent turn. The host shows the proposed addition for one-time approval and verifies the roster. Report its returned status. Skill installation is a separate operation. ' : '';
-      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${creationHelp}${diagnosisHelp}${bindingHelp}${reviewWake}${fileReview}${developmentSession(config, ctx) ? 'Answer ordinary questions directly in this Slack thread. On a plan-completion follow-up, keep the original question in scope and return the factual answer in the final reply. Do not start an investigation solely because a list contains historical errors. Use rein_self_status usage_summary for usage and receipt_status for the receipt. For a requested receipt image, use a short caption when copyAvailableHere is true; the host attaches the recorded original. Never guess a media path or claim delivery. Otherwise report the recorded channel and distinguish the original delivery from delivery here. For a timed development task use native automations add with an isolated agentTurn message. Keep its job ID and adjust that same job with update in this thread. In this development channel you may use host tools (exec, read, write, edit, apply_patch, process) directly for quick reads and operational checks. Keep a simple request to a few model calls' + (developmentTurns.hostToolCalls ? ` (at most ${developmentTurns.hostToolCalls} host tool calls)` : '') + ': for recent repository changes run one gh pr list --state merged --search <topic> and read at most one pull request; do not grep the deployed checkout. For social media work call rein_cmo_delegate once with the facts and relay its result; do not count characters or redraft its copy yourself. Hand repository work to Codex ACP by default: any request to change code or data in a repository, open a pull request, or investigate across many files, logs or commands. This main session is shared by the whole thread, and every tool call here resends its full context, so doing that work here grows the context and can exhaust upstream limits; the Codex session carries the work and returns only its result. Dispatch: begin a continuation with the goal, acceptance criteria and runtime="acp", then delegate and spawn the Codex harness as described below. Follow up: tell the requester the task was accepted, answer status questions with rein_task or rein_continuation status, and do not repeat its work here. Report: when the child finishes, reply in the original thread with its pull request link, checks and blockers. The harness clones into a separate checkout under $HOME/dev-checkouts and never edits the live deployment; git push uses the configured GitHub SSH key and gh creates pull requests. Do not merge, deploy or print credentials unless the requester explicitly authorizes that step. For a requested runtime config change show the exact proposed diff for separate administrator confirmation. ' : ''}${config.continuation ? 'Native continuation is enabled: use rein_continuation durable goals, review, stop/change and bounded supplements. Combined same-owner/audience replies may represent multiple flows; original thread delivery is not a per-flow guarantee. Legacy rein_task replacement instructions below apply to unmanaged tasks only. ' : ''}For background work follow the nori-task-loop skill. Research uses native sessions_spawn runtime="subagent", mode="run", cleanup="keep", with completionTarget omitted: retain default external original-thread delivery through parent review. When the user names Codex or Claude Code, keep that coding harness throughout the assignment. With continuation enabled, first call rein_continuation begin with goal, criteria and runtime="acp", then delegate with flow and instruction. Call sessions_spawn with task set to the short returned spawnTask, explicit runtime="acp" and the requested harness agentId. ${config.alternateHarness ? 'For Claude Code use agentId=claude.' : 'Claude Code is unavailable here; report this if requested.'} For Codex use agentId=${JSON.stringify(config.harnessAgentId)}, cwd=${JSON.stringify(config.cwd)}, mode="run", thread=false; omit streamTo for development Codex and use streamTo="parent" elsewhere; cwd is not an OS security boundary. Native tasks belong to the originating session/audience, not an individual speaker in a shared private channel. Resolve actual runId via rein_task status for canonical task ID. If native acceptance precedes task-record visibility, retain the actual accepted run/session receipt and explain that tracking is still being linked; resolve on the next authorized status request or completion, never respawn or invent an ID. Use rein_task stop/change for confirmed cancellation plus replacement; pending/failed cancellation forbids replacement. Report results against current criteria in the original authorized thread. Cancelled/old-scope outcomes must disclose available partial evidence and performed/uncertain actions, never complete the revised goal. Never describe synthetic or missing evidence as verified.` };
+      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${creationHelp}${diagnosisHelp}${bindingHelp}${reviewWake}${fileReview}${developmentSession(config, ctx) ? 'Answer ordinary questions directly in this Slack thread. On a plan-completion follow-up, keep the original question in scope and return the factual answer in the final reply. Do not start an investigation solely because a list contains historical errors. Use rein_self_status usage_summary for usage and receipt_status for the receipt. For a requested receipt image, use a short caption when copyAvailableHere is true; the host attaches the recorded original. Never guess a media path or claim delivery. Otherwise report the recorded channel and distinguish the original delivery from delivery here. For a timed development task use native automations add with an isolated agentTurn message. Keep its job ID and adjust that same job with update in this thread. In this development channel you may use host tools (exec, read, write, edit, apply_patch, process) directly for quick reads and operational checks. Keep a simple request to a few model calls' + (developmentTurns.hostToolCalls ? ` (at most ${developmentTurns.hostToolCalls} host tool calls)` : '') + ': for recent repository changes run one gh pr list --state merged --search <topic> and read at most one pull request; do not grep the deployed checkout. For social media work call rein_cmo_delegate once with the facts and relay its result; do not count characters or redraft its copy yourself. Hand repository work to Codex ACP by default: any request to change code or data in a repository, open a pull request, or investigate across many files, logs or commands. This main session is shared by the whole thread, and every tool call here resends its full context, so doing that work here grows the context and can exhaust upstream limits; the Codex session carries the work and returns only its result. Dispatch: begin a continuation with the goal, acceptance criteria and runtime="acp", then delegate and spawn the Codex harness as described below. Follow up: tell the requester the task was accepted, answer status questions with rein_task or rein_continuation status, and do not repeat its work here. Report: when the child finishes, reply in the original thread with its pull request link, checks and blockers. If the child failed, analyze why and report the cause: re-dispatch a corrected assignment for a task-level cause; for an environment cause (authentication, network, permissions, missing directories) give the administrator the exact fix and do not redo the work here. Never end with NO_REPLY after you or a child pushed in a tool-enabled turn, opened or changed a pull request, or deployed, unless rein_continuation delivered the terminal report; otherwise reply with the result and its link. ' + codexCheckout + ' Do not merge, deploy or print credentials unless the requester explicitly authorizes that step. For a requested runtime config change show the exact proposed diff for separate administrator confirmation. ' : ''}${config.continuation ? 'Native continuation is enabled: use rein_continuation durable goals, review, stop/change and bounded supplements. Combined same-owner/audience replies may represent multiple flows; original thread delivery is not a per-flow guarantee. Legacy rein_task replacement instructions below apply to unmanaged tasks only. ' : ''}For background work follow the nori-task-loop skill. Research uses native sessions_spawn runtime="subagent", mode="run", cleanup="keep", with completionTarget omitted: retain default external original-thread delivery through parent review. When the user names Codex or Claude Code, keep that coding harness throughout the assignment. With continuation enabled, first call rein_continuation begin with goal, criteria and runtime="acp", then delegate with flow and instruction. Call sessions_spawn with task set to the short returned spawnTask, explicit runtime="acp" and the requested harness agentId. ${config.alternateHarness ? 'For Claude Code use agentId=claude.' : 'Claude Code is unavailable here; report this if requested.'} For Codex use agentId=${JSON.stringify(dedicatedHere ? 'codex-development' : config.harnessAgentId)}, cwd=${JSON.stringify(dedicatedHere ? config.developmentCodex.cwd : config.cwd)}, mode="run", thread=false; omit streamTo for development Codex and use streamTo="parent" elsewhere; cwd is not an OS security boundary. Native tasks belong to the originating session/audience, not an individual speaker in a shared private channel. Resolve actual runId via rein_task status for canonical task ID. If native acceptance precedes task-record visibility, retain the actual accepted run/session receipt and explain that tracking is still being linked; resolve on the next authorized status request or completion, never respawn or invent an ID. Use rein_task stop/change for confirmed cancellation plus replacement; pending/failed cancellation forbids replacement. Report results against current criteria in the original authorized thread. Cancelled/old-scope outcomes must disclose available partial evidence and performed/uncertain actions, never complete the revised goal. Never describe synthetic or missing evidence as verified.` };
     },
     async beforeToolCall(event, ctx) {
       const tool = unwrap(event), turn = turns.get(ctx.runId);
@@ -212,6 +237,15 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         if (developmentTurns.hostToolCalls > 0 && !isDispatchEnvelope(event) && HOST_TOOLS.has(tool.name) && turn?.kind === 'interactive' && validTurn(turn, ctx)) {
           turn.hostToolCalls = (turn.hostToolCalls ?? 0) + 1;
           if (turn.hostToolCalls > developmentTurns.hostToolCalls) return deny(hostBudgetReason(developmentTurns.hostToolCalls));
+        }
+        // A background wake in the shared thread session (ACP settlement, process exit, recovery hint) has its
+        // own, smaller budget: it reviews and reports; repository work goes back to Codex or to the administrator.
+        if (developmentTurns.wakeHostToolCalls > 0 && !isDispatchEnvelope(event) && HOST_TOOLS.has(tool.name) &&
+            turn?.kind === 'native' && ctx.runId && developmentThread(config, ctx.sessionKey)) {
+          for (const [id, entry] of wakeHostCalls) if (clock() - entry.at >= 3_600_000) wakeHostCalls.delete(id);
+          const entry = wakeHostCalls.get(ctx.runId) ?? { count: 0, at: clock() };
+          entry.count += 1; wakeHostCalls.set(ctx.runId, entry);
+          if (entry.count > developmentTurns.wakeHostToolCalls) return deny(wakeBudgetReason(developmentTurns.wakeHostToolCalls));
         }
         // Native scheduler list/status are read-only in their compact form; admit them before the scheduling ingress.
         if (['automations', 'cron'].includes(tool.name) && developmentReadOnly(tool, isDispatchEnvelope(event))) return;
@@ -445,11 +479,40 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         },
       };
     } },
+    /** Record external actions (push, pull request, deployment) a development thread run's host commands performed. */
+    afterToolCall(event, ctx) {
+      if (!selected(ctx) || !ctx.runId || event?.error || !developmentThread(config, ctx.sessionKey)) return;
+      const tool = unwrap(event);
+      if (tool.name !== 'exec') return;
+      const actions = externalActions(tool.params?.command);
+      if (!actions.length) return;
+      for (const [id, entry] of runActions) if (clock() - entry.at >= 3_600_000) runActions.delete(id);
+      const entry = runActions.get(ctx.runId) ?? { actions: new Set(), links: new Set(), at: clock() };
+      for (const action of actions) entry.actions.add(action);
+      for (const link of resultLinks(event.result)) entry.links.add(link);
+      runActions.set(ctx.runId, entry);
+    },
     agentEnd(_event, ctx) {
       scheduling?.end(_event, ctx);
+      const kind = turns.get(ctx.runId)?.kind, own = runActions.get(ctx.runId);
       turns.delete(ctx.runId);
       reports.delete(ctx.runId);
+      wakeHostCalls.delete(ctx.runId); runActions.delete(ctx.runId);
       for (const [id, call] of calls) if (call.ctx.runId === ctx.runId) calls.delete(id);
+      // Requirement: the original thread always learns about a push, pull request or deployment. A run that
+      // performed one (or woke for a child that opened a pull request) and then ended silent, with no terminal
+      // report owned by the continuation transport, gets a fixed notice in its thread.
+      const thread = selected(ctx) && ctx.runId && developmentThread(config, ctx.sessionKey);
+      if (!thread || !notifyThread || _event?.success === false || !silentFinal(_event?.messages) || reportedInRun(ctx.runId)) return;
+      return (async () => {
+        const actions = own ? [...own.actions] : [], links = own ? [...own.links] : [];
+        if (kind !== 'interactive') {
+          const child = await unreportedChildLinks(ctx.runId, ctx.sessionKey);
+          if (child.length) { actions.push('Codex pull request'); links.push(...child); }
+        }
+        if (!actions.length) return;
+        await notifyThread({ ...thread, text: silentActionNotice({ actions, links: [...new Set(links)] }) });
+      })().catch(error => logger?.warn?.(`Development thread notice for run ${ctx.runId} failed: ${error.message}`));
     },
   };
 }

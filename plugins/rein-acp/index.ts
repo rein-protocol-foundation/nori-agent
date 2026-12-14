@@ -101,7 +101,16 @@ export default definePluginEntry({
         permitsDevelopmentAssignment: (ctx, task) => continuation?.permitsDevelopmentAssignment(ctx, task) ?? false,
         isCurrentContinuation: (task, ctx) => continuation?.isCurrentAttempt(task, ctx) ?? false,
         permitsModelCancel: (ctx, runId) => continuation?.permitsModelCancel(ctx, runId) ?? false, admitsNativeWake: waker.admits,
-        isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey) });
+        isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
+        // A development thread run that pushed, opened a pull request or deployed and then ended silent: the continuation
+        // transport's report counts as the reply; otherwise a fixed notice goes to the thread through the host Slack adapter.
+        reportedInRun: runId => continuation?.reportedInRun(runId) ?? false,
+        unreportedChildLinks: async (runId, sessionKey) => await continuation?.unreportedChildLinks(runId, sessionKey) ?? [],
+        notifyThread: async ({ channelId, thread, text }) => {
+          const adapter = await api.runtime.channel.outbound.loadAdapter('slack');
+          if (typeof adapter?.sendPayload !== 'function') throw Error('slack_adapter_unavailable');
+          return adapter.sendPayload({ cfg: api.config, accountId: config.channel.accountId, to: `channel:${channelId}`, threadId: thread, text, payload: { text } });
+        }, logger: api.logger });
       const retainedSummaries = config.continuation?.retainedSummaries?.enabled === true
         ? createRetainedSummaries({ stateDir: api.runtime.state.resolveStateDir(), openSqliteWorkerStore,
           backendModuleUrl: retainedSummaryBackendUrlForRuntime(api.runtimeSource) }) : undefined;
@@ -128,6 +137,7 @@ export default definePluginEntry({
         api.registerTool(selfStatus.toolFactory, { names: ['rein_self_status'], optional: true });
       }
       api.on('before_agent_finalize', runtime.beforeAgentFinalize);
+      api.on('after_tool_call', (event, ctx) => { runtime.afterToolCall(event, ctx); });
       if (continuation) {
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
         api.on('message_sending', continuation.reportedFollowUpSending);
@@ -216,6 +226,7 @@ export default definePluginEntry({
         const extra = await continuation?.beforeToolCall(base?.params ? { ...event, params: base.params } : event, ctx);
         return extra ?? base;
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 6 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+      // runtime.agentEnd may return a thread-notice promise; it handles its own errors.
       api.on('agent_end', (event, ctx) => { cronReplies?.agentEnd(event, ctx); runtime.agentEnd(event, ctx); continuation?.agentEnd(event, ctx); steered.runEnded(ctx); stopCutoff.runEnded(ctx); });
       return;
     }

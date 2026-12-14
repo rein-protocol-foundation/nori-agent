@@ -103,9 +103,12 @@ python3 workspace/skills/ai-news/scripts/news.py preview-posters --snapshot /pat
 NORI_TEST_POSTER_BROWSER=1 python3 tests/ai-news.test.py
 ```
 
-The lockfile pins Playwright 1.66.0 and Noto Sans SC Variable 5.3.2. The sample pair uses one
-TechCrunch story from the December 12, 2026 daily snapshot.
-[Chinese PNG](../verification/ai-news-posters/2026-12-12/zh.png) · [English PNG](../verification/ai-news-posters/2026-12-12/en.png)
+The lockfile pins Playwright 1.66.0 and Noto Sans SC Variable 5.3.2. Both sample editions use TechCrunch reporting.
+
+| Daily preview | Story | Chinese | English |
+| --- | --- | --- | --- |
+| December 13, 2026 | What Claude users asked Anthropic to change | [PNG](../verification/ai-news-posters/2026-12-13/zh.png) | [PNG](../verification/ai-news-posters/2026-12-13/en.png) |
+| December 12, 2026 | Former AI safety staff join Encode | [PNG](../verification/ai-news-posters/2026-12-12/zh.png) | [PNG](../verification/ai-news-posters/2026-12-12/en.png) |
 
 ## Schedule, delivery and recovery
 

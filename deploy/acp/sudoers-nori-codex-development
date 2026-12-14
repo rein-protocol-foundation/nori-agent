@@ -1,0 +1,6 @@
+# Installed as /etc/sudoers.d/nori-codex-development (root:root 0440) by
+# deploy/acp/apply-development-codex-full-access, after visudo -cf.
+# Owner decision 2026-12-12: the development Codex worker runs with full access and root through sudo
+# (Docker, test environments and similar work). The gated #nori-development entry (verified developer,
+# private channel) is the security boundary, not this account.
+nori-codex-development ALL=(ALL) NOPASSWD: ALL

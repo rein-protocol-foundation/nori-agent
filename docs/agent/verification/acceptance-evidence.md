@@ -1,5 +1,25 @@
 # Acceptance evidence
 
+## NORI-AI-NEWS · Daily posters · December 13, 2026 (PST)
+
+Codex rendered the Chinese and English samples from the December 13 daily preview. The collector found six candidates across eight available feeds. The selected TechCrunch report covers Anthropic’s survey of 490,074 Claude and Claude Code users. Both PNGs decoded at 2160 × 2880 and passed visual inspection. All 54 AI news tests passed with the Chromium render test enabled, and all 10 CI scope tests passed. [Source](https://techcrunch.com/2026/12/13/claude-users-biggest-request-is-ai-safety/) · [Chinese PNG](ai-news-posters/2026-12-13/zh.png) · [English PNG](ai-news-posters/2026-12-13/en.png)
+
+## R28 · December 13, 2026 (PST) · CMO draft batches and sandbox search
+
+Synthetic CMO tests exercise three ordered posts, per-item attribution, duplicate retries, incomplete batches, link handling, weighted copy limits, profile-only status and versioned supporting material. Batches resume after zero, one or two initial saves. A single supplemental save cannot satisfy a three-item request. Synthetic checks cover a 25,000-character Article, ordered thread posts, per-post weights, edits, Main replies and rejection by the single-post publisher. The pinned host runtime selected bundled Firecrawl with a synthetic configuration and stopped before the network request. Its SDK resolved the configured search SecretRef to a nonempty value. These checks establish neither provider account validity nor successful live search. The native gateway fixture now requires the scoped tool and a two-item reply with a bio, alternatives and an image brief.
+
+## SA2 · December 13, 2026 (PST) · Development artifact handoff
+
+Codex verified a two-file synthetic handoff across TaskFlow, SQLite and native RunControl. Missing receipts, stale scope, a lost upload acknowledgement, restart, wrong bot or thread, and a mismatched PR head cannot establish completion. A delivered file survives reconciliation. Live two-file delivery and permission checks in an authorized Slack thread remain pending.
+
+## R28 · December 13, 2026 (PST) · CMO research and skill access
+
+The pinned OpenClaw gateway exposed `read`, `web_search`, `web_fetch` and the editorial tool to the delegated synthetic Slack worker. The model found the advertised path in its prompt and read the skill and a nested reference from the synchronized session directory through a synthetic filesystem bridge. Main returned the saved draft in the original thread. A synthetic Querit configuration verified tool availability without external searches. Tests also covered repeat seeding, local edits, rejected links, blocked direct and wrapped tools, and the narrower offline job policy. Production SSH login succeeded but no CMO session tree existed. Live configuration and a fresh SSH read remain unverified.
+
+## December 13, 2026 (PST) · CMO X-only drafting and queue links
+
+Synthetic store tests show that every draft reports `platform: "x"` and that an edition saved with the retired `platformAttested: false` flag never waits for a platform choice. The owner's approval still gates the publication coordinator, and an edit still clears that approval. `confirm_platform` is now an unknown action. Member-result tests show that a source URL already in the draft body, as `<url>`, `<url|label>` or bare text, appears once, while a URL the body lacks is still appended. The migration test covers a preview with no writes, one audit row per formerly pending edition, idempotence, and that it approves nothing. The native verifier now expects an X draft for a brief that names no platform, owner-review wording with no platform question, and the X-only reply for a Xiaohongshu request; it runs in CI. Live Slack retesting awaits owner authorization.
+
 ## NORI-AI-NEWS · Daily posters · December 12, 2026 (PST)
 
 Codex collected five candidates from eight available feeds. The selected [TechCrunch report](https://techcrunch.com/2026/12/12/ex-openai-and-anthropic-safety-insiders-turn-to-lawmakers-to-rein-in-former-employers/) covers Jasmine Wang and Gavin Weinberg joining Encode. Both PNGs decoded at 2160 × 2880 and reproduced byte-for-byte. Chromium drew all 98 distinct Han glyphs with the bundled Noto Sans SC font. All 15 Chinese and 18 English text line rectangles fit within the margins at full type size. Both images were visually inspected. [Chinese PNG](ai-news-posters/2026-12-12/zh.png) · [English PNG](ai-news-posters/2026-12-12/en.png)

@@ -1,8 +1,8 @@
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
 import { draftCredits, routeUsage } from './attribution.mjs';
-import { markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
+import { assignmentAuthors, markCorrectionUnconfirmed, requestXDraftRevision, savedCount, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { approveDraft, confirmPlatform, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
+import { approveDraft, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
@@ -53,7 +53,8 @@ const reads = {
   delegation_result: { roles: [], fn: (db, args, _id, at) => {
     let run = findRun(db, args.runId);
     if (!run) return { run: null, drafts: [] };
-    const request = xDraftRequest(db, args.runId);
+    const input = inputForRun(db, args.runId);
+    const request = xDraftRequest(db, input?.rootRunId ?? args.runId);
     const correctionRunId = request?.correctionRunId;
     if (correctionRunId && request.runId === args.runId) {
       const correction = findRun(db, correctionRunId);
@@ -62,21 +63,24 @@ const reads = {
       run = correction ?? { ...run, outcome: request.launchUnconfirmed ? 'failed' : 'running',
         errorCode: request.launchUnconfirmed ? 'correction_unconfirmed' : null };
     }
-    const input = inputForRun(db, args.runId);
     if (input?.supplementRunId && args.runId === input.rootRunId) {
       const unconfirmed = input.launchUnconfirmed || Date.parse(at) - Date.parse(input.claimedAt) > 2 * 60 * 60 * 1000;
       run = findRun(db, input.supplementRunId) ?? { ...run, outcome: unconfirmed ? 'failed' : 'running',
         errorCode: unconfirmed ? 'supplement_unconfirmed' : null };
     }
+    const authors = assignmentAuthors(request ?? { runId: args.runId }, input);
     const rows = db.prepare(`
-      SELECT d.id, MAX(v.version) AS version, d.currentVersion, v.edition
+      SELECT d.id, d.kind, MAX(v.version) AS version, d.currentVersion, v.edition
       FROM draft_versions v JOIN drafts d ON d.id = v.draftId
-      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR d.id = ?) GROUP BY d.id ORDER BY d.id
-    `).all(`cmo-run:${args.runId}`, correctionRunId ? `cmo-run:${correctionRunId}` : null, input?.supplementRunId ? `cmo-run:${input.supplementRunId}` : null, request ? 1 : 0, request?.draftId ?? null);
-    const drafts = rows.map(({ id, version, currentVersion, edition }) => {
-      const { platformAttested, platformConfirmed, ownerConfirmationRequired } = getDraft(db, id);
-      return { id, version, currentVersion, body: JSON.parse(edition).body, credits: draftCredits(db, id),
-        platformAttested, platformConfirmed, ownerConfirmationRequired };
+      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR EXISTS (
+        SELECT 1 FROM draft_versions first WHERE first.draftId = d.id AND first.version = 1
+          AND first.actor IN (?, ?, ?)
+      )) GROUP BY d.id ORDER BY d.rowid
+    `).all(...authors, request ? 1 : 0, ...authors);
+    const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
+      const { body, title, posts, notes, alternatives, imageBrief } = JSON.parse(edition);
+      return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, credits: draftCredits(db, id),
+        platform: getDraft(db, id).platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
@@ -94,13 +98,23 @@ function createAssignedDraft(db, args, actor, at, principal) {
   const runId = principal?.role === 'cmo' && actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
   const input = runId && inputForRun(db, runId);
   const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
-  requireValue(!request?.draftId, 'draft_already_saved', 'This assignment already has a saved draft.');
-  const attested = Boolean(runId && db.prepare(`SELECT 1 FROM audit
-    WHERE action = 'x_platform_attested' AND target = ? LIMIT 1`).get(request?.runId ?? runId));
-  // Creation parameters are authored by a model or terminal. The immutable
-  // edition records only the platform observed at trusted run admission.
-  const draft = createDraft(db, args, actor, at, attested, principal?.role === 'cmo' ? principal.origin : undefined);
-  if (request) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
+  // Serialized with the insert. Repeated tool calls cannot duplicate a saved item.
+  if (request?.draftId) {
+    requireValue(!request.draftCount || savedCount(db, request, input) < request.draftCount,
+      'draft_already_saved', 'All requested drafts are already saved.');
+  }
+  const draft = createDraft(db, args, actor, at, principal?.role === 'cmo' ? principal.origin : undefined);
+  if (request?.draftId) {
+    // Compare validated, versioned copy. A duplicate rolls back the entire write.
+    const duplicate = db.prepare(`SELECT 1 FROM draft_versions v JOIN drafts d ON d.id = v.draftId
+      WHERE v.actor IN (?, ?, ?) AND d.id <> ? AND d.kind = ? AND d.parentPostId IS ?
+        AND json_extract(v.edition, '$.body') = ? AND json_extract(v.edition, '$.title') IS ?
+        AND json_extract(v.edition, '$.posts') IS ?`)
+      .get(...assignmentAuthors(request, input), draft.id, draft.kind, draft.parentPostId, draft.body,
+        draft.title ?? null, draft.posts ? JSON.stringify(draft.posts) : null);
+    requireValue(!duplicate, 'draft_already_saved', 'This copy was already saved for the assignment.');
+  }
+  if (request && !request.draftId) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
   return draft;
 }
 
@@ -120,7 +134,6 @@ const writes = {
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => editDraft(db, args, id, at, false, actor.origin) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
-  confirm_platform: { roles: supervisor, fn: confirmPlatform },
   pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },
   resume:           { roles: [], fn: (db, args, id, at) => setPause(db, args, id, at, false) },
   publish_due:      { roles: [], fn: checkPublication },
@@ -138,11 +151,7 @@ export function runAction(dbPath, action, args, actor, { now = () => new Date() 
   const actions = readOnly ? reads : writes;
   requireValue(Object.hasOwn(actions, action), 'unknown_action');
   const { fn, roles, requiresActive } = actions[action];
-  if (action === 'confirm_platform') {
-    requireValue(actor?.role === 'supervisor' && actor.senderIsOwner === true, 'forbidden');
-  } else {
-    requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
-  }
+  requireValue(actor?.role === 'operator' || roles.includes(actor?.role), 'forbidden');
   const id = text(actor.id, 'actor ID', 150);
   requireValue(args && typeof args === 'object' && !Array.isArray(args), 'invalid_input', 'args must be an object');
   const at = now().toISOString();

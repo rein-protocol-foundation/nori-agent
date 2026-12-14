@@ -1,11 +1,12 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
+  CMO_ID, CMO_TOOLS, FIRECRAWL_TOOLS, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
+const missingSearchConfig = 'Sandboxed CMO with Querit requires enabled Firecrawl and plugins.entries.firecrawl.config.webSearch.apiKey.';
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const distinct = (left, right) => {
   if (!left || !right) return true;
@@ -13,6 +14,13 @@ const distinct = (left, right) => {
   const b = relative(resolve(right), resolve(left));
   return a.startsWith('../') && b.startsWith('../');
 };
+
+// Skills CMO Nori loads from its own workspace. Brand and format guidance live in
+// skills so the workspace AGENTS.md stays short.
+export const CMO_SKILLS = [
+  'cmo-editorial', 'cmo-positioning', 'cmo-brand-voice', 'cmo-x-playbook',
+  'cmo-trend-jacking', 'cmo-visuals', 'cmo-humanizer',
+];
 
 function appendUnique(values, value) {
   return values?.includes(value) ? [...values] : [...(values ?? []), value];
@@ -104,6 +112,16 @@ export function configureCmo(original, {
     ...(sandbox ?? prior?.sandbox),
     mode: 'all', scope: 'session', workspaceAccess: 'ro',
   } : sandbox ?? prior?.sandbox;
+  // The native tool pins the global provider. Querit is external and therefore
+  // ineligible in a sandbox. Keep Main's choice and use the SDK's per-call selector.
+  const search = config.tools?.web?.search;
+  const useFirecrawl = cmoSandbox?.mode === 'all' && search?.enabled !== false && search?.provider === 'querit';
+  const firecrawl = config.plugins?.entries?.firecrawl;
+  if (useFirecrawl && (!firecrawl?.enabled || !firecrawl.config?.webSearch?.apiKey ||
+      config.plugins.deny?.includes('firecrawl') || (config.plugins.allow?.length && !config.plugins.allow.includes('firecrawl')))) {
+    throw new Error(missingSearchConfig);
+  }
+  const tools = useFirecrawl ? FIRECRAWL_TOOLS : CMO_TOOLS;
   // Restrict the named agent independently of the host's ordinary agent and channel tool policies.
   entries[CMO_ID] = {
     name: 'CMO Nori',
@@ -111,14 +129,15 @@ export function configureCmo(original, {
     workspace, agentDir,
     model: { primary: model, fallbacks: [] },
     runtime: { type: 'embedded' },
-    skills: ['cmo-editorial'],
+    skills: [...CMO_SKILLS],
     ...(cmoSandbox ? { sandbox: cmoSandbox } : {}),
     subagents: { allowAgents: [] },
     tools: {
-      allow: [EDITORIAL_TOOL],
+      allow: [...tools],
+      fs: { workspaceOnly: true },
       elevated: { enabled: false },
       codeMode: { enabled: false },
-      ...(memberAgents.length ? { sandbox: { tools: { allow: [EDITORIAL_TOOL] } } } : {}),
+      sandbox: { tools: { allow: [...tools] } },
       agentToAgent: { send: [] },
     },
   };
@@ -141,20 +160,39 @@ export function configureCmo(original, {
   return config;
 }
 
-export async function seedCmoWorkspace(workspace) {
-  const targetSkills = join(workspace, 'skills', 'cmo-editorial');
-  await mkdir(targetSkills, { recursive: true, mode: 0o700 });
-  const files = [
-    [join(repository, 'workspace', CMO_ID, 'AGENTS.md'), join(workspace, 'AGENTS.md')],
-    [join(repository, 'workspace', 'skills', 'cmo-editorial', 'SKILL.md'), join(targetSkills, 'SKILL.md')],
-  ];
-  for (const [source, target] of files) {
-    // Existing workspace policies stay intact on candidate regeneration.
-    try {
-      await copyFile(source, target, constants.COPYFILE_EXCL);
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-    }
+async function ensureDirectory(path) {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  if (!(await lstat(path)).isDirectory()) throw new Error('CMO workspace directories must not be links.');
+}
+
+async function seedFile(source, target) {
+  if (!(await lstat(source)).isFile()) throw new Error('Expected a regular CMO workspace file.');
+  try {
+    await copyFile(source, target, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (error.code !== 'EEXIST' || !(await lstat(target)).isFile()) throw error;
+  }
+}
+
+async function seedSkill(source, target) {
+  if (!(await lstat(source)).isDirectory()) throw new Error('Expected a CMO skill directory.');
+  await ensureDirectory(target);
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    const seed = entry.isDirectory() ? seedSkill : seedFile;
+    await seed(join(source, entry.name), join(target, entry.name));
+  }
+}
+
+export async function seedCmoWorkspace(workspace, templates = join(repository, 'workspace')) {
+  await ensureDirectory(workspace);
+  for (const name of ['AGENTS.md', 'SOUL.md']) {
+    await seedFile(join(templates, CMO_ID, name), join(workspace, name));
+  }
+  await ensureDirectory(join(workspace, 'skills'));
+  for (const skill of CMO_SKILLS) {
+    const source = join(templates, 'skills', skill);
+    if (!(await lstat(join(source, 'SKILL.md'))).isFile()) throw new Error('Missing CMO skill instructions.');
+    await seedSkill(source, join(workspace, 'skills', skill));
   }
 }
 
@@ -171,7 +209,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       await seedCmoWorkspace(settings.workspace);
       await writeFile(output, JSON.stringify(config, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     } catch (error) {
-      console.error(error.code === 'EEXIST' ? 'Choose a new output path.' :
+      console.error(error.message === missingSearchConfig ? missingSearchConfig : error.code === 'EEXIST' ? 'Choose a new output path.' :
         'Could not prepare CMO configuration. Check the settings and directory permissions.');
       process.exitCode = 1;
     }

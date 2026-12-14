@@ -1,5 +1,6 @@
 // Synthetic transport for the pinned gateway. Inbound attribution and session spawning are native.
-import { existsSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { registerSandboxBackend } from 'openclaw/plugin-sdk/sandbox';
 
@@ -17,7 +18,7 @@ export default {
   register(api) {
     // Exercise native sandbox admission and tool filtering without running a container or shell.
     const neverExecute = async () => { throw new Error('Synthetic CMO sandbox cannot execute commands.'); };
-    const removeSandbox = registerSandboxBackend('docker', async ({ sessionKey }) => {
+    const removeSandbox = registerSandboxBackend('docker', async ({ sessionKey, workspaceDir }) => {
       if (sessionKey.startsWith('agent:cmo-nori:subagent:') && existsSync(process.env.CMO_NATIVE_NO_SANDBOX)) {
         evidence.sandboxFailures.push(sessionKey);
         save();
@@ -25,7 +26,24 @@ export default {
       }
       evidence.sandboxSessions.push(sessionKey);
       save();
+      const resolvePath = ({ filePath }) => {
+        const containerPath = posix.resolve('/workspace', filePath);
+        return { containerPath, relativePath: posix.relative('/workspace', containerPath) };
+      };
+      const readFileWithSource = async request => {
+        const { containerPath, relativePath } = resolvePath(request);
+        if (!['skills/cmo-editorial/SKILL.md', 'skills/cmo-editorial/references/native-probe.md'].includes(relativePath)) {
+          throw new Error('Unexpected synthetic read.');
+        }
+        return { data: readFileSync(join(workspaceDir, relativePath)), canonicalPath: containerPath,
+          workspaceRelativePath: relativePath };
+      };
       return {
+        createFsBridge: () => ({
+          resolvePath, readFileWithSource,
+          readFile: async req => (await readFileWithSource(req)).data,
+          stat: async req => ({ type: 'file', size: (await readFileWithSource(req)).data.length, mtimeMs: 0 }),
+        }),
         id: 'docker', runtimeId: `cmo-fixture-${sessionKey.replace(/[^a-z0-9-]/gi, '-')}`,
         runtimeLabel: 'Synthetic CMO sandbox', workdir: '/workspace',
         buildExecSpec: neverExecute, runShellCommand: neverExecute,
@@ -104,19 +122,13 @@ export default {
               ['UMEMBER01', 'CMO_FIXTURE_SUPERVISOR', '1000.004'],
               ['UMEMBER01', 'CMO_FIXTURE_PAUSED_REQUEST', '1000.005'],
               ['UMEMBER01', 'CMO_FIXTURE_NO_SANDBOX', '1000.006'],
-              ['UMEMBER01', '请把本周修复写成一条动态', '1000.010'],
-              ['UFIXTURE1', 'CMO_FIXTURE_PLATFORM', '1000.008'],
-              ['UFIXTURE1', 'confirm_platform', '1000.008', '1000.009'],
+              ['UMEMBER01', '请把本周修复写成一条动态，再写一份个人简介', '1000.010'],
+              ['UMEMBER01', 'CMO_FIXTURE_PLATFORM 请写一条小红书笔记', '1000.008'],
             ]) {
               let text = instruction;
-              if (instruction === '请把本周修复写成一条动态') {
+              if (instruction === '请把本周修复写成一条动态，再写一份个人简介') {
                 while (!existsSync(process.env.CMO_NATIVE_PLATFORM) && !ctx.abortSignal.aborted) await delay(50);
                 if (ctx.abortSignal.aborted) return;
-              }
-              if (instruction === 'confirm_platform') {
-                const prompt = evidence.replies.find(reply => reply.threadId === threadId)?.text;
-                text = prompt?.match(/「(确认这版用于 X [0-9a-f]{16})」/u)?.[1];
-                if (!text) throw Error('Owner did not receive the exact draft and confirmation phrase.');
               }
               if (text === 'CMO_FIXTURE_SUPERVISOR') {
                 while (!existsSync(process.env.CMO_NATIVE_SUPERVISE) && !ctx.abortSignal.aborted) await delay(50);

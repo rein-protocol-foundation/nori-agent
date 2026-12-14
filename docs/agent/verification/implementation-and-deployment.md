@@ -1,5 +1,51 @@
 # Nori-Agent development, verification and deployment record
 
+## December 13, 2026 (PST) · Bilingual daily news posters
+
+Codex refreshed both NORI-AI-NEWS sample posters after integrating main into PR #431. Local verification passed all 54 news tests, including the browser render, and all 10 CI scope tests. [Samples and source](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)
+
+## R28 · December 13, 2026 (PST) · CMO search and draft delivery
+
+Codex fixed sandbox provider selection for Querit hosts, removed the single-draft save and result filters, and separated post copy, bios and editorial fields. For PR #435 Codex also fixed assignment-wide counts and duplicate checks across supplements, added Article and thread saves, and verified that neither format can use single-post publication. The initial dependency install flagged a core-js build script. Explicitly disabling that script allowed a frozen install. Scaffold and focused CMO tests passed locally, with the Linux-only permission test skipped. Native integration stays in CI. After merge and automatic deployment, check for active runs, back up the private configuration and workspace, then update only the CMO entry and changed workspace templates. Verify reload and a fresh session. No Slack or X send.
+
+## SA2 · December 13, 2026 (PST) · Development artifact handoff
+
+Codex added per-attempt output directories, Slack file receipts, announcement suppression and PR evidence checks. The local checkout lacked built SDK assets. Reran with the existing 2026.11.13 SDK build and Node 24.16.0. Focused tests and scaffold checks passed. Hosted checks and an authorized live two-file rehearsal remain pending. No manual deployment or Slack send.
+
+Definite refusals and failures before transmission allow a retry. Ambiguous outcomes remain lookup-only.
+
+## December 13, 2026 (PST) · CMO Nori rewritten as a growth marketer
+
+Claude Opus 5.5, for the supervisor thread. The owner judged the first CMO workspace unusable: it hedged, called Nori's site scenarios "illustrative", framed Rein as "people accountable" and asked for restraint where a marketer needs conviction. Production also showed why CMO drafts were thin: the CMO workspace still had OpenClaw's template SOUL.md, and its tool policy (`rein_cmo_editorial` only) means it cannot open its skill files or search the web. PR #433 added the read and web tools; image generation is still to come.
+
+This change rewrites AGENTS.md and SOUL.md and replaces the skills with seven: `cmo-editorial`, `cmo-positioning`, `cmo-brand-voice`, `cmo-x-playbook`, `cmo-trend-jacking`, `cmo-visuals` and `cmo-humanizer`. `cmo-x-formats` and `cmo-prepublish-checklist` are retired. The X ranking mechanics, hook and format patterns, image workflow and AI-tell lists adapt coreyhaines31/marketingskills (commit `64d38bd`) and blader/humanizer v5.0.0 (commit `a7d8ee0`), both MIT; `workspace/skills/THIRD-PARTY-NOTICES.md` carries their licenses. Owner decisions recorded in the skills: Rein uses AI agents to make AI agents safe at runtime (transparency, stability, controllability, capability); Nori is Rein's open-source operations super agent across every nonprofit function; Rein is a US-registered nonprofit and actively seeks partners and funders, who may be named; English by default with Chinese posts allowed; emoji and hashtags encouraged; no X Premium, so 280-character posts, unnumbered threads and Articles; the Foundation account is the only account; images may use the Nori avatar and Rein mark and are attached when they help.
+
+nori.rein-protocol.org is the public product website (served by Vercel). The admin dashboard is https://nori-admin.rein-protocol.org/. README, README-zh, the repository development reference and both dashboard guides now say so. The repository AGENTS.md now says development and fix PRs merge automatically once required checks pass, without waiting for owner approval.
+
+## December 13, 2026 (PST) · R28 · CMO skill reads and web research
+
+Codex implemented workspace-only reads, web research and recursive skill seeding. The pinned gateway rejected adding core tools through the plugin's launch grant, so only the editorial tool uses that grant. The agent and sandbox policies supply the native tools. Planning gets web access and offline checks retain their narrower scope. Image generation stays disabled pending private, versioned review.
+
+Local CMO tests passed 72 with one Linux root-only test skipped. The scaffold check and native CMO verifier passed using an isolated npm runtime matching the pinned commit. Production inspection was read-only. The updater preserves the private profile. Apply the [upgrade procedure](../reference/cmo-nori-runtime.md) under operator authorization and verify a fresh SSH session before live acceptance.
+
+## December 13, 2026 (PST) · CMO writes for X only, in the Foundation's voice
+
+Claude Opus 5.5, for the supervisor thread. X is the Foundation's only social platform, so every CMO draft is now an X draft. The platform-confirmation gate is gone: no draft reaches `platform_confirmation_required`, Main no longer asks the owner which platform a draft is for, and the `prepare_platform_confirmation` and `confirm_platform` actions are retired. A request for another platform uses the new `unsupported_platform` deliverable, which replies that only X is supported for now and starts no CMO run. The owner still approves every edition before publication, and an edit still clears that approval. Drafts that were waiting for a platform choice publish once approved, with no migration required. For the audit trail the supervisor can run `scripts/cmo-mark-drafts-x.mjs` once after deployment. It previews by default, writes one `x_only_platform` audit row per edition with `--apply`, and does nothing on a second run. It has not been run in production.
+
+The Slack queue reply repeated a draft's source URL when the body already ended with it (for example `Fix: <…/pull/409>`). The reply now skips the URL when the body already contains it, in `<url>`, `<url|label>` or bare form.
+
+CMO Nori's workspace now has a lean AGENTS.md, a CMO-specific SOUL.md and four new skills: `cmo-brand-voice`, `cmo-positioning`, `cmo-x-formats` and `cmo-prepublish-checklist`. They draw on rein-protocol.org, nori.rein-protocol.org, the organization's public GitHub repositories and the in-repo requirements, and each skill cites its sources. The @reinfoundation timeline was not readable without login. The configuration seeds SOUL.md and every CMO skill, and lists the five skills for the agent. Existing workspace files are kept, so the upgrade notes in [CMO runtime](../reference/cmo-nori-runtime.md) apply.
+
+Local checks: the CMO, workspace-index and migration tests passed 74 of 74. `node scripts/check.mjs` passed. The full suite ran without OpenClaw installed in this worktree, so 101 tests in files that import `openclaw` could not load. Every other test passed. The native CMO verifier (`scripts/verify-cmo-native.mjs`) was updated for the X-only scenarios and runs in CI. No Slack message, X post, deployment or production write was made.
+
+## December 12, 2026 (PST) · Development Codex failures and the environment behind them
+
+Claude Opus 5.5, for the supervisor thread. At 18:17 PST a member retried the Sam Liu profile task in #nori-development. Development Codex (flow `66d92f39`, run `5077379c`) stopped before editing anything. `gh` had no credential: the dedicated account receives only bound `NORI_*` values, and `NORI_LINEAR_TOKEN` is the only one configured. DNS failed because codex-acp 1.12.0 starts every session in its `agent` mode, a workspace-write sandbox with network off. This holds whatever `config.toml` says, and every development rollout since November 21 shows `network_access:false`. `$HOME` is root-owned, and the prompt sent Codex to `$HOME/dev-checkouts` instead of its writable workspace. The native run still ended "succeeded". In the settled-run wake, Main then made 21 model calls and ran 12 exec and 3 process calls. It redid the change in its own checkout, pushed it and opened PR #62, then reviewed the flow `complete`. The continuation transport did post the PR link in the thread at 18:22:33 PST (Slack receipt `1797128553.299359`). Main's `NO_REPLY` came after that report, as the prompt directs.
+
+Changes. `rein_continuation status` reports a `failureAnalysis` (`environment` or `task`). Review refuses `complete` and `continue` for an environment-blocked attempt. Wake turns in development threads get their own host tool cap, `developmentTurns.wakeHostToolCalls`, default 2. A development thread run that pushes, opens a PR or deploys and then ends silent, with no continuation report, gets a fixed notice in its thread. The prompt sends the dedicated Codex to `<cwd>/dev-checkouts` over HTTPS. The launcher sets `INITIAL_AGENT_MODE=agent-full-access` and uses a private HOME when one exists. Continuation results stop repeating full assignments: the five results in the retry thread fall from 35,953 to 18,812 characters.
+
+By owner decision later the same evening, development agents run with full access. The gated #nori-development entry is the boundary, not the Codex sandbox. Codex runs with `danger-full-access` and approvals `never`, both per session (launcher) and in `config.toml`. HOME is the worker-owned `/var/lib/nori-codex-development/home`, and checkouts go to `$HOME/dev-checkouts`. A later owner decision gives the worker passwordless root through a validated sudoers drop-in (Docker, test environments); the gated entry stays the boundary. The owner authorized the host change; the supervisor applies it after review with `deploy/acp/apply-development-codex-full-access --apply`. The script first checks for active runs, then backs up, writes a rollback script and verifies the result as the worker. By the owner's final decision on GitHub access, the worker shares the gateway user's existing gh login (`tempest2023`). The apply script copies it into the worker HOME with `git_protocol https`, runs `gh auth setup-git`, and verifies with `gh auth status`, `gh api user` and `git ls-remote`. `--sync-gh` refreshes the copy. No new token is needed. Live acceptance needs one development Codex run that clones, pushes and opens a PR after the apply.
+
 ## December 12, 2026 (PST) · Bilingual daily news posters
 
 Codex · NORI-AI-NEWS. The daily publisher can select a safety-related item from its published text and render it with ClawHub xiaohongshu-note 1.0.0. A separate image ledger records the two native uploads. The example config leaves the feature disabled. Development checks passed for 54 news tests and 10 CI-scope tests. Production activation awaits authorization. [Samples and checks](acceptance-evidence.md#nori-ai-news--daily-posters--december-12-2026-pst)
@@ -1046,6 +1092,7 @@ Checks (02:43–02:53 PST, OpenClaw v2026.11.13 build of the pinned submodule, N
 - `pnpm verify:slack-task-loop` still fails on 11.13 (#319 item 2, separate PR). Its CI step keeps `continue-on-error`.
 
 Remaining: deploy and run a real Slack acceptance with a second message during an active run; #319 item 2.
+
 ## November 30, 2026 (PST) · Channel sessions stop exploring the host
 
 #310 (tracking #265, found in the third #275 retest), owner Claude Opus 5.5. **Deployed and live acceptance passed.** PR #312 was merged as `85fd828` at 03:26 PST on December 1 and deployed in main `b83c323` at 03:29 PST; see the [acceptance evidence](acceptance-evidence.md#channel-read-boundary--december-1-2026).
@@ -1174,6 +1221,7 @@ Checks (21:33 PST, against built upstream `4a11f89e`):
 - `pnpm verify:plugin`, `pnpm verify:slack-task-loop`, `pnpm verify:director-acp` and `node scripts/verify-acp-settlement.mjs` passed on the real pinned gateway.
 
 Remaining: PR-2 adds the plugin-owned sqlite FlowStore with a one-time import of native `flow_runs`, then live cutover and acceptance on 2026.9.5. The cancellation downgrade agreed by the owner (stop intent recorded, the model calls native `subagents cancel <runId>`) comes with the native RunControl backend.
+
 ## November 30, 2026 (PST) · Restart wake token burn
 
 #282 (tracking #265), owner Claude Opus 5.5. **Restart wake burn fixed and verified; one acceptance item moved to #296.** Each gateway restart was re-waking stale Slack sessions at about 390k prompt tokens per turn: 41.15M wake tokens on November 30 UTC. There were two causes:
@@ -1936,6 +1984,7 @@ unverified-delivery observation above; M2 product limitations and live acceptanc
 Remote CI/review remain pending. No PR merge into main or deployment is authorized.
 After synchronization, the full suite passes: 1396 total / 1392 passed / 4 conditional skips /
 0 failures; scaffold and staged diff checks pass. This regression does not establish M2 live acceptance.
+
 ## 2026-11-14 — #58 authorized live restart observation
 
 Owner: Codex. Partial observation, not acceptance. Real Slack A/B tasks and OCI restart on
@@ -2002,6 +2051,7 @@ retention value was selected. Final parent checks are appended to the evidence r
 Next: review the minimal supported storage and per-event reply contracts, then continue #58.
 No vendor source changes, sidecar history platform, custom scheduler, push, PR, remote merge,
 deployment, real sends or M3 work. A local diagnostic commit is the handoff, not completion of #58.
+
 ## 2026-11-13 — SA-OBS-02 zero-usage failure accounting
 
 Owner: Codex. DEPLOYED / LIVE PREVIEW VERIFIED. Per operator instruction, identified-model failed

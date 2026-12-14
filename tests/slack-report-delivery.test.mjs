@@ -111,3 +111,20 @@ test('post separates thread rejection, retry, definite refusal and uncertain ack
   delete process.env[key];
   assert.deepEqual(await send(() => { throw Error('must not be called'); }), { retryAfter: 60 });
 });
+
+test('artifact lookup requires the actual file ID, bot identity and exact parent thread', async t => {
+  const key = 'NORI_TEST_FILE_LOOKUP';
+  process.env[key] = 'synthetic';
+  t.after(() => { delete process.env[key]; });
+  const transport = createSlackReportTransport({ workspaceId: 'T1', botTokenEnvVar: key }, async (url, request) => {
+    if (url.endsWith('/auth.test')) return Response.json({ ok: true, team_id: 'T1', user_id: 'U1' });
+    assert.equal(request.body.get('ts'), '11.01');
+    assert.equal(request.body.get('channel'), 'C1');
+    const m = { ts: '12.01', thread_ts: '11.01', user: 'U1', files: [{ id: 'F1' }] };
+    return Response.json({ ok: true, messages: [{ ...m, user: 'U2' }, { ...m, thread_ts: '11.02' },
+      { ...m, files: [] }, { ...m, ts: '12.02' }] });
+  });
+  const query = { channelId: 'C1', thread: '11.01', createdAt: 1000 };
+  assert.deepEqual(await transport.lookup({ ...query, fileId: 'F1' }), { ts: '12.02' });
+  assert.deepEqual(await transport.lookup({ ...query, fileId: 'F2' }), {});
+});

@@ -47,7 +47,7 @@ function fixture(t, worker) {
     await new Promise(resolve => setImmediate(resolve));
     return { runId: ctx.runId, sessionKey: req.sessionKey };
   }
-  const ask = ctx => runtime.delegateSlack(ctx, 'Prepare one draft.', launch, 'x_draft');
+  const ask = (ctx, count) => runtime.delegateSlack(ctx, 'Prepare drafts.', launch, 'x_draft', undefined, count);
   const answer = ctx => runtime.delegateSlack(ctx, 'The verified PR: https://public.example.invalid/pull/42',
     launch, 'other', { question });
   return { runtime, member, ask, answer, launches, access, dbPath: config.dbPath };
@@ -65,6 +65,8 @@ test('CMO asks Main for evidence and uses one supplement in the original private
       assert.throws(() => edit('create_draft', draft), { code: 'use_original_draft' });
       edit('update_draft', { draftId: saved.id, expectedVersion: 1, body: 'Verified fix and public reproduction steps.',
         sourceUrl: 'https://public.example.invalid/pull/42', reason: 'Member provided the change.' });
+      assert.throws(() => edit('update_draft', { draftId: saved.id, expectedVersion: 2, body: 'Again', reason: 'Retry' }),
+        { code: 'supplement_already_applied' });
     }
   });
   const original = await f.member('request');
@@ -118,7 +120,7 @@ test('a missing sandbox preserves the supplement, which can create the first dra
   assert.equal(result.status, 'completed');
   const aggregate = runAction(f.dbPath, 'delegation_result', { runId: root.runId }, { role: 'operator', id: 'test' });
   assert.equal(aggregate.drafts[0].body, draft.body);
-  assert.equal(aggregate.drafts[0].ownerConfirmationRequired, true);
+  assert.equal(aggregate.drafts[0].platform, 'x');
   assert.equal(aggregate.threadReturn.state, 'continued');
   assert.equal(f.launches.length, 2);
 });
@@ -135,4 +137,57 @@ test('a member supplement cannot overwrite a more recent human edit', async t =>
   await assert.rejects(f.answer(await f.member('answer')), { code: 'version_conflict' });
   assert.equal(f.launches.length, 1);
   assert.equal(readStatus(f.dbPath).drafts[0].body, 'New copy from an editor.');
+});
+
+for (const before of [0, 1, 2]) {
+  test(`a three-draft assignment with ${before} saves before needs_input fills only the remaining slots`, async t => {
+    const bodies = ['One', 'Two', 'Three'];
+    const f = fixture(t, (edit, attempt, req) => {
+      const save = body => edit('create_draft', { ...draft, body });
+      if (attempt === 1) {
+        bodies.slice(0, before).forEach(save);
+        edit('needs_input', { question });
+        return;
+      }
+      assert.ok(req.message.includes(`Save ${3 - before} remaining`));
+      if (before) assert.throws(() => save('One'), { code: 'draft_already_saved' });
+      bodies.slice(before).forEach(save);
+      assert.throws(() => save('Extra'), { code: 'draft_already_saved' });
+    });
+    assert.equal((await f.ask(await f.member('request'), 3)).status, 'needs_input');
+    const result = await f.answer(await f.member('answer'));
+    assert.equal(result.status, 'completed');
+    assert.deepEqual(result.drafts.map(row => row.body), bodies);
+    assert.equal(readStatus(f.dbPath).drafts.length, 3);
+  });
+}
+
+test('one save after needs_input cannot complete a three-draft assignment', async t => {
+  const f = fixture(t, (edit, attempt) => attempt === 1 ? edit('needs_input', { question }) : edit('create_draft', draft));
+  await f.ask(await f.member('request'), 3);
+  const result = await f.answer(await f.member('answer'));
+  assert.equal(result.status, 'failed');
+  assert.equal(result.errorCode, 'draft_batch_incomplete');
+  assert.equal(result.drafts.length, 1);
+  assert.match(delegateText(result, 'en'), /unfinished/);
+});
+
+test('a thread and a long Article each count once and reach Main in full', async t => {
+  const posts = ['字'.repeat(140), 'Second post.'];
+  const body = '## Section\n' + 'a'.repeat(24989);
+  const title = 'T'.repeat(100);
+  const f = fixture(t, edit => {
+    const { sourceUrl, audience, cta } = draft;
+    const thread = { kind: 'thread', posts, sourceUrl, audience, cta };
+    edit('create_draft', thread);
+    assert.throws(() => edit('create_draft', thread), { code: 'draft_already_saved' });
+    edit('create_draft', { ...draft, kind: 'article', title, body });
+  });
+  const result = await f.ask(await f.member('request'), 2);
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.drafts[0].posts, posts);
+  assert.equal(result.drafts[1].title, title);
+  const reply = delegateText(result, 'en');
+  assert.ok(reply.includes('1. X thread\n' + posts.join('\n\n')));
+  assert.ok(reply.includes('2. X Article\n' + title + '\n' + body));
 });

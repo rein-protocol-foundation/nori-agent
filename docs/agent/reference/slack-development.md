@@ -52,6 +52,14 @@ is a router change that gives the development scope its own route model entry wi
 `rein-router` change and is not part of #413. Delegation is the primary fix, because it keeps the
 repository work out of main's context in the first place.
 
+`rein_continuation` results and the per-turn flow inventory no longer repeat each attempt's full
+assignment (often over 4,000 characters). They show `taskChars`, and an ACP `delegate` returns only the
+short `spawnTask`. Measured on the December 12 retry thread, the five continuation results there fall
+from 35,953 to 18,812 characters. OpenClaw 2026.11.13 offers plugins no public compaction or session
+reset call, and `agent_turn_prepare` edits never reach session history. A thread revived after days can
+be started fresh only through native `session.resetByType.thread` (idle mode), which applies to every
+thread session on the gateway. That stays an owner decision.
+
 `rein-acp` still refuses `gateway` (configuration and restart),
 `sessions_send` and `message` (sends to other conversations), scheduler writes outside the
 scheduling ingress, `subagents cancel` except for the exact run that a stop asked for, and skill
@@ -62,9 +70,62 @@ authorization refusal" when another path is available. The bare tool name and th
 `rein-host-guard` keeps deletions of core paths refused and, through `readProtection.credentials`,
 keeps credentials unreadable in this channel (see the
 [host access runbook](../runbooks/trusted-slack-host-access.md#channel-read-boundary-for-runtime-state-and-credentials)).
-Pull requests use the gateway user's GitHub SSH key for `git push` and an authenticated `gh` CLI
-for `gh pr create`. The agent clones into `$HOME/dev-checkouts`, never edits the live deployment,
-and does not merge or deploy without explicit authorization.
+When main itself runs a quick repository command, it uses the gateway user's GitHub SSH key and
+authenticated `gh` CLI, under `$HOME/dev-checkouts`. The development Codex is a different Unix
+account and runs with full access by owner decision; see [development agents](director-acp.md#development-agents-run-with-full-access).
+It clones into `$HOME/dev-checkouts` under its own HOME (`/var/lib/nori-codex-development/home`) and
+reaches GitHub over HTTPS with a worker-owned copy of the gateway user's gh login (`$HOME/.config/gh`, git through `gh auth setup-git`). Neither edits the live deployment, merges
+or deploys without explicit authorization.
+
+### Delivering development files and PRs
+
+Declare requested Slack outputs on the human ACP `begin` or `change` call, for example
+`"artifacts":["zh.png","en.png"]`. Use `"requiresPr":true` for an authorized PR with hosted checks.
+A change declares the new scope afresh. Omit both fields for ordinary text-only work.
+The host derives a separate directory from the owner, flow, scope and attempt. The worker writes
+regular files under that directory in its configured workspace with gateway group access. Leave home
+permissions alone. The controller accepts up to eight distinct basenames of at most 20 MiB each.
+Keep working files, secrets and intermediate drafts out of the declared set.
+
+After settlement, read the review file. Use `deliver_artifacts` with the flow and scopeRevision.
+The gateway reads with the bounded OpenClaw file API, checks common signatures, records bytes and
+SHA-256, and stages Slack uploads. It persists Slack file IDs before sharing in the original thread.
+A lookup matches the workspace, bot, channel, thread and file ID before recording each receipt.
+A lost acknowledgement or partial result permits history reconciliation only. Call the same action
+again to reconcile. A definite refusal leaves the file pending. Fix the cause before retrying.
+If a file is unreadable, use a bounded supplement to stage the missing output. Never post a second
+copy via MEDIA. A blocked review lists per-file status separately from the text report receipt.
+
+For PR work the worker checks its own environment, updates the same PR and saves the assigned
+`gh pr view` snapshot after checks settle. Parent review supplies the PR URL, full head SHA,
+mergeability and hosted check status. A missing, inconsistent, conflicting or empty snapshot
+cannot establish completion. Check the live head again before any authorized merge. A snapshot
+is worker evidence at capture time. It cannot establish deployment or live acceptance.
+The managed review owns the final answer. The direct child announcement is suppressed for these
+flows. Existing ordinary replies and the native Slack attachment path remain available elsewhere.
+
+### When a development Codex run fails
+
+The settled-run wake asks main to analyze the failure, and `rein_continuation status` adds a
+`failureAnalysis` (`environment` or `task`, with signals) for the latest settled ACP attempt, read from
+its native status and the child's own report.
+
+- **Task-level cause** (unclear requirements, conflicts, failing tests): main reports the cause in the
+  original thread, reviews `outcome=continue` with corrected gaps and delegates one corrected assignment.
+- **Environment cause** (authentication, network, permissions, missing directories): main reviews
+  `outcome=blocked` and its `finalReply` gives the cause and the exact administrator fix. The review
+  refuses `complete` and `continue` for such an attempt, so main can neither retry it blindly nor
+  record its own takeover as the child's completion.
+
+Main does not take over the repository work. A background wake in a development thread session
+(ACP settlement, process exit, recovery hint) may use at most `developmentTurns.wakeHostToolCalls`
+host tool calls (default 2; 0 turns the cap off), separate from the per-request
+`hostToolCalls` budget.
+
+A run in a development thread that pushed, opened or changed a pull request or issue, published or
+deployed, or woke for a Codex child that opened a pull request, must not end silently. When such a
+run ends with `NO_REPLY` and no continuation terminal report was submitted in it, rein-acp posts a
+fixed notice with the detected actions and links in the thread through the host Slack adapter.
 
 ## Persistent agent creation
 

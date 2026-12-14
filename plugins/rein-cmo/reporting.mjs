@@ -1,5 +1,5 @@
 import { inputForRun } from './editorial-input.mjs';
-import { expectXDraft, xDraftRequest } from './x-draft-request.mjs';
+import { expectXDraft, savedCount, xDraftRequest } from './x-draft-request.mjs';
 import { returnStates, runInvestigations } from './thread-returns.mjs';
 import { audit, count, digitalId, HOUR, monday, requireValue, text, timestamp } from './state.mjs';
 
@@ -16,7 +16,7 @@ export function findRun(db, runId) {
   return row ? runView(row) : null;
 }
 
-export function startRun(db, args, actor, at, principal) {
+export function startRun(db, args, actor, at) {
   const runId = text(args.runId, 'runId', 150);
   const job = text(args.job, 'job', 120);
   const leaseSeconds = count(args.leaseSeconds, 'leaseSeconds') ?? 1800;
@@ -31,10 +31,7 @@ export function startRun(db, args, actor, at, principal) {
     INSERT INTO runs (runId, job, actor, outcome, startedAt, leaseUntil, usage)
     VALUES (?,?,?,'running',?,?,?)
   `).run(runId, job, actor, at, leaseUntil, JSON.stringify(UNKNOWN_USAGE));
-  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId);
-  if (job === 'delegation' && args.platformAttested === true && principal?.role === 'cmo') {
-    audit(db, 'x_platform_attested', actor, at, 'The bound member request named X', runId);
-  }
+  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId, args.draftCount);
   return runView(db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId));
 }
 
@@ -58,20 +55,23 @@ export function finishRun(db, args, actor, at, operator = false) {
   let errorCode = args.errorCode == null ? null : text(args.errorCode, 'errorCode', 64);
   requireValue(errorCode == null || /^[a-z][a-z0-9_]*$/.test(errorCode), 'invalid_error_code');
   requireValue(outcome !== 'success' || errorCode == null, 'invalid_error_code');
-  const request = xDraftRequest(db, runId);
   const input = inputForRun(db, runId);
+  const request = xDraftRequest(db, input?.rootRunId ?? runId);
   if (input && outcome === 'success' && runId === input.askingRunId) {
     outcome = 'needs_input';
   } else if (input && outcome === 'success' && runId === input.supplementRunId && input.lastQuestion) {
     outcome = 'failed';
     errorCode = 'supplement_exhausted';
-  } else if (input && runId === input.supplementRunId && xDraftRequest(db, input.rootRunId) &&
+  } else if (input && runId === input.supplementRunId && request &&
       outcome === 'success' && !db.prepare('SELECT 1 FROM draft_versions WHERE actor=?').get('cmo-run:' + runId)) {
     outcome = 'failed';
     errorCode = 'supplement_no_draft_change';
   } else if (request && !request.draftId && (outcome === 'success' || errorCode === 'editorial_tool_not_used')) {
     outcome = 'failed';
     errorCode = 'draft_not_saved';
+  } else if (request?.draftCount && outcome === 'success' && savedCount(db, request, input) < request.draftCount) {
+    outcome = 'failed';
+    errorCode = 'draft_batch_incomplete';
   }
   if (run.outcome !== 'running') {
     requireValue(run.outcome === outcome && run.errorCode === errorCode && run.usage === usage, 'run_conflict');
