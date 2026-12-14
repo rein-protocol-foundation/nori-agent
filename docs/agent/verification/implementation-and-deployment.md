@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+## SA2 · December 13, 2026 (PST) · Development artifact handoff
+
+Codex added per-attempt output directories, Slack file receipts, announcement suppression and PR evidence checks. The local checkout lacked built SDK assets. Reran with the existing 2026.11.13 SDK build and Node 24.16.0. Focused tests and scaffold checks passed. Hosted checks and an authorized live two-file rehearsal remain pending. No manual deployment or Slack send.
+
+Definite refusals and failures before transmission allow a retry. Ambiguous outcomes remain lookup-only.
+
 ## December 13, 2026 (PST) · CMO Nori rewritten as a growth marketer
 
 Claude Opus 5.5, for the supervisor thread. The owner judged the first CMO workspace unusable: it hedged, called Nori's site scenarios "illustrative", framed Rein as "people accountable" and asked for restraint where a marketer needs conviction. Production also showed why CMO drafts were thin: the CMO workspace still had OpenClaw's template SOUL.md, and its tool policy (`rein_cmo_editorial` only) means it cannot open its skill files or search the web. PR #433 added the read and web tools; image generation is still to come.

@@ -1,3 +1,4 @@
+import { slackFileTransport, definiteSlackRefusal } from './artifact-handoff.mjs';
 import { normalizeReplyMarkdown } from '@rein-protocol/reply-presentation/markdown';
 import { convertMarkdownTables, findCodeRegions, isInsideCode, stripMarkdown } from 'openclaw/plugin-sdk/text-chunking';
 
@@ -5,8 +6,6 @@ import { convertMarkdownTables, findCodeRegions, isInsideCode, stripMarkdown } f
 // identity hint. Only a provider receipt or an authenticated history match settles it.
 const rejectedThread = new Set(['thread_not_found', 'cannot_reply_to_message', 'thread_locked', 'thread_not_replyable']);
 const timestamp = value => typeof value === 'string' && /^\d+\.\d+$/.test(value);
-// Slack may have accepted the message before reporting one of these.
-const uncertain = new Set(['fatal_error', 'internal_error', 'service_unavailable', 'request_timeout']);
 // Failures raised before any request bytes reach Slack. A retry cannot duplicate.
 const unsentCodes = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 const unsent = reason => Object.assign(Error(reason), { unsent: true });
@@ -51,6 +50,7 @@ export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch
     return response.json();
   }
   return {
+    ...slackFileTransport(api, fetchImpl, channel.workspaceId),
     // Returns { ts } on a receipt, { threadRejected }, { retryAfter } when nothing was
     // sent, or { rejected } for a definite refusal. Throws only when Slack may have
     // accepted the message, so the caller must reconcile from history.
@@ -69,10 +69,10 @@ export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch
       if (data.ok === true && data.channel === channelId && timestamp(data.ts) &&
           (!data.message?.thread_ts || data.message.thread_ts === (thread || data.ts))) return { ts: data.ts };
       if (data.ok === false && thread && rejectedThread.has(data.error)) return { threadRejected: true };
-      if (data.ok === false && typeof data.error === 'string' && !uncertain.has(data.error)) return { rejected: data.error };
+      if (definiteSlackRefusal(data)) return { rejected: data.error };
       throw Error('slack_receipt_unconfirmed');
     },
-    async lookup({ channelId, thread, id, createdAt }) {
+    async lookup({ channelId, thread, id, fileId, createdAt }) {
       const auth = await api('auth.test', {});
       if (!auth.ok || auth.team_id !== channel.workspaceId || !auth.user_id) throw Error('slack_identity_unconfirmed');
       let cursor;
@@ -86,7 +86,7 @@ export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch
         if (!page.ok || !Array.isArray(page.messages)) throw Error('slack_history_unconfirmed');
         const match = page.messages.find(m => timestamp(m.ts) && (m.user === auth.user_id || (auth.bot_id && m.bot_id === auth.bot_id)) &&
           (thread ? m.thread_ts === thread : !m.thread_ts || m.thread_ts === m.ts) &&
-          (m.client_msg_id === id || (m.metadata?.event_type === 'nori_task_report' && m.metadata.event_payload?.report_id === id)));
+          (fileId ? m.files?.some(file => file.id === fileId) : m.client_msg_id === id || (m.metadata?.event_type === 'nori_task_report' && m.metadata.event_payload?.report_id === id)));
         if (match) return { ts: match.ts };
         const next = page.response_metadata?.next_cursor;
         if ((page.has_more && !next) || (next && seen.has(next))) throw Error('slack_history_incomplete');

@@ -77,6 +77,33 @@ It clones into `$HOME/dev-checkouts` under its own HOME (`/var/lib/nori-codex-de
 reaches GitHub over HTTPS with a worker-owned copy of the gateway user's gh login (`$HOME/.config/gh`, git through `gh auth setup-git`). Neither edits the live deployment, merges
 or deploys without explicit authorization.
 
+### Delivering development files and PRs
+
+Declare requested Slack outputs on the human ACP `begin` or `change` call, for example
+`"artifacts":["zh.png","en.png"]`. Use `"requiresPr":true` for an authorized PR with hosted checks.
+A change declares the new scope afresh. Omit both fields for ordinary text-only work.
+The host derives a separate directory from the owner, flow, scope and attempt. The worker writes
+regular files under that directory in its configured workspace with gateway group access. Leave home
+permissions alone. The controller accepts up to eight distinct basenames of at most 20 MiB each.
+Keep working files, secrets and intermediate drafts out of the declared set.
+
+After settlement, read the review file. Use `deliver_artifacts` with the flow and scopeRevision.
+The gateway reads with the bounded OpenClaw file API, checks common signatures, records bytes and
+SHA-256, and stages Slack uploads. It persists Slack file IDs before sharing in the original thread.
+A lookup matches the workspace, bot, channel, thread and file ID before recording each receipt.
+A lost acknowledgement or partial result permits history reconciliation only. Call the same action
+again to reconcile. A definite refusal leaves the file pending. Fix the cause before retrying.
+If a file is unreadable, use a bounded supplement to stage the missing output. Never post a second
+copy via MEDIA. A blocked review lists per-file status separately from the text report receipt.
+
+For PR work the worker checks its own environment, updates the same PR and saves the assigned
+`gh pr view` snapshot after checks settle. Parent review supplies the PR URL, full head SHA,
+mergeability and hosted check status. A missing, inconsistent, conflicting or empty snapshot
+cannot establish completion. Check the live head again before any authorized merge. A snapshot
+is worker evidence at capture time. It cannot establish deployment or live acceptance.
+The managed review owns the final answer. The direct child announcement is suppressed for these
+flows. Existing ordinary replies and the native Slack attachment path remain available elsewhere.
+
 ### When a development Codex run fails
 
 The settled-run wake asks main to analyze the failure, and `rein_continuation status` adds a
