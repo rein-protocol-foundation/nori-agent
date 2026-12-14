@@ -33,7 +33,7 @@ export const SCHEDULES = Object.freeze({
   }),
   planning: Object.freeze({
     expression: '30 9 * * 1',
-    task: 'Choose an evidence-backed public project result for the developer audience. Prepare an editorial draft with source, CTA and audience when sufficient evidence is available.',
+    task: 'Plan this week on X: pick the strongest stories from this week\'s AI agent news and Rein\'s own work across the content pillars, and save two or three ready-to-post drafts with sources, angle and image decision.',
   }),
   publishing: Object.freeze({
     expression: '15 10 * * 2,4,6',

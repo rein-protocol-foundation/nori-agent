@@ -2,7 +2,7 @@
 
 🧭 [Handbook / 维护手册](../../human/README.md)
 
-组织管理入口：[https://nori.rein-protocol.org/](https://nori.rein-protocol.org/)。**仅组织管理成员可访问**，普通成员、志愿者和公众不因其成员身份获得管理入口权限。访问需使用组织授权的管理凭据。
+组织管理入口：[https://nori-admin.rein-protocol.org/](https://nori-admin.rein-protocol.org/)（[nori.rein-protocol.org](https://nori.rein-protocol.org/) 是公开的产品官网）。**仅组织管理成员可访问**，普通成员、志愿者和公众不因其成员身份获得管理入口权限。访问需使用组织授权的管理凭据。
 
 项目仓库：[rein-protocol-foundation/nori-agent](https://github.com/rein-protocol-foundation/nori-agent)。下文说明管理入口实现和自托管配置。
 

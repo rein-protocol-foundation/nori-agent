@@ -1,5 +1,13 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-13（PST）· CMO Nori 改写为增长营销角色
+
+Claude Opus 5.5，受主管线程委托。账号所有者认为第一版 CMO 工作区无法使用：处处防御性措辞，把 Nori 官网的场景称为“示意”，把 Rein 定位为“由人承担责任”，并要求营销保持克制。线上也显示了 CMO 稿件单薄的原因：CMO 工作区仍是 OpenClaw 的模板 SOUL.md，工具策略只允许 `rein_cmo_editorial`，它既读不到技能文件，也无法搜索网页。PR #433 已补上读取和网页工具，生图尚未接入。
+
+本次改写 AGENTS.md 和 SOUL.md，技能换成七项：`cmo-editorial`、`cmo-positioning`、`cmo-brand-voice`、`cmo-x-playbook`、`cmo-trend-jacking`、`cmo-visuals`、`cmo-humanizer`，停用 `cmo-x-formats` 和 `cmo-prepublish-checklist`。X 排序机制、开头与格式套路、配图流程和 AI 痕迹清单改编自 coreyhaines31/marketingskills（提交 `64d38bd`）和 blader/humanizer v5.0.0（提交 `a7d8ee0`），均为 MIT 许可，许可文本见 `workspace/skills/THIRD-PARTY-NOTICES.md`。技能中记录的所有者决定：Rein 用 AI agent 让 AI agent 在运行时安全（透明、稳定、可控，并充分发挥能力）；Nori 是 Rein 的开源运营 super agent，覆盖非营利组织的全部运营职能；Rein 是在美国注册的非营利组织，积极寻找合作方和资助方，可以公开点名；默认英文，也可发中文；鼓励使用 emoji 和话题标签；没有 X Premium，单帖 280 字符，长帖不编号，可以发 Article；只用基金会账号；配图可以用 Nori 头像和 Rein 标识，内容需要时附图。
+
+nori.rein-protocol.org 是公开的产品官网（由 Vercel 提供），管理看板是 https://nori-admin.rein-protocol.org/。README、README-zh、仓库开发参考和两份看板说明已改正。仓库 AGENTS.md 现在规定：开发和修复类 PR 在必需检查通过后自动合并，无需等待所有者批准。
+
 ## 2026-12-13（PST）· R28 · CMO 技能读取与网页检索
 
 Codex 增加了工作区内只读、网页检索和技能目录递归初始化。固定版本的网关拒绝插件在启动时追加核心工具，委派只追加编辑工具，原生工具由 agent 和沙箱策略提供。规划作业可检索网页，离线检查保留较窄的权限。私有图片按稿件版本审阅的流程完成前，图片生成保持关闭。
@@ -1071,6 +1079,7 @@ CI 运行 46640716642 在一项检查上失败：失败取消场景的替代任�
 - `pnpm verify:slack-task-loop` 在 11.13 上仍失败（#319 第 2 项，另开 PR），其 CI 步骤保留 `continue-on-error`。
 
 待完成：部署，并用真实 Slack 验收"活动 run 期间发送第二条消息"；#319 第 2 项。
+
 ## 2026-11-30（PST）· 频道会话不再探查主机
 
 #310（跟踪 #265，在 #275 第三次复测中发现），负责人 Claude Opus 5.5。**已部署，线上验收通过。** PR #312 于 12 月 1 日 03:26 PST 合并为 `85fd828`，03:29 PST 随 main `b83c323` 部署；见[验收证据](acceptance-evidence.md#channel-read-boundary--december-1-2026)。
@@ -1199,6 +1208,7 @@ CI 运行 46640716642 在一项检查上失败：失败取消场景的替代任�
 - `pnpm verify:plugin`、`pnpm verify:slack-task-loop`、`pnpm verify:director-acp` 和 `node scripts/verify-acp-settlement.mjs` 在真实固定版本 gateway 上通过。
 
 剩余事项：PR-2 增加插件自有的 sqlite FlowStore，并一次性导入原生 `flow_runs`，然后在 2026.9.5 上做线上切换和验收。owner 已同意的取消能力降级（记录停止意图，由模型调用原生 `subagents cancel <runId>`）随原生 RunControl 后端一起实现。
+
 ## 2026-11-30（PST）· 重启唤醒烧 token
 
 #282（跟踪 #265），负责人 Claude Opus 5.5。**重启唤醒烧 token 已修复并验证；一项验收转到 #296。** 每次网关重启都会重新叫醒陈旧的 Slack 会话，每轮约 39 万提示 token：11-30（UTC）唤醒共用 41.15M token。根因有两个：
@@ -1854,6 +1864,7 @@ checkout 的未提交 continuation 改动保持原样，已提交探针记录仍
 冲突保留双方文档与两条验证命令。[M2 运行手册](../reference/task-continuation.md)现已有交付记录，取代上方最初
 “交付证据未核实”的观测；M2 产品限制及真实验收仍未完成。远端 CI/review 待完成，未授权将 PR 合入 main 或部署。
 同步后全仓回归：1396 项／1392 通过／4 项条件跳过／0 失败，scaffold 与暂存差异检查通过；不据此宣称 M2 真实验收。
+
 ## 2026-11-14 — #58 授权线上重启观察
 
 负责人：Codex。部分观察，未通过验收。线上 `87416cc7` 经真实 Slack 发起 A/B，OCI 手动重启；
@@ -1910,6 +1921,7 @@ local plugin 无权打开原生 keyed store；同会话不同原始线程的恢�
 主协调最终检查补入证据文档。下一步：审阅最小原生存储与逐事件回复接口方案，再继续 #58。
 未改 vendor 源码、另建历史平台/调度器、push、建 PR、远端合并、部署、真实外发或启动 M3。
 本地诊断提交是阻塞交接，不代表 #58 完成。
+
 ## 2026-11-13 — SA-OBS-02 零用量失败请求计价
 
 负责人：Codex。已部署，线上预览验证通过。按用户要求，已知模型、明确零 token 且记录费用为零的

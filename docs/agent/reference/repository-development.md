@@ -125,7 +125,8 @@ permission expansion, recursive delegation, merging or deployment on their own.
 ## Organization operations context
 
 - Repository: `https://github.com/rein-protocol-foundation/nori-agent`. Product name: Nori-Agent; retain Rein / ReinProtocol package prefixes for compatibility.
-- Nori Dashboard: `https://nori.rein-protocol.org/`; access is restricted to organization administrators.
+- Nori website (public product site): `https://nori.rein-protocol.org/`.
+- Nori admin dashboard: `https://nori-admin.rein-protocol.org/`; access is restricted to organization administrators.
 
 - Domain `rein-protocol.org`, registered and DNS-managed through Cloudflare.
 - Public website `https://rein-protocol.org`, deployed through the Vercel project
