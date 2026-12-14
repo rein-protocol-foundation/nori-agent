@@ -86,7 +86,7 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   const { accountId, pauseReason } = settings(db);
   if (pauseReason) return 'paused';
   if (!accountId) return 'connection_pending';
-  if (draft.kind === 'trend_reply') return 'manual_publish';
+  if (draft.kind !== 'original') return 'manual_publish';
   if (draft.scheduledAt && draft.scheduledAt > at) return 'scheduled';
   return 'ready_to_publish';
 }
@@ -113,7 +113,7 @@ function saveVersion(db, draftId, version, edition, actor, reason, at) {
 
 export function createDraft(db, args, actor, at, origin) {
   const kind = args.kind;
-  requireValue(['original', 'trend_reply', 'bio'].includes(kind), 'invalid_input', 'Unsupported draft kind');
+  requireValue(['original', 'trend_reply', 'bio', 'article', 'thread'].includes(kind), 'invalid_input', 'Unsupported draft kind');
   requireValue(kind === 'trend_reply' || (args.accountId == null && args.parentPostId == null), 'invalid_input',
     'Only a trend reply can reference a parent post');
   const accountId = kind === 'trend_reply' ? digitalId(args.accountId, 'accountId') : null;

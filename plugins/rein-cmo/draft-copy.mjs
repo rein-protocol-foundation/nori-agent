@@ -2,14 +2,14 @@ import twitter from 'twitter-text';
 import { httpsUrl, requireValue, text } from './state.mjs';
 
 function copy(value, kind, field) {
-  const body = text(value, field, 4000);
+  const limit = kind === 'article' ? (field === 'title' ? 100 : 25000) : kind === 'bio' ? 160 : 280;
+  const weighted = kind !== 'bio' && kind !== 'article';
+  const body = text(value, field, weighted ? 4000 : limit * 2);
   const heading = /(?:\[|^[ \t]*(?:#{1,6}\s+|\*\*)?)(?:(?:profile\s+)?bio candidates?|visual brief|image brief|alternatives|editorial notes)(?=\s*(?:[:\](*—-]|$))/im;
   requireValue(!heading.test(body),
     'invalid_input', 'Keep editorial sections out of copy. Use imageBrief, alternatives or notes.');
-  const bio = kind === 'bio';
-  const length = bio ? [...body.normalize()].length : twitter.parseTweet(body).weightedLength;
-  const limit = bio ? 160 : 280;
-  requireValue(length <= limit, 'invalid_input', `${field} is ${length}. Maximum ${limit} ${bio ? 'characters' : 'weighted characters'}.`);
+  const length = weighted ? twitter.parseTweet(body).weightedLength : [...body.normalize()].length;
+  requireValue(length <= limit, 'invalid_input', `${field} is ${length}. Maximum ${limit} ${weighted ? 'weighted characters' : 'characters'}.`);
   return body;
 }
 
@@ -33,7 +33,23 @@ function imageBrief(value) {
 // Metadata belongs to the version. An explicit null clears an optional field.
 export function draftCopy(args, previous) {
   const kind = previous?.kind ?? args.kind;
-  const result = { body: copy(args.body ?? previous?.body, kind, 'body') };
+  requireValue(kind === 'article' || !Object.hasOwn(args, 'title'), 'invalid_input', 'Only articles have titles');
+  requireValue(kind === 'thread' || !Object.hasOwn(args, 'posts'), 'invalid_input', 'Only threads have posts');
+  const result = {};
+  if (kind === 'thread') {
+    requireValue(!Object.hasOwn(args, 'body'), 'invalid_input', 'Supply posts instead of body for a thread');
+    const posts = Object.hasOwn(args, 'posts') ? args.posts : previous?.posts;
+    requireValue(Array.isArray(posts) && posts.length >= 2, 'invalid_input', 'A thread needs at least two posts');
+    result.posts = Array.from(posts, (post, i) => copy(post, kind, `posts[${i}]`));
+    // Plain-text projection for queue previews and exact-body correction lookup.
+    result.body = result.posts.join('\n\n');
+  } else {
+    result.body = copy(Object.hasOwn(args, 'body') ? args.body : previous?.body, kind, 'body');
+    if (kind === 'article') {
+      result.title = copy(Object.hasOwn(args, 'title') ? args.title : previous?.title, kind, 'title');
+      requireValue(!/[\r\n]/.test(result.title), 'invalid_input', 'Use a single-line article title');
+    }
+  }
   const fields = {
     notes: value => text(value, 'notes', 2000),
     alternatives: value => list(value, 'alternatives', item => copy(item, kind, 'alternative')),

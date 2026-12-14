@@ -12,7 +12,9 @@ import { unsupportedPlatformText } from './platform-intent.mjs';
 const string = { type: 'string', minLength: 1 };
 const version = { type: 'integer', minimum: 1 };
 const draftFields = {
-  body: { ...string, description: 'Publishable copy only. 280 weighted characters per post or 160 characters per bio.' },
+  title: { ...string, description: 'Required for an article only. Single line, up to 100 characters.' },
+  posts: { type: 'array', minItems: 2, items: string, description: 'Ordered thread posts only, each up to 280 weighted characters. Omit body.' },
+  body: { ...string, description: 'Required except for threads. 280 weighted characters per post, 160 characters per bio or 25,000 characters per article.' },
   notes: { type: ['string', 'null'], description: 'Ranking, rationale and editorial context.' },
   alternatives: { type: ['array', 'null'], maxItems: 10, items: string, description: 'Other versions in ranked order, excluding the top pick.' },
   imageBrief: { type: ['object', 'null'], additionalProperties: false, required: ['prompt'],
@@ -23,7 +25,7 @@ const draftFields = {
 };
 const correction = {
   properties: { ...draftFields, draftId: string, expectedVersion: version, reason: string },
-  required: ['draftId', 'expectedVersion', 'body', 'reason'],
+  required: ['draftId', 'expectedVersion', 'reason'],
 };
 const status = {
   properties: {
@@ -44,8 +46,8 @@ const editorialActions = {
     required: ['accountId', 'postId'],
   },
   create_draft: {
-    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply', 'bio'] }, accountId: string, parentPostId: string },
-    required: ['kind', 'body', 'sourceUrl', 'audience', 'cta'],
+    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply', 'bio', 'article', 'thread'] }, accountId: string, parentPostId: string },
+    required: ['kind', 'sourceUrl', 'audience', 'cta'],
   },
   update_draft: correction,
   weekly_review: {
@@ -62,7 +64,7 @@ const supervisionActions = {
   status: memberStatus,
   prepare_correction: { properties: { offset: status.properties.offset }, required: [] },
   draft_history: { properties: { ...draftHistory.properties, originalBody: string }, required: [] },
-  correct_draft: { properties: { ...correction.properties, originalBody: string }, required: ['body', 'reason'] },
+  correct_draft: { properties: { ...correction.properties, originalBody: string }, required: ['reason'] },
   pause: { properties: { reason: string }, required: ['reason'] },
 };
 
@@ -89,7 +91,8 @@ function toolRegistration({ name, label, description, select }) {
           const { action, ...args } = params ?? {};
           if (!Object.hasOwn(actions, action)) throw new Error('Invalid CMO editorial action.');
           const { properties, required } = actions[action];
-          if (Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
+          if ((['correct_draft', 'update_draft'].includes(action) && !['body', 'title', 'posts'].some(key => Object.hasOwn(args, key))) ||
+              Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
               required.some(key => !Object.hasOwn(args, key))) {
             throw new Error('Invalid fields for the CMO editorial action.');
           }
@@ -224,7 +227,7 @@ export default {
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
-      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post or bio in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
+      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
         ? { actions: editorialActions, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
@@ -235,13 +238,13 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Social media writing for the Foundation. X is its only platform, so every post, thread or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: 'Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],
             properties: { supplement: { type: 'string', minLength: 1, maxLength: 8000 },
               question: { type: 'string', minLength: 1, maxLength: 800 },
-              draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For three posts use 3. For a bio and a pinned post with alternatives use 2.' },
+              draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For three standalone posts use 3. One thread or article counts as 1. For a bio and a pinned post with alternatives use 2.' },
               task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new bio, post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
           },
           async execute(_toolCallId, params) {

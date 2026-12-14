@@ -2,7 +2,7 @@
 
 ## R28 · December 13, 2026 (PST) · CMO search and draft delivery
 
-Codex fixed sandbox provider selection for Querit hosts, removed the single-draft save and result filters, and separated post copy, bios and editorial fields. The initial dependency install flagged a core-js build script. Explicitly disabling that script allowed a frozen install. Scaffold and focused CMO tests passed locally, with the Linux-only permission test skipped. Native integration stays in CI. After merge and automatic deployment, check for active runs, back up the private configuration and workspace, then update only the CMO entry and changed workspace templates. Verify reload and a fresh session. No Slack or X send.
+Codex fixed sandbox provider selection for Querit hosts, removed the single-draft save and result filters, and separated post copy, bios and editorial fields. For PR #435 Codex also fixed assignment-wide counts and duplicate checks across supplements, added Article and thread saves, and verified that neither format can use single-post publication. The initial dependency install flagged a core-js build script. Explicitly disabling that script allowed a frozen install. Scaffold and focused CMO tests passed locally, with the Linux-only permission test skipped. Native integration stays in CI. After merge and automatic deployment, check for active runs, back up the private configuration and workspace, then update only the CMO entry and changed workspace templates. Verify reload and a fresh session. No Slack or X send.
 
 ## SA2 · December 13, 2026 (PST) · Development artifact handoff
 

@@ -1,5 +1,5 @@
 import { requireValue, text } from './state.mjs';
-import { xDraftRequest } from './x-draft-request.mjs';
+import { savedCount, xDraftRequest } from './x-draft-request.mjs';
 
 const schema = `CREATE TABLE IF NOT EXISTS editorial_inputs (
   rootRunId TEXT PRIMARY KEY, askingRunId TEXT NOT NULL UNIQUE, question TEXT NOT NULL,
@@ -21,15 +21,19 @@ export function requestInput(db, args, actor) {
     return { status: 'human_review', question: old.lastQuestion ?? question };
   }
   if (old) return { status: 'needs_input', question: old.question };
-  const root = xDraftRequest(db, id)?.runId ?? id;
+  const request = xDraftRequest(db, id);
+  const root = request?.runId ?? id;
   requireValue(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='thread_returns'").get() &&
     db.prepare("SELECT 1 FROM thread_returns WHERE runId=? AND threadId<>''").get(root), 'original_member_thread_required');
   const drafts = db.prepare(`SELECT draftId, MAX(version) AS version FROM draft_versions
     WHERE actor IN (?,?) GROUP BY draftId LIMIT 2`).all('cmo-run:' + root, actor);
-  requireValue(drafts.length <= 1, 'multiple_drafts_require_editor');
+  // A partially saved batch can resume creation without choosing an edition to revise.
+  const remaining = request?.draftCount > 1 && savedCount(db, request) < request.draftCount;
+  requireValue(drafts.length <= 1 || remaining, 'multiple_drafts_require_editor');
+  const target = drafts.length === 1 ? drafts[0] : null;
   db.exec(schema);
   db.prepare('INSERT INTO editorial_inputs(rootRunId,askingRunId,question,draftId,draftVersion) VALUES(?,?,?,?,?)')
-    .run(root, id, question, drafts[0]?.draftId ?? null, drafts[0]?.version ?? null);
+    .run(root, id, question, target?.draftId ?? null, target?.version ?? null);
   return { status: 'needs_input', question };
 }
 
@@ -69,7 +73,9 @@ export function claimSupplement(db, args, _actor, at) {
     .run(args.claimTurn, id, at, row.rootRunId);
   db.prepare("UPDATE thread_returns SET state='continued',changedAt=? WHERE runId=? AND state IN ('returned_to_main','waiting')")
     .run(at, row.rootRunId);
-  return { ...row, supplementRunId: id, reused: false };
+  const request = xDraftRequest(db, row.rootRunId);
+  const remaining = request?.draftCount > 1 ? request.draftCount - savedCount(db, request) : 0;
+  return { ...row, supplementRunId: id, reused: false, remaining };
 }
 
 export function guardInputWrite(db, actor, action, args) {
@@ -79,6 +85,8 @@ export function guardInputWrite(db, actor, action, args) {
   if (!row) return;
   requireValue(row.supplementRunId === id && !row.lastQuestion, 'waiting_for_editorial_input');
   requireValue(['create_draft', 'update_draft'].includes(action), 'supplement_scope');
+  // createAssignedDraft enforces the shared batch limit and rejects duplicate copy.
+  if (action === 'create_draft' && xDraftRequest(db, row.rootRunId)?.draftCount > 1) return;
   requireValue(!db.prepare('SELECT 1 FROM draft_versions WHERE actor=?').get(actor), 'supplement_already_applied');
   if (action === 'create_draft') requireValue(!row.draftId, 'use_original_draft');
   else requireValue(args.draftId === row.draftId && args.expectedVersion === row.draftVersion, 'use_original_draft');

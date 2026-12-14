@@ -35,9 +35,10 @@ export function linkMissingFrom(body, url) {
 
 function savedCopy(row, language, number) {
   const en = language === 'en';
-  const bio = row.kind === 'bio';
-  const label = bio ? (en ? 'X bio' : 'X 简介') : (en ? 'X post' : 'X 帖子');
-  const lines = [number ? `${number}. ${label}` : bio && label, row.body];
+  const labels = en ? { bio: 'X bio', article: 'X Article', thread: 'X thread' }
+    : { bio: 'X 简介', article: 'X 文章', thread: 'X 串推' };
+  const label = labels[row.kind];
+  const lines = [number ? `${number}. ${label ?? (en ? 'X post' : 'X 帖子')}` : label, row.title, row.body];
   if (row.alternatives?.length) {
     lines.push(en ? 'Ranked alternatives' : '其他候选（按推荐顺序）',
       ...row.alternatives.map((text, index) => `${index + 2}. ${text}`));
@@ -127,7 +128,7 @@ export function supervisionText(action, args, raw, details, language = 'zh') {
   if (section === 'drafts' && page.length) {
     blocks.push(en ? 'Drafts in the queue' : '队列里的稿件：');
     for (const row of page) {
-      const opening = row.body.trim().split(/[。！？\n]/u)[0];
+      const opening = row.title ?? row.body.trim().split(/[。！？\n]/u)[0];
       const topic = opening.length > 72 ? opening.slice(0, 72) + '…' : opening;
       const status = en ? englishStates[row.status] || 'status needs checking' : states[row.status] || '待核对';
       if (en) {

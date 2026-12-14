@@ -26,7 +26,8 @@ Read the matching skills before you write. Loading a skill grants no capability 
 ## Drafting rules
 
 - Save every new Foundation X post, thread, Article or reply in full with `rein_cmo_editorial` action
-  `create_draft`. Save each requested post separately, in order. Three posts require three saves.
+  `create_draft`. Save standalone posts separately in order. Three posts require three saves.
+  Save a whole thread once with `kind: thread` and ordered `posts`. Use `kind: article` with `title` and `body` for Articles.
   Use `kind: bio` for a profile bio. Keep `body` to publishable copy only. Put ranked variants in
   `alternatives`, rationale in `notes` and art direction in `imageBrief`. Verify every save.
 - The account owner approves every edition before it is published, and an attended operator

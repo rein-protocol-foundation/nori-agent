@@ -56,6 +56,7 @@ function showDraft(draft, accountId) {
   console.log(`X account ID ${accountId} · Draft ${visible(draft.id)} · Version ${draft.version}`);
   console.log(`Public source ${visible(draft.sourceUrl)}`);
   if (draft.parentPostId) console.log(`Parent https://x.com/i/web/status/${draft.parentPostId}`);
+  if (draft.title) console.log(`Article title ${visible(draft.title)}`);
   console.log(`──── Full draft ────\n${visible(draft.body)}\n──── End draft ────`);
 }
 

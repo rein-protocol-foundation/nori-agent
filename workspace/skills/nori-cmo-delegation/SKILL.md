@@ -16,6 +16,7 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 - For a pending thread return, acknowledge once and end the turn.
 - The account owner approves every edition before an attended human editor publishes it.
 - Include the requested order and `draftCount` in one delegation. Use `x_draft` for profile bios too.
+  Count a whole thread or Article as one draft. Preserve the order of thread posts and Article titles.
 - Reply with every saved body in order, preserving credits. Separate bios, ranked alternatives,
   notes and image briefs from post copy. Never append a duplicate link.
 - Keep internal references private unless asked.

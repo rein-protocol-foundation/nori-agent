@@ -16,9 +16,13 @@ export function expectXDraft(db, runId, draftCount) {
   }
 }
 
-export function savedCount(db, runId) {
-  return db.prepare('SELECT COUNT(*) AS n FROM draft_versions WHERE version = 1 AND actor = ?')
-    .get('cmo-run:' + runId).n;
+export function assignmentAuthors(request, input) {
+  return [request.runId, request.correctionRunId, input?.supplementRunId].map(id => id ? 'cmo-run:' + id : null);
+}
+
+export function savedCount(db, request, input) {
+  return db.prepare('SELECT COUNT(*) AS n FROM draft_versions WHERE version = 1 AND actor IN (?, ?, ?)')
+    .get(...assignmentAuthors(request, input)).n;
 }
 
 export function xDraftRequest(db, runId) {

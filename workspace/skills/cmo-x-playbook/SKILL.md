@@ -63,13 +63,16 @@ person would pause, not after every sentence.
 **Thread.** For a breakdown, a story or a how-to. Post one is a standalone hook that makes people
 open the thread (ending with 🧵 is fine). Each following post makes one point and is quotable on its
 own. The last post lands the takeaway and gives one ask (follow, read the repo, talk to us). Three to
-seven posts. No numbering.
+seven posts. No numbering. Save the whole thread once with `kind: thread` and an ordered
+`posts` array. Each post has a separate 280-weighted-character limit. Omit `body`.
 
 **Reply.** Join big conversations early (first 15 to 30 minutes) with a fact, a counterpoint or a
 lived example from running Nori. Never "Great point!", never a pitch for Rein unless asked.
 
 **Article.** For deep dives: incident post-mortems, frameworks, "how we run a nonprofit on an
 agent". Hook title, a 16:9 or wider cover, short sections, our point of view up front.
+Save one `kind: article` draft with a single-line `title` (up to 100 characters), a complete
+`body` including headings (up to 25,000 characters) and cover instructions in `imageBrief`.
 
 **Poll.** For a real question the community will argue about. Four options max; one of them funny.
 
@@ -80,7 +83,7 @@ do and why to follow, with a personality. The pinned post is our best single sta
 (agents get safe at runtime, and we prove it by running Rein on Nori) with an image and a clear ask.
 Draft three options of each and rank them. Save two drafts, one `kind: bio` and one
 `kind: original` for the pinned post. For each, put the top pick alone in `body`, the other two
-strings in `alternatives` in rank order and the reasoning in `notes`. Each thread post gets its own save. Revisit both monthly or
+strings in `alternatives` in rank order and the reasoning in `notes`. Revisit both monthly or
 when a post outperforms the pinned one.
 
 ## Cadence

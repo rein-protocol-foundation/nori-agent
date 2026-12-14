@@ -181,6 +181,11 @@ test('delegated runtime only serves a matching host receipt and records actual S
   assert.equal(bound.pauseReason, null);
   const draft = await editor.execute('new-copy', { action: 'create_draft', kind: 'original',
     body: 'A public change.', audience: 'Developers', cta: 'Read the change.', sourceUrl: 'https://example.invalid/change' });
+  const fields = { action: 'create_draft', audience: 'Developers', cta: 'Read', sourceUrl: 'https://example.invalid/change' };
+  const thread = await editor.execute('thread', { ...fields, kind: 'thread', posts: ['Intro', 'Details'] });
+  assert.equal(thread.details.kind, 'thread');
+  const article = await editor.execute('article', { ...fields, kind: 'article', title: 'Change log', body: 'a'.repeat(5000) });
+  assert.equal(article.details.kind, 'article');
   const call = { runId: ctx.runId, sessionKey: ctx.sessionKey, provider: 'rein-magpie', model: 'marketing' };
   for (let i = 1; i <= 9; i++) hooks.get('model_call_started')({ ...call, callId: 'call-' + i }, ctx);
   hooks.get('model_call_started')({ ...call, callId: 'call-1' }, ctx);
