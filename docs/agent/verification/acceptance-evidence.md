@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 14, 2026 (PST) · CMO assignment failures
+
+Codex verified #436 on the host and the optional configuration reload. A single private Slack request reached CMO. The marketing provider returned HTTP 429 before any tool call. No drafts or images were produced. Main returned older queue entries. A synthetic test reproduced this failure and now verifies that the assignment reply survives same-turn queue and history calls while a fresh request can inspect the queue. Visual delivery remains unverified. No change to billing, route or X publication.
+
 ## NORI-AI-NEWS · Offline posters · December 14, 2026 (PST)
 
 Codex discontinued browser rendering for the daily job after the reported Mac freeze. Its cause remains unconfirmed. A single Chinese card completed in an isolated Linux directory with Pillow 10.2 and locally staged Noto CJK fonts before the bilingual runs. All 59 news tests passed with `NORI_TEST_POSTER=1`. The renderer decoded both languages with and without charts at 2160 × 2880. Visual checks covered headlines, figures, attributions and the Nori comments. The four stored PNG hashes matched the Linux outputs. Synthetic native receipts covered missing attachments, distinct Slack file IDs, Discord messages, timeout cleanup and retries without duplicate text. The activation-date test confirms old editions skip both sending and image verification. The operator authorized Slack #ai-news from the next new daily edition only. Live media delivery and the first scheduled readback remain unverified.

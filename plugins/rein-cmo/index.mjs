@@ -223,7 +223,7 @@ export default {
 
     function memberDelegateResult(ctx, result) {
       const render = language => delegateText(result, language);
-      const text = result.drafts?.length || result.errorCode === 'draft_not_saved'
+      const text = result.drafts?.length || result.status === 'failed'
         ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts) : render();
       return { content: [{ type: 'text', text }], details: result };
     }

@@ -13,6 +13,8 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
   `deliverable: unsupported_platform` and relay its reply: only X is supported for now.
 - Use `rein_cmo_supervise` for queue, progress, corrections and pauses.
 - For a queue question, report the result and stop. List the drafts before any blockers.
+- If a delegation fails, report its outcome and only the drafts saved for that assignment.
+  Never substitute a queue lookup for missing drafts. Leave the next attempt to the requester.
 - For a pending thread return, acknowledge once and end the turn.
 - The account owner approves every edition before an attended human editor publishes it.
 - Include the requested order and `draftCount` in one delegation. Use `x_draft` for profile bios too.

@@ -700,6 +700,47 @@ test('disabled or omitted CMO adds no generic Slack delegation capability', t =>
   assert.ok(!allow.includes('sessions_spawn'));
 });
 
+test('a failed member assignment cannot be replaced by unrelated queue entries in the same Main turn', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const { source, context } = memberContexts();
+  runAction(settings.dbPath, 'create_draft', { kind: 'original', body: 'Earlier campaign',
+    sourceUrl: 'https://example.invalid/old', audience: 'Readers', cta: 'Read' }, host);
+  let child;
+  const { hooks, tools, terminal } = register(hostConfig(settings), {
+    launch: async request => {
+      child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey };
+      await hooks.get('before_agent_run')({}, child);
+      return { runId: child.runId, sessionKey: child.sessionKey };
+    },
+    waitForRun: async ({ runId }) => {
+      terminal({ stream: 'lifecycle', runId, sessionKey: child.sessionKey,
+        data: { phase: 'error', executionSettled: true, error: '429 upstream usage limit window: private detail' } });
+      await new Promise(resolve => setImmediate(resolve));
+      return { status: 'error', endedAt: Date.now() };
+    },
+  });
+  await hooks.get('before_agent_run')({}, source);
+  const delegate = tools.get(DELEGATE_TOOL).create(context);
+  const assignment = { task: '写两条推文并配图', deliverable: 'x_draft', draftCount: 2 };
+  const result = await delegate.execute('write', assignment);
+  assert.equal(result.details.status, 'failed');
+  assert.deepEqual(result.details.drafts, []);
+  const lookup = tools.get(SUPERVISOR_TOOL).create(context);
+  for (const action of ['status', 'draft_history']) {
+    await assert.rejects(lookup.execute('inspect', { action }), /本次委派/);
+  }
+  const reply = await hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    runId: source.runId, sessionKey: source.sessionKey, payload: { text: '以下是旧稿。' } },
+  { channelId: 'slack', accountId: source.accountId, runId: source.runId, sessionKey: source.sessionKey });
+  assert.match(reply.payload.text, /模型.*限流.*没有.*新稿/);
+  assert.doesNotMatch(reply.payload.text, /Earlier campaign|private detail|旧稿/);
+  const runId = 'fresh-queue-request';
+  await hooks.get('before_agent_run')({}, { ...source, runId });
+  const queue = await tools.get(SUPERVISOR_TOOL).create({ ...context, runId }).execute('inspect', { action: 'status' });
+  assert.match(queue.content[0].text, /Earlier campaign/);
+});
+
 test('one X assignment can launch one corrective worker after a read-only attempt', async t => {
   const membership = slackFixtures(t);
   const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
