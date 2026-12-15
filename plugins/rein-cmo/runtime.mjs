@@ -61,6 +61,8 @@ export function validatePluginConfig(value) {
   const slackMemberChannels = parseMemberChannels(value?.slackMemberChannels, invalid);
   const delegates = value?.delegates ?? [];
   if ((value?.imageProviderStore !== undefined && (!nonempty(value.imageProviderStore) || !isAbsolute(value.imageProviderStore))) ||
+      (value?.codexImageSocket !== undefined && (!nonempty(value.codexImageSocket) || !isAbsolute(value.codexImageSocket) ||
+        value.imageProviderStore !== undefined)) ||
       (value?.returnTimeoutMinutes !== undefined && (!Number.isSafeInteger(value.returnTimeoutMinutes) ||
       value.returnTimeoutMinutes < 1 || value.returnTimeoutMinutes > 1440)) || typeof value?.dbPath !== 'string' || typeof value.cronBindingsPath !== 'string' ||
       !isAbsolute(value.dbPath) || !isAbsolute(value.cronBindingsPath) ||
@@ -1029,6 +1031,7 @@ export function createEditorialRuntime({
         role: 'supervisor', id: `slack:${scope.workspaceId}:${source.senderId}`,
       } };
     }
+    memberReplies.delete(replyKey(ctx.runId, ctx.sessionKey));
     return { dbPath: config.dbPath, actor: { role: 'supervisor', id: [
       requester.agentId, requester.channel, requester.accountId, requester.senderId,
     ].join(':') } };

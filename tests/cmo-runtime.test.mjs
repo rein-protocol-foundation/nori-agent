@@ -258,7 +258,12 @@ test('cron provenance and supervisor binding are both rechecked; offline checks 
   const supervise = tools.get(SUPERVISOR_TOOL);
   assert.equal(supervise.create({ ...supervisorCtx, nativeChannelId: 'CFORGED' }), null);
   const bound = supervise.create(supervisorCtx);
+  runAction(settings.dbPath, 'create_draft', { kind: 'original', body: 'Stale copy',
+    sourceUrl: 'https://example.invalid/old', audience: 'Readers', cta: 'Read' }, host);
+  assert.match((await bound.execute('read', { action: 'status' })).content[0].text, /Stale copy/);
   assert.equal((await bound.execute('pause', { action: 'pause', reason: 'Review requested' })).details.paused, true);
+  assert.equal(await hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    payload: { text: 'Paused' } }, supervisorCtx), undefined);
   await assert.rejects(bound.execute('resume', { action: 'resume', reason: 'Forged' }), /Invalid CMO editorial action/);
   config.plugins.entries[PLUGIN_ID].config.supervisors.shift();
   await assert.rejects(bound.execute('revoked', { action: 'pause', reason: 'Revoked' }), /authority/);
@@ -1065,4 +1070,14 @@ test('upgrading the single-draft request table preserves existing creation recei
   assert.equal(runAction(dbPath, 'delegation_result', { runId: 'legacy' }, host).drafts[0].id, draft.id);
   assert.equal(withStore(dbPath, true, db => db.prepare(
     "SELECT draftCount FROM x_draft_requests WHERE runId='after'").get().draftCount), 2);
+});
+
+test('operator selects a private Codex endpoint without provider fallback or extra agent tools', t => {
+  const settings = { ...fixture(t), codexImageSocket: '/private/cmo/art.sock' };
+  const config = hostConfig(settings);
+  assert.equal(config.plugins.entries[PLUGIN_ID].config.codexImageSocket, settings.codexImageSocket);
+  assert.ok(config.agents.entries[CMO_ID].skills.includes('creative-project'));
+  assert.equal(config.agents.entries[CMO_ID].tools.allow.includes('exec'), false);
+  assert.throws(() => hostConfig({ ...settings, codexImageSocket: 'relative.sock' }), /Invalid CMO/);
+  assert.throws(() => hostConfig({ ...settings, imageProviderStore: '/store' }), /Invalid CMO/);
 });

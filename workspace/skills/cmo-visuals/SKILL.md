@@ -83,7 +83,7 @@ or 1:1) and a one-sentence `altText`. For Nori, include the exact avatar URL abo
 `references`. Only the repository avatar is passed as a reference. Leave the real Rein mark
 for the editor to place. For a request for a plan alone set `generate` to false.
 
-On a configured member assignment the host generates one private Gemini candidate per item,
+On a configured member assignment the host generates one private candidate using the configured image provider per item,
 visually checks it and saves a new edition with the accepted image. Check the returned version
 and `image` field. If absent, the copy and brief are still saved. Tell Main the image is missing.
 Never duplicate the save. To replace art pass a new brief with the revised post on `update_draft`.

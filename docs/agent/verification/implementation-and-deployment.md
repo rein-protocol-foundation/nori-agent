@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 14, 2026 (PST) · Local Codex art
+
+Codex added optional workstation generation and independent review over SSH. The host received the reviewed synthetic PNG. Local scaffold and 88 CMO tests passed, with one Linux-only skip. Await hosted checks and deployment. After the active-run gate, back up the private profile, switch only CMO writing to the existing general route and artwork to the private socket, and sync trend and visual skills. The owner authorized one more Slack test. No quota change or publication.
+
 ## R28 · December 14, 2026 (PST) · Keep CMO replies scoped to the assignment
 
 Codex verified #436 at a09e57e, backed up the private workspace and configuration and confirmed reload at 20:18 PST. A read-only Chrome preflight timed out. Slack acceptance used the authenticated owner connection once. The upstream monthly spending cap blocked writing. The token alarm was clear. A regression test exposed unrelated queue results replacing the failure. Local CMO tests passed after the fix with the Linux permission test skipped. Hosted checks and live acceptance of the fix remain pending. Do not replay the original message.
