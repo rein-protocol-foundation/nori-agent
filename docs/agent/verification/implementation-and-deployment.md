@@ -11,6 +11,10 @@ Codex added optional workstation generation and independent review over SSH. The
 
 Codex verified #436 at a09e57e, backed up the private workspace and configuration and confirmed reload at 20:18 PST. A read-only Chrome preflight timed out. Slack acceptance used the authenticated owner connection once. The upstream monthly spending cap blocked writing. The token alarm was clear. A regression test exposed unrelated queue results replacing the failure. Local CMO tests passed after the fix with the Linux permission test skipped. Hosted checks and live acceptance of the fix remain pending. Do not replay the original message.
 
+## NORI-AI-NEWS · December 14, 2026 (PST) · Discussion-led daily feature
+
+Codex replaced safety keyword selection with the editor’s ranked lead and added a required bilingual long-form option. Scaffold checks and 62 Linux tests passed. Both Slack dry runs passed after isolating the renderer memory cap. After CI and deployment, back up the dedicated news runtime, install both skills and the daily prompt, enable requireFeature and verify the existing daily job and delivery check. First live post pending.
+
 ## December 14, 2026 (PST) · NORI-AI-NEWS offline posters
 
 Codex replaced daily Chromium screenshots with one time-limited Pillow worker and added channel attachment checks to PR #431. Scaffold and 59 news tests passed. After the reported Mac freeze, rendering tests ran on Linux. No live send. Following hosted checks, activation requires updating the separate daily runtime and verifying the first scheduled readback. [Evidence](acceptance-evidence.md#nori-ai-news--offline-posters--december-14-2026-pst)

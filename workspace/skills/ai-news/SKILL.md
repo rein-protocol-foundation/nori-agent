@@ -195,14 +195,37 @@ python3 scripts/news.py publish-translation --config /absolute/private/config.js
 
 ## 日报海报
 
-日报的 `publish --send` 会在两端双语文字投递成功后检查可选的 `posters` 配置。启用时，优先选成稿中标题或摘要涉及安全、监管、隐私等的第一条；没有匹配就选头条。两张图使用同一来源、日期和双语成稿，各自保留 Nori 点评。空刊、周报及旧刊英文补发均跳过海报。早于 posters.startDate 的日报不补发海报，按版次本地日期判断。
+先选头条，再写长图。比较本期 24 小时内事件的影响范围、后果、独立来源跟进、当事方回应和具体分歧。合并转载，区分实质讨论与单方宣传。优先选同时影响大、讨论多且有足够材料的事件，接近时看哪一条带来更具体的公共利益或安全问题。没有可靠互动统计时用已核实的报道和回应判断，避免宣称全网排名。把胜出的唯一事件放在双语稿 `items[0]`，海报沿用该 ID、来源和链接。
 
-本地只生成图片可运行 `python3 scripts/news.py preview-posters --snapshot 快照 --draft 双语稿 --output-dir 输出目录`。相邻的 `xiaohongshu-note/scripts/poster.py` 用 Pillow 和本地 Noto CJK 字体直接绘制，30 秒超时。不要启动浏览器、临时安装依赖或另起渲染任务。配置中的 `posters.platform` 只可选 slack 或 discord；频道直接使用已有 `targets`。PNG 保存在 `posters.mediaDirectory/ai-news/版次`，该路径需在原生发送器已有的媒体读取范围内。
-
-只有入选新闻原文明确比较两个同口径的整数百分比，且中英文摘要都按相同顺序仅写出这两个百分比时，才可在首次发布前将下列结构写入本期 draft.json 旁的 `poster-chart.json`。替换 ID、数值、口径和标签，估算需注明出处。拿不准就省略文件，自动使用无数据插画。不要使用示例值填补空缺，不要在续发时改图表。
+配置启用海报的非空日报，在本期 draft.json 同目录写一个 UTF-8 文件 `poster.json`。常规文字稿结构不变。下列为结构示意，替换所有字段内容。中文每个短标题、图注、标签都要有汉字，英文使用自然英文。每个字符串单行、纯文本、无链接。两版事实、数字、立场与小节顺序一致，沿用头条点评的判断并展开具体例子。直接交代谁做了什么、时间、范围、依据。删去“不是……而是”“不代表”“并非”“不等于”等预设反驳和英文对应套话。将样本人数、对象、参与方式写入注释。
 
 ```json
-{"id":"入选新闻ID","values":[32,27],"zh":{"caption":"受访者提到的诉求占比","labels":["开发更安全","使用更普及"]},"en":{"caption":"Share of respondents","labels":["Safer AI","Wider access"]}}
+{
+  "id":"头条候选ID",
+  "zh":{
+    "headline":["第一行点明主角","第二行写出变化"],
+    "intro":"导语交代事件和影响",
+    "sections":[{"heading":"关键变化","body":"事实和数字"},{"heading":"争议焦点","body":"不同立场和证据"},{"heading":"实际影响","body":"一个有出处的例子"}],
+    "comment":"具体判断、理由和读者可验证的下一步",
+    "note":"时间范围、受访人群或适用条件"
+  },
+  "en":{
+    "headline":["Subject","Key change"],
+    "intro":"What happened and who it affects",
+    "sections":[{"heading":"Change","body":"Evidence"},{"heading":"Debate","body":"Positions"},{"heading":"Impact","body":"Example"}],
+    "comment":"Concrete judgment and how to test it",
+    "note":"Scope or timing"
+  }
+}
 ```
 
-顶层 status 和 delivery 账本反映文字投递。另查 `posters.status` 和 `stateDirectory/posters/版次/delivery.json`。渲染失败时可用同一快照和稿件重试；已有 intent 或 uncertain 的海报须先核对原生频道记录。只有频道回读确认两个不同的 PNG 回执后才可报告海报成功。回读失败时原版次重跑只核对已发项。不要删除文字或海报账本。
+小节标题根据内容改写。选用原文中可核实的事实、对照、案例或时间线，避免重复导语。证据薄弱时先更换头条。标题固定两行，中文各 8–11 字，英文各 15–23 字符。导语中文约 65–85 字，英文约 140–190 字符。三节正文每节中文约 70–100 字，英文约 155–230 字符，无图表时可增加细节。点评中文约 100–130 字，英文约 220–280 字符。注释中文 4–40 字，英文 8–65 字符。中文正文各节至少 35 字、点评至少 50 字，英文各节至少 70 字符、点评至少 100 字符。
+
+仅有可靠的同口径百分比时才添加以下可选顶层字段。数值两版共用，逐个核对出处、比较方向、分母和标签。下列值仅示意，禁止照搬。缺少数据时直接省略字段，版面留给正文。
+
+- 第一节横条图 `"chart":{"values":[32,27],"zh":{"caption":"两项可同时选择","labels":["甲项","乙项"]},"en":{"caption":"Multiple answers allowed","labels":["A","B"]}}`。两种语言的文字版头条摘要必须恰有这两个整数百分比且顺序一致。
+- 第二节比较表 `"table":{"values":[[5.9,4.0],[2.3,8.0]],"zh":["地区","减速","加速","甲地","乙地"],"en":["Region","Slow","Speed up","North","South"]}`。只填原文直接给出的两行两列百分比，每个语言按顺序填三个列名、两个行名。每项使用短标签。
+
+用 `python3 scripts/news.py preview-posters --snapshot 快照 --draft 双语稿 --output-dir 预览目录` 在发布前试排。确认 feature 为 true 且 itemId 与头条一致。超过版面时精简字段，图表校验失败时核对来源或移除可选图表。用相邻的 `xiaohongshu-note/scripts/poster.py` 和本地 Pillow、Noto CJK 生成 1800 × 3600 长图，30 秒超时。禁止下载依赖、启动浏览器、另行发图。
+
+日报 publish --send 在两端文字成功后向 posters.platform 对应的既有频道发送中文、英文各一张。空刊、周报、旧刊英文补发和早于 startDate 的日报跳过。requireFeature 为 true 时缺少长稿会报告海报未完成。图片位于 posters.mediaDirectory/ai-news/版次。检查独立的 posters.status 与 stateDirectory/posters/版次/delivery.json。原版次续发复用所有材料，禁止更改已绑定的稿件。已发送项仅回读，intent 或 uncertain 须先对账。保留两个账本。

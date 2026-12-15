@@ -66,7 +66,7 @@ The optional `posters` block in [the example config](../../../config/ai-news.exa
 one existing text destination by platform. Set `mediaDirectory` to an absolute directory the native
 launcher can already read. Omit the block or set `enabled` to `false` for text-only delivery.
 When enabled, a successful bilingual daily `publish --send` releases the text lock, selects the
-first published story whose headline or summary matches a safety topic (otherwise the lead story),
+first published story ranked by real-world impact and evidence of public discussion,
 renders both languages, and sends each PNG with its original URL using `message send --media`.
 An empty edition has no poster. Weekly editions, previews and translation supplements send no media.
 
@@ -86,10 +86,10 @@ of that window, reconcile manually before any resend.
 ### Offline renderer and setup
 
 Daily news uses [poster.py](../../../workspace/skills/xiaohongshu-note/scripts/poster.py), a
-fixed 3:4 layout in the local adaptation of [@kpdmiao/xiaohongshu-note 1.0.0](https://clawhub.ai/kpdmiao/xiaohongshu-note)
+1:2 feature layout in the local adaptation of [@kpdmiao/xiaohongshu-note 1.0.0](https://clawhub.ai/kpdmiao/xiaohongshu-note)
 (MIT-0, original archive SHA-256 `e5a402670373c0bf01e235e522ab886f23ead72992278d6339be2f8c9a2e2604`).
 The upstream HTML CLI is a separate manual feature. Daily news never starts a browser, installs packages,
-fetches fonts or contacts a rendering service. One Python worker draws and decodes both 2160 × 2880
+fetches fonts or contacts a rendering service. One Python worker draws and decodes both 1800 × 3600 feature
 PNGs in staging. A 30-second timeout stops the worker and removes staging before any media send.
 
 On Ubuntu provision `python3-pil` and `fonts-noto-cjk` before activation. The default font directory
@@ -102,10 +102,22 @@ python3 workspace/skills/ai-news/scripts/news.py preview-posters --snapshot /pat
 NORI_TEST_POSTER=1 python3 tests/ai-news.test.py
 ```
 
-Optional `poster-chart.json` next to the edition draft supplies two comparable percentages,
-the story ID and bilingual captions and labels. See the [skill](../../../workspace/skills/ai-news/SKILL.md)
-for the schema. Validate comparability against the article. The script checks the ID and exact
-ordered percentages in both summaries. Without this file it draws an abstract illustration.
+Set `posters.requireFeature` to true for the scheduled long-form edition. Rank the strongest
+development first, considering independent coverage, responses, affected groups and documented
+disagreements. Deduplicate syndicated copies. Describe the signals used, without claiming a
+measured popularity rank. Safety remains an editorial consideration alongside other consequences.
+
+Prepare [poster.json](../verification/ai-news-posters/feature/poster.json) beside the draft using
+the [skill](../../../workspace/skills/ai-news/SKILL.md). Preview both languages before publication.
+The preview must report `feature: true` for the lead ID. Both versions share the source link,
+date, optional chart values and optional comparison table. The chart must match the two ordered
+percentages in each lead summary. The editor verifies the table and commentary against the source.
+Slack's native `--force-document` preserves original image bytes. The poster ledger binds the
+full feature to the text fingerprint and route. Missing or invalid required copy leaves text
+receipts intact and reports incomplete image delivery. Without a feature requirement, older
+installations can still use the 2160 × 2880 card and optional `poster-chart.json`.
+
+[Chinese feature](../verification/ai-news-posters/feature/zh.png) · [English feature](../verification/ai-news-posters/feature/en.png)
 
 The private news runtime survives releases. For an authorized activation, back up the configuration,
 prompt and installed files, update `skills/ai-news`, copy `skills/xiaohongshu-note/scripts/poster.py`
@@ -115,7 +127,7 @@ Refresh the daily prompt from the template and record file hashes. Select an exi
 directory, check the preview and enable the block before the next new edition. Do not replay old
 editions. To pause only images, set `posters.enabled` to false and retain both ledgers.
 
-Both sample editions use TechCrunch reporting.
+The earlier 3:4 examples below use TechCrunch reporting.
 
 | Daily preview | Story | Chinese | English |
 | --- | --- | --- | --- |
