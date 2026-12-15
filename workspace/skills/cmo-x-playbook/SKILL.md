@@ -46,7 +46,10 @@ What that means for every draft:
 
 ## Hooks that fit Rein
 
-- The call: "Prompt injection is a permissions bug wearing a model costume."
+These are patterns. Never post an example line below, or a light rewording of it; write a new one
+about today's story.
+
+- The call: "[Familiar problem] is a [different kind of problem] in disguise." One sharp reframe.
 - The receipt: "Nori opened [N] PRs last week. One tried to edit production config. Here's what caught it:" (real numbers only)
 - The contrarian: "Everyone's arguing about AGI timelines. The agent you deployed yesterday has root."
 - The prediction: "By the end of 2027 every serious agent will ship with a runtime audit log. Most don't have one today."

@@ -10,7 +10,7 @@ function pick(row, keys) {
 function draftSummary(row) {
   return {
     ...pick(row, ['id', 'kind', 'version', 'approvedVersion', 'status', 'accountId', 'parentPostId',
-      'scheduledAt', 'expiresAt', 'publishedUrl', 'platform', 'image']),
+      'scheduledAt', 'expiresAt', 'publishedUrl', 'platform', 'image', 'aiReview']),
     sourceUrl: clip(row.sourceUrl),
     audience: clip(row.audience),
     cta: clip(row.cta),

@@ -43,6 +43,13 @@ function savedCopy(row, language, number) {
     lines.push(en ? 'Ranked alternatives' : '其他候选（按推荐顺序）',
       ...row.alternatives.map((text, index) => `${index + 2}. ${text}`));
   }
+  if (row.aiReview?.sendable) {
+    lines.push(en ? 'AI review passed · approved to send as a reply' : 'AI 审核通过，可以直接作为回复发出');
+  } else if (row.aiReview?.verdict === 'PASS') {
+    lines.push(en ? 'AI review passed earlier, but this reply is no longer approved to send' : 'AI 审核曾通过，但这条回复目前不能发送，需要重新审核');
+  } else if (row.aiReview?.verdict === 'REJECT') {
+    lines.push((en ? 'AI review flagged it for the owner: ' : 'AI 审核未通过，需要所有者确认：') + row.aiReview.reasons.join('; '));
+  }
   if (row.notes) lines.push(en ? 'Notes' : '编辑说明', row.notes);
   const image = row.imageBrief;
   if (row.image) {

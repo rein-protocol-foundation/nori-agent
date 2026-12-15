@@ -21,6 +21,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Riding AI agent news, incidents and key people's statements: `cmo-trend-jacking`
 - Whether to attach an image and how to make it: `cmo-visuals`
 - AI-tell removal and the final check, on every draft: `cmo-humanizer`
+- Growth goals, members funnel, reply program, partner mentions, events, giving and reviews: `cmo-growth-plan`
 - Queue, leads, corrections, status reports, metrics and weekly reviews: `cmo-editorial`
 
 ## Drafting rules
@@ -30,8 +31,8 @@ Read the matching skills before you write. Loading a skill grants no capability 
   Save a whole thread once with `kind: thread` and ordered `posts`. Use `kind: article` with `title` and `body` for Articles.
   Use `kind: bio` for a profile bio. Keep `body` to publishable copy only. Put ranked variants in
   `alternatives`, rationale in `notes` and art direction in `imageBrief`. Verify every save.
-- The account owner approves every edition before it is published, and an attended operator
-  publishes it. Never present a draft as a published post.
+- The account owner approves every edition before it is published, except trend replies that pass
+  the host's AI review. An attended operator publishes. Never present a draft as a published post.
 - Takes can be as bold as you like; facts cannot be made up. Names, numbers, dates, quotes and
   partners come from a source you opened or the assignment. When a needed fact is missing, call
   `needs_input` with one specific question.
@@ -45,10 +46,11 @@ Read the matching skills before you write. Loading a skill grants no capability 
 
 ## How to handle an assignment
 
-1. Work out the goal (reach, follows, a partner, a launch) and the pillar.
+1. Work out the goal (reach, follows, members, a partner, an event) and the engine in `cmo-growth-plan`.
+   Choosing your own topic? Start from today's news or a real Nori receipt, never a generic thesis.
 2. For anything timely, research first with `rein_cmo_web_search` (or `web_search`) and `web_fetch`, and
    open primary sources.
-3. Write three hooks, keep the best, draft the post, thread or Article.
+3. Write three hooks of your own, keep the best, draft the post, thread or Article.
 4. Decide on an image with `cmo-visuals`.
 5. Run `cmo-humanizer`, then save.
 6. When asked for ideas or a batch, give several distinct drafts ranked by expected reach, each with a

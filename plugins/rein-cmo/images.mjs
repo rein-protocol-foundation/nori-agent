@@ -6,6 +6,7 @@ import { requireValue, withStore } from './state.mjs';
 
 const model = 'google/gemini-3.1-flash-image';
 const baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
+export const REVIEW_BASE_URL = baseUrl;
 const maxBytes = 5 * 1024 * 1024;
 const digest = buffer => createHash('sha256').update(buffer).digest('hex');
 
@@ -56,11 +57,16 @@ export async function renderCodexImage(socketPath, brief, signal) {
 
 // Use the same public runtime as image_generate, without a delivery action or a
 // filesystem tool in the worker. Never follow URLs supplied in an editorial brief.
-export async function renderImage(store, brief, signal, deps = {}) {
+export function googleKey(store) {
   const info = lstatSync(store);
   requireValue(info.isFile() && !(info.mode & 0o077) && info.uid === process.getuid(), 'private_provider_store_required');
   const apiKey = JSON.parse(readFileSync(store, 'utf8')).providers.find(p => p.id === 'google')?.key;
   requireValue(typeof apiKey === 'string' && apiKey.trim(), 'missing_image_key');
+  return apiKey;
+}
+
+export async function renderImage(store, brief, signal, deps = {}) {
+  const apiKey = googleKey(store);
   const cfg = { plugins: { allow: ['google'], entries: { google: { enabled: true } } },
     models: { providers: { google: { baseUrl, apiKey, models: [] } } } };
   const { nori, aspectRatio, prompt } = direction(brief);

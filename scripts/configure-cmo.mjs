@@ -19,7 +19,7 @@ const distinct = (left, right) => {
 // skills so the workspace AGENTS.md stays short.
 export const CMO_SKILLS = [
   'cmo-editorial', 'cmo-positioning', 'cmo-brand-voice', 'cmo-x-playbook',
-  'cmo-trend-jacking', 'cmo-visuals', 'cmo-humanizer',
+  'cmo-trend-jacking', 'cmo-visuals', 'cmo-humanizer', 'cmo-growth-plan',
 ];
 
 function appendUnique(values, value) {
