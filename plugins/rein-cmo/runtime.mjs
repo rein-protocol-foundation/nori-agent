@@ -61,6 +61,8 @@ export function validatePluginConfig(value) {
   const slackMemberChannels = parseMemberChannels(value?.slackMemberChannels, invalid);
   const delegates = value?.delegates ?? [];
   if ((value?.imageProviderStore !== undefined && (!nonempty(value.imageProviderStore) || !isAbsolute(value.imageProviderStore))) ||
+      (value?.codexImageSocket !== undefined && (!nonempty(value.codexImageSocket) || !isAbsolute(value.codexImageSocket) ||
+        value.imageProviderStore !== undefined)) ||
       (value?.returnTimeoutMinutes !== undefined && (!Number.isSafeInteger(value.returnTimeoutMinutes) ||
       value.returnTimeoutMinutes < 1 || value.returnTimeoutMinutes > 1440)) || typeof value?.dbPath !== 'string' || typeof value.cronBindingsPath !== 'string' ||
       !isAbsolute(value.dbPath) || !isAbsolute(value.cronBindingsPath) ||
@@ -330,7 +332,7 @@ export function createEditorialRuntime({
       if (entry.source.agentId !== ctx.agentId || entry.source.sessionId !== ctx.sessionId ||
           entry.source.sessionKey !== ctx.sessionKey || !request.includes(key)) continue;
       entry.consumed = true;
-      if (!entry.notice && (entry.result.drafts?.length || entry.result.errorCode === 'draft_not_saved')) {
+      if (!entry.notice && (entry.result.drafts?.length || entry.result.status === 'failed')) {
         rememberMemberReply(ctx, lang => delegateText(entry.result, lang), entry.language, entry.result.drafts, entry.source);
       }
       return { toolsAllow: [], prependContext:
@@ -718,7 +720,7 @@ export function createEditorialRuntime({
     }
     if (run) {
       const result = resultFor(config, receipt);
-      if (!result) rememberPending();
+      rememberPending();
       return result ?? { ...receipt, status: 'already_submitted', outcome: run.outcome };
     }
     if (paused) throw new Error('CMO is paused. The editorial task was not started.');
@@ -935,7 +937,9 @@ export function createEditorialRuntime({
     children.delete(event.runId);
     managedChildren.delete(event.runId);
     const runtimeFailed = event.data.phase === 'error' || event.data.aborted === true;
-    const errorCode = runtimeFailed ? 'agent_runtime_failed' :
+    const throttled = typeof event.data.error === 'string' &&
+      /^429 (?:upstream usage limit window|subscription quota limit reached)\b/.test(event.data.error);
+    const errorCode = runtimeFailed ? (throttled ? 'model_rate_limited' : 'agent_runtime_failed') :
       run.editorialActionCompleted ? undefined : 'editorial_tool_not_used';
     const outcome = errorCode ? 'failed' : 'success';
     const usage = usageOf(run.usages);
@@ -1006,7 +1010,6 @@ export function createEditorialRuntime({
   async function supervisorCaller(ctx, action) {
     const candidate = supervisorCandidate(ctx);
     if (!candidate) return undefined;
-    memberReplies.delete(replyKey(ctx.runId, ctx.sessionKey));
     const { config, requester, scope } = candidate;
     if (scope) {
       const source = sourceForRequester(ctx, requester, scope);
@@ -1014,13 +1017,21 @@ export function createEditorialRuntime({
       if (!source || !await recheckSlack(source) ||
           currentConfig()?.dbPath !== config.dbPath || !sourceForRequester(ctx, requester, scope)) return undefined;
       const pending = slackTurns.get(ctx.runId)?.pendingAssignment;
-      if (pending && ['status', 'draft_history'].includes(action) && !resultFor(config, { runId: pending })) {
-        throw new Error('CMO 仍在处理这次委派。本轮只需告诉成员已经开始。');
+      if (pending && ['status', 'draft_history'].includes(action)) {
+        const result = resultFor(config, { runId: pending });
+        if (!result) throw new Error('CMO 仍在处理这次委派。本轮只需告诉成员已经开始。');
+        // The queue includes older campaigns. Keep the authoritative result, including
+        // a failed or partial save, until the member requests a separate lookup.
+        if (result.status === 'failed' || result.drafts.length) {
+          throw new Error('请直接回复本次委派结果。队列中的其他稿件不属于本次任务。');
+        }
       }
+      memberReplies.delete(replyKey(ctx.runId, ctx.sessionKey));
       return { dbPath: config.dbPath, actor: {
         role: 'supervisor', id: `slack:${scope.workspaceId}:${source.senderId}`,
       } };
     }
+    memberReplies.delete(replyKey(ctx.runId, ctx.sessionKey));
     return { dbPath: config.dbPath, actor: { role: 'supervisor', id: [
       requester.agentId, requester.channel, requester.accountId, requester.senderId,
     ].join(':') } };

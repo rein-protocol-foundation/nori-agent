@@ -2,7 +2,7 @@ import {
   CMO_ID, SEARCH_TOOL, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
 import { delegateText, supervisionText } from './member-results.mjs';
-import { renderImage } from './images.mjs';
+import { renderCodexImage, renderImage } from './images.mjs';
 import { cmoSearch } from './search.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
@@ -223,25 +223,27 @@ export default {
 
     function memberDelegateResult(ctx, result) {
       const render = language => delegateText(result, language);
-      const text = result.drafts?.length || result.errorCode === 'draft_not_saved'
+      const text = result.drafts?.length || result.status === 'failed'
         ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
     api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params)),
       { names: [SEARCH_TOOL], optional: true });
     async function illustrate(ctx, caller, draft, signal) {
-      const store = currentConfig()?.imageProviderStore;
-      if (!store || !runtime.reserveImage(ctx)) return draft;
-      const timeout = AbortSignal.timeout(120000);
+      const { imageProviderStore: store, codexImageSocket: socket } = currentConfig() ?? {};
+      if ((!store && !socket) || !runtime.reserveImage(ctx)) return draft;
+      const timeout = AbortSignal.timeout(socket ? 195000 : 120000);
+      const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
       try {
-        const reviewedImage = await renderImage(store, draft.imageBrief, signal ? AbortSignal.any([signal, timeout]) : timeout, {
-          generateImage: params => api.runtime.imageGeneration.generate(params),
-        });
+        const reviewedImage = socket ? await renderCodexImage(socket, draft.imageBrief, deadline) :
+          await renderImage(store, draft.imageBrief, deadline, {
+            generateImage: params => api.runtime.imageGeneration.generate(params),
+          });
         const current = await runtime.editorialCaller(ctx);
         ctx.assertInvocationCurrent();
         signal?.throwIfAborted();
         if (current?.dbPath !== caller.dbPath || current.actor.id !== caller.actor.id ||
-            currentConfig()?.imageProviderStore !== store) throw new Error('Assignment changed.');
+            currentConfig()?.imageProviderStore !== store || currentConfig()?.codexImageSocket !== socket) throw new Error('Assignment changed.');
         return runAction(current.dbPath, 'attach_reviewed_image', { draftId: draft.id, expectedVersion: draft.version },
           { ...current.actor, reviewedImage });
       } catch (error) {

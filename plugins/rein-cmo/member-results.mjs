@@ -82,6 +82,14 @@ export function delegateText(result, language = 'zh') {
       : (en ? 'Part of the assignment is unfinished. These drafts were saved.' : '本次工作未全部完成，以下是已保存的稿件。');
     return [outcome, ...copies].join('\n\n');
   }
+  if (result.errorCode === 'model_rate_limited') {
+    return en ? 'The CMO model hit a usage limit. No new draft was saved. Please retry after the limit resets.'
+      : 'CMO 使用的模型被限流，本次没有保存新稿。请在额度恢复后重试。';
+  }
+  if (result.errorCode === 'agent_runtime_failed') {
+    return en ? 'CMO stopped before saving a new draft. Please retry in this thread.'
+      : 'CMO 执行失败，本次没有保存新稿。请稍后在这个线程重试。';
+  }
   if (result.errorCode === 'draft_not_saved') {
     return en ? 'No draft was saved. To try again, send a writing request in this thread with the topic and intended audience.' : '起草已经结束，编辑队列里没有这次的草稿。需要重写的话，请在这个线程再发一次写稿要求，带上主题和目标读者。';
   }
