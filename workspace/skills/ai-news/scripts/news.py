@@ -866,24 +866,23 @@ def _deliver(config, messages, path, binding, kind, runner):
             else "incomplete", "platforms": outcomes, "ledger": str(path)}
 
 
-def poster_item(snapshot, draft, chart_path=None):
+def poster_item(snapshot, draft, poster_path=None):
     if snapshot["edition"] != "daily":
         raise NewsError("posters require a daily edition")
     items = validate(snapshot, draft)
     if not items:
         return None
-    safety = re.compile(r"\b(safety|safeguards?|oversight|privacy|alignment|misuse|audits?)\b|安全|监管|隐私|滥用", re.I)
-    # Preserve editorial order within each group. Only published items are candidates.
+    # Editorial ranking applies to both the newsletter and its one bilingual feature.
     item = items[0]
-    for candidate in items:
-        if any(safety.search(candidate[lang][field]) for lang in ("zh", "en") for field in ("title", "summary")):
-            item = candidate
-            break
     date = parse_date(item["publishedAt"]).astimezone(ZoneInfo(snapshot["timezone"])).date()
     selected = {"id": item["id"], "source": clean_text(item["source"], 80), "url": item["url"],
                 "date": date.isoformat(), "zh": item["zh"], "en": item["en"]}
-    if chart_path and chart_path.exists():
-        selected["chart"] = checked_chart(selected, read_json(chart_path))
+    if poster_path and poster_path.name == "poster.json":
+        selected["feature"] = checked_feature(selected, read_json(poster_path))
+        selected["published"] = selected["date"]
+        selected["date"] = snapshot["editionId"].removeprefix("daily-")
+    elif poster_path and poster_path.exists():
+        selected["chart"] = checked_chart(selected, read_json(poster_path))
     return selected
 
 
@@ -905,10 +904,70 @@ def checked_chart(item, chart):
                 not isinstance(copy["labels"], list) or len(copy["labels"]) != 2 or
                 copy["labels"][0] == copy["labels"][1]):
             raise NewsError("chart needs two distinct labels per language")
-        editorial_text(copy["caption"], "chart caption", 3, 70, lang)
+        feature_text(copy["caption"], "chart caption", lang, 3, 70)
         for label in copy["labels"]:
-            editorial_text(label, "chart label", 1, 24, lang)
+            feature_text(label, "chart label", lang, 1, 24)
     return chart
+
+
+def feature_text(value, name, lang, minimum, maximum):
+    value = editorial_text(value, name, minimum, maximum, lang)
+    if re.search(r"不是|并非|不代表|不等于|不意味着|\b(?:does not mean|doesn't mean|is not about|isn't about)\b", value, re.I):
+        raise NewsError(name + " should state the facts or scope directly")
+    return value
+
+
+def checked_feature(item, feature):
+    """The editor ranks the edition once. Both languages share its lead and numeric graphics."""
+    if (not isinstance(feature, dict) or set(feature) - {"chart", "table"} != {"id", "zh", "en"}
+            or feature["id"] != item["id"]):
+        raise NewsError("poster.json must cover the first published item")
+    for lang in ("zh", "en"):
+        copy = feature[lang]
+        if not isinstance(copy, dict) or set(copy) != {"headline", "intro", "sections", "comment", "note"}:
+            raise NewsError("expected headline, intro, sections, comment and note in " + lang)
+        if not isinstance(copy["headline"], list) or len(copy["headline"]) != 2:
+            raise NewsError("poster headline needs two lines")
+        for title in copy["headline"]:
+            feature_text(title, "headline", lang, 2, 50)
+        factor = 1 if lang == "zh" else 2
+        for field, lo, hi in (("intro", 24, 130), ("comment", 50, 185), ("note", 4, 70)):
+            feature_text(copy[field], field, lang, lo * factor, hi * factor)
+        if not isinstance(copy["sections"], list) or len(copy["sections"]) != 3:
+            raise NewsError("poster requires three sections per language")
+        for section in copy["sections"]:
+            if not isinstance(section, dict) or set(section) != {"heading", "body"}:
+                raise NewsError("expected heading and body")
+            feature_text(section["heading"], "heading", lang, 2, 60)
+            feature_text(section["body"], "body", lang, 35 * factor, 180 * factor)
+    if "chart" in feature:
+        chart = feature["chart"]
+        if not isinstance(chart, dict) or "id" in chart:
+            raise NewsError("use the shared story ID for the chart")
+        checked_chart(item, dict(chart, id=item["id"]))
+    if "table" in feature:
+        table = feature["table"]
+        if not isinstance(table, dict) or set(table) != {"values", "zh", "en"}:
+            raise NewsError("invalid poster table")
+        values = table["values"]
+        if (not isinstance(values, list) or len(values) != 2 or
+                any(not isinstance(row, list) or len(row) != 2 for row in values) or
+                any(type(v) not in (int, float) or not 0 <= v <= 100 for row in values for v in row)):
+            raise NewsError("table requires two rows of two percentages")
+        for lang in ("zh", "en"):
+            labels = table[lang]
+            if not isinstance(labels, list) or len(labels) != 5:
+                raise NewsError("table requires three headers and two row names")
+            for label in labels:
+                feature_text(label, "table label", lang, 1, 24)
+            if labels[1] == labels[2] or labels[3] == labels[4]:
+                raise NewsError("use distinct table labels")
+    return feature
+
+
+def poster_input(draft_path):
+    feature = Path(draft_path).with_name("poster.json")
+    return feature if feature.exists() else feature.with_name("poster-chart.json")
 
 
 def render_posters(item, directory):
@@ -923,11 +982,12 @@ def render_posters(item, directory):
             raise NewsError("poster renderer failed: " + result.stderr.strip()[-500:])
         images = {lang: Path(staging) / (lang + ".png") for lang in ("zh", "en")}
         paths = {lang: directory / (lang + ".png") for lang in images}
+        dimensions = (1800, 3600) if "feature" in item else (2160, 2880)
         for image in images.values():
             with image.open("rb") as stream:
                 header = stream.read(24)
             if (header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR" or
-                    (int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")) != (2160, 2880)):
+                    (int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")) != dimensions):
                 raise NewsError("poster renderer produced an invalid PNG")
         for language, image in images.items():
             os.replace(image, paths[language])
@@ -940,7 +1000,9 @@ def posters_enabled(settings, edition_id):
     if not settings["enabled"]:
         return False
     platform = settings.get("platform")
-    if set(settings) - {"startDate"} != {"enabled", "platform", "mediaDirectory"} or platform not in ("slack", "discord"):
+    if type(settings.get("requireFeature", False)) is not bool:
+        raise NewsError("posters.requireFeature must be a boolean")
+    if set(settings) - {"startDate", "requireFeature"} != {"enabled", "platform", "mediaDirectory"} or platform not in ("slack", "discord"):
         raise NewsError("enabled posters require platform (slack or discord) and mediaDirectory")
     if not isinstance(settings["mediaDirectory"], str) or not Path(settings["mediaDirectory"]).is_absolute():
         raise NewsError("posters.mediaDirectory must be absolute")
@@ -952,14 +1014,16 @@ def posters_enabled(settings, edition_id):
     return True
 
 
-def deliver_posters(config, snapshot, draft, text_fingerprint, runner, chart_path):
+def deliver_posters(config, snapshot, draft, text_fingerprint, runner, poster_path):
     settings = config["posters"]
     if not posters_enabled(settings, snapshot["editionId"]):
         return {"status": "disabled"}
     platform = settings["platform"]
-    item = poster_item(snapshot, draft, chart_path)
+    item = poster_item(snapshot, draft, poster_path)
     if not item:
         return {"status": "empty"}
+    if settings.get("requireFeature") and "feature" not in item:
+        raise NewsError("prepare poster.json for the daily lead before retrying")
     target = config["targets"][platform]
     edition = snapshot["editionId"]
     state = Path(config["stateDirectory"]) / "posters" / edition
@@ -993,6 +1057,9 @@ def deliver_posters(config, snapshot, draft, text_fingerprint, runner, chart_pat
             command = [config["nodeExecutable"], config["launchers"][platform], "message", "send",
                        "--channel", platform, "--target", target, "--media", str(png),
                        "--message", item[lang]["title"] + "\n" + item["url"], "--json"]
+            if platform == "slack":
+                # Keep the original PNG and small type through the native media pipeline.
+                command.append("--force-document")
             entry["status"] = "intent"
             write_json(path, ledger)
             try:
@@ -1011,7 +1078,7 @@ def deliver_posters(config, snapshot, draft, text_fingerprint, runner, chart_pat
                 "receipts": {lang: entry["receipt"] for lang, entry in ledger["languages"].items()}}
 
 
-def publish(config, snapshot, draft, send=False, runner=subprocess.run, *, chart_path=None):
+def publish(config, snapshot, draft, send=False, runner=subprocess.run, *, poster_path=None):
     validate_config(config)
     path = Path(config["stateDirectory"]) / "delivery" / (snapshot["editionId"] + ".json")
     # Existing legacy receipts are verified through their exact frozen renderer;
@@ -1031,7 +1098,7 @@ def publish(config, snapshot, draft, send=False, runner=subprocess.run, *, chart
     # All text receipts are durable and the text lock is released before any image work.
     if result["status"] == "sent" and snapshot["edition"] == "daily" and "posters" in config:
         try:
-            result["posters"] = deliver_posters(config, snapshot, draft, _fingerprint(binding), runner, chart_path)
+            result["posters"] = deliver_posters(config, snapshot, draft, _fingerprint(binding), runner, poster_path)
         except Exception as exc:
             result["posters"] = {"status": "incomplete", "reason": str(exc)}
     return result
@@ -1198,6 +1265,11 @@ def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angele
         images = read_json(image_path)
         if images.get("binding", {}).get("textFingerprint") != ledger["fingerprint"]:
             raise NewsError("poster does not belong to this edition")
+        if settings.get("requireFeature"):
+            item = images["binding"].get("item", {})
+            if item.get("id") != messages["itemIds"][0][0]:
+                raise NewsError("poster does not match the published lead")
+            checked_feature(item, item.get("feature"))
         verify_images(config, images, settings["platform"], runner, pause, readback)
         result["posters"] = {"messages": 2, "readBack": 2 if readback else 0}
     return result
@@ -1245,15 +1317,15 @@ def main(argv=None):
         elif args.command == "preview":
             result = preview(read_json(args.snapshot), read_json(args.draft), args.output_dir)
         elif args.command == "preview-posters":
-            item = poster_item(read_json(args.snapshot), read_json(args.draft), Path(args.draft).with_name("poster-chart.json"))
+            item = poster_item(read_json(args.snapshot), read_json(args.draft), poster_input(args.draft))
             result = {"status": "empty"}
             if item:
                 images = render_posters(item, args.output_dir)
-                result = {"status": "preview", "itemId": item["id"],
+                result = {"status": "preview", "itemId": item["id"], "feature": "feature" in item,
                           "images": {lang: str(png) for lang, png in images.items()}}
         else:
             operation = publish_translation if args.command == "publish-translation" else publish
-            kwargs = {"chart_path": Path(args.draft).with_name("poster-chart.json")} if args.command == "publish" else {}
+            kwargs = {"poster_path": poster_input(args.draft)} if args.command == "publish" else {}
             result = operation(read_json(args.config), read_json(args.snapshot), read_json(args.draft), args.send, **kwargs)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         incomplete = result.get("status") == "incomplete" or result.get("posters", {}).get("status") == "incomplete"

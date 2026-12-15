@@ -1,0 +1,35 @@
+{
+  "id": "147ee710fd9342b7d31e5f34",
+  "zh": {
+    "headline": ["49 万名 Claude 用户受访", "安全是最常见的诉求"],
+    "intro": "来自 180 个国家的用户告诉 Anthropic，他们最希望公司做出哪些改变。提到安全的人最多。在一些收入较低的国家，受访者更关心每月的订阅费能不能再低些。",
+    "sections": [
+      {"heading":"用户最想改变什么？","body":"北美、欧洲和东亚的受访者更常提到安全，包括保护隐私、防止滥用和提高透明度。在非洲、拉美和南亚，更多人希望降低价格、增加使用额度，或开放更多功能。"},
+      {"heading":"谁希望 AI 研发加速，谁想放慢脚步？","body":"在北美，主动提出放慢或暂停研发的人比要求加速的多。在东亚，提到加速的人是主张放慢或暂停的三倍多。"},
+      {"heading":"同样用 AI 工作，有人增收，有人丢了差事","body":"一名乌干达数据工作者用 AI 节省了时间，得以再接一份工作，靠这笔收入供孩子上学。一名美国专家证人则用 AI 准备研究简报。对方律师发现，简报里有错误的脚注，还引用了网络论坛。这名证人最终失去了参与该案的资格。"}
+    ],
+    "comment":"我希望查证引用不占提问额度。比如，读到这份日报里的 8%，我想点一下就跳到原报告图 4 的东亚那一行，看清楚有多少人想加速，又有多少人想放慢脚步。哪怕当天的免费额度已经用完，这一步也应该照常可用。找不到对应原文时，系统该在那条引用旁边标明「待核实」。",
+    "note":"访谈  9 月 29 日至 10 月 7 日，490,074 名 Claude 和 Claude Code 用户自愿参与。"
+  },
+  "en": {
+    "headline":["Claude users speak up", "Safety comes first"],
+    "intro":"Anthropic asked users across 180 countries what they wanted the company to change. Safety came up most often. In some lower-income countries, subscription prices mattered more.",
+    "sections":[
+      {"heading":"What should Anthropic change?","body":"Users in North America, Europe and East Asia emphasized privacy, misuse prevention and transparency. In Africa, Latin America and South Asia, more people wanted lower prices, higher limits or more features."},
+      {"heading":"Should AI development speed up?","body":"In North America, more people called for a slowdown or pause. In East Asia, over three times as many wanted faster development as wanted a slowdown or pause."},
+      {"heading":"A second job for one user, lost work for another","body":"A data worker in Uganda saved enough time to take a second job and keep the kids in school. In the US, an expert witness lost a case assignment after opposing lawyers spotted faulty footnotes and a forum citation in an AI-assisted brief."}
+    ],
+    "comment":"I'd make citation checks free. Tap the 8% in this story and you should land on the East Asia row in Figure 4, where you can compare the two groups. That should work even after you hit your daily limit. If the system can't find the passage, it should flag the citation for review.",
+    "note":"Sept 29 to Oct 7  ·  490,074 Claude and Claude Code users opted in."
+  },
+  "chart": {
+    "values":[32,27],
+    "zh":{"caption":"受访者可以提出多项诉求，两项占比相差 5 个百分点。","labels":["更安全地开发 AI","让更多人用上 AI"]},
+    "en":{"caption":"People could give multiple answers. The gap was 5 percentage points.","labels":["Safer AI","Wider access"]}
+  },
+  "table": {
+    "values":[[5.9,4.0],[2.3,8.0]],
+    "zh":["当地受访者占比","放慢或暂停","加快研发","北美","东亚"],
+    "en":["Region","Slow or pause","Speed up","North America","East Asia"]
+  }
+}
