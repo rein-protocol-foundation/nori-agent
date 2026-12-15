@@ -1,6 +1,7 @@
 import { nativeAgentCreation } from './agent-creation.mjs';
 import { join } from 'node:path';
 import { createReceiptReplies } from './receipt-reply.mjs';
+import { redactSensitiveText } from 'openclaw/plugin-sdk/logging-core';
 import { createCronDiagnosisReplies, inspectCronJobs, listCronJobs } from './cron-diagnostics.mjs';
 import { createSelfStatus } from './self-status.mjs';
 import { readFileWithinRoot, writeFileWithinRoot } from 'openclaw/plugin-sdk/file-access-runtime';
@@ -93,8 +94,8 @@ export default definePluginEntry({
       const runtime = createTaskLoop({ config, authorize, runControl, steered, cronReplies, receiptReplies,
         agentCreation: config.agentCreationChannelId ? nativeAgentCreation({ stateDir: api.runtime.state.resolveStateDir(), runtimeSource: api.runtimeSource }) : undefined,
         liveConfig: () => api.runtime.config.current(),
-        inspectCron: names => inspectCronJobs({ database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
-          store: resolveCronStorePath(api.config.cron?.store), agentId: config.channel.agentId }, names),
+        inspectCron: (names, detailed) => inspectCronJobs({ database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
+          store: resolveCronStorePath(api.config.cron?.store), agentId: config.channel.agentId }, names, detailed ? text => redactSensitiveText(text, { mode: 'tools' }) : undefined),
         scheduling, schedulingChannels: devChannels.map(entry => entry.channelId),
         allowScheduledSpawn: scheduling && ((ctx, args) => scheduledSpawnAllowed(ctx, args, devChannels,
           async id => (await readJobs()).find(job => job.id === id))),
@@ -126,11 +127,11 @@ export default definePluginEntry({
         const cron = { database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
           store: resolveCronStorePath(api.config.cron?.store), agentId: config.channel.agentId };
         const selfStatus = createSelfStatus({ config: config.selfStatus, agentId: config.channel.agentId,
-          developmentChannelIds: config.additionalChannelIds, logger: api.logger,
+          developmentChannelIds: config.additionalChannelIds, cronDiagnosticsChannelId: config.cronDiagnosticsChannelId, logger: api.logger,
           sources: { listCron: () => listCronJobs(cron), inspectCron: names => inspectCronJobs(cron, names) },
           isOwner: ctx => {
             const live = ctx.getRuntimeConfig ? ctx.getRuntimeConfig() : ctx.runtimeConfig ?? ctx.config ?? api.runtime.config.current();
-            // The host's own owner bit (continuation-aware) and an individually listed Slack owner, as cron_diagnosis requires.
+            // The host's own owner bit (continuation-aware) and an individually listed Slack owner, for automatic receipt information.
             return ctx.senderIsOwner === true && typeof ctx.requesterSenderId === 'string' && ctx.messageChannel === 'slack' &&
               (live?.commands?.ownerAllowFrom ?? []).includes('slack:' + ctx.requesterSenderId);
           } });
