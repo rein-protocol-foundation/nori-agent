@@ -1,4 +1,4 @@
-"""Offline 3:4 editorial cards. No web views, downloads or channel access."""
+"""Offline bilingual editorial cards. No web views, downloads or channel access."""
 from functools import lru_cache
 import json
 import math
@@ -24,12 +24,12 @@ def font(size, bold=False):
                               layout_engine=ImageFont.Layout.BASIC)
 
 
-def wrap(text, face, width):
+def wrap(text, face, width, first_width=None):
     """Keep numbers, Latin words and closing punctuation with their neighbours."""
     tokens = re.findall(r"[A-Za-z0-9]+(?:[.,’'/-][A-Za-z0-9]+)*%?|.", text)
     lines, line = [], ""
     for token in tokens:
-        if face.getlength(line + token) > width:
+        if face.getlength(line + token) > (width if lines else first_width or width):
             if token in "，。、！？：；）”’.,!?:;)" and len(line) > 1:
                 head, tail = line[:-1], line[-1]
                 if tail.isascii():
@@ -37,11 +37,11 @@ def wrap(text, face, width):
                 if head:
                     lines.append(head.rstrip())
                     line = tail
-            if face.getlength(line + token) > width and line.strip():
+            if face.getlength(line + token) > (width if lines else first_width or width) and line.strip():
                 lines.append(line.rstrip())
                 line = ""
         for c in token:
-            if face.getlength(line + c) > width:
+            if face.getlength(line + c) > (width if lines else first_width or width):
                 lines.append(line.rstrip())
                 line = ""
             line = (line + c).lstrip()
@@ -121,7 +121,131 @@ def illustration(draw, y, chart, lang):
             draw.line(points, MINT, 3)
 
 
-def render(item, lang, target):
+def paste_avatar(image, size, position):
+    avatar = ASSETS / "nori.png"
+    if not avatar.exists():
+        avatar = ASSETS.parents[3] / "assets/brand/nori/nori.png"
+    badge = Image.new("RGB", (size, size), PEACH)
+    if avatar.exists():
+        with Image.open(avatar) as source:
+            face = ImageOps.fit(source.convert("RGBA"), badge.size)
+            badge.paste(face, mask=face.getchannel("A"))
+    else:
+        label(ImageDraw.Draw(badge), (size//2, size//2), "N", size//2, size, INK, "mm")
+    mask = Image.new("L", badge.size)
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), 255)
+    image.paste(badge, position, mask)
+
+
+def feature_bars(draw, chart, lang, y):
+    labels = chart[lang]
+    maximum = max(1, *chart["values"])
+    for i, value in enumerate(chart["values"]):
+        row = y + 55 + i * 102
+        label(draw, (105, row), labels["labels"][i], 54, 450, INK)
+        if value:
+            draw.rectangle((573, row - 21, 573 + round(896 * value / maximum), row + 25),
+                           "#ef855b" if i else TEAL)
+        label(draw, (1695, row), f"{value}%", 73, 210, INK, "rm")
+    label(draw, (105, y + 255), labels["caption"], 46, 1590, "#4a6565")
+
+
+def feature_table(draw, table, lang, y):
+    labels = table[lang]
+    draw.rectangle((105, y, 1695, y + 93), "#e2ede5")
+    for x, heading in zip((348, 900, 1450), labels[:3]):
+        label(draw, (x, y + 46), heading, 48, 455, INK, "mm")
+    for i, row in enumerate(table["values"]):
+        cy = y + 153 + 118 * i
+        label(draw, (348, cy), labels[i + 3], 56, 454, INK, "mm")
+        for x, value in zip((900, 1450), row):
+            high = value > min(row)
+            if high:
+                draw.rectangle((x - 98, cy + 13, x + 98, cy + 31), "#a4f1d6")
+            label(draw, (x, cy), f"{value}%", 56, 450, TEAL if high else INK, "mm")
+    draw.line((105, y + 212, 1695, y + 212), "#b5c7bf", 2)
+
+
+def feature_layout(copy, chart, table):
+    # Reserve a fixed masthead, inline commentary strip and two footer lines.
+    # Use the remaining height for four paragraphs, three headings and optional graphics.
+    texts = [copy["intro"], *(s["body"] for s in copy["sections"])]
+    for size in range(54, 38, -1):
+        blocks = [block(text, 1590, size, False, 1.53) for text in texts]
+        used = sum(map(height, blocks)) + 3 * 192 + (344 if chart else 0) + (342 if table else 0)
+        spare = 2895 - 535 - used
+        if spare >= 72:
+            return blocks, spare // 5
+    raise ValueError("shorten poster intro or section text and preview again")
+
+
+def feature_comment(image, draw, text, lang):
+    draw.rectangle((0, 2895, 1800, 3375), INK)
+    paste_avatar(image, 78, (105, 2934))
+    label(draw, (204, 2971), "Nori 点评" if lang == "zh" else "Nori's take", 47, 222, MINT)
+    draw.line((446, 2948, 446, 3000), "#65978b", 3)
+    for size in range(53, 38, -1):
+        face = font(size)
+        lines = wrap(text.replace("’", "'"), face, 1590, first_width=1213)
+        step = round(1.53 * size)
+        if 2973 + (len(lines) - 1) * step + size <= 3365:
+            break
+    else:
+        raise ValueError("shorten poster comment and preview again")
+    for index, line in enumerate(lines):
+        draw.text((105 if index else 482, 2973 + index * step), line, font=face, anchor="lm", fill=PAPER)
+
+
+def render_feature(item, lang):
+    feature = item["feature"]
+    copy, chart, table = feature[lang], feature.get("chart"), feature.get("table")
+    image = Image.new("RGB", (1800, 3600), PAPER)
+    draw = ImageDraw.Draw(image)
+    for n in range(4):
+        dx, dy = 40 * math.cos(math.pi*n/4), 40 * math.sin(math.pi*n/4)
+        draw.line((145-dx, 105-dy, 145+dx, 105+dy), TEAL, 14)
+    label(draw, (212, 98), "Nori", 81, 205, INK)
+    draw.line((420, 68, 420, 140), INK, 3)
+    label(draw, (465, 104), "AI 日报" if lang == "zh" else "AI DAILY", 51, 545, INK)
+    label(draw, (1695, 104), item["date"].replace("-", " . "), 49, 610, INK, "rm")
+    draw.line((105, 184, 1695, 184), INK, 6)
+    label(draw, (105, 298), copy["headline"][0], 105, 1220, INK)
+    label(draw, (105, 439), copy["headline"][1], 116, 1220, TEAL)
+    draw.rounded_rectangle((1365, 242, 1609, 392), 55, INK)
+    draw.polygon([(1404, 366), (1393, 440), (1484, 375)], INK)
+    for x in (1424, 1487, 1550):
+        draw.ellipse((x-13, 303, x+13, 329), MINT)
+    draw.rounded_rectangle((1497, 350, 1695, 480), 48, "#ef855b")
+    draw.polygon([(1605, 460), (1677, 519), (1665, 456)], "#ef855b")
+    draw.line([(1552, 410), (1583, 440), (1639, 387)], INK, 15, joint="curve")
+
+    blocks, gap = feature_layout(copy, chart, table)
+    y = 535 + gap
+    draw_block(draw, blocks[0], 105, y)
+    y += height(blocks[0])
+    for i, section in enumerate(copy["sections"], 1):
+        y += gap + 95
+        draw.line((105, y-76, 1695, y-76), "#b5c7bf", 3)
+        label(draw, (105, y), f"{i:02}", 54, 94, TEAL)
+        draw.line((206, y-26, 206, y+31), TEAL, 5)
+        label(draw, (250, y), section["heading"], 67, 1445, INK)
+        y += 97
+        if i == 1 and chart:
+            feature_bars(draw, chart, lang, y)
+            y += 344
+        draw_block(draw, blocks[i], 105, y)
+        y += height(blocks[i])
+        if i == 2 and table:
+            feature_table(draw, table, lang, y + 22)
+            y += 342
+    feature_comment(image, draw, copy["comment"], lang)
+    label(draw, (105, 3452), copy["note"], 41, 1590, "#4a6565")
+    prefix = "来源" if lang == "zh" else "Source"
+    label(draw, (105, 3539), prefix + "   " + item["source"] + "   /   " + item["published"], 41, 1590, INK)
+    return image
+
+
+def render_card(item, lang):
     zh, copy, chart = lang == "zh", item[lang], item.get("chart")
     art_height = 920 if chart else 620
     for scale in range(100, 37, -2):
@@ -152,28 +276,21 @@ def render(item, lang, target):
     y += height(summary) + gap
     illustration(draw, y, chart, lang)
     y += art_height + (H - 155 - y - art_height - opinion) // 2
-    avatar = ASSETS / "nori.png"
-    if not avatar.exists():
-        avatar = ASSETS.parents[3] / "assets/brand/nori/nori.png"
-    badge = Image.new("RGB", (290, 290), PEACH)
-    if avatar.exists():
-        with Image.open(avatar) as source:
-            face = ImageOps.fit(source.convert("RGBA"), badge.size)
-            badge.paste(face, mask=face.getchannel("A"))
-    else:
-        label(ImageDraw.Draw(badge), (145, 136), "N", 164, 240, INK, "mm")
-    mask = Image.new("L", badge.size)
-    ImageDraw.Draw(mask).ellipse((0, 0, 289, 289), 255)
-    image.paste(badge, (130, y + (opinion-290)//2), mask)
+    paste_avatar(image, 290, (130, y + (opinion-290)//2))
     label(draw, (480, y+40), "Nori 点评" if zh else "Nori’s take", 63, 1100, TEAL)
     draw_block(draw, comment, 480, y+110)
     draw.line((130, H-155, 2030, H-155), INK, 3)
     label(draw, (130, H-88), ("来源" if zh else "Source") + " · " + item["source"], 48, 1170, INK)
     label(draw, (2030, H-88), "Rein Protocol Foundation", 46, 700, "#415d5d", "rm")
+    return image
+
+
+def render(item, lang, target):
+    image = render_feature(item, lang) if "feature" in item else render_card(item, lang)
     image.save(target, "PNG")
     with Image.open(target) as saved:
         saved.load()
-        if saved.size != (W, H):
+        if saved.size != image.size:
             raise ValueError("invalid output size")
 
 

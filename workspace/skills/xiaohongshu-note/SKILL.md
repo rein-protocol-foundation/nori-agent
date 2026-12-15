@@ -9,7 +9,7 @@ description: "Generate Xiaohongshu (Little Red Book) style image notes. Use when
 
 ## AI 日报专用入口
 
-每日精选只用相邻的 `ai-news/scripts/news.py` 调用本技能的 `scripts/poster.py`，直接用 Pillow 和本地 Noto CJK 字体绘制中、英文 PNG。使用固定版式，保留日期、来源、Nori 点评和原文链接。不要启动浏览器、下载依赖或另发消息。依赖缺失或卡住就停止并报告。
+每日精选只用相邻的 `ai-news/scripts/news.py` 调用本技能的 `scripts/poster.py`，直接用 Pillow 和本地 Noto CJK 字体绘制中、英文 PNG。使用 1800 × 3600 的 1:2 长图，一期只做同一条头条新闻的中文和英文各一张，保留日期、来源、Nori 点评和原文链接。两行标题、小幅对话插图、导语和三段有事实的小节，图表按证据选配。小头像和 Nori 点评与首句同行。直接陈述事实、适用范围和判断，删去预设反驳和防御式免责声明。下方通用模板和文案范例不适用于日报。不要启动浏览器、下载依赖或另发消息。依赖缺失或卡住就停止并报告。
 
 下文的通用多页 HTML 笔记流程只供单独请求时使用。macOS 上首次使用工具或执行环境变化时，按仓库 AGENTS.md 先检查权限、单张试跑并设置超时和清理，再考虑批量导出。
 

@@ -428,16 +428,94 @@ class PosterTests(unittest.TestCase):
             path.write_bytes(lang.encode())
         return paths
 
-    def test_selects_published_safety_story_and_falls_back_in_editorial_order(self):
+    def test_published_lead_outranks_later_safety_keyword(self):
         value = snapshot(3)
         data = draft(value)
         data["items"].pop(0)
         self.assertEqual(news.poster_item(value, data)["id"], data["items"][0]["id"])
         data["items"][1]["en"]["summary"] += " The paper evaluates safety."
         item = news.poster_item(value, data)
-        self.assertEqual(item["id"], data["items"][1]["id"])
-        self.assertEqual(item["zh"], data["items"][1]["zh"])
-        self.assertEqual(item["url"], value["candidates"][2]["url"])
+        self.assertEqual(item["id"], data["items"][0]["id"])
+        self.assertEqual(item["zh"], data["items"][0]["zh"])
+        self.assertEqual(item["url"], value["candidates"][1]["url"])
+
+    def feature(self):
+        story = self.data["items"][0]
+        feature = {"id": story["id"]}
+        for lang in ("zh", "en"):
+            draft = story[lang]
+            feature[lang] = {"headline": [draft["title"], draft["title"]],
+                             "intro": draft["summary"], "note": draft["title"],
+                             "comment": draft["comment"] + " " + draft["summary"],
+                             "sections": [{"heading": draft["title"], "body": draft["comment"]} for _ in range(3)]}
+        feature["table"] = {"values": [[5.9, 4.0], [2.3, 8.0]],
+                            "zh": ["地区", "下降", "上升", "甲地", "乙地"],
+                            "en": ["Region", "Down", "Up", "North", "South"]}
+        return feature
+
+    def test_feature_requires_lead_complete_copy_direct_language_and_shared_values(self):
+        for mutate in (
+            lambda f: f.update(id="unrelated"),
+            lambda f: f.pop("en"),
+            lambda f: f["zh"]["sections"].pop(),
+            lambda f: f["table"].update(values=[[0, True], [0, 1]]),
+            lambda f: f["table"].update(values=[[0, 101], [0, 1]]),
+            lambda f: f["zh"].update(note="这个样本不代表公众。"),
+            lambda f: f["zh"].update(note="这不是调查结果。"),
+            lambda f: f["en"].update(note="This does not mean everyone agreed."),
+        ):
+            feature = self.feature()
+            mutate(feature)
+            with self.assertRaises(news.NewsError):
+                news.checked_feature(self.data["items"][0], feature)
+
+    def test_feature_required_after_text_and_retries_bound_to_original_copy(self):
+        self.cfg["posters"]["requireFeature"] = True
+        path = self.root / "poster.json"
+        draft = self.root / "draft.json"
+        def send():
+            return news.publish(self.cfg, self.value, self.data, True, sender(self.calls),
+                                poster_path=news.poster_input(draft))
+        with patch.object(news, "render_posters", side_effect=self.images) as render:
+            self.assertEqual(send()["posters"]["status"], "incomplete")
+            self.assertEqual(len(self.calls), 4)
+            feature = self.feature()
+            news.write_json(path, feature)
+            result = send()
+            self.assertEqual(result["posters"]["status"], "sent", result)
+            self.assertEqual(render.call_args.args[0]["feature"], feature)
+            for command in self.calls[-2:]:
+                self.assertIn("--force-document", command)
+                self.assertIn(self.value["candidates"][0]["url"], command[command.index("--message")+1])
+            self.assertEqual(send()["posters"], result["posters"])
+            feature["en"]["note"] = "A different footnote"
+            news.write_json(path, feature)
+            self.assertEqual(send()["posters"]["status"], "incomplete")
+            self.assertEqual(len(self.calls), 6)
+            self.assertEqual(render.call_count, 1)
+            self.assertEqual(news.verify_delivery(self.cfg, "daily", NOW, readback=False)["posters"]["messages"], 2)
+            ledger = news.read_json(result["posters"]["ledger"])
+            ledger["binding"]["item"]["id"] = "other"
+            news.write_json(Path(result["posters"]["ledger"]), ledger)
+            with self.assertRaisesRegex(news.NewsError, "published lead"):
+                news.verify_delivery(self.cfg, "daily", NOW, readback=False)
+
+    @unittest.skipUnless(os.environ.get("NORI_TEST_POSTER") == "1", "requires Pillow and Noto CJK")
+    def test_feature_renders_both_languages_with_and_without_data(self):
+        item = news.poster_item(self.value, self.data)
+        feature = self.feature()
+        for lang in ("zh", "en"):
+            item[lang]["summary"] += " 32% / 27%"
+        feature["chart"] = {"values": [32, 27],
+                            "zh": {"caption": "两组样本占比", "labels": ["甲组", "乙组"]},
+                            "en": {"caption": "Group shares", "labels": ["Group A", "Group B"]}}
+        for details in (feature, {k: feature[k] for k in ("id", "zh", "en")}):
+            item["feature"] = news.checked_feature(item, details)
+            item["published"] = item["date"]
+            paths = news.render_posters(item, self.root / "preview")
+            self.assertEqual(set(paths), {"zh", "en"})
+            for image in paths.values():
+                self.assertEqual(image.read_bytes()[16:24], (1800).to_bytes(4, "big") + (3600).to_bytes(4, "big"))
 
     def test_activation_date_skips_previous_editions_in_publish_and_verification(self):
         self.cfg["posters"]["startDate"] = "2026-11-17"
@@ -458,6 +536,7 @@ class PosterTests(unittest.TestCase):
             self.assertEqual(len(self.calls), 6)
             self.assertTrue(all("--presentation" in cmd for cmd in self.calls[:4]))
             for lang, cmd in zip(("zh", "en"), self.calls[4:]):
+                self.assertNotIn("--force-document", cmd)
                 self.assertEqual(cmd[cmd.index("--channel") + 1], "discord")
                 self.assertEqual(cmd[cmd.index("--target") + 1], self.cfg["targets"]["discord"])
                 self.assertEqual(Path(cmd[cmd.index("--media") + 1]).name, lang + ".png")
@@ -519,7 +598,7 @@ class PosterTests(unittest.TestCase):
                 news.poster_item(self.value, self.data, path)
         news.write_json(path, chart)
         one["en"]["summary"] = one["en"]["summary"].replace("2%", "1.2%")
-        result = news.publish(self.cfg, self.value, self.data, True, sender(self.calls), chart_path=path)
+        result = news.publish(self.cfg, self.value, self.data, True, sender(self.calls), poster_path=path)
         self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
         self.assertEqual(len(self.calls), 4)
 
