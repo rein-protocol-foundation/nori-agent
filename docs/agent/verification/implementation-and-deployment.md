@@ -8,6 +8,12 @@ Codex replaced daily Chromium screenshots with one time-limited Pillow worker an
 
 Codex refreshed both NORI-AI-NEWS sample posters after integrating main into PR #431. Local verification passed all 54 news tests, including the browser render, and all 10 CI scope tests. [Samples and source](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)
 
+## R28 · December 13, 2026 (PST) · CMO images
+
+Codex added private Gemini review on save, versioned bytes and native Slack media. Isolated generation and review passed. Local CMO tests passed with the Linux permission test skipped. Hosted checks and live image delivery remain pending. Check active runs, back up the private profile, apply the optional image settings and sync the two CMO skills. Verify a fresh member thread. No X send.
+
+December 14, 2026 (PST). Codex reproduced and fixed missing foreground image receipts. On 2f01f03 the Magpie process cleanup test failed in CI, then passed locally and on a hosted rerun. Both required checks passed before the documentation conflict with #431. The merged branch still needs its own checks and live acceptance.
+
 ## R28 · December 13, 2026 (PST) · CMO search and draft delivery
 
 Codex fixed sandbox provider selection for Querit hosts, removed the single-draft save and result filters, and separated post copy, bios and editorial fields. For PR #435 Codex also fixed assignment-wide counts and duplicate checks across supplements, added Article and thread saves, and verified that neither format can use single-post publication. The initial dependency install flagged a core-js build script. Explicitly disabling that script allowed a frozen install. Scaffold and focused CMO tests passed locally, with the Linux-only permission test skipped. Native integration stays in CI. After merge and automatic deployment, check for active runs, back up the private configuration and workspace, then update only the CMO entry and changed workspace templates. Verify reload and a fresh session. No Slack or X send.

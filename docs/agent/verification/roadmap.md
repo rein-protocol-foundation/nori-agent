@@ -4,6 +4,8 @@ NORI-AI-NEWS · December 14, 2026 (PST). Codex verified offline bilingual render
 
 NORI-AI-NEWS · December 13, 2026 (PST). Codex verified both poster previews and the browser render test on the updated PR #431 branch. [Samples and checks](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)
 
+R28 · December 13, 2026 (PST). Codex verified live CMO search and added optional reviewed draft images. Hosted checks and Slack image acceptance remain open.
+
 R28 · December 13, 2026 (PST). Codex added scoped sandbox search, multi-draft delivery and separate X profile copy. Follow-up tests cover supplemental batches, Articles and threads. Hosted integration and live acceptance remain open.
 
 SA2 · December 13, 2026 (PST). Codex. Development ACP file receipts and PR review gates passed synthetic tests. Live Slack file acceptance and hosted verification pending.

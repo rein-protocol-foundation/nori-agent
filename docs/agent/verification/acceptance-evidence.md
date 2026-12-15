@@ -11,6 +11,10 @@ Codex discontinued browser rendering for the daily job after the reported Mac fr
 
 Codex rendered the Chinese and English samples from the December 13 daily preview. The collector found six candidates across eight available feeds. The selected TechCrunch report covers Anthropic’s survey of 490,074 Claude and Claude Code users. Both PNGs decoded at 2160 × 2880 and passed visual inspection. All 54 AI news tests passed with the Chromium render test enabled, and all 10 CI scope tests passed. [Source](https://techcrunch.com/2026/12/13/claude-users-biggest-request-is-ai-safety/) · [Chinese PNG](ai-news-posters/2026-12-13/zh.png) · [English PNG](ai-news-posters/2026-12-13/en.png)
 
+## R28 · December 13, 2026 (PST) · Reviewed CMO media
+
+Codex verified 12 Firecrawl results and three fetches in the delegated transcript from 18:28 PST. Main supplied the topic. Isolated native Gemini generation and visual review returned a JPEG. Synthetic coverage includes failed review, stale editions, digest mismatch, approval invalidation and delayed Slack payloads. Hosted integration and a private Slack image receipt are pending.
+
 ## R28 · December 13, 2026 (PST) · CMO draft batches and sandbox search
 
 Synthetic CMO tests exercise three ordered posts, per-item attribution, duplicate retries, incomplete batches, link handling, weighted copy limits, profile-only status and versioned supporting material. Batches resume after zero, one or two initial saves. A single supplemental save cannot satisfy a three-item request. Synthetic checks cover a 25,000-character Article, ordered thread posts, per-post weights, edits, Main replies and rejection by the single-post publisher. The pinned host runtime selected bundled Firecrawl with a synthetic configuration and stopped before the network request. Its SDK resolved the configured search SecretRef to a nonempty value. These checks establish neither provider account validity nor successful live search. The native gateway fixture now requires the scoped tool and a two-item reply with a bio, alternatives and an image brief.

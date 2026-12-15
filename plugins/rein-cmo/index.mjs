@@ -2,6 +2,7 @@ import {
   CMO_ID, SEARCH_TOOL, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
 import { delegateText, supervisionText } from './member-results.mjs';
+import { renderImage } from './images.mjs';
 import { cmoSearch } from './search.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
@@ -18,7 +19,7 @@ const draftFields = {
   notes: { type: ['string', 'null'], description: 'Ranking, rationale and editorial context.' },
   alternatives: { type: ['array', 'null'], maxItems: 10, items: string, description: 'Other versions in ranked order, excluding the top pick.' },
   imageBrief: { type: ['object', 'null'], additionalProperties: false, required: ['prompt'],
-    properties: { prompt: string, size: string, altText: string, overlayText: string,
+    properties: { generate: { type: 'boolean', description: 'Generate a reviewed illustration on save. Set false for a brief only.' }, prompt: string, size: string, altText: string, overlayText: string,
       references: { type: 'array', maxItems: 10, items: string } } },
   sourceUrl: string, audience: string, cta: string,
   expiresAt: string, scheduledAt: string, sensitive: { type: 'boolean' },
@@ -86,7 +87,7 @@ function toolRegistration({ name, label, description, select }) {
           type: 'object', additionalProperties: false, required: ['action'],
           properties: { ...properties, action: { type: 'string', enum: Object.keys(actions) } },
         },
-        async execute(_toolCallId, params) {
+        async execute(_toolCallId, params, signal) {
           ctx.assertInvocationCurrent();
           const { action, ...args } = params ?? {};
           if (!Object.hasOwn(actions, action)) throw new Error('Invalid CMO editorial action.');
@@ -131,6 +132,10 @@ function toolRegistration({ name, label, description, select }) {
             const message = error.code === 'version_conflict' ? '稿件已被修改，请重新查看正文。' :
               error.code === 'publication_locked' ? '稿件的发布状态已锁定，无法修改。' : '这次操作没有完成，请核对稿件或队列状态。';
             return { content: [{ type: 'text', text: message }], details: { status: 'failed', errorCode: error.code } };
+          }
+          if (args.imageBrief && args.imageBrief.generate !== false &&
+              ['create_draft', 'update_draft'].includes(operation) && caller.actor.id.startsWith('cmo-run:')) {
+            raw = await capability.illustrate(ctx, caller, raw, signal);
           }
           const result = projectToolResult(operation, raw, args);
           onAction?.(ctx);
@@ -182,7 +187,7 @@ export default {
     };
     const getInvestigator = () => process[Symbol.for('rein.task.return-investigations')]?.get(api.runtime.state?.resolveStateDir());
     const runtime = createEditorialRuntime({ currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
-      getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+      getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, media: api.runtime.channel?.media, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     let recoveryTimer;
     let recovering = false;
     async function checkInterruptedReturns() {
@@ -219,17 +224,41 @@ export default {
     function memberDelegateResult(ctx, result) {
       const render = language => delegateText(result, language);
       const text = result.drafts?.length || result.errorCode === 'draft_not_saved'
-        ? runtime.rememberMemberReply(ctx, render) : render();
+        ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
     api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params)),
       { names: [SEARCH_TOOL], optional: true });
+    async function illustrate(ctx, caller, draft, signal) {
+      const store = currentConfig()?.imageProviderStore;
+      if (!store || !runtime.reserveImage(ctx)) return draft;
+      const timeout = AbortSignal.timeout(120000);
+      try {
+        const reviewedImage = await renderImage(store, draft.imageBrief, signal ? AbortSignal.any([signal, timeout]) : timeout, {
+          generateImage: params => api.runtime.imageGeneration.generate(params),
+        });
+        const current = await runtime.editorialCaller(ctx);
+        ctx.assertInvocationCurrent();
+        signal?.throwIfAborted();
+        if (current?.dbPath !== caller.dbPath || current.actor.id !== caller.actor.id ||
+            currentConfig()?.imageProviderStore !== store) throw new Error('Assignment changed.');
+        return runAction(current.dbPath, 'attach_reviewed_image', { draftId: draft.id, expectedVersion: draft.version },
+          { ...current.actor, reviewedImage });
+      } catch (error) {
+        const reason = ['image_review_failed', 'image_review_unavailable', 'version_conflict'].includes(error?.code)
+          ? error.code : 'image_unavailable';
+        api.logger.warn('CMO kept the saved copy without a new illustration: ' + reason);
+        signal?.throwIfAborted();
+        ctx.assertInvocationCurrent();
+        return draft;
+      }
+    }
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
       description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
-        ? { actions: editorialActions, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
+        ? { actions: editorialActions, illustrate, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
     }), { names: [EDITORIAL_TOOL], optional: true });
     api.registerTool({

@@ -56,7 +56,7 @@ function addScopedSlackTools(config, scope) {
 }
 
 export function configureCmo(original, {
-  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], slackMemberChannels, model, sandbox, returnTimeoutMinutes,
+  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], slackMemberChannels, model, sandbox, returnTimeoutMinutes, imageProviderStore,
   pluginPath = join(repository, 'plugins', PLUGIN_ID),
 }) {
   if (![workspace, agentDir, pluginPath].every(path => typeof path === 'string' && isAbsolute(path)) ||
@@ -89,6 +89,7 @@ export function configureCmo(original, {
 
   const cmoConfig = validatePluginConfig({
     dbPath, cronBindingsPath, delegates, supervisors,
+    ...(imageProviderStore === undefined ? {} : { imageProviderStore }),
     ...(returnTimeoutMinutes === undefined ? {} : { returnTimeoutMinutes }), ...(slackMemberChannels ? { slackMemberChannels } : {}),
   });
   for (const scope of cmoConfig.slackMemberChannels ?? []) addScopedSlackTools(config, scope);
@@ -129,7 +130,7 @@ export function configureCmo(original, {
     workspace, agentDir,
     model: { primary: model, fallbacks: [] },
     runtime: { type: 'embedded' },
-    skills: [...CMO_SKILLS],
+    skills: imageProviderStore ? [...CMO_SKILLS, 'creative-project'] : [...CMO_SKILLS],
     ...(cmoSandbox ? { sandbox: cmoSandbox } : {}),
     subagents: { allowAgents: [] },
     tools: {

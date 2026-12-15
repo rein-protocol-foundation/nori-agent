@@ -41,7 +41,7 @@ function hostConfig(settings) {
   }, settings);
 }
 
-function register(config, { launch = () => assert.fail('Unexpected native launch'), waitForRun, system, session } = {}) {
+function register(config, { media, launch = () => assert.fail('Unexpected native launch'), waitForRun, system, session } = {}) {
   const hooks = new Map();
   const tools = new Map();
   let terminal, service;
@@ -49,7 +49,7 @@ function register(config, { launch = () => assert.fail('Unexpected native launch
   plugin.register({
     config, pluginConfig, lifecycle: { onDispose() {} },
     logger: { warn: message => assert.fail(message) },
-    runtime: { config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
+    runtime: { channel: { media }, config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
       subagent: { run: launch, waitForRun }, system, agent: { session },
       sandbox: { resolveWorkspaceAuthority: ({ config, agentId }) => ({
         sandboxed: config.agents.entries[agentId].sandbox?.mode === 'all',
@@ -518,13 +518,25 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const wakes = [];
   const waiting = Promise.withResolvers();
   const sdk = {
+    media: { async saveMediaBuffer(bytes, type) {
+      assert.equal(type, 'image/jpeg');
+      assert.equal(bytes.toString('hex'), 'ffd8ff00ffd9');
+      return { path: '/fixture/outbound/draft-1.jpg' };
+    } },
     launch: async request => {
       child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey, assertInvocationCurrent() {} };
       await harness.hooks.get('before_agent_run')({}, child);
       const tool = harness.tools.get(EDITORIAL_TOOL).create(child);
       if (!saveDraft) await tool.execute('review', { action: 'status' });
       else await tool.execute('draft', { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/change',
-        body: '完整稿件'.repeat(35), audience: '开发者', cta: '查看修复' });
+        body: '完整稿件'.repeat(35), audience: '开发者', cta: '查看修复',
+        imageBrief: { prompt: 'Fixture art' } });
+      if (saveDraft) {
+        const draft = readStatus(settings.dbPath).drafts[0];
+        runAction(settings.dbPath, 'attach_reviewed_image', { draftId: draft.id, expectedVersion: draft.version },
+          { role: 'cmo', id: 'cmo-run:' + child.runId, reviewedImage: {
+            mimeType: 'image/jpeg', buffer: Buffer.from('ffd8ff00ffd9', 'hex') } });
+      }
       return { runId: child.runId, sessionKey: child.sessionKey };
     },
     waitForRun: async ({ runId, timeoutMs }) => {
@@ -578,8 +590,9 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   assert.equal(readStatus(settings.dbPath).drafts.length, 1);
 
   const sentContext = { channelId: 'slack', sessionKey: source.sessionKey, accountId: source.accountId, runId: source.runId };
-  const rewritten = harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack', sessionKey: source.sessionKey,
+  const rewritten = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack', sessionKey: source.sessionKey,
     runId: source.runId, payload: { text: '写好了。' } }, sentContext);
+  assert.deepEqual(rewritten.payload.mediaUrls, ['/fixture/outbound/draft-1.jpg']);
   harness.terminal({ stream: 'lifecycle', runId: source.runId, agentId: source.agentId, sessionKey: source.sessionKey,
     data: { phase: 'error', executionSettled: true } });
   const returnState = runId => readStatus(settings.dbPath).runs.find(run => run.runId === runId).returnState;
@@ -597,7 +610,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const lookup = { ...context, runId: 'english-queue' };
   await inbound(lookup.runId, '1000.021', '1000.010', 'Which drafts need my review?');
   const queueText = await harness.tools.get(SUPERVISOR_TOOL).create(lookup).execute('read', { action: 'status' });
-  const englishFinal = harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+  const englishFinal = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
     sessionKey: source.sessionKey, runId: lookup.runId, payload: { text: 'One draft.' } }, { ...sentContext, runId: lookup.runId });
   assert.equal(englishFinal.payload.text, queueText.content[0].text);
   assert.match(englishFinal.payload.text, /Drafts in the queue[\s\S]*Co-author: CMO Nori/);
@@ -636,8 +649,11 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const wakePayload = { kind: 'final', channel: 'slack', sessionKey: internal.sessionKey,
     runId: internal.runId, payload: { text: '稿子已保存。' } };
   const sendWake = harness.hooks.get('reply_payload_sending');
-  assert.equal(sendWake({ ...wakePayload, runId: 'unrelated' }, { ...sentContext, runId: 'unrelated' }), undefined);
-  assert.match(sendWake(wakePayload, sentContext).payload.text, /^Draft saved\.[\s\S]+Requested by .+Co-author: CMO Nori.+Model:/);
+  assert.equal(await sendWake({ ...wakePayload, runId: 'unrelated' }, { ...sentContext, runId: 'unrelated' }), undefined);
+  const delivered = await sendWake(wakePayload, sentContext);
+  assert.deepEqual(delivered.payload.mediaUrls, ['/fixture/outbound/draft-1.jpg']);
+  assert.equal(await sendWake(wakePayload, sentContext), undefined);
+  assert.match(delivered.payload.text, /^Draft saved\.[\s\S]+Requested by .+Co-author: CMO Nori.+Model:/);
   assert.equal(withStore(settings.dbPath, true, db => db.prepare('SELECT language FROM cmo_reply_languages WHERE runId=?').get(next.runId)).language, 'en');
   assert.ok(!prompt({ currentUserMessage: message }, internal).prependContext.includes(first.drafts[0].id));
   assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === next.runId).returnState, 'sending');

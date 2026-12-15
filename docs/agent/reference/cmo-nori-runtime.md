@@ -48,6 +48,24 @@ OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 
 检查配置差异、全局工具限制和安装路径，再按现有流程启用候选配置。如果保留独立 owner 入口，核对原生 `sessions_spawn` 可用。全局工具策略若已使用显式许可名单，确认获授权频道可用两个 CMO 专用工具，CMO agent 可用上述四个工具。CMO 本体独立约束工作区、模型和工具面。
 
+## 可选的图文审稿
+
+备份私有配置和工作区。在设置中指定 `imageProviderStore` 为 Magpie 私有 providers.json
+的绝对路径。文件应由网关用户持有，权限 0600。将生成的 `plugins.entries.rein-cmo.config.imageProviderStore`
+和 CMO 技能列表中的 `creative-project` 同步到线上配置，同时同步 cmo-editorial 和 cmo-visuals。
+不向工作区复制密钥，不给 CMO 增加工具。移除配置项可关闭新图生成，旧图保留在编辑库中。
+
+Slack 成员委派时，保存含 imageBrief 的稿件会调用宿主的 OpenClaw 图片接口。仅需方案时传
+`generate: false`。宿主在独立配置中使用 Google 凭证调用 Gemini 3.1 Flash Image，并用
+Gemini 3.8 Flash 审图。这两步直接使用 Google API，不计入 Magpie 文本路由用量。
+每轮最多生成所请求的稿件数量，最多十张。只接受仓库自带的 Nori 参考图，不下载外部链接。
+失败时保留原文和方案，成功时新增一版，将图片与哈希保存在同一事务中。人工改文会保留
+图片并清除批准，清空或替换方案则移除旧图。含图版本不走纯文本发送路径。
+
+在新线程检查每份正文、来源、署名和同序的图片。以 Slack 实际收到文件为准。编辑库按版本
+保留图片，备份和保留期限随编辑库管理。网关临时副本使用原生媒体目录和清理机制。
+只有所有者可以批准图文，生成和审图都不会触发 X 发布。
+
 ## 查稿与新建稿件
 
 成员问待审稿时，Main 先查看编辑队列，队列为空就回复为空。该 Main 运行首先选择查看队列或稿件历史后，CMO 插件拒绝其后续委派、纠稿和暂停。这个边界依据同一轮实际调用的操作；首次选择操作仍由 Main 根据成员原话判断。如果成员明确要求先看再写，Main 一次交给 CMO 处理。成员明确要求纠稿时，从准备纠稿入口按原文选择目标，宿主核对已有版本后保存。

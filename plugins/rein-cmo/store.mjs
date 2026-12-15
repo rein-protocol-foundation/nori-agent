@@ -78,8 +78,8 @@ const reads = {
       )) GROUP BY d.id ORDER BY d.rowid
     `).all(...authors, request ? 1 : 0, ...authors);
     const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
-      const { body, title, posts, notes, alternatives, imageBrief } = JSON.parse(edition);
-      return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, credits: draftCredits(db, id),
+      const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } = JSON.parse(edition);
+      return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, ...(image ? { image, sourceUrl } : {}), credits: draftCredits(db, id),
         platform: getDraft(db, id).platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
@@ -131,6 +131,11 @@ const writes = {
   create_draft:     { roles: cmo, requiresActive: true, fn: createAssignedDraft },
   request_x_draft_revision: { roles: [], fn: requestXDraftRevision },
   correction_unconfirmed: { roles: [], fn: markCorrectionUnconfirmed },
+  attach_reviewed_image: { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => {
+    requireValue(id.startsWith('cmo-run:') && actor.reviewedImage, 'forbidden');
+    return editDraft(db, { draftId: args.draftId, expectedVersion: args.expectedVersion, reason: 'Attach reviewed image' },
+      id, at, false, actor.origin, actor.reviewedImage);
+  } },
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => editDraft(db, args, id, at, false, actor.origin) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
