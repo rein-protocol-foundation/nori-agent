@@ -1,5 +1,13 @@
 # Nori-Agent development, verification and deployment record
 
+## December 14, 2026 (PST) · NORI-AI-NEWS offline posters
+
+Codex replaced daily Chromium screenshots with one time-limited Pillow worker and added channel attachment checks to PR #431. Scaffold and 59 news tests passed. After the reported Mac freeze, rendering tests ran on Linux. No live send. Following hosted checks, activation requires updating the separate daily runtime and verifying the first scheduled readback. [Evidence](acceptance-evidence.md#nori-ai-news--offline-posters--december-14-2026-pst)
+
+## December 13, 2026 (PST) · Bilingual daily news posters
+
+Codex refreshed both NORI-AI-NEWS sample posters after integrating main into PR #431. Local verification passed all 54 news tests, including the browser render, and all 10 CI scope tests. [Samples and source](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)
+
 ## R28 · December 13, 2026 (PST) · CMO search and draft delivery
 
 Codex fixed sandbox provider selection for Querit hosts, removed the single-draft save and result filters, and separated post copy, bios and editorial fields. For PR #435 Codex also fixed assignment-wide counts and duplicate checks across supplements, added Article and thread saves, and verified that neither format can use single-post publication. The initial dependency install flagged a core-js build script. Explicitly disabling that script allowed a frozen install. Scaffold and focused CMO tests passed locally, with the Linux-only permission test skipped. Native integration stays in CI. After merge and automatic deployment, check for active runs, back up the private configuration and workspace, then update only the CMO entry and changed workspace templates. Verify reload and a fresh session. No Slack or X send.
@@ -41,6 +49,10 @@ Claude Opus 5.5, for the supervisor thread. At 18:17 PST a member retried the Sa
 Changes. `rein_continuation status` reports a `failureAnalysis` (`environment` or `task`). Review refuses `complete` and `continue` for an environment-blocked attempt. Wake turns in development threads get their own host tool cap, `developmentTurns.wakeHostToolCalls`, default 2. A development thread run that pushes, opens a PR or deploys and then ends silent, with no continuation report, gets a fixed notice in its thread. The prompt sends the dedicated Codex to `<cwd>/dev-checkouts` over HTTPS. The launcher sets `INITIAL_AGENT_MODE=agent-full-access` and uses a private HOME when one exists. Continuation results stop repeating full assignments: the five results in the retry thread fall from 35,953 to 18,812 characters.
 
 By owner decision later the same evening, development agents run with full access. The gated #nori-development entry is the boundary, not the Codex sandbox. Codex runs with `danger-full-access` and approvals `never`, both per session (launcher) and in `config.toml`. HOME is the worker-owned `/var/lib/nori-codex-development/home`, and checkouts go to `$HOME/dev-checkouts`. A later owner decision gives the worker passwordless root through a validated sudoers drop-in (Docker, test environments); the gated entry stays the boundary. The owner authorized the host change; the supervisor applies it after review with `deploy/acp/apply-development-codex-full-access --apply`. The script first checks for active runs, then backs up, writes a rollback script and verifies the result as the worker. By the owner's final decision on GitHub access, the worker shares the gateway user's existing gh login (`tempest2023`). The apply script copies it into the worker HOME with `git_protocol https`, runs `gh auth setup-git`, and verifies with `gh auth status`, `gh api user` and `git ls-remote`. `--sync-gh` refreshes the copy. No new token is needed. Live acceptance needs one development Codex run that clones, pushes and opens a PR after the apply.
+
+## December 12, 2026 (PST) · Bilingual daily news posters
+
+Codex · NORI-AI-NEWS. The daily publisher can select a safety-related item from its published text and render it with ClawHub xiaohongshu-note 1.0.0. A separate image ledger records the two native uploads. The example config leaves the feature disabled. Development checks passed for 54 news tests and 10 CI-scope tests. Production activation awaits authorization. [Samples and checks](acceptance-evidence.md#nori-ai-news--daily-posters--december-12-2026-pst)
 
 ## December 12, 2026 (PST) · Daily receipt and custom agent directories
 
