@@ -69,4 +69,9 @@ Owner: Codex. SA-OPS-01 and SA-M1 formal-channel scheduling, Codex execution, pa
 
 ## Read-only diagnosis of operator jobs
 
-Set `plugins.entries.rein-acp.config.cronDiagnosticsChannelId` to an existing private development entry in `additionalChannelIds` to enable this optional action. A current channel member individually listed in native `commands.ownerAllowFrom` as `slack:<sender ID>` can ask about existing jobs by exact name from a new thread. The parent calls `rein_task` with `action=cron_diagnosis` and a `jobs` array. It reads the latest completed run and most recent failure for each operator job on the parent agent through a read-only transaction. Only bounded reason categories and timestamps reach the channel. Jobs with a user or session owner are outside this scope. Removing the setting disables diagnosis. Normal automation creation and control retain their existing owner checks.
+Set `plugins.entries.rein-acp.config.cronDiagnosticsChannelId` to an existing private development entry in `additionalChannelIds` to enable both read actions. Any current member can ask in the private channel or its threads. The parent calls `rein_task` with a `jobs` array of exact names. Membership and live channel configuration are checked before and after the read.
+
+- `cron_diagnosis` reports the latest completion and latest failure with categorized reasons. The delivery hook can append this summary.
+- `cron_inspect` reads the schedule, working directory, command or agent instruction, text input and ten recent completed runs. OpenClaw redacts sensitive text. Use the referenced files and gateway logs to verify the answer. The hook never appends these details.
+
+Both read only this agent’s operator jobs. User and session jobs are excluded. Removing the setting disables both actions. Creation and control grants are unchanged.

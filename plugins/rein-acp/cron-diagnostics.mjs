@@ -1,5 +1,6 @@
 // The same read-only SQLite boundary used by the independent cron watchdog.
-// Keep the native ledger's errors, command lines and job payloads out of Slack.
+// The ordinary summary and Slack receipt never include the definition or raw errors.
+// Detailed inspection is opt-in for the verified development turn only.
 import { DatabaseSync } from 'node:sqlite';
 
 function failureReasons(row) {
@@ -25,7 +26,18 @@ function failureReasons(row) {
   return [...reasons];
 }
 
-export function inspectCronJobs({ database, store, agentId }, names) {
+function implementation(job, redact) {
+  const payload = job.payload ?? {};
+  const clean = value => typeof value === 'string' ? redact(value).slice(0, 16_384) : undefined;
+  // Do not serialize the whole job: environment, delivery and private routing are unrelated.
+  const instruction = payload.kind === 'command'
+    ? (Array.isArray(payload.argv) ? payload.argv.join(' ') : payload.command)
+    : payload.message ?? payload.script ?? payload.text;
+  return { schedule: job.schedule, kind: payload.kind, cwd: clean(payload.cwd),
+    instruction: clean(instruction), input: clean(payload.input) };
+}
+
+export function inspectCronJobs({ database, store, agentId }, names, redact) {
   if (!Array.isArray(names) || !names.length || names.length > 8 ||
       !names.every(name => typeof name === 'string' && name.length > 0 && name.length <= 160))
     throw Error('invalid_cron_job_names');
@@ -34,13 +46,13 @@ export function inspectCronJobs({ database, store, agentId }, names) {
     db = new DatabaseSync(database, { readOnly: true, timeout: 1500 });
     db.exec('BEGIN');
     // A job attached to a private user/thread is never an operator-job match.
-    const jobs = db.prepare(`SELECT job_id, enabled FROM cron_jobs WHERE store_key = ?
+    const jobs = db.prepare(`SELECT job_id, enabled, job_json FROM cron_jobs WHERE store_key = ?
       AND name = ? AND agent_id = ? AND owner_agent_id IS NULL
       AND json_extract(job_json, '$.owner') IS NULL AND json_extract(job_json, '$.sessionKey') IS NULL
       AND json_extract(job_json, '$.sessionTarget') IN ('isolated','main') LIMIT 2`);
     const history = db.prepare(`SELECT status, started_at_ms AS started, finished_at_ms AS finished,
       error_text AS error FROM cron_run_receipts WHERE store_key = ? AND job_id = ?
-      AND finished_at_ms IS NOT NULL ORDER BY finished_at_ms DESC, receipt_id DESC LIMIT 1`);
+      AND finished_at_ms IS NOT NULL ORDER BY finished_at_ms DESC, receipt_id DESC LIMIT ?`);
     const failure = db.prepare(`SELECT status, started_at_ms AS started, finished_at_ms AS finished,
       error_text AS error FROM cron_run_receipts WHERE store_key = ? AND job_id = ?
       AND status IN ('error','interrupted') AND finished_at_ms IS NOT NULL
@@ -54,9 +66,13 @@ export function inspectCronJobs({ database, store, agentId }, names) {
       const matches = jobs.all(store, name, agentId);
       if (matches.length !== 1) return { name, status: 'unavailable' };
       const { job_id: id, enabled } = matches[0];
-      const last = history.get(store, id), failed = failure.get(store, id);
+      const runs = history.all(store, id, redact ? 10 : 1), last = runs[0], failed = failure.get(store, id);
+      const inspection = redact ? {
+        implementation: implementation(JSON.parse(matches[0].job_json), redact),
+        recentRuns: runs.map(row => ({ ...time(row), ...(row.error ? { error: redact(row.error).slice(0, 1024) } : {}) })),
+      } : {};
       const reasons = failed && failureReasons({ ...failed, ...diagnostics.get(id, store, failed.started) });
-      return { name, enabled: Boolean(enabled), latest: time(last), latestFailure: failed ? { ...time(failed),
+      return { name, ...inspection, enabled: Boolean(enabled), latest: time(last), latestFailure: failed ? { ...time(failed),
         recordedReasons: reasons.length ? reasons : ['no shareable specific reason recorded'] } : null };
     });
   } catch {

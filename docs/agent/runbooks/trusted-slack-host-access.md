@@ -99,7 +99,10 @@ Production policy (inside `plugins.entries["rein-host-guard"].config`, next to t
     "R/runtime/openclaw/state", "R/runtime/openclaw/agents", "R/runtime/openclaw/logs",
     "R/runtime/openclaw/config-backups", "R/runtime/openclaw/operator-backups",
     "R/runtime/openclaw/rein-acp", "R/runtime/magpie", "R/runtime/host-permission-backups",
-    "R/runtime/host-guard", "R/plugins", "R/secrets", "/var/lib/nori-updater"
+    "R/runtime/host-guard", "R/plugins", "R/secrets", "/var/lib/nori-updater",
+    "R/runtime/daily-agent-receipt/config.json", "R/runtime/daily-agent-receipt/sources.json",
+    "R/runtime/daily-agent-receipt/state", "R/runtime/daily-agent-receipt/imports",
+    "R/runtime/openclaw/media/daily-agent-receipt", "R/runtime/discord-onboarding/config.json"
   ],
   "globs": [
     "R/runtime/**/*.env", "R/runtime/**/*.sqlite*", "R/runtime/**/openclaw*.json*",
@@ -139,10 +142,20 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
     "names": [".env", ".env.local", ".env.production", "SECRETs.md", "providers.json", "logins.json",
       "auth-profiles.json", "caller-keys.json", "openclaw.json", "openclaw.json.*"],
     "walkablePaths": ["R/runtime/openclaw/logs", "R/runtime/openclaw/media", "R/runtime/openclaw/skills",
-      "R/runtime/openclaw/plugin-skills", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/ai-news"],
-    "globExceptPaths": ["R/runtime/ai-news", "R/runtime/seo/config.json", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/seo/jobs.json"]
+      "R/runtime/openclaw/plugin-skills", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/ai-news",
+      "R/runtime/daily-agent-receipt/state", "R/runtime/daily-agent-receipt/imports"],
+    "globExceptPaths": ["R/runtime/ai-news", "R/runtime/seo/config.json", "R/runtime/seo/reports", "R/runtime/seo/reviews", "R/runtime/seo/jobs.json",
+      "R/runtime/daily-agent-receipt/config.json", "R/runtime/daily-agent-receipt/sources.json",
+      "R/runtime/daily-agent-receipt/state", "R/runtime/daily-agent-receipt/imports",
+      "R/runtime/openclaw/media/daily-agent-receipt", "R/runtime/discord-onboarding/config.json"]
   }
   ```
+
+  Since December 15, 2026, pair receipt and onboarding JSON exceptions with the same outer
+  `paths` entries. This keeps direct reads in the exempt development and operator sessions.
+  Only state and imports need new credential walk permissions. Keep rollback copies outside
+  those directories. Verify a source list and the selected day’s supplemental coverage before
+  attributing a specific Codex installation to a receipt.
 
   `globExceptPaths` (December 6, 2026) lists exact `.json` files, or directories whose `.json`
   files the `globs` do not cover. Other glob matches there (`.env`, `.key`, `.sqlite`, `.json.*`),

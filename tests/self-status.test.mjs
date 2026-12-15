@@ -40,7 +40,7 @@ function fixture(t) {
   const config = validateSelfStatusConfig({ usageLedger: ledger, receiptStateDir: dirs.state, receiptMediaDir: dirs.media,
     receiptReplyChannelId: DEV, receiptJob: 'nori-daily-agent-receipt', workspaceDir: dirs.workspace, skillsDirs: [dirs.skills] });
   const calls = { inspect: 0 };
-  const make = ({ owner = false } = {}) => createSelfStatus({ config, agentId: 'main', developmentChannelIds: [DEV], clock: () => NOW,
+  const make = ({ owner = false, cronDiagnosticsChannelId } = {}) => createSelfStatus({ config, cronDiagnosticsChannelId, agentId: 'main', developmentChannelIds: [DEV], clock: () => NOW,
     isOwner: () => owner,
     sources: {
       listCron: () => [{ name: 'nori-daily-agent-receipt', enabled: true, schedule: { kind: 'cron', expr: '30 7 * * *', tz: 'America/Los_Angeles' },
@@ -143,6 +143,8 @@ test('receipt_status: the recorded state, never a regeneration; failure reasons 
   assert.deepEqual(sent.receipts, [{ channelId: 'C0CG9BQQ4Q0', status: 'sent', startedAt: '2026-11-30T15:30:00Z', completedAt: '2026-11-30T15:30:16Z', slackMessageTs: '1796.1', imageAvailable: true }]);
   assert.equal(sent.regenerated, false);
   assert.deepEqual(sent.job, { name: 'nori-daily-agent-receipt', status: 'owner_only' });
+  const member = await call(make({ cronDiagnosticsChannelId: DEV }), { action: 'receipt_status' });
+  assert.equal(member.job.status, 'use_rein_task_cron_diagnosis');
   assert.equal(calls.inspect, 0, 'a non-owner never reads the run ledger');
   assert.equal((await call(make(), { action: 'receipt_status', date: '2026-11-28' })).receipts[0].imageAvailable, false, 'an image outside the media root is not reported');
   assert.equal((await call(make(), { action: 'receipt_status', date: '2026-11-27' })).receipts[0].imageAvailable, false, 'a symlink out of the media root is not followed');

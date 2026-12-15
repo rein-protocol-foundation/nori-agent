@@ -481,3 +481,24 @@ test('shell special parameters are not wildcards, but real wildcards still are',
   for (const command of ['cat ?tate/x', 'ls *', 'echo $?; cat state/*'])
     assert.ok(blocked(exec(command, channel, runtimeCwd)), command);
 });
+
+test('development can trace receipt configuration through imports and logs while other channels cannot', () => {
+  const receipt = app + '/runtime/daily-agent-receipt';
+  const files = ['config.json', 'sources.json', 'state', 'imports'].map(name => receipt + '/' + name);
+  files.push(app + '/runtime/openclaw/media/daily-agent-receipt', app + '/runtime/discord-onboarding/config.json');
+  const check = createHostGuard({ defaultCwd: app + '/workspace', protectedPaths: ['/etc'],
+    readProtection: { ...readProtection, paths: [...readProtection.paths, ...files],
+      credentials: { globs: [app + '/runtime/**/*.json', app + '/runtime/**/*.json.*', app + '/runtime/**/*.sqlite*'],
+        names: ['openclaw.json'], globExceptPaths: files, walkablePaths: [files[2], files[3], app + '/runtime/openclaw/logs'] } } });
+  const base = readProtection.exemptSessionKeys[0];
+  for (const sessionKey of [base, base + ':thread:100.01', base + 'x', channel.sessionKey, undefined]) {
+    const trusted = sessionKey === base || sessionKey === base + ':thread:100.01';
+    for (const command of [`cat ${files[0]} ${files[1]}`, `ls ${files[2]}`, `cat ${files[3]}/acp.json`,
+      `cat ${files[4]}/day/report.json`, `cat ${files[5]}`, `rg receipt ${app}/runtime/openclaw/logs`,
+      'journalctl -u nori-slack -n 10', `cat ${app}/plugins/rein-acp/cron-diagnostics.mjs`])
+      assert.equal(Boolean(check({ toolName: 'exec', params: { command } }, { sessionKey })?.block), !trusted, command);
+    for (const path of [files[0] + '.bak', receipt + '/rollback/config.json', app + '/runtime/openclaw/openclaw.json',
+      app + '/runtime/openclaw/state/openclaw.sqlite'])
+      assert.ok(check({ toolName: 'read', params: { path } }, { sessionKey })?.block, path);
+  }
+});

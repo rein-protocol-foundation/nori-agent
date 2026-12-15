@@ -177,7 +177,7 @@ export async function recordedReceiptImage(config, date, channel) {
  * `sources.listCron()` and `sources.inspectCron(names)` read the native cron store read-only.
  * `isOwner(ctx)` reports whether the requester is a configured gateway owner.
  */
-export function createSelfStatus({ config, agentId, developmentChannelIds, sources, isOwner = () => false, clock = Date.now, logger }) {
+export function createSelfStatus({ config, agentId, developmentChannelIds, cronDiagnosticsChannelId, sources, isOwner = () => false, clock = Date.now, logger }) {
   const tz = config.timeZone;
   const channelKeys = developmentChannelIds.map(id => `agent:${agentId}:slack:channel:${id.toLowerCase()}`);
   const eligible = ctx => {
@@ -234,8 +234,10 @@ export function createSelfStatus({ config, agentId, developmentChannelIds, sourc
           `agent:${agentId}:slack:channel:${config.receiptReplyChannelId.toLowerCase()}:thread:`) ? { copyAvailableHere: true } : {}),
         imageAvailable: png });
     }
-    // Failure reasons from the run ledger stay with gateway owners, as rein_task cron_diagnosis does.
-    let job = { name: config.receiptJob, status: 'owner_only' };
+    // The self-status summary has no membership check. Direct other readers to the verified task tool.
+    const diagnosticBase = cronDiagnosticsChannelId && `agent:${agentId}:slack:channel:${cronDiagnosticsChannelId.toLowerCase()}`;
+    const canAsk = diagnosticBase && (ctx.sessionKey === diagnosticBase || ctx.sessionKey?.startsWith(diagnosticBase + ':thread:'));
+    let job = { name: config.receiptJob, status: canAsk ? 'use_rein_task_cron_diagnosis' : 'owner_only' };
     if (owner) {
       try { job = sources.inspectCron([config.receiptJob])[0] ?? { name: config.receiptJob, status: 'unavailable' }; }
       catch { job = { name: config.receiptJob, status: 'unavailable' }; }

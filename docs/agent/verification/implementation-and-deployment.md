@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## SA-OBS-02 · December 15, 2026 (PST) · Development inspection
+
+Codex backed up and validated the private guard config. The gateway accepted the reload at 15:23 PST and returned ready. Scaffold and 152 focused tests passed. The separate Slack trust suite needs the native OpenClaw package absent from this worktree. Verify CI, deployment and a private member request for the live job, source configuration and run history. Restore the root-only dev-cron config backup to reverse the guard change.
+
 ## R28 · December 14, 2026 (PST) · Event planning
 
 CI failed at the first session RPC after the liveness check. The native probe now waits for gateway readiness. Synthetic startup and exit cases and 35 focused tests passed. Native verification remains in CI.

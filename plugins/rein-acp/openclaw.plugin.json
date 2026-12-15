@@ -43,7 +43,7 @@
       },
       "alternateHarness": { "type": "string", "enum": ["claude"] },
       "agentCreationChannelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$", "description": "Private development channel where a named Slack gateway owner can request native agent creation with one-time approval." },
-      "cronDiagnosticsChannelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$", "description": "Private development channel where explicitly named Slack gateway owners can inspect operator-job failure receipts." },
+      "cronDiagnosticsChannelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$", "description": "Private development channel where current Slack members can inspect operator job instructions and run history." },
       "selfStatus": { "type": "object", "additionalProperties": false,
         "required": ["usageLedger", "receiptStateDir", "receiptMediaDir", "receiptJob", "workspaceDir"],
         "description": "#380: read-only rein_self_status for the channel agent in its development channels and owner main session. Fixed sources only; the tool takes no path argument and never regenerates a receipt.",

@@ -265,6 +265,8 @@ cron 的 `agentTurn` 任务在非豁免会话（`agent:<agent>:cron:<任务 ID>`
   `/etc/nori-cron-monitor.json` 中的 `blockJournal`）每分钟读取 `nori-slack.service` 日志，每个任务每 30 分钟最多向
   #nori-alerts 发一条“定时任务被规则拦下”。
 
+2026-12-15 PST 起，小票的 config.json、sources.json、state、imports、媒体目录以及 Discord 入群任务的 config.json 同时列入外层 `paths` 和凭证层 `globExceptPaths`，仅开发频道和原有运维会话可直接查阅。凭证层另允许遍历小票 state 和 imports。完整路径见[英文配置](trusted-slack-host-access.md#channel-read-boundary-for-runtime-state-and-credentials)。核对 Codex 用量时，须对照来源清单与当日小票的 supplemental 覆盖记录。
+
 新增定时任务需要读写 `runtime/` 下的文件时：给它的 JSON 状态加 `globExceptPaths`；只有目录里没有受保护文件时才把工作目录设为可遍历；
 给它单独的会话预算（`runBudget.sessions["agent:main:cron:<任务 ID>"]`，AI 新闻和 SEO 周报为 120 次工具调用、600 万
 token、不限连续 exec/read）；然后运行预检。
