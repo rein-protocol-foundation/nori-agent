@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 14, 2026 (PST) · Event planning
+
+Codex found ten sections in the CMO summary but only one saved announcement and no plan in Slack. Main requested one draft. The synthetic member reply test verifies that the first draft's notes carry the plan alongside five distinct posts. Live acceptance remains open.
+
 ## R28 · December 14, 2026 (PST) · Publication
 
 Codex verified rewrite version ownership, approval revocation, parent evidence changes, synthetic twitter-cli replies and image delivery, crash and timeout protection, account pauses, daily limits and concurrent claims. The OCI CLI advertises post and reply with --image. The authenticated identity check failed. Synthetic English and Chinese Qwen rewrites passed the independent second check. No live post, receipt or deployment claimed.

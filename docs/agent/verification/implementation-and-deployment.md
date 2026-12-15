@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 14, 2026 (PST) · Event planning
+
+CI failed at the first session RPC after the liveness check. The native probe now waits for gateway readiness. Synthetic startup and exit cases and 35 focused tests passed. Native verification remains in CI.
+
+Codex updated the delegation and growth skills after the first live reply omitted the plan. Scaffold passed. After installing offline dependencies and running Node from a path without spaces for the editor fixtures, 96 tests passed and one was skipped. Verify hosted checks, back up and sync the private growth skill, then check one Slack run for the plan and five drafts.
+
 ## R28 · December 14, 2026 (PST) · Independent X editing and automatic publication
 
 Codex implemented independent bilingual rewriting and a second fact check in fresh model contexts. The reviewer has no writer session or tools. Only the host can save the reviewed edition. It approves replies and requires owner approval of final originals. The dedicated twitter-cli service collects leads and publishes with a durable intent, receipt verification, pacing and pause controls. Local scaffold passed. CMO and dashboard tests passed 97 with one Linux UID skip. The OCI synthetic Qwen checks passed in both languages after testing rejection of unsupported copy. Google returned a billing limit and the pinned CLI reported not_authenticated. Token alarm OK. Hosted checks, deployment, restored identity, owner clearance of the exact first send and a verified URL remain pending.

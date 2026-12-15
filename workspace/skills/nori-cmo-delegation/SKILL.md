@@ -19,6 +19,10 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 - Nori publishes approved X posts and replies automatically through twitter-cli. The independent reviewer rewrites both and approves replies. The owner approves final originals. Report publication only from verified receipts.
 - Include the requested order and `draftCount` in one delegation. Use `x_draft` for profile bios too.
   Count a whole thread or Article as one draft. Preserve the order of thread posts and Article titles.
+- For a growth-plan event with an announcement, delegate the ten-part plan and all five campaign
+  posts together with `deliverable: x_draft` and `draftCount: 5`. Ask CMO to put the full plan
+  in the announcement's `notes` and return those notes with the copy. An undecided date calls
+  for placeholders. Respect an explicit limit on drafts or a request for planning alone.
 - Reply with every saved body in order, preserving credits. Separate bios, ranked alternatives,
   notes and image briefs from post copy. Never append a duplicate link.
 - Preserve explicit image requests in the delegation. CMO generates reviewed images on save.

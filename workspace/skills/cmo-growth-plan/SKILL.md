@@ -81,6 +81,17 @@ When asked to plan one, deliver a plan the owner can approve in one read:
 9. Success measures: registrations, attendees, Discord joins and email signups that week.
 10. What the owner must decide: the date, the speakers and any budget.
 
+When the request includes the campaign or its announcement, save five separate originals now
+in the order above, unless the assignment explicitly limits the count. Verify each save.
+Put all ten numbered decisions and recommendations in the first draft's `notes` in the
+requester's language (2,000 characters maximum). The owner receives saved drafts and notes.
+A plan left only in the final summary disappears from that reply. Keep `body` for public copy.
+
+Use placeholders for the date, RSVP link, recording and any outcomes still unknown. Never
+promise a guest, live failure, demo capability or limited seats without confirmation.
+Keep the drafts unscheduled. A TBA draft stays private until the owner confirms the date.
+If the date comes too late for T-14, propose a shorter calendar for approval.
+
 Facts you do not have (a speaker's acceptance, a date) go to `needs_input` or the decisions list.
 Never announce an event before the owner confirms the date.
 
