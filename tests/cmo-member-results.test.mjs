@@ -31,6 +31,10 @@ test('completion and failure text distinguish a saved draft from worker commenta
   assert.doesNotMatch(delegateText({ ...result, drafts: [{ ...row, currentVersion: 4 }] }), /详细正文/);
   assert.doesNotMatch(delegateText({ ...result, status: 'failed', drafts: [], errorCode: 'draft_not_saved' }),
     /internal-run|draft_not_saved|稿件已保存/);
+  const failure = { ...result, status: 'failed', drafts: [], errorCode: 'agent_runtime_failed' };
+  assert.match(delegateText(failure, 'en'), /stopped before saving/);
+  assert.match(delegateText({ ...failure, errorCode: 'model_rate_limited' }, 'en'), /usage limit/);
+  assert.match(delegateText({ ...failure, drafts: [row] }), /未全部完成[\s\S]*详细正文/);
   assert.equal(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), 'A LinkedIn post.');
 });
 

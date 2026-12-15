@@ -50,7 +50,27 @@ OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 
 ## 可选的图文审稿
 
-备份私有配置和工作区。在设置中指定 `imageProviderStore` 为 Magpie 私有 providers.json
+先备份私有配置和工作区。写稿模型可以单独选择已有的文本路由，例如 `rein-magpie/general`。
+配图只选一种方式，不会自动回退到另一种。两种方式都应保留 `creative-project` 并同步视觉技能。
+
+### 使用本机 Codex
+
+使用已登录且内置生图可用的 Codex CLI，位置为 `~/.local/bin/codex`。只在操作员的电脑上使用本机登录信息。
+配置 `codexImageSocket` 为网关用户私有目录（0700）里的绝对路径，删除 `imageProviderStore`。
+在本机从仓库根目录运行以下命令，将示例主机名和路径换成实际值。可通过 `NORI_SSH_CONFIG` 选择 SSH 配置。
+
+```sh
+bash scripts/cmo-codex-bridge.sh nori-host /srv/nori/cmo/art.sock
+```
+
+连接窗口为 30 分钟，可用 Ctrl-C 提前关闭。SSH 只转发私有 Unix 套接字，不开放 TCP 端口。
+网关只传构图要求、尺寸和是否使用内置头像。每张图用临时只读会话生成，再由新会话读取成品。
+只接受明确的 PASS，拒绝超出 5 MiB 的图片。连接不在线或审核失败时保留文字和配图方案。
+意外断线后如有残留，先确认同一路径没有活动监听，再清理该套接字。额度按本机 Codex 账号计。
+
+### 使用 Gemini
+
+在设置中指定 `imageProviderStore` 为 Magpie 私有 providers.json
 的绝对路径。文件应由网关用户持有，权限 0600。将生成的 `plugins.entries.rein-cmo.config.imageProviderStore`
 和 CMO 技能列表中的 `creative-project` 同步到线上配置，同时同步 cmo-editorial 和 cmo-visuals。
 不向工作区复制密钥，不给 CMO 增加工具。移除配置项可关闭新图生成，旧图保留在编辑库中。
@@ -117,7 +137,7 @@ pnpm run verify:plugin
 
 ## 待上线的 marketing 路由
 
-当前生产 CMO 已通过 Magpie 使用 Gemini 3.8 Flash。以下为下一次获准部署时的配置差异。Router Console 根据 Magpie Providers 目录创建命名路由，保留已有的账单和 Provider 授权。路由固定为 `google/models/gemini-3.8-flash`，medium，无候选模型回退。目录中缺少这个模型或权限时同步失败。Main 继承的 `rein-magpie/auto` 保持原值。
+以下为使用 Gemini 3.8 Flash 的可选历史配置。若已切换写稿模型，保留当前选择。Router Console 根据 Magpie Providers 目录创建命名路由，保留已有的账单和 Provider 授权。路由固定为 `google/models/gemini-3.8-flash`，medium，无候选模型回退。目录中缺少这个模型或权限时同步失败。Main 继承的 `rein-magpie/auto` 保持原值。
 
 ```diff
  runtime/magpie/router-console.json

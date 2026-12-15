@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { dirname } from 'node:path';
 import { requireValue, withStore } from './state.mjs';
 
 const model = 'google/gemini-3.1-flash-image';
@@ -19,6 +21,40 @@ function inline({ buffer, mimeType }) {
   return { inlineData: { data: buffer.toString('base64'), mimeType } };
 }
 
+function direction(brief) {
+  const nori = brief.references?.some(url => url.endsWith('/assets/brand/nori/nori.png')) ?? false;
+  const aspectRatio = /1:1|1080\s*[x×]\s*1080/i.test(brief.size) ? '1:1' : '16:9';
+  const prompt = 'Create one finished editorial illustration. Keep focal details crop-safe. No logos, watermarks or URLs. ' +
+    (brief.overlayText ? 'Only permitted lettering: ' + brief.overlayText : 'No lettering.') + '\n' + brief.prompt;
+  return { nori, aspectRatio, prompt };
+}
+
+export async function renderCodexImage(socketPath, brief, signal) {
+  const parent = lstatSync(dirname(socketPath));
+  const socket = lstatSync(socketPath);
+  requireValue(parent.isDirectory() && socket.isSocket() &&
+    [parent, socket].every(info => !(info.mode & 0o077) && info.uid === process.getuid()), 'private_image_socket_required');
+  const { nori, aspectRatio, prompt } = direction(brief);
+  const response = await new Promise((resolve, reject) => {
+    request({ socketPath, method: 'POST', path: '/illustrate', signal, agent: false,
+      headers: { 'content-type': 'application/json' } }, resolve)
+      .on('error', reject).end(JSON.stringify({ nori, prompt: aspectRatio + ' ' + prompt }));
+  });
+  const chunks = [];
+  let size = 0;
+  try {
+    requireValue(response.statusCode === 200 && response.headers['content-type'] === 'image/png', 'image_review_failed');
+    for await (const chunk of response) {
+      size += chunk.length;
+      requireValue(size <= maxBytes, 'invalid_draft_image');
+      chunks.push(chunk);
+    }
+  } finally { response.destroy(); }
+  const image = { mimeType: 'image/png', buffer: Buffer.concat(chunks), model: 'codex/image_generation' };
+  validate(image);
+  return image;
+}
+
 // Use the same public runtime as image_generate, without a delivery action or a
 // filesystem tool in the worker. Never follow URLs supplied in an editorial brief.
 export function googleKey(store) {
@@ -33,12 +69,9 @@ export async function renderImage(store, brief, signal, deps = {}) {
   const apiKey = googleKey(store);
   const cfg = { plugins: { allow: ['google'], entries: { google: { enabled: true } } },
     models: { providers: { google: { baseUrl, apiKey, models: [] } } } };
-  const inputImages = brief.references?.some(url => url.endsWith('/assets/brand/nori/nori.png'))
-    ? [{ buffer: readFileSync(new URL('../../assets/brand/nori/nori.png', import.meta.url)), mimeType: 'image/png' }] : [];
+  const { nori, aspectRatio, prompt } = direction(brief);
+  const inputImages = nori ? [{ buffer: readFileSync(new URL('../../assets/brand/nori/nori.png', import.meta.url)), mimeType: 'image/png' }] : [];
   const { generateImage } = deps;
-  const aspectRatio = /1:1|1080\s*[x×]\s*1080/i.test(brief.size) ? '1:1' : '16:9';
-  const prompt = 'Create one finished editorial illustration. Keep focal details crop-safe. No logos, watermarks or URLs. ' +
-    (brief.overlayText ? 'Only permitted lettering: ' + brief.overlayText : 'No lettering.') + '\n' + brief.prompt;
   const output = await generateImage({ cfg, modelOverride: model, autoProviderFallback: false,
     inputImages, aspectRatio, count: 1, prompt, signal, timeoutMs: 90000 });
   const image = output.images[0];
@@ -69,13 +102,13 @@ export function saveImage(db, draftId, version, image) {
     FOREIGN KEY(draftId,version) REFERENCES draft_versions(draftId,version) DEFERRABLE INITIALLY DEFERRED
   ) STRICT`);
   db.prepare('INSERT INTO draft_images VALUES (?,?,?)').run(draftId, version, image.buffer);
-  return { sha256: digest(image.buffer), mimeType: image.mimeType, model };
+  return { sha256: digest(image.buffer), mimeType: image.mimeType, model: image.model ?? model };
 }
 
 export function readImage(db, draft) {
   const row = db.prepare('SELECT bytes FROM draft_images WHERE draftId=? AND version=?').get(draft.id, draft.version);
   requireValue(row && digest(row.bytes) === draft.image.sha256, 'draft_image_mismatch');
-  const image = { buffer: Buffer.from(row.bytes), mimeType: draft.image.mimeType };
+  const image = { buffer: Buffer.from(row.bytes), mimeType: draft.image.mimeType, model: draft.image.model };
   validate(image);
   return image;
 }
