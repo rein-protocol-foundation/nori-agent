@@ -7,6 +7,12 @@ description: "Generate Xiaohongshu (Little Red Book) style image notes. Use when
 
 把任意知识内容做成**小红书风格的 3:4 竖版图文笔记**（一套可直接发布的精美图片 + 配套发布文案）。
 
+## AI 日报专用入口
+
+每日精选只用相邻的 `ai-news/scripts/news.py` 调用本技能的 `scripts/poster.py`，直接用 Pillow 和本地 Noto CJK 字体绘制中、英文 PNG。使用固定版式，保留日期、来源、Nori 点评和原文链接。不要启动浏览器、下载依赖或另发消息。依赖缺失或卡住就停止并报告。
+
+下文的通用多页 HTML 笔记流程只供单独请求时使用。macOS 上首次使用工具或执行环境变化时，按仓库 AGENTS.md 先检查权限、单张试跑并设置超时和清理，再考虑批量导出。
+
 ## 输出物
 1. `export/图01.png … 图NN.png` — 3:4 竖版高清图（1080×1440，2x = 2160×2880），一张一张可直接上传小红书
 2. 小红书发布文案（标题 2-3 个备选 + 正文 + 话题标签）

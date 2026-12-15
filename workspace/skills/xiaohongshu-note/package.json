@@ -3,7 +3,6 @@
   "private": true,
   "type": "commonjs",
   "dependencies": {
-    "@fontsource-variable/noto-sans-sc": "5.3.2",
     "playwright": "1.66.0"
   }
 }

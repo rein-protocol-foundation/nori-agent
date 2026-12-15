@@ -195,8 +195,14 @@ python3 scripts/news.py publish-translation --config /absolute/private/config.js
 
 ## 日报海报
 
-日报的 `publish --send` 会在两端双语文字投递成功后检查可选的 `posters` 配置。启用时，优先选成稿中标题或摘要涉及安全、监管、隐私等的第一条；没有匹配就选头条。两张图使用同一来源、日期和双语成稿，各自保留 Nori 点评。空刊、周报及旧刊英文补发均跳过海报。
+日报的 `publish --send` 会在两端双语文字投递成功后检查可选的 `posters` 配置。启用时，优先选成稿中标题或摘要涉及安全、监管、隐私等的第一条；没有匹配就选头条。两张图使用同一来源、日期和双语成稿，各自保留 Nori 点评。空刊、周报及旧刊英文补发均跳过海报。早于 posters.startDate 的日报不补发海报，按版次本地日期判断。
 
-本地只生成图片可运行 `python3 scripts/news.py preview-posters --snapshot 快照 --draft 双语稿 --output-dir 输出目录`。渲染依赖相邻的 `xiaohongshu-note` 技能及其 Playwright、Chromium 和中文字体。配置中的 `posters.platform` 只可选 slack 或 discord；频道直接使用已有 `targets`。PNG 保存在 `posters.mediaDirectory/ai-news/版次`，该路径需在原生发送器已有的媒体读取范围内。
+本地只生成图片可运行 `python3 scripts/news.py preview-posters --snapshot 快照 --draft 双语稿 --output-dir 输出目录`。相邻的 `xiaohongshu-note/scripts/poster.py` 用 Pillow 和本地 Noto CJK 字体直接绘制，30 秒超时。不要启动浏览器、临时安装依赖或另起渲染任务。配置中的 `posters.platform` 只可选 slack 或 discord；频道直接使用已有 `targets`。PNG 保存在 `posters.mediaDirectory/ai-news/版次`，该路径需在原生发送器已有的媒体读取范围内。
 
-顶层 status 和 delivery 账本反映文字投递。另查 `posters.status` 和 `stateDirectory/posters/版次/delivery.json`。渲染失败时可用同一快照和稿件重试；已有 intent 或 uncertain 的海报须先核对原生频道记录。不要删除文字或海报账本。
+只有入选新闻原文明确比较两个同口径的整数百分比，且中英文摘要都按相同顺序仅写出这两个百分比时，才可在首次发布前将下列结构写入本期 draft.json 旁的 `poster-chart.json`。替换 ID、数值、口径和标签，估算需注明出处。拿不准就省略文件，自动使用无数据插画。不要使用示例值填补空缺，不要在续发时改图表。
+
+```json
+{"id":"入选新闻ID","values":[32,27],"zh":{"caption":"受访者提到的诉求占比","labels":["开发更安全","使用更普及"]},"en":{"caption":"Share of respondents","labels":["Safer AI","Wider access"]}}
+```
+
+顶层 status 和 delivery 账本反映文字投递。另查 `posters.status` 和 `stateDirectory/posters/版次/delivery.json`。渲染失败时可用同一快照和稿件重试；已有 intent 或 uncertain 的海报须先核对原生频道记录。只有频道回读确认两个不同的 PNG 回执后才可报告海报成功。回读失败时原版次重跑只核对已发项。不要删除文字或海报账本。

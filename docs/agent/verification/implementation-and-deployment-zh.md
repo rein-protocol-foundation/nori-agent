@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-14（PST）· NORI-AI-NEWS 离线海报
+
+Codex 在 PR #431 中改用一个限时运行的 Pillow 进程绘制日报，发送后回读频道附件。用户反馈 Mac 卡死后，渲染改在 Linux 临时目录验证。仓库检查及 59 项新闻测试均通过。未向生产频道发图。托管检查通过后，需单独更新日报运行目录并核实首次定时投递回执。[验证记录](acceptance-evidence.md#nori-ai-news--offline-posters--december-14-2026-pst)
+
 ## 2026-12-13（PST）· 双语 AI 日报海报
 
 Codex 将 main 合入 PR #431 后，用当日新闻重新生成了 NORI-AI-NEWS 中英文样图。本地 54 项新闻测试（含浏览器渲染）和 10 项 CI 范围选择测试全部通过。[样图及来源](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)

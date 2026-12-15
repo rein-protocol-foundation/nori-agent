@@ -11,6 +11,7 @@
   },
   "posters": {
     "enabled": false,
+    "startDate": "2026-12-15",
     "platform": "slack",
     "mediaDirectory": "/absolute/path/to/already-authorized/native/media"
   }

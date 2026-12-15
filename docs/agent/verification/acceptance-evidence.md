@@ -1,5 +1,12 @@
 # Acceptance evidence
 
+## NORI-AI-NEWS · Offline posters · December 14, 2026 (PST)
+
+Codex discontinued browser rendering for the daily job after the reported Mac freeze. Its cause remains unconfirmed. A single Chinese card completed in an isolated Linux directory with Pillow 10.2 and locally staged Noto CJK fonts before the bilingual runs. All 59 news tests passed with `NORI_TEST_POSTER=1`. The renderer decoded both languages with and without charts at 2160 × 2880. Visual checks covered headlines, figures, attributions and the Nori comments. The four stored PNG hashes matched the Linux outputs. Synthetic native receipts covered missing attachments, distinct Slack file IDs, Discord messages, timeout cleanup and retries without duplicate text. The activation-date test confirms old editions skip both sending and image verification. The operator authorized Slack #ai-news from the next new daily edition only. Live media delivery and the first scheduled readback remain unverified.
+
+- December 12 · [Chinese](ai-news-posters/2026-12-12/zh.png) · [English](ai-news-posters/2026-12-12/en.png) · [TechCrunch](https://techcrunch.com/2026/12/12/ex-openai-and-anthropic-safety-insiders-turn-to-lawmakers-to-rein-in-former-employers/)
+- December 13 · [Chinese](ai-news-posters/2026-12-13/zh.png) · [English](ai-news-posters/2026-12-13/en.png) · [TechCrunch](https://techcrunch.com/2026/12/13/claude-users-biggest-request-is-ai-safety/)
+
 ## NORI-AI-NEWS · Daily posters · December 13, 2026 (PST)
 
 Codex rendered the Chinese and English samples from the December 13 daily preview. The collector found six candidates across eight available feeds. The selected TechCrunch report covers Anthropic’s survey of 490,074 Claude and Claude Code users. Both PNGs decoded at 2160 × 2880 and passed visual inspection. All 54 AI news tests passed with the Chromium render test enabled, and all 10 CI scope tests passed. [Source](https://techcrunch.com/2026/12/13/claude-users-biggest-request-is-ai-safety/) · [Chinese PNG](ai-news-posters/2026-12-13/zh.png) · [English PNG](ai-news-posters/2026-12-13/en.png)

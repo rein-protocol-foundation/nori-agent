@@ -13,3 +13,11 @@
 | 🕒 Reporting times | Write times in task reports, status updates, handoffs and token-usage lines in Los Angeles time (America/Los_Angeles), labeled PST or PDT as in effect on that date, not UTC. Convert UTC from logs and APIs; raw log or evidence excerpts may keep their original UTC. |
 
 Runtime policy lives in the agent workspace. Live account operations, external sends and deployment require explicit authorization.
+
+## macOS Permission Preflight for Unattended Tasks
+
+- When using a new tool, browser, runtime, or standalone subprocess, run a single small-scale, real-world test before starting batch execution. Verify that all required permissions are granted and the entire workflow completes successfully.
+- Never assume subprocesses automatically inherit macOS privacy permissions granted to T3 Code, Codex, or the terminal.
+- During the initial test, use Computer Use to inspect system permission dialogs and grant necessary permissions within the user's authorized scope. If authorization cannot be completed, pause the task and notify the user.
+- Set appropriate timeouts and cleanup mechanisms for external processes. If an unexpected hang occurs, immediately suspend batch execution and retries. Check for pending permission dialogs, stalled permission services, and orphaned processes before proceeding.
+- Repeat the permission preflight whenever a tool is upgraded, its executable path changes, or its execution environment changes.

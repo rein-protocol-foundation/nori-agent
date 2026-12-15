@@ -6,7 +6,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,8 +76,14 @@ def config(directory):
 
 def sender(calls):
     def run(command, **kwargs):
-        calls.append(command)
         platform = command[command.index("--channel") + 1]
+        if "read" in command:
+            key = "files" if platform == "slack" else "attachments"
+            messages = [{"id": f"fixture-{index}", key: [{"name": "photo.png"}] if "--media" in cmd else []}
+                        for index, cmd in enumerate(calls, 1) if cmd[cmd.index("--channel") + 1] == platform]
+            return subprocess.CompletedProcess(command, 0, json.dumps({
+                "action": "read", "payload": {"ok": True, "messages": messages}}), "")
+        calls.append(command)
         target = command[command.index("--target") + 1]
         receipt = {"action": "send", "channel": platform, "dryRun": False,
                    "messageId": f"fixture-{len(calls)}", "payload": {"result": {"channelId": target.removeprefix("channel:")}}}
@@ -413,7 +418,7 @@ class PosterTests(unittest.TestCase):
     def publish(self, runner=None):
         return news.publish(self.cfg, self.value, self.data, send=True, runner=runner or sender(self.calls))
 
-    def images(self, node, item, directory):
+    def images(self, item, directory):
         # Text is committed and no longer owns the shared lock when rendering begins.
         with news.state_lock(self.root):
             self.assertTrue((self.root / "delivery" / (self.value["editionId"] + ".json")).exists())
@@ -433,6 +438,17 @@ class PosterTests(unittest.TestCase):
         self.assertEqual(item["id"], data["items"][1]["id"])
         self.assertEqual(item["zh"], data["items"][1]["zh"])
         self.assertEqual(item["url"], value["candidates"][2]["url"])
+
+    def test_activation_date_skips_previous_editions_in_publish_and_verification(self):
+        self.cfg["posters"]["startDate"] = "2026-11-17"
+        with patch.object(news, "render_posters", side_effect=self.images) as render_images:
+            self.assertEqual(self.publish()["posters"]["status"], "disabled")
+            self.assertNotIn("posters", news.verify_delivery(self.cfg, "daily", NOW, runner=sender(self.calls)))
+            self.assertEqual(self.publish()["posters"]["status"], "disabled")
+            render_images.assert_not_called()
+            self.cfg["posters"]["startDate"] = "2026-11-16"
+            self.assertEqual(self.publish()["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 6)
 
     def test_media_follows_confirmed_text_and_restart_skips_both(self):
         self.cfg["posters"]["platform"] = "discord"
@@ -455,11 +471,71 @@ class PosterTests(unittest.TestCase):
             self.assertEqual(self.publish()["posters"]["status"], "incomplete")
             self.assertEqual(len(self.calls), 6)
 
+    def test_text_only_receipt_never_confirms_attachment_or_causes_duplicate(self):
+        def dropped(cmd, **kwargs):
+            result = sender(self.calls)(cmd, **kwargs)
+            if "read" in cmd:
+                result.stdout = result.stdout.replace("photo.png", "receipt.txt")
+            return result
+        with patch.object(news, "render_posters", side_effect=self.images):
+            result = self.publish(dropped)
+            self.assertEqual(result["posters"]["status"], "incomplete")
+            with self.assertRaisesRegex(news.NewsError, "images not confirmed"):
+                news.verify_delivery(self.cfg, "daily", NOW, runner=dropped)
+            self.assertEqual(self.publish()["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 6)
+            verified = news.verify_delivery(self.cfg, "daily", NOW, runner=sender(self.calls))
+            self.assertEqual(verified["posters"]["readBack"], 2)
+
+    def test_slack_file_ids_require_actual_png_attachments_and_distinct_receipts(self):
+        def history(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, json.dumps({"action": "read", "payload": {
+                "ok": True, "messages": [{"ts": "1.0", "files": files}]}}), "")
+        files = [{"id": "F1", "mimetype": "image/png"}, {"id": "F2", "name": "en.png", "mimetype": "text/plain"}]
+        ledger = {"languages": {lang: {"status": "sent", "receipt": {
+            "messageId": file["id"], "target": self.cfg["targets"]["slack"], "channel": "slack"}}
+            for lang, file in zip(("zh", "en"), files)}}
+        with self.assertRaisesRegex(news.NewsError, "images not confirmed"):
+            news.verify_images(self.cfg, ledger, "slack", history)
+        files[1]["mimetype"] = "image/png"
+        news.verify_images(self.cfg, ledger, "slack", history)
+        ledger["languages"]["en"]["receipt"]["messageId"] = "F1"
+        with self.assertRaisesRegex(news.NewsError, "distinct"):
+            news.verify_images(self.cfg, ledger, "slack", history)
+
+    def test_chart_must_be_the_same_two_percentages_in_both_summaries(self):
+        one = self.data["items"][0]
+        for lang in ("zh", "en"):
+            one[lang]["summary"] += " 2% / 24%"
+        path = self.root / "poster-chart.json"
+        chart = {"id": one["id"], "values": [2, 24],
+                 "zh": {"caption": "样本占比", "labels": ["甲组", "乙组"]},
+                 "en": {"caption": "Sample share", "labels": ["Group A", "Group B"]}}
+        news.write_json(path, chart)
+        self.assertEqual(news.poster_item(self.value, self.data, path)["chart"], chart)
+        for change in ({"id": "stale"}, {"values": [24, 2]}, {"values": [True, 24]}, {"values": [2, 101]}):
+            news.write_json(path, {**chart, **change})
+            with self.assertRaises(news.NewsError):
+                news.poster_item(self.value, self.data, path)
+        news.write_json(path, chart)
+        one["en"]["summary"] = one["en"]["summary"].replace("2%", "1.2%")
+        result = news.publish(self.cfg, self.value, self.data, True, sender(self.calls), chart_path=path)
+        self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
+        self.assertEqual(len(self.calls), 4)
+
+    def test_renderer_timeout_removes_staging_and_preserves_text(self):
+        with patch.object(news.subprocess, "run", side_effect=subprocess.TimeoutExpired("poster", 30)) as worker:
+            result = self.publish()
+        self.assertEqual(worker.call_args.args[0][0], sys.executable)
+        self.assertEqual(worker.call_args.kwargs["timeout"], 30)
+        self.assertFalse(Path(worker.call_args.args[0][-1]).exists())
+        self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
+
     def test_failed_render_then_retry_preserves_text_ledger_bytes(self):
-        with patch.object(news, "render_posters", side_effect=OSError("missing Chromium")):
+        with patch.object(news, "render_posters", side_effect=OSError("missing Pillow")):
             result = self.publish()
         self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
-        self.assertIn("Chromium", result["posters"]["reason"])
+        self.assertIn("Pillow", result["posters"]["reason"])
         original = Path(result["ledger"]).read_bytes()
         with patch.object(news, "render_posters", side_effect=self.images):
             self.assertEqual(self.publish()["posters"]["status"], "sent")
@@ -488,9 +564,8 @@ class PosterTests(unittest.TestCase):
         self.assertEqual((result["status"], result["posters"]["status"]), ("sent", "incomplete"))
         self.assertEqual(len(self.calls), 4)
 
-    @unittest.skipUnless(os.environ.get("NORI_TEST_POSTER_BROWSER") == "1", "requires the poster browser install")
-    def test_real_browser_fits_long_copy_and_native_upload_arguments_reference_both_pngs(self):
-        self.cfg["nodeExecutable"] = shutil.which("node")
+    @unittest.skipUnless(os.environ.get("NORI_TEST_POSTER") == "1", "requires Pillow and Noto CJK")
+    def test_offline_renderer_fits_long_copy_and_native_upload_arguments_reference_both_pngs(self):
         item = self.data["items"][0]
         # Exercise both face loading and text fitting near the newsletter's size limits.
         for lang, limits in {"zh": (80, 280, 180), "en": (140, 600, 420)}.items():
