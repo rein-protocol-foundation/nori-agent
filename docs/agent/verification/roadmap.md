@@ -1,5 +1,9 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 14, 2026 (PST). The owner selected an existing non-Google writing route and local Codex artwork. Cross-host generation and review passed. The one authorized Slack retest remains pending.
+
+R28 · December 14, 2026 (PST). Codex verified deployment of #436. Live illustration acceptance is blocked by the provider spending cap. A follow-up prevents a failed assignment from returning unrelated queue entries.
+
 NORI-AI-NEWS · December 14, 2026 (PST). Codex verified offline bilingual rendering and simulated attachment recovery in PR #431. Hosted checks, runtime activation and first scheduled delivery remain open. [Evidence](acceptance-evidence.md#nori-ai-news--offline-posters--december-14-2026-pst)
 
 NORI-AI-NEWS · December 13, 2026 (PST). Codex verified both poster previews and the browser render test on the updated PR #431 branch. [Samples and checks](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)
