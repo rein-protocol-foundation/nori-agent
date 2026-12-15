@@ -1,10 +1,18 @@
 # Nori-Agent implementation roadmap
 
+NORI-AI-NEWS · December 14, 2026 (PST). Codex verified offline bilingual rendering and simulated attachment recovery in PR #431. Hosted checks, runtime activation and first scheduled delivery remain open. [Evidence](acceptance-evidence.md#nori-ai-news--offline-posters--december-14-2026-pst)
+
+NORI-AI-NEWS · December 13, 2026 (PST). Codex verified both poster previews and the browser render test on the updated PR #431 branch. [Samples and checks](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)
+
 R28 · December 13, 2026 (PST). Codex verified live CMO search and added optional reviewed draft images. Hosted checks and Slack image acceptance remain open.
 
 R28 · December 13, 2026 (PST). Codex added scoped sandbox search, multi-draft delivery and separate X profile copy. Follow-up tests cover supplemental batches, Articles and threads. Hosted integration and live acceptance remain open.
 
 SA2 · December 13, 2026 (PST). Codex. Development ACP file receipts and PR review gates passed synthetic tests. Live Slack file acceptance and hosted verification pending.
+
+## NORI-AI-NEWS · Daily posters · December 12, 2026 (PST)
+
+Codex verified opt-in Chinese and English posters in the development checkout. Native media dry runs passed for both text platforms. Activation is pending separate approval. [Verification](acceptance-evidence.md#nori-ai-news--daily-posters--december-12-2026-pst)
 
 R28 · December 11, 2026 (PST). The pinned OpenClaw Gateway accepted CMO delegation and supervision from a synthetic private marketing channel, enforced pause, and ran a scheduled revision of the delegated draft. Two-channel tests passed for membership and revocation. OCI verified membership lookup in both Foundation channels and read back an existing X post under the confirmed account. Acceptance remains open for an authorized member in each live channel, the active dashboard and the first new publication with its measurement windows. [Evidence](acceptance-evidence.md#r28--cmo-nori--december-11-2026-pst)
 

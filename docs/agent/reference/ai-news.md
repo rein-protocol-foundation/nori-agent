@@ -60,6 +60,68 @@ candidate IDs, excessive lengths and a bounded set of promotional clichés. This
 structural check supports editorial review; it cannot prove every claim or guarantee
 that arbitrary future model prose is natural.
 
+## Optional posters for daily editions
+
+The optional `posters` block in [the example config](../../../config/ai-news.example.json) selects
+one existing text destination by platform. Set `mediaDirectory` to an absolute directory the native
+launcher can already read. Omit the block or set `enabled` to `false` for text-only delivery.
+When enabled, a successful bilingual daily `publish --send` releases the text lock, selects the
+first published story whose headline or summary matches a safety topic (otherwise the lead story),
+renders both languages, and sends each PNG with its original URL using `message send --media`.
+An empty edition has no poster. Weekly editions, previews and translation supplements send no media.
+
+Text status and receipts retain their existing meaning. Inspect the separate `posters` result.
+The image ledger in `stateDirectory/posters/<editionId>/delivery.json` freezes the item, text
+fingerprint, target and PNG hashes. Re-running the same edition verifies existing text receipts and
+completes pending images. Set `posters.startDate` to the first authorized local edition date
+(`YYYY-MM-DD`). Earlier editions skip both image sending and verification, including during retries.
+Omitting that field allows posters for any edition explicitly reprocessed with sending enabled.
+Confirmed images are skipped. After a timeout, crash with a saved intent, or ambiguous receipt,
+reconcile the image against channel history. Each native read must find PNG attachments
+matching two distinct message or file receipts. An incomplete image step returns a nonzero CLI
+exit code while preserving the text result. The daily verification alarm also checks enabled posters
+on nonempty editions. A history lookup covers the latest 100 messages. If a post has scrolled out
+of that window, reconcile manually before any resend.
+
+### Offline renderer and setup
+
+Daily news uses [poster.py](../../../workspace/skills/xiaohongshu-note/scripts/poster.py), a
+fixed 3:4 layout in the local adaptation of [@kpdmiao/xiaohongshu-note 1.0.0](https://clawhub.ai/kpdmiao/xiaohongshu-note)
+(MIT-0, original archive SHA-256 `e5a402670373c0bf01e235e522ab886f23ead72992278d6339be2f8c9a2e2604`).
+The upstream HTML CLI is a separate manual feature. Daily news never starts a browser, installs packages,
+fetches fonts or contacts a rendering service. One Python worker draws and decodes both 2160 × 2880
+PNGs in staging. A 30-second timeout stops the worker and removes staging before any media send.
+
+On Ubuntu provision `python3-pil` and `fonts-noto-cjk` before activation. The default font directory
+is `/usr/share/fonts/opentype/noto`. The renderer prefers the skill’s private `assets/fonts/` directory if present. Alternatively point `NORI_CJK_FONTS` at a directory containing
+`NotoSansCJK-Regular.ttc` and `NotoSansCJK-Bold.ttc`. Run a single preview with the scheduler's
+interpreter and permissions before enabling sends. On macOS follow the root AGENTS.md permission preflight.
+
+```sh
+python3 workspace/skills/ai-news/scripts/news.py preview-posters --snapshot /path/to/snapshot.json --draft /path/to/draft.json --output-dir /path/to/preview
+NORI_TEST_POSTER=1 python3 tests/ai-news.test.py
+```
+
+Optional `poster-chart.json` next to the edition draft supplies two comparable percentages,
+the story ID and bilingual captions and labels. See the [skill](../../../workspace/skills/ai-news/SKILL.md)
+for the schema. Validate comparability against the article. The script checks the ID and exact
+ordered percentages in both summaries. Without this file it draws an abstract illustration.
+
+The private news runtime survives releases. For an authorized activation, back up the configuration,
+prompt and installed files, update `skills/ai-news`, copy `skills/xiaohongshu-note/scripts/poster.py`
+alongside it and place the [avatar](../../../assets/brand/nori/nori.png) in
+`skills/xiaohongshu-note/assets/nori.png`. The renderer falls back to an N badge without the avatar.
+Refresh the daily prompt from the template and record file hashes. Select an existing native media
+directory, check the preview and enable the block before the next new edition. Do not replay old
+editions. To pause only images, set `posters.enabled` to false and retain both ledgers.
+
+Both sample editions use TechCrunch reporting.
+
+| Daily preview | Story | Chinese | English |
+| --- | --- | --- | --- |
+| December 13, 2026 | What Claude users asked Anthropic to change | [PNG](../verification/ai-news-posters/2026-12-13/zh.png) | [PNG](../verification/ai-news-posters/2026-12-13/en.png) |
+| December 12, 2026 | Former AI safety staff join Encode | [PNG](../verification/ai-news-posters/2026-12-12/zh.png) | [PNG](../verification/ai-news-posters/2026-12-12/en.png) |
+
 ## Schedule, delivery and recovery
 
 Defaults are 09:00 every day and 09:15 on Mondays, `America/Los_Angeles`, exact scheduling

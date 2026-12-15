@@ -1,8 +1,18 @@
 # Nori-Agent 开发、验证与部署记录
 
+## 2026-12-14（PST）· NORI-AI-NEWS 离线海报
+
+Codex 在 PR #431 中改用一个限时运行的 Pillow 进程绘制日报，发送后回读频道附件。用户反馈 Mac 卡死后，渲染改在 Linux 临时目录验证。仓库检查及 59 项新闻测试均通过。未向生产频道发图。托管检查通过后，需单独更新日报运行目录并核实首次定时投递回执。[验证记录](acceptance-evidence.md#nori-ai-news--offline-posters--december-14-2026-pst)
+
+## 2026-12-13（PST）· 双语 AI 日报海报
+
+Codex 将 main 合入 PR #431 后，用当日新闻重新生成了 NORI-AI-NEWS 中英文样图。本地 54 项新闻测试（含浏览器渲染）和 10 项 CI 范围选择测试全部通过。[样图及来源](acceptance-evidence.md#nori-ai-news--daily-posters--december-13-2026-pst)
+
 ## R28 · 2026 年 12 月 13 日（PST）· CMO 图文审稿
 
 Codex 接入 Gemini 生成和审图、按版本存图及 Slack 原生附件。隔离生图和审图通过，本地 CMO 测试通过，跳过 Linux 权限测试。等待托管检查和线上图片验收。确认没有活跃任务后备份私有配置与工作区，同步可选生图设置和两个 CMO 技能，在新线程核对。未向 X 发送内容。
+
+2026 年 12 月 14 日（PST）。Codex 复现并修复前台图片回复缺少回执的问题。2f01f03 的 Magpie 进程清理测试首次在 CI 失败，本地及托管重跑均通过。两项必需检查已通过，随后与 #431 出现文档冲突。合入主分支改动后仍需重新检查及线上验收。
 
 ## R28 · 2026 年 12 月 13 日（PST）· CMO 搜索与多稿交付
 
@@ -45,6 +55,10 @@ Claude Opus 5.5，受主管线程委托。18:17 PST，成员在 #nori-developmen
 改动：`rein_continuation status` 给出 `failureAnalysis`（`environment` 或 `task`）。被环境挡住的尝试，评审拒绝 `complete` 和 `continue`。开发线程的唤醒轮有独立的宿主工具上限 `developmentTurns.wakeHostToolCalls`，默认 2。开发线程中的运行若推送、开 PR 或部署后静默结束，又没有续跑报告，就在原线程发固定提醒。提示词让专用 Codex 经 HTTPS 克隆到 `<cwd>/dev-checkouts`。启动器设置 `INITIAL_AGENT_MODE=agent-full-access`，私有 HOME 存在时改用它。续跑结果不再重复完整任务书，重试线程中五条结果从 35,953 字符降到 18,812。
 
 当晚负责人决定，开发 agent 以完全访问运行，边界是受控的 #nori-development 入口，而不是 Codex 沙箱。Codex 在每次会话（由启动器设置）和 `config.toml` 中都使用 `danger-full-access`、approvals `never`。HOME 改为归 worker 所有的 `/var/lib/nori-codex-development/home`，checkout 放在 `$HOME/dev-checkouts`。负责人随后又决定给 worker 免密 root：经 visudo 校验的 sudoers 片段，用于 Docker、测试环境等，安全边界仍是受控入口。负责人已授权主机变更，由主管审阅后执行 `deploy/acp/apply-development-codex-full-access --apply`。脚本先检查有无进行中的运行，再备份、生成回滚脚本，并以 worker 身份验证。GitHub 访问按负责人最终决定，共用网关用户现有的 gh 登录（`tempest2023`）：脚本把它复制到 worker 的 HOME，设 `git_protocol https`，以 worker 身份运行 `gh auth setup-git`，再用 `gh auth status`、`gh api user`、`git ls-remote` 验证；`--sync-gh` 可重新同步。不需要新 token。现场验收需要在执行后跑一次开发 Codex，完成克隆、推送和开 PR。
+
+## 2026-12-12（PST）· 双语 AI 日报海报
+
+Codex · NORI-AI-NEWS。日报文字发布后可从本期成稿选一条新闻，优先安全议题，通过 ClawHub 技能 xiaohongshu-note 1.0.0 渲染中英海报。图片原生投递使用独立账本。示例配置默认关闭。开发验证通过 54 项新闻测试和 10 项 CI 范围选择测试。生产启用有待另行授权。[样图和验证记录](acceptance-evidence.md#nori-ai-news--daily-posters--december-12-2026-pst)
 
 ## 2026-12-12（PST）日报读取自定义 Agent 目录
 

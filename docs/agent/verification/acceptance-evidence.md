@@ -1,5 +1,16 @@
 # Acceptance evidence
 
+## NORI-AI-NEWS · Offline posters · December 14, 2026 (PST)
+
+Codex discontinued browser rendering for the daily job after the reported Mac freeze. Its cause remains unconfirmed. A single Chinese card completed in an isolated Linux directory with Pillow 10.2 and locally staged Noto CJK fonts before the bilingual runs. All 59 news tests passed with `NORI_TEST_POSTER=1`. The renderer decoded both languages with and without charts at 2160 × 2880. Visual checks covered headlines, figures, attributions and the Nori comments. The four stored PNG hashes matched the Linux outputs. Synthetic native receipts covered missing attachments, distinct Slack file IDs, Discord messages, timeout cleanup and retries without duplicate text. The activation-date test confirms old editions skip both sending and image verification. The operator authorized Slack #ai-news from the next new daily edition only. Live media delivery and the first scheduled readback remain unverified.
+
+- December 12 · [Chinese](ai-news-posters/2026-12-12/zh.png) · [English](ai-news-posters/2026-12-12/en.png) · [TechCrunch](https://techcrunch.com/2026/12/12/ex-openai-and-anthropic-safety-insiders-turn-to-lawmakers-to-rein-in-former-employers/)
+- December 13 · [Chinese](ai-news-posters/2026-12-13/zh.png) · [English](ai-news-posters/2026-12-13/en.png) · [TechCrunch](https://techcrunch.com/2026/12/13/claude-users-biggest-request-is-ai-safety/)
+
+## NORI-AI-NEWS · Daily posters · December 13, 2026 (PST)
+
+Codex rendered the Chinese and English samples from the December 13 daily preview. The collector found six candidates across eight available feeds. The selected TechCrunch report covers Anthropic’s survey of 490,074 Claude and Claude Code users. Both PNGs decoded at 2160 × 2880 and passed visual inspection. All 54 AI news tests passed with the Chromium render test enabled, and all 10 CI scope tests passed. [Source](https://techcrunch.com/2026/12/13/claude-users-biggest-request-is-ai-safety/) · [Chinese PNG](ai-news-posters/2026-12-13/zh.png) · [English PNG](ai-news-posters/2026-12-13/en.png)
+
 ## R28 · December 13, 2026 (PST) · Reviewed CMO media
 
 Codex verified 12 Firecrawl results and three fetches in the delegated transcript from 18:28 PST. Main supplied the topic. Isolated native Gemini generation and visual review returned a JPEG. Synthetic coverage includes failed review, stale editions, digest mismatch, approval invalidation and delayed Slack payloads. Hosted integration and a private Slack image receipt are pending.
@@ -19,6 +30,12 @@ The pinned OpenClaw gateway exposed `read`, `web_search`, `web_fetch` and the ed
 ## December 13, 2026 (PST) · CMO X-only drafting and queue links
 
 Synthetic store tests show that every draft reports `platform: "x"` and that an edition saved with the retired `platformAttested: false` flag never waits for a platform choice. The owner's approval still gates the publication coordinator, and an edit still clears that approval. `confirm_platform` is now an unknown action. Member-result tests show that a source URL already in the draft body, as `<url>`, `<url|label>` or bare text, appears once, while a URL the body lacks is still appended. The migration test covers a preview with no writes, one audit row per formerly pending edition, idempotence, and that it approves nothing. The native verifier now expects an X draft for a brief that names no platform, owner-review wording with no platform question, and the X-only reply for a Xiaohongshu request; it runs in CI. Live Slack retesting awaits owner authorization.
+
+## NORI-AI-NEWS · Daily posters · December 12, 2026 (PST)
+
+Codex collected five candidates from eight available feeds. The selected [TechCrunch report](https://techcrunch.com/2026/12/12/ex-openai-and-anthropic-safety-insiders-turn-to-lawmakers-to-rein-in-former-employers/) covers Jasmine Wang and Gavin Weinberg joining Encode. Both PNGs decoded at 2160 × 2880 and reproduced byte-for-byte. Chromium drew all 98 distinct Han glyphs with the bundled Noto Sans SC font. All 15 Chinese and 18 English text line rectangles fit within the margins at full type size. Both images were visually inspected. [Chinese PNG](ai-news-posters/2026-12-12/zh.png) · [English PNG](ai-news-posters/2026-12-12/en.png)
+
+All 54 focused Python tests passed with the real-browser test enabled. Coverage includes incomplete text, missing render dependencies, restart, receipt mismatch, a separate poster lock and byte-identical text ledgers on retry. OpenClaw 2026.11.13 discovered both skills as eligible. Native Slack and Discord media commands returned dry-run payloads for synthetic targets, with the expected PNG paths. Live channel delivery awaits approval.
 
 ## December 12, 2026 (PST) · CMO acceptance fixes
 

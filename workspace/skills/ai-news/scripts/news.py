@@ -762,8 +762,9 @@ def verified_receipt(output, platform, target):
 
 
 def validate_config(config):
-    if not isinstance(config, dict) or set(config) != {"stateDirectory", "nodeExecutable", "launchers", "targets"}:
-        raise NewsError("config requires stateDirectory, nodeExecutable, launchers, targets only")
+    text_fields = {"stateDirectory", "nodeExecutable", "launchers", "targets"}
+    if not isinstance(config, dict) or set(config) - {"posters"} != text_fields:
+        raise NewsError("config requires stateDirectory, nodeExecutable, launchers, targets and optional posters")
     for field in ("stateDirectory", "nodeExecutable"):
         if not isinstance(config[field], str) or not Path(config[field]).is_absolute():
             raise NewsError(field + " must be an absolute path")
@@ -865,7 +866,152 @@ def _deliver(config, messages, path, binding, kind, runner):
             else "incomplete", "platforms": outcomes, "ledger": str(path)}
 
 
-def publish(config, snapshot, draft, send=False, runner=subprocess.run):
+def poster_item(snapshot, draft, chart_path=None):
+    if snapshot["edition"] != "daily":
+        raise NewsError("posters require a daily edition")
+    items = validate(snapshot, draft)
+    if not items:
+        return None
+    safety = re.compile(r"\b(safety|safeguards?|oversight|privacy|alignment|misuse|audits?)\b|安全|监管|隐私|滥用", re.I)
+    # Preserve editorial order within each group. Only published items are candidates.
+    item = items[0]
+    for candidate in items:
+        if any(safety.search(candidate[lang][field]) for lang in ("zh", "en") for field in ("title", "summary")):
+            item = candidate
+            break
+    date = parse_date(item["publishedAt"]).astimezone(ZoneInfo(snapshot["timezone"])).date()
+    selected = {"id": item["id"], "source": clean_text(item["source"], 80), "url": item["url"],
+                "date": date.isoformat(), "zh": item["zh"], "en": item["en"]}
+    if chart_path and chart_path.exists():
+        selected["chart"] = checked_chart(selected, read_json(chart_path))
+    return selected
+
+
+def checked_chart(item, chart):
+    """Compare only editorially paired shares explicitly present in both summaries."""
+    if (not isinstance(chart, dict) or set(chart) != {"id", "values", "zh", "en"}
+            or chart["id"] != item["id"]):
+        raise NewsError("chart must belong to the selected item")
+    values = chart["values"]
+    if (not isinstance(values, list) or len(values) != 2 or
+            not all(type(v) is int and 0 <= v <= 100 for v in values)):
+        raise NewsError("chart requires two whole percentages")
+    for lang in ("zh", "en"):
+        numbers = re.findall(r"(?<![0-9.,+−-])([0-9]{1,3})\s*[%％]", item[lang]["summary"])
+        if numbers != [str(v) for v in values]:
+            raise NewsError("chart percentages must match each summary in order")
+        copy = chart[lang]
+        if (not isinstance(copy, dict) or set(copy) != {"caption", "labels"} or
+                not isinstance(copy["labels"], list) or len(copy["labels"]) != 2 or
+                copy["labels"][0] == copy["labels"][1]):
+            raise NewsError("chart needs two distinct labels per language")
+        editorial_text(copy["caption"], "chart caption", 3, 70, lang)
+        for label in copy["labels"]:
+            editorial_text(label, "chart label", 1, 24, lang)
+    return chart
+
+
+def render_posters(item, directory):
+    directory = Path(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    script = Path(__file__).resolve().parents[2] / "xiaohongshu-note" / "scripts" / "poster.py"
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        # One isolated Python worker, no browser or subprocess tree. A timeout kills and reaps it.
+        result = subprocess.run([sys.executable, str(script), staging], input=json.dumps(item, ensure_ascii=False),
+                                capture_output=True, text=True, timeout=30, check=False)
+        if result.returncode:
+            raise NewsError("poster renderer failed: " + result.stderr.strip()[-500:])
+        images = {lang: Path(staging) / (lang + ".png") for lang in ("zh", "en")}
+        paths = {lang: directory / (lang + ".png") for lang in images}
+        for image in images.values():
+            with image.open("rb") as stream:
+                header = stream.read(24)
+            if (header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR" or
+                    (int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")) != (2160, 2880)):
+                raise NewsError("poster renderer produced an invalid PNG")
+        for language, image in images.items():
+            os.replace(image, paths[language])
+    return paths
+
+
+def posters_enabled(settings, edition_id):
+    if not isinstance(settings, dict) or type(settings.get("enabled")) is not bool:
+        raise NewsError("posters.enabled must be a boolean")
+    if not settings["enabled"]:
+        return False
+    platform = settings.get("platform")
+    if set(settings) - {"startDate"} != {"enabled", "platform", "mediaDirectory"} or platform not in ("slack", "discord"):
+        raise NewsError("enabled posters require platform (slack or discord) and mediaDirectory")
+    if not isinstance(settings["mediaDirectory"], str) or not Path(settings["mediaDirectory"]).is_absolute():
+        raise NewsError("posters.mediaDirectory must be absolute")
+    if "startDate" in settings:
+        start = settings["startDate"]
+        if not isinstance(start, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start):
+            raise NewsError("posters.startDate must be YYYY-MM-DD")
+        return edition_id >= "daily-" + datetime.fromisoformat(start).date().isoformat()
+    return True
+
+
+def deliver_posters(config, snapshot, draft, text_fingerprint, runner, chart_path):
+    settings = config["posters"]
+    if not posters_enabled(settings, snapshot["editionId"]):
+        return {"status": "disabled"}
+    platform = settings["platform"]
+    item = poster_item(snapshot, draft, chart_path)
+    if not item:
+        return {"status": "empty"}
+    target = config["targets"][platform]
+    edition = snapshot["editionId"]
+    state = Path(config["stateDirectory"]) / "posters" / edition
+    media = Path(settings["mediaDirectory"]) / "ai-news" / edition
+    path = state / "delivery.json"
+    binding = {"textFingerprint": text_fingerprint, "item": item, "platform": platform, "target": target}
+    with state_lock(state):
+        if path.exists():
+            ledger = read_json(path)
+            if ledger["binding"] != binding or set(ledger["languages"]) != {"zh", "en"}:
+                raise NewsError("poster inputs or route changed; inspect the original poster ledger")
+        else:
+            paths = render_posters(item, media)
+            ledger = {"binding": binding, "languages": {
+                lang: {"status": "ready", "sha256": hashlib.sha256(png.read_bytes()).hexdigest()}
+                for lang, png in paths.items()}}
+            write_json(path, ledger)
+        for lang in ("zh", "en"):
+            entry = ledger["languages"][lang]
+            if entry["status"] == "sent":
+                receipt = entry.get("receipt", {})
+                if (receipt.get("channel") != platform or receipt.get("target") != target
+                        or not isinstance(receipt.get("messageId"), str) or not receipt["messageId"].strip()):
+                    raise NewsError("stored poster receipt is invalid")
+                continue
+            if entry["status"] != "ready":
+                raise NewsError(lang + " poster delivery uncertain; reconcile before retry")
+            png = media / (lang + ".png")
+            if hashlib.sha256(png.read_bytes()).hexdigest() != entry["sha256"]:
+                raise NewsError("poster PNG changed after rendering")
+            command = [config["nodeExecutable"], config["launchers"][platform], "message", "send",
+                       "--channel", platform, "--target", target, "--media", str(png),
+                       "--message", item[lang]["title"] + "\n" + item["url"], "--json"]
+            entry["status"] = "intent"
+            write_json(path, ledger)
+            try:
+                result = runner(command, capture_output=True, text=True, timeout=90, check=False)
+                if result.returncode:
+                    raise NewsError("native media send failed")
+                receipt = verified_receipt(result.stdout, platform, target)
+            except Exception as exc:
+                entry["status"] = "uncertain"
+                write_json(path, ledger)
+                raise NewsError(lang + " poster delivery uncertain; reconcile before retry") from exc
+            entry.update(status="sent", receipt=receipt)
+            write_json(path, ledger)
+        verify_images(config, ledger, platform, runner)
+        return {"status": "sent", "itemId": item["id"], "ledger": str(path),
+                "receipts": {lang: entry["receipt"] for lang, entry in ledger["languages"].items()}}
+
+
+def publish(config, snapshot, draft, send=False, runner=subprocess.run, *, chart_path=None):
     validate_config(config)
     path = Path(config["stateDirectory"]) / "delivery" / (snapshot["editionId"] + ".json")
     # Existing legacy receipts are verified through their exact frozen renderer;
@@ -881,7 +1027,14 @@ def publish(config, snapshot, draft, send=False, runner=subprocess.run):
         if not send:
             return {"status": "preview", **messages}
         binding = {"schemaVersion": 2, "draft": draft, **_route_binding(config, messages)}
-        return _deliver(config, messages, path, binding, "bilingual", runner)
+        result = _deliver(config, messages, path, binding, "bilingual", runner)
+    # All text receipts are durable and the text lock is released before any image work.
+    if result["status"] == "sent" and snapshot["edition"] == "daily" and "posters" in config:
+        try:
+            result["posters"] = deliver_posters(config, snapshot, draft, _fingerprint(binding), runner, chart_path)
+        except Exception as exc:
+            result["posters"] = {"status": "incomplete", "reason": str(exc)}
+    return result
 
 
 def publish_translation(config, snapshot, draft, send=False, runner=subprocess.run):
@@ -911,7 +1064,16 @@ READ_ATTEMPTS = 3
 READ_RETRY_SECONDS = 10
 
 
-def _native_read(config, platform, extra, runner, pause=time.sleep):
+def _poster_file(file):
+    if not isinstance(file, dict):
+        return False
+    mime = file.get("mimetype") or file.get("content_type") or file.get("contentType")
+    if mime:
+        return str(mime).split(";")[0].lower() == "image/png"
+    return str(file.get("filename") or file.get("name")).lower().endswith(".png")
+
+
+def _native_read(config, platform, extra, runner, pause=time.sleep, *, images_only=False):
     command = [config["nodeExecutable"], config["launchers"][platform], "message", "read",
                "--channel", platform, "--target", config["targets"][platform], *extra, "--json"]
     # A read right after a gateway restart can fail once; retry before reporting a failure.
@@ -933,8 +1095,30 @@ def _native_read(config, platform, extra, runner, pause=time.sleep):
     messages = payload.get("messages")
     for message in messages if isinstance(messages, list) else []:
         if isinstance(message, dict):
+            if images_only:
+                files = message.get("files" if platform == "slack" else "attachments") or []
+                images = [f for f in files if _poster_file(f)]
+                if not images:
+                    continue
+                found.update(str(f["id"]) for f in images if f.get("id"))
             found.update(str(message[key]) for key in ("id", "ts", "messageId") if message.get(key))
     return found
+
+
+def verify_images(config, ledger, platform, runner, pause=time.sleep, readback=True):
+    ids = set()
+    for lang in ("zh", "en"):
+        entry = ledger.get("languages", {}).get(lang, {})
+        receipt = entry.get("receipt", {})
+        if (entry.get("status") != "sent" or receipt.get("target") != config["targets"][platform]
+                or receipt.get("channel") != platform or not isinstance(receipt.get("messageId"), str)
+                or not receipt["messageId"].strip()):
+            raise NewsError(lang + " poster receipt missing or invalid")
+        ids.add(receipt["messageId"])
+    if len(ids) != 2:
+        raise NewsError("poster receipts must be distinct")
+    if readback and not ids <= _native_read(config, platform, ["--limit", "100"], runner, pause, images_only=True):
+        raise NewsError("poster images not confirmed in channel history; reconcile before resending")
 
 
 def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angeles", readback=True,
@@ -1005,7 +1189,18 @@ def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angele
             if missing:
                 raise NewsError(edition_id + " 在 " + platform + " 频道找不到 %d/%d 条已记录的消息" % (len(missing), len(ids)))
         platforms[platform] = {"messages": len(ids), "readBack": len(ids) if readback else 0}
-    return {"editionId": edition_id, "status": "delivered", "platforms": platforms, "ledger": str(path)}
+    result = {"editionId": edition_id, "status": "delivered", "platforms": platforms, "ledger": str(path)}
+    settings = config.get("posters", {"enabled": False})
+    if edition == "daily" and any(messages.get("itemIds", [])) and posters_enabled(settings, edition_id):
+        image_path = Path(config["stateDirectory"]) / "posters" / edition_id / "delivery.json"
+        if not image_path.exists():
+            raise NewsError("text delivered but daily poster ledger missing")
+        images = read_json(image_path)
+        if images.get("binding", {}).get("textFingerprint") != ledger["fingerprint"]:
+            raise NewsError("poster does not belong to this edition")
+        verify_images(config, images, settings["platform"], runner, pause, readback)
+        result["posters"] = {"messages": 2, "readBack": 2 if readback else 0}
+    return result
 
 
 def main(argv=None):
@@ -1025,11 +1220,11 @@ def main(argv=None):
     check.add_argument("--timezone", default="America/Los_Angeles")
     check.add_argument("--now", help="timezone-aware ISO timestamp; checks of past editions only")
     check.add_argument("--no-readback", action="store_true", help="check the ledger without reading the channels")
-    for name in ("preview", "publish", "publish-translation"):
+    for name in ("preview", "preview-posters", "publish", "publish-translation"):
         sub = commands.add_parser(name)
         sub.add_argument("--snapshot", required=True)
         sub.add_argument("--draft", required=True)
-        if name == "preview":
+        if name in ("preview", "preview-posters"):
             sub.add_argument("--output-dir", required=True)
         else:
             sub.add_argument("--config", required=True)
@@ -1049,11 +1244,20 @@ def main(argv=None):
                                      not args.no_readback)
         elif args.command == "preview":
             result = preview(read_json(args.snapshot), read_json(args.draft), args.output_dir)
+        elif args.command == "preview-posters":
+            item = poster_item(read_json(args.snapshot), read_json(args.draft), Path(args.draft).with_name("poster-chart.json"))
+            result = {"status": "empty"}
+            if item:
+                images = render_posters(item, args.output_dir)
+                result = {"status": "preview", "itemId": item["id"],
+                          "images": {lang: str(png) for lang, png in images.items()}}
         else:
             operation = publish_translation if args.command == "publish-translation" else publish
-            result = operation(read_json(args.config), read_json(args.snapshot), read_json(args.draft), args.send)
+            kwargs = {"chart_path": Path(args.draft).with_name("poster-chart.json")} if args.command == "publish" else {}
+            result = operation(read_json(args.config), read_json(args.snapshot), read_json(args.draft), args.send, **kwargs)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 1 if result.get("status") == "incomplete" else 0
+        incomplete = result.get("status") == "incomplete" or result.get("posters", {}).get("status") == "incomplete"
+        return 1 if incomplete else 0
     except Exception as exc:
         if args.command == "verify":
             # The native Cron failure alert shows this one line as the cause, never a traceback.
