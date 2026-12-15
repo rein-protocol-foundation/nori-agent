@@ -89,8 +89,8 @@ and `image` field. If absent, the copy and brief are still saved. Tell Main the 
 Never duplicate the save. To replace art pass a new brief with the revised post on `update_draft`.
 To remove art pass null. Keep prompts and notes out of the body.
 
-Main returns the saved copy and reviewed images together for owner approval. Never publish or
-send an image yourself. A successful visual check does not grant approval.
+Main returns the saved copy and reviewed images together. Nori posts the approved version
+with its image through twitter-cli. A successful visual check alone does not grant approval.
 
 ## References
 

@@ -1,3 +1,6 @@
+import { tick } from '../scripts/cmo-publisher.mjs';
+import { createTwitterCli, receiptProof } from '../scripts/lib/cmo-twitter-cli.mjs';
+import { review } from './cmo-review-fixture.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -97,19 +100,23 @@ const fail = (code, message) => {
 };
 const tweet = {
   id: fixture.tweetId ?? fixture.postId, author: { id: fixture.authorId ?? fixture.account },
-  text: fixture.tweetBody ?? fixture.body, isRetweet: false, media: [], urls: fixture.urls ?? [],
+  text: fixture.tweetBody ?? fixture.body, isRetweet: false, media: fixture.media ?? [], urls: fixture.urls ?? [],
   createdAtISO: fixture.createdAt ?? new Date().toISOString().replace(/\\.\\d+Z$/, 'Z'),
   metrics: fixture.metrics ?? {}, inReplyToStatusId: fixture.parentId,
 };
 if (command === '--version') console.log('twitter, version 0.9.0');
 else if (command === 'whoami') {
   const index = prior.filter(args => args[0] === 'whoami').length;
-  if (fixture.whoamiWarning) fail('api_error', 'The account is temporarily locked. synthetic-private-provider-detail');
+  if (fixture.expired) fail('not_authenticated', 'Expired');
+  else if (fixture.whoamiWarning) fail('api_error', 'The account is temporarily locked. synthetic-private-provider-detail');
   else wrap({ user: { id: fixture.identities?.[index] ?? fixture.account, unrelated: 'synthetic-private-provider-detail' } });
-} else if (command === 'post') {
+} else if (command === 'post' || command === 'reply') {
   if (fixture.postMode === 'timeout') await new Promise(resolve => setTimeout(resolve, 20_000));
   else if (fixture.postMode === 'rate_limited') fail('api_error', 'Rate limit exceeded. synthetic-private-provider-detail');
-  else wrap({ action: 'post', success: true, id: fixture.postId });
+  else {
+    if (call.includes('--image') && readFileSync(call[call.indexOf('--image') + 1]).toString('hex') !== 'ffd8ff00ffd9') throw Error();
+    wrap({ action: command, success: true, id: fixture.postId, replyTo: call.at(-2) });
+  }
 } else if (command === 'tweet') wrap([tweet]);
 else if (command === 'search') wrap([tweet]);
 else throw new Error('Unexpected command');
@@ -125,8 +132,11 @@ console.error('synthetic-private-provider-detail');
       } }, at);
       run('review_lead', { accountId: ACCOUNT, postId: PARENT, projectUrl: SOURCE, projectEvidence: 'Synthetic fit' }, at);
     }
-    const draft = run('create_draft', { kind: 'original', body: BODY, sourceUrl: SOURCE,
+    let draft = run('create_draft', { kind: 'original', body: BODY, sourceUrl: SOURCE,
       audience: 'Developers', cta: 'Read the project notes', ...edition }, at);
+    draft = review((action, args, actor) => runAction(db, action, args, actor ?? ACTOR,
+      at ? { now: () => new Date(at) } : undefined), draft);
+    if (draft.kind === 'trend_reply') return draft;
     return run('approve_draft', { draftId: draft.id, expectedVersion: draft.version, reason: 'Synthetic review' }, at);
   }
   function invoke(args, replies, { tty = true, timeoutMs } = {}) {
@@ -148,6 +158,10 @@ console.error('synthetic-private-provider-detail');
   }
   return {
     db, invoke, run, seed, writeStub,
+    async publish(mode = 'auto', timeoutMs) {
+      const cli = createTwitterCli({ executable: twitter, browserDir: browser, profile: 'Default', timeoutMs });
+      try { return await tick(db, cli, { mode }); } finally { cli.close(); }
+    },
     calls: () => {
       try {
         return readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
@@ -160,42 +174,57 @@ console.error('synthetic-private-provider-detail');
   };
 }
 
-function publishPrompts(...extra) {
-  return [['Type CHECK', 'CHECK'], [`Type PUBLISH 1 ${ACCOUNT}`, `PUBLISH 1 ${ACCOUNT}`], ...extra];
-}
-
-test('editor terminal refuses piped input before starting any twitter process', t => {
+test('scan-only mode imports automatically and cannot publish approved copy', async t => {
   const f = fixture(t);
-  const draft = f.seed();
-  const result = f.invoke(['publish', draft.id, '1'], [], { tty: false });
-  assert.equal(result.status, 1);
-  assert.match(result.output, /interactive_terminal_required/);
-  assert.deepEqual(f.calls(), []);
+  f.seed();
+  f.writeStub({ authorId: OTHER });
+  assert.equal((await f.publish('scan')).inserted, 1);
+  assert.equal((await f.publish('scan')).status, 'idle');
+  assert.equal(readStatus(f.db).leads[0].authorId, OTHER);
+  assert.deepEqual(f.calls().map(call => call[0]), ['whoami', 'search']);
 });
 
-test('the editor can cancel after reviewing the full text and version', t => {
+test('pinned first send selects one exact edition, verifies t.co expansion and never replays', async t => {
   const f = fixture(t);
+  f.seed();
   const draft = f.seed();
-  const result = f.invoke(['publish', draft.id, '1'], [
-    ['Type CHECK', 'CHECK'], [`Type PUBLISH 1 ${ACCOUNT}`, 'cancel'],
-  ]);
-  assert.equal(result.status, 130);
-  assert.match(result.output, /Version 1/);
-  assert.match(result.output, /--synthetic draft\r?\nEvidence https:\/\/example.org\/project/);
-  assert.deepEqual(f.calls(), [['whoami', '--json']]);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication, null);
+  f.writeStub({ tweetBody: BODY.replace(SOURCE, 'https://t.co/abc'), urls: [SOURCE] });
+  const pin = draft.id + ':' + draft.version;
+  assert.equal((await f.publish(draft.id + ':1')).status, 'imported');
+  assert.equal((await f.publish(pin)).status, 'published');
+  await f.publish(pin);
+  assert.deepEqual(f.calls().filter(([name]) => name === 'post'), [['post', '--json', '--', BODY]]);
+  assert.equal(f.run('get_draft', { draftId: draft.id }).publication.postId, POST);
 });
 
-test('a changed decimal identity after confirmation pauses without sending', t => {
+test('reviewed reply goes to its parent and wrong readback never triggers a resend', async t => {
   const f = fixture(t);
-  const draft = f.seed();
-  f.writeStub({ identities: [ACCOUNT, OTHER] });
-  const result = f.invoke(['publish', draft.id, '1'], publishPrompts());
-  assert.equal(result.status, 1);
-  assert.match(result.output, /account_mismatch/);
-  assert.equal(readStatus(f.db).paused, true);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication, null);
-  assert.deepEqual(f.calls().map(([name]) => name), ['whoami', 'whoami']);
+  const draft = f.seed({ kind: 'trend_reply', accountId: ACCOUNT, parentPostId: PARENT });
+  f.writeStub({ parentId: POST });
+  const pending = await f.publish();
+  assert.equal(pending.errorCode, 'receipt_mismatch');
+  await f.publish();
+  assert.deepEqual(f.calls().filter(([name]) => name === 'reply'), [['reply', '--json', '--', PARENT, BODY]]);
+  f.writeStub({ parentId: PARENT });
+  const result = f.invoke(['readback', pending.publicationId], [[`Type READ ${POST}`, `READ ${POST}`]]);
+  assert.equal(result.status, 0, result.output);
+  assert.equal(f.run('get_draft', { draftId: draft.id }).status, 'published');
+});
+
+test('the publisher stages only the versioned image and requires a photo in readback', async t => {
+  const f = fixture(t);
+  f.run('set_account', { accountId: ACCOUNT, reason: 'Synthetic account' });
+  const worker = { id: 'cmo-run:art', role: 'cmo' };
+  const draft = runAction(f.db, 'create_draft', { kind: 'original', body: BODY, imageBrief: { prompt: 'Crane' },
+    audience: 'Builders', cta: 'Read', sourceUrl: SOURCE }, worker);
+  const withArt = runAction(f.db, 'attach_reviewed_image', { draftId: draft.id, expectedVersion: 1 },
+    { ...worker, reviewedImage: { buffer: Buffer.from('ffd8ff00ffd9', 'hex'), mimeType: 'image/jpeg' } });
+  const final = review((action, args, actor) => runAction(f.db, action, args, actor), withArt);
+  f.run('approve_draft', { draftId: draft.id, expectedVersion: final.version, reason: 'Owner' });
+  f.writeStub({ tweetBody: BODY + ' https://t.co/art', media: [{ type: 'photo' }] });
+  assert.equal((await f.publish()).status, 'published');
+  assert.equal(f.calls().find(([cmd]) => cmd === 'post')[2], '--image');
+  assert.throws(() => receiptProof({ media: [] }, BODY, true), { code: 'receipt_mismatch' });
 });
 
 test('an account warning pauses before any requested search', t => {
@@ -209,85 +238,17 @@ test('an account warning pauses before any requested search', t => {
   assert.deepEqual(f.calls().map(([name]) => name), ['whoami']);
 });
 
-test('a rate-limited send is entered once, remains unresolved, and pauses new publication', t => {
-  const f = fixture(t);
-  const first = f.seed();
-  const second = f.seed({ body: 'Second synthetic draft' });
-  f.writeStub({ postMode: 'rate_limited' });
-  const result = f.invoke(['publish', first.id, '1'], publishPrompts());
-  assert.equal(result.status, 1);
-  assert.match(result.output, /rate_limited/);
-  assert.equal(readStatus(f.db).pauseReason, 'rate_limited');
-  assert.equal(f.run('get_draft', { draftId: first.id }).publication.state, 'reconcile_pending');
-  assert.match(f.invoke(['publish', second.id, '1'], []).output, /paused/);
-  assert.equal(f.calls().filter(([name]) => name === 'post').length, 1);
-  assert.equal(f.calls().filter(([name]) => name === 'tweet').length, 0);
-});
-
-test('a timed-out post is reconciled through a later explicit read with no second send', t => {
-  const f = fixture(t);
-  const draft = f.seed();
-  f.writeStub({ postMode: 'timeout' });
-  const result = f.invoke(['publish', draft.id, '1'], publishPrompts(), { timeoutMs: 1_200 });
-  assert.match(result.output, /twitter_timeout/);
-  const { publication } = f.run('get_draft', { draftId: draft.id });
-  assert.equal(publication.state, 'reconcile_pending');
-  assert.equal(publication.postId, null);
-  assert.match(f.invoke(['publish', draft.id, '1'], []).output, /reconcile_pending/);
-  const recovered = f.invoke(['readback', publication.id, `https://x.com/synthetic/status/${POST}`],
-    [[`Type READ ${POST}`, `READ ${POST}`]]);
-  assert.equal(recovered.status, 0, recovered.output);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication.postId, POST);
-  assert.equal(f.calls().filter(([name]) => name === 'post').length, 1);
-});
-
-test('wrong-text readback stays pending and an exact t.co expansion verifies the original', t => {
-  const f = fixture(t);
-  const draft = f.seed();
-  f.writeStub({ tweetBody: 'wrong body' });
-  const result = f.invoke(['publish', draft.id, '1'], publishPrompts([`Type READ ${POST}`, `READ ${POST}`]));
-  assert.equal(result.status, 1);
-  assert.match(result.output, /receipt_mismatch/);
-  const { publication } = f.run('get_draft', { draftId: draft.id });
-  assert.equal(publication.state, 'reconcile_pending');
-  assert.equal(publication.postId, POST);
-  f.writeStub({ tweetId: OTHER });
-  const wrongPost = f.invoke(['readback', publication.id], [[`Type READ ${POST}`, `READ ${POST}`]]);
-  assert.equal(wrongPost.status, 1);
-  assert.match(wrongPost.output, /receipt_mismatch/);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication.state, 'reconcile_pending');
-  f.writeStub({ tweetBody: BODY.replace(SOURCE, 'https://t.co/Synthetic'), urls: [SOURCE] });
-  const verified = f.invoke(['readback', publication.id], [[`Type READ ${POST}`, `READ ${POST}`]]);
-  assert.equal(verified.status, 0, verified.output);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication.state, 'published');
-  assert.deepEqual(f.calls().filter(([name]) => name === 'post'), [['post', '--json', '--', BODY]]);
-  assert.deepEqual(f.calls().find(([name]) => name === 'tweet'), ['tweet', '--json', '--max', '1', '--', POST]);
-});
-
-test('editor can defer readback with the post ID saved and no second network read', t => {
-  const f = fixture(t);
-  const draft = f.seed();
-  const first = f.invoke(['publish', draft.id, '1'], publishPrompts([`Type READ ${POST}`, 'cancel']));
-  assert.equal(first.status, 0, first.output);
-  assert.match(first.output, /Readback deferred/);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication.postId, POST);
-  assert.deepEqual(f.calls().map(([name]) => name), ['whoami', 'whoami', 'post']);
-});
-
-test('manual reply verification binds the parent and never issues a write through twitter', t => {
-  const f = fixture(t);
-  const draft = f.seed({ kind: 'trend_reply', accountId: ACCOUNT, parentPostId: PARENT });
-  const args = ['manual-receipt', draft.id, '1', `https://x.com/synthetic/status/${POST}`];
-  f.writeStub({ parentId: '501' });
-  const wrong = f.invoke(args, [[`Type READ ${POST}`, `READ ${POST}`]]);
-  assert.equal(wrong.status, 1);
-  assert.match(wrong.output, /receipt_mismatch/);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication, null);
-  f.writeStub({ parentId: PARENT });
-  const verified = f.invoke(args, [[`Type READ ${POST}`, `READ ${POST}`]]);
-  assert.equal(verified.status, 0, verified.output);
-  assert.equal(f.run('get_draft', { draftId: draft.id }).publication.verification, 'manual');
-  assert.deepEqual(f.calls().map(([name]) => name), ['whoami', 'tweet', 'whoami', 'tweet']);
+test('timeouts stay pending, rate limits pause and identity mismatches never send', async t => {
+  for (const mode of ['timeout', 'rate_limited', 'account_mismatch']) {
+    const f = fixture(t);
+    f.seed();
+    f.writeStub({ postMode: mode, account: mode === 'account_mismatch' ? OTHER : ACCOUNT });
+    const result = await f.publish('auto', 1200);
+    assert.equal(result.errorCode, mode === 'timeout' ? 'twitter_timeout' : mode);
+    assert.equal(readStatus(f.db).pauseReason, mode === 'timeout' ? null : mode);
+    await f.publish();
+    assert.equal(f.calls().filter(([name]) => name === 'post').length, mode === 'account_mismatch' ? 0 : 1);
+  }
 });
 
 test('search imports a bounded explicit read and measure preserves ambiguous counts as unknown', async t => {
@@ -295,10 +256,10 @@ test('search imports a bounded explicit read and measure preserves ambiguous cou
   const at = new Date(Date.now() - 48 * 3_600_000);
   const draft = f.seed({}, at);
   const coordinator = createPublicationCoordinator(f.db, {
-    identify: () => ACCOUNT, publishOriginal: () => ({ status: 'accepted', postId: POST }),
+    identify: () => ACCOUNT, send: () => ({ status: 'accepted', postId: POST }),
     readPost: () => ({ authorId: ACCOUNT, postId: POST, body: BODY, publishedAt: at.toISOString() }),
   }, { now: () => at });
-  assert.equal((await coordinator.publish({ draftId: draft.id, expectedVersion: 1 }, ACTOR)).status, 'published');
+  assert.equal((await coordinator.publish({ draftId: draft.id, expectedVersion: draft.version }, ACTOR)).status, 'published');
   f.writeStub({ createdAt: at.toISOString(), metrics: { views: 43, likes: 0, replies: 2 } });
   const search = f.invoke(['search', '--since', '2026-01-01', 'agent safety'], [['Type READ', 'READ']]);
   assert.equal(search.status, 0, search.output);
@@ -321,12 +282,28 @@ test('search imports a bounded explicit read and measure preserves ambiguous cou
   assert.match(observed.output, /P[DS]T/);
 });
 
-test('the editor terminal cannot publish an updated edition without a new owner approval', t => {
+test('the publisher skips corrections pending fresh review', async t => {
   const f = fixture(t);
   const draft = f.seed();
-  const edited = f.run('correct_draft', { draftId: draft.id, expectedVersion: 1, body: 'Edited edition', reason: 'Member correction' });
+  const edited = f.run('correct_draft', { draftId: draft.id, expectedVersion: draft.version, body: 'Edited edition', reason: 'Member correction' });
   assert.equal(edited.approvedVersion, null);
-  const result = f.invoke(['publish', draft.id, '2'], []);
-  assert.match(result.output, /editorial_review/);
-  assert.deepEqual(f.calls(), []);
+  await f.publish();
+  assert.ok(!f.calls().some(([name]) => name === 'post'));
+});
+
+test('search pauses on auth failure and refuses imports after rebinding during a scan', async t => {
+  const f = fixture(t);
+  f.seed();
+  f.writeStub({ expired: true });
+  await assert.rejects(f.publish('scan'), { code: 'authentication_failed' });
+  assert.equal(readStatus(f.db).pauseReason, 'authentication_failed');
+  f.run('resume', { reason: 'fixture restored' });
+  await assert.rejects(tick(f.db, {
+    checkVersion() {}, identify: () => ACCOUNT,
+    search() {
+      f.run('set_account', { accountId: OTHER, reason: 'fixture changed' });
+      return { schema_version: '1', ok: true, data: [] };
+    },
+  }), { code: 'account_changed' });
+  assert.equal(readStatus(f.db).scans.length, 0);
 });

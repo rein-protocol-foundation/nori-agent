@@ -2,12 +2,12 @@ import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requ
 import { draftCredits, routeUsage } from './attribution.mjs';
 import { assignmentAuthors, markCorrectionUnconfirmed, requestXDraftRevision, savedCount, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { APPROVABLE, approveDraft, createDraft, expectedDraft, publicationEligibility, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
+import { APPROVABLE, approveDraft, createDraft, expectedDraft, publicationEligibility, draftHistory, editDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
-import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
+import { checkPublication, getPublication, reconcilePublication } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
 import { requireValue, text, transaction, withStore } from './state.mjs';
-import { recordReplyReview, replyReview } from './reply-review.mjs';
+import { parentDigest, recordReplyReview, isReviewer, reviewerId } from './reply-review.mjs';
 
 export { createPublicationCoordinator } from './publication.mjs';
 
@@ -22,7 +22,7 @@ function status(db, at, args = {}) {
     ? [findLead(db, args.accountId, args.postId)].filter(Boolean)
     : db.prepare('SELECT * FROM leads ORDER BY importedAt DESC, rowid DESC LIMIT 100').all().map(viewLead);
   return {
-    connection: accountId ? 'attended_access' : 'account_not_bound',
+    connection: accountId ? 'account_bound' : 'account_not_bound',
     sessionCheck: 'not_performed',
     lastScanAt: db.prepare('SELECT MAX(importedAt) AS at FROM scans WHERE accountId = ?').get(accountId).at,
     accountId, paused: Boolean(pauseReason), pauseReason,
@@ -79,11 +79,14 @@ const reads = {
       )) GROUP BY d.id ORDER BY d.rowid
     `).all(...authors, request ? 1 : 0, ...authors);
     const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
-      const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } = JSON.parse(edition);
+      // Return the independent rewrite only when it directly follows this assignment's save.
+      const current = viewDraft(db, id, at);
+      if (currentVersion === version + 1 && isReviewer(current.actor)) version = currentVersion;
+      const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } =
+        version === currentVersion ? current : JSON.parse(edition);
       return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, ...(image ? { image, sourceUrl } : {}), credits: draftCredits(db, id),
-        ...(kind === 'trend_reply' ? { aiReview: version === currentVersion
-          ? viewDraft(db, id, at).aiReview : replyReview(db, id, version) } : {}),
-        platform: getDraft(db, id).platform };
+        ...(version === currentVersion && current.aiReview ? { aiReview: current.aiReview, status: current.status, publishedUrl: current.publishedUrl } : {}),
+        platform: current.platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
@@ -121,17 +124,24 @@ function createAssignedDraft(db, args, actor, at, principal) {
   return draft;
 }
 
-// The host runs the model review outside the transaction and passes its verdict here
-// on the worker's actor, so the model never holds approval authority itself.
+// Only the host can supply a verdict. Model output never selects the actor or target.
 function recordReviewedReply(db, args, id, at, actor) {
-  requireValue(id.startsWith('cmo-run:') && actor.replyReview, 'forbidden');
-  const draft = expectedDraft(db, args);
-  requireValue(draft.kind === 'trend_reply' && draft.approvedVersion == null, 'invalid_input', 'Only an unapproved trend reply takes an AI review');
+  requireValue(isReviewer(id) && actor.replyReview, 'forbidden');
+  let draft = expectedDraft(db, args);
+  requireValue(['trend_reply', 'original'].includes(draft.kind) && draft.approvedVersion == null, 'invalid_input');
   let review = actor.replyReview;
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
-  if (review.verdict === 'PASS' && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [`not approvable: ${state}`] };
-  const { actor: reviewer, reason } = recordReplyReview(db, draft, review, at);
-  if (review.verdict === 'PASS') return approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason }, reviewer, at);
+  if (review.verdict === 'PASS' && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
+  if (review.verdict === 'PASS') {
+    requireValue(reviewerId(review.model) === id && typeof review.finalText === 'string', 'invalid_review');
+    if (draft.parentPostId) requireValue(review.parentDigest === parentDigest(findLead(db, draft.accountId, draft.parentPostId)), 'lead_changed');
+    draft = editDraft(db, { ...args, body: review.finalText, reason: 'Independent fact and voice review' },
+      id, at, false, draft.origin, undefined, review.parentDigest);
+  }
+  const { reason } = recordReplyReview(db, draft, review, at);
+  if (review.verdict === 'PASS' && draft.kind === 'trend_reply') {
+    return approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason }, id, at);
+  }
   return viewDraft(db, draft.id, at);
 }
 
@@ -143,7 +153,10 @@ const writes = {
   claim_supplement: { roles: [], requiresActive: true, fn: claimSupplement },
   set_account:      { roles: [], fn: setAccount },
   import_posts:     { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at) },
-  record_search:    { roles: [], fn: (db, args, id, at) => importPosts(db, args, id, at, { freshSearch: true }) },
+  record_search:    { roles: [], requiresActive: true, fn: (db, args, id, at) => {
+    requireValue(settings(db).accountId === args.accountId, 'account_changed');
+    return importPosts(db, args, id, at, { freshSearch: true });
+  } },
   review_lead:      { roles: cmo, requiresActive: true, fn: reviewLead },
   create_draft:     { roles: cmo, requiresActive: true, fn: createAssignedDraft },
   request_x_draft_revision: { roles: [], fn: requestXDraftRevision },
@@ -153,14 +166,13 @@ const writes = {
     return editDraft(db, { draftId: args.draftId, expectedVersion: args.expectedVersion, reason: 'Attach reviewed image' },
       id, at, false, actor.origin, actor.reviewedImage);
   } },
-  record_reply_review: { roles: cmo, requiresActive: true, fn: recordReviewedReply },
+  record_reply_review: { roles: [], requiresActive: true, fn: recordReviewedReply },
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => editDraft(db, args, id, at, false, actor.origin) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
   pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },
   resume:           { roles: [], fn: (db, args, id, at) => setPause(db, args, id, at, false) },
   publish_due:      { roles: [], fn: checkPublication },
-  record_manual_receipt: { roles: [], fn: recordManualReceipt },
   reconcile_publication: { roles: [], fn: reconcilePublication },
   start_run:        { roles: cmo, requiresActive: true, fn: startRun },
   finish_run:       { roles: cmo, fn: (db, args, id, at, actor) => finishRun(db, args, id, at, actor.role === 'operator') },

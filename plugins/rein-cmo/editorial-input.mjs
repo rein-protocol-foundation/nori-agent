@@ -1,3 +1,4 @@
+import { isReviewer } from './reply-review.mjs';
 import { requireValue, text } from './state.mjs';
 import { savedCount, xDraftRequest } from './x-draft-request.mjs';
 
@@ -31,6 +32,10 @@ export function requestInput(db, args, actor) {
   const remaining = request?.draftCount > 1 && savedCount(db, request) < request.draftCount;
   requireValue(drafts.length <= 1 || remaining, 'multiple_drafts_require_editor');
   const target = drafts.length === 1 ? drafts[0] : null;
+  if (target) {
+    const next = db.prepare('SELECT actor FROM draft_versions WHERE draftId=? AND version=?').get(target.draftId, target.version + 1);
+    if (isReviewer(next?.actor)) target.version++;
+  }
   db.exec(schema);
   db.prepare('INSERT INTO editorial_inputs(rootRunId,askingRunId,question,draftId,draftVersion) VALUES(?,?,?,?,?)')
     .run(root, id, question, target?.draftId ?? null, target?.version ?? null);

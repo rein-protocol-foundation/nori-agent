@@ -11,8 +11,6 @@ const USAGE = `Usage: node scripts/cmo-editor-terminal.mjs [options] <command>
   whoami
   search <query> [--since YYYY-MM-DD]
   tweet <post-id-or-url>
-  publish <draft-id> <version>
-  manual-receipt <draft-id> <version> <public-url>
   readback <publication-id> [public-url]
   measure <post-id> <24h|7d>
 
@@ -43,21 +41,6 @@ function print(value) {
 function visible(value) {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, char =>
     char === '\n' ? char : `\\u{${char.codePointAt(0).toString(16)}}`);
-}
-
-function draftVersion(run, [id, version]) {
-  requireValue(/^[1-9]\d*$/.test(version) && Number.isSafeInteger(Number(version)), 'invalid_version');
-  const draft = run('get_draft', { draftId: id });
-  requireValue(draft.version === Number(version), 'version_conflict');
-  return draft;
-}
-
-function showDraft(draft, accountId) {
-  console.log(`X account ID ${accountId} · Draft ${visible(draft.id)} · Version ${draft.version}`);
-  console.log(`Public source ${visible(draft.sourceUrl)}`);
-  if (draft.parentPostId) console.log(`Parent https://x.com/i/web/status/${draft.parentPostId}`);
-  if (draft.title) console.log(`Article title ${visible(draft.title)}`);
-  console.log(`──── Full draft ────\n${visible(draft.body)}\n──── End draft ────`);
 }
 
 function publicCounts(post) {
@@ -91,7 +74,7 @@ export async function main({ timeoutMs } = {}) {
   });
   if (values.help) { console.log(USAGE); return; }
   const [command, ...args] = positionals;
-  const arity = { whoami: [0], search: [1], tweet: [1], publish: [2], 'manual-receipt': [3], readback: [1, 2], measure: [2] };
+  const arity = { whoami: [0], search: [1], tweet: [1], readback: [1, 2], measure: [2] };
   requireValue(Object.hasOwn(arity, command) && arity[command].includes(args.length)
     && (values.since == null || command === 'search'), 'invalid_command', USAGE);
   requireValue(process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY, 'interactive_terminal_required',
@@ -151,8 +134,7 @@ export async function main({ timeoutMs } = {}) {
   function forPublication(draft, accountId) {
     return createPublicationCoordinator(db, {
       identify: () => identify(accountId),
-      publishOriginal: intent => twitter.post(intent.body),
-      readPost: async postId => receiptProof(await twitter.tweet(postId), draft.body),
+      readPost: async postId => receiptProof(await twitter.tweet(postId), draft.body, Boolean(draft.image)),
     }, { autoReadback: false });
   }
 
@@ -181,45 +163,6 @@ export async function main({ timeoutMs } = {}) {
       print({ postId, authorId: post.author.id, body: post.text, parentPostId: post.inReplyToStatusId ?? null,
         quotedPostId: post.quotedTweet?.id ?? null, quotedBody: post.quotedTweet?.text ?? null,
         publishedAt: post.createdAtISO, ...publicCounts(post) });
-    } else if (command === 'publish') {
-      const draft = draftVersion(run, args);
-      requireValue(draft.kind === 'original', 'wrong_publication_path');
-      const accountId = configuredAccount();
-      const input = { draftId: draft.id, expectedVersion: draft.version, expectedAccountId: accountId };
-      const preflight = run('publish_due', input);
-      if (preflight.status !== 'connection_pending') { showResult(preflight); return; }
-      await confirm(`Check the X session against account ${accountId}.`, 'CHECK');
-      await identify(accountId);
-      showDraft(draft, accountId);
-      await confirm('Confirm this exact original post in the verified X account.',
-        `PUBLISH ${draft.version} ${accountId}`);
-      const adapter = forPublication(draft, accountId);
-      const result = await adapter.publish(input, actor);
-      pauseForFailure(result.errorCode);
-      if (!result.postId || result.status !== 'reconcile_pending') { showResult(result); return; }
-      // Expose the saved post ID before asking whether to run a separate network read.
-      print(result);
-      try {
-        await confirm(`Read back X post ${result.postId} (account ${accountId}).`, `READ ${result.postId}`);
-      } catch (error) {
-        if (error.code !== 'cancelled') throw error;
-        console.log('Readback deferred. The publication remains in the queue for reconciliation.');
-        return;
-      }
-      await identify(accountId);
-      const observed = await adapter.readback(result.publicationId, actor);
-      pauseForFailure(observed.errorCode);
-      showResult(observed);
-    } else if (command === 'manual-receipt') {
-      const draft = draftVersion(run, args);
-      requireValue(draft.kind === 'trend_reply' && draft.approvedVersion === draft.version, 'editorial_review');
-      const postId = extractPostId(args[2], { urlRequired: true });
-      const accountId = configuredAccount();
-      showDraft(draft, accountId);
-      const post = await checkedRead(postId, accountId);
-      requireValue(post.author.id === accountId, 'receipt_mismatch');
-      print(run('record_manual_receipt', { draftId: draft.id, expectedVersion: draft.version,
-        proof: receiptProof(post, draft.body), reason: 'Editor verified the manually posted reply through twitter-cli' }));
     } else if (command === 'readback') {
       const publication = run('get_publication', { publicationId: args[0] });
       requireValue(publication.state === 'reconcile_pending', 'publication_not_pending');
@@ -237,7 +180,7 @@ export async function main({ timeoutMs } = {}) {
       } else {
         const post = await checkedRead(postId, publication.accountId);
         print(run('reconcile_publication', { publicationId: publication.id, outcome: 'published',
-          proof: receiptProof(post, draft.body), reason: 'Editor located the post and verified it through twitter-cli' }));
+          proof: receiptProof(post, draft.body, Boolean(draft.image)), reason: 'Editor located the post and verified it through twitter-cli' }));
       }
     } else if (command === 'measure') {
       const postId = digitalId(args[0], 'post ID');

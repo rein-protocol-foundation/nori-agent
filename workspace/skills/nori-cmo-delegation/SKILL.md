@@ -16,7 +16,7 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 - If a delegation fails, report its outcome and only the drafts saved for that assignment.
   Never substitute a queue lookup for missing drafts. Leave the next attempt to the requester.
 - For a pending thread return, acknowledge once and end the turn.
-- The account owner approves every edition before an attended human editor publishes it, except trend replies that pass the host's AI review.
+- Nori publishes approved X posts and replies automatically through twitter-cli. The independent reviewer rewrites both and approves replies. The owner approves final originals. Report publication only from verified receipts.
 - Include the requested order and `draftCount` in one delegation. Use `x_draft` for profile bios too.
   Count a whole thread or Article as one draft. Preserve the order of thread posts and Article titles.
 - Reply with every saved body in order, preserving credits. Separate bios, ranked alternatives,

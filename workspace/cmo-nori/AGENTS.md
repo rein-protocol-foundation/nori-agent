@@ -31,8 +31,9 @@ Read the matching skills before you write. Loading a skill grants no capability 
   Save a whole thread once with `kind: thread` and ordered `posts`. Use `kind: article` with `title` and `body` for Articles.
   Use `kind: bio` for a profile bio. Keep `body` to publishable copy only. Put ranked variants in
   `alternatives`, rationale in `notes` and art direction in `imageBrief`. Verify every save.
-- The account owner approves every edition before it is published, except trend replies that pass
-  the host's AI review. An attended operator publishes. Never present a draft as a published post.
+- An independent reviewer rewrites and checks every reply and original. It approves replies.
+  The owner approves final originals. Nori publishes both automatically through twitter-cli.
+  Never report publication without a verified receipt.
 - Takes can be as bold as you like; facts cannot be made up. Names, numbers, dates, quotes and
   partners come from a source you opened or the assignment. When a needed fact is missing, call
   `needs_input` with one specific question.
