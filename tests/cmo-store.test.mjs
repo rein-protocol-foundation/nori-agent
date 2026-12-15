@@ -1,3 +1,4 @@
+import { review } from './cmo-review-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -38,7 +39,7 @@ function ready(act) {
 }
 
 function original(act, overrides = {}) {
-  const draft = act('create_draft', { kind: 'original', ...draftArgs, ...overrides }, CMO);
+  const draft = review(act, act('create_draft', { kind: 'original', ...draftArgs, ...overrides }, CMO));
   const request = { draftId: draft.id, expectedVersion: draft.version };
   act('approve_draft', { ...request, reason: 'Approved exact original' });
   return { draft, request };
@@ -102,6 +103,7 @@ test('twitter-cli v1 import preserves large IDs, missing context, cursor and pro
 
 test('a fresh attended search advances coverage even when posts repeat or remain empty', t => {
   const { act, at } = fixture(t);
+  ready(act);
   for (const [source, data] of [['empty search', []], ['unchanged search', [importedPost()]]]) {
     const request = { accountId: ACCOUNT, source, envelope: batch(data, null) };
     at(MONDAY);
@@ -124,7 +126,7 @@ test('offline status reports the bound account’s most recent batch and preserv
   assert.equal(act('status').lastScanAt, null);
   act('pause', { reason: 'authentication_failed' });
   const status = act('status');
-  assert.equal(status.connection, 'attended_access');
+  assert.equal(status.connection, 'account_bound');
   assert.equal(status.sessionCheck, 'not_performed');
   assert.equal(status.pauseReason, 'authentication_failed');
 });
@@ -165,7 +167,7 @@ test('editorial approval follows the draft version and ordinary callers cannot i
   assert.throws(() => act('correct_draft', { ...request, kind: 'trend_reply', reason: 'Preserve the original' }, SUPERVISOR),
     { code: 'immutable_draft_origin' });
   const edited = act('correct_draft', { ...request, reason: 'Clarify evidence', body: 'Revised draft' }, SUPERVISOR);
-  assert.equal(edited.version, 2);
+  assert.equal(edited.version, 3);
   assert.equal(edited.status, 'editorial_review');
   assert.throws(() => act('publish_due', request), { code: 'version_conflict' });
   assert.throws(() => act('correct_draft', request, CMO), { code: 'forbidden' });
@@ -185,26 +187,30 @@ test('an editorial revision preserves sensitive review and records the editing a
   assert.deepEqual([audit.actor, audit.action, audit.version], [CMO.id, 'update_draft', 2]);
 });
 
-test('manual replies require proof of the exact parent, account and edition and preserve unknown metrics', t => {
+test('automatic replies require proof of the exact parent, account and edition and preserve unknown metrics', async t => {
   const { act, path, at, now } = fixture(t);
   ready(act);
   act('import_posts', { accountId: ACCOUNT, source: 'watchlist', envelope: batch([importedPost()]) });
   act('review_lead', { accountId: ACCOUNT, postId: POST, projectUrl: SOURCE, projectEvidence: 'Same project' }, CMO);
   const draft = act('create_draft', { ...draftArgs, kind: 'trend_reply', accountId: ACCOUNT, parentPostId: POST }, CMO);
   const request = { draftId: draft.id, expectedVersion: 1 };
-  assert.equal(act('approve_draft', { ...request, reason: 'Approved exact reply' }).status, 'manual_publish');
-  assert.throws(() => act('publish_due', request), { code: 'wrong_publication_path' });
-  assert.equal(act('get_draft', request).platform, 'x');
+  assert.throws(() => act('approve_draft', { ...request, reason: 'Bypass' }), { code: 'independent_review_required' });
+  request.expectedVersion = review(act, draft).version;
   const proof = { postId: REPLY, authorId: ACCOUNT, parentPostId: POST, body: draft.body, publishedAt: MONDAY };
-  const receipt = { ...request, reason: 'Read back the manually posted reply', proof };
-  assert.throws(() => act('record_manual_receipt', { ...receipt, proof: { ...proof, parentPostId: QUOTE } }),
-    { code: 'receipt_mismatch' });
-  assert.throws(() => act('record_manual_receipt', { ...receipt, proof: { ...proof, authorId: AUTHOR } }),
-    { code: 'account_mismatch' });
-  assert.throws(() => act('record_manual_receipt', { ...receipt, proof: { ...proof, body: 'Different body' } }),
-    { code: 'receipt_mismatch' });
-  assert.equal(act('record_manual_receipt', receipt).status, 'published');
-  assert.equal(act('record_manual_receipt', receipt).status, 'published');
+  let observed = { ...proof, parentPostId: QUOTE };
+  const coordinator = createPublicationCoordinator(path, {
+    identify: () => ACCOUNT, send: () => ({ status: 'accepted', postId: REPLY }), readPost: () => observed,
+  }, { now });
+  const pending = await coordinator.publish(request, HOST);
+  assert.equal(pending.errorCode, 'receipt_mismatch');
+  observed = { ...proof, authorId: AUTHOR };
+  assert.equal((await coordinator.readback(pending.publicationId, HOST)).errorCode, 'account_mismatch');
+  act('resume', { reason: 'Restored identity' });
+  observed = { ...proof, body: 'Different body' };
+  assert.equal((await coordinator.readback(pending.publicationId, HOST)).errorCode, 'receipt_mismatch');
+  observed = proof;
+  assert.equal((await coordinator.readback(pending.publicationId, HOST)).status, 'published');
+  assert.equal((await coordinator.publish(request, HOST)).status, 'published');
   assert.throws(() => act('record_metric', { postId: REPLY, window: '24h' }), { code: 'metric_not_due' });
   at('2026-12-08T20:01:00.000Z');
   assert.equal(act('status').dueMetrics[0].window, '24h');
@@ -256,11 +262,11 @@ function childRequest(path, request, log, postId, mode) {
     import { appendFileSync } from 'node:fs';
     import { createPublicationCoordinator } from './plugins/rein-cmo/store.mjs';
     const [path, serialized, log, postId, mode] = process.argv.slice(1);
-    const options = { now: () => new Date('${MONDAY}') };
+    const options = { now: () => new Date(Date.parse('${MONDAY}') + (postId === '${POST}' ? 3600000 : 0)) };
     let sent;
     const coordinator = createPublicationCoordinator(path, {
       async identify() { return '${ACCOUNT}'; },
-      async publishOriginal(intent) {
+      async send(intent) {
         appendFileSync(log, intent.id + '\\n');
         if (mode === 'crash') process.exit(55);
         sent = intent;
@@ -313,7 +319,7 @@ test('pause wins before a claim, and accepted posts with failed readback stay pr
       if (paused) act('pause', { reason: 'Pause during identity check' }, SUPERVISOR);
       return ACCOUNT;
     },
-    async publishOriginal() { calls += 1; return { status: 'accepted', postId: POST }; },
+    async send() { calls += 1; return { status: 'accepted', postId: POST }; },
     async readPost() {
       return { postId: POST, authorId: ACCOUNT, body: verified ? draft.body : 'Edited elsewhere', publishedAt: MONDAY };
     },
@@ -332,7 +338,7 @@ test('pause wins before a claim, and accepted posts with failed readback stay pr
   assert.equal(calls, 1);
 });
 
-test('three original publications consume the Los Angeles weekly allowance and mismatch pauses the account', async t => {
+test('three original publications consume the Los Angeles daily allowance and mismatch pauses the account', async t => {
   const { act, path, at, now } = fixture(t);
   ready(act);
   let account = AUTHOR;
@@ -340,7 +346,7 @@ test('three original publications consume the Los Angeles weekly allowance and m
   let count = 0;
   const coordinator = createPublicationCoordinator(path, {
     async identify() { return account; },
-    async publishOriginal(intent) { sent = intent; count += 1; return { status: 'accepted', postId: String(800 + count) }; },
+    async send(intent) { sent = intent; count += 1; return { status: 'accepted', postId: String(800 + count) }; },
     async readPost(postId) { return { postId, authorId: ACCOUNT, body: sent.body, publishedAt: now().toISOString() }; },
   }, { now });
   const first = original(act);
@@ -350,12 +356,14 @@ test('three original publications consume the Los Angeles weekly allowance and m
   account = ACCOUNT;
   assert.equal((await coordinator.publish(first.request, HOST)).status, 'published');
   for (let index = 0; index < 2; index += 1) {
+    assert.equal((await coordinator.publish(original(act).request, HOST)).status, 'frequency_limited');
+    at(new Date(Date.parse(MONDAY) + (index + 1) * 3600000).toISOString());
     assert.equal((await coordinator.publish(original(act).request, HOST)).status, 'published');
   }
   const fourth = original(act);
-  at('2026-12-14T07:59:00.000Z');
+  at('2026-12-08T07:59:00.000Z');
   assert.equal((await coordinator.publish(fourth.request, HOST)).status, 'frequency_limited');
-  at('2026-12-14T08:01:00.000Z');
+  at('2026-12-08T08:01:00.000Z');
   assert.equal((await coordinator.publish(fourth.request, HOST)).status, 'published');
   assert.equal(count, 4);
 });
@@ -381,7 +389,7 @@ test('a host can confirm the previewed account and leave readback pending withou
   let readbacks = 0;
   const coordinator = createPublicationCoordinator(path, {
     async identify() { return ACCOUNT; },
-    async publishOriginal() { calls += 1; return { status: 'accepted', postId: POST }; },
+    async send() { calls += 1; return { status: 'accepted', postId: POST }; },
     async readPost() {
       readbacks += 1;
       return { postId: POST, authorId: ACCOUNT, body: draft.body, publishedAt: MONDAY };
@@ -410,9 +418,9 @@ test('a definite rejection with a retry time can retry once the window opens', a
   let attempts = 0;
   const coordinator = createPublicationCoordinator(path, {
     async identify() { return ACCOUNT; },
-    async publishOriginal() {
+    async send() {
       attempts += 1;
-      return attempts === 1 ? { status: 'rejected', errorCode: 'rate_limited', retryAt }
+      return attempts === 1 ? { status: 'rejected', errorCode: 'temporary', retryAt }
         : { status: 'accepted', postId: POST };
     },
     async readPost() { return { postId: POST, authorId: ACCOUNT, body: draft.body, publishedAt: retryAt }; },
@@ -428,7 +436,7 @@ test('a definite rejection with a retry time can retry once the window opens', a
 });
 
 test('host CLI verifies public receipts through the editor terminal', () => {
-  for (const action of ['record_manual_receipt', 'reconcile_publication']) {
+  for (const action of ['reconcile_publication']) {
     const result = spawnSync(process.execPath, ['scripts/cmo-nori.mjs', '--db', '/unused.sqlite', action, '--input', '-'], {
       input: JSON.stringify({outcome: 'published'}), encoding: 'utf8',
     });
@@ -456,18 +464,20 @@ test('every draft targets X, legacy platform-pending editions need no platform c
   let sends = 0;
   const coordinator = createPublicationCoordinator(path, {
     async identify() { return ACCOUNT; },
-    async publishOriginal() { sends += 1; return { status: 'accepted', postId: POST }; },
+    async send() { sends += 1; return { status: 'accepted', postId: POST }; },
     async readPost() { return { postId: POST, authorId: ACCOUNT, body: draft.body, publishedAt: MONDAY }; },
   }, { now });
   // Owner approval remains the publication gate.
   assert.equal((await coordinator.publish(request, HOST)).status, 'editorial_review');
   assert.equal(sends, 0);
   assert.equal(act('get_draft', request).platform, 'x');
+  assert.throws(() => act('approve_draft', { ...request, reason: 'No review' }), { code: 'independent_review_required' });
+  request.expectedVersion = review(act, draft).version;
   assert.equal(act('approve_draft', { ...request, reason: 'Owner approved the exact text' }).status, 'ready_to_publish');
   const updated = act('correct_draft', { ...request, body: 'Updated edition', reason: 'Member edit' }, SUPERVISOR);
   assert.equal(updated.approvedVersion, null);
   assert.equal(updated.status, 'editorial_review');
-  const version2 = { ...request, expectedVersion: 2 };
+  const version2 = { ...request, expectedVersion: updated.version };
   assert.equal((await coordinator.publish(version2, HOST)).status, 'editorial_review');
   assert.equal(sends, 0);
   assert.equal(act('draft_history', request).versions.some(row => Object.hasOwn(row, 'platformAttested')), false);
@@ -486,7 +496,7 @@ test('a delegated X draft and its correction save directly to the X queue', t =>
   start('brief');
   const saved = stage('brief');
   assert.equal(saved.platform, 'x');
-  assert.equal(act('approve_draft', { draftId: saved.id, expectedVersion: 1, reason: 'Content approved' }).status, 'ready_to_publish');
+  assert.equal(act('approve_draft', { draftId: saved.id, expectedVersion: review(act, saved).version, reason: 'Content approved' }).status, 'ready_to_publish');
   start('ambiguous');
   act('finish_run', { runId: 'ambiguous', outcome: 'success' }, submitter);
   assert.equal(act('request_x_draft_revision', { runId: 'ambiguous', correctionRunId: 'ambiguous-correct' }), true);
@@ -524,7 +534,36 @@ test('Article and thread validation survives edits and keeps both out of single-
       assert.equal(update({ posts: ['New', 'Order'] }).body, 'New\n\nOrder');
     }
     request.expectedVersion = 2;
-    assert.equal(act('approve_draft', request).status, 'manual_publish');
+    assert.equal(act('approve_draft', request).status, 'format_pending');
     assert.throws(() => act('publish_due', request), { code: 'wrong_publication_path' });
   }
+});
+
+test('replies have separate spacing and a daily ceiling, with at most one send per parent', async t => {
+  const { act, path, now, at } = fixture(t);
+  ready(act);
+  let sent;
+  let count = 0;
+  const coordinator = createPublicationCoordinator(path, {
+    identify: () => ACCOUNT,
+    send(intent) { sent = intent; return { status: 'accepted', postId: String(500 + ++count) }; },
+    readPost(postId) { return { postId, authorId: ACCOUNT, body: sent.body, parentPostId: sent.parentPostId, publishedAt: now().toISOString() }; },
+  }, { now });
+  function replyTo(id) {
+    const postId = String(id);
+    act('import_posts', { accountId: ACCOUNT, source: 'topic', envelope: batch([{ ...importedPost(), id: postId }]) });
+    act('review_lead', { accountId: ACCOUNT, postId, projectUrl: SOURCE, projectEvidence: 'Same project' }, CMO);
+    const draft = review(act, act('create_draft', { ...draftArgs, kind: 'trend_reply', accountId: ACCOUNT, parentPostId: postId }, CMO));
+    return coordinator.publish({ draftId: draft.id, expectedVersion: draft.version }, HOST);
+  }
+  assert.equal((await coordinator.publish(original(act).request, HOST)).status, 'published');
+  assert.equal((await replyTo(100)).status, 'published');
+  assert.equal((await replyTo(101)).status, 'frequency_limited');
+  for (let i = 1; i <= 20; i++) {
+    at(new Date(Date.parse(MONDAY) + i * 1800000).toISOString());
+    assert.equal((await replyTo(100 + i)).status, i < 20 ? 'published' : 'frequency_limited');
+  }
+  at('2026-12-08T08:01:00.000Z');
+  assert.equal((await replyTo(100)).status, 'frequency_limited');
+  assert.equal((await replyTo(120)).status, 'published');
 });

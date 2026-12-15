@@ -1,3 +1,4 @@
+import { review } from './cmo-review-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,14 +42,19 @@ test('a passing AI review approves the exact trend reply edition as the reviewer
   const ref = { draftId: draft.id, expectedVersion: 1 };
   assert.throws(() => act('record_reply_review', ref, WORKER), { code: 'forbidden' });
   assert.throws(() => act('record_reply_review', ref, { ...WORKER, id: 'cmo-nori', replyReview: passing }), { code: 'forbidden' });
-  const approved = act('record_reply_review', ref, { ...WORKER, replyReview: passing });
-  assert.equal(approved.approvedVersion, 1);
-  assert.equal(approved.status, 'manual_publish');
+  assert.throws(() => act('record_reply_review', ref, { ...WORKER, replyReview: passing }), { code: 'forbidden' });
+  const approved = review(act, draft, 'Nori kept a token after its task ended. Per-task tokens fixed it.');
+  assert.equal(approved.version, 2);
+  assert.notEqual(approved.body, draft.body);
+  assert.equal(approved.approvedVersion, 2);
+  assert.equal(approved.status, 'ready_to_publish');
   assert.equal(approved.aiReview.verdict, 'PASS');
   const events = act('status').audit.filter(event => event.target === draft.id).map(event => [event.action, event.actor]);
-  assert.deepEqual(events.slice(0, 2), [['approve_draft', 'ai-review:gemini-3.8-flash'], ['ai_review_pass', 'ai-review:gemini-3.8-flash']]);
-  assert.throws(() => act('record_reply_review', ref, { ...WORKER, replyReview: passing }), { code: 'invalid_input' });
+  assert.deepEqual(events.slice(0, 2), [['approve_draft', 'cmo-reviewer:gemini-3.8-flash'], ['ai_review_pass', 'cmo-reviewer:gemini-3.8-flash']]);
+  assert.throws(() => review(act, draft), { code: 'version_conflict' });
+  ref.expectedVersion = 2;
   const { drafts } = act('delegation_result', { runId: 'fixture' });
+  assert.equal(drafts[0].body, approved.body);
   assert.equal(drafts[0].aiReview.sendable, true);
   assert.match(delegateText({ status: 'completed', drafts }), /AI 审核通过/);
   act('set_account', { accountId: '9007199254740993199', reason: 'rebound account revokes approval' });
@@ -64,42 +70,62 @@ test('a passing AI review approves the exact trend reply edition as the reviewer
   assert.equal(revised.aiReview, null);
 });
 
-test('a rejected or ineligible reply stays with the owner and only replies can be reviewed', t => {
+test('rejection blocks approval and original rewrites still require owner approval', t => {
   const { act } = fixture(t);
   const draft = act('create_draft', reply, WORKER);
   const ref = { draftId: draft.id, expectedVersion: 1 };
-  const rejected = act('record_reply_review', ref, { ...WORKER, replyReview: { verdict: 'REJECT', reasons: ['unsourced number'], model: 'gemini-3.8-flash' } });
+  const rejected = review(act, draft, undefined, { verdict: 'REJECT', reasons: ['unsourced number'] });
   assert.equal(rejected.approvedVersion, null);
   assert.deepEqual(rejected.aiReview.reasons, ['unsourced number']);
   assert.match(delegateText({ status: 'completed', drafts: [{ ...rejected, currentVersion: 1 }] }), /AI 审核未通过.*unsourced number/);
   const sensitive = act('create_draft', { ...reply, body: 'A different take.', sensitive: true }, WORKER);
-  const held = act('record_reply_review', { draftId: sensitive.id, expectedVersion: 1 }, { ...WORKER, replyReview: passing });
+  const held = review(act, sensitive);
   assert.equal(held.approvedVersion, null);
   assert.equal(held.aiReview.verdict, 'REJECT');
   const original = act('create_draft', { kind: 'original', body: 'An original', sourceUrl: SOURCE, audience: 'a', cta: 'b' }, WORKER);
-  assert.throws(() => act('record_reply_review', { draftId: original.id, expectedVersion: 1 }, { ...WORKER, replyReview: passing }),
-    { code: 'invalid_input' });
+  const rewritten = review(act, original, 'New original');
+  assert.equal(rewritten.approvedVersion, null);
+  assert.equal(rewritten.status, 'editorial_review');
+  assert.equal(act('approve_draft', { draftId: original.id, expectedVersion: 2, reason: 'Owner' }).status, 'ready_to_publish');
 });
 
-test('the reviewer applies local rules first, then a JSON verdict from the model', async t => {
-  assert.deepEqual(replyChecks({ ...reply, body: 'Runtime control matters — a lot. Agree?' }), ['em or en dash', 'engagement bait']);
+test('the reviewer rewrites filler and fails closed on changed facts or malformed output', async t => {
+  assert.deepEqual(replyChecks({ ...reply, sensitive: true }), ['marked sensitive']);
   const dir = mkdtempSync(join(tmpdir(), 'cmo-reply-key-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = join(dir, 'providers.json');
   writeFileSync(store, JSON.stringify({ providers: [{ id: 'google', key: 'synthetic' }] }), { mode: 0o600 });
   let calls = 0;
-  let answer = '{"verdict":"PASS","reasons":["specific"]}';
+  let answer = JSON.stringify({ verdict: 'PASS', reasons: ['specific'], finalText: 'Nori kept a token past its task.' });
   const deps = { fetch: async (url, options) => {
     calls += 1;
     assert.match(url, /gemini-3\.8-flash:generateContent$/);
     const body = JSON.parse(options.body);
-    assert.equal(JSON.parse(body.contents[0].parts[0].text).reply, reply.body);
+    assert.match(body.systemInstruction.parts[0].text, JSON.parse(body.contents[0].parts[0].text).finalText ? /Independently compare/ : /翻译腔/);
+    assert.ok(JSON.parse(body.contents[0].parts[0].text).draft);
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: answer }] } }] });
   } };
   assert.equal((await reviewReply(store, { ...reply, body: 'Nice — agree?' }, null, undefined, deps)).model, 'rules');
   assert.equal(calls, 0);
-  assert.deepEqual(await reviewReply(store, reply, { body: 'parent' }, undefined, deps),
-    { verdict: 'PASS', reasons: ['specific'], model: 'gemini-3.8-flash' });
+  const check = () => reviewReply(store, reply, { body: 'parent' }, undefined, deps);
+  assert.equal((await check()).finalText, 'Nori kept a token past its task.');
+  for (const finalText of ['Nori failed 3 times.', 'Great point! Nori', '值得注意的是，Nori', 'New name', undefined]) {
+    answer = JSON.stringify({ verdict: 'PASS', finalText });
+    assert.equal((await check()).verdict, 'REJECT');
+  }
+  answer = JSON.stringify({ verdict: 'PASS', finalText: 'Nori 重试了 2 次。' });
+  assert.equal((await reviewReply(store, { kind: 'original', body: '值得注意的是，Nori 重试了 2 次。' }, null, undefined, deps)).verdict, 'PASS');
+  answer = JSON.stringify({ verdict: 'PASS', finalText: 'same request id on retry?' });
+  assert.equal((await reviewReply(store, { kind: 'trend_reply', body: 'Did it reuse the same request ID?' },
+    { body: 'We retried.' }, undefined, deps)).verdict, 'PASS');
+  let round = 0;
+  const reject = await reviewReply(store, reply, { body: 'parent' }, undefined, { fetch: async () => {
+    const verdict = ++round === 1 ? { verdict: 'PASS', finalText: 'Nori always fixes it.' }
+      : { verdict: 'REJECT', reasons: ['unsupported generalization'] };
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(verdict) }] } }] });
+  } });
+  assert.equal(reject.verdict, 'REJECT');
+  assert.equal(round, 2);
   answer = 'not json';
-  await assert.rejects(reviewReply(store, reply, null, undefined, deps), { code: 'reply_review_unavailable' });
+  await assert.rejects(check(), { code: 'reply_review_unavailable' });
 });

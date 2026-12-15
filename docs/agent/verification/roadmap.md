@@ -2,6 +2,8 @@
 
 R28 · December 14, 2026 (PST). Codex found incomplete event delivery. Verify the plan and five unscheduled drafts together after deployment.
 
+R28 · December 14, 2026 (PST). Codex implemented independent voice and evidence review, scheduled X collection and automatic publishing. Production acceptance awaits deployment, restored X authentication and the first authorized receipt.
+
 R28 · December 14, 2026 (PST). The owner selected an existing non-Google writing route and local Codex artwork. Cross-host generation and review passed. The one authorized Slack retest remains pending.
 
 R28 · December 14, 2026 (PST). Codex verified deployment of #436. Live illustration acceptance is blocked by the provider spending cap. A follow-up prevents a failed assignment from returning unrelated queue entries.

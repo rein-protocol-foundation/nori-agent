@@ -27,6 +27,8 @@
         "minLength": 1
       },
       "codexImageSocket": { "type": "string", "minLength": 1 },
+      "reviewModel": { "type": "string", "enum": ["gemini-3.8-flash", "qwen3.8-flash"] },
+      "reviewProviderStore": { "type": "string", "minLength": 1 },
       "imageProviderStore": { "type": "string", "minLength": 1 },
       "returnTimeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "default": 10 },
       "cronBindingsPath": {

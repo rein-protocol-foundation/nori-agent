@@ -47,10 +47,10 @@ once leads are flowing.
 - Reply in the first 15 to 30 minutes. Add a fact, a counterpoint or a lived example from running
   Nori. One idea per reply. No pitch for Rein unless the post asks for tools or examples.
 - Save each reply as `kind: trend_reply` against its imported lead.
-- **AI review lane (owner rule, 2026-12-14):** every trend reply gets an independent AI review on
-  save. A pass approves that exact edition so the editor can send it without waiting for the owner.
-  A rejection comes back with reasons: fix the reply once with `update_draft` (which reviews it
-  again) or leave it for the owner. Originals, threads, Articles and bio still wait for the owner.
+- An independent reviewer checks facts and rewrites each saved reply or original in natural
+  social language. Include concrete evidence in notes. Nori publishes the passing reply version
+  automatically through twitter-cli. Fix a rejection once with `update_draft` for fresh review.
+  The owner approves the final original before Nori publishes it. Never self-approve.
 - The review rejects unsourced third-party facts, misreading the parent, attacks on people,
   partisan politics, victims used for promotion, engagement bait, empty agreement, AI tells
   (including em dashes) and security-sensitive specifics. Write to pass it the first time.

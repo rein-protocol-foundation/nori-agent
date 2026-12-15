@@ -23,7 +23,9 @@ test('X is the only platform and owner approval stays in the CMO instructions', 
   const flat = text => text.replace(/\s+/g, ' ');
   assert.match(flat(agents), /Never ask which platform a draft is for/);
   assert.match(flat(agents), /only X is supported for now/);
-  assert.match(flat(agents), /The account owner approves every edition before it is published/);
+  assert.match(flat(agents), /independent reviewer rewrites and checks every reply and original/);
+  assert.match(flat(agents), /owner approves final originals.*publishes both automatically through twitter-cli/);
+  assert.match(read('AGENTS.md'), /CMO Nori publishes approved X posts and replies through twitter-cli/);
   const editorial = flat(read('workspace/skills/cmo-editorial/SKILL.md'));
   assert.doesNotMatch(editorial, /confirm where it will be published|named platform other than X give the copy/);
   const delegation = flat(read('workspace/skills/nori-cmo-delegation/SKILL.md'));
