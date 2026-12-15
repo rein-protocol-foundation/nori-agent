@@ -4,6 +4,7 @@ import { draftCredits } from './attribution.mjs';
 import { randomUUID } from 'node:crypto';
 import { getLead } from './leads.mjs';
 import { PLATFORM } from './platform-intent.mjs';
+import { replyReview } from './reply-review.mjs';
 import { audit, count, digitalId, HOUR, httpsUrl, requireValue, text, timestamp } from './state.mjs';
 
 export function settings(db) {
@@ -97,7 +98,8 @@ export function viewDraft(db, id, at) {
   const publication = lastPublication(db, id);
   const state = publicationEligibility(db, draft, at);
   return {
-    ...draft, credits: draftCredits(db, id), status: state === 'connection_pending' ? 'account_not_bound' : state,
+    ...draft, credits: draftCredits(db, id),
+    ...(draft.kind === 'trend_reply' ? { aiReview: replyReview(db, id, draft.version) } : {}), status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,
     publication: publication ? {
       id: publication.id, state: publication.state, accountId: publication.accountId,
@@ -158,11 +160,13 @@ export function editDraft(db, args, actor, at, correction = false, origin, revie
   return viewDraft(db, draft.id, at);
 }
 
+export const APPROVABLE = Object.freeze(['ready_to_publish', 'scheduled', 'manual_publish', 'profile_copy', 'connection_pending', 'paused']);
+
 export function approveDraft(db, args, actor, at) {
   const draft = expectedDraft(db, args);
   const reason = text(args.reason, 'reason');
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
-  requireValue(['ready_to_publish', 'scheduled', 'manual_publish', 'profile_copy', 'connection_pending', 'paused'].includes(state),
+  requireValue(APPROVABLE.includes(state),
     state, 'Draft is ineligible for approval');
   if (draft.image) readImage(db, draft);
   db.prepare('UPDATE drafts SET approvedVersion = ?, updatedAt = ? WHERE id = ?').run(draft.version, at, draft.id);

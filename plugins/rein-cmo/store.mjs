@@ -2,11 +2,12 @@ import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requ
 import { draftCredits, routeUsage } from './attribution.mjs';
 import { assignmentAuthors, markCorrectionUnconfirmed, requestXDraftRevision, savedCount, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { approveDraft, createDraft, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
+import { APPROVABLE, approveDraft, createDraft, expectedDraft, publicationEligibility, draftHistory, editDraft, getDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication, recordManualReceipt } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
 import { requireValue, text, transaction, withStore } from './state.mjs';
+import { recordReplyReview, replyReview } from './reply-review.mjs';
 
 export { createPublicationCoordinator } from './publication.mjs';
 
@@ -80,6 +81,7 @@ const reads = {
     const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
       const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } = JSON.parse(edition);
       return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, ...(image ? { image, sourceUrl } : {}), credits: draftCredits(db, id),
+        ...(kind === 'trend_reply' ? { aiReview: replyReview(db, id, version) } : {}),
         platform: getDraft(db, id).platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
@@ -118,6 +120,20 @@ function createAssignedDraft(db, args, actor, at, principal) {
   return draft;
 }
 
+// The host runs the model review outside the transaction and passes its verdict here
+// on the worker's actor, so the model never holds approval authority itself.
+function recordReviewedReply(db, args, id, at, actor) {
+  requireValue(id.startsWith('cmo-run:') && actor.replyReview, 'forbidden');
+  const draft = expectedDraft(db, args);
+  requireValue(draft.kind === 'trend_reply' && draft.approvedVersion == null, 'invalid_input', 'Only an unapproved trend reply takes an AI review');
+  let review = actor.replyReview;
+  const state = publicationEligibility(db, draft, at, { requireApproval: false });
+  if (review.verdict === 'PASS' && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [`not approvable: ${state}`] };
+  const { actor: reviewer, reason } = recordReplyReview(db, draft, review, at);
+  if (review.verdict === 'PASS') return approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason }, reviewer, at);
+  return viewDraft(db, draft.id, at);
+}
+
 const writes = {
   needs_input: { roles: cmo, requiresActive: true, fn: requestInput },
   supplement_unconfirmed: { roles: [], fn: (db, args) => db.prepare(
@@ -136,6 +152,7 @@ const writes = {
     return editDraft(db, { draftId: args.draftId, expectedVersion: args.expectedVersion, reason: 'Attach reviewed image' },
       id, at, false, actor.origin, actor.reviewedImage);
   } },
+  record_reply_review: { roles: cmo, requiresActive: true, fn: recordReviewedReply },
   update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => editDraft(db, args, id, at, false, actor.origin) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },

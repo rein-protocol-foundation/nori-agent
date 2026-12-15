@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## December 14, 2026 (PST) · CMO growth plan and AI review for trend replies
+
+Claude Opus 5.5, for the supervisor thread. The owner approved an X growth plan for Rein and decided: trend replies may be approved by AI review; no human amplifier accounts yet, partners may mention the account; CMO plans the first online event; donation channels stay closed and gift inquiries go to the Foundation's contact; no ads. This change adds the `cmo-growth-plan` skill (member funnel and endpoints, five engines, reply program, partner mentions, event plan template, giving, weekly review, red lines) and the host-side reply review: after CMO saves or revises a `trend_reply`, local rules and an independent Gemini 3.8 Flash call review it, and a pass approves that edition as `ai-review:gemini-3.8-flash`. The editor still sends replies by hand. It also stops CMO reusing the X playbook's example hooks and steers self-chosen topics to today's news or a Nori receipt. Local checks: the CMO reply-review, images, store, member-results, runtime and workspace tests passed.
+
 ## December 14, 2026 (PST) · NORI-AI-NEWS offline posters
 
 Codex replaced daily Chromium screenshots with one time-limited Pillow worker and added channel attachment checks to PR #431. Scaffold and 59 news tests passed. After the reported Mac freeze, rendering tests ran on Linux. No live send. Following hosted checks, activation requires updating the separate daily runtime and verifying the first scheduled readback. [Evidence](acceptance-evidence.md#nori-ai-news--offline-posters--december-14-2026-pst)
