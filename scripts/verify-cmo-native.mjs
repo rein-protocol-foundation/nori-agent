@@ -169,10 +169,12 @@ try {
   gateway.stdout.on('data', data => { gatewayOutput = (gatewayOutput + data).slice(-12000); });
   gateway.stderr.on('data', data => { gatewayOutput = (gatewayOutput + data).slice(-12000); });
   let ready = false;
-  for (let attempt = 0; attempt < 160 && gateway.exitCode === null; attempt++) {
+  // HTTP liveness precedes session RPC readiness on a cold gateway.
+  const readyDeadline = Date.now() + 120_000;
+  while (Date.now() < readyDeadline && gateway.exitCode === null && gateway.signalCode === null) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1000) });
-      if (response.ok) { ready = true; break; }
+      const response = await fetch(`http://127.0.0.1:${port}/readyz`, { signal: AbortSignal.timeout(1000) });
+      if (response.ok && (await response.json()).ready === true) { ready = true; break; }
     } catch { /* Gateway starting. */ }
     await delay(250);
   }

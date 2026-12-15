@@ -2,6 +2,8 @@
 
 ## R28 · December 14, 2026 (PST) · Event planning
 
+CI failed at the first session RPC after the liveness check. The native probe now waits for gateway readiness. Synthetic startup and exit cases and 35 focused tests passed. Native verification remains in CI.
+
 Codex updated the delegation and growth skills after the first live reply omitted the plan. Scaffold passed. After installing offline dependencies and running Node from a path without spaces for the editor fixtures, 96 tests passed and one was skipped. Verify hosted checks, back up and sync the private growth skill, then check one Slack run for the plan and five drafts.
 
 ## December 14, 2026 (PST) · CMO growth plan and AI review for trend replies
