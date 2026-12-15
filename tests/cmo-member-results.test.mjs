@@ -97,3 +97,17 @@ test('English member replies keep the original draft, verified credits and publi
   assert.match(delegateText({ status: 'failed', errorCode: 'draft_not_saved' }, 'en'),
     /No draft was saved.*in this thread/);
 });
+
+test('an event plan in announcement notes reaches members with all five separate posts', () => {
+  const plan = Array.from({ length: 10 }, (_, i) => (i + 1) + '. Decision ' + (i + 1)).join('\n');
+  const drafts = ['T-14', 'T-7', 'T-1', 'T-0', 'T+1'].map((stage, index) => ({
+    version: 1, currentVersion: 1, kind: 'original', body: stage + ' copy',
+    notes: index === 0 ? plan : undefined,
+  }));
+  const text = delegateText({ status: 'completed', drafts, summary: 'internal summary' });
+  assert.equal(text.split(plan).length, 2);
+  assert.ok(text.indexOf(plan) > text.indexOf(drafts[0].body));
+  assert.ok(text.indexOf(plan) < text.indexOf(drafts[1].body));
+  assert.deepEqual(text.match(/T[+-]\d+ copy/g), drafts.map(draft => draft.body));
+  assert.doesNotMatch(text, /internal summary/);
+});

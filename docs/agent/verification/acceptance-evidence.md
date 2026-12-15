@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 14, 2026 (PST) · Event planning
+
+Codex found ten sections in the CMO summary but only one saved announcement and no plan in Slack. Main requested one draft. The synthetic member reply test verifies that the first draft's notes carry the plan alongside five distinct posts. Live acceptance remains open.
+
 ## R28 · December 14, 2026 (PST) · Local artwork
 
 Codex verified the explicit supervisor regression before and after clearing the queue reply on pause. The host API-key CLI lacked image generation. The operator's local Codex produced a synthetic PNG and a separate invocation inspected it. The host received 2,839,092 bytes over a private SSH Unix socket. A short connection test confirmed 0600 mode and cleanup. Tests cover reject, ambiguous review, abort, absent endpoint, provider exclusivity, mascot reference and model preservation. No live image claim until the original Slack thread for the authorized retest contains the files.
