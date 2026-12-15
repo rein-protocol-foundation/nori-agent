@@ -49,7 +49,16 @@ test('a passing AI review approves the exact trend reply edition as the reviewer
   assert.deepEqual(events.slice(0, 2), [['approve_draft', 'ai-review:gemini-3.8-flash'], ['ai_review_pass', 'ai-review:gemini-3.8-flash']]);
   assert.throws(() => act('record_reply_review', ref, { ...WORKER, replyReview: passing }), { code: 'invalid_input' });
   const { drafts } = act('delegation_result', { runId: 'fixture' });
+  assert.equal(drafts[0].aiReview.sendable, true);
   assert.match(delegateText({ status: 'completed', drafts }), /AI 审核通过/);
+  act('set_account', { accountId: '9007199254740993199', reason: 'rebound account revokes approval' });
+  const revoked = act('get_draft', ref);
+  assert.equal(revoked.approvedVersion, null);
+  assert.deepEqual([revoked.aiReview.verdict, revoked.aiReview.sendable], ['PASS', false]);
+  const stale = act('delegation_result', { runId: 'fixture' }).drafts;
+  assert.match(delegateText({ status: 'completed', drafts: stale }), /AI 审核曾通过，但这条回复目前不能发送/);
+  assert.doesNotMatch(delegateText({ status: 'completed', drafts: stale }), /可以直接作为回复发出/);
+  act('set_account', { accountId: ACCOUNT, reason: 'restore fixture account' });
   const revised = act('update_draft', { ...ref, body: 'Scoped per-task tokens fixed it for us.', reason: 'tighter' }, WORKER);
   assert.equal(revised.approvedVersion, null);
   assert.equal(revised.aiReview, null);

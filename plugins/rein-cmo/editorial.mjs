@@ -93,13 +93,19 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   return 'ready_to_publish';
 }
 
+// A past PASS is history; only a current approval that is still eligible permits sending.
+function sendableReview(review, sendable) {
+  return review && { ...review, sendable: review.verdict === 'PASS' && sendable };
+}
+
 export function viewDraft(db, id, at) {
   const draft = getDraft(db, id);
   const publication = lastPublication(db, id);
   const state = publicationEligibility(db, draft, at);
   return {
     ...draft, credits: draftCredits(db, id),
-    ...(draft.kind === 'trend_reply' ? { aiReview: replyReview(db, id, draft.version) } : {}), status: state === 'connection_pending' ? 'account_not_bound' : state,
+    ...(draft.kind === 'trend_reply' ? { aiReview: sendableReview(replyReview(db, id, draft.version),
+      draft.approvedVersion === draft.version && state === 'manual_publish') } : {}), status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,
     publication: publication ? {
       id: publication.id, state: publication.state, accountId: publication.accountId,

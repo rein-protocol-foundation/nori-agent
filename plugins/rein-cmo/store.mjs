@@ -81,7 +81,8 @@ const reads = {
     const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
       const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } = JSON.parse(edition);
       return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, ...(image ? { image, sourceUrl } : {}), credits: draftCredits(db, id),
-        ...(kind === 'trend_reply' ? { aiReview: replyReview(db, id, version) } : {}),
+        ...(kind === 'trend_reply' ? { aiReview: version === currentVersion
+          ? viewDraft(db, id, at).aiReview : replyReview(db, id, version) } : {}),
         platform: getDraft(db, id).platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
