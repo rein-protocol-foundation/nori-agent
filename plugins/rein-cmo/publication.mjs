@@ -1,9 +1,9 @@
+import { readImage } from './images.mjs';
 import { randomUUID } from 'node:crypto';
 import { expectedDraft, getDraft, lastPublication, publicationEligibility, setPause, settings } from './editorial.mjs';
-import { audit, digitalId, httpsUrl, monday, requireValue, text, timestamp, transaction, withStore } from './state.mjs';
+import { audit, digitalId, httpsUrl, laDate, HOUR, requireValue, text, timestamp, transaction, withStore } from './state.mjs';
 
-const WEEKLY_LIMIT = 3;
-const ACCOUNT_ERRORS = new Set(['account_warning', 'account_mismatch', 'authentication_failed']);
+const ACCOUNT_ERRORS = new Set(['rate_limited', 'account_warning', 'account_mismatch', 'authentication_failed']);
 
 function insertIntent(db, draft, accountId, at) {
   const id = randomUUID();
@@ -11,7 +11,8 @@ function insertIntent(db, draft, accountId, at) {
     INSERT INTO publications (id, draftId, version, accountId, state, claimedAt, updatedAt)
     VALUES (?,?,?,?,'reconcile_pending',?,?)
   `).run(id, draft.id, draft.version, accountId, at, at);
-  return { id, draftId: draft.id, version: draft.version, accountId, body: draft.body };
+  return { id, draftId: draft.id, version: draft.version, accountId, body: draft.body, parentPostId: draft.parentPostId,
+    ...(draft.image ? { image: readImage(db, draft) } : {}) };
 }
 
 function verifyProof(proof, draft, accountId, at, { postId = null, since = draft.createdAt } = {}) {
@@ -38,7 +39,7 @@ function completeIntent(db, publication, proof, mode, actor, at, reason) {
   requireValue(publication.state === 'reconcile_pending' && publication.version === draft.version,
     'publication_not_pending');
   const verified = verifyProof(proof, draft, publication.accountId, at, {
-    postId: publication.postId, since: mode === 'manual' ? draft.createdAt : publication.claimedAt,
+    postId: publication.postId, since: publication.claimedAt,
   });
   const already = db.prepare('SELECT id FROM publications WHERE postId = ?').get(verified.postId);
   requireValue(!already || already.id === publication.id, 'receipt_already_linked');
@@ -49,22 +50,6 @@ function completeIntent(db, publication, proof, mode, actor, at, reason) {
   `).run(at, verified.postId, verified.publishedAt, verified.url, mode, publication.id);
   audit(db, 'verify_publication', actor, at, reason, draft.id, draft.version);
   return { status: 'published', publicationId: publication.id, ...verified };
-}
-
-export function recordManualReceipt(db, args, actor, at) {
-  const draft = expectedDraft(db, args);
-  requireValue(draft.kind === 'trend_reply', 'wrong_publication_path');
-  requireValue(draft.approvedVersion === draft.version, 'editorial_review');
-  const existing = lastPublication(db, draft.id);
-  if (existing?.state === 'published') {
-    const verified = verifyProof(args.proof, draft, existing.accountId, at, { postId: existing.postId });
-    return { status: 'published', publicationId: existing.id, ...verified };
-  }
-  const { accountId } = settings(db);
-  requireValue(accountId, 'connection_pending');
-  const reason = text(args.reason, 'reason');
-  const intent = insertIntent(db, draft, accountId, at);
-  return completeIntent(db, { ...intent, state: 'reconcile_pending' }, args.proof, 'manual', actor, at, reason);
 }
 
 export function getPublication(db, args) {
@@ -88,31 +73,33 @@ export function reconcilePublication(db, args, actor, at) {
   return { status: 'confirmed_absent', publicationId: id };
 }
 
+function paced(db, draft, at) {
+  const reply = draft.kind === 'trend_reply';
+  const day = laDate.format(new Date(at));
+  const recent = db.prepare(`SELECT d.parentPostId, p.state, COALESCE(p.publishedAt, p.claimedAt) AS sent
+    FROM publications p JOIN drafts d ON d.id = p.draftId
+    WHERE d.kind = ? AND (p.state = 'reconcile_pending' OR
+      (p.state = 'published' AND (p.publishedAt >= ? OR d.parentPostId = ?)))`)
+    .all(draft.kind, new Date(Date.parse(at) - 26 * HOUR).toISOString(), draft.parentPostId);
+  return recent.some(row => (reply && row.parentPostId === draft.parentPostId) ||
+    Date.parse(at) - Date.parse(row.sent) < (reply ? HOUR / 2 : HOUR))
+    || recent.filter(row => row.state === 'reconcile_pending' || laDate.format(new Date(row.sent)) === day).length >= (reply ? 20 : 3);
+}
+
 function claim(db, args, actor, at, identifiedAccount) {
   const draft = expectedDraft(db, args);
-  requireValue(draft.kind === 'original', 'wrong_publication_path');
+  requireValue(['original', 'trend_reply'].includes(draft.kind), 'wrong_publication_path');
   const { accountId } = settings(db);
   if (args.expectedAccountId != null) {
     requireValue(digitalId(args.expectedAccountId, 'expectedAccountId') === accountId, 'account_changed');
   }
   const state = publicationEligibility(db, draft, at);
-  if (state !== 'ready_to_publish' || !identifiedAccount) {
-    return { status: state === 'ready_to_publish' ? 'connection_pending' : state };
-  }
+  if (state !== 'ready_to_publish') return { status: state };
+  if (paced(db, draft, at)) return { status: 'frequency_limited' };
+  if (!identifiedAccount) return { status: 'connection_pending' };
   if (identifiedAccount !== accountId) {
-    setPause(db, { reason: 'Publication identity did not match the configured account' }, actor, at, true);
+    setPause(db, { reason: 'account_mismatch' }, actor, at, true);
     return { status: 'paused', errorCode: 'account_mismatch' };
-  }
-  const week = monday(at);
-  const counted = db.prepare(`
-    SELECT p.state, p.publishedAt FROM publications p
-    JOIN drafts d ON d.id = p.draftId
-    WHERE d.kind = 'original' AND (
-      p.state = 'reconcile_pending' OR (p.state = 'published' AND p.publishedAt >= ?)
-    )
-  `).all(new Date(Date.parse(at) - 8 * 24 * 3_600_000).toISOString());
-  if (counted.filter(row => row.state === 'reconcile_pending' || monday(row.publishedAt) === week).length >= WEEKLY_LIMIT) {
-    return { status: 'frequency_limited' };
   }
   const intent = insertIntent(db, draft, accountId, at);
   audit(db, 'claim_publication', actor, at, 'Recorded send intent', draft.id, draft.version);
@@ -159,7 +146,7 @@ function recordTransportResult(db, intent, result, actor, at) {
   return { ...pending, errorCode: code };
 }
 
-// Host-side adapter contract. The MVP does not register a network transport.
+// All network calls run outside the SQLite claim transaction.
 export function createPublicationCoordinator(dbPath, transport, { now = () => new Date(), autoReadback = true } = {}) {
   const write = handler => withStore(dbPath, false, db => transaction(db, true, () => handler(db, now().toISOString())));
   return {
@@ -180,7 +167,7 @@ export function createPublicationCoordinator(dbPath, transport, { now = () => ne
       if (!intent) return outcome;
       let result;
       try {
-        result = await transport.publishOriginal(intent);
+        result = await transport.send(intent);
       } catch (error) {
         result = { errorCode: error?.code };
       }
@@ -201,7 +188,7 @@ export function createPublicationCoordinator(dbPath, transport, { now = () => ne
       const prior = withStore(dbPath, true, db => db?.prepare('SELECT * FROM publications WHERE id = ?').get(publicationId));
       requireValue(prior?.postId && prior.state === 'reconcile_pending', 'publication_not_pending');
       try {
-        const proof = await transport.readPost(prior.postId);
+        const proof = await transport.readPost(prior.postId, withStore(dbPath, true, db => getDraft(db, prior.draftId)));
         return write((db, at) => {
           const current = db.prepare('SELECT * FROM publications WHERE id = ?').get(publicationId);
           if (current.state === 'published') {

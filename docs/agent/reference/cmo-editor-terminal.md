@@ -51,30 +51,35 @@ node scripts/cmo-editor-terminal.mjs measure POST_ID 24h
 node scripts/cmo-editor-terminal.mjs measure POST_ID 7d
 ```
 
-键入提示的确认文字才发起读取。搜索按 Latest 取最多十个公开结果，将经过筛选的内容写入运营队列。使用最近一次采集日期设置 `--since`，重复结果按帖子 ID 去重。固定版本的搜索命令返回一次有界采样，结果可能遗漏活跃时段的帖子。单帖读取显示公开正文、父帖及可用的引用背景。采集失败后在当次终端查看错误，再决定下次人工采集。
+键入提示的确认文字才发起读取。搜索按 Latest 取最多十个公开结果，将经过筛选的内容写入运营队列。使用最近一次采集日期设置 `--since`，重复结果按帖子 ID 去重。固定版本的搜索命令返回一次有界采样，结果可能遗漏活跃时段的帖子。单帖读取显示公开正文、父帖及可用的引用背景。这些只读命令用于排查问题，定时采集独立运行。
 
 `measure` 针对已验证且到达采样时间的帖子，仅在核实账号及帖子作者后记录一次。记录包含实际采样时间。公开浏览数和公开互动计数是可用的传播观测。固定版本把缺失计数和实际零都输出为零，两者均记为未知；分析后台曝光、总互动、点击和站内回访需要各自的来源。 [上游字段解析](https://github.com/jackwener/twitter-cli/blob/9ad16cdf0a49d1fd41792dd0306611044a3570f8/twitter_cli/parser.py)
 
-## 发布与登记回执
+## 自动采集与发布
 
-从队列取得稿件 ID 和已批准版本。
+专用账号的 [systemd 定时器](../../../deploy/nori-cmo-publisher.timer) 每五分钟启动一次
+[发布服务](../../../deploy/nori-cmo-publisher.service)。每小时轮换搜索英文和中文的智能体安全话题、
+实验室和框架账号，按账号及帖子 ID 去重导入。OpenClaw 的 discovery 作业关联证据、选择线索并起草回复。
+编辑终端只用于诊断、核对与度量。服务没有 TTY，使用同一专用浏览器会话和 D-Bus。
+
+服务读取 `NORI_CMO_PUBLISH`。默认 `scan` 只采集。首次上线向所有者展示正文、父帖或来源、配图和独立审核结论，
+取得首次实发许可后，在 root 管理的 `/etc/nori-cmo-publisher.env` 把该变量设为确切的 `DRAFT_ID:VERSION`。
+首次核验成功后设为 `auto`，后续每个合格版本自动发布。切回 `scan` 可停止新发送。
+
+每次认领前检查数字账号、暂停、到期时间、最终批准版本与父帖证据。按洛杉矶自然日最多 3 条原创、20 条回复，
+同类各间隔至少 60、30 分钟。同一父帖只回复一次。未核清的意图占用配额。先在 SQLite 写入发送意图，
+再调用一次 `twitter post` 或 `twitter reply`，有图时用 `--image` 上传该版本已校验的图片。
+固定 CLI 的 HTTP 限流重试设为零，仍无法保证平台内部只处理一次。
+只有回读的帖子 ID、账号、正文、父帖、时间和图片类型与数量相符才登记链接。平台压缩后的图片无法按原文件哈希比较。
+
+## 回执与故障
+
+超时或回执不符时保留 `reconcile_pending`，不重复发送。已知 ID 的记录延迟回读。
+未知 ID 时从时间线核对链接，使用以下命令验证。确认没有发出且没有返回 ID 时，才可由主机管理员
+以 `confirmed_absent` 和核查理由调账，新版须重新审核。限流、登录失败或账号警告会暂停运营，
+恢复登录并核实身份后通过主机 `resume` 记录恢复理由。
 
 ```sh
-node scripts/cmo-editor-terminal.mjs publish DRAFT_ID VERSION
-node scripts/cmo-editor-terminal.mjs manual-receipt DRAFT_ID VERSION https://x.com/HANDLE/status/POST_ID
 node scripts/cmo-editor-terminal.mjs readback PUBLICATION_ID
 node scripts/cmo-editor-terminal.mjs readback PUBLICATION_ID https://x.com/HANDLE/status/POST_ID
 ```
-
-1. 如果队列提示「待所有者确认发布平台和正文」，请账号所有者在获授权频道查看待确认稿件，在原线程确认发到 X 的那份正文，然后继续审稿。原创进入 `publish`。终端验证账号，展示账号 ID、稿件版本、公开来源及完整正文。核对后键入指定的 `PUBLISH` 文本，终端重新检查账号与队列，在向 CLI 交付前写入发布意图。同一稿件的待核对意图会保留，直到得到结果。
-2. 如果 CLI 返回帖子 ID，终端先保存 ID，再等待键入 `READ`。回读绑定帖子 ID、数字作者 ID、正文、父帖和创建时间。取消回读可稍后使用 `readback`。如果 X 将原链接改写成短链接，只有公开回读返回的展开链接能完整重建已审正文时才核验成功。
-3. 热点评论通过 AI 审核或所有者批准后进入「等待编辑发送」状态，由编辑在 X 的网页界面发送。用 `manual-receipt` 提交公开链接并确认回读，绑定已批准正文、基金会数字账号和原帖父 ID。编辑终端只提供文本原创的发送命令。
-4. 遇到超时、无法解析的应答或不一致回执，核对运营库中的发布记录。如果 X 已生成帖子，从基金会账号时间线找出公开链接并用 `readback` 核验。如果结果仍不明确，保留待核对状态。授权的主机编辑可在能确认未发送且库中没有返回 ID 时，以 `confirmed_absent` 和明确的核查理由做本地调账，再交给编辑重新审核。 [发布状态设计](cmo-nori.md)
-
-## 处理平台限制
-
-每次确认授权该次的身份读取和一个搜索、单帖读取或发送操作。原创每周最多三个名额，待核对的发送意图占用配额。终端限制子进程时长和输出体积，并在 X 的限流、认证异常或账号警告出现时结束当次操作。限流和账号异常会暂停新发行。操作员应先在 X 确认账号状态和平台提示，解决原因后再从运营库恢复发行。
-
-终端对每个已认领的意图启动一次 `twitter post`。固定版本的 `maxRetries: 0` 关闭 HTTP 429 与错误码 88 的模块重试。上游自身在遇到过期 GraphQL 查询 ID 时仍可能重发原操作，认证和读取也可能产生多个 HTTP 请求。一次子进程调用只约束本地提交次数，无法证明平台请求恰好一次。每次独立启动 CLI 都会从本机浏览器重新读取会话，发送前两次账号核对及发送后回读应在同一登录会话完成。 [上游请求实现](https://github.com/jackwener/twitter-cli/blob/9ad16cdf0a49d1fd41792dd0306611044a3570f8/twitter_cli/client.py) · [上游配置](https://github.com/jackwener/twitter-cli/blob/9ad16cdf0a49d1fd41792dd0306611044a3570f8/twitter_cli/config.py)
-
-浏览器会话调用受 X 的规则和平台判断约束。该终端用于授权编辑逐次操作，账号能否持续使用由平台决定。试点启用和首篇有授权的实发验收按部署方案执行。 [X 自动化规则](https://help.x.com/en/rules-and-policies/x-automation) · [部署验收](cmo-nori-deployment.md)

@@ -1,6 +1,6 @@
 import { delegateText } from '../plugins/rein-cmo/member-results.mjs';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -175,7 +175,7 @@ test('delegated runtime only serves a matching host receipt and records actual S
   assert.equal((await editor.execute('status', { action: 'status' })).details.connection, 'account_not_bound');
   runAction(settings.dbPath, 'set_account', { accountId: '123', reason: 'Fixture account' }, host);
   const bound = (await editor.execute('status', { action: 'status' })).details;
-  assert.equal(bound.connection, 'attended_access');
+  assert.equal(bound.connection, 'account_bound');
   assert.equal(bound.sessionCheck, 'not_performed');
   assert.equal(bound.lastScanAt, null);
   assert.equal(bound.pauseReason, null);
@@ -1080,4 +1080,42 @@ test('operator selects a private Codex endpoint without provider fallback or ext
   assert.equal(config.agents.entries[CMO_ID].tools.allow.includes('exec'), false);
   assert.throws(() => hostConfig({ ...settings, codexImageSocket: 'relative.sock' }), /Invalid CMO/);
   assert.throws(() => hostConfig({ ...settings, imageProviderStore: '/store' }), /Invalid CMO/);
+});
+
+test('discovery saves the isolated Qwen rewrite with Codex art enabled and rejects changed parent evidence', async t => {
+  const settings = fixture(t);
+  settings.reviewModel = 'qwen3.8-flash';
+  settings.reviewProviderStore = settings.workspace + '.json';
+  settings.codexImageSocket = '/private/art.sock';
+  writeFileSync(settings.reviewProviderStore, JSON.stringify({ providers: [{ id: 'bailian-token-plan', key: 'fixture' }] }), { mode: 0o600 });
+  const config = hostConfig(settings);
+  const bindings = await installCmoCron(config, cronRegistrar().add);
+  const [jobId] = Object.entries(bindings).find(([, job]) => job === 'discovery');
+  const { hooks, tools } = register(config);
+  const sessionKey = 'agent:cmo-nori:cron:' + jobId + ':run:fixture';
+  const ctx = { agentId: CMO_ID, runId: 'cron-review', jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
+    inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+  const run = (action, args) => runAction(settings.dbPath, action, args, host);
+  run('set_account', { accountId: '123', reason: 'fixture' });
+  const add = text => run('record_search', { accountId: '123', source: 'fixture', envelope: { ok: true, schema_version: '1',
+    data: [{ id: '456', author: { id: '789' }, text }] } });
+  add('The test took 2 tries.');
+  await hooks.get('before_agent_run')({}, ctx);
+  const tool = tools.get(EDITORIAL_TOOL).create(ctx);
+  const sourceUrl = 'https://example.org/test';
+  await tool.execute('link', { action: 'review_lead', accountId: '123', postId: '456', projectUrl: sourceUrl, projectEvidence: 'Test' });
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const { messages, model } = JSON.parse(options.body);
+    assert.equal(model, settings.reviewModel);
+    assert.equal(messages.length, 2);
+    assert.equal(JSON.parse(messages[1].content).parentPost.text, 'The test took 2 tries.');
+    const content = JSON.stringify({ verdict: 'PASS', finalText: 'What changed across those 2 tries?' });
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] });
+  });
+  const { details } = await tool.execute('reply', { action: 'create_draft', kind: 'trend_reply', accountId: '123',
+    parentPostId: '456', sourceUrl, body: 'Great point! What changed over 2 tries?', audience: 'Testers', cta: 'Ask' });
+  assert.equal(details.approvedVersion, 2);
+  assert.equal(details.aiReview.reviewer, 'cmo-reviewer:qwen3.8-flash');
+  add('Correction: only one try.');
+  assert.equal(run('get_draft', { draftId: details.id }).status, 'editorial_review');
 });

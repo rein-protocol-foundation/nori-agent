@@ -1,3 +1,4 @@
+import { review } from './cmo-review-fixture.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -64,11 +65,12 @@ test('reviewed image survives reopening, is versioned, and cannot be attached ac
   } };
   assert.deepEqual(await stageImages(db, drafts, media), ['draft-1.jpg']);
   const edition = { draftId: id, expectedVersion: 2, reason: 'reviewed' };
-  assert.equal(run('approve_draft', edition).status, 'manual_publish');
+  edition.expectedVersion = review(run, run('get_draft', ref)).version;
+  assert.equal(run('approve_draft', edition).status, 'ready_to_publish');
   const changed = run('correct_draft', { ...edition, body: 'Changed' });
   assert.equal(changed.approvedVersion, null);
   assert.deepEqual(changed.image, drafts[0].image);
-  const cleared = run('correct_draft', { ...edition, expectedVersion: 3, body: 'Plain', imageBrief: null });
+  const cleared = run('correct_draft', { ...edition, expectedVersion: 4, body: 'Plain', imageBrief: null });
   assert.equal(cleared.image, undefined);
   assert.equal(run('draft_history', ref).versions[2].image.sha256, changed.image.sha256);
   assert.deepEqual(await stageImages(db, run('delegation_result', { runId: 'fixture' }).drafts, media), []);

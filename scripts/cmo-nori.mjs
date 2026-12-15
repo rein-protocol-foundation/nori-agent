@@ -19,7 +19,7 @@ function main() {
     throw new Error(USAGE);
   }
   const args = values.input == null ? {} : JSON.parse(readFileSync(values.input === '-' ? 0 : values.input, 'utf8'));
-  if (action === 'record_manual_receipt' || (action === 'reconcile_publication' && args.outcome === 'published')) {
+  if ((action === 'reconcile_publication' && args.outcome === 'published')) {
     throw new Error('Verify the post from the interactive twitter-cli editor terminal.');
   }
   const result = runAction(db, action, args, { role: 'operator', id: `host:uid:${process.geteuid()}` });

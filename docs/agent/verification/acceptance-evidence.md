@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 14, 2026 (PST) · Publication
+
+Codex verified rewrite version ownership, approval revocation, parent evidence changes, synthetic twitter-cli replies and image delivery, crash and timeout protection, account pauses, daily limits and concurrent claims. The OCI CLI advertises post and reply with --image. The authenticated identity check failed. Synthetic English and Chinese Qwen rewrites passed the independent second check. No live post, receipt or deployment claimed.
+
 ## R28 · December 14, 2026 (PST) · Local artwork
 
 Codex verified the explicit supervisor regression before and after clearing the queue reply on pause. The host API-key CLI lacked image generation. The operator's local Codex produced a synthetic PNG and a separate invocation inspected it. The host received 2,839,092 bytes over a private SSH Unix socket. A short connection test confirmed 0600 mode and cleanup. Tests cover reject, ambiguous review, abort, absent endpoint, provider exclusivity, mascot reference and model preservation. No live image claim until the original Slack thread for the authorized retest contains the files.

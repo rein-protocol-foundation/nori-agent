@@ -3,7 +3,7 @@ import {
 } from './runtime.mjs';
 import { delegateText, supervisionText } from './member-results.mjs';
 import { renderCodexImage, renderImage } from './images.mjs';
-import { reviewReply } from './reply-review.mjs';
+import { REPLY_REVIEW_MODEL, reviewerId, reviewReply } from './reply-review.mjs';
 import { cmoSearch } from './search.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
@@ -138,9 +138,9 @@ function toolRegistration({ name, label, description, select }) {
               ['create_draft', 'update_draft'].includes(operation) && caller.actor.id.startsWith('cmo-run:')) {
             raw = await capability.illustrate(ctx, caller, raw, signal);
           }
-          if (raw?.kind === 'trend_reply' && capability.reviewReply &&
-              ['create_draft', 'update_draft'].includes(operation) && caller.actor.id.startsWith('cmo-run:')) {
-            raw = await capability.reviewReply(ctx, caller, raw, signal);
+          if (['original', 'trend_reply'].includes(raw?.kind) && capability.reviewReply &&
+              ['create_draft', 'update_draft', 'correct_draft'].includes(operation)) {
+            raw = await capability.reviewReply(ctx, caller, raw, signal, () => authorize(ctx, action));
           }
           const result = projectToolResult(operation, raw, args);
           onAction?.(ctx);
@@ -260,24 +260,24 @@ export default {
         return draft;
       }
     }
-    // Owner rule: a trend reply that passes an independent model review is approved
-    // without waiting for the owner. Any failure leaves it in owner review.
-    async function reviewTrendReply(ctx, caller, draft, signal) {
-      const store = currentConfig()?.imageProviderStore;
+    async function reviewEdition(ctx, caller, draft, signal, reauthorize) {
+      const provider = () => currentConfig()?.reviewProviderStore ?? currentConfig()?.imageProviderStore;
+      const store = provider();
+      const model = currentConfig()?.reviewModel ?? REPLY_REVIEW_MODEL;
       if (!store) return draft;
       const timeout = AbortSignal.timeout(60000);
       try {
-        const lead = runAction(caller.dbPath, 'status',
+        const lead = draft.parentPostId && runAction(caller.dbPath, 'status',
           { section: 'leads', accountId: draft.accountId, postId: draft.parentPostId }, caller.actor).leads[0];
-        const review = await reviewReply(store, draft, lead, signal ? AbortSignal.any([signal, timeout]) : timeout);
-        const current = await runtime.editorialCaller(ctx);
+        const review = await reviewReply(store, draft, lead, signal ? AbortSignal.any([signal, timeout]) : timeout, { model });
+        const current = await reauthorize();
         ctx.assertInvocationCurrent();
         signal?.throwIfAborted();
-        if (current?.dbPath !== caller.dbPath || current.actor.id !== caller.actor.id) throw new Error('Assignment changed.');
+        if ((currentConfig()?.reviewModel ?? REPLY_REVIEW_MODEL) !== model || provider() !== store || current?.dbPath !== caller.dbPath || current.actor.id !== caller.actor.id) throw new Error('Assignment changed.');
         return runAction(current.dbPath, 'record_reply_review', { draftId: draft.id, expectedVersion: draft.version },
-          { ...current.actor, replyReview: review });
+          { role: 'operator', id: reviewerId(model), replyReview: review });
       } catch (error) {
-        api.logger.warn('CMO kept the trend reply for owner review: ' +
+        api.logger.warn('CMO retained unapproved copy: ' +
           (error instanceof CmoError ? error.code : 'reply_review_failed'));
         signal?.throwIfAborted();
         ctx.assertInvocationCurrent();
@@ -289,7 +289,7 @@ export default {
       label: 'CMO editorial queue',
       description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
-        ? { actions: editorialActions, illustrate, reviewReply: reviewTrendReply, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
+        ? { actions: editorialActions, illustrate, reviewReply: reviewEdition, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
     }), { names: [EDITORIAL_TOOL], optional: true });
     api.registerTool({
@@ -340,9 +340,9 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner approves each edition before publication, except trend replies that pass the AI review.',
+      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; Nori publishes originals after independent review and owner approval, and replies after independent approval.',
       select: ctx => runtime.supervisorCandidate(ctx)
-        ? { actions: supervisionActions, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
+        ? { actions: supervisionActions, reviewReply: reviewEdition, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
         : undefined,
     }), { names: [SUPERVISOR_TOOL], optional: true });
   },

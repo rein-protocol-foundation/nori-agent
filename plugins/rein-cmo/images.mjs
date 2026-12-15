@@ -57,13 +57,15 @@ export async function renderCodexImage(socketPath, brief, signal) {
 
 // Use the same public runtime as image_generate, without a delivery action or a
 // filesystem tool in the worker. Never follow URLs supplied in an editorial brief.
-export function googleKey(store) {
+export function providerKey(store, id) {
   const info = lstatSync(store);
   requireValue(info.isFile() && !(info.mode & 0o077) && info.uid === process.getuid(), 'private_provider_store_required');
-  const apiKey = JSON.parse(readFileSync(store, 'utf8')).providers.find(p => p.id === 'google')?.key;
+  const apiKey = JSON.parse(readFileSync(store, 'utf8')).providers.find(p => p.id === id)?.key;
   requireValue(typeof apiKey === 'string' && apiKey.trim(), 'missing_image_key');
   return apiKey;
 }
+
+export const googleKey = store => providerKey(store, 'google');
 
 export async function renderImage(store, brief, signal, deps = {}) {
   const apiKey = googleKey(store);

@@ -4,7 +4,7 @@ import { draftCredits } from './attribution.mjs';
 import { randomUUID } from 'node:crypto';
 import { getLead } from './leads.mjs';
 import { PLATFORM } from './platform-intent.mjs';
-import { replyReview } from './reply-review.mjs';
+import { parentDigest, isReviewer, replyReview } from './reply-review.mjs';
 import { audit, count, digitalId, HOUR, httpsUrl, requireValue, text, timestamp } from './state.mjs';
 
 export function settings(db) {
@@ -79,6 +79,8 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   const lead = draft.parentPostId ? getLead(db, draft.accountId, draft.parentPostId) : null;
   if (draft.sensitive || lead?.sensitive) return 'sensitive_review';
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
+  if (lead && (lead.accountId !== settings(db).accountId || lead.authorId === lead.accountId)) return 'lead_not_ready';
+  if (requireApproval && ['original', 'trend_reply'].includes(draft.kind) && !reviewed(db, draft, lead)) return 'editorial_review';
   if (requireApproval && draft.approvedVersion !== draft.version) return 'editorial_review';
   if (publication?.version === draft.version) {
     if (publication.state === 'confirmed_absent') return 'editorial_review';
@@ -88,7 +90,7 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   const { accountId, pauseReason } = settings(db);
   if (pauseReason) return 'paused';
   if (!accountId) return 'connection_pending';
-  if (draft.image || draft.kind !== 'original') return 'manual_publish';
+  if (!['original', 'trend_reply'].includes(draft.kind)) return 'format_pending';
   if (draft.scheduledAt && draft.scheduledAt > at) return 'scheduled';
   return 'ready_to_publish';
 }
@@ -104,8 +106,8 @@ export function viewDraft(db, id, at) {
   const state = publicationEligibility(db, draft, at);
   return {
     ...draft, credits: draftCredits(db, id),
-    ...(draft.kind === 'trend_reply' ? { aiReview: sendableReview(replyReview(db, id, draft.version),
-      draft.approvedVersion === draft.version && state === 'manual_publish') } : {}), status: state === 'connection_pending' ? 'account_not_bound' : state,
+    ...(['trend_reply', 'original'].includes(draft.kind) ? { aiReview: sendableReview(replyReview(db, id, draft.version),
+      draft.approvedVersion === draft.version && ['ready_to_publish', 'scheduled'].includes(state)) } : {}), status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,
     publication: publication ? {
       id: publication.id, state: publication.state, accountId: publication.accountId,
@@ -143,7 +145,7 @@ export function expectedDraft(db, args) {
   return draft;
 }
 
-export function editDraft(db, args, actor, at, correction = false, origin, reviewedImage) {
+export function editDraft(db, args, actor, at, correction = false, origin, reviewedImage, reviewedParent) {
   const draft = expectedDraft(db, args);
   requireValue(['kind', 'accountId', 'parentPostId'].every(field => !Object.hasOwn(args, field)),
     'immutable_draft_origin', 'Draft kind and parent are fixed');
@@ -153,6 +155,7 @@ export function editDraft(db, args, actor, at, correction = false, origin, revie
   const edition = { ...editFields(args, draft, at), ...(origin ? { origin } : {}) };
   requireValue(correction || !draft.sensitive || edition.sensitive, 'sensitive_review');
   const version = draft.version + 1;
+  if (reviewedParent) edition.reviewedParent = reviewedParent;
   if (reviewedImage) {
     requireValue(draft.actor === actor && !draft.approvedVersion && draft.imageBrief && !draft.image, 'stale_image');
     edition.image = saveImage(db, draft.id, version, reviewedImage);
@@ -166,7 +169,12 @@ export function editDraft(db, args, actor, at, correction = false, origin, revie
   return viewDraft(db, draft.id, at);
 }
 
-export const APPROVABLE = Object.freeze(['ready_to_publish', 'scheduled', 'manual_publish', 'profile_copy', 'connection_pending', 'paused']);
+export const APPROVABLE = Object.freeze(['ready_to_publish', 'scheduled', 'format_pending', 'profile_copy', 'connection_pending', 'paused']);
+
+function reviewed(db, draft, lead) {
+  return isReviewer(draft.actor) && replyReview(db, draft.id, draft.version)?.verdict === 'PASS'
+    && (!lead || draft.reviewedParent === parentDigest(lead));
+}
 
 export function approveDraft(db, args, actor, at) {
   const draft = expectedDraft(db, args);
@@ -174,6 +182,10 @@ export function approveDraft(db, args, actor, at) {
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
   requireValue(APPROVABLE.includes(state),
     state, 'Draft is ineligible for approval');
+  if (['original', 'trend_reply'].includes(draft.kind)) {
+    const lead = draft.parentPostId && getLead(db, draft.accountId, draft.parentPostId);
+    requireValue(reviewed(db, draft, lead) && (!lead || actor === draft.actor), 'independent_review_required');
+  }
   if (draft.image) readImage(db, draft);
   db.prepare('UPDATE drafts SET approvedVersion = ?, updatedAt = ? WHERE id = ?').run(draft.version, at, draft.id);
   audit(db, 'approve_draft', actor, at, reason, draft.id, draft.version);

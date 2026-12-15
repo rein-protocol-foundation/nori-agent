@@ -86,10 +86,15 @@ export function extractPostId(input, { urlRequired = false } = {}) {
   return match[1];
 }
 
-export function receiptProof(post, expectedBody) {
-  requireValue(!post.quotedTweet && Array.isArray(post.media) && post.media.length === 0, 'receipt_mismatch');
-  const shortLinks = post.text.match(/https:\/\/t\.co\/[a-zA-Z0-9]+/g);
+export function receiptProof(post, expectedBody, hasImage = false) {
+  requireValue(!post.quotedTweet && Array.isArray(post.media) && (hasImage ? post.media.length === 1 && post.media[0].type === 'photo' : post.media.length === 0), 'receipt_mismatch');
   let body = post.text;
+  if (hasImage && body !== expectedBody) body = body.replace(/\s+https:\/\/t\.co\/[a-zA-Z0-9]+$/u, '');
+  if (post.inReplyToStatusId && body !== expectedBody && /^[a-zA-Z0-9_]{1,15}$/.test(post.inReplyToScreenName ?? '')) {
+    const prefix = '@' + post.inReplyToScreenName + ' ';
+    if (body.startsWith(prefix) && !expectedBody.startsWith(prefix)) body = body.slice(prefix.length);
+  }
+  const shortLinks = body.match(/https:\/\/t\.co\/[a-zA-Z0-9]+/g);
   if (body !== expectedBody && shortLinks?.length && post.urls?.length === shortLinks.length
     && post.urls.every(url => typeof url === 'string' && /^https?:\/\/\S+$/u.test(url))) {
     let index = 0;
@@ -103,12 +108,12 @@ export function receiptProof(post, expectedBody) {
   };
 }
 
-export function createTwitterCli({ executable, browserDir, profile, signal, timeoutMs = 45_000 }) {
+export function createTwitterCli({ executable, browserDir, profile, signal = new AbortController().signal, timeoutMs = 45_000 }) {
   const cwd = mkdtempSync(join(tmpdir(), 'nori-cmo-twitter-'));
   const { homedir, username } = userInfo();
   const env = {
     ...Object.fromEntries(runtimeEnv.filter(key => process.env[key]).map(key => [key, process.env[key]])),
-    PATH: '/usr/bin:/bin', HOME: homedir, USER: username, LOGNAME: username, PYTHONUTF8: '1',
+    TMPDIR: cwd, PATH: '/usr/bin:/bin', HOME: homedir, USER: username, LOGNAME: username, PYTHONUTF8: '1',
     TWITTER_BROWSER: 'custom-chromium', TWITTER_CHROMIUM_USER_DATA_DIR: browserDir, TWITTER_CHROME_PROFILE: profile,
   };
   const options = { cwd, env, signal, timeoutMs };
@@ -144,9 +149,17 @@ export function createTwitterCli({ executable, browserDir, profile, signal, time
       if (data[0].inReplyToStatusId != null) digitalId(data[0].inReplyToStatusId, 'parent post ID');
       return data[0];
     },
-    async post(body) {
-      const { data } = await request(['post', '--json', '--', body]);
-      requireValue(data.success === true && data.action === 'post', 'twitter_invalid_output');
+    async send({ body, parentPostId, image }) {
+      const command = parentPostId ? 'reply' : 'post';
+      const args = [command, '--json'];
+      if (image) {
+        const path = join(cwd, image.mimeType === 'image/png' ? 'approved.png' : 'approved.jpg');
+        writeFileSync(path, image.buffer, { mode: 0o600 });
+        args.push('--image', path);
+      }
+      const { data } = await request([...args, '--', ...(parentPostId ? [parentPostId] : []), body]);
+      requireValue(data.success === true && data.action === command &&
+        (!parentPostId || data.replyTo === parentPostId), 'twitter_invalid_output');
       return { status: 'accepted', postId: digitalId(data.id, 'post ID') };
     },
   };

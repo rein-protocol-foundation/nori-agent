@@ -1,7 +1,7 @@
 import { creditText } from './attribution.mjs';
 const states = {
   profile_copy: '个人简介（人工更新）', original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
-  editorial_review: '待审', ready_to_publish: '等待发布', manual_publish: '等待人工发布',
+  editorial_review: '待审', ready_to_publish: '等待发布', format_pending: '待支持的格式',
   sensitive_review: '敏感内容需要人工审核',
   expired: '稿件已过期', account_not_bound: '尚未绑定账号', paused: '运营已暂停',
   reconcile_pending: '发送结果待核对', lead_not_ready: '线索仍需核实', retry_later: '等待重试',
@@ -11,12 +11,12 @@ const states = {
 
 const englishStates = {
   profile_copy: 'profile copy for manual update', published: 'published', scheduled: 'scheduled', editorial_review: 'awaiting review',
-  ready_to_publish: 'ready to publish', manual_publish: 'awaiting manual publication',
+  ready_to_publish: 'ready to publish', format_pending: 'format pending',
   sensitive_review: 'needs a sensitivity review',
   expired: 'expired', account_not_bound: 'no account connected', paused: 'paused',
   reconcile_pending: 'delivery needs verification', lead_not_ready: 'source needs checking', retry_later: 'awaiting retry',
 };
-// X is the only platform, so a saved draft needs no platform note; the owner still approves the exact text.
+// X is the only platform, so a saved draft needs no platform note.
 
 export function replyLanguage(text) {
   if (typeof text !== 'string' || !text) return;
@@ -43,17 +43,23 @@ function savedCopy(row, language, number) {
     lines.push(en ? 'Ranked alternatives' : '其他候选（按推荐顺序）',
       ...row.alternatives.map((text, index) => `${index + 2}. ${text}`));
   }
-  if (row.aiReview?.sendable) {
-    lines.push(en ? 'AI review passed · approved to send as a reply' : 'AI 审核通过，可以直接作为回复发出');
+  if (row.aiReview?.verdict === 'PASS' && row.status === 'published') {
+    lines.push(row.publishedUrl);
+  } else if (row.aiReview?.verdict === 'PASS' && ['reconcile_pending', 'paused'].includes(row.status)) {
+    lines.push((en ? englishStates : states)[row.status]);
+  } else if (row.aiReview?.verdict === 'PASS' && row.kind === 'original') {
+    lines.push(en ? 'Independent review passed' : '独立审核通过');
+  } else if (row.aiReview?.sendable) {
+    lines.push(en ? 'AI review passed · queued for automatic publication' : 'AI 审核通过，Nori 将自动发布');
   } else if (row.aiReview?.verdict === 'PASS') {
     lines.push(en ? 'AI review passed earlier, but this reply is no longer approved to send' : 'AI 审核曾通过，但这条回复目前不能发送，需要重新审核');
   } else if (row.aiReview?.verdict === 'REJECT') {
-    lines.push((en ? 'AI review flagged it for the owner: ' : 'AI 审核未通过，需要所有者确认：') + row.aiReview.reasons.join('; '));
+    lines.push((en ? 'AI review requires revision: ' : 'AI 审核未通过，请修改后重审：') + row.aiReview.reasons.join('; '));
   }
   if (row.notes) lines.push(en ? 'Notes' : '编辑说明', row.notes);
   const image = row.imageBrief;
   if (row.image) {
-    lines.push(en ? 'Reviewed illustration · awaiting owner approval' : '配图已审，等待所有者确认图文', image?.altText);
+    lines.push(en ? 'Reviewed illustration' : '配图已审', image?.altText);
     if (linkMissingFrom(lines.join('\n'), row.sourceUrl)) lines.push(row.sourceUrl);
   } else if (image) {
     if (image.generate) lines.push(en ? 'No reviewed image is attached.' : '尚无通过审核的配图。');
@@ -152,12 +158,12 @@ export function supervisionText(action, args, raw, details, language = 'zh') {
       const status = en ? englishStates[row.status] || 'status needs checking' : states[row.status] || '待核对';
       if (en) {
         const next = row.status === 'published' ? 'No review needed.'
-          : row.status === 'editorial_review' ? 'Please review the text.' : 'Editor to follow up.';
+          : row.status === 'editorial_review' ? 'Please review the text.' : 'Check the queue status.';
         blocks.push('• ' + (topic || 'Draft') + ' (' + status + '). ' + next + ' ' + creditText(row.credits, true, language));
         continue;
       }
       const next = row.status === 'published' ? '无需审稿'
-        : row.status === 'editorial_review' ? '请审阅正文' : '由编辑跟进';
+        : row.status === 'editorial_review' ? '请审阅正文' : '按队列状态跟进';
       blocks.push('• ' + (topic || '稿件') + '（' + status + '）。' + next + '。' + creditText(row.credits, true, language));
     }
     blocks.push(en ? 'Draft text and publication details' : '稿件正文与发布条件：');

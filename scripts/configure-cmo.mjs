@@ -56,7 +56,7 @@ function addScopedSlackTools(config, scope) {
 }
 
 export function configureCmo(original, {
-  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], slackMemberChannels, model, sandbox, returnTimeoutMinutes, imageProviderStore, codexImageSocket,
+  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], slackMemberChannels, model, sandbox, returnTimeoutMinutes, reviewModel, reviewProviderStore, imageProviderStore, codexImageSocket,
   pluginPath = join(repository, 'plugins', PLUGIN_ID),
 }) {
   if (![workspace, agentDir, pluginPath].every(path => typeof path === 'string' && isAbsolute(path)) ||
@@ -90,6 +90,8 @@ export function configureCmo(original, {
   const cmoConfig = validatePluginConfig({
     dbPath, cronBindingsPath, delegates, supervisors,
     ...(codexImageSocket === undefined ? {} : { codexImageSocket }),
+    ...(reviewModel === undefined ? {} : { reviewModel }),
+    ...(reviewProviderStore === undefined ? {} : { reviewProviderStore }),
     ...(imageProviderStore === undefined ? {} : { imageProviderStore }),
     ...(returnTimeoutMinutes === undefined ? {} : { returnTimeoutMinutes }), ...(slackMemberChannels ? { slackMemberChannels } : {}),
   });
