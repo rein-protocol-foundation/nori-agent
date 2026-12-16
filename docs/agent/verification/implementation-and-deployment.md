@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 16, 2026 (PST) · Account safety
+
+Codex added cmo-account-safety to the agent configuration and workspace instructions. The skill validator, scaffold and 106 local tests passed. One Linux root fixture was skipped. Use pinned pnpm 12.15.0 and a Python environment with PyYAML. Native discovery awaits CI. After deployment, back up private settings and workspace, merge the CMO instructions and editorial skill, install the new skill and add it to the existing agent skill list. Check a fresh session. Keep the timer disabled pending operator clearance. The skill cannot enforce limits on independent CLI calls.
+
 ## R28 · December 15, 2026 (PST) · Mixed campaign drafts
 
 Codex unified batch counting and result selection and required dated options in the private event plan. Two new regressions failed before the fix. Scaffold and 98 focused tests passed, with one Linux root test skipped. Pending CI, check active runs before cutover, back up and sync both private skills, then verify one Slack retest and the usage alarm.

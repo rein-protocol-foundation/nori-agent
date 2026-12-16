@@ -105,6 +105,7 @@ test('config merges native entries and refuses an existing unrelated agent or wo
 
 test('CMO allows workspace reads and research but cannot send, generate images or change files', t => {
   const config = hostConfig(fixture(t));
+  assert.ok(config.agents.entries[CMO_ID].skills.includes('cmo-account-safety'));
   const { tools, subagents } = config.agents.entries[CMO_ID];
   assert.deepEqual(tools.fs, { workspaceOnly: true });
   assert.deepEqual(tools.sandbox.tools.allow, tools.allow);
@@ -1077,6 +1078,7 @@ test('operator selects a private Codex endpoint without provider fallback or ext
   const config = hostConfig(settings);
   assert.equal(config.plugins.entries[PLUGIN_ID].config.codexImageSocket, settings.codexImageSocket);
   assert.ok(config.agents.entries[CMO_ID].skills.includes('creative-project'));
+  assert.ok(config.agents.entries[CMO_ID].skills.includes('cmo-account-safety'));
   assert.equal(config.agents.entries[CMO_ID].tools.allow.includes('exec'), false);
   assert.throws(() => hostConfig({ ...settings, codexImageSocket: 'relative.sock' }), /Invalid CMO/);
   assert.throws(() => hostConfig({ ...settings, imageProviderStore: '/store' }), /Invalid CMO/);

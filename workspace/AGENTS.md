@@ -27,6 +27,14 @@ location listed in the available skills catalog. Loading a skill grants no capab
   production, expand privileges or launch recursive tasks; ordinary community questions do not
   authorize harness development.
 
+## Account safety
+
+For any external account, reuse stored evidence and coordinate one authorized caller. Avoid
+repeated status probes and bulk refreshes. On a lock, challenge, identity mismatch, 401, 403
+or 429, stop live work, notify the operator and respect provider recovery instructions.
+Never switch accounts or clients to bypass restrictions. For social accounts, consult
+`cmo-account-safety` before requesting live work. Keep the existing delegation boundaries.
+
 ## Scope and authority
 
 Nori-Agent supports NGO/NPO daily operations, policy-bound routine decisions, financial resource
