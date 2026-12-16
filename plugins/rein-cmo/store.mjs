@@ -1,6 +1,6 @@
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
 import { draftCredits, routeUsage } from './attribution.mjs';
-import { assignmentAuthors, markCorrectionUnconfirmed, requestXDraftRevision, savedCount, xDraftRequest } from './x-draft-request.mjs';
+import { assignmentAuthors, assignmentDrafts, markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
 import { APPROVABLE, approveDraft, createDraft, expectedDraft, publicationEligibility, draftHistory, editDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
@@ -69,21 +69,15 @@ const reads = {
       run = findRun(db, input.supplementRunId) ?? { ...run, outcome: unconfirmed ? 'failed' : 'running',
         errorCode: unconfirmed ? 'supplement_unconfirmed' : null };
     }
-    const authors = assignmentAuthors(request ?? { runId: args.runId }, input);
-    const rows = db.prepare(`
-      SELECT d.id, d.kind, MAX(v.version) AS version, d.currentVersion, v.edition
-      FROM draft_versions v JOIN drafts d ON d.id = v.draftId
-      WHERE v.actor IN (?, ?, ?) AND (? = 0 OR EXISTS (
-        SELECT 1 FROM draft_versions first WHERE first.draftId = d.id AND first.version = 1
-          AND first.actor IN (?, ?, ?)
-      )) GROUP BY d.id ORDER BY d.rowid
-    `).all(...authors, request ? 1 : 0, ...authors);
-    const drafts = rows.map(({ id, kind, version, currentVersion, edition }) => {
+    const rows = assignmentDrafts(db, request, input, args.runId);
+    const drafts = rows.map(({ draftId: id, version }) => {
       // Return the independent rewrite only when it directly follows this assignment's save.
       const current = viewDraft(db, id, at);
+      const { kind, version: currentVersion } = current;
       if (currentVersion === version + 1 && isReviewer(current.actor)) version = currentVersion;
       const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } =
-        version === currentVersion ? current : JSON.parse(edition);
+        version === currentVersion ? current : JSON.parse(db.prepare(
+          'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
       return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, ...(image ? { image, sourceUrl } : {}), credits: draftCredits(db, id),
         ...(version === currentVersion && current.aiReview ? { aiReview: current.aiReview, status: current.status, publishedUrl: current.publishedUrl } : {}),
         platform: current.platform };
@@ -100,17 +94,21 @@ const reads = {
   due_metrics: { roles: cmo, fn: (db, args, id, at) => db ? dueMetrics(db, at) : [] },
 };
 
-function createAssignedDraft(db, args, actor, at, principal) {
+function saveAssignedDraft(db, args, actor, at, principal, updating = false) {
   const runId = principal?.role === 'cmo' && actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
   const input = runId && inputForRun(db, runId);
   const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
-  // Serialized with the insert. Repeated tool calls cannot duplicate a saved item.
-  if (request?.draftId) {
-    requireValue(!request.draftCount || savedCount(db, request, input) < request.draftCount,
-      'draft_already_saved', 'All requested drafts are already saved.');
-  }
-  const draft = createDraft(db, args, actor, at, principal?.role === 'cmo' ? principal.origin : undefined);
-  if (request?.draftId) {
+  const origin = principal?.role === 'cmo' ? principal.origin : undefined;
+  const save = () => updating ? editDraft(db, args, actor, at, false, origin) : createDraft(db, args, actor, at, origin);
+  if (!request || (updating && (request.draftCount ?? 1) === 1)) return save();
+
+  // Run inside the write transaction. Further edits to a counted ID use no extra slot.
+  const saved = assignmentDrafts(db, request, input);
+  const existing = updating && saved.some(row => row.draftId === args.draftId);
+  requireValue(existing || !request.draftCount || saved.length < request.draftCount,
+    'draft_already_saved', 'All requested drafts are already saved.');
+  const draft = save();
+  if (saved.length && !existing) {
     // Compare validated, versioned copy. A duplicate rolls back the entire write.
     const duplicate = db.prepare(`SELECT 1 FROM draft_versions v JOIN drafts d ON d.id = v.draftId
       WHERE v.actor IN (?, ?, ?) AND d.id <> ? AND d.kind = ? AND d.parentPostId IS ?
@@ -120,7 +118,7 @@ function createAssignedDraft(db, args, actor, at, principal) {
         draft.title ?? null, draft.posts ? JSON.stringify(draft.posts) : null);
     requireValue(!duplicate, 'draft_already_saved', 'This copy was already saved for the assignment.');
   }
-  if (request && !request.draftId) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
+  if (!request.draftId) db.prepare('UPDATE x_draft_requests SET draftId = ? WHERE runId = ?').run(draft.id, request.runId);
   return draft;
 }
 
@@ -158,7 +156,7 @@ const writes = {
     return importPosts(db, args, id, at, { freshSearch: true });
   } },
   review_lead:      { roles: cmo, requiresActive: true, fn: reviewLead },
-  create_draft:     { roles: cmo, requiresActive: true, fn: createAssignedDraft },
+  create_draft:     { roles: cmo, requiresActive: true, fn: saveAssignedDraft },
   request_x_draft_revision: { roles: [], fn: requestXDraftRevision },
   correction_unconfirmed: { roles: [], fn: markCorrectionUnconfirmed },
   attach_reviewed_image: { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => {
@@ -167,7 +165,7 @@ const writes = {
       id, at, false, actor.origin, actor.reviewedImage);
   } },
   record_reply_review: { roles: [], requiresActive: true, fn: recordReviewedReply },
-  update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => editDraft(db, args, id, at, false, actor.origin) },
+  update_draft:     { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => saveAssignedDraft(db, args, id, at, actor, true) },
   correct_draft:    { roles: supervisor, fn: (db, args, id, at) => editDraft(db, args, id, at, true) },
   approve_draft:    { roles: [], fn: approveDraft },
   pause:            { roles: supervisor, fn: (db, args, id, at) => setPause(db, args, id, at, true) },

@@ -74,7 +74,9 @@ When asked to plan one, deliver a plan the owner can approve in one read:
    call, or an X Space if the account can host one (say which and why).
 4. Agenda with timings. One concrete takeaway for attendees.
 5. Speakers: Rein's own people and Nori's live demo first; list outside speakers only as asks.
-6. Two or three date and time options in Pacific time, avoiding major conference days you found.
+6. In the private plan, propose two or three future calendar dates. Give YYYY-MM-DD, weekday,
+   start and end times and the correct PST or PDT for each. Weekday-only slots are incomplete.
+   Allow time for T-14, check for major conference conflicts and mark all options unconfirmed.
 7. Registration path: a Discord event plus the email list. No paid tools.
 8. Promotion calendar with drafts: announcement (T-14), speaker or topic reveal (T-7), reminder
    (T-1), going live (T-0), recap with the recording and a members call (T+1). Save each as a draft.
@@ -87,7 +89,7 @@ Put all ten numbered decisions and recommendations in the first draft's `notes` 
 requester's language (2,000 characters maximum). The owner receives saved drafts and notes.
 A plan left only in the final summary disappears from that reply. Keep `body` for public copy.
 
-Use placeholders for the date, RSVP link, recording and any outcomes still unknown. Never
+In public copy, use placeholders for the date, RSVP link, recording and unknown outcomes. Never
 promise a guest, live failure, demo capability or limited seats without confirmation.
 Keep the drafts unscheduled. A TBA draft stays private until the owner confirms the date.
 If the date comes too late for T-14, propose a shorter calendar for approval.

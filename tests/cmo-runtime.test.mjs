@@ -808,7 +808,7 @@ test('one X assignment can launch one corrective worker after a read-only attemp
   assert.equal(stored.runs.find(row => row.runId === details.correctionRunId).outcome, 'success');
 });
 
-test('X draft completion requires its own creation receipt; inspecting, editing and non-X research remain distinct', t => {
+test('single X draft completion requires its own creation receipt; inspecting, editing and non-X research remain distinct', t => {
   const { dbPath } = fixture(t);
   const edition = { kind: 'original', body: '已有的稿件', sourceUrl: 'https://example.invalid/project',
     audience: '开发者', cta: '查看更新' };
@@ -1118,4 +1118,55 @@ test('discovery saves the isolated Qwen rewrite with Codex art enabled and rejec
   assert.equal(details.aiReview.reviewer, 'cmo-reviewer:qwen3.8-flash');
   add('Correction: only one try.');
   assert.equal(run('get_draft', { draftId: details.id }).status, 'editorial_review');
+});
+
+test('a mixed campaign counts an edited announcement once and returns its plan with the four new posts', t => {
+  const { dbPath } = fixture(t);
+  const runId = 'mixed';
+  const worker = { role: 'cmo', id: 'cmo-run:' + runId };
+  const save = (body, actor = worker) => runAction(dbPath, 'create_draft', {
+    kind: 'original', body, sourceUrl: 'https://example.org/event', audience: 'Builders', cta: 'Join',
+  }, actor);
+  const unrelated = save('Other assignment', host);
+  const announcement = save('Earlier announcement', host);
+  const update = (draft, notes) => runAction(dbPath, 'update_draft', {
+    draftId: draft.id, expectedVersion: draft.version, reason: 'Revise event', body: 'Announcement [DATE]', notes,
+  }, worker);
+  runAction(dbPath, 'start_run', { runId, job: 'delegation', deliverable: 'x_draft', draftCount: 5 }, host);
+  const revision = update(announcement, 'Preliminary plan');
+  const stages = ['Reveal', 'Reminder', 'Live', 'Recording'];
+  for (const stage of stages) save(stage);
+  update(revision, 'Full event plan');
+  const run = runAction(dbPath, 'finish_run', { runId, outcome: 'success' }, host);
+  assert.equal(run.outcome, 'success', run.errorCode);
+  const { drafts } = runAction(dbPath, 'delegation_result', { runId }, host);
+  assert.deepEqual(drafts.map(row => row.body), ['Announcement [DATE]', ...stages]);
+  assert.equal(drafts[0].id, announcement.id);
+  const message = delegateText({ status: 'completed', drafts });
+  assert.equal(message.split('Full event plan').length, 2);
+  assert.doesNotMatch(message, /Other assignment|Earlier announcement|Preliminary plan/);
+  assert.ok(!drafts.some(row => row.id === unrelated.id));
+});
+
+test('batch limits apply to distinct edits even before the first creation', t => {
+  const { dbPath } = fixture(t);
+  const runId = 'edits';
+  const actor = { role: 'cmo', id: 'cmo-run:' + runId };
+  const create = (body, principal) => runAction(dbPath, 'create_draft', {
+    kind: 'original', body, sourceUrl: 'https://example.org/event', audience: 'Builders', cta: 'Join',
+  }, principal);
+  const [one, two, three] = ['One', 'Two', 'Three'].map(body => create(body, host));
+  runAction(dbPath, 'start_run', { runId, job: 'delegation', deliverable: 'x_draft', draftCount: 2 }, host);
+  const edit = (draft, body) => runAction(dbPath, 'update_draft', {
+    draftId: draft.id, expectedVersion: draft.version, reason: 'Revise', body,
+  }, actor);
+  const first = edit(two, 'Second');
+  assert.throws(() => create('Second', actor), { code: 'draft_already_saved' });
+  edit(one, 'First');
+  assert.throws(() => create('Extra', actor), { code: 'draft_already_saved' });
+  assert.throws(() => edit(three, 'Extra'), { code: 'draft_already_saved' });
+  edit(first, 'Second revised');
+  assert.equal(runAction(dbPath, 'finish_run', { runId, outcome: 'success' }, host).outcome, 'success');
+  const { drafts } = runAction(dbPath, 'delegation_result', { runId }, host);
+  assert.deepEqual(drafts.map(draft => draft.body), ['Second revised', 'First']);
 });

@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 15, 2026 (PST) · Mixed campaign drafts
+
+Codex unified batch counting and result selection and required dated options in the private event plan. Two new regressions failed before the fix. Scaffold and 98 focused tests passed, with one Linux root test skipped. Pending CI, check active runs before cutover, back up and sync both private skills, then verify one Slack retest and the usage alarm.
+
 ## SA-OBS-02 · December 15, 2026 (PST) · Development inspection
 
 Codex backed up and validated the private guard config. The gateway accepted the reload at 15:23 PST and returned ready. Scaffold and 152 focused tests passed. The separate Slack trust suite needs the native OpenClaw package absent from this worktree. Verify CI, deployment and a private member request for the live job, source configuration and run history. Restore the root-only dev-cron config backup to reverse the guard change.

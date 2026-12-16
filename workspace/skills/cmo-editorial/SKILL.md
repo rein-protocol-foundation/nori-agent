@@ -17,13 +17,16 @@ X is the Foundation's only platform, so every queued draft is an X draft and no 
 | Make a correction with a draft ID, expected version and reason | `update_draft` |
 | Record a weekly experiment with a testable hypothesis and success measure | `weekly_review` |
 
-Call `create_draft` once per distinct requested item in the requested order. For three posts,
-verify three different saves before reporting completion. Use `kind: bio` only for profile copy
+Save each item in the requested order. Use `create_draft` for new copy. In a batch, use
+`update_draft` for an existing draft that belongs to the requested campaign and needs revision.
+Verify one distinct saved ID per requested item. Further edits to one ID count once.
+Use `kind: bio` only for profile copy
 (up to 160 characters). For posts and replies allow 280 weighted characters. `body` contains
 only the exact copy. Keep ranked alternate versions in `alternatives` (strings), editorial
 context in `notes` and visual instructions in `imageBrief`. On `update_draft` omit fields to
 preserve them or pass null to clear optional metadata. Keep notes to one short sentence about
-the angle. Leave out exploit instructions, credential details and other sensitive specifics
+the angle unless the assignment calls for a plan or supporting evidence in notes.
+Leave out exploit instructions, credential details and other sensitive specifics
 silently. Never add a redaction marker, apology or an explanation of what you left out.
 
 Count each Article or whole thread as one draft. For `kind: article`, supply a single-line

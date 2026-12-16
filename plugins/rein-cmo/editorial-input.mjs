@@ -90,7 +90,7 @@ export function guardInputWrite(db, actor, action, args) {
   if (!row) return;
   requireValue(row.supplementRunId === id && !row.lastQuestion, 'waiting_for_editorial_input');
   requireValue(['create_draft', 'update_draft'].includes(action), 'supplement_scope');
-  // createAssignedDraft enforces the shared batch limit and rejects duplicate copy.
+  // saveAssignedDraft enforces the shared batch limit and rejects duplicate copy.
   if (action === 'create_draft' && xDraftRequest(db, row.rootRunId)?.draftCount > 1) return;
   requireValue(!db.prepare('SELECT 1 FROM draft_versions WHERE actor=?').get(actor), 'supplement_already_applied');
   if (action === 'create_draft') requireValue(!row.draftId, 'use_original_draft');

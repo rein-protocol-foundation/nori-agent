@@ -756,7 +756,10 @@ export function createEditorialRuntime({
           editorialAssignment(trustedIngress(source)?.memberText, task);
         await launchWorker(runId, deliverable === 'x_draft'
           ? (draftCount ? `Save ${draftCount} distinct drafts. ` : '') +
-            'Save each requested item in order. For N standalone posts make N create_draft calls. Save a thread as one draft with posts, an article with title and body. ' +
+            'Save each requested item in order. ' +
+            (draftCount > 1 ? 'Use create_draft for new posts and update_draft for matching existing posts. Each distinct draft ID counts once. ' :
+              'Use create_draft for a new post. ') +
+            'Save a thread as one draft with posts, an article with title and body. ' +
             'Keep only publishable copy in body. Use notes, alternatives and imageBrief for supporting material. For requested illustrations include imageBrief with generate=true on EACH create_draft. The host generates and reviews on save.\n' + assignment
           : assignment);
         rememberPending();
