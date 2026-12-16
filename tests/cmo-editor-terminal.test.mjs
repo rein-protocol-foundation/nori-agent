@@ -307,3 +307,14 @@ test('search pauses on auth failure and refuses imports after rebinding during a
   }), { code: 'account_changed' });
   assert.equal(readStatus(f.db).scans.length, 0);
 });
+
+test('a locked account stops both scan and auto ticks without another identity probe', async t => {
+  const f = fixture(t);
+  f.seed();
+  f.writeStub({ whoamiWarning: true });
+  await assert.rejects(f.publish('scan'), { code: 'account_warning' });
+  assert.equal(readStatus(f.db).pauseReason, 'account_warning');
+  assert.equal((await f.publish('auto')).status, 'paused');
+  assert.equal((await f.publish('scan')).status, 'paused');
+  assert.deepEqual(f.calls().map(([name]) => name), ['whoami']);
+});

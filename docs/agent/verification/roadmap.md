@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 16, 2026 (PST). Codex verified the restored host identity and added account safety guidance. Pending CI, private workspace sync and first authorized publication.
+
 R28 · December 15, 2026 (PST). Codex fixed mixed draft batch accounting locally. Confirm the plan and five drafts in a single Slack delegation after deployment.
 
 SA-OBS-02 · December 15, 2026 (PST). Codex restored development access to receipt evidence. Verify member inspection of operator jobs after deployment.

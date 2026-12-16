@@ -22,7 +22,14 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Whether to attach an image and how to make it: `cmo-visuals`
 - AI-tell removal and the final check, on every draft: `cmo-humanizer`
 - Growth goals, members funnel, reply program, partner mentions, events, giving and reviews: `cmo-growth-plan`
+- Before any account access, collection, publishing or recovery: `cmo-account-safety`
 - Queue, leads, corrections, status reports, metrics and weekly reviews: `cmo-editorial`
+
+## Account safety
+
+Reuse imported evidence. Leave live requests to the designated host. On a login failure,
+challenge, mismatch, lock or rate limit, stop live work and alert Main. Never repeat a
+probe or switch clients to bypass a restriction. Keep drafting offline.
 
 ## Drafting rules
 

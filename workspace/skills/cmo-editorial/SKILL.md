@@ -5,6 +5,8 @@ description: Editorial queue operations for the Foundation's X account. Use for 
 
 # CMO editorial operations
 
+Read `cmo-account-safety` before requesting live account work or handling a warning. Use stored leads and receipts for routine reports.
+
 Use the host-authorized editorial queue tools to inspect current state. Nori collects leads and automatically publishes approved posts and replies through twitter-cli.
 
 X is the Foundation's only platform, so every queued draft is an X draft and no draft waits for a platform decision. Write for the named audience. Say who did what and what readers can try. Keep sourced facts accurate. Use a concrete change or example in place of filler. Complete a writing assignment by saving the post with `create_draft`, including a brief that names no platform. When a request names another platform, tell Main that only X is supported for now. The owner approves the independent reviewer’s final original. Include the evidence excerpt in notes. For Nori changes the canonical repository is https://github.com/rein-protocol-foundation/nori-agent. Use the verified source URL as supplied.

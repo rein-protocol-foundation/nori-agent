@@ -1,5 +1,11 @@
 # Acceptance evidence
 
+## R28 · December 16, 2026 (PST) · Account recovery
+
+Codex found four failed identity commands within three minutes on December 14, starting at 23:17 PST. The first already failed. A later check at 23:45 PST explicitly reported a lock. The publisher journal had no service entries and the queue contained no imports, measurements or publication intents. Offline job counts cannot establish request volume. No complete HTTP trace was available, so the trigger remains unknown.
+
+After owner verification, one host identity check matched the bound numeric ID. Synthetic tests cover one scan, suppression of a second scan and both worker modes remaining paused after an account warning. A standalone reviewer passed revised original copy. No live search, approval or send was used to test recovery.
+
 ## R28 · December 15, 2026 (PST) · Mixed campaign drafts
 
 Codex reproduced draft_batch_incomplete with one prior announcement and four new posts. Synthetic tests now verify the revised plan appears once, repeated versions consume one slot, unrelated drafts stay out, and an edits-only batch respects the limit. Live delivery remains unverified.
