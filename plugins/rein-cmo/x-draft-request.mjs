@@ -1,4 +1,4 @@
-// This table records only member requests that explicitly require a new X draft.
+// This table records only member requests that explicitly request X drafts.
 // Older databases and ordinary editorial runs have no assignment to backfill.
 export function expectXDraft(db, runId, draftCount) {
   db.exec(`CREATE TABLE IF NOT EXISTS x_draft_requests (
@@ -20,9 +20,21 @@ export function assignmentAuthors(request, input) {
   return [request.runId, request.correctionRunId, input?.supplementRunId].map(id => id ? 'cmo-run:' + id : null);
 }
 
+// A single new-post request still requires creation. A batch can reuse existing
+// drafts. Count and return the same IDs in the order the assignment first saved them.
+export function assignmentDrafts(db, request, input, runId) {
+  const authors = assignmentAuthors(request ?? { runId }, input);
+  const requireCreation = request && (request.draftCount ?? 1) === 1;
+  return db.prepare(`
+    SELECT draftId, MAX(version) AS version FROM draft_versions
+    WHERE actor IN (?, ?, ?) GROUP BY draftId
+    HAVING ? = 0 OR MIN(version) = 1
+    ORDER BY MIN(rowid)
+  `).all(...authors, requireCreation ? 1 : 0);
+}
+
 export function savedCount(db, request, input) {
-  return db.prepare('SELECT COUNT(*) AS n FROM draft_versions WHERE version = 1 AND actor IN (?, ?, ?)')
-    .get(...assignmentAuthors(request, input)).n;
+  return assignmentDrafts(db, request, input).length;
 }
 
 export function xDraftRequest(db, runId) {

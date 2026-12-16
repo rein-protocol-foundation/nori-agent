@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 15, 2026 (PST) · Mixed campaign drafts
+
+Codex reproduced draft_batch_incomplete with one prior announcement and four new posts. Synthetic tests now verify the revised plan appears once, repeated versions consume one slot, unrelated drafts stay out, and an edits-only batch respects the limit. Live delivery remains unverified.
+
 ## SA-OBS-02 · December 15, 2026 (PST) · Development inspection
 
 Codex verified the installed guard with channel, thread, look-alike, unrelated, cron and absent session keys. A read-only probe of the proposed reader found instructions and history for all 11 main operator jobs, including ten receipt runs. The installed SDK masked a synthetic token. No live Slack message was sent.
