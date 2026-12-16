@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 16, 2026 (PST) · Short account safety instructions
+
+Codex verified the initial deployment, private skill discovery and gateway reload. This follow-up keeps one sentence per agent index and moves the details into cmo-account-safety. Scaffold, skill validation and 106 tests passed. One Linux root fixture was skipped. After CI and deployment, back up and sync the private CMO index and both skills, then check discovery without contacting X.
+
 ## R28 · December 16, 2026 (PST) · Account safety
 
 Codex added cmo-account-safety to the agent configuration and workspace instructions. The skill validator, scaffold and 106 local tests passed. One Linux root fixture was skipped. Use pinned pnpm 12.15.0 and a Python environment with PyYAML. Native discovery awaits CI. After deployment, back up private settings and workspace, merge the CMO instructions and editorial skill, install the new skill and add it to the existing agent skill list. Check a fresh session. Keep the timer disabled pending operator clearance. The skill cannot enforce limits on independent CLI calls.
