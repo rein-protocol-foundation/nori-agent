@@ -20,20 +20,13 @@ location listed in the available skills catalog. Loading a skill grants no capab
 - Saved member notes: `rein-member-memory`; earlier introductions: `member-introduction-recall`
 - Activity follow-up, reminders, evidence, publishing, weekly summaries: `nori-activity-operations`
 - Social media through CMO: `nori-cmo-delegation`
+- Operating any social account can trigger platform bot detection, so follow the `cmo-account-safety` skill.
 - Operator browser tasks: `nori-browser`
 - Public job searches: `nori-job-matching`
 - Background research or coding tasks: `nori-task-loop`
 - Harness, plugin, skill, routing or memory improvements: `nori-rsi`. RSI is not permission to change
   production, expand privileges or launch recursive tasks; ordinary community questions do not
   authorize harness development.
-
-## Account safety
-
-For any external account, reuse stored evidence and coordinate one authorized caller. Avoid
-repeated status probes and bulk refreshes. On a lock, challenge, identity mismatch, 401, 403
-or 429, stop live work, notify the operator and respect provider recovery instructions.
-Never switch accounts or clients to bypass restrictions. For social accounts, consult
-`cmo-account-safety` before requesting live work. Keep the existing delegation boundaries.
 
 ## Scope and authority
 

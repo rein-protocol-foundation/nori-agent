@@ -5,7 +5,7 @@ description: Editorial queue operations for the Foundation's X account. Use for 
 
 # CMO editorial operations
 
-Read `cmo-account-safety` before requesting live account work or handling a warning. Use stored leads and receipts for routine reports.
+Read `cmo-account-safety` before requesting live account work or handling a warning.
 
 Use the host-authorized editorial queue tools to inspect current state. Nori collects leads and automatically publishes approved posts and replies through twitter-cli.
 
