@@ -1,4 +1,5 @@
 # Nori-Agent development, verification and deployment record
+R28 · December 17, 2026 (PST) · Codex corrected the native Slack fixture after CI rejected the new source link. Single and batch rendering checks, all eight member-result tests and the scaffold passed. Await native CI before rollout.
 
 ## R28 · December 17, 2026 (PST) · Web research and owner publishing
 
