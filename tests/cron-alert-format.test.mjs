@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import plugin, { formatCronAlert } from '../plugins/rein-cron-alert-format/index.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import plugin, { createJobLookup, formatCronAlert } from '../plugins/rein-cron-alert-format/index.mjs';
 
 const channelId = 'C_FIXTURE_ALERTS';
 const historyLink = '[查看运行记录 ↗](https://nori-admin.rein-protocol.org/slack/automations)';
+const findHint = '打开后在左上角切换到该任务所属的智能体，再在列表中找到上面的任务名。';
 const context = { channelId: 'slack' };
 const event = {
   to: channelId,
@@ -74,10 +79,59 @@ test('dynamic task and reason text escape Slack mentions and emphasis', () => {
   assert.match(content, /开始时间：invalid-date/);
 });
 
-test('plugin registers a presentation hook without cancelling delivery', () => {
+test('unknown jobs keep the list link with a hint for finding the task', () => {
+  const lines = formatCronAlert(event, context, channelId).content.split('\n');
+  assert.equal(lines[lines.indexOf(historyLink) + 1], findHint);
+});
+
+test('a known job links straight to its automation and names its agent', () => {
+  const job = { id: 'd41bff78-7c5a-48cc-9fbe-576c59eea960', agentId: 'cmo-nori' };
+  const { content } = formatCronAlert(event, context, channelId, name => name === 'fixture-review' ? job : null);
+  const lines = content.split('\n');
+  assert.ok(lines.includes(`[查看运行记录 ↗](https://nori-admin.rein-protocol.org/slack/automations?job=${job.id})`));
+  assert.ok(!lines.includes(findHint));
+  assert.match(content, /来源：Cron 调度器 · 智能体 cmo-nori/);
+});
+
+test('a native inspection link for this dashboard wins over the lookup', () => {
+  const inspect = 'https://nori-admin.rein-protocol.org/slack/automations?job=native&run=cron%3Anative%3A1';
+  const { content } = formatCronAlert({ ...event, content: event.content + '\nInspect: ' + inspect }, context, channelId,
+    () => ({ id: 'other', agentId: 'main' }));
+  assert.ok(content.split('\n').includes(`[查看运行记录 ↗](${inspect})`));
+  assert.doesNotMatch(content, /Inspect:/);
+  const foreign = formatCronAlert({ ...event, content: event.content + '\nInspect: https://elsewhere.example/automations?job=x' },
+    context, channelId, () => ({ id: 'j1', agentId: 'main' })).content;
+  assert.match(foreign, /automations\?job=j1\)/);
+});
+
+test('job lookup reads the native store read-only and links only unambiguous names', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'cron-alert-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const database = join(folder, 'openclaw.sqlite');
+  const db = new DatabaseSync(database);
+  db.exec(`CREATE TABLE cron_jobs(store_key, job_id, name, agent_id);
+    INSERT INTO cron_jobs VALUES ('s', 'j1', 'CMO Nori · discovery', 'cmo-nori');
+    INSERT INTO cron_jobs VALUES ('s', 'j2', 'dup', 'main'), ('s', 'j3', 'dup', 'main');`);
+  db.close();
+  const find = createJobLookup(database);
+  assert.deepEqual(find('CMO Nori · discovery'), { id: 'j1', agentId: 'cmo-nori' });
+  assert.equal(find('dup'), null);
+  assert.equal(find('missing'), null);
+  assert.equal(createJobLookup(join(folder, 'absent.sqlite'))('CMO Nori · discovery'), null);
+});
+
+test('plugin registers a presentation hook without cancelling delivery', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'cron-alert-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  mkdirSync(join(folder, 'state'));
+  const db = new DatabaseSync(join(folder, 'state', 'openclaw.sqlite'));
+  db.exec(`CREATE TABLE cron_jobs(store_key, job_id, name, agent_id);
+    INSERT INTO cron_jobs VALUES ('s', 'j1', 'fixture-review', 'main');`);
+  db.close();
   let hook;
-  plugin.register({ pluginConfig: { channelId }, on: (name, handler) => {
-    assert.equal(name, 'message_sending'); hook = handler;
-  } });
-  assert.deepEqual(Object.keys(hook(event, context)), ['content']);
+  plugin.register({ pluginConfig: { channelId }, runtime: { state: { resolveStateDir: () => folder } },
+    on: (name, handler) => { assert.equal(name, 'message_sending'); hook = handler; } });
+  const result = hook(event, context);
+  assert.deepEqual(Object.keys(result), ['content']);
+  assert.match(result.content, /automations\?job=j1\)/);
 });

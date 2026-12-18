@@ -1,5 +1,32 @@
 // Presentation only: retain native failure/recovery delivery and incident state.
-export function formatCronAlert(event, context, channelId) {
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+
+const AUTOMATIONS_URL = 'https://nori-admin.rein-protocol.org/slack/automations';
+
+// The native alert names the job but carries no ID; the Control UI opens `?job=<id>` directly,
+// whichever agent is selected. Read-only, and only an unambiguous name match is linked.
+export function createJobLookup(database) {
+  return name => {
+    let db;
+    try {
+      db = new DatabaseSync(database, { readOnly: true, timeout: 500 });
+      const rows = db.prepare('SELECT job_id AS id, agent_id AS agentId FROM cron_jobs WHERE name = ? LIMIT 2').all(name);
+      return rows.length === 1 ? { id: rows[0].id, agentId: rows[0].agentId } : null;
+    } catch { return null; } finally { db?.close(); }
+  };
+}
+
+function historyLink(detail, job) {
+  // Prefer the native inspection link when the gateway publishes one for this dashboard.
+  const inspect = /^Inspect: (\S+)$/m.exec(detail)?.[1];
+  if (inspect?.startsWith(AUTOMATIONS_URL + '?job=')) return [`[查看运行记录 ↗](${inspect})`];
+  if (job?.id) return [`[查看运行记录 ↗](${AUTOMATIONS_URL}?${new URLSearchParams({ job: job.id })})`];
+  return [`[查看运行记录 ↗](${AUTOMATIONS_URL})`,
+    '打开后在左上角切换到该任务所属的智能体，再在列表中找到上面的任务名。'];
+}
+
+export function formatCronAlert(event, context, channelId, findJob = () => null) {
   if (context.channelId !== 'slack' || ![channelId, `channel:${channelId}`].includes(event.to)) return;
   // 2026.9.5 sends `failed N times`; 2026.10.1+ sends `failed N times in a row`, or plain
   // `failed` for a first failure, and adds `skipped`. Recovery notices exist only on older pins.
@@ -15,6 +42,7 @@ export function formatCronAlert(event, context, channelId) {
   const title = name.startsWith('TEST-')
     ? `🧪 测试通知 · ${status}`
     : recovered ? '🟢 定时任务已恢复' : skipped ? '🟡 定时任务已跳过' : '🔴 定时任务失败';
+  const job = findJob(name);
   const lines = detail.split('\n').filter(Boolean).flatMap(line => {
     if (line === 'The latest run completed successfully.') return ['最新一次执行已成功，故障已解除。'];
     if (line.startsWith('Run started: ')) {
@@ -31,15 +59,16 @@ export function formatCronAlert(event, context, channelId) {
   });
   return {content: [`**${title}**`, `**${escape(name)}**`,
     ...(!recovered ? [`连续${skipped ? '跳过' : '失败'} ${count} 次`] : []), '', ...lines, '',
-    '[查看运行记录 ↗](https://nori-admin.rein-protocol.org/slack/automations)',
-    '来源：Cron 调度器'].join('\n')};
+    ...historyLink(detail, job),
+    `来源：Cron 调度器${job?.agentId ? ` · 智能体 ${escape(job.agentId)}` : ''}`].join('\n')};
 }
 
 export default {
   id: 'rein-cron-alert-format',
   name: 'Nori Cron alert formatting',
   register(api) {
+    const findJob = createJobLookup(join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'));
     api.on('message_sending', (event, context) =>
-      formatCronAlert(event, context, api.pluginConfig.channelId));
+      formatCronAlert(event, context, api.pluginConfig.channelId, findJob));
   },
 };

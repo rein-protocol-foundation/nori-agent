@@ -10,12 +10,26 @@ import re
 import sqlite3
 import subprocess
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from zoneinfo import ZoneInfo
 
+AUTOMATIONS_URL = 'https://nori-admin.rein-protocol.org/slack/automations'
+# OpenClaw's Slack adapter acknowledges this link-button action without starting an agent turn.
+# Any other action ID is enqueued to Nori as a button interaction and gets a reply.
+LINK_ACTION_ID = 'openclaw:reply_link:cron-history'
 
-def format_notice(profile, job, name, kind, finished):
+
+def automation_url(job, started=None):
+    # The Control UI opens `?job=` directly, whichever agent is selected; `run` picks that run.
+    query = {'job': job}
+    if started is not None:
+        query['run'] = 'cron:' + job + ':' + str(started)
+    return AUTOMATIONS_URL + '?' + urllib.parse.urlencode(query)
+
+
+def format_notice(profile, job, name, kind, finished, started=None):
     recovered = kind == 'RECOVERED'
     title = '🟢 定时任务已恢复' if recovered else '🔴 定时任务失败'
     name = ''.join(c for c in name if c.isprintable())[:120]
@@ -25,7 +39,7 @@ def format_notice(profile, job, name, kind, finished):
     stamp = datetime.datetime.fromtimestamp(finished / 1000,
                 ZoneInfo('America/Los_Angeles')).strftime('%m/%d %H:%M:%S %Z')
     summary = '最新一次执行已成功，故障已解除。' if recovered else '独立监控确认执行失败，请查看运行记录定位原因。'
-    url = 'https://nori-admin.rein-protocol.org/slack/automations'
+    url = automation_url(job, started)
     plain = lambda value: {'type': 'plain_text', 'text': value, 'emoji': True}
     return {
         'text': f'{title}｜{name}\n{summary}\n{stamp} · {profile}',
@@ -36,7 +50,7 @@ def format_notice(profile, job, name, kind, finished):
                                            plain('完成时间\n' + stamp)]},
             {'type': 'actions', 'elements': [{'type': 'button',
                 'text': plain('查看运行记录 ↗'), 'url': url,
-                'action_id': 'open_cron_dashboard'}]},
+                'action_id': LINK_ACTION_ID}]},
             {'type': 'context', 'elements': [plain('独立检查器 · 任务 ID ' + job)]},
         ],
     }
@@ -138,7 +152,7 @@ def format_block_notice(profile, job, name, item):
     tools = '、'.join(item['tools'][:4]) or '—'
     summary = ('运行中的工具调用被拒绝，这次运行可能没有完成，但执行记录仍可能显示成功。'
                '请查看运行记录；如属正常需要，调整该任务的权限例外或运行预算。')
-    url = 'https://nori-admin.rein-protocol.org/slack/automations'
+    url = automation_url(job)
     plain = lambda value: {'type': 'plain_text', 'text': value, 'emoji': True}
     return {
         'text': f'{title}｜{name}\n{rules} · {item["count"]} 次\n{stamp} · {profile}',
@@ -151,7 +165,7 @@ def format_block_notice(profile, job, name, item):
                                            plain('首次拦截\n' + stamp)]},
             {'type': 'actions', 'elements': [{'type': 'button',
                 'text': plain('查看运行记录 ↗'), 'url': url,
-                'action_id': 'open_cron_dashboard'}]},
+                'action_id': LINK_ACTION_ID}]},
             {'type': 'context', 'elements': [plain('独立检查器 · 任务 ID ' + job)]},
         ],
     }
@@ -186,7 +200,7 @@ def collect(profile, since):
                          timeout=10)
     try:
         return list(db.execute('''SELECT r.receipt_id, r.job_id, r.status,
-            r.finished_at_ms, COALESCE(j.name, r.job_id)
+            r.finished_at_ms, COALESCE(j.name, r.job_id), r.started_at_ms
             FROM cron_run_receipts r LEFT JOIN cron_jobs j
             ON r.store_key=j.store_key AND r.job_id=j.job_id
             WHERE r.finished_at_ms >= ?
@@ -197,7 +211,8 @@ def collect(profile, since):
 
 def advance(state, profile, rows):
     cursor = state['cursors'][profile]
-    for receipt, job, status, finished, name in rows:
+    for receipt, job, status, finished, name, *rest in rows:
+        started = rest[0] if rest else None
         position = [finished, receipt]
         if position <= cursor:
             continue
@@ -215,7 +230,7 @@ def advance(state, profile, rows):
             event_id = str(uuid.uuid5(uuid.NAMESPACE_URL,
                            'nori-cron-monitor:' + profile + ':' + receipt + ':' + kind))
             state['outbox'].append({'id': event_id,
-                **format_notice(profile, job, name, kind, finished)})
+                **format_notice(profile, job, name, kind, finished, started)})
         cursor = position
         state['cursors'][profile] = cursor
 

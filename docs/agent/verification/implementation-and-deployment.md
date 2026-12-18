@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## SA-OBS-02 · December 17, 2026 (PST) · Cron alert links open the failed job
+
+Claude Code. Cron failure alerts linked to the automation list, which opens on the main agent, so a CMO Nori job could not be found without switching agents. Clicking the independent monitor's button also started a Nori turn: OpenClaw enqueues any Slack button click as an interaction unless its action ID is `openclaw:reply_link[:*]`. That turn had no owner message behind it, so the native automations tool stayed caller-scoped and listed no jobs, and the host guard blocked shell reads of runtime state as intended. Native alerts now link to `automations?job=<id>` from a read-only, unambiguous name lookup in the native store (a native `Inspect:` link for this dashboard wins); unresolved names keep the list link with a hint. Monitor cards link to the job and exact run and use a native link action ID. 22 focused tests passed. Pending: live click check after deployment.
+
 ## R28 · December 17, 2026 (PST) · Supervised profile publication
 
 Codex added a dedicated editor command that checks the approved editions and banner, publishes through the existing coordinator and records observed profile and pin data. Scaffold and 98 CMO tests passed. One Linux root permissions test skipped on macOS. After hosted checks, deploy the editor bundle and verify the authorized profile in Chrome with background publishing off.
