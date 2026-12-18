@@ -43,7 +43,7 @@ OPENCLAW_CONFIG_PATH="$PWD/candidate-openclaw.json" openclaw config validate
 2. 生成候选配置时就会补齐私有工作区。按 `scripts/configure-cmo.mjs` 的 `CMO_SKILLS` 清单逐个核对完整目录（含 `references/` 等子目录）。已有文件一律保留。删除已停用的 cmo-x-formats 和 cmo-prepublish-checklist 目录。对比仓库里的 AGENTS.md、SOUL.md、SKILL.md 和引用文件，手动合入更新并保留本地定制。不要用符号链接指向工作区外的文件。
 3. 核对 CMO 的 `tools.allow` 和 `tools.sandbox.tools.allow` 一致，只含 `rein_cmo_editorial`、`read`、一个搜索工具和 `web_fetch`，且 `tools.fs.workspaceOnly=true`。OpenClaw 2026.11.13 的沙箱只接受内置或已验证的官方搜索插件。原生 `web_search` 使用全局提供方，没有按 agent 选择的配置。若全局为外部 Querit 且 CMO 使用全沙箱，在两处名单用 `rein_cmo_web_search` 替换 `web_search`。其他配置继续使用原生搜索。委派只追加本插件的编辑工具和已配置的专用搜索工具。
    - 保留 Main 的 Querit 和全局设置。确认内置 `firecrawl` 已启用且允许加载，`plugins.entries.firecrawl.config.webSearch.apiKey` 已配置并可解析。缺失时停止升级。网关通过公开 SDK 在每次调用时选择 Firecrawl，保持 `sandboxed: true`，凭证不进入工作区。只应用候选配置中 `agents.entries.cmo-nori` 的差异。回滚时还原备份的 agent 和工作区。
-   - 新会话用公开题目验证搜索返回来源，再用 `web_fetch` 打开来源。仅看到工具名不算通过。已安装的 planning 作业按下文另行更新。CMO 通过宿主完成配图与自动发布，沙箱不开放命令、文件写入或跨会话发送。
+   - 新会话用公开题目验证搜索返回来源，再用 `web_fetch` 打开来源。仅看到工具名不算通过。已安装的 planning 作业按下文另行更新。CMO 通过宿主完成配图，账号负责人手动发布，沙箱不开放命令、文件写入或跨会话发送。
 4. 获准应用配置后，在新委派会话中按技能目录给出的路径读取 SKILL.md 和一份已有的引用文件。SSH 后端首次访问时才把会话工作区上传到 `<ssh.workspaceRoot>/<运行目录>/workspace/`，目录中的技能位于 `skills/<技能名>/`。以 SSH 目标账号对实际路径执行 `test -r`，核对读取结果。只读会话的旧副本不会自动刷新，升级后用新会话验收。不要把网关私有路径当成沙箱路径。
 
 检查配置差异、全局工具限制和安装路径，再按现有流程启用候选配置。如果保留独立 owner 入口，核对原生 `sessions_spawn` 可用。全局工具策略若已使用显式许可名单，确认获授权频道可用两个 CMO 专用工具，CMO agent 可用上述四个工具。CMO 本体独立约束工作区、模型和工具面。
@@ -90,7 +90,7 @@ Gemini 3.8 Flash 审图。这两步直接使用 Google API，不计入 Magpie �
 
 宿主为每次保存或修改单条原创、热点回复单独调用配置的审核模型（默认 Gemini 3.8 Flash，OCI 设置 `reviewModel` 为 `qwen3.8-flash`，使用现有百炼套餐）。独立的 [cmo-reviewer 技能](../../../workspace/skills/cmo-reviewer/SKILL.md) 不加载 CMO 会话、工具或写权限。它核对父帖、引用、项目证据与第一手记录，按原语言改写，再开一个不带改写理由的独立上下文核对事实、人名和数字。仅有链接不能证明事实。配置 `reviewProviderStore` 指向私有 Magpie providers.json，可与 Codex 图片服务共存。省略时沿用 `imageProviderStore`。缺少配置、超时或响应错误均保留未批准稿。
 
-PASS 后由宿主以 `cmo-reviewer:<model>` 新建版本。回复同一事务内批准，原创由所有者核对图文后通过主机 `approve_draft` 指定最终版本。REJECT 记录原因，修改后重审。旧版批准、变化的父帖证据和未经独立审核的版本不能发布。Nori 自动调用 twitter-cli，只有回读核验通过才算已发布。
+审核通过后，宿主保存独立改写版本。所有帖子和回复都交给账号负责人手动发布。网页回复使用 manual_reply、规范 X 原帖链接及 notes 中的上下文，不能进入自动发送流程。历史 trend_reply 仅用于已有导入线索。
 
 ## 查稿与新建稿件
 
@@ -118,11 +118,7 @@ node scripts/install-cmo-cron.mjs "$PWD/active-openclaw.json" /path/to/openclaw
 OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agent cmo-nori --json
 ```
 
-安装器以声明键复用 job ID，新建作业初始禁用。作业使用 CMO 身份和隔离会话，结果保留在宿主，无频道投递。按实际需要启用并单次触发作业，核对运行记录、耗时与模型返回的用量。调度中的 publishing 只做状态检查，实际发布由独立定时服务执行。状态页分别返回账号绑定、最近一次导入和暂停原因。本次查询不会检测 X 登录。小时作业处理已导入的线索；尚无导入时应告知成员还没有采集帖子。
-
-按上面的 install-cmo-cron.mjs 命令重新登记原有作业，核对 discovery 和 publishing 的提示以及各作业原有的启停状态。各作业可读技能，只有 planning 作业增加网页检索和抓取，离线检查仍只读工作区和使用编辑工具。
-
-小时 discovery 作业从新增线索选择最多两条起草回复。采集、发布与回读由 [twitter-cli 服务](cmo-editor-terminal.md) 完成。
+安装器按声明键复用作业，新任务默认关闭。安装时设置 NORI_CMO_SLACK_CHANNEL 为已授权的营销频道 ID。省略该项时所有任务均不投递。启用 planning（周一策划线上和线下营销）、discovery（周二、四、六检索并交稿）、weekly_review（周五复盘）后仅以上三类向指定频道投递。前两类可使用 Web Search，优先查一手来源。measurement 仅检查已有数据，无投递。publishing 强制关闭。重新安装后核对实际任务 ID、工具、目标和启用状态。
 
 ## 验证与撤回
 

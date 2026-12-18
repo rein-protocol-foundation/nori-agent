@@ -129,3 +129,19 @@ test('the reviewer rewrites filler and fails closed on changed facts or malforme
   answer = 'not json';
   await assert.rejects(check(), { code: 'reply_review_unavailable' });
 });
+
+test('public web replies require evidence without a CLI import and stay manual after review', t => {
+  const { act } = fixture(t);
+  const args = { kind: 'manual_reply', sourceUrl: 'https://x.com/example/status/12345',
+    body: 'Test each permission separately.', audience: 'builders', cta: 'none' };
+  assert.throws(() => act('create_draft', args, WORKER), { code: 'invalid_input' });
+  args.notes = 'The original author asks how to test tool permissions.';
+  assert.throws(() => act('create_draft', { ...args, sourceUrl: SOURCE }, WORKER), { code: 'invalid_input' });
+  const draft = review(act, act('create_draft', args, WORKER));
+  assert.equal(draft.approvedVersion, null);
+  assert.equal(draft.aiReview.sendable, false);
+  const { drafts } = act('delegation_result', { runId: 'fixture' });
+  const result = delegateText({ status: 'completed', drafts });
+  assert.match(result, /等待手动发布/);
+  assert.ok(result.includes(args.sourceUrl));
+});

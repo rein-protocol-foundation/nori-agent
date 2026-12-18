@@ -23,7 +23,7 @@ export function parentDigest(lead) {
 
 export function replyChecks(draft) {
   const reasons = [];
-  if (!['original', 'trend_reply'].includes(draft.kind)) reasons.push('unsupported format');
+  if (!['original', 'trend_reply', 'manual_reply'].includes(draft.kind)) reasons.push('unsupported format');
   if (draft.sensitive) reasons.push('marked sensitive');
   if (draft.imageBrief?.generate !== false && draft.imageBrief && !draft.image) reasons.push('missing reviewed image');
   return reasons;
@@ -49,6 +49,7 @@ export async function reviewReply(store, draft, lead, signal, deps = {}) {
   const instructions = readFileSync(new URL('../../workspace/skills/cmo-reviewer/SKILL.md', import.meta.url), 'utf8');
   const evidence = {
     parentPost: { author: lead?.handle ?? lead?.authorId ?? null, text: lead?.body ?? null, quoted: lead?.quoteBody ?? null, url: lead?.url ?? null },
+    ...(draft.kind === 'manual_reply' ? { parentContextFromEditor: draft.notes, parentUrl: draft.sourceUrl } : {}),
     kind: draft.kind, draft: draft.body, source: draft.sourceUrl, editorNotes: draft.notes ?? null,
     projectEvidence: lead?.projectEvidence ?? null, quotedAuthor: lead?.quoteHandle ?? lead?.quoteAuthorId ?? null,
   };

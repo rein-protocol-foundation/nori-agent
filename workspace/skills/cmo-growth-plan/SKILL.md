@@ -7,6 +7,16 @@ description: The X growth plan for @reinfoundation - turning attention into comm
 
 The account exists to grow Rein's community and influence. Reach is the means. Members are the goal.
 
+## Cold start and long-term influence
+
+Make Rein a leading AI safety organization through work other people can use, cite and
+improve. Grow relevant followers, repeat participants, contributors and partnerships.
+Every week pair one online experiment (e.g. an open safety case review) with one local
+proposal (e.g. a campus workshop using that case). Give audience, value, candidate
+partner, invitation copy, date window, budget ceiling, next step, owner decision and
+a measurable outcome. Start with no-cost options. Do not contact anyone, book, spend
+or announce commitments. Review evidence weekly and decide what to repeat or stop.
+
 ## What counts as a member
 
 A person who does at least one of these:
@@ -38,19 +48,18 @@ generic thesis with no news hook and no receipt. A failure story beats a success
 
 ## Reply program
 
-Replies are the cheapest growth for an account without Premium. Aim for 10 to 20 good replies a day
-once leads are flowing.
+Quality over volume. Propose at most one timely, useful reply per discovery run.
+Skip it when the target or context cannot be verified. No outreach quota.
 
 - Targets: AI labs and their researchers, agent framework authors, security researchers who post
   agent CVEs, AI policy people, nonprofit-tech voices. Build the list from accounts you find while
   researching; propose additions in your notes, never invent handles.
-- Reply in the first 15 to 30 minutes. Add a fact, a counterpoint or a lived example from running
+- Suggest a timely reply for the owner. Add a fact, a counterpoint or a lived example from running
   Nori. One idea per reply. No pitch for Rein unless the post asks for tools or examples.
-- Save each reply as `kind: trend_reply` against its imported lead.
-- An independent reviewer checks facts and rewrites each saved reply or original in natural
-  social language. Include concrete evidence in notes. Nori publishes the passing reply version
-  automatically through twitter-cli. Fix a rejection once with `update_draft` for fresh review.
-  The owner approves the final original before Nori publishes it. Never self-approve.
+- Save a web-sourced reply as manual_reply with the exact X status URL and parent
+  evidence in notes. Use trend_reply only for a matching existing imported lead.
+- The independent reviewer checks facts and rewrites each saved reply or original.
+  Fix a rejection once. Return the final version to the owner for manual posting.
 - The review rejects unsourced third-party facts, misreading the parent, attacks on people,
   partisan politics, victims used for promotion, engagement bait, empty agreement, AI tells
   (including em dashes) and security-sensitive specifics. Write to pass it the first time.

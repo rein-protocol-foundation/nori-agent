@@ -13,7 +13,7 @@
 | ✅ Handing off | Record checks, failures and remaining acceptance work. Follow the full policy for dated records and token reporting. |
 | 🕒 Reporting times | Write times in task reports, status updates, handoffs and token-usage lines in Los Angeles time (America/Los_Angeles), labeled PST or PDT as in effect on that date, not UTC. Convert UTC from logs and APIs; raw log or evidence excerpts may keep their original UTC. |
 
-CMO Nori publishes approved X posts and replies through twitter-cli itself, so never add manual sending or cite platform policy to require a human publisher.
+The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics.
 
 Runtime policy lives in the agent workspace. Live account operations, external sends and deployment require explicit authorization.
 

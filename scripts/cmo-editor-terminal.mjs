@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { createPublicationCoordinator, readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { CmoError, digitalId, requireValue, text } from '../plugins/rein-cmo/state.mjs';
-import { createTwitterCli, extractPostId, receiptProof } from './lib/cmo-twitter-cli.mjs';
+import { extractPostId, receiptProof } from './lib/cmo-receipt.mjs';
 
 const USAGE = `Usage: node scripts/cmo-editor-terminal.mjs [options] <command>
   whoami
@@ -64,7 +64,8 @@ function showResult(result) {
   if (result.errorCode || !['published', 'reconcile_pending'].includes(result.status)) process.exitCode = 1;
 }
 
-export async function main({ timeoutMs } = {}) {
+export async function main({ timeoutMs, createTwitterCli } = {}) {
+  requireValue(createTwitterCli, 'manual_publication_only');
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {

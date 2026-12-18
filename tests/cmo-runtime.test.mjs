@@ -119,6 +119,12 @@ test('CMO allows workspace reads and research but cannot send, generate images o
     assert.equal(check({ toolName }, ctx), undefined);
     assert.equal(check({ toolName: 'tool_call', params: { id: toolName } }, ctx), undefined);
   }
+  for (const url of ['https://x.com/user/status/12', 'https://mobile.twitter.com./a', 'https://t.co/a']) {
+    assert.equal(check({ toolName: 'web_fetch', params: { url } }, ctx).block, true);
+    assert.equal(check({ toolName: 'dispatch_action', params: { id: 'web_fetch', args: { url } } }, ctx).block, true);
+    assert.equal(check({ toolName: 'tool_call', params: { id: 'web_fetch', arguments: { url } } }, ctx).block, true);
+  }
+  assert.equal(check({ toolName: 'web_fetch', params: { url: 'https://example.org/announcement' } }, ctx), undefined);
   for (const toolName of ['exec', 'write', 'edit', 'image_generate', 'sessions_send', 'sessions_spawn',
     'message', 'browser', 'apply_patch', DELEGATE_TOOL, SUPERVISOR_TOOL, 'plugin:other:read']) {
     assert.equal(check({ toolName }, ctx).block, true);
@@ -140,10 +146,10 @@ test('installer preserves native declaration identity, delivery restrictions and
     assert.equal(request.agentId, CMO_ID);
     assert.equal(request.sessionTarget, 'isolated');
     assert.deepEqual(request.delivery, { mode: 'none' });
-    assert.deepEqual(request.payload.toolsAllow, request.declarationKey === 'cmo-nori-planning' ?
+    assert.deepEqual(request.payload.toolsAllow, ['cmo-nori-planning', 'cmo-nori-discovery'].includes(request.declarationKey) ?
       [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch'] : [EDITORIAL_TOOL, 'read']);
   }
-  assert.ok(cron.requests.slice(5).every(request => !Object.hasOwn(request, 'enabled')));
+  assert.ok(cron.requests.slice(5).every(request => request.declarationKey === 'cmo-nori-publishing' ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
 });
 
 test('delegated runtime only serves a matching host receipt and records actual SQLite usage and timing', async t => {
@@ -1171,4 +1177,20 @@ test('batch limits apply to distinct edits even before the first creation', t =>
   assert.equal(runAction(dbPath, 'finish_run', { runId, outcome: 'success' }, host).outcome, 'success');
   const { drafts } = runAction(dbPath, 'delegation_result', { runId }, host);
   assert.deepEqual(drafts.map(draft => draft.body), ['Second revised', 'First']);
+});
+
+test('marketing reports route only to an explicitly configured channel with web research', async t => {
+  const config = hostConfig({ ...fixture(t), slackMemberChannels: [memberChannel] });
+  const cron = cronRegistrar();
+  await assert.rejects(installCmoCron(config, cron.add, 'CUNKNOWN'), /configured CMO Slack/);
+  assert.equal(cron.requests.length, 0);
+  await installCmoCron(config, cron.add, memberChannel.channelId);
+  for (const job of cron.requests) {
+    const key = job.declarationKey.slice('cmo-nori-'.length);
+    assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning'].includes(key));
+    assert.match(job.payload.message, /Only the owner posts manually/);
+    assert.deepEqual(job.delivery, ['discovery', 'planning', 'weekly_review'].includes(key) ?
+      { mode: 'announce', channel: 'slack', accountId: memberChannel.accountId, to: 'channel:' + memberChannel.channelId } :
+      { mode: 'none' });
+  }
 });

@@ -1,5 +1,6 @@
 import { tick } from '../scripts/cmo-publisher.mjs';
-import { createTwitterCli, receiptProof } from '../scripts/lib/cmo-twitter-cli.mjs';
+import { createTwitterCli } from './cmo-cli-fixture.mjs';
+import { receiptProof } from '../scripts/lib/cmo-receipt.mjs';
 import { review } from './cmo-review-fixture.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -143,9 +144,11 @@ console.error('synthetic-private-provider-detail');
     const env = { ...process.env, TWITTER_AUTH_TOKEN: 'synthetic-cookie-do-not-pass',
       TWITTER_COOKIE_STRING: 'synthetic-cookie-do-not-pass', TWITTER_PROXY: 'synthetic-proxy-do-not-pass',
       TWITTER_ALLOW_UNSIGNED: '1', UNRELATED_SECRET: 'synthetic-secret-do-not-pass' };
-    const entry = timeoutMs ? ['--input-type=module', '--eval',
-      `import { main } from ${JSON.stringify(pathToFileURL(script).href)}; await main({timeoutMs: ${timeoutMs}});`, '--']
-      : [script];
+    const entry = ['--input-type=module', '--eval',
+      `import { main } from ${JSON.stringify(pathToFileURL(script).href)};
+       import { createTwitterCli } from ${JSON.stringify(new URL('./cmo-cli-fixture.mjs', import.meta.url).href)};
+       try { await main({createTwitterCli, timeoutMs: ${timeoutMs}}); }
+       catch (error) { console.error(error.code, error.message); process.exitCode = 1; }`, '--'];
     const cmd = [process.execPath, ...entry, '--db', db, '--twitter', twitter, '--browser-dir', browser, ...args];
     const result = tty
       ? spawnSync('python3', ['-c', PTY, ...cmd], { env, input: JSON.stringify(replies), encoding: 'utf8', timeout: 11_000 })
@@ -317,4 +320,17 @@ test('a locked account stops both scan and auto ticks without another identity p
   assert.equal((await f.publish('auto')).status, 'paused');
   assert.equal((await f.publish('scan')).status, 'paused');
   assert.deepEqual(f.calls().map(([name]) => name), ['whoami']);
+});
+
+test('production editor and publisher stay offline even with a configured executable', t => {
+  const f = fixture(t);
+  for (const file of [script, join(script, '..', 'cmo-publisher.mjs')]) {
+    const run = spawnSync(process.execPath, [file, 'whoami'], {
+      env: { NORI_CMO_DB: f.db, NORI_CMO_TWITTER_BIN: '/missing', NORI_CMO_EDITOR_CHROMIUM_DIR: tmpdir() },
+      timeout: 5000, encoding: 'utf8',
+    });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /manual_publication_only|collection are disabled/);
+  }
+  assert.deepEqual(f.calls(), []);
 });

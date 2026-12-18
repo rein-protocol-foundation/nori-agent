@@ -48,7 +48,7 @@ const editorialActions = {
     required: ['accountId', 'postId'],
   },
   create_draft: {
-    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply', 'bio', 'article', 'thread'] }, accountId: string, parentPostId: string },
+    properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply', 'manual_reply', 'bio', 'article', 'thread'] }, accountId: string, parentPostId: string },
     required: ['kind', 'sourceUrl', 'audience', 'cta'],
   },
   update_draft: correction,
@@ -138,7 +138,7 @@ function toolRegistration({ name, label, description, select }) {
               ['create_draft', 'update_draft'].includes(operation) && caller.actor.id.startsWith('cmo-run:')) {
             raw = await capability.illustrate(ctx, caller, raw, signal);
           }
-          if (['original', 'trend_reply'].includes(raw?.kind) && capability.reviewReply &&
+          if (['original', 'trend_reply', 'manual_reply'].includes(raw?.kind) && capability.reviewReply &&
               ['create_draft', 'update_draft', 'correct_draft'].includes(operation)) {
             raw = await capability.reviewReply(ctx, caller, raw, signal, () => authorize(ctx, action));
           }
@@ -340,7 +340,7 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; Nori publishes originals after independent review and owner approval, and replies after independent approval.',
+      description: 'Queue or progress question: call action=status with no other fields. It returns draft counts by state, account binding and the latest drafts; answer from it and stop. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history select originalBody from the queue page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner manually publishes all posts and replies. Return saved copy via Slack.',
       select: ctx => runtime.supervisorCandidate(ctx)
         ? { actions: supervisionActions, reviewReply: reviewEdition, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
         : undefined,

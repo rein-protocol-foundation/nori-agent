@@ -7,7 +7,9 @@ import {
   CMO_ID, CMO_TOOLS, FIRECRAWL_TOOLS, SEARCH_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SCHEDULES, readCronBindings, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
-export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS) {
+const reports = new Set(['planning', 'discovery', 'weekly_review']);
+
+export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) {
   const installed = new Set(Object.values(previous));
   return Object.entries(SCHEDULES).map(([job, { expression, task }]) => ({
     job,
@@ -15,37 +17,41 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS) {
       name: `CMO Nori · ${job.replaceAll('_', ' ')}`,
       declarationKey: `cmo-nori-${job}`,
       agentId: CMO_ID,
-      ...(installed.has(job) ? {} : { enabled: false }),
+      ...(job !== 'publishing' && installed.has(job) ? {} : { enabled: false }),
       schedule: { kind: 'cron', expr: expression, tz: 'America/Los_Angeles' },
       sessionTarget: 'isolated',
       wakeMode: 'now',
       payload: {
         kind: 'agentTurn',
-        message: `Editorial job: ${job}. ${task} Use the CMO editorial tool and report evidence from the queue.`,
-        toolsAllow: job === 'planning' ? [...tools] : [EDITORIAL_TOOL, 'read'],
+        message: `Editorial job: ${job}. ${task} Use the CMO editorial tool. Write a concise Chinese Slack update with no internal IDs, private queue details or credentials. Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners. Label copy as awaiting manual posting.`,
+        toolsAllow: ['planning', 'discovery'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: 300,
       },
-      delivery: { mode: 'none' },
+      delivery: reports.has(job) && destination ? {
+        mode: 'announce', channel: 'slack', accountId: destination.accountId, to: 'channel:' + destination.channelId,
+      } : { mode: 'none' },
     },
   }));
 }
 
-export async function installCmoCron(config, addJob) {
+export async function installCmoCron(config, addJob, channelId) {
   const plugin = config.plugins?.entries?.[PLUGIN_ID];
   if (!plugin?.enabled || !config.agents?.entries?.[CMO_ID] || config.cron?.enabled === false) {
     throw new Error('Enable and validate the CMO profile and native cron first.');
   }
-  const { cronBindingsPath } = validatePluginConfig(plugin.config);
+  const { cronBindingsPath, slackMemberChannels = [] } = validatePluginConfig(plugin.config);
+  const matches = slackMemberChannels.filter(scope => scope.channelId === channelId);
+  if (channelId && matches.length !== 1) throw new Error('Select one configured CMO Slack channel.');
   const previous = readCronBindings(cronBindingsPath);
   await mkdir(dirname(cronBindingsPath), { recursive: true, mode: 0o700 });
   const jobs = {};
   for (const { job, spec } of scheduledCmoJobs(previous,
-    config.agents.entries[CMO_ID].tools?.allow?.includes(SEARCH_TOOL) ? FIRECRAWL_TOOLS : CMO_TOOLS)) {
+    config.agents.entries[CMO_ID].tools?.allow?.includes(SEARCH_TOOL) ? FIRECRAWL_TOOLS : CMO_TOOLS, matches[0])) {
     const result = await addJob(spec);
     const registered = result.job ?? result;
     if (typeof registered.id !== 'string' || !/^[\w-]{1,128}$/.test(registered.id) ||
         Object.hasOwn(jobs, registered.id) || registered.agentId !== CMO_ID ||
-        registered.declarationKey !== spec.declarationKey || registered.delivery?.mode !== 'none' ||
+        registered.declarationKey !== spec.declarationKey || Object.entries(spec.delivery).some(([key, value]) => registered.delivery?.[key] !== value) ||
         registered.sessionTarget !== 'isolated' || registered.payload?.kind !== 'agentTurn') {
       throw new Error('Native cron did not return the expected isolated CMO job.');
     }
@@ -76,7 +82,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         });
         if (result.error || result.status !== 0) throw new Error('Native cron registration failed.');
         return JSON.parse(result.stdout);
-      });
+      }, process.env.NORI_CMO_SLACK_CHANNEL);
       console.log(JSON.stringify(jobs, null, 2));
     } catch {
       console.error('Could not register CMO cron jobs. Check native gateway access and the active profile, then rerun to reconcile.');

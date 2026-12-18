@@ -1,16 +1,14 @@
 #!/usr/bin/env node
-import { isAbsolute } from 'node:path';
 import { settings } from '../plugins/rein-cmo/editorial.mjs';
 import { HOUR, requireValue, withStore } from '../plugins/rein-cmo/state.mjs';
 import { createPublicationCoordinator, runAction } from '../plugins/rein-cmo/store.mjs';
-import { createTwitterCli, receiptProof } from './lib/cmo-twitter-cli.mjs';
+import { receiptProof } from './lib/cmo-receipt.mjs';
 
 const actor = { role: 'operator', id: 'host:cmo-publisher' };
 const topics = ['"AI agent safety" OR "agent permissions"', 'from:AnthropicAI OR from:OpenAI OR from:OpenClaw', '智能体 安全'];
 const failures = new Set(['rate_limited', 'authentication_failed', 'account_warning', 'account_mismatch']);
 
-// One bounded tick. Scan-only is the installation default. An exact first edition
-// stays pinned until its verified receipt, even across restarts and queue changes.
+// Retained for isolated coordinator tests with an injected transport. No production adapter.
 export async function tick(db, twitter, { now = () => new Date(), mode = 'scan' } = {}) {
   const run = (action, args) => runAction(db, action, args, actor, { now });
   const read = fn => withStore(db, true, fn);
@@ -57,17 +55,6 @@ export async function tick(db, twitter, { now = () => new Date(), mode = 'scan' 
 }
 
 if (import.meta.main) {
-  const { NORI_CMO_DB: db, NORI_CMO_TWITTER_BIN: executable, NORI_CMO_EDITOR_CHROMIUM_DIR: browserDir,
-    NORI_CMO_EDITOR_CHROME_PROFILE: profile = 'Default', NORI_CMO_PUBLISH: mode } = process.env;
-  let twitter;
-  try {
-    requireValue([db, executable, browserDir].every(path => path && isAbsolute(path)), 'invalid_configuration');
-    twitter = createTwitterCli({ executable, browserDir, profile });
-    console.log(JSON.stringify(await tick(db, twitter, { mode })));
-  } catch (error) {
-    console.error(error.code ?? 'publisher_failed');
-    process.exitCode = 1;
-  } finally {
-    twitter?.close();
-  }
+  console.error('CMO publishing and X collection are disabled. Use the Slack draft workflow.');
+  process.exitCode = 1;
 }
