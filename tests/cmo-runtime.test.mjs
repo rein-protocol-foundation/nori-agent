@@ -1189,8 +1189,28 @@ test('marketing reports route only to an explicitly configured channel with web 
     const key = job.declarationKey.slice('cmo-nori-'.length);
     assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning'].includes(key));
     assert.match(job.payload.message, /Only the owner posts manually/);
+    if (key === 'discovery') {
+      assert.equal(job.payload.timeoutSeconds, 480);
+      assert.match(job.payload.message, /update the same draft once/);
+      assert.match(job.payload.message, /approve <approvalCode>/);
+      assert.match(job.payload.message, /posted URL only in the approved card thread/);
+    }
     assert.deepEqual(job.delivery, ['discovery', 'planning', 'weekly_review'].includes(key) ?
       { mode: 'announce', channel: 'slack', accountId: memberChannel.accountId, to: 'channel:' + memberChannel.channelId } :
       { mode: 'none' });
   }
+});
+
+test('scheduled discovery can revise its one draft but never create a second or edit another run', t => {
+  const { dbPath } = fixture(t);
+  const run = (action, args, runId) => runAction(dbPath, action, args,
+    { role: 'cmo', id: CMO_ID, origin: { runId, initiator: 'scheduled', coAuthor: 'CMO Nori' } });
+  const post = { kind: 'original', body: 'One observation.', sourceUrl: 'https://example.org', audience: 'Builders', cta: 'Read' };
+  for (const runId of ['first', 'second']) run('start_run', { runId, job: 'discovery' }, runId);
+  const draft = run('create_draft', post, 'first');
+  const edit = { draftId: draft.id, expectedVersion: 1, body: 'Revised.', reason: 'Review' };
+  assert.throws(() => run('update_draft', edit, 'second'), { code: 'draft_already_saved' });
+  assert.equal(run('update_draft', edit, 'first').version, 2);
+  assert.throws(() => run('create_draft', post, 'first'), { code: 'draft_already_saved' });
+  assert.notEqual(run('create_draft', post, 'second').id, draft.id);
 });

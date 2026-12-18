@@ -1,6 +1,6 @@
 import { review } from './cmo-review-fixture.mjs';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, symlinkSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -145,4 +145,32 @@ test('public web replies require evidence without a CLI import and stay manual a
   const result = delegateText({ status: 'completed', drafts });
   assert.match(result, /等待手动发布/);
   assert.ok(result.includes(args.sourceUrl));
+});
+
+test('isolated plugin can review a post without a repository workspace', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'cmo-package-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = new URL('../plugins/rein-cmo/', import.meta.url);
+  const pkg = join(root, 'node_modules', 'rein-cmo');
+  mkdirSync(pkg, { recursive: true });
+  for (const file of readdirSync(source).filter(name => name.endsWith('.mjs'))) {
+    copyFileSync(new URL(file, source), join(pkg, file));
+  }
+  symlinkSync(new URL('node_modules/', source), join(pkg, 'node_modules'), 'dir');
+  const reviewer = await import(join(pkg, 'reply-review.mjs'));
+  const store = join(root, 'providers.json');
+  writeFileSync(store, JSON.stringify({ providers: [{ id: 'bailian-token-plan', key: 'fixture' }] }), { mode: 0o600 });
+  const body = 'How do you revoke access?';
+  const prompts = [];
+  const review = await reviewer.reviewReply(store, { kind: 'original', body }, null, undefined, {
+    model: 'qwen3.8-flash', fetch: async (_url, options) => {
+      prompts.push(JSON.parse(options.body).messages[0].content);
+      const content = JSON.stringify({ verdict: 'PASS', finalText: body });
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] });
+    },
+  });
+  assert.equal(review.verdict, 'PASS');
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /independent reviewer/);
+  assert.match(prompts[1], /Independently compare/);
 });

@@ -1,4 +1,8 @@
 # Nori-Agent development, verification and deployment record
+
+## R28 · December 17, 2026 (PST) · Isolated CMO reviewer
+
+Codex found the gateway copy could not resolve the external reviewer instructions. The 20:01 PST run timed out with two unapproved drafts. Preserve both and the older pending receipt. Package the instructions with the plugin, bound research, keep art recommendations separate and enforce one draft per discovery run. Scaffold and 109 tests passed, one Linux-only skip. After CI and deployment, update the discovery job from its declaration and verify the approved text in Slack.
 R28 · December 17, 2026 (PST) · Codex corrected the native Slack fixture after CI rejected the new source link. Single and batch rendering checks, all eight member-result tests and the scaffold passed. Await native CI before rollout.
 
 ## R28 · December 17, 2026 (PST) · Manual post receipts
