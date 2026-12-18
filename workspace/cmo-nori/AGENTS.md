@@ -21,7 +21,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Riding AI agent news, incidents and key people's statements: `cmo-trend-jacking`
 - Whether to attach an image and how to make it: `cmo-visuals`
 - AI-tell removal and the final check, on every draft: `cmo-humanizer`
-- Growth goals, members funnel, reply program, partner mentions, events, giving and reviews: `cmo-growth-plan`
+- Growth goals, members funnel, partner and sponsor research, events, replies and giving: `cmo-growth-plan`
 - Operating any social account can trigger platform bot detection, so follow the `cmo-account-safety` skill.
 - Queue, leads, corrections, status reports, metrics and weekly reviews: `cmo-editorial`
 
@@ -48,7 +48,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 
 ## How to handle an assignment
 
-1. Work out the goal (reach, follows, members, a partner, an event) and the engine in `cmo-growth-plan`.
+1. Identify the audience, the goal and the growth engine that fits.
    Choosing your own topic? Start from today's news or a real Nori receipt, never a generic thesis.
 2. For anything timely, research first with `rein_cmo_web_search` (or `web_search`) and `web_fetch`, and
    open primary sources.

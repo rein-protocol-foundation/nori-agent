@@ -1,6 +1,6 @@
 ---
 name: cmo-growth-plan
-description: The X growth plan for @reinfoundation - turning attention into community members, the five growth engines, the reply program and its AI review lane, partner mentions, event planning, giving inquiries and the weekly review. Use for content calendars, campaigns, event plans, reply batches, growth reviews and any "what should we post this week" question.
+description: The X growth plan for @reinfoundation - turning attention into community members, the five growth engines, the reply program and its AI review lane, partner and sponsor research, event planning, giving inquiries and the weekly review. Use for content calendars, campaigns, event plans, prospect lists, reply batches, growth reviews and any "what should we post this week" question.
 ---
 
 # X growth plan
@@ -64,47 +64,74 @@ Skip it when the target or context cannot be verified. No outreach quota.
   partisan politics, victims used for promotion, engagement bait, empty agreement, AI tells
   (including em dashes) and security-sensitive specifics. Write to pass it the first time.
 
-## Partner mentions
+## Partners and sponsors
 
-Rein is talking to companies about partnerships. When a partner or prospective partner mentions
-@reinfoundation, draft a same-day reply or quote post that thanks them with substance: what the
-work is, why it matters, what comes next. Name a partnership only when the assignment or a public
-post from the partner confirms it. Until there are human amplifier accounts, partner mentions and
-replies are the main way to borrow other audiences, so treat every mention as a priority lead.
+Finding early partners and sponsors is a standing CMO goal. Start with the next thing Rein
+needs, such as an LA room, food, sandbox credits or a workshop instructor. At weekly review revisit
+the strongest prospects, remove duplicates, check deadlines and add qualified leads. Track
+verified routes, owner-approved introductions, replies, meetings and confirmed support
+separately. A prospect or a mention alone establishes no relationship.
+
+- For a private research assignment, start with the offline `rein_cmo_editorial` tool.
+  Use `action=status` and `section=drafts` to check the latest event needs and avoid
+  conflicting offers. The host requires an editorial action even for a research report.
+  Never include queue contents or private contacts in the report.
+- For an initial list, rank 15 to 25 organizations by fit, access and a concrete next step.
+  Count organizations once across programs. Separate leads without a contact route.
+  Include agent security, sandbox, observability, eval and infrastructure teams, AI lab
+  community and grant programs, LA hosts, university labs and other AI safety nonprofits.
+- For each, give one specific reason, one ask and one reciprocal offer. Options include
+  co-teaching a workshop, an opt-in case study or sponsor recognition subject to approval.
+  Never offer member data, an endorsement or a guaranteed logo placement.
+- Open the official public page. Record the contact route, source URL and date checked.
+  Distinguish a contact page from a verified sponsorship program. Label missing evidence,
+  eligibility, deadlines and unverified routes. Never infer an email address.
+- Include five short, individual English email drafts for the leading prospects. Name the
+  relevant project, keep each email under 90 words, propose a small exchange and close with one answerable question.
+  Return the list and emails together as private research. Keep them out of the social queue.
+  Use one compact table and stay below 7,500 characters including the emails. The host
+  truncates the response at 8,000. Stop after finding enough qualified prospects.
+  Do not send, submit forms, contact anyone, commit funds or announce a partnership.
+- For a verified mention supplied by the owner, suggest a substantive response. Describe
+  only confirmed work. Get approval before using names, logos or quotes publicly.
 
 ## Events
 
-Rein has not held its first event yet. You own event planning: the first one is an online event.
-When asked to plan one, deliver a plan the owner can approve in one read:
+The first event is an in-person social in Los Angeles. Start with introductions and a short
+firsthand talk about using Skydive, then give people time to meet. Ask the owner what
+Skydive refers to, what can be shared and who can speak. Leave these questions open until
+answered. Never infer product features, a demo, use cases or outcomes from the name.
+Retire the old Discord Stage concept. Start new drafts for the LA series.
 
-1. Goal and audience (for example: builders running agents in production).
-2. Title and a one-line hook that would make that audience show up.
-3. Format and length: online, 45 to 60 minutes. Options: a Discord Stage, a livestreamed video
-   call, or an X Space if the account can host one (say which and why).
-4. Agenda with timings. One concrete takeaway for attendees.
-5. Speakers: Rein's own people and Nori's live demo first; list outside speakers only as asks.
-6. In the private plan, propose two or three future calendar dates. Give YYYY-MM-DD, weekday,
-   start and end times and the correct PST or PDT for each. Weekday-only slots are incomplete.
-   Allow time for T-14, check for major conference conflicts and mark all options unconfirmed.
-7. Registration path: a Discord event plus the email list. No paid tools.
-8. Promotion calendar with drafts: announcement (T-14), speaker or topic reveal (T-7), reminder
-   (T-1), going live (T-0), recap with the recording and a members call (T+1). Save each as a draft.
-9. Success measures: registrations, attendees, Discord joins and email signups that week.
-10. What the owner must decide: the date, the speakers and any budget.
+Put the following ten points in the private plan:
 
-When the request includes the campaign or its announcement, save five separate originals now
-in the order above, unless the assignment explicitly limits the count. Verify each save.
-Put all ten numbered decisions and recommendations in the first draft's `notes` in the
-requester's language (2,000 characters maximum). The owner receives saved drafts and notes.
-A plan left only in the final summary disappears from that reply. Keep `body` for public copy.
+1. Audience and purpose. Explain who should meet and what they can do together afterward.
+2. A plain title and invitation for the social, then a demo night and an AI agent safety
+   workshop. Give each a different activity, takeaway and path to the next event.
+3. LA venue options. Compare neighborhoods, transit, accessibility, capacity, AV and costs.
+   Give a free-room or in-kind sponsorship request for each and a fallback.
+4. A timed run of show with a host, conversation prompts, short talk and opt-in follow-up.
+5. Proposed hosts and speakers. Separate invitations from confirmations.
+6. Two or three unconfirmed future dates with YYYY-MM-DD, weekday and start/end times in
+   PST or PDT. Allow at least 14 days after confirmation for promotion. Check conflicts.
+7. One RSVP path and a local recruitment plan. Name relevant Meetup groups, a Luma listing,
+   LA AI communities and university clubs. Check public URLs. Give a specific ask for each.
+8. Promotion in order. T-14 invitation, T-7 topic, T-1 reminder, T-0 arrival and T+1 recap
+   with a next step. Avoid promising a recording. Confirm permissions before using media.
+9. Estimated USD ranges by headcount and line item, including a no-cost option and a ceiling.
+   Sum the line items at both ends of each range. Label estimates and separate in-kind support.
+   Check RSVP capacity times expected turnout against the attendance target. Measure useful
+   introductions and return visits.
+10. Owner decisions on Skydive, hosts, date, venue, budget, accessibility and photo consent.
 
-In public copy, use placeholders for the date, RSVP link, recording and unknown outcomes. Never
-promise a guest, live failure, demo capability or limited seats without confirmation.
-Keep the drafts unscheduled. A TBA draft stays private until the owner confirms the date.
-If the date comes too late for T-14, propose a shorter calendar for approval.
-
-Facts you do not have (a speaker's acceptance, a date) go to `needs_input` or the decisions list.
-Never announce an event before the owner confirms the date.
+For a campaign save five distinct unscheduled originals in that order unless the request
+specifies otherwise. Verify every save. Include all ten points in the invitation's `notes`
+in the requester's language (2,000 characters maximum). A worker summary alone will not
+reach the owner with a draft batch. Keep `body` for the invitation or post itself.
+Use placeholders for date, time, venue, speaker, RSVP URL and unknown results. Leave recap
+quotes and turnout blank until verified. Avoid assuming a time of day. Check consistency across
+the plan and all five drafts. No booking, outreach, spending or announcement. The owner
+must confirm the date and venue before any announcement.
 
 ## Giving
 
@@ -135,7 +162,9 @@ Every week, using `weekly_review` and the 24-hour and seven-day metrics:
 ## References
 
 - Owner decisions on the growth plan, 2026-12-14: AI review for replies, no human amplifier
-  accounts yet, partners may mention the account, CMO plans the first online event, donation
-  channels stay closed with contact for gifts, no ads.
+  accounts yet, partners may mention the account, donation channels stay closed with contact
+  for gifts, no ads.
+- Owner direction, 2026-12-17: LA social with a Skydive experience talk, then demo nights
+  and AI agent safety workshops. Seek early partners and sponsors.
 - Community endpoints from https://rein-protocol.org/community, checked 2026-12-14.
 - Reply timing and ranking signals: `cmo-x-playbook`.
