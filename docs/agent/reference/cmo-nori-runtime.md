@@ -88,7 +88,7 @@ Gemini 3.8 Flash 审图。这两步直接使用 Google API，不计入 Magpie �
 
 ## 原创与回复的独立审核
 
-宿主为每次保存或修改单条原创、热点回复单独调用配置的审核模型（默认 Gemini 3.8 Flash，OCI 设置 `reviewModel` 为 `qwen3.8-flash`，使用现有百炼套餐）。独立的 [cmo-reviewer 技能](../../../workspace/skills/cmo-reviewer/SKILL.md) 不加载 CMO 会话、工具或写权限。它核对父帖、引用、项目证据与第一手记录，按原语言改写，再开一个不带改写理由的独立上下文核对事实、人名和数字。仅有链接不能证明事实。配置 `reviewProviderStore` 指向私有 Magpie providers.json，可与 Codex 图片服务共存。省略时沿用 `imageProviderStore`。缺少配置、超时或响应错误均保留未批准稿。
+宿主为每次保存或修改单条原创、热点回复单独调用配置的审核模型（默认 Gemini 3.8 Flash，OCI 设置 `reviewModel` 为 `qwen3.8-flash`，使用现有百炼套餐）。独立的 [随插件打包的审核说明](../../../plugins/rein-cmo/review-instructions.mjs) 不加载 CMO 会话、工具或写权限。它核对父帖、引用、项目证据与第一手记录，按原语言改写，再开一个不带改写理由的独立上下文核对事实、人名和数字。仅有链接不能证明事实。配置 `reviewProviderStore` 指向私有 Magpie providers.json，可与 Codex 图片服务共存。省略时沿用 `imageProviderStore`。缺少配置、超时或响应错误均保留未批准稿。
 
 审核通过后，宿主保存独立改写版本。所有帖子和回复都交给账号负责人手动发布。网页回复使用 manual_reply、规范 X 原帖链接及 notes 中的上下文，不能进入自动发送流程。历史 trend_reply 仅用于已有导入线索。
 

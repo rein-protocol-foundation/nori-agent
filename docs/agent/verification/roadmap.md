@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 17, 2026 (PST). Codex verified the Slack planning handoff. Scheduled copy hit an isolated reviewer failure after deployment. Packaged review and a one-draft limit passed local tests. Recheck on the gateway after rollout.
+
 R28 · December 17, 2026 (PST). Codex switched the CMO operating plan to primary-source web research and owner-posted Slack drafts. The first online and local campaign plan reached marketing. Confirm the merged worker and its first reviewed draft.
 
 R28 · December 17, 2026 (PST). Codex added a supervised X profile and pin workflow. Local checks passed. Hosted checks and a live profile readback remain open.

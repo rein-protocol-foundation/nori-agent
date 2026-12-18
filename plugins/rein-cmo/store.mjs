@@ -99,6 +99,14 @@ function saveAssignedDraft(db, args, actor, at, principal, updating = false) {
   const input = runId && inputForRun(db, runId);
   const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
   const origin = principal?.role === 'cmo' ? principal.origin : undefined;
+  // Scheduled discovery has no member assignment. Count distinct drafts inside
+  // this write transaction, including when the reviewer has already rewritten one.
+  if (origin?.runId && findRun(db, origin.runId)?.job === 'discovery') {
+    const saved = db.prepare(`SELECT draftId FROM draft_versions
+      WHERE version = 1 AND json_extract(edition, '$.origin.runId') = ? LIMIT 1`).get(origin.runId);
+    requireValue(updating ? saved?.draftId === args.draftId : !saved,
+      'draft_already_saved', 'Only revise the draft created by this discovery run.');
+  }
   const save = () => updating ? editDraft(db, args, actor, at, false, origin) : createDraft(db, args, actor, at, origin);
   if (!request || (updating && (request.draftCount ?? 1) === 1)) return save();
 

@@ -1194,3 +1194,17 @@ test('marketing reports route only to an explicitly configured channel with web 
       { mode: 'none' });
   }
 });
+
+test('scheduled discovery can revise its one draft but never create a second or edit another run', t => {
+  const { dbPath } = fixture(t);
+  const run = (action, args, runId) => runAction(dbPath, action, args,
+    { role: 'cmo', id: CMO_ID, origin: { runId, initiator: 'scheduled', coAuthor: 'CMO Nori' } });
+  const post = { kind: 'original', body: 'One observation.', sourceUrl: 'https://example.org', audience: 'Builders', cta: 'Read' };
+  for (const runId of ['first', 'second']) run('start_run', { runId, job: 'discovery' }, runId);
+  const draft = run('create_draft', post, 'first');
+  const edit = { draftId: draft.id, expectedVersion: 1, body: 'Revised.', reason: 'Review' };
+  assert.throws(() => run('update_draft', edit, 'second'), { code: 'draft_already_saved' });
+  assert.equal(run('update_draft', edit, 'first').version, 2);
+  assert.throws(() => run('create_draft', post, 'first'), { code: 'draft_already_saved' });
+  assert.notEqual(run('create_draft', post, 'second').id, draft.id);
+});

@@ -33,7 +33,7 @@ const spawnArgs = new Set(['runtime', 'agentId', 'task', 'label', 'mode', 'conte
 export const SCHEDULES = Object.freeze({
   discovery: Object.freeze({
     expression: '15 10 * * 2,4,6',
-    task: 'Use Web Search for public X posts and AI safety news from the last 72 hours. Open primary sources outside X. Check for duplicate drafts. Save one useful English original with evidence in notes, or a manual_reply only with verified parent context and a canonical status URL. No quota. If evidence is weak, report the gap instead. Return the final saved copy only after a passing review, angle, primary links, image recommendation, proposed PST/PDT time and a request for the posted URL in this thread.',
+    task: 'Use at most three Web Searches for the last 72 hours, including a site:x.com search and AI safety news. Open up to two primary sources outside X. Check recent drafts once for duplicates. Do not request image generation or set imageBrief in this scheduled run. Suggest visuals separately. Save one useful English original with evidence in notes, or a manual_reply only with verified parent context and a canonical status URL. If evidence is weak, report the gap. If rejected, update the same draft once. If aiReview is absent or still not PASS, report the blocker without copy and stop. Return the exact reviewed bodyPreview, angle, primary links, image recommendation, proposed PST/PDT time and a request for the posted URL in this thread.',
   }),
   planning: Object.freeze({
     expression: '30 9 * * 1',

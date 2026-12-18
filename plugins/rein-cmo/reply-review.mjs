@@ -1,7 +1,7 @@
 import { googleKey, providerKey, REVIEW_BASE_URL } from './images.mjs';
 import { audit, requireValue } from './state.mjs';
 
-import { readFileSync } from 'node:fs';
+import { reviewInstructions } from './review-instructions.mjs';
 import { createHash } from 'node:crypto';
 import { draftCopy } from './draft-copy.mjs';
 
@@ -46,7 +46,6 @@ export async function reviewReply(store, draft, lead, signal, deps = {}) {
   if (local.length) return { verdict: 'REJECT', reasons: local, model: 'rules' };
   const model = deps.model ?? REPLY_REVIEW_MODEL;
   requireValue(REVIEW_MODELS.includes(model), 'invalid_reviewer');
-  const instructions = readFileSync(new URL('../../workspace/skills/cmo-reviewer/SKILL.md', import.meta.url), 'utf8');
   const evidence = {
     parentPost: { author: lead?.handle ?? lead?.authorId ?? null, text: lead?.body ?? null, quoted: lead?.quoteBody ?? null, url: lead?.url ?? null },
     ...(draft.kind === 'manual_reply' ? { parentContextFromEditor: draft.notes, parentUrl: draft.sourceUrl } : {}),
@@ -54,7 +53,7 @@ export async function reviewReply(store, draft, lead, signal, deps = {}) {
     projectEvidence: lead?.projectEvidence ?? null, quotedAuthor: lead?.quoteHandle ?? lead?.quoteAuthorId ?? null,
   };
   const request = (system, input) => callReviewer(store, model, system, input, signal, deps);
-  const rewrite = await request(instructions, evidence);
+  const rewrite = await request(reviewInstructions, evidence);
   if (rewrite.verdict === 'REJECT') return rewrite;
   const errors = finalChecks(draft, rewrite.finalText);
   if (errors.length) return { verdict: 'REJECT', reasons: errors, model };
