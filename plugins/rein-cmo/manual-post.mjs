@@ -1,0 +1,188 @@
+import { randomUUID } from 'node:crypto';
+import { approvalCode } from './draft-copy.mjs';
+import { approveDraft, settings, viewDraft } from './editorial.mjs';
+import { readImage } from './images.mjs';
+import { audit, requireValue, transaction, withStore } from './state.mjs';
+import { makeSlackAuthorization } from './slack-authority.mjs';
+
+const time = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'long',
+});
+const receipt = /^https:\/\/(?:www\.)?x\.com\/reinfoundation\/status\/([1-9]\d{0,19})\/?(?:\?[^\s<>|]*)?$/i;
+const eligible = draft => ['ready_to_publish', 'scheduled', 'manual_only'].includes(draft.status)
+  && draft.approvedVersion === draft.version && draft.aiReview?.verdict === 'PASS';
+
+// Only Slack delivery metadata lives here. Approval and publication remain in the editorial ledger.
+function write(path, fn) {
+  return withStore(path, false, db => transaction(db, true, () => {
+    db.exec(`CREATE TABLE IF NOT EXISTS manual_cards (
+      draftId TEXT NOT NULL, version INTEGER NOT NULL, accountId TEXT NOT NULL,
+      route TEXT NOT NULL, thread TEXT, claimedAt TEXT NOT NULL,
+      PRIMARY KEY(draftId,version), UNIQUE(route,thread),
+      FOREIGN KEY(draftId,version) REFERENCES draft_versions(draftId,version)
+    ) STRICT`);
+    return fn(db);
+  }));
+}
+
+function nextDraft(db, at) {
+  if (!db) return;
+  const { accountId, pauseReason } = settings(db);
+  if (!accountId || pauseReason) return;
+  const hasCards = db.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_cards'").get();
+  const rows = db.prepare(`SELECT id FROM drafts d WHERE currentVersion=approvedVersion
+    AND kind IN ('original','trend_reply','manual_reply')
+    ${hasCards ? 'AND NOT EXISTS (SELECT 1 FROM manual_cards WHERE draftId=d.id AND version=d.currentVersion)' : ''}
+    AND NOT EXISTS (SELECT 1 FROM publications WHERE draftId=d.id AND state IN ('published','reconcile_pending'))
+    ORDER BY updatedAt`).all();
+  for (const { id } of rows) {
+    const draft = viewDraft(db, id, at);
+    if (eligible(draft)) return draft;
+  }
+}
+
+function claim(db, route, at) {
+  const draft = nextDraft(db, at);
+  if (!draft) return;
+  const image = draft.image && readImage(db, draft);
+  db.prepare('INSERT INTO manual_cards VALUES (?,?,?,?,NULL,?)')
+    .run(draft.id, draft.version, settings(db).accountId, route, at);
+  return { draft, image };
+}
+
+function record(db, row, postId, actor, at) {
+  const draft = viewDraft(db, row.draftId, at);
+  const found = db.prepare('SELECT draftId,version FROM publications WHERE postId=?').get(postId);
+  if (found?.draftId === row.draftId && found.version === row.version) return;
+  requireValue(!found && row.version === draft.version && draft.approvedVersion === draft.version &&
+    row.accountId === settings(db).accountId && !['published','reconcile_pending'].includes(draft.status) &&
+    postId !== draft.parentPostId && !(draft.kind === 'manual_reply' && draft.sourceUrl.replace(/\/$/, '').endsWith('/' + postId)),
+  'receipt_mismatch');
+  const url = 'https://x.com/reinfoundation/status/' + postId;
+  db.prepare(`INSERT INTO publications
+    (id,draftId,version,accountId,state,claimedAt,updatedAt,postId,publishedAt,url,verification)
+    VALUES (?,?,?,?,'published',?,?,?,?,?,'owner_reported')`)
+    .run(randomUUID(), row.draftId, row.version, row.accountId, row.claimedAt, at, postId, at, url);
+  audit(db, 'manual_publish', actor, at, 'Owner reported URL in the delivery thread', row.draftId, row.version);
+}
+
+export function cardBlocks(draft, at) {
+  const target = draft.parentPostId ? 'https://x.com/i/web/status/' + draft.parentPostId :
+    draft.kind === 'manual_reply' ? draft.sourceUrl : null;
+  const section = text => ({ type: 'section', text: { type: 'plain_text', text, emoji: false } });
+  return [
+    section('awaiting manual post · @reinfoundation'),
+    section(draft.body),
+    ...(target ? [section('回复目标\n' + target)] : []),
+    section('为什么现在发\n' + (draft.notes || '本版刚获批，面向 ' + draft.audience + '。' + draft.cta)),
+    section('来源\n' + draft.sourceUrl),
+    section('建议时间 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at)) +
+      (draft.image ? '\n配图已附在线程中。' : '\n纯文字稿。') + '发布后请在此线程单独回复 @reinfoundation 帖子链接。'),
+  ];
+}
+
+async function sendCard(scope, draft, image, at, fetchImpl) {
+  const token = process.env[scope.botTokenEnvVar];
+  const channel = scope.channelId;
+  const signal = AbortSignal.timeout(30000);
+  async function api(method, params, form = false) {
+    const response = await fetchImpl('https://slack.com/api/' + method, {
+      method: 'POST', signal, redirect: 'error', headers: { authorization: 'Bearer ' + token,
+        'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json; charset=utf-8' },
+      body: form ? new URLSearchParams(params) : JSON.stringify(params),
+    });
+    const data = await response.json();
+    requireValue(response.ok && data.ok, 'slack_delivery_failed');
+    return data;
+  }
+  const card = { channel, text: 'awaiting manual post · @reinfoundation', blocks: cardBlocks(draft, at),
+    unfurl_links: false, unfurl_media: false };
+  const root = await api('chat.postMessage', image ? { channel, text: '正在附加已审核的配图，请等待完整稿件。' } : card);
+  requireValue(root.channel === channel && /^\d+\.\d+$/.test(root.ts), 'invalid_slack_receipt');
+  if (image) {
+    const filename = image.mimeType === 'image/png' ? 'post.png' : 'post.jpg';
+    const upload = await api('files.getUploadURLExternal', { filename, length: image.buffer.length }, true);
+    requireValue(new URL(upload.upload_url).origin === 'https://files.slack.com' && upload.file_id, 'invalid_upload');
+    const result = await fetchImpl(upload.upload_url, { method: 'POST', body: image.buffer, signal, redirect: 'error',
+      headers: { 'content-type': 'application/octet-stream' } });
+    requireValue(result.ok, 'upload_failed');
+    await api('files.completeUploadExternal', { files: [{ id: upload.file_id, title: filename }], channel_id: channel, thread_ts: root.ts });
+    await api('chat.update', { ...card, ts: root.ts });
+  }
+  return root.ts;
+}
+
+export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAuthorization(), fetchImpl = globalThis.fetch,
+  now = () => new Date().toISOString() } = {}) {
+  function destination() {
+    const config = currentConfig();
+    const scope = config?.slackMemberChannels?.find(s => s.channelId === config.manualPostChannelId);
+    const owners = hostConfig()?.commands?.ownerAllowFrom?.filter(id => /^slack:U[A-Z0-9]+$/.test(id)) ?? [];
+    if (!scope || owners.length !== 1) return;
+    const owner = owners[0].slice(6);
+    return { path: config.dbPath, scope, owner, route: [scope.workspaceId, scope.accountId, scope.channelId].join(':') };
+  }
+  async function allowed(dest, sessionKey) {
+    const { owner, scope } = dest;
+    const ok = await authorize(scope, { channel: 'slack', accountId: scope.accountId, agentId: scope.agentId,
+      chatId: scope.channelId, trigger: 'user', senderId: owner, sessionKey, runId: randomUUID() });
+    return ok && JSON.stringify(destination()) === JSON.stringify(dest);
+  }
+  async function deliver() {
+    const dest = destination();
+    if (!dest) return;
+    const { path, scope, route } = dest;
+    const pending = withStore(path, true, db => nextDraft(db, now()));
+    if (!pending) return;
+    requireValue(await allowed(dest, 'manual-card'), 'slack_authority_unavailable');
+    const at = now();
+    const item = write(path, db => claim(db, route, at));
+    if (!item) return;
+    // A lost Slack response must not cause a second card after a restart.
+    const thread = await sendCard(scope, item.draft, item.image, at, fetchImpl);
+    write(path, db => db.prepare('UPDATE manual_cards SET thread=? WHERE draftId=? AND version=? AND route=?')
+      .run(thread, item.draft.id, item.draft.version, route));
+  }
+  async function beforeDispatch(event, ctx) {
+    if (ctx.channelId !== 'slack' || !event.isGroup || typeof event.content !== 'string') return;
+    const dest = destination();
+    if (!dest || ctx.senderId !== dest.owner || ctx.accountId !== dest.scope.accountId) return;
+    const { scope, path, route } = dest;
+    const prefix = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase() + ':thread:';
+    if (!ctx.sessionKey?.startsWith(prefix)) return;
+    const thread = ctx.sessionKey.slice(prefix.length);
+    if (!/^\d+\.\d+$/.test(thread)) return;
+    const input = event.content.trim().replace(/^<@U[A-Z0-9]+>\s+/, '');
+    const actor = 'slack:' + scope.workspaceId + ':' + dest.owner;
+    const code = /^(?:批准发布|approve)\s+([a-f0-9]{12})$/i.exec(input)?.[1];
+    if (code) {
+      try {
+        requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
+        const at = now();
+        write(path, db => {
+          const matches = db.prepare("SELECT id FROM drafts WHERE kind='original' AND approvedVersion IS NULL").all()
+            .map(({ id }) => viewDraft(db, id, at)).filter(d => approvalCode(d) === code.toLowerCase());
+          requireValue(matches.length === 1 && !settings(db).pauseReason, 'invalid_approval');
+          const [draft] = matches;
+          approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason: 'Slack owner approval' }, actor, at);
+        });
+        return { handled: true, text: '已批准该版本，请等候手动发布卡片。' };
+      } catch {
+        return { handled: true, text: '未批准，请核对最新审核版本、暂停状态和频道权限。' };
+      }
+    }
+    const postId = receipt.exec(input.replace(/^<([^<>]+)>$/, '$1'))?.[1];
+    if (!postId) return;
+    const row = withStore(path, true, db => db?.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_cards'").get()
+      && db.prepare('SELECT * FROM manual_cards WHERE route=? AND thread=?').get(route, thread));
+    if (!row) return;
+    try {
+      requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
+      write(path, db => record(db, row, postId, actor, now()));
+      return { handled: true, text: '已按负责人提供的链接登记为已发布，未访问 X。' };
+    } catch {
+      return { handled: true, text: '未能登记，请核对稿件版本、链接和频道权限。' };
+    }
+  }
+  return { deliver, beforeDispatch };
+}

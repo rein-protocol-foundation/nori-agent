@@ -79,7 +79,8 @@ const reads = {
         version === currentVersion ? current : JSON.parse(db.prepare(
           'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
       return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
-        ...(version === currentVersion && current.aiReview ? { aiReview: current.aiReview, status: current.status, publishedUrl: current.publishedUrl } : {}),
+        ...(version === currentVersion && current.aiReview ? { aiReview: current.aiReview, status: current.status, publishedUrl: current.publishedUrl,
+          ...(current.publication?.verification ? { publication: { verification: current.publication.verification } } : {}) } : {}),
         platform: current.platform };
     });
     return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
@@ -129,7 +130,7 @@ function recordReviewedReply(db, args, id, at, actor) {
   requireValue(['trend_reply', 'manual_reply', 'original'].includes(draft.kind) && draft.approvedVersion == null, 'invalid_input');
   let review = actor.replyReview;
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
-  if (review.verdict === 'PASS' && !(draft.kind === 'manual_reply' && state === 'editorial_review') && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
+  if (review.verdict === 'PASS' && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
   if (review.verdict === 'PASS') {
     requireValue(reviewerId(review.model) === id && typeof review.finalText === 'string', 'invalid_review');
     if (draft.parentPostId) requireValue(review.parentDigest === parentDigest(findLead(db, draft.accountId, draft.parentPostId)), 'lead_changed');
@@ -137,7 +138,7 @@ function recordReviewedReply(db, args, id, at, actor) {
       id, at, false, draft.origin, undefined, review.parentDigest);
   }
   const { reason } = recordReplyReview(db, draft, review, at);
-  if (review.verdict === 'PASS' && draft.kind === 'trend_reply') {
+  if (review.verdict === 'PASS' && ['trend_reply', 'manual_reply'].includes(draft.kind)) {
     return approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason }, id, at);
   }
   return viewDraft(db, draft.id, at);

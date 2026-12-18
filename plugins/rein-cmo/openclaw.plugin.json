@@ -26,6 +26,7 @@
         "type": "string",
         "minLength": 1
       },
+      "manualPostChannelId": { "type": "string", "pattern": "^C[A-Z0-9]{5,31}$" },
       "codexImageSocket": { "type": "string", "minLength": 1 },
       "reviewModel": { "type": "string", "enum": ["gemini-3.8-flash", "qwen3.8-flash"] },
       "reviewProviderStore": { "type": "string", "minLength": 1 },

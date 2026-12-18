@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { approvalCode } from '../plugins/rein-cmo/draft-copy.mjs';
+import { delegateText } from '../plugins/rein-cmo/member-results.mjs';
+import { manualPosts } from '../plugins/rein-cmo/manual-post.mjs';
+import { runAction } from '../plugins/rein-cmo/store.mjs';
+import { review } from './cmo-review-fixture.mjs';
+
+const scope = { channelId: 'CMARKETING', accountId: 'default', workspaceId: 'TEXAMPLE', agentId: 'main', botTokenEnvVar: 'SYNTHETIC' };
+const worker = { role: 'cmo', id: 'cmo-run:fixture' };
+const source = 'https://example.org/advisory';
+const post = { kind: 'original', body: 'A & B\nTry a smaller scope.', notes: 'New advisory today. ' + source,
+  sourceUrl: source, audience: 'builders', cta: 'read' };
+const url = 'https://x.com/reinfoundation/status/999';
+const now = () => '2026-12-07T18:00:00.000Z';
+const image = { mimeType: 'image/jpeg', buffer: Buffer.from('ffd8ff00ffd9', 'hex') };
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'cmo-card-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const dbPath = join(dir, 'state.sqlite');
+  const act = (action, args = {}, actor = { role: 'operator', id: 'fixture' }) =>
+    runAction(dbPath, action, args, actor, { now: () => new Date(now()) });
+  act('set_account', { accountId: '1234', reason: 'fixture' });
+  act('start_run', { runId: 'fixture', job: 'delegation', deliverable: 'x_draft', draftCount: 2 });
+  const calls = [];
+  const config = { dbPath, slackMemberChannels: [scope], manualPostChannelId: scope.channelId };
+  const deps = { now, authorize: async () => true, fetchImpl: async (endpoint, options) => {
+    const host = new URL(endpoint).hostname;
+    assert.ok(['slack.com', 'files.slack.com'].includes(host));
+    assert.equal(options.redirect, 'error');
+    if (host === 'files.slack.com') {
+      assert.equal(options.headers.authorization, undefined);
+      assert.deepEqual(options.body, image.buffer);
+    }
+    calls.push([endpoint.split('/').pop(), typeof options.body === 'string' && JSON.parse(options.body)]);
+    return Response.json({ ok: true, channel: scope.channelId, ts: '123.456', upload_url: 'https://files.slack.com/upload', file_id: 'FTEST' });
+  } };
+  const cards = () => manualPosts(() => config, () => ({ commands: { ownerAllowFrom: ['slack:UOWNER1'] } }), deps);
+  const inbound = (content, senderId = 'UOWNER1', thread = '123.456') => cards().beforeDispatch({ isGroup: true, content },
+    { channelId: 'slack', accountId: 'default', sessionKey: 'agent:main:slack:channel:cmarketing:thread:' + thread, senderId });
+  return { act, calls, cards, inbound, config, deps };
+}
+
+test('reviewed original needs exact owner approval, attaches saved pixels, records only the matching thread once', async t => {
+  const { act, calls, cards, inbound } = fixture(t);
+  const draft = act('create_draft', { ...post, imageBrief: { prompt: 'A scope' } }, worker);
+  const edition = review(act, act('attach_reviewed_image', { draftId: draft.id, expectedVersion: 1 }, { ...worker, reviewedImage: image }));
+  await cards().deliver();
+  assert.equal(calls.length, 0);
+  const command = 'approve ' + approvalCode(edition);
+  assert.equal(await inbound(command, 'UOTHER1'), undefined);
+  assert.match((await inbound(command)).text, /已批准/);
+  await Promise.all([cards().deliver(), cards().deliver()]);
+  assert.deepEqual(calls.map(x => x[0]), ['chat.postMessage', 'files.getUploadURLExternal', 'upload', 'files.completeUploadExternal', 'chat.update']);
+  assert.equal(calls[3][1].thread_ts, '123.456');
+  const card = calls.at(-1)[1];
+  assert.equal(card.blocks[1].text.text, post.body);
+  assert.match(JSON.stringify(card), /awaiting manual post.*New advisory.*PST/);
+  assert.equal(card.unfurl_links, false);
+  assert.equal(await inbound(url, 'UOTHER1'), undefined);
+  assert.equal(await inbound(url, undefined, '999.123'), undefined);
+  assert.equal(await inbound('https://x.com/other/status/123'), undefined);
+  for (let i = 0; i < 2; i++) assert.match((await inbound('<' + url + '?s=20>')).text, /已发布/);
+  const saved = act('get_draft', { draftId: draft.id });
+  assert.equal(saved.publishedUrl, url);
+  assert.equal(saved.publication.verification, 'owner_reported');
+  const assignment = act('delegation_result', { runId: 'fixture' });
+  assert.match(delegateText({ ...assignment, status: 'completed' }), /已发布（负责人报告）/);
+  assert.equal(act('status').audit.filter(a => a.action === 'manual_publish').length, 1);
+  const summary = act('weekly_review', { week: '2026-12-07', experiment: 'test', hypothesis: 'test', successMeasure: 'test' });
+  assert.equal(summary.verified, 0);
+  assert.equal(summary.ownerReported, 1);
+});
+
+test('web reply includes target and rejects stale receipts, disabled route and revoked membership', async t => {
+  const { act, calls, cards, inbound, config, deps } = fixture(t);
+  const sourceUrl = 'https://x.com/maintainer/status/111';
+  const draft = review(act, act('create_draft', { ...post, kind: 'manual_reply', sourceUrl }, worker));
+  config.manualPostChannelId = undefined;
+  await cards().deliver();
+  config.manualPostChannelId = scope.channelId;
+  deps.authorize = async () => false;
+  await assert.rejects(cards().deliver(), { code: 'slack_authority_unavailable' });
+  assert.equal(calls.length, 0);
+  deps.authorize = async () => true;
+  await cards().deliver();
+  assert.equal(calls[0][1].blocks[2].text.text, '回复目标\n' + sourceUrl);
+  assert.match((await inbound(url.replace('999', '111'))).text, /未能登记/);
+  act('update_draft', { draftId: draft.id, expectedVersion: draft.version, body: 'Changed', reason: 'edit' }, worker);
+  assert.match((await inbound(url)).text, /未能登记/);
+  assert.equal(act('get_draft', { draftId: draft.id }).publishedUrl, null);
+});
+
+test('uncertain Slack sends do not repeat on restart', async t => {
+  const { act, cards, deps } = fixture(t);
+  review(act, act('create_draft', { ...post, kind: 'manual_reply', sourceUrl: 'https://x.com/example/status/123' }, worker));
+  let count = 0;
+  deps.fetchImpl = async () => { count++; throw new Error('Lost acknowledgement'); };
+  await assert.rejects(cards().deliver(), /Lost acknowledgement/);
+  await cards().deliver();
+  assert.equal(count, 1);
+});
