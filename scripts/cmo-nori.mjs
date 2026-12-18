@@ -20,7 +20,7 @@ function main() {
   }
   const args = values.input == null ? {} : JSON.parse(readFileSync(values.input === '-' ? 0 : values.input, 'utf8'));
   if ((action === 'reconcile_publication' && args.outcome === 'published')) {
-    throw new Error('Verify the post from the interactive twitter-cli editor terminal.');
+    throw new Error('Preserve the pending record. Ask the owner to check the post manually.');
   }
   const result = runAction(db, action, args, { role: 'operator', id: `host:uid:${process.geteuid()}` });
   console.log(JSON.stringify(result, null, 2));

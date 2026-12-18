@@ -21,7 +21,7 @@ function table(title, headers, rows) {
 
 const states = {
   original: '原创', trend_reply: '热点回复', published: '已核验发布', reconcile_pending: '等待核对回执',
-  format_pending: '待支持的格式', ready_to_publish: '等待自动发布', editorial_review: '待审稿', scheduled: '已排期',
+  format_pending: '待支持的格式', manual_reply: '人工回复', manual_only: '等待手动发布', ready_to_publish: '等待手动发布', editorial_review: '待审稿', scheduled: '已排期',
   account_not_bound: '尚未绑定账号', account_bound: '账号已绑定', paused: '已暂停', expired: '已过期', sensitive_review: '敏感内容待审',
   lead_not_ready: '线索待核实', retry_later: '等待重试时间',
   success: '成功', failed: '失败', running: '运行中', interrupted: '已中断',

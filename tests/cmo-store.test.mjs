@@ -435,13 +435,13 @@ test('a definite rejection with a retry time can retry once the window opens', a
   assert.equal(attempts, 2);
 });
 
-test('host CLI verifies public receipts through the editor terminal', () => {
+test('host CLI refuses to assert a published receipt', () => {
   for (const action of ['reconcile_publication']) {
     const result = spawnSync(process.execPath, ['scripts/cmo-nori.mjs', '--db', '/unused.sqlite', action, '--input', '-'], {
       input: JSON.stringify({outcome: 'published'}), encoding: 'utf8',
     });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /interactive twitter-cli editor/);
+    assert.match(result.stderr, /check the post manually/);
   }
 });
 

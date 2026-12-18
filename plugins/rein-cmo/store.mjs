@@ -78,7 +78,7 @@ const reads = {
       const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } =
         version === currentVersion ? current : JSON.parse(db.prepare(
           'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
-      return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, ...(image ? { image, sourceUrl } : {}), credits: draftCredits(db, id),
+      return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
         ...(version === currentVersion && current.aiReview ? { aiReview: current.aiReview, status: current.status, publishedUrl: current.publishedUrl } : {}),
         platform: current.platform };
     });
@@ -126,10 +126,10 @@ function saveAssignedDraft(db, args, actor, at, principal, updating = false) {
 function recordReviewedReply(db, args, id, at, actor) {
   requireValue(isReviewer(id) && actor.replyReview, 'forbidden');
   let draft = expectedDraft(db, args);
-  requireValue(['trend_reply', 'original'].includes(draft.kind) && draft.approvedVersion == null, 'invalid_input');
+  requireValue(['trend_reply', 'manual_reply', 'original'].includes(draft.kind) && draft.approvedVersion == null, 'invalid_input');
   let review = actor.replyReview;
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
-  if (review.verdict === 'PASS' && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
+  if (review.verdict === 'PASS' && !(draft.kind === 'manual_reply' && state === 'editorial_review') && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
   if (review.verdict === 'PASS') {
     requireValue(reviewerId(review.model) === id && typeof review.finalText === 'string', 'invalid_review');
     if (draft.parentPostId) requireValue(review.parentDigest === parentDigest(findLead(db, draft.accountId, draft.parentPostId)), 'lead_changed');

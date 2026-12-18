@@ -43,9 +43,15 @@ function editFields(args, previous, at) {
   requireValue(!scheduledAt || scheduledAt < expiresAt, 'invalid_input', 'scheduledAt must precede expiresAt');
   const sensitive = args.sensitive ?? previous?.sensitive ?? false;
   requireValue(typeof sensitive === 'boolean', 'invalid_input', 'sensitive must be boolean');
+  const copy = draftCopy(args, previous);
+  const sourceUrl = httpsUrl(args.sourceUrl ?? previous?.sourceUrl, 'sourceUrl');
+  if ((previous?.kind ?? args.kind) === 'manual_reply') {
+    requireValue(/^https:\/\/x\.com\/[a-zA-Z0-9_]{1,15}\/status\/[1-9]\d{0,29}\/?$/.test(sourceUrl)
+      && copy.notes?.trim(), 'invalid_input', 'A manual reply needs a canonical X post URL and verified parent context in notes');
+  }
   return {
-    ...draftCopy(args, previous),
-    sourceUrl: httpsUrl(args.sourceUrl ?? previous?.sourceUrl, 'sourceUrl'),
+    ...copy,
+    sourceUrl,
     audience: text(args.audience ?? previous?.audience, 'audience', 300),
     cta: text(args.cta ?? previous?.cta, 'cta', 500),
     expiresAt, scheduledAt, sensitive,
@@ -80,6 +86,7 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   if (draft.sensitive || lead?.sensitive) return 'sensitive_review';
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
   if (lead && (lead.accountId !== settings(db).accountId || lead.authorId === lead.accountId)) return 'lead_not_ready';
+  if (draft.kind === 'manual_reply') return reviewed(db, draft, null) ? 'manual_only' : 'editorial_review';
   if (requireApproval && ['original', 'trend_reply'].includes(draft.kind) && !reviewed(db, draft, lead)) return 'editorial_review';
   if (requireApproval && draft.approvedVersion !== draft.version) return 'editorial_review';
   if (publication?.version === draft.version) {
@@ -106,7 +113,7 @@ export function viewDraft(db, id, at) {
   const state = publicationEligibility(db, draft, at);
   return {
     ...draft, credits: draftCredits(db, id),
-    ...(['trend_reply', 'original'].includes(draft.kind) ? { aiReview: sendableReview(replyReview(db, id, draft.version),
+    ...(['trend_reply', 'manual_reply', 'original'].includes(draft.kind) ? { aiReview: sendableReview(replyReview(db, id, draft.version),
       draft.approvedVersion === draft.version && ['ready_to_publish', 'scheduled'].includes(state)) } : {}), status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,
     publication: publication ? {
@@ -124,7 +131,7 @@ function saveVersion(db, draftId, version, edition, actor, reason, at) {
 
 export function createDraft(db, args, actor, at, origin) {
   const kind = args.kind;
-  requireValue(['original', 'trend_reply', 'bio', 'article', 'thread'].includes(kind), 'invalid_input', 'Unsupported draft kind');
+  requireValue(['original', 'trend_reply', 'manual_reply', 'bio', 'article', 'thread'].includes(kind), 'invalid_input', 'Unsupported draft kind');
   requireValue(kind === 'trend_reply' || (args.accountId == null && args.parentPostId == null), 'invalid_input',
     'Only a trend reply can reference a parent post');
   const accountId = kind === 'trend_reply' ? digitalId(args.accountId, 'accountId') : null;
