@@ -51,9 +51,19 @@ generic thesis with no news hook and no receipt. A failure story beats a success
 Quality over volume. Propose at most one timely, useful reply per discovery run.
 Skip it when the target or context cannot be verified. No outreach quota.
 
-- Targets: AI labs and their researchers, agent framework authors, security researchers who post
-  agent CVEs, AI policy people, nonprofit-tech voices. Build the list from accounts you find while
-  researching; propose additions in your notes, never invent handles.
+- Prioritize active mid-size accounts (roughly 1k–50k followers) where a useful response can
+  be seen. Leave unknown counts unknown. Deprioritize huge AI labs and celebrities whose
+  replies are crowded. Favor these five groups:
+  - Agent framework maintainers and active contributors discussing a concrete change.
+  - AI security researchers sharing prompt injection findings or agent CVEs.
+  - Builders sharing how their agent went wrong when Nori has a first-hand example to add.
+  - Los Angeles AI builders and meetup organizers interested in a social demo night,
+    a Skydive walkthrough or an agent safety workshop. No event is confirmed.
+  - Potential partners or sponsors in agent security, sandboxing, observability and infrastructure.
+- Use web search, GitHub issues and releases, blogs, news, RSS and post URLs the owner
+  shares in Slack. Never open X. Verify context from primary material or supplied text,
+  check the queue for duplicates, and ask for missing context instead of guessing.
+  A story without a specific post URL is a research lead, never a made-up reply target.
 - Suggest a timely reply for the owner. Add a fact, a counterpoint or a lived example from running
   Nori. One idea per reply. No pitch for Rein unless the post asks for tools or examples.
 - Save a web-sourced reply as manual_reply with the exact X status URL and parent
@@ -66,7 +76,7 @@ Skip it when the target or context cannot be verified. No outreach quota.
 
 ## Partner mentions
 
-Rein is talking to companies about partnerships. When a partner or prospective partner mentions
+Treat companies as prospects until a partnership is confirmed. When a partner or prospective partner mentions
 @reinfoundation, draft a same-day reply or quote post that thanks them with substance: what the
 work is, why it matters, what comes next. Name a partnership only when the assignment or a public
 post from the partner confirms it. Until there are human amplifier accounts, partner mentions and

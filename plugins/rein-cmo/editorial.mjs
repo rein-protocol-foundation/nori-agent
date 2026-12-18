@@ -86,7 +86,10 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   if (draft.sensitive || lead?.sensitive) return 'sensitive_review';
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
   if (lead && (lead.accountId !== settings(db).accountId || lead.authorId === lead.accountId)) return 'lead_not_ready';
-  if (draft.kind === 'manual_reply') return reviewed(db, draft, null) ? 'manual_only' : 'editorial_review';
+  if (draft.kind === 'manual_reply') {
+    if (requireApproval && (!reviewed(db, draft, null) || draft.approvedVersion !== draft.version)) return 'editorial_review';
+    return settings(db).pauseReason ? 'paused' : 'manual_only';
+  }
   if (requireApproval && ['original', 'trend_reply'].includes(draft.kind) && !reviewed(db, draft, lead)) return 'editorial_review';
   if (requireApproval && draft.approvedVersion !== draft.version) return 'editorial_review';
   if (publication?.version === draft.version) {
@@ -176,7 +179,7 @@ export function editDraft(db, args, actor, at, correction = false, origin, revie
   return viewDraft(db, draft.id, at);
 }
 
-export const APPROVABLE = Object.freeze(['ready_to_publish', 'scheduled', 'format_pending', 'profile_copy', 'connection_pending', 'paused']);
+export const APPROVABLE = Object.freeze(['manual_only', 'ready_to_publish', 'scheduled', 'format_pending', 'profile_copy', 'connection_pending', 'paused']);
 
 function reviewed(db, draft, lead) {
   return isReviewer(draft.actor) && replyReview(db, draft.id, draft.version)?.verdict === 'PASS'
@@ -189,9 +192,9 @@ export function approveDraft(db, args, actor, at) {
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
   requireValue(APPROVABLE.includes(state),
     state, 'Draft is ineligible for approval');
-  if (['original', 'trend_reply'].includes(draft.kind)) {
+  if (['original', 'trend_reply', 'manual_reply'].includes(draft.kind)) {
     const lead = draft.parentPostId && getLead(db, draft.accountId, draft.parentPostId);
-    requireValue(reviewed(db, draft, lead) && (!lead || actor === draft.actor), 'independent_review_required');
+    requireValue(reviewed(db, draft, lead) && (draft.kind === 'original' || actor === draft.actor), 'independent_review_required');
   }
   if (draft.image) readImage(db, draft);
   db.prepare('UPDATE drafts SET approvedVersion = ?, updatedAt = ? WHERE id = ?').run(draft.version, at, draft.id);

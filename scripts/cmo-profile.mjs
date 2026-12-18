@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// One supervised profile change on the editor desktop. Only the publication
-// coordinator can send. Chrome confirmations come from the visible native UI.
-import { execFileSync } from 'node:child_process';
+// Legacy profile logic is retained only for offline fixtures with injected adapters.
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readlinkSync } from 'node:fs';
-import { homedir, hostname, userInfo } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { lstatSync, readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { draftCopy } from '../plugins/rein-cmo/draft-copy.mjs';
 import { expectedDraft, lastPublication, publicationEligibility, settings } from '../plugins/rein-cmo/editorial.mjs';
 import { audit, digitalId, httpsUrl, requireValue, text, transaction, withStore } from '../plugins/rein-cmo/state.mjs';
@@ -28,16 +25,8 @@ function profileFields(plan, bio) {
   return { handle, name, bio, location, website, banner, sha256, avatar: 'keep' };
 }
 
-function openChrome(url) {
-  const dir = join(homedir(), '.config/google-chrome');
-  requireValue(userInfo().username === 'nori-cmo-editor' && process.env.DISPLAY === ':71'
-    && process.env.XAUTHORITY === '/run/nori-cmo-graphical/Xauthority'
-    && readlinkSync(join(dir, 'SingletonLock')).startsWith(hostname() + '-'), 'editor_session_required');
-  execFileSync('/usr/bin/google-chrome', ['--user-data-dir=' + dir, '--profile-directory=Default', url],
-    { stdio: 'ignore', timeout: 10000 });
-}
-
-export async function profileStep(path, step, plan, { open = openChrome, twitter, now = () => new Date() } = {}) {
+export async function profileStep(path, step, plan, { open, twitter, now = () => new Date() } = {}) {
+  requireValue(typeof open === 'function' && twitter, 'manual_publication_only');
   const accountId = digitalId(plan.accountId, 'accountId');
   const request = { draftId: plan.post.draftId, expectedVersion: plan.post.expectedVersion, expectedAccountId: accountId };
   const fields = profileFields(plan, plan.bio.body);
@@ -108,15 +97,6 @@ export async function profileStep(path, step, plan, { open = openChrome, twitter
 }
 
 if (import.meta.main) {
-  try {
-    const step = process.argv[2];
-    requireValue(step !== 'publish', 'manual_publication_only');
-    const path = process.env.NORI_CMO_DB;
-    requireValue(path && isAbsolute(path) && userInfo().username === 'nori-cmo-editor', 'editor_session_required');
-    const plan = JSON.parse(readFileSync(0, 'utf8'));
-    console.log(JSON.stringify(await profileStep(path, step, plan)));
-  } catch (error) {
-    console.error(error.code ?? 'profile_failed');
-    process.exitCode = 1;
-  }
+  console.error('manual_publication_only');
+  process.exitCode = 1;
 }

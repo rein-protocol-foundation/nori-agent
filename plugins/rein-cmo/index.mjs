@@ -1,6 +1,7 @@
 import {
   CMO_ID, SEARCH_TOOL, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
+import { manualPosts } from './manual-post.mjs';
 import { delegateText, supervisionText } from './member-results.mjs';
 import { renderCodexImage, renderImage } from './images.mjs';
 import { REPLY_REVIEW_MODEL, reviewerId, reviewReply } from './reply-review.mjs';
@@ -193,6 +194,10 @@ export default {
     const getInvestigator = () => process[Symbol.for('rein.task.return-investigations')]?.get(api.runtime.state?.resolveStateDir());
     const runtime = createEditorialRuntime({ currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
       getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, media: api.runtime.channel?.media, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    const cards = manualPosts(currentConfig, currentHostConfig);
+    api.on('before_dispatch', cards.beforeDispatch, { priority: 940, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1500 });
+    let cardTimer;
+    const deliverCard = () => cards.deliver().catch(() => api.logger.warn('CMO card delivery failed. Check manual_cards and Slack before retrying.'));
     let recoveryTimer;
     let recovering = false;
     async function checkInterruptedReturns() {
@@ -205,11 +210,14 @@ export default {
     api.registerService?.({
       id: 'rein-cmo-thread-returns',
       start() {
+        cardTimer = setInterval(deliverCard, 30000);
+        cardTimer.unref();
+        void deliverCard();
         recoveryTimer = setInterval(checkInterruptedReturns, 5 * 60000);
         recoveryTimer.unref();
         void checkInterruptedReturns();
       },
-      stop() { clearInterval(recoveryTimer); },
+      stop() { clearInterval(cardTimer); clearInterval(recoveryTimer); },
     });
     api.on('before_tool_call', runtime.beforeToolCall, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
     api.on('after_tool_call', runtime.afterToolCall);

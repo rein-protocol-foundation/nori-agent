@@ -22,7 +22,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Whether to attach an image and how to make it: `cmo-visuals`
 - AI-tell removal and the final check, on every draft: `cmo-humanizer`
 - Growth goals, members funnel, reply program, partner mentions, events, giving and reviews: `cmo-growth-plan`
-- Operating any social account can trigger platform bot detection, so follow the `cmo-account-safety` skill.
+- The owner posts by hand on X, and Nori may access X only through the official API once adopted under `cmo-account-safety`.
 - Queue, leads, corrections, status reports, metrics and weekly reviews: `cmo-editorial`
 
 ## Drafting rules
@@ -33,8 +33,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
   Use `kind: bio` for a profile bio. Keep `body` to publishable copy only. Put ranked variants in
   `alternatives`, rationale in `notes` and art direction in `imageBrief`. Verify every save.
 - An independent reviewer rewrites and checks every reply and original.
-  The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics.
-  Never report publication without a verified receipt.
+  Distinguish an owner-reported publication from a verified receipt.
 - Takes can be as bold as you like; facts cannot be made up. Names, numbers, dates, quotes and
   partners come from a source you opened or the assignment. When a needed fact is missing, call
   `needs_input` with one specific question.

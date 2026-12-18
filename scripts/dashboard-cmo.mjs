@@ -47,7 +47,7 @@ export function cmoPage(report, now = Date.now()) {
   const accountAccess = stateLabel(report.connection);
   const content = [
     table('编辑队列', ['稿件 ID', '正文', '署名', '来源', '类别', '版本', '进度', '异常', '发布回执'], report.drafts.map(d =>
-      [d.id, d.body, creditText(d.credits), d.sourceUrl, stateLabel(d.kind), d.version, stateLabel(d.status), d.publication?.errorCode, d.publishedUrl])),
+      [d.id, d.body, creditText(d.credits), d.sourceUrl, stateLabel(d.kind), d.version, d.publication?.verification === 'owner_reported' ? '已发布（负责人报告）' : stateLabel(d.status), d.publication?.errorCode, d.publishedUrl])),
     table('选题线索', ['帖子', '来源', '项目证据', '处理状态', '跳过原因'], (report.leads ?? []).map(l =>
       [l.body, l.url, l.projectEvidence, stateLabel(l.status), l.skipReason])),
     table('采集覆盖', ['来源', '最近批次', '此后缺少采集的完整小时数'], (report.scans ?? []).map(s =>
@@ -64,8 +64,8 @@ export function cmoPage(report, now = Date.now()) {
       (report.routeUsage ?? []).map(row => [row.route, row.calls, row.unmeteredRuns ?? 0, row.input, row.cached, row.output])),
     table('运行与异常', ['任务', '开始时间', '运行毫秒', '结果', '频道回报', '异常', '输入 token', '其中缓存', '输出 token'], report.runs.map(r =>
       [r.job, localTime(r.startedAt), r.durationMs, stateLabel(r.outcome), stateLabel(r.returnState) ?? '—', [r.errorCode, investigationLabel(r.investigation)].filter(Boolean).join(' · ') || null, r.usage?.input, r.usage?.cached, r.usage?.output])),
-    table('每周运营实验', ['周', '已核验发布', '上轮结果', '实验', '假设', '成功指标', '证据'], report.weekly.map(w =>
-      [w.week, w.verified, w.previousOutcome, w.experiment, w.hypothesis, w.successMeasure, w.evidence])),
+    table('每周运营实验', ['周', '负责人报告', '已核验发布', '上轮结果', '实验', '假设', '成功指标', '证据'], report.weekly.map(w =>
+      [w.week, w.ownerReported, w.verified, w.previousOutcome, w.experiment, w.hypothesis, w.successMeasure, w.evidence])),
     table('监督记录', ['时间', '操作者', '操作', '对象', '原因'], (report.audit ?? []).map(a =>
       [localTime(a.at), a.actor, a.action, a.target, a.reason])),
   ].join('');

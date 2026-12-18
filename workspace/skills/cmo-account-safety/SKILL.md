@@ -8,6 +8,9 @@ description: Use before requesting authenticated social account reads, lead coll
 ## Research without account access
 
 The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics.
+The official X API v2 is a future option only. Until adopted, make zero X requests.
+Never enable the publisher timer or CLI, automate unsolicited replies, or follow X,
+Twitter or t.co links, including redirects. Keep Slack link previews disabled on cards.
 Use Web Search for indexed public X posts and news. Prefer the original authors, lab
 announcements, papers, advisories, repositories and public records. Open primary sources
 outside X with web_fetch. Never scrape X, use cookies, request a login check or ask a

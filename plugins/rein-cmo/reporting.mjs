@@ -162,13 +162,13 @@ function weekKey(value, at) {
 
 function summarizeWeek(db, week) {
   const publications = db.prepare(`
-    SELECT p.state, p.claimedAt, p.publishedAt, p.postId, p.url, p.draftId, d.kind, v.edition
+    SELECT p.verification, p.state, p.claimedAt, p.publishedAt, p.postId, p.url, p.draftId, d.kind, v.edition
     FROM publications p JOIN drafts d ON p.draftId = d.id
     JOIN draft_versions v ON v.draftId = p.draftId AND v.version = p.version
     WHERE p.claimedAt >= ? OR p.publishedAt >= ?
   `).all(week, week);
-  const attempted = publications.filter(post => monday(post.claimedAt) === week);
-  const verified = publications.filter(post => post.publishedAt && monday(post.publishedAt) === week)
+  const attempted = publications.filter(post => post.verification !== 'owner_reported' && monday(post.claimedAt) === week);
+  const verified = publications.filter(post => post.verification !== 'owner_reported' && post.publishedAt && monday(post.publishedAt) === week)
     .map(({ edition, ...post }) => {
       const { audience, sourceUrl, cta } = JSON.parse(edition);
       const observations = db.prepare('SELECT * FROM metrics WHERE postId = ? ORDER BY sampledAt').all(post.postId);
@@ -177,6 +177,7 @@ function summarizeWeek(db, week) {
     });
   return {
     attempts: attempted.length,
+    ownerReported: publications.filter(post => post.verification === 'owner_reported' && monday(post.publishedAt) === week).length,
     verified: verified.length,
     verifiedAttemptRate: attempted.length ? attempted.filter(post => post.state === 'published').length / attempted.length : null,
     publications: verified,

@@ -129,7 +129,7 @@ function recordReviewedReply(db, args, id, at, actor) {
   requireValue(['trend_reply', 'manual_reply', 'original'].includes(draft.kind) && draft.approvedVersion == null, 'invalid_input');
   let review = actor.replyReview;
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
-  if (review.verdict === 'PASS' && !(draft.kind === 'manual_reply' && state === 'editorial_review') && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
+  if (review.verdict === 'PASS' && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
   if (review.verdict === 'PASS') {
     requireValue(reviewerId(review.model) === id && typeof review.finalText === 'string', 'invalid_review');
     if (draft.parentPostId) requireValue(review.parentDigest === parentDigest(findLead(db, draft.accountId, draft.parentPostId)), 'lead_changed');
@@ -137,7 +137,7 @@ function recordReviewedReply(db, args, id, at, actor) {
       id, at, false, draft.origin, undefined, review.parentDigest);
   }
   const { reason } = recordReplyReview(db, draft, review, at);
-  if (review.verdict === 'PASS' && draft.kind === 'trend_reply') {
+  if (review.verdict === 'PASS' && ['trend_reply', 'manual_reply'].includes(draft.kind)) {
     return approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason }, id, at);
   }
   return viewDraft(db, draft.id, at);

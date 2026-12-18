@@ -1,3 +1,4 @@
+import { approvalCode } from './draft-copy.mjs';
 const PAGE_SIZE = 5;
 const clip = (value, limit = 360) => typeof value === 'string' && value.length > limit
   ? value.slice(0, limit - 1) + '…'
@@ -11,6 +12,7 @@ function draftSummary(row) {
   return {
     ...pick(row, ['id', 'kind', 'version', 'approvedVersion', 'status', 'accountId', 'parentPostId',
       'scheduledAt', 'expiresAt', 'publishedUrl', 'platform', 'image', 'aiReview']),
+    ...(approvalCode(row) ? { approvalCode: approvalCode(row) } : {}),
     sourceUrl: clip(row.sourceUrl),
     audience: clip(row.audience),
     cta: clip(row.cta),
@@ -30,7 +32,7 @@ function leadSummary(row, detailed = false) {
 
 function weeklySummary(row) {
   return {
-    ...pick(row, ['week', 'attempts', 'verified', 'verifiedAttemptRate', 'updatedAt']),
+    ...pick(row, ['week', 'attempts', 'ownerReported', 'verified', 'verifiedAttemptRate', 'updatedAt']),
     experiment: clip(row.experiment), hypothesis: clip(row.hypothesis), successMeasure: clip(row.successMeasure),
   };
 }

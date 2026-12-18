@@ -1,3 +1,4 @@
+import { approvalCode } from './draft-copy.mjs';
 import { creditText } from './attribution.mjs';
 const states = {
   manual_only: '等待手动发布', profile_copy: '个人简介（人工更新）', original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
@@ -47,6 +48,9 @@ function savedCopy(row, language, number) {
     lines.push(row.publishedUrl);
   } else if (row.aiReview?.verdict === 'PASS' && ['reconcile_pending', 'paused'].includes(row.status)) {
     lines.push((en ? englishStates : states)[row.status]);
+  } else if (approvalCode(row)) {
+    lines.push((en ? 'Owner approval in #nori-marketing · approve ' : '负责人在 #nori-marketing 回复「批准发布 ') +
+      approvalCode(row) + (en ? '' : '」'));
   } else if (row.aiReview?.verdict === 'PASS' && ['original', 'manual_reply'].includes(row.kind)) {
     lines.push(en ? 'Independent review passed · awaiting manual publication' : '独立审核通过，等待手动发布');
   } else if (row.aiReview?.sendable) {
