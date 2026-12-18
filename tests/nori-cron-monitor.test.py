@@ -63,28 +63,43 @@ class MonitorTests(unittest.TestCase):
         self.assertIn('<!channel>', notice['blocks'][1]['text']['text'])
         self.assertIn('fixture-id', notice['blocks'][-1]['elements'][0]['text'])
 
-    def test_alert_buttons_open_shared_admin_run_history(self):
+    def test_alert_buttons_open_the_failed_job_and_run_without_starting_a_turn(self):
         for profile in ('slack', 'discord'):
             for kind in ('FAILED', 'RECOVERED'):
                 with self.subTest(profile=profile, kind=kind):
-                    notice = monitor.format_notice(profile, 'job', 'fixture', kind, 101)
-                    actions = next(block for block in notice['blocks'] if block['type'] == 'actions')
-                    self.assertEqual(actions['elements'][0]['url'],
-                                     'https://nori-admin.rein-protocol.org/slack/automations')
+                    notice = monitor.format_notice(profile, 'job', 'fixture', kind, 101, 90)
+                    button = next(block for block in notice['blocks'] if block['type'] == 'actions')['elements'][0]
+                    self.assertEqual(button['url'], 'https://nori-admin.rein-protocol.org/slack/automations'
+                                     '?job=job&run=cron%3Ajob%3A90')
+                    # OpenClaw acks openclaw:reply_link[:*] link clicks silently; other IDs start a Nori turn.
+                    self.assertTrue(button['action_id'].startswith('openclaw:reply_link:'))
+        notice = monitor.format_notice('slack', 'job', 'fixture', 'FAILED', 101)
+        self.assertEqual(notice['blocks'][3]['elements'][0]['url'],
+                         'https://nori-admin.rein-protocol.org/slack/automations?job=job')
+        state = self.state()
+        monitor.advance(state, 'slack', [('a', JOB, 'error', 101, 'fixture', 95)])
+        url = state['outbox'][0]['blocks'][3]['elements'][0]['url']
+        self.assertTrue(url.endswith('?job=' + JOB + '&run=cron%3A' + JOB + '%3A95'))
+        block = monitor.format_block_notice('slack', JOB, 'fixture', {
+            'at': 101, 'rules': ['凭据保护'], 'tools': ['exec'], 'count': 1})
+        button = next(b for b in block['blocks'] if b['type'] == 'actions')['elements'][0]
+        self.assertEqual(button['url'], 'https://nori-admin.rein-protocol.org/slack/automations?job=' + JOB)
+        self.assertTrue(button['action_id'].startswith('openclaw:reply_link:'))
 
     def test_readonly_receipts_ordered_by_completion(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'runtime.sqlite'
             db = sqlite3.connect(path)
             db.executescript('''CREATE TABLE cron_jobs(store_key,job_id,name);
-                CREATE TABLE cron_run_receipts(receipt_id,store_key,job_id,status,finished_at_ms);
+                CREATE TABLE cron_run_receipts(receipt_id,store_key,job_id,status,started_at_ms,finished_at_ms);
                 INSERT INTO cron_jobs VALUES('s','j','test');
-                INSERT INTO cron_run_receipts VALUES('r','s','j','running',NULL);
-                INSERT INTO cron_run_receipts VALUES('z','s','j','error',102);
-                INSERT INTO cron_run_receipts VALUES('a','s','j','ok',103);''')
+                INSERT INTO cron_run_receipts VALUES('r','s','j','running',99,NULL);
+                INSERT INTO cron_run_receipts VALUES('z','s','j','error',98,102);
+                INSERT INTO cron_run_receipts VALUES('a','s','j','ok',101,103);''')
             db.close()
             rows = monitor.collect({'database': str(path)}, 100)
             self.assertEqual([r[0] for r in rows], ['z', 'a'])
+            self.assertEqual([r[5] for r in rows], [98, 101])
             with self.assertRaises(sqlite3.OperationalError):
                 monitor.collect({'database': str(path.parent / 'missing')}, 0)
 
@@ -168,7 +183,7 @@ class BlockJournalTests(unittest.TestCase):
             database = Path(folder) / 'runtime.sqlite'
             db = sqlite3.connect(database)
             db.executescript('''CREATE TABLE cron_jobs(store_key,job_id,name);
-                CREATE TABLE cron_run_receipts(receipt_id,store_key,job_id,status,finished_at_ms);''')
+                CREATE TABLE cron_run_receipts(receipt_id,store_key,job_id,status,started_at_ms,finished_at_ms);''')
             db.close()
             config = {'stateDirectory': folder, 'profiles': [{'name': 'slack', 'database': str(database)}],
                       'blockJournal': {'unit': 'missing.service', 'profile': 'slack'}}
