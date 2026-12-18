@@ -12,6 +12,7 @@ function draftSummary(row) {
   return {
     ...pick(row, ['id', 'kind', 'version', 'approvedVersion', 'status', 'accountId', 'parentPostId',
       'scheduledAt', 'expiresAt', 'publishedUrl', 'platform', 'image', 'aiReview']),
+    ...(row.publication?.verification ? { publication: { verification: row.publication.verification } } : {}),
     ...(approvalCode(row) ? { approvalCode: approvalCode(row) } : {}),
     sourceUrl: clip(row.sourceUrl),
     audience: clip(row.audience),

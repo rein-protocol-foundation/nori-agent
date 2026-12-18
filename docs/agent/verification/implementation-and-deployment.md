@@ -2,7 +2,7 @@
 
 ## R28 · December 17, 2026 (PST) · Manual post receipts
 
-Codex added opt-in delivery and owner reporting to the editorial ledger. The skill index check exposed a misplaced safety reference, now fixed. Scaffold passed. CMO and dashboard tests passed 110 with one Linux-only skip. Backed up OCI settings, jobs, workspace and queue, preserving the pending receipt. Next run CI, deploy, sync the managed files and verify a real handoff. Disable manualPostChannelId to roll back delivery. Keep X access disabled.
+Codex added opt-in delivery and owner reporting to the editorial ledger. The skill index check exposed a misplaced safety reference, now fixed. Scaffold passed. After review, Slack queue summaries and delegated results retain owner attribution. The first regression fixture omitted empty queue sections and was corrected. CMO and dashboard tests passed 111 with one Linux-only skip. Backed up OCI settings, jobs, workspace and queue, preserving the pending receipt. Next run CI, deploy, sync the managed files and verify a real handoff. Disable manualPostChannelId to roll back delivery. Keep X access disabled.
 
 ## R28 · December 17, 2026 (PST) · Web research and owner publishing
 

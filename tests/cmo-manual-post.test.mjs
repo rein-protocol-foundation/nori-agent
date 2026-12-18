@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { approvalCode } from '../plugins/rein-cmo/draft-copy.mjs';
+import { delegateText } from '../plugins/rein-cmo/member-results.mjs';
 import { manualPosts } from '../plugins/rein-cmo/manual-post.mjs';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
 import { review } from './cmo-review-fixture.mjs';
@@ -67,6 +68,8 @@ test('reviewed original needs exact owner approval, attaches saved pixels, recor
   const saved = act('get_draft', { draftId: draft.id });
   assert.equal(saved.publishedUrl, url);
   assert.equal(saved.publication.verification, 'owner_reported');
+  const assignment = act('delegation_result', { runId: 'fixture' });
+  assert.match(delegateText({ ...assignment, status: 'completed' }), /已发布（负责人报告）/);
   assert.equal(act('status').audit.filter(a => a.action === 'manual_publish').length, 1);
   const summary = act('weekly_review', { week: '2026-12-07', experiment: 'test', hypothesis: 'test', successMeasure: 'test' });
   assert.equal(summary.verified, 0);
