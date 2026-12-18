@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 17, 2026 (PST) · Supervised profile publication
+
+Codex added a dedicated editor command that checks the approved editions and banner, publishes through the existing coordinator and records observed profile and pin data. Scaffold and 98 CMO tests passed. One Linux root permissions test skipped on macOS. After hosted checks, deploy the editor bundle and verify the authorized profile in Chrome with background publishing off.
+
 ## R28 · December 16, 2026 (PST) · Short account safety instructions
 
 Codex verified the initial deployment, private skill discovery and gateway reload. This follow-up keeps one sentence per agent index and moves the details into cmo-account-safety. Scaffold, skill validation and 106 tests passed. One Linux root fixture was skipped. After CI and deployment, back up and sync the private CMO index and both skills, then check discovery without contacting X.

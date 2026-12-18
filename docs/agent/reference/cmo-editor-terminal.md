@@ -83,3 +83,15 @@ node scripts/cmo-editor-terminal.mjs measure POST_ID 7d
 node scripts/cmo-editor-terminal.mjs readback PUBLICATION_ID
 node scripts/cmo-editor-terminal.mjs readback PUBLICATION_ID https://x.com/HANDLE/status/POST_ID
 ```
+
+## 单次主页更新和置顶
+
+由获授权的编辑代理在 OCI 专用桌面上执行。先读 [cmo-account-safety](../../../workspace/skills/cmo-account-safety/SKILL.md)，核实账号、停用其他采集和发布任务，确认简介与原创稿的审核及逐版批准。保持编辑账户的 Chrome Default 会话、显示器 `:71` 与原有 D-Bus、数据库、CLI 配置。不要给定时器或沙箱开放此入口。
+
+通过标准输入传入同一份私有 JSON 计划，命令为 `node scripts/cmo-profile.mjs STEP < plan.json`。计划包含字符串 `accountId`、不带 @ 的 `handle`、`name`、`location`、`website`、编辑专用的 1500×500 PNG 绝对路径 `banner`、获批文件的 `sha256`，以及 `bio` 和 `post`。两份稿件各含 `draftId`、数字 `expectedVersion` 和原文 `body`。计划和图片保存在仓库外。
+
+1. `edit` 校验计划并在已有 Chrome 打开编辑页。核对当前账号和头像，使用可见控件填入返回的字段、选择横幅并保存。保留头像。仅打开页面不代表保存成功。
+2. `saved` 核对保存后看到的值。在计划中加入 `observed`，填写实际 `handle`、`name`、`bio`、`location`、`website`，目视确认横幅及头像后填写布尔值 `bannerMatches` 和 `avatarUnchanged`。
+3. `publish` 仅向既有发布器提交该原创稿一次，执行账号验证、发送和回读，不运行队列扫描。若结果不明，按上文核对回执，禁止重发。
+4. `pin` 只打开这份已验证回执对应的帖子。核对作者和帖子 ID，通过可见菜单置顶并确认。若已有其他置顶且未获替换授权，停止。
+5. `verify` 使用主页上实际看到的资料和置顶链接中的 `observed.pinId` 核对计划，保存截图到仓库外。浏览器操作由编辑代理完成，命令只记录代理核验，不能将打开页面当作回执。

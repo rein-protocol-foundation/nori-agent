@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 17, 2026 (PST). Codex added a supervised X profile and pin workflow. Local checks passed. Hosted checks and a live profile readback remain open.
+
 R28 · December 16, 2026 (PST). Codex verified the restored host identity and added account safety guidance. Pending CI, private workspace sync and first authorized publication.
 
 R28 · December 15, 2026 (PST). Codex fixed mixed draft batch accounting locally. Confirm the plan and five drafts in a single Slack delegation after deployment.

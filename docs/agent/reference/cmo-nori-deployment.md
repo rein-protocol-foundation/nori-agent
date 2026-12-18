@@ -21,12 +21,12 @@ OCI 的网关与看板服务目前共用 `ubuntu` 系统账号。看板使用数
 ### 安装独立发布服务
 
 网关与专用账号使用同一提交。在 `/opt/nori-cmo/<commit>` 预备只读发行目录，保留仓库相对路径，
-复制 `plugins/rein-cmo/*.mjs`、`scripts/cmo-{publisher,editor-terminal}.mjs`、
+复制 `plugins/rein-cmo/*.mjs`、`scripts/cmo-{publisher,editor-terminal,profile}.mjs`、
 `scripts/lib/cmo-twitter-cli.mjs` 和已锁定的 twitter-text 运行依赖。不要复制网关凭证或开放网关目录。
 用专用账号验证加载后切换 `/opt/nori-cmo/editor` 软链接，保留旧目标便于回滚。
 核对 deploy/nori-cmo-publisher.service 的可执行文件、显示器和运营组 GID，安装同名 service 和 timer 至
 `/etc/systemd/system`，运行 `systemctl daemon-reload`。配置独立 [审核模型](cmo-nori-runtime.md#原创与回复的独立审核)，
-核实浏览器登录后 `systemctl enable --now nori-cmo-publisher.timer`。默认只采集。
+单次主页更新保持定时器关闭，按前台操作说明执行。常规采集获准且核实浏览器登录后 `systemctl enable --now nori-cmo-publisher.timer`。默认只采集。
 重新登记并启用 discovery 作业，检查首次导入、独立改写版本和批准记录。首次实发遵循定时服务的版本锁定流程。
 
 ### 频道成员如何操作
