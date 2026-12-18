@@ -1,4 +1,9 @@
 # Acceptance evidence
+R28 · December 17, 2026 (PST) · CI follow-up. The native Slack expectation omitted the source link and failed the plugin job and aggregate integration gate. Codex verified exact single and shared-source batch rendering locally, plus eight member-result tests and the scaffold. Native rerun pending.
+
+## R28 · December 17, 2026 (PST) · Manual X handoff
+
+Codex ran the scaffold and CMO/dashboard tests. 107 passed, one Linux UID test skipped on macOS. Synthetic cases cover primary links, evidence-required manual replies, disabled CLI entry points, web-fetch restrictions and scoped Slack routing. Native CI remains pending. At 19:18 PST the marketing channel received a plan after successful web research. The prior run was interrupted before delivery by a gateway deployment. No X action was performed. One earlier unconfirmed receipt remains untouched.
 
 ## R28 · December 17, 2026 (PST) · Profile publication
 

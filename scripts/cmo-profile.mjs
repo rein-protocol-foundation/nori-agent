@@ -10,7 +10,7 @@ import { draftCopy } from '../plugins/rein-cmo/draft-copy.mjs';
 import { expectedDraft, lastPublication, publicationEligibility, settings } from '../plugins/rein-cmo/editorial.mjs';
 import { audit, digitalId, httpsUrl, requireValue, text, transaction, withStore } from '../plugins/rein-cmo/state.mjs';
 import { createPublicationCoordinator } from '../plugins/rein-cmo/store.mjs';
-import { createTwitterCli, receiptProof } from './lib/cmo-twitter-cli.mjs';
+import { receiptProof } from './lib/cmo-receipt.mjs';
 
 const actor = { role: 'operator', id: 'host:cmo-profile' };
 const digest = data => createHash('sha256').update(data).digest('hex');
@@ -108,22 +108,15 @@ export async function profileStep(path, step, plan, { open = openChrome, twitter
 }
 
 if (import.meta.main) {
-  let twitter;
   try {
     const step = process.argv[2];
+    requireValue(step !== 'publish', 'manual_publication_only');
     const path = process.env.NORI_CMO_DB;
     requireValue(path && isAbsolute(path) && userInfo().username === 'nori-cmo-editor', 'editor_session_required');
     const plan = JSON.parse(readFileSync(0, 'utf8'));
-    if (step === 'publish') {
-      const executable = process.env.NORI_CMO_TWITTER_BIN;
-      requireValue(executable && isAbsolute(executable), 'invalid_configuration');
-      twitter = createTwitterCli({ executable, browserDir: join(homedir(), '.config/google-chrome'), profile: 'Default' });
-    }
-    console.log(JSON.stringify(await profileStep(path, step, plan, { twitter })));
+    console.log(JSON.stringify(await profileStep(path, step, plan)));
   } catch (error) {
     console.error(error.code ?? 'profile_failed');
     process.exitCode = 1;
-  } finally {
-    twitter?.close();
   }
 }

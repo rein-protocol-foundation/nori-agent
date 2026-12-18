@@ -1,6 +1,6 @@
 import { creditText } from './attribution.mjs';
 const states = {
-  profile_copy: '个人简介（人工更新）', original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
+  manual_only: '等待手动发布', profile_copy: '个人简介（人工更新）', original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
   editorial_review: '待审', ready_to_publish: '等待发布', format_pending: '待支持的格式',
   sensitive_review: '敏感内容需要人工审核',
   expired: '稿件已过期', account_not_bound: '尚未绑定账号', paused: '运营已暂停',
@@ -10,7 +10,7 @@ const states = {
 };
 
 const englishStates = {
-  profile_copy: 'profile copy for manual update', published: 'published', scheduled: 'scheduled', editorial_review: 'awaiting review',
+  manual_only: 'awaiting manual publication', profile_copy: 'profile copy for manual update', published: 'published', scheduled: 'scheduled', editorial_review: 'awaiting review',
   ready_to_publish: 'ready to publish', format_pending: 'format pending',
   sensitive_review: 'needs a sensitivity review',
   expired: 'expired', account_not_bound: 'no account connected', paused: 'paused',
@@ -35,8 +35,8 @@ export function linkMissingFrom(body, url) {
 
 function savedCopy(row, language, number) {
   const en = language === 'en';
-  const labels = en ? { bio: 'X bio', article: 'X Article', thread: 'X thread' }
-    : { bio: 'X 简介', article: 'X 文章', thread: 'X 串推' };
+  const labels = en ? { manual_reply: 'X reply', bio: 'X bio', article: 'X Article', thread: 'X thread' }
+    : { manual_reply: 'X 回复', bio: 'X 简介', article: 'X 文章', thread: 'X 串推' };
   const label = labels[row.kind];
   const lines = [number ? `${number}. ${label ?? (en ? 'X post' : 'X 帖子')}` : label, row.title, row.body];
   if (row.alternatives?.length) {
@@ -47,10 +47,10 @@ function savedCopy(row, language, number) {
     lines.push(row.publishedUrl);
   } else if (row.aiReview?.verdict === 'PASS' && ['reconcile_pending', 'paused'].includes(row.status)) {
     lines.push((en ? englishStates : states)[row.status]);
-  } else if (row.aiReview?.verdict === 'PASS' && row.kind === 'original') {
-    lines.push(en ? 'Independent review passed' : '独立审核通过');
+  } else if (row.aiReview?.verdict === 'PASS' && ['original', 'manual_reply'].includes(row.kind)) {
+    lines.push(en ? 'Independent review passed · awaiting manual publication' : '独立审核通过，等待手动发布');
   } else if (row.aiReview?.sendable) {
-    lines.push(en ? 'AI review passed · queued for automatic publication' : 'AI 审核通过，Nori 将自动发布');
+    lines.push(en ? 'AI review passed · awaiting manual publication by the owner' : 'AI 审核通过，等待账号负责人手动发布');
   } else if (row.aiReview?.verdict === 'PASS') {
     lines.push(en ? 'AI review passed earlier, but this reply is no longer approved to send' : 'AI 审核曾通过，但这条回复目前不能发送，需要重新审核');
   } else if (row.aiReview?.verdict === 'REJECT') {
@@ -93,7 +93,10 @@ export function delegateText(result, language = 'zh') {
       row.credits && creditText(row.credits, true, language)].filter(Boolean).join('\n'));
     const outcome = result.status === 'completed' ? (en ? (saved.length > 1 ? 'Drafts saved.' : 'Draft saved.') : '稿件已保存。')
       : (en ? 'Part of the assignment is unfinished. These drafts were saved.' : '本次工作未全部完成，以下是已保存的稿件。');
-    return [outcome, ...copies].join('\n\n');
+    const combined = copies.join('\n');
+    const sources = new Set(saved.filter(row => row.version === row.currentVersion &&
+      linkMissingFrom(combined, row.sourceUrl)).map(row => row.sourceUrl));
+    return [outcome, ...copies, ...sources].join('\n\n');
   }
   if (result.errorCode === 'model_rate_limited') {
     return en ? 'The CMO model hit a usage limit. No new draft was saved. Please retry after the limit resets.'

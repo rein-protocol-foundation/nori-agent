@@ -91,7 +91,7 @@ when a post outperforms the pinned one.
 
 ## Cadence
 
-- One to three original posts a day, at least an hour apart, plus replies and quote posts.
+- For the low-volume launch, propose up to three posts or replies per week. The owner chooses when to publish.
 - Same-day reaction to big agent news (see `cmo-trend-jacking`); stale takes are dead takes.
 - Weekly mix follows the pillars in `cmo-positioning`.
 - Close the loop: when metrics exist, note which hooks and formats won and reuse them.

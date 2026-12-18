@@ -1,6 +1,7 @@
 import { completionCheckReply } from './slack-task-loop-model-input.mjs';
 
 const BODY = '以前在 iMessage 里，Nori 明明已经答完，最后一条状态提示却会把整段回答盖掉。这周修好了。用 iMessage 接 Nori 的开发者，可以再试一次之前遇到问题的请求，看看最后留下的是不是完整回答。';
+export const cmoFixtureSource = 'https://public.example.invalid/fixture';
 export const unspecifiedDraft = 'Synthetic X draft from a brief that named no destination.';
 export const cmoPlanningDraft = 'Revised synthetic access-control result for the planning job';
 
@@ -19,10 +20,10 @@ export function cmoNativeModel({ messages, tools }, calls) {
     if (result.length > 1) return { content: '草稿已保存。' };
     if (result.length) return toolCall('rein_cmo_editorial', { action: 'create_draft', kind: 'bio',
       body: 'Synthetic profile', alternatives: ['Second profile', 'Third profile'],
-      sourceUrl: 'https://public.example.invalid/fixture', audience: 'Developers', cta: 'Follow.' }, available, calls);
+      sourceUrl: cmoFixtureSource, audience: 'Developers', cta: 'Follow.' }, available, calls);
     return toolCall('rein_cmo_editorial', { action: 'create_draft', kind: 'original', body: unspecifiedDraft,
       imageBrief: { prompt: 'Synthetic illustration', altText: 'Synthetic alt' },
-      sourceUrl: 'https://public.example.invalid/fixture', audience: 'Developers', cta: 'Read the change.' }, available, calls);
+      sourceUrl: cmoFixtureSource, audience: 'Developers', cta: 'Read the change.' }, available, calls);
   }
   if (latestInput.includes('请把本周修复写成一条动态，再写一份个人简介')) {
     if (result.length) return { content: memberText(result.at(-1)) };
@@ -90,7 +91,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
   if (latestInput.includes('No new draft was saved')) {
     if (result.length) return { content: '推文写好了，已经存进待审队列。' };
     return toolCall('rein_cmo_editorial', {
-      action: 'create_draft', kind: 'original', body: BODY, sourceUrl: 'https://public.example.invalid/fixture',
+      action: 'create_draft', kind: 'original', body: BODY, sourceUrl: cmoFixtureSource,
       audience: 'Developers', cta: 'Review the public test',
     }, available, calls);
   }

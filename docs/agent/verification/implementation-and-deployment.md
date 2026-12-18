@@ -1,4 +1,9 @@
 # Nori-Agent development, verification and deployment record
+R28 · December 17, 2026 (PST) · Codex corrected the native Slack fixture after CI rejected the new source link. Single and batch rendering checks, all eight member-result tests and the scaffold passed. Await native CI before rollout.
+
+## R28 · December 17, 2026 (PST) · Web research and owner publishing
+
+Codex retired automated X access and switched scheduled CMO work to a designated Slack channel. Backed up private guidance and jobs, confirmed the disabled CLI and timer, guarded the old service and resumed editorial work only. Verified that the plan arrived after a deployment restart interrupted the first attempt. Initial tests exposed stale receipt text and duplicate citations, now fixed. Scaffold passed, 107 tests passed, one Linux-only skip. Pending CI, code rollout and a reviewed copy handoff. Keep the historical pending receipt for owner reconciliation. Roll back by disabling delivery and restoring editorial settings without reactivating X access.
 
 ## SA-OBS-02 · December 17, 2026 (PST) · Cron alert links open the failed job
 

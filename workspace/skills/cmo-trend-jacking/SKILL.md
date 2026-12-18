@@ -11,7 +11,7 @@ about an agent story, Rein shows up within hours with the sharpest runtime-safet
 ## 1. Scan
 
 For current events run `rein_cmo_web_search` (or native `web_search`) yourself and open primary sources
-with `web_fetch`. Use the requested date range, defaulting to the last 72 hours, newest first.
+outside X with `web_fetch`. Include indexed public X posts in Web Search. Check dates and verify claims against the original publisher. Do not fetch X pages or use a logged-in client. Use the requested date range, defaulting to the last 72 hours, newest first.
 If research is unavailable, identify the gap and ask for links. Never imply you verified a supplied claim.
 
 - **Incidents:** an agent deleting data, leaking secrets, overspending, escaping a sandbox, being

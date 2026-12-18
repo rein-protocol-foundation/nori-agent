@@ -12,7 +12,7 @@ import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
-import { cmoFixtureDraft, cmoNativeModel, cmoPlanningDraft, unspecifiedDraft } from '../tests/fixtures/cmo-native-model.mjs';
+import { cmoFixtureDraft, cmoFixtureSource, cmoNativeModel, cmoPlanningDraft, unspecifiedDraft } from '../tests/fixtures/cmo-native-model.mjs';
 
 requireSource();
 let calls = 0;
@@ -215,8 +215,8 @@ try {
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
   const credits = '发起人：<@UMEMBER01>；共同作者：CMO Nori；使用模型：' + model;
-  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['稿件已保存。\n\n' + cmoFixtureDraft + '\n' + credits],
-    'Main must return one final reply containing the saved full draft to the requesting thread.');
+  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['稿件已保存。\n\n' + cmoFixtureDraft + '\n' + credits + '\n\n' + cmoFixtureSource],
+    'Main must return one final reply with the full draft, credits and source in the requesting thread.');
   assert.deepEqual(evidence.queueReads, [{
     sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.007', section: 'drafts',
   }]);
@@ -318,6 +318,7 @@ try {
     assert.ok(unspecifiedReply.text.includes(text), 'Missing batch copy or brief: ' + text);
   }
   assert.equal(unspecifiedReply.text.split(credits).length - 1, 2);
+  assert.equal(unspecifiedReply.text.split(cmoFixtureSource).length - 1, 1, 'A shared source appears once per batch.');
   assert.doesNotMatch(unspecifiedReply.text, /哪个平台|确认平台|待确认发布平台|发在 X 上/);
   const otherPlatform = evidence.replies.find(reply => reply.threadId === '1000.008');
   assert.match(otherPlatform?.text ?? '', /目前只支持 X/, 'A request for another platform is answered with the X-only reply.');
