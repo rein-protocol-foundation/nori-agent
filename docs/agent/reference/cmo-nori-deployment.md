@@ -21,3 +21,11 @@ OCI 的网关与看板服务目前共用 `ubuntu` 系统账号。看板使用数
 ### 频道成员如何操作
 
 上线后，在 [#nori-development](https://app.slack.com/archives/C0CD97XD6CA) 或 [#nori-marketing](https://app.slack.com/archives/C0CRH0D0GMB) 中提及 Nori 即可。委派时可以说「帮我写一条关于 Agent Safety 的推，附上项目链接」。用「查看 CMO 编辑队列」查看正文和引用链接，再说「把刚才那条推的第二句改成……」。需要停运时说「暂停 CMO，原因是项目资料待核实」。两个频道共用一份队列，暂停在两处同时生效。
+
+### 人工发布卡片
+
+备份私有配置、工作区、调度清单和运营库。先核实 Slack 应用在私有营销频道有成员查询、发消息及上传文件权限，且 `commands.ownerAllowFrom` 中有唯一的 Slack 负责人。在 CMO 设置和 `plugins.entries.rein-cmo.config` 中将 `manualPostChannelId` 设为 `C0CRH0D0GMB`，必须唯一匹配已有的 `slackMemberChannels`。删除该字段即可停用。同步受管技能，校验配置，重启前检查活跃任务，之后核对消耗。用 `NORI_CMO_SLACK_CHANNEL` 指定相同频道来更新原有 cron，保持原发布任务关闭。
+
+原创稿独立审核通过后，负责人在营销频道线程回复 `approve <审核码>`。审核码随版本变化。回复稿通过独立审核即可交稿。网关每 30 秒检查本地队列，每次最多投递一份已批准的最新稿。配图随线程上传，未确认投递时禁止自动重发。若出现投递错误，核对 `manual_cards` 中 thread 为空的版本和 Slack 实际记录。确认未送达后修订重审，已送达则核对并补登记根消息时间戳。不要重放在途回执。
+
+负责人在卡片线程单独回复自己发布的 https://x.com/reinfoundation/status/数字 链接。登记时间以收到报告的时间为准，`publications.verification` 为 `owner_reported`。保留旧核验结果，不计入平台核验数。

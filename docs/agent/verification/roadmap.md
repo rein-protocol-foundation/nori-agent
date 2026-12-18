@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 17, 2026 (PST). Codex added approved Slack cards and thread-bound owner receipts. Hosted checks, rollout and a real owner handoff remain open.
+
 R28 · December 17, 2026 (PST). Codex verified the Slack planning handoff. Scheduled copy hit an isolated reviewer failure after deployment. Packaged review and a one-draft limit passed local tests. Recheck on the gateway after rollout.
 
 R28 · December 17, 2026 (PST). Codex updated the LA event series and recurring sponsor research guidance. Local checks passed. Hosted checks and private workspace sync remain open.

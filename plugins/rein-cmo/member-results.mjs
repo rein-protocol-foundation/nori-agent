@@ -1,3 +1,4 @@
+import { approvalCode } from './draft-copy.mjs';
 import { creditText } from './attribution.mjs';
 const states = {
   manual_only: '等待手动发布', profile_copy: '个人简介（人工更新）', original: '原创', trend_reply: '回复', published: '已发布', scheduled: '已排期',
@@ -47,6 +48,9 @@ function savedCopy(row, language, number) {
     lines.push(row.publishedUrl);
   } else if (row.aiReview?.verdict === 'PASS' && ['reconcile_pending', 'paused'].includes(row.status)) {
     lines.push((en ? englishStates : states)[row.status]);
+  } else if (approvalCode(row)) {
+    lines.push((en ? 'Owner approval in #nori-marketing · approve ' : '负责人在 #nori-marketing 回复「批准发布 ') +
+      approvalCode(row) + (en ? '' : '」'));
   } else if (row.aiReview?.verdict === 'PASS' && ['original', 'manual_reply'].includes(row.kind)) {
     lines.push(en ? 'Independent review passed · awaiting manual publication' : '独立审核通过，等待手动发布');
   } else if (row.aiReview?.sendable) {
@@ -73,10 +77,16 @@ function savedCopy(row, language, number) {
   return lines.filter(Boolean).join('\n');
 }
 
+function draftStatus(row, language) {
+  if (row.status === 'published' && row.publication?.verification === 'owner_reported') {
+    return language === 'en' ? 'published (owner-reported)' : '已发布（负责人报告）';
+  }
+  return (language === 'en' ? englishStates : states)[row.status];
+}
+
 function draft(row, language) {
-  const labels = language === 'en' ? englishStates : states;
   const copy = savedCopy(row, language);
-  return [labels[row.status], copy, linkMissingFrom(copy, row.sourceUrl) && row.sourceUrl,
+  return [draftStatus(row, language), copy, linkMissingFrom(copy, row.sourceUrl) && row.sourceUrl,
     linkMissingFrom(copy, row.publishedUrl) && row.publishedUrl].filter(Boolean).join('\n');
 }
 
@@ -89,6 +99,7 @@ export function delegateText(result, language = 'zh') {
   if (saved.length) {
     const revised = en ? 'The draft has changed. See the queue for its latest text.' : '稿件后来有修改，请查看队列里的最新正文。';
     const copies = saved.map((row, index) => [
+      row.version === row.currentVersion && row.status === 'published' && draftStatus(row, language),
       row.version === row.currentVersion ? savedCopy(row, language, saved.length > 1 && index + 1) : revised,
       row.credits && creditText(row.credits, true, language)].filter(Boolean).join('\n'));
     const outcome = result.status === 'completed' ? (en ? (saved.length > 1 ? 'Drafts saved.' : 'Draft saved.') : '稿件已保存。')
@@ -158,7 +169,7 @@ export function supervisionText(action, args, raw, details, language = 'zh') {
     for (const row of page) {
       const opening = row.title ?? row.body.trim().split(/[。！？\n]/u)[0];
       const topic = opening.length > 72 ? opening.slice(0, 72) + '…' : opening;
-      const status = en ? englishStates[row.status] || 'status needs checking' : states[row.status] || '待核对';
+      const status = draftStatus(row, language) ?? (en ? 'status needs checking' : '待核对');
       if (en) {
         const next = row.status === 'published' ? 'No review needed.'
           : row.status === 'editorial_review' ? 'Please review the text.' : 'Check the queue status.';
@@ -190,7 +201,7 @@ function queueOverview(raw, language) {
   if (drafts.length) {
     const counts = new Map();
     for (const row of drafts) {
-      const label = en ? englishStates[row.status] ?? 'other' : states[row.status] ?? '其他状态';
+      const label = draftStatus(row, language) ?? (en ? 'other' : '其他状态');
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
     lines.push(en ? 'Recent drafts: ' + [...counts].map(([label, n]) => n + ' ' + label).join(', ') + '.' : `编辑队列最近 ${drafts.length} 份稿件：${[...counts].map(([label, count]) => `${label} ${count}`).join('，')}。`);

@@ -1189,6 +1189,12 @@ test('marketing reports route only to an explicitly configured channel with web 
     const key = job.declarationKey.slice('cmo-nori-'.length);
     assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning'].includes(key));
     assert.match(job.payload.message, /Only the owner posts manually/);
+    if (key === 'discovery') {
+      assert.equal(job.payload.timeoutSeconds, 480);
+      assert.match(job.payload.message, /update the same draft once/);
+      assert.match(job.payload.message, /approve <approvalCode>/);
+      assert.match(job.payload.message, /posted URL only in the approved card thread/);
+    }
     assert.deepEqual(job.delivery, ['discovery', 'planning', 'weekly_review'].includes(key) ?
       { mode: 'announce', channel: 'slack', accountId: memberChannel.accountId, to: 'channel:' + memberChannel.channelId } :
       { mode: 'none' });

@@ -138,7 +138,8 @@ test('public web replies require evidence without a CLI import and stay manual a
   args.notes = 'The original author asks how to test tool permissions.';
   assert.throws(() => act('create_draft', { ...args, sourceUrl: SOURCE }, WORKER), { code: 'invalid_input' });
   const draft = review(act, act('create_draft', args, WORKER));
-  assert.equal(draft.approvedVersion, null);
+  assert.equal(draft.approvedVersion, draft.version);
+  assert.equal(draft.status, 'manual_only');
   assert.equal(draft.aiReview.sendable, false);
   const { drafts } = act('delegation_result', { runId: 'fixture' });
   const result = delegateText({ status: 'completed', drafts });

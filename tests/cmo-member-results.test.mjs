@@ -111,3 +111,23 @@ test('an event plan in announcement notes reaches members with all five separate
   assert.deepEqual(text.match(/T[+-]\d+ copy/g), drafts.map(draft => draft.body));
   assert.doesNotMatch(text, /internal summary/);
 });
+
+test('Slack queue separates owner reports from verified receipts in counts, summaries and full copy', () => {
+  const published = { ...row, status: 'published', publishedUrl: 'https://x.com/reinfoundation/status/123' };
+  const owner = { ...published, publication: { verification: 'owner_reported', accountId: 'private' } };
+  const verified = { ...published, publication: { verification: 'reconciled' } };
+  const data = { drafts: [owner, verified], leads: [], runs: [] };
+  for (const args of [{}, { section: 'drafts' }]) {
+    const result = projectToolResult('status', data, args);
+    const drafts = result.rows ?? result.recentDrafts;
+    assert.deepEqual(drafts.map(d => d.publication), [{ verification: 'owner_reported' }, { verification: 'reconciled' }]);
+    const zh = supervisionText('status', args, data, result);
+    const en = supervisionText('status', args, data, result, 'en');
+    assert.equal(zh.match(/已发布（负责人报告）/g).length, args.section ? 2 : 3);
+    assert.equal(en.match(/published \(owner-reported\)/g).length, args.section ? 2 : 3);
+    if (!args.section) {
+      assert.match(zh, /已发布（负责人报告） 1，已发布 1/);
+      assert.match(en, /1 published \(owner-reported\), 1 published\./);
+    }
+  }
+});

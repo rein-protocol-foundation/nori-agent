@@ -23,7 +23,7 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
       wakeMode: 'now',
       payload: {
         kind: 'agentTurn',
-        message: `Editorial job: ${job}. ${task} Use the CMO editorial tool. Write a concise Chinese Slack update with no internal IDs, private queue details or credentials. Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners. Label copy as awaiting manual posting.`,
+        message: `Editorial job: ${job}. ${task} Use the CMO editorial tool. Write a concise Chinese Slack update with no internal IDs, private queue details or credentials. Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners. Originals await owner approval. The host delivers approved copy for manual posting.`,
         toolsAllow: ['planning', 'discovery'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: job === 'discovery' ? 480 : 300,
       },
