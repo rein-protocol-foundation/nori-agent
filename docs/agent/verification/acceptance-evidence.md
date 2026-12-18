@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 17, 2026 (PST) · Profile publication
+
+Codex tested with synthetic editions and a simulated desktop. A changed plan, stale approval, pause, uncertain send or wrong pin ID blocked progress. The success case sent exactly once and opened only the editor and the verified post. Live Chrome save and pin confirmation remain unverified pending deployment.
+
 ## R28 · December 16, 2026 (PST) · Account recovery
 
 Codex found four failed identity commands within three minutes on December 14, starting at 23:17 PST. The first already failed. A later check at 23:45 PST explicitly reported a lock. The publisher journal had no service entries and the queue contained no imports, measurements or publication intents. Offline job counts cannot establish request volume. No complete HTTP trace was available, so the trigger remains unknown.
