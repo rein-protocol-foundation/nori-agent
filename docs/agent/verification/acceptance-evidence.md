@@ -1,4 +1,5 @@
 # Acceptance evidence
+R28 · December 17, 2026 (PST) · CI follow-up. The native Slack expectation omitted the source link and failed the plugin job and aggregate integration gate. Codex verified exact single and shared-source batch rendering locally, plus eight member-result tests and the scaffold. Native rerun pending.
 
 ## R28 · December 17, 2026 (PST) · Approved Slack cards
 
