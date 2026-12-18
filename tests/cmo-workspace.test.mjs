@@ -90,3 +90,22 @@ test('upgrades fill missing nested skill files without following links or replac
   await assert.rejects(seedCmoWorkspace(workspace, templates), /links/);
   assert.equal(existsSync(join(root, 'new.md')), false);
 });
+
+test('the seeded growth plan keeps LA event decisions and private sponsor research together', async t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'cmo-growth-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  await seedCmoWorkspace(workspace);
+  const plan = readFileSync(join(workspace, 'skills/cmo-growth-plan/SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(plan, /in-person social in Los Angeles/);
+  assert.match(plan, /Ask the owner what Skydive refers to/);
+  assert.match(plan, /demo night and an AI agent safety workshop/);
+  assert.match(plan, /confirm the date and venue before any announcement/);
+  assert.match(plan, /partners and sponsors is a standing CMO goal/);
+  assert.match(plan, /action=status.*section=drafts/);
+  assert.match(plan, /7,500 characters including the emails/);
+  assert.match(plan, /Sum the line items.*RSVP capacity/);
+  assert.match(plan, /placeholders for date, time, venue, speaker/);
+  assert.match(plan, /Never infer an email address/);
+  assert.match(plan, /private research.*Do not send, submit forms/);
+  assert.equal(agents.split('\n').filter(line => line.includes('cmo-growth-plan')).length, 1);
+});

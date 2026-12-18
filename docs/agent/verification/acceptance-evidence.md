@@ -9,6 +9,10 @@ R28 · December 17, 2026 (PST) · CI follow-up. The native Slack expectation omi
 
 Codex ran the scaffold and CMO/dashboard tests. 107 passed, one Linux UID test skipped on macOS. Synthetic cases cover primary links, evidence-required manual replies, disabled CLI entry points, web-fetch restrictions and scoped Slack routing. Native CI remains pending. At 19:18 PST the marketing channel received a plan after successful web research. The prior run was interrupted before delivery by a gateway deployment. No X action was performed. One earlier unconfirmed receipt remains untouched.
 
+## R28 · December 17, 2026 (PST) · Event and prospect briefs
+
+Codex verified the seeded workspace covers the LA series, unresolved talk scope, budget and turnout checks, private research and unsent emails. The initial live run saved five event drafts and three originals. The research summary was truncated and Slack received a failure. The revised instructions require an offline queue read and a compact report. Successful live research delivery and independent copy review remain unverified.
+
 ## R28 · December 17, 2026 (PST) · Profile publication
 
 Codex tested with synthetic editions and a simulated desktop. A changed plan, stale approval, pause, uncertain send or wrong pin ID blocked progress. The success case sent exactly once and opened only the editor and the verified post. Live Chrome save and pin confirmation remain unverified pending deployment.
