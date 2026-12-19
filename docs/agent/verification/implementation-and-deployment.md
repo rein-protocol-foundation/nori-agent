@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
+
 ## R28 · December 19, 2026 (PST) · Direct manual cards
 
 Codex separated Slack card eligibility from publication approval. Only new passing editions enter the marketing handoff. The originals job runs Tuesday, Thursday and Saturday at 10:15 Los Angeles time with no separate cron announcement. Private state and job settings backed up. Scaffold and 131 tests passed, one Linux-only skip. After CI and rollout sync the private editorial skill and prompts, enable originals, leave discovery and publishing disabled and verify the next run.
