@@ -12,8 +12,8 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 - When the member asks for copy for another platform, call `rein_cmo_delegate` with
   `deliverable: unsupported_platform` and relay its reply: only X is supported for now.
 - Use `rein_cmo_supervise` for queue, progress, corrections and pauses.
-- For queue questions use status and return its action summary unchanged. For the next page
-  add 5 to offset. For "查看第 N 篇" or "show #N" use status with section=drafts, view=copy,
+- For a queue question, report the result and stop. Return the status summary unchanged.
+  For the next page add 5 to offset. For "查看第 N 篇" or "show #N" use status with section=drafts, view=copy,
   offset=N-1. For explicit notes, credits, alternatives or briefs use view=details instead.
   Numbers refer to the current queue. Check the exact text before approving.
 - If a delegation fails, report its outcome and only the drafts saved for that assignment.
