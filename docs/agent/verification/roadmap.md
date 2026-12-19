@@ -4,6 +4,8 @@ R28 · December 18, 2026 (PST). Codex paused reply discovery on OCI and added a 
 
 R28 · December 18, 2026 (PST). Codex made Slack queue replies action-first, with selected copy and evidence available on demand. Local checks passed. Verify native Slack and sync existing workspace and cron prompts after rollout.
 
+Tool Bridge · December 19, 2026 (PST) · Codex. Optional scoped HTTPS reads, disabled by default. Eight checks, scaffold and local MCP fixture passed. Native CI, rollout and live service configuration pending.
+
 R28 · December 17, 2026 (PST). Codex added approved Slack cards and thread-bound owner receipts. Hosted checks, rollout and a real owner handoff remain open.
 
 R28 · December 17, 2026 (PST). Codex verified the Slack planning handoff. Scheduled copy hit an isolated reviewer failure after deployment. Packaged review and a one-draft limit passed local tests. Recheck on the gateway after rollout.

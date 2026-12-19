@@ -1,0 +1,13 @@
+{
+  "name": "@rein-protocol/tool-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "files": ["index.mjs", "bridge.mjs", "openclaw.plugin.json", "README.md", "example.openclaw.json"],
+  "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
+  "peerDependencies": { "openclaw": "2026.11.13" },
+  "openclaw": {
+    "extensions": ["./index.mjs"],
+    "compat": { "pluginApi": ">=2026.11.13", "minGatewayVersion": "2026.11.13" }
+  }
+}

@@ -4,6 +4,8 @@
 
 Codex verified the seeded disabled reference, disabled reinstall behavior, forced cron rejection and revocation using synthetic fixtures. OCI showed discovery and publishing disabled, zero named jobs and no running discovery. No live research or X calls. Pending hosted checks and deployment of the host guard.
 
+Tool Bridge · December 19, 2026 (PST) · Codex. Optional scoped HTTPS reads, disabled by default. Eight checks, scaffold and local MCP fixture passed. Native CI, rollout and live service configuration pending.
+
 ## R28 · December 18, 2026 (PST) · Slack action summaries
 
 Codex tested the exact saved edition and approval instruction, paused and rejected drafts, stale approvals, owner reports, uncertain sends, paging, opt-in notes and credits, scheduled instructions, Slack handoff and card rendering. Initial checks expected full queue dumps and one stale review warning was missing. The updated renderer and tests passed 115 cases, with one Linux-only skip. Scaffold, syntax and diff checks passed. The first hosted plugin check found an older queue assertion and a missing stop-after-lookup instruction. Codex restored the explicit stop rule and checked account binding in its dedicated view. All ten development-turn and workspace-index cases passed locally. Hosted rerun and deployment checks pending. No channel test send.

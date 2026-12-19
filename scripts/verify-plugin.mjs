@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -190,3 +190,29 @@ try {
 
 // CMO runs against the same pinned loader and a synthetic loopback gateway.
 await import('./verify-cmo-native.mjs');
+
+
+// Exercise both public integration paths with isolated config and no external accounts.
+const bridgeTemp = mkdtempSync(join(tmpdir(), 'nori-tool-bridge-'));
+try {
+  const configPath = join(bridgeTemp, 'openclaw.json');
+  const pluginDir = resolve(root, 'plugins/rein-tool-bridge');
+  const { plugins } = JSON.parse(readFileSync(join(pluginDir, 'example.openclaw.json'), 'utf8'));
+  plugins.load.paths = [pluginDir];
+  const env = { ...environment(), OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: bridgeTemp };
+  writeFileSync(configPath, JSON.stringify({ plugins }));
+  const { report } = inspectPlugin(env, 'rein-tool-bridge');
+  assert.equal(report.plugin.imported, true);
+  assert.notEqual(report.plugin.status, 'error', report.plugin.error);
+  assert.deepEqual(report.tools.flatMap(tool => tool.names), ['rein_tool_bridge_read']);
+  assert.equal(report.diagnostics.filter(item => item.level === 'error').length, 0);
+
+  const catalog = { command: process.execPath, args: [join(root, 'tests/fixtures/tool-bridge-mcp.mjs')] };
+  writeFileSync(configPath, JSON.stringify({ mcp: { servers: { catalog } } }));
+  const probe = spawnSync(process.execPath, [join(upstream, 'openclaw.mjs'), 'mcp', 'probe', 'catalog', '--json'],
+    { cwd: bridgeTemp, env, encoding: 'utf8', timeout: 60000 });
+  if (probe.error) throw probe.error;
+  assert.equal(probe.status, 0, probe.stderr);
+  assert.equal(JSON.parse(probe.stdout).servers.catalog.tools, 1);
+  console.log('Verified native REST bridge registration and local MCP catalog discovery.');
+} finally { rmSync(bridgeTemp, { recursive: true, force: true }); }

@@ -1,0 +1,35 @@
+{
+  "plugins": {
+    "allow": ["rein-tool-bridge"],
+    "load": { "paths": ["./plugins/rein-tool-bridge"] },
+    "entries": {
+      "rein-tool-bridge": {
+        "enabled": true,
+        "config": {
+          "operations": {
+            "catalog_lookup": {
+              "description": "Read the display name and availability of a catalog item.",
+              "origin": "https://catalog.example.test",
+              "path": "/v1/items/lookup",
+              "queryKeys": ["item"],
+              "responseKeys": ["displayName", "available"],
+              "scopes": [{
+                "agentId": "main",
+                "channel": "slack",
+                "accountId": "example",
+                "conversationId": "C0123456ABC",
+                "senderIds": ["U0123456ABC"]
+              }]
+            }
+          }
+        }
+      }
+    }
+  },
+  "agents": {
+    "list": [{
+      "id": "main",
+      "tools": { "alsoAllow": ["rein_tool_bridge_read"] }
+    }]
+  }
+}
