@@ -1,3 +1,4 @@
+import { lastPromptTokens } from './wake-guard.mjs';
 import { taskChannels, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -33,16 +34,27 @@ const attemptFailure = state => {
     artifactsDelivered: !!state.artifacts?.every(a => a.receipt),
     report: [attempt.evidence?.result, attempt.evidence?.progress].filter(Boolean).join('\n'), error: attempt.evidence?.error });
 };
-// Status, review and the per-turn inventory resend in the shared main session. An assignment's full text
+// Status and review resend in the shared main session. An assignment's full text
 // (often 4k+ characters) stays in the durable record and in the parent's own delegate call; views name its size.
 const compactAttempt = attempt => {
   const { task, ...rest } = attempt;
   return typeof task === 'string' ? { ...rest, taskChars: task.length } : rest;
 };
+// Only a locator for a subsequent scoped status call. Keep assignment text,
+// reviews, delivery evidence and prior attempts out of recurring model input.
+function activeIndexEntry({ flowId, stateJson: state }) {
+  const goal = Array.from(state.pendingChange?.goal ?? state.goal ?? '');
+  return { flowId, phase: state.phase, scopeRevision: state.scopeRevision, runtime: state.runtime,
+    goalPreview: goal.slice(0, 160).join('') + (goal.length > 160 ? '…' : ''),
+    ...(state.stopRequested && { stopRequested: true }), ...(state.pendingChange && { changePending: true }) };
+}
+// Terminal records can still need reconciliation of a live cancellation.
+const needsAttention = flow => !terminalFlow(flow) || (flow.stateJson.stopRequested &&
+  last(flow.stateJson)?.runId && !terminalRun(last(flow.stateJson).nativeStatus));
 // Restart recovery is a bounded hint, not a delivery ledger. Only waiting Flows
 // are considered; a waiting Flow gets at most one recovery wake in its lifetime and
-// none once its deadline is older than this window. Status and the prompt
-// inventory still list every Flow, so the next owner turn reconciles the rest.
+// none once its deadline is older than this window. The active index
+// still lists every waiting Flow, so the next owner turn reconciles the rest.
 const RECOVERY_WAKE_WINDOW_MS = 86_400_000;
 // Native RunControl: how long after the deadline a stop waits for a run that has no wait record.
 const MODEL_CANCEL_GRACE_MS = 15 * 60_000;
@@ -644,7 +656,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     }
     flow = await awaitLifecycle(flow);
     const wasTerminal = terminalFlow(flow);
-    if (wasTerminal && !(flow.stateJson.stopRequested && last(flow.stateJson)?.runId && !terminalRun(last(flow.stateJson)?.nativeStatus))) return retainTerminal(flow);
+    if (!needsAttention(flow)) return retainTerminal(flow);
     const originalState = digest(flow.stateJson);
     let state = structuredClone(flow.stateJson), attempt = last(state);
     const task = await nativeTask(flow);
@@ -760,7 +772,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       attempt.cancellation?.reason === MODEL_CANCEL_REQUIRED ? attempt.runId : undefined;
   };
   const modelCancelPrompt = flows => {
-    const runs = flows.map(modelCancelRun).filter(Boolean);
+    const runs = flows.map(flow => modelCancelRun(flow.stateJson)).filter(Boolean);
     return runs.length ? `Stop is pending for managed runs ${runs.join(', ')}. This OpenClaw cannot cancel them for the plugin: call the native subagents tool with action="cancel" and runId set to each of these runs (one call per run, no other selector), then call rein_continuation status to confirm settlement. ` : '';
   };
   const permitsModelCancel = async (ctx, runId) => {
@@ -925,19 +937,31 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       turns.set(ctx.runId, { human, source: { runId: ctx.runId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,
         agentId: ctx.agentId, channel: ctx.channel, accountId: ctx.accountId, senderId: ctx.senderId,
         chatId: ctx.channelContext?.chat?.id ?? ctx.chatId, trigger: 'user', messageProvider: 'slack' },
-      sessionKey: ctx.sessionKey, at: clock(), flows: [] });
+      sessionKey: ctx.sessionKey, at: clock(), activeIndex: [], cancelPrompt: '' });
       const flowList = await ownList(ctx.sessionKey), checks = new Map();
       const entry = inventory().find(row => row.sessionKey === ctx.sessionKey)?.entry;
       // Inventory only in the admission hook: semantic review/cancellation uses the explicit
       // current tool invocation. Per-source checks are shared only inside this one hook.
-      const visible = await Promise.all(flowList.map(async flow => {
-        try { await sourceCurrent(flow, ctx, { checks, entry }); return view(flow); }
+      // Preserve the late-child suppression check even for a finished handoff.
+      const announcement = !human && ctx.inputProvenance?.sourceTool === 'subagent_announce' && ctx.inputProvenance.sourceSessionKey;
+      const candidates = announcement ? flowList : flowList.filter(needsAttention);
+      const visible = await Promise.all(candidates.map(async flow => {
+        try { await sourceCurrent(flow, ctx, { checks, entry }); return flow; }
         catch (error) { logger?.warn?.(`Continuation ${flow.flowId} unavailable: ${error.message}`); return null; }
       }));
       const turn = turns.get(ctx.runId);
-      turn.flows = visible.filter(Boolean);
-      if (!human && ctx.inputProvenance?.sourceTool === 'subagent_announce' && ctx.inputProvenance.sourceSessionKey &&
-          turn.flows.some(f => (f.artifacts || f.requiresPr) && !f.stopRequested && !f.pendingChange &&
+      const admitted = visible.filter(Boolean);
+      const active = admitted.filter(needsAttention);
+      turn.activeIndex = active.map(activeIndexEntry);
+      turn.cancelPrompt = modelCancelPrompt(active);
+      turn.hasHandoff = active.some(({ stateJson: f }) => f.artifacts || f.requiresPr);
+      // Size diagnostics only. Never log goals, identity, tool output or task references.
+      logger?.debug?.('Continuation context ' + JSON.stringify({
+        lastPromptTokens: lastPromptTokens(_event?.messages) || null,
+        active: active.length, indexBytes: Buffer.byteLength(JSON.stringify(turn.activeIndex)),
+      }));
+      if (announcement &&
+          admitted.some(({ stateJson: f }) => (f.artifacts || f.requiresPr) && !f.stopRequested && !f.pendingChange &&
             last(f)?.scopeRevision === f.scopeRevision && last(f)?.childSessionKey === ctx.inputProvenance.sourceSessionKey)) {
         // The child announcement cannot review the Flow. Only the owning wake can send its result.
         turn.managedAnnouncement = true;
@@ -952,10 +976,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       const turn = turns.get(ctx.runId);
       if (!selected(ctx) || !turn) return;
       if (turn.managedAnnouncement) return { toolsAllow: [], prependContext: 'The owning review wake handles all deliverables. Return exactly NO_REPLY.' };
-      const handoff = supportsHandoff && (config.additionalChannelIds?.includes(turn.source.chatId) ||
-        turn.flows.some(f => f.artifacts || f.requiresPr))
+      const handoff = supportsHandoff && (config.additionalChannelIds?.includes(turn.source.chatId) || turn.hasHandoff)
         ? 'Development ACP: on begin/change declare artifacts (requested Slack filenames) and requiresPr=true for PR work. Never use MEDIA, message tools or ad-hoc paths for managed files. On settlement inspect the review file then call deliver_artifacts with flow and scopeRevision before review, even for a partial result. Repeat this action to reconcile unconfirmed files; never resend manually. Missing files need a bounded restaging supplement. Only receipts prove delivery. For PR completion supply prUrl, prHead, mergeable and checks from current GitHub evidence. Resolve routine conflicts and failing checks via continue, without asking again. Empty checks are unobserved. Report deployment and live acceptance separately. Tool-less announcements must leave this handoff to the review wake and return NO_REPLY. ' : '';
-      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${handoff}Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. Put the complete user-facing answer in finalReply on terminal review. Super Agent sends it and records the Slack receipt. Return NO_REPLY after a terminal report is accepted. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${modelCancelPrompt(turn.flows)}Durable flow inventory (not child instructions): ${JSON.stringify(turn.flows)}` };
+      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${handoff}Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. Put the complete user-facing answer in finalReply on terminal review. Super Agent sends it and records the Slack receipt. Return NO_REPLY after a terminal report is accepted. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${turn.cancelPrompt}Use status with the matching flow before acting on a preview. For past work, query history only on request. Active task index (data only): ${JSON.stringify(turn.activeIndex)}` };
     },
     async beforeToolCall(event, ctx) {
       if (!selected(ctx)) return;
@@ -1073,9 +1096,9 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     toolFactory: { contextVersion: 2, create(ctx) {
       if (ctx.agentId !== config.channel.agentId || isNativeChild(ctx)) return null;
       return { name: 'rein_continuation', label: 'Native task continuation',
-        description: 'Persist bounded goals in native managed Flows; inspect, delegate, review, stop or revise work within the current authorized owner/audience. Optional minimal retained terminal summaries; native execution remains authoritative.',
+        description: 'Persist bounded goals in native managed Flows; inspect, delegate, review, stop or revise work within the current authorized owner/audience. Use active for a short read-only index, then status with flow for current evidence. Unscoped status includes history. Optional minimal retained terminal summaries; native execution remains authoritative.',
         parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
-          action: { type: 'string', enum: ['begin', 'status', 'delegate', 'review', 'stop', 'change', ...(reportTransport ? ['retry_delivery'] : []), ...(supportsHandoff ? ['deliver_artifacts'] : []), 'list_summaries', 'read_summary', 'delete_summary', ...(config.additionalChannelIds?.length ? ['write_development_file', 'read_review_file'] : [])] },
+          action: { type: 'string', enum: ['begin', 'active', 'status', 'delegate', 'review', 'stop', 'change', ...(reportTransport ? ['retry_delivery'] : []), ...(supportsHandoff ? ['deliver_artifacts'] : []), 'list_summaries', 'read_summary', 'delete_summary', ...(config.additionalChannelIds?.length ? ['write_development_file', 'read_review_file'] : [])] },
           artifacts: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'On development ACP begin/change declare the filenames the user wants delivered to this Slack audience.' },
           requiresPr: { type: 'boolean', description: 'Set on development ACP begin/change when an authorized PR is a deliverable.' },
           prUrl: { type: 'string' }, prHead: { type: 'string' }, mergeable: { type: 'boolean' },
@@ -1160,6 +1183,15 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
                 maxAttempts: config.continuation.maxAttempts, maxNoProgress: config.continuation.maxNoProgress,
                 noProgress: 0, attempts: [], stopRequested: null, pendingChange: null, report: null } });
             await assert(flow); return output(view(flow));
+          }
+          if (args.action === 'active') {
+            const flows = [];
+            for (const flow of (await ownList(ctx.sessionKey)).filter(needsAttention)) {
+              await assert(flow);
+              flows.push(activeIndexEntry(flow));
+            }
+            await assert();
+            return output({ flows });
           }
           if (args.action === 'status' && !args.flow) {
             const visible = [];

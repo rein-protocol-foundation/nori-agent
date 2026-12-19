@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
+
 ## R28 · December 18, 2026 (PST) · Reply discovery pause
 
 Codex verified the seeded disabled reference, disabled reinstall behavior, forced cron rejection and revocation using synthetic fixtures. OCI showed discovery and publishing disabled, zero named jobs and no running discovery. No live research or X calls. Pending hosted checks and deployment of the host guard.

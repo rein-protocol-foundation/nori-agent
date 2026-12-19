@@ -308,3 +308,21 @@ scheduler/store/tools with synthetic transport and loopback inference. It is not
 production, paid Provider or complete memory or broad child-continuation acceptance. The bounded native child spawn,
 senderless execution and parent-result path is verified separately in run11. Enabling/disabling the plugin
 changes only its extension hooks/provider; native admission and management stay native.
+
+### Scoped task follow-ups
+
+After restart or compaction, use `rein_continuation active` to find work by a
+160-code-point goal preview, then `status` with the matching flow. Ask when two
+tasks look alike. A preview is stored state, never evidence of a completed action.
+Unscoped status retains the full authorized history for explicit requests.
+The index includes pending changes, unsettled stops and delivery waits. Terminal
+records remain available without injecting their reports into subsequent prompts.
+The first native prompt can precede membership admission and gets lookup guidance
+only. No changes to compaction settings or retention are needed.
+
+Debug lines starting with `Continuation context` report previous recorded prompt
+tokens (null when unavailable), active count and serialized index bytes. Bytes
+are not tokens. These figures do not measure the upcoming model request. Verify
+in Slack with two concurrent tasks, a changed goal and a restart, then compare
+the next prompt and original-thread receipts. Revert the controller and prompt
+change together to restore the previous inventory. No data migration.
