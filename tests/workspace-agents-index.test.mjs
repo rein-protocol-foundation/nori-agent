@@ -27,6 +27,14 @@ test('every skill named in the index exists with a name and a triggering descrip
   }
 });
 
+test('Main links to the shared writing skill and limits tracking IDs to authorized requests', () => {
+  assert.match(agents, /Writing, editing and member-facing reports with several facts or handoffs: `nori-clear-writing`/);
+  assert.match(flat(agents), /Give a requested ID only when the member and audience may receive it/);
+  const examples = read('workspace/skills/nori-clear-writing/references/examples.md');
+  assert.match(examples, /[\p{Script=Han}]/u);
+  for (const role of ['Main', 'Community', 'CMO']) assert.match(examples, new RegExp('^## ' + role, 'm'));
+});
+
 test('core safety, authority and honesty rules stay in the always-injected file', () => {
   const core = flat(agents);
   for (const rule of [
