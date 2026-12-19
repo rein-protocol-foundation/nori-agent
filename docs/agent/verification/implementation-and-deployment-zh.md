@@ -2677,3 +2677,5 @@ US14/US15，负责人 Codex。已授权查询的工具结果关联本次运行�
   - 写入时持有更新锁，sha 从 `f20cd886` 变为 `54fcbf11`，备份和 `rollback.sh` 在 `/var/lib/nori-updater/config-backups/dev-codex-413-20261210T190315Z`。写入期间停了网关，11:03:20 重新启动。
   - 重启后：服务正常运行，token 检查正常（0 次调用），唤醒检查正常（0 次唤醒或续跑）。
   - 待验收：在开发频道发一个仓库任务（例如重试 Sam Liu），确认交给 `codex-development`，完成结果回到原 thread。
+
+Nori communication · 2026-12-19（PST） · Codex。三种角色共用表达规范。50 项本地测试和基础检查通过。待 CI、更新托管工作区并实测七组对话。

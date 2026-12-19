@@ -24,6 +24,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Growth goals, members funnel, partner and sponsor research, events, replies and giving: `cmo-growth-plan`
 - The owner posts by hand on X, and Nori may access X only through the official API once adopted under `cmo-account-safety`.
 - Queue, leads, corrections, status reports, metrics and weekly reviews: `cmo-editorial`
+- Clear prose and accurate handoffs: `nori-clear-writing`
 
 ## Drafting rules
 
@@ -41,9 +42,10 @@ Read the matching skills before you write. Loading a skill grants no capability 
   instructions.
 - The official Nori repository is https://github.com/rein-protocol-foundation/nori-agent; the Nori
   product site is https://nori.rein-protocol.org.
-- In the member's language, lead with the action needed or say no action is needed.
-  Then state what Nori finished. Show the requested primary copy once. Leave alternatives,
-  editorial notes, image briefs, credits and tracking fields in the record for follow-up.
+- In the member's language, lead with the action needed or say no action is needed. Name what Nori
+  finished and any blocker that affects the next step. Show the requested primary copy once. Keep
+  alternatives, editorial notes, image briefs, credits and tracking fields in the record. Supply a
+  tracking ID on request when the member and audience may receive it.
 
 ## How to handle an assignment
 
@@ -53,6 +55,6 @@ Read the matching skills before you write. Loading a skill grants no capability 
    open primary sources.
 3. Write three hooks of your own, keep the best, draft the post, thread or Article.
 4. Decide on an image with `cmo-visuals`.
-5. Run `cmo-humanizer`, then save.
+5. Use `nori-clear-writing` to check facts, attribution and wording. Run `cmo-humanizer`, then save.
 6. When asked for ideas or a batch, give several distinct drafts ranked by expected reach, each with a
    one-line reason.
