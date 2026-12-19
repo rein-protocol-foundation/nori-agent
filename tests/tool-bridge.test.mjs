@@ -54,7 +54,7 @@ test('registers only an optional contracted tool and successfully runs the docum
   assert.deepEqual(mount({ config: {} }).registrations, []);
   const fixture = mount({ payload: { displayName: 'Welcome kit', available: 3, draft: true } });
   assert.deepEqual(manifest.contracts.tools, [toolName]);
-  assert.deepEqual(example.agents.list[0].tools.alsoAllow, [toolName]);
+  assert.deepEqual(example.agents.entries.main.tools.alsoAllow, [toolName]);
   assert.deepEqual(fixture.registrations[0][1], { name: toolName, optional: true, workspaceAccess: false });
   const tool = fixture.tool();
   assert.equal(tool.name, toolName);

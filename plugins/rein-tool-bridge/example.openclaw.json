@@ -27,9 +27,8 @@
     }
   },
   "agents": {
-    "list": [{
-      "id": "main",
-      "tools": { "alsoAllow": ["rein_tool_bridge_read"] }
-    }]
+    "entries": {
+      "main": { "tools": { "alsoAllow": ["rein_tool_bridge_read"] } }
+    }
   }
 }

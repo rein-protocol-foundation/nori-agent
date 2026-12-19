@@ -197,10 +197,10 @@ const bridgeTemp = mkdtempSync(join(tmpdir(), 'nori-tool-bridge-'));
 try {
   const configPath = join(bridgeTemp, 'openclaw.json');
   const pluginDir = resolve(root, 'plugins/rein-tool-bridge');
-  const { plugins } = JSON.parse(readFileSync(join(pluginDir, 'example.openclaw.json'), 'utf8'));
+  const { plugins, agents } = JSON.parse(readFileSync(join(pluginDir, 'example.openclaw.json'), 'utf8'));
   plugins.load.paths = [pluginDir];
   const env = { ...environment(), OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: bridgeTemp };
-  writeFileSync(configPath, JSON.stringify({ plugins }));
+  writeFileSync(configPath, JSON.stringify({ plugins, agents }));
   const { report } = inspectPlugin(env, 'rein-tool-bridge');
   assert.equal(report.plugin.imported, true);
   assert.notEqual(report.plugin.status, 'error', report.plugin.error);

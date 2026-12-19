@@ -30,8 +30,8 @@ credential, submodule, or network access.
    shown to everyone with access to the conversation and its transcript. Configure a dedicated
    endpoint if the API's existing response cannot be shared in that scope.
 4. Replace the sample scope with exact native IDs from the admitted channel account. Enable the
-   optional tool with `tools.alsoAllow` for the intended agent while preserving the agent's
-   existing policy. Restart or reload the Gateway and inspect the installation with
+   optional tool in `agents.entries.<agent>.tools`. Append it to an existing `allow` list or
+   use `alsoAllow` when no allowlist exists. Preserve all other policy. Restart or reload the Gateway and inspect the installation with
    `openclaw plugins inspect rein-tool-bridge --runtime`. Rehearse an approved and a denied turn
    with synthetic data before using the configured service.
 
