@@ -3196,3 +3196,7 @@ Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). S
   - Acceptance is pending: a repository request in the development channel, such as the Sam Liu retry, should go to `codex-development`, and its completion should be reported in the thread.
 
 Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and role defaults passed 50 local tests and scaffold. Pending CI, managed workspace refresh and seven live writing scenarios.
+
+## NORI-AI-NEWS · December 19, 2026 PST · Codex
+
+Partial rollout. Backed up the private bundle, configuration and ledger, then installed the multi-channel sender in the preserved runtime. Slack and Discord each returned five text messages and two images for today's edition. Discord converted the images to JPEG. Lark rejected the upload before dispatch (99991672). The reconciled image is ready for the same edition after the community app gains `im:resource:upload`. The full check reports the missing Feishu receipt. No older editions were sent. To pause either addition, remove its additional route and keep its ledger.

@@ -14,6 +14,14 @@
     "requireFeature": true,
     "startDate": "2026-12-15",
     "platform": "slack",
+    "additional": {
+      "discord": { "startDate": "2026-12-19" },
+      "feishu": {
+        "startDate": "2026-12-19",
+        "account": "lark-community",
+        "target": "oc_REPLACE_WITH_LARK_CHAT_ID"
+      }
+    },
     "mediaDirectory": "/absolute/path/to/already-authorized/native/media"
   }
 }

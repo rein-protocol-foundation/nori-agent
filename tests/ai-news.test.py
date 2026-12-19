@@ -87,6 +87,9 @@ def sender(calls):
         target = command[command.index("--target") + 1]
         receipt = {"action": "send", "channel": platform, "dryRun": False,
                    "messageId": f"fixture-{len(calls)}", "payload": {"result": {"channelId": target.removeprefix("channel:")}}}
+        if platform == "feishu":
+            receipt["payload"] = {"to": target, "result": {"target": {"kind": "chat", "id": target},
+                "receipt": {"parts": [{"kind": "media", "platformMessageId": receipt["messageId"]}]}}}
         return subprocess.CompletedProcess(command, 0, "plugin boot log\n" + json.dumps(receipt, indent=2), "")
     return run
 
@@ -427,6 +430,71 @@ class PosterTests(unittest.TestCase):
         for lang, path in paths.items():
             path.write_bytes(lang.encode())
         return paths
+
+    def extra_routes(self):
+        self.cfg["posters"]["additional"] = {
+            "discord": {"startDate": "2026-11-16"},
+            "feishu": {"startDate": "2026-11-16", "account": "community", "target": "oc_" + "a" * 32}}
+
+    def test_discord_native_jpeg_readback(self):
+        jpeg = {"content_type": "image/jpeg", "filename": "zh.jpg"}
+        self.assertTrue(news._poster_file(jpeg, "discord"))
+        self.assertFalse(news._poster_file(jpeg, "slack"))
+        self.assertFalse(news._poster_file({"content_type": "text/plain", "filename": "zh.png"}, "discord"))
+
+    def test_add_routes_without_republishing_text_or_slack(self):
+        with patch.object(news, "render_posters", side_effect=self.images) as render:
+            original = self.publish()["posters"]
+            self.extra_routes()
+            result = self.publish()["posters"]
+            self.assertEqual(result["status"], "sent", result)
+            self.assertEqual(result["platforms"]["slack"]["receipts"], original["receipts"])
+            self.assertEqual(self.publish()["posters"], result)
+            self.assertEqual(render.call_count, 1)
+        self.assertEqual(len(self.calls), 10)
+        for cmd in self.calls[-2:]:
+            self.assertEqual(cmd[cmd.index("--account") + 1], "community")
+            self.assertNotIn("--message", cmd)
+        verified = news.verify_delivery(self.cfg, "daily", NOW, runner=sender(self.calls))
+        self.assertEqual(verified["posters"], {"messages": 6, "readBack": 4})
+        self.cfg["posters"]["additional"]["feishu"]["account"] = "other"
+        self.assertEqual(self.publish()["posters"]["status"], "incomplete")
+        with self.assertRaisesRegex(news.NewsError, "binding mismatch"):
+            news.verify_delivery(self.cfg, "daily", NOW, readback=False)
+        self.assertEqual(len(self.calls), 10)
+
+    def test_denied_lark_upload_can_resume_after_permission_change(self):
+        self.extra_routes()
+        def denied(cmd, **kwargs):
+            if "feishu" in cmd:
+                error = "media preparation failed before message dispatch: 99991672 im:resource:upload"
+                return subprocess.CompletedProcess(cmd, 1, "", error)
+            return sender(self.calls)(cmd, **kwargs)
+        with patch.object(news, "render_posters", side_effect=self.images):
+            result = self.publish(denied)["posters"]
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["platforms"]["discord"]["status"], "sent")
+            self.assertEqual(self.publish()["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 10)
+
+    def test_reject_lark_text_fallback_and_skip_earlier_editions(self):
+        self.extra_routes()
+        route = self.cfg["posters"]["additional"]["feishu"]
+        route["startDate"] = "2026-11-17"
+        def fallback(cmd, **kwargs):
+            result = sender(self.calls)(cmd, **kwargs)
+            if "feishu" in cmd:
+                result.stdout = result.stdout.replace('"media"', '"text"')
+            return result
+        with patch.object(news, "render_posters", side_effect=self.images):
+            self.assertEqual(self.publish()["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 8)
+            route["startDate"] = "2026-11-16"
+            with self.assertRaisesRegex(news.NewsError, "feishu poster ledger missing"):
+                news.verify_delivery(self.cfg, "daily", NOW, readback=False)
+            self.assertEqual(self.publish(fallback)["posters"]["status"], "incomplete")
+            self.assertEqual(self.publish()["posters"]["status"], "incomplete")
+            self.assertEqual(len(self.calls), 9)
 
     def test_published_lead_outranks_later_safety_keyword(self):
         value = snapshot(3)

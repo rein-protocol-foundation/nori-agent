@@ -1002,7 +1002,7 @@ def posters_enabled(settings, edition_id):
     platform = settings.get("platform")
     if type(settings.get("requireFeature", False)) is not bool:
         raise NewsError("posters.requireFeature must be a boolean")
-    if set(settings) - {"startDate", "requireFeature"} != {"enabled", "platform", "mediaDirectory"} or platform not in ("slack", "discord"):
+    if set(settings) - {"startDate", "requireFeature", "additional"} != {"enabled", "platform", "mediaDirectory"} or platform not in ("slack", "discord"):
         raise NewsError("enabled posters require platform (slack or discord) and mediaDirectory")
     if not isinstance(settings["mediaDirectory"], str) or not Path(settings["mediaDirectory"]).is_absolute():
         raise NewsError("posters.mediaDirectory must be absolute")
@@ -1014,68 +1014,145 @@ def posters_enabled(settings, edition_id):
     return True
 
 
+def poster_routes(config, edition):
+    """Keep the original ledger and text fingerprint stable when adding destinations."""
+    settings = config["posters"]
+    primary = settings["platform"]
+    yield primary, config["targets"][primary], None, "delivery.json"
+    extra = settings.get("additional", {})
+    if not isinstance(extra, dict) or primary in extra or set(extra) - {"slack", "discord", "feishu"}:
+        raise NewsError("invalid or duplicate additional poster platform")
+    for platform, route in extra.items():
+        required = {"startDate", "target", "account"} if platform == "feishu" else {"startDate"}
+        if not isinstance(route, dict) or set(route) != required:
+            raise NewsError("invalid poster route for " + platform)
+        start = route["startDate"]
+        if not isinstance(start, str) or datetime.strptime(start, "%Y-%m-%d").date().isoformat() != start:
+            raise NewsError("invalid poster route date")
+        if edition < "daily-" + start:
+            continue
+        if platform == "feishu":
+            target, account = route["target"], route["account"]
+            if not (isinstance(target, str) and re.fullmatch(r"oc_[a-f0-9]{32}", target)
+                    and isinstance(account, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", account)):
+                raise NewsError("Lark posters require an exact group and account")
+        else:
+            target, account = config["targets"][platform], None
+        yield platform, target, account, platform + ".json"
+
+
+def poster_binding(base, platform, target, account):
+    binding = {**base, "platform": platform, "target": target}
+    if account:
+        binding["account"] = account
+    return binding
+
+
 def deliver_posters(config, snapshot, draft, text_fingerprint, runner, poster_path):
     settings = config["posters"]
     if not posters_enabled(settings, snapshot["editionId"]):
         return {"status": "disabled"}
-    platform = settings["platform"]
     item = poster_item(snapshot, draft, poster_path)
     if not item:
         return {"status": "empty"}
     if settings.get("requireFeature") and "feature" not in item:
         raise NewsError("prepare poster.json for the daily lead before retrying")
-    target = config["targets"][platform]
     edition = snapshot["editionId"]
+    routes = list(poster_routes(config, edition))
     state = Path(config["stateDirectory"]) / "posters" / edition
     media = Path(settings["mediaDirectory"]) / "ai-news" / edition
-    path = state / "delivery.json"
-    binding = {"textFingerprint": text_fingerprint, "item": item, "platform": platform, "target": target}
+    base = {"textFingerprint": text_fingerprint, "item": item}
+    results = {}
     with state_lock(state):
-        if path.exists():
-            ledger = read_json(path)
-            if ledger["binding"] != binding or set(ledger["languages"]) != {"zh", "en"}:
-                raise NewsError("poster inputs or route changed; inspect the original poster ledger")
-        else:
-            paths = render_posters(item, media)
-            ledger = {"binding": binding, "languages": {
-                lang: {"status": "ready", "sha256": hashlib.sha256(png.read_bytes()).hexdigest()}
-                for lang, png in paths.items()}}
-            write_json(path, ledger)
-        for lang in ("zh", "en"):
-            entry = ledger["languages"][lang]
-            if entry["status"] == "sent":
-                receipt = entry.get("receipt", {})
-                if (receipt.get("channel") != platform or receipt.get("target") != target
-                        or not isinstance(receipt.get("messageId"), str) or not receipt["messageId"].strip()):
-                    raise NewsError("stored poster receipt is invalid")
-                continue
-            if entry["status"] != "ready":
-                raise NewsError(lang + " poster delivery uncertain; reconcile before retry")
-            png = media / (lang + ".png")
-            if hashlib.sha256(png.read_bytes()).hexdigest() != entry["sha256"]:
-                raise NewsError("poster PNG changed after rendering")
-            command = [config["nodeExecutable"], config["launchers"][platform], "message", "send",
-                       "--channel", platform, "--target", target, "--media", str(png),
-                       "--message", item[lang]["title"] + "\n" + item["url"], "--json"]
-            if platform == "slack":
-                # Keep the original PNG and small type through the native media pipeline.
-                command.append("--force-document")
-            entry["status"] = "intent"
-            write_json(path, ledger)
-            try:
-                result = runner(command, capture_output=True, text=True, timeout=90, check=False)
-                if result.returncode:
-                    raise NewsError("native media send failed")
-                receipt = verified_receipt(result.stdout, platform, target)
-            except Exception as exc:
-                entry["status"] = "uncertain"
+        hashes = None
+        for platform, target, account, filename in routes:
+            path = state / filename
+            binding = poster_binding(base, platform, target, account)
+            if path.exists():
+                ledger = read_json(path)
+                if ledger["binding"] != binding or set(ledger["languages"]) != {"zh", "en"}:
+                    raise NewsError("poster inputs or route changed; inspect the original poster ledger")
+                saved = {lang: entry["sha256"] for lang, entry in ledger["languages"].items()}
+                if hashes is not None and hashes != saved:
+                    raise NewsError("poster hashes differ across destinations")
+                hashes = saved
+            else:
+                if hashes is None:
+                    paths = render_posters(item, media)
+                    hashes = {lang: hashlib.sha256(png.read_bytes()).hexdigest() for lang, png in paths.items()}
+                ledger = {"binding": binding, "languages": {
+                    lang: {"status": "ready", "sha256": digest} for lang, digest in hashes.items()}}
                 write_json(path, ledger)
-                raise NewsError(lang + " poster delivery uncertain; reconcile before retry") from exc
-            entry.update(status="sent", receipt=receipt)
+            try:
+                send_poster_pair(config, ledger, path, media, runner)
+                results[platform] = {"status": "sent", "ledger": str(path),
+                                     "receipts": {lang: e["receipt"] for lang, e in ledger["languages"].items()}}
+            except (NewsError, OSError, subprocess.SubprocessError) as exc:
+                results[platform] = {"status": "incomplete", "reason": str(exc), "ledger": str(path)}
+    if len(routes) == 1:
+        return {"itemId": item["id"], **results[platform]}
+    complete = all(r["status"] == "sent" for r in results.values())
+    return {"status": "sent" if complete else "incomplete", "itemId": item["id"], "platforms": results}
+
+
+def send_poster_pair(config, ledger, path, media, runner):
+    binding = ledger["binding"]
+    platform, target, item = binding["platform"], binding["target"], binding["item"]
+    launcher = config["launchers"]["slack" if platform == "feishu" else platform]
+    for lang in ("zh", "en"):
+        entry = ledger["languages"][lang]
+        if entry["status"] == "sent":
+            receipt = entry.get("receipt", {})
+            if (receipt.get("channel") != platform or receipt.get("target") != target
+                    or not isinstance(receipt.get("messageId"), str) or not receipt["messageId"].strip()):
+                raise NewsError("stored poster receipt is invalid")
+            continue
+        if entry["status"] != "ready":
+            raise NewsError(lang + " poster delivery uncertain; reconcile before retry")
+        png = media / (lang + ".png")
+        if hashlib.sha256(png.read_bytes()).hexdigest() != entry["sha256"]:
+            raise NewsError("poster PNG changed after rendering")
+        command = [config["nodeExecutable"], launcher, "message", "send",
+                   "--channel", platform, "--target", target, "--media", str(png), "--json"]
+        if platform == "feishu":
+            # Lark sends captions as separate messages. Only publish the two images.
+            command.extend(["--account", binding["account"]])
+        else:
+            command.extend(["--message", item[lang]["title"] + "\n" + item["url"]])
+        if platform == "slack":
+            # Keep the original PNG and small type through the native media pipeline.
+            command.append("--force-document")
+        entry["status"] = "intent"
+        write_json(path, ledger)
+        try:
+            result = runner(command, capture_output=True, text=True, timeout=90, check=False)
+            if result.returncode:
+                # A denied image upload precedes any Lark message dispatch (no caption).
+                error = result.stderr or ""
+                if (platform == "feishu" and "media preparation failed before message dispatch" in error
+                        and "99991672" in error and "im:resource:upload" in error):
+                    entry["status"] = "ready"
+                    write_json(path, ledger)
+                    raise NewsError("Lark requires im:resource:upload")
+                raise NewsError("native media send failed")
+            receipt = verified_receipt(result.stdout, platform, target)
+            if platform == "feishu":
+                native = final_json(result.stdout)["payload"]["result"]
+                parts = native["receipt"]["parts"]
+                if (native.get("target", {}).get("id") != target or not any(
+                        part.get("kind") == "media" and part.get("platformMessageId") == receipt["messageId"]
+                        for part in parts)):
+                    raise NewsError("Lark did not confirm the image")
+                receipt["kind"] = "media"
+        except Exception as exc:
+            if entry["status"] == "ready":
+                raise
+            entry["status"] = "uncertain"
             write_json(path, ledger)
-        verify_images(config, ledger, platform, runner)
-        return {"status": "sent", "itemId": item["id"], "ledger": str(path),
-                "receipts": {lang: entry["receipt"] for lang, entry in ledger["languages"].items()}}
+            raise NewsError(lang + " poster delivery uncertain; reconcile before retry") from exc
+        entry.update(status="sent", receipt=receipt)
+        write_json(path, ledger)
+    verify_images(config, ledger, platform, runner, target=target)
 
 
 def publish(config, snapshot, draft, send=False, runner=subprocess.run, *, poster_path=None):
@@ -1131,12 +1208,14 @@ READ_ATTEMPTS = 3
 READ_RETRY_SECONDS = 10
 
 
-def _poster_file(file):
+def _poster_file(file, platform):
     if not isinstance(file, dict):
         return False
     mime = file.get("mimetype") or file.get("content_type") or file.get("contentType")
     if mime:
-        return str(mime).split(";")[0].lower() == "image/png"
+        # Discord's native media pipeline can resize long PNGs and encode JPEG.
+        accepted = {"image/png", "image/jpeg"} if platform == "discord" else {"image/png"}
+        return str(mime).split(";")[0].lower() in accepted
     return str(file.get("filename") or file.get("name")).lower().endswith(".png")
 
 
@@ -1164,7 +1243,7 @@ def _native_read(config, platform, extra, runner, pause=time.sleep, *, images_on
         if isinstance(message, dict):
             if images_only:
                 files = message.get("files" if platform == "slack" else "attachments") or []
-                images = [f for f in files if _poster_file(f)]
+                images = [f for f in files if _poster_file(f, platform)]
                 if not images:
                     continue
                 found.update(str(f["id"]) for f in images if f.get("id"))
@@ -1172,19 +1251,23 @@ def _native_read(config, platform, extra, runner, pause=time.sleep, *, images_on
     return found
 
 
-def verify_images(config, ledger, platform, runner, pause=time.sleep, readback=True):
+def verify_images(config, ledger, platform, runner, pause=time.sleep, readback=True, *, target=None):
+    if target is None:
+        target = config["targets"][platform]
     ids = set()
     for lang in ("zh", "en"):
         entry = ledger.get("languages", {}).get(lang, {})
         receipt = entry.get("receipt", {})
-        if (entry.get("status") != "sent" or receipt.get("target") != config["targets"][platform]
+        if (entry.get("status") != "sent" or receipt.get("target") != target
+                or (platform == "feishu" and receipt.get("kind") != "media")
                 or receipt.get("channel") != platform or not isinstance(receipt.get("messageId"), str)
                 or not receipt["messageId"].strip()):
-            raise NewsError(lang + " poster receipt missing or invalid")
+            raise NewsError(platform + " " + lang + " poster receipt missing or invalid")
         ids.add(receipt["messageId"])
     if len(ids) != 2:
         raise NewsError("poster receipts must be distinct")
-    if readback and not ids <= _native_read(config, platform, ["--limit", "100"], runner, pause, images_only=True):
+    if readback and platform != "feishu" and not ids <= _native_read(
+            config, platform, ["--limit", "100"], runner, pause, images_only=True):
         raise NewsError("poster images not confirmed in channel history; reconcile before resending")
 
 
@@ -1270,8 +1353,22 @@ def verify_delivery(config, edition, now=None, timezone_name="America/Los_Angele
             if item.get("id") != messages["itemIds"][0][0]:
                 raise NewsError("poster does not match the published lead")
             checked_feature(item, item.get("feature"))
-        verify_images(config, images, settings["platform"], runner, pause, readback)
-        result["posters"] = {"messages": 2, "readBack": 2 if readback else 0}
+        counts = {"messages": 0, "readBack": 0}
+        for platform, target, account, filename in poster_routes(config, edition_id):
+            route_path = image_path.with_name(filename)
+            if not route_path.exists():
+                raise NewsError(platform + " poster ledger missing")
+            route = read_json(route_path)
+            expected = poster_binding(images["binding"], platform, target, account)
+            if route["binding"] != expected or any(
+                    route["languages"][lang]["sha256"] != images["languages"][lang]["sha256"]
+                    for lang in ("zh", "en")):
+                raise NewsError(platform + " poster binding mismatch")
+            verify_images(config, route, platform, runner, pause, readback, target=target)
+            counts["messages"] += 2
+            if readback and platform != "feishu":
+                counts["readBack"] += 2
+        result["posters"] = counts
     return result
 
 

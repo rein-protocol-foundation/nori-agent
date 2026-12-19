@@ -63,12 +63,16 @@ that arbitrary future model prose is natural.
 ## Optional posters for daily editions
 
 The optional `posters` block in [the example config](../../../config/ai-news.example.json) selects
-one existing text destination by platform. Set `mediaDirectory` to an absolute directory the native
+a primary text destination by platform. Optional `additional` entries activate independently
+by local edition date. Discord reuses its text target. Lark uses the shared gateway launcher,
+native channel `feishu`, an explicit account and a group chat ID. Provision `im:resource:upload`
+and bot sending permission. Remove unused entries before enabling posters. Set `mediaDirectory` to an absolute directory the native
 launcher can already read. Omit the block or set `enabled` to `false` for text-only delivery.
 When enabled, a successful bilingual daily `publish --send` releases the text lock, selects the
 first published story ranked by real-world impact and evidence of public discussion,
-renders both languages, and sends each PNG with its original URL using `message send --media`.
-An empty edition has no poster. Weekly editions, previews and translation supplements send no media.
+renders both languages, and sends each PNG using `message send --media`.
+Slack and Discord include the source URL. Lark receives images alone because captions
+would produce separate messages. An empty edition has no poster. Weekly editions, previews and translation supplements send no media.
 
 Text status and receipts retain their existing meaning. Inspect the separate `posters` result.
 The image ledger in `stateDirectory/posters/<editionId>/delivery.json` freezes the item, text
@@ -76,9 +80,12 @@ fingerprint, target and PNG hashes. Re-running the same edition verifies existin
 completes pending images. Set `posters.startDate` to the first authorized local edition date
 (`YYYY-MM-DD`). Earlier editions skip both image sending and verification, including during retries.
 Omitting that field allows posters for any edition explicitly reprocessed with sending enabled.
-Confirmed images are skipped. After a timeout, crash with a saved intent, or ambiguous receipt,
-reconcile the image against channel history. Each native read must find PNG attachments
-matching two distinct message or file receipts. An incomplete image step returns a nonzero CLI
+Additional ledgers (`discord.json` and `feishu.json` for a Slack primary) reuse the frozen
+PNGs and keep independent send states. Confirmed images are skipped. After a timeout, crash with a saved intent, or ambiguous receipt,
+reconcile the image against channel history. Slack history must show PNGs and Discord must show PNGs or native JPEG conversions
+matching two distinct message or file receipts. Lark checks two distinct native media receipts
+bound to the group, without requesting history access. A confirmed pre-dispatch upload permission
+denial leaves the image ready for retry. A text fallback requires reconciliation. An incomplete image step returns a nonzero CLI
 exit code while preserving the text result. The daily verification alarm also checks enabled posters
 on nonempty editions. A history lookup covers the latest 100 messages. If a post has scrolled out
 of that window, reconcile manually before any resend.

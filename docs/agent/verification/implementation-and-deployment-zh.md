@@ -2687,3 +2687,7 @@ US14/US15，负责人 Codex。已授权查询的工具结果关联本次运行�
   - 待验收：在开发频道发一个仓库任务（例如重试 Sam Liu），确认交给 `codex-development`，完成结果回到原 thread。
 
 Nori communication · 2026-12-19（PST） · Codex。三种角色共用表达规范。50 项本地测试和基础检查通过。待 CI、更新托管工作区并实测七组对话。
+
+## NORI-AI-NEWS · 2026 年 12 月 19 日 PST · Codex
+
+部分上线。备份私有安装包、配置和账本后，在保留的运行目录安装多端发送器。当日 Slack 和 Discord 均回读到五条文字和两张图片，Discord 自动转为 JPEG。Lark 在发消息前拒绝上传（99991672），已对账并恢复为待发。社区应用开通 `im:resource:upload` 后可续发同一版。总检查仍报缺少飞书回执。未补发往期。暂停新增平台时移除对应 additional 配置并保留账本。

@@ -1347,3 +1347,7 @@ SA-M2 / #275 live retests · 2026-11-30 PST · Claude Opus 5.5. Both live retest
 SA-M2 / #275 accepted · 2026-11-30 PST · Claude Opus 5.5. In the third live retest on `21ae978`, a managed Super Agent task in `#rein-agent-test` posted its receipt-gated report exactly once, at 23:13:56 (ts `1796109236.730499`, report id `db9e2a6b…`). Flow `e51658bd…` saved the receipt, then succeeded. The reviewing run's placeholder was cancelled, and the cancellation was logged at 23:14:02. The #265 coordinator accepted the contract. The token alert in the same run is attributed to host exploration (#310). The ineffective thread stop is tracked in #309.
 
 Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and role defaults passed 50 local tests and scaffold. Pending CI, managed workspace refresh and seven live writing scenarios.
+
+### NORI-AI-NEWS · 2026-12-19 PST · Codex
+
+Multi-channel posters. Scaffold passed, news tests 64 passed with two optional renderer tests skipped (local Pillow unavailable), cron monitor 11 passed. Synthetic retries preserve existing Slack receipts and reject Lark text fallbacks. Live history confirmed all four Slack and Discord images after accepting native Discord JPEG conversion. Lark upload permission and two real media receipts remain pending.
