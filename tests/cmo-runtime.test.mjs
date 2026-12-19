@@ -140,16 +140,16 @@ test('installer preserves native declaration identity, delivery restrictions and
   const second = await installCmoCron(config, cron.add);
   assert.deepEqual(first, second);
   assert.deepEqual(readCronBindings(settings.cronBindingsPath), first);
-  assert.equal(Object.keys(first).length, 5);
-  for (const request of cron.requests.slice(0, 5)) {
+  assert.equal(Object.keys(first).length, 6);
+  for (const request of cron.requests.slice(0, 6)) {
     assert.equal(request.enabled, false);
     assert.equal(request.agentId, CMO_ID);
     assert.equal(request.sessionTarget, 'isolated');
     assert.deepEqual(request.delivery, { mode: 'none' });
-    assert.deepEqual(request.payload.toolsAllow, ['cmo-nori-planning', 'cmo-nori-discovery'].includes(request.declarationKey) ?
+    assert.deepEqual(request.payload.toolsAllow, ['cmo-nori-planning', 'cmo-nori-discovery', 'cmo-nori-originals'].includes(request.declarationKey) ?
       [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch'] : [EDITORIAL_TOOL, 'read']);
   }
-  assert.ok(cron.requests.slice(5).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
+  assert.ok(cron.requests.slice(6).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
 });
 
 test('disabled reply discovery blocks forced cron runs before queue access and requires explicit opt-in', async t => {
@@ -1223,16 +1223,21 @@ test('marketing reports route only to an explicitly configured channel with web 
   await installCmoCron(config, cron.add, memberChannel.channelId);
   for (const job of cron.requests) {
     const key = job.declarationKey.slice('cmo-nori-'.length);
-    assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning'].includes(key));
+    assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning', 'originals'].includes(key));
     assert.match(job.payload.message, /Only the owner posts manually/);
-    assert.match(job.payload.message, /你需要做.*无需操作.*Nori 已完成/);
+    assert.doesNotMatch(job.payload.message, /approvalCode|approve |await owner approval/i);
+    if (key === 'originals') {
+      assert.equal(job.enabled, false);
+      assert.equal(job.schedule.expr, '15 10 * * 2,4,6');
+      assert.equal(job.schedule.tz, 'America/Los_Angeles');
+      assert.match(job.payload.message, /No replies or reply-target research.*kind=original.*NO_REPLY/);
+    } else assert.match(job.payload.message, /你需要做.*无需操作.*Nori 已完成/);
     assert.doesNotMatch(JSON.stringify(job), /dwarkesh|site:x\.com/i);
     if (key === 'discovery') {
       assert.equal(job.enabled, false);
       assert.equal(job.payload.timeoutSeconds, 480);
       assert.match(job.payload.message, /update the same draft once/);
-      assert.match(job.payload.message, /approve <approvalCode>/);
-      assert.match(job.payload.message, /posted URL only in the approved card thread/);
+      assert.match(job.payload.message, /NO_REPLY/);
     }
     assert.deepEqual(job.delivery, ['discovery', 'planning', 'weekly_review'].includes(key) ?
       { mode: 'announce', channel: 'slack', accountId: memberChannel.accountId, to: 'channel:' + memberChannel.channelId } :
@@ -1252,4 +1257,37 @@ test('scheduled discovery can revise its one draft but never create a second or 
   assert.equal(run('update_draft', edit, 'first').version, 2);
   assert.throws(() => run('create_draft', post, 'first'), { code: 'draft_already_saved' });
   assert.notEqual(run('create_draft', post, 'second').id, draft.id);
+});
+
+test('originals-only cron delivers the reviewed rewrite without a publish approval or reply discovery', async t => {
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId,
+    reviewModel: 'qwen3.8-flash', replyDiscoveryEnabled: false };
+  settings.reviewProviderStore = settings.workspace + '.json';
+  writeFileSync(settings.reviewProviderStore, JSON.stringify({ providers: [{ id: 'bailian-token-plan', key: 'fixture' }] }), { mode: 0o600 });
+  const config = hostConfig(settings);
+  config.commands = { ownerAllowFrom: ['slack:UOWNER1'] };
+  const bindings = await installCmoCron(config, cronRegistrar().add);
+  const [jobId] = Object.entries(bindings).find(([, job]) => job === 'originals');
+  const { hooks, tools } = register(config);
+  const sessionKey = 'agent:cmo-nori:cron:' + jobId + ':run:fixture';
+  const ctx = { agentId: CMO_ID, runId: 'originals-test', jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
+    inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+  runAction(settings.dbPath, 'set_account', { accountId: '123', reason: 'fixture' }, host);
+  assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
+  const tool = tools.get(EDITORIAL_TOOL).create(ctx);
+  const args = { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.org/news', body: 'What do you test?',
+    audience: 'Builders', cta: 'Ask' };
+  await assert.rejects(tool.execute('leads', { action: 'status', section: 'leads' }), /only inspect drafts/);
+  await assert.rejects(tool.execute('reply', { ...args, kind: 'manual_reply' }), { code: 'original_only' });
+  const finalText = 'What do you test first?';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ finish_reason: 'stop',
+    message: { content: JSON.stringify({ verdict: 'PASS', finalText }) } }] }));
+  const { details } = await tool.execute('write', args);
+  assert.equal(details.manualCard, 'queued');
+  assert.equal(details.approvedVersion, null);
+  assert.equal(details.bodyPreview, finalText);
+  assert.ok(!Object.hasOwn(details, 'approvalCode'));
+  await assert.rejects(tool.execute('again', args), { code: 'draft_already_saved' });
+  await assert.rejects(tool.execute('edit', { action: 'update_draft', draftId: details.id, expectedVersion: details.version,
+    body: 'A second version', reason: 'try' }), { code: 'revision_not_allowed' });
 });

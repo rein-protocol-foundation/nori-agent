@@ -26,6 +26,6 @@ OCI 的网关与看板服务目前共用 `ubuntu` 系统账号。看板使用数
 
 备份私有配置、工作区、调度清单和运营库。先核实 Slack 应用在私有营销频道有成员查询、发消息及上传文件权限，且 `commands.ownerAllowFrom` 中有唯一的 Slack 负责人。在 CMO 设置和 `plugins.entries.rein-cmo.config` 中将 `manualPostChannelId` 设为 `C0CRH0D0GMB`，必须唯一匹配已有的 `slackMemberChannels`。删除该字段即可停用。同步受管技能，校验配置，重启前检查活跃任务，之后核对消耗。用 `NORI_CMO_SLACK_CHANNEL` 指定相同频道来更新原有 cron，保持原发布任务关闭。
 
-原创稿独立审核通过后，负责人在营销频道线程回复 `approve <审核码>`。审核码随版本变化。回复稿通过独立审核即可交稿。网关每 30 秒检查本地队列，每次最多投递一份已批准的最新稿。配图随线程上传，未确认投递时禁止自动重发。若出现投递错误，核对 `manual_cards` 中 thread 为空的版本和 Slack 实际记录。确认未送达后修订重审，已送达则核对并补登记根消息时间戳。不要重放在途回执。
+营销频道和 `originals` 任务的新原创稿通过独立审稿后，网关直接交付一张卡片，无需回复批准命令。负责人决定是否手动发布。每 30 秒检查一次本地队列，每次最多投递一份当前版本。`manual_handoffs` 仅记录新审稿的交付资格，不授予自动发布权限，不补发历史待审稿。配图随线程上传，未确认投递时禁止自动重发。若出现投递错误，核对 `manual_cards` 中 thread 为空的版本和 Slack 实际记录。确认未送达后修订重审，已送达则核对并补登记根消息时间戳。不要重放在途回执。
 
 负责人在卡片线程单独回复自己发布的 https://x.com/reinfoundation/status/数字 链接。登记时间以收到报告的时间为准，`publications.verification` 为 `owner_reported`。保留旧核验结果，不计入平台核验数。

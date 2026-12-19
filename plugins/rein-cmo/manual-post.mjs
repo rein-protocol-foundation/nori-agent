@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { approvalCode } from './draft-copy.mjs';
-import { approveDraft, settings, viewDraft } from './editorial.mjs';
+import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
 import { audit, requireValue, transaction, withStore } from './state.mjs';
 import { makeSlackAuthorization } from './slack-authority.mjs';
@@ -25,24 +24,30 @@ function write(path, fn) {
   }));
 }
 
-function nextDraft(db, at) {
+function nextDraft(db, route, at) {
   if (!db) return;
   const { accountId, pauseReason } = settings(db);
   if (!accountId || pauseReason) return;
   const hasCards = db.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_cards'").get();
-  const rows = db.prepare(`SELECT id FROM drafts d WHERE currentVersion=approvedVersion
+  const handoffs = hasHandoffs(db);
+  const selection = handoffs ? `CASE WHEN EXISTS (SELECT 1 FROM manual_handoffs WHERE draftId=d.id AND version=d.currentVersion)
+    THEN EXISTS (
+    SELECT 1 FROM manual_handoffs h WHERE h.draftId=d.id AND h.version=d.currentVersion
+      AND h.accountId=? AND h.route=?) ELSE currentVersion=approvedVersion END` : 'currentVersion=approvedVersion';
+  const rows = db.prepare(`SELECT id FROM drafts d WHERE (${selection})
     AND kind IN ('original','trend_reply','manual_reply')
     ${hasCards ? 'AND NOT EXISTS (SELECT 1 FROM manual_cards WHERE draftId=d.id AND version=d.currentVersion)' : ''}
     AND NOT EXISTS (SELECT 1 FROM publications WHERE draftId=d.id AND state IN ('published','reconcile_pending'))
-    ORDER BY updatedAt`).all();
+    ORDER BY updatedAt`).all(...(handoffs ? [accountId, route] : []));
   for (const { id } of rows) {
     const draft = viewDraft(db, id, at);
-    if (eligible(draft)) return draft;
+    if (eligible(draft) || (draft.manualCard === 'queued' && draft.status === 'editorial_review' &&
+        draft.aiReview?.verdict === 'PASS')) return draft;
   }
 }
 
 function claim(db, route, at) {
-  const draft = nextDraft(db, at);
+  const draft = nextDraft(db, route, at);
   if (!draft) return;
   const image = draft.image && readImage(db, draft);
   db.prepare('INSERT INTO manual_cards VALUES (?,?,?,?,NULL,?)')
@@ -54,7 +59,8 @@ function record(db, row, postId, actor, at) {
   const draft = viewDraft(db, row.draftId, at);
   const found = db.prepare('SELECT draftId,version FROM publications WHERE postId=?').get(postId);
   if (found?.draftId === row.draftId && found.version === row.version) return;
-  requireValue(!found && row.version === draft.version && draft.approvedVersion === draft.version &&
+  requireValue(!found && row.version === draft.version &&
+    (draft.approvedVersion === draft.version || (draft.manualCard === 'sent' && draft.aiReview?.verdict === 'PASS')) &&
     row.accountId === settings(db).accountId && !['published','reconcile_pending'].includes(draft.status) &&
     postId !== draft.parentPostId && !(draft.kind === 'manual_reply' && draft.sourceUrl.replace(/\/$/, '').endsWith('/' + postId)),
   'receipt_mismatch');
@@ -66,14 +72,14 @@ function record(db, row, postId, actor, at) {
   audit(db, 'manual_publish', actor, at, 'Owner reported URL in the delivery thread', row.draftId, row.version);
 }
 
-const cardTitle = draft => draft.kind === 'original' ? '请用 @reinfoundation 手动发帖' : '请用 @reinfoundation 手动回复';
+const cardTitle = draft => draft.kind === 'original' ? '如采用，请用 @reinfoundation 手动发帖' : '如采用，请用 @reinfoundation 手动回复';
 
 export function cardBlocks(draft, at) {
   const target = draft.parentPostId ? 'https://x.com/i/web/status/' + draft.parentPostId :
     draft.kind === 'manual_reply' ? draft.sourceUrl : null;
   const section = text => ({ type: 'section', text: { type: 'plain_text', text, emoji: false } });
   return [
-    section(cardTitle(draft) + '\nNori 已备好获批正文' + (draft.image ? '和线程中的配图' : '') +
+    section(cardTitle(draft) + '\nNori 已完成独立审稿' + (draft.image ? ' · 配图在此线程' : '') +
       ' · 建议 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at))),
     section(draft.body),
     ...(target ? [section('回复目标\n' + target)] : []),
@@ -133,7 +139,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const dest = destination();
     if (!dest) return;
     const { path, scope, route } = dest;
-    const pending = withStore(path, true, db => nextDraft(db, now()));
+    const pending = withStore(path, true, db => nextDraft(db, route, now()));
     if (!pending) return;
     requireValue(await allowed(dest, 'manual-card'), 'slack_authority_unavailable');
     const at = now();
@@ -155,23 +161,6 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     if (!/^\d+\.\d+$/.test(thread)) return;
     const input = event.content.trim().replace(/^<@U[A-Z0-9]+>\s+/, '');
     const actor = 'slack:' + scope.workspaceId + ':' + dest.owner;
-    const code = /^(?:批准发布|approve)\s+([a-f0-9]{12})$/i.exec(input)?.[1];
-    if (code) {
-      try {
-        requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
-        const at = now();
-        write(path, db => {
-          const matches = db.prepare("SELECT id FROM drafts WHERE kind='original' AND approvedVersion IS NULL").all()
-            .map(({ id }) => viewDraft(db, id, at)).filter(d => approvalCode(d) === code.toLowerCase());
-          requireValue(matches.length === 1 && !settings(db).pauseReason, 'invalid_approval');
-          const [draft] = matches;
-          approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason: 'Slack owner approval' }, actor, at);
-        });
-        return { handled: true, text: '已批准，尚未发布。请等候 #nori-marketing 的手动发布卡片。' };
-      } catch {
-        return { handled: true, text: '未批准，请核对最新审核版本、暂停状态和频道权限。' };
-      }
-    }
     const postId = receipt.exec(input.replace(/^<([^<>]+)>$/, '$1'))?.[1];
     if (!postId) return;
     const row = withStore(path, true, db => db?.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_cards'").get()
@@ -185,5 +174,9 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
       return { handled: true, text: '未能登记，请核对稿件版本、链接和频道权限。' };
     }
   }
-  return { deliver, beforeDispatch };
+  function route(channel) {
+    const dest = destination();
+    if (dest && channel === dest.scope.channelId) return dest.route;
+  }
+  return { deliver, beforeDispatch, route };
 }

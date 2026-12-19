@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 19, 2026 (PST) · Direct manual cards
+
+Codex verified a synthetic originals run with reply discovery off, one reviewed rewrite, no publication approval, owner-only thread receipts, stale editions, old reviews, rebinds, disabled routes, lost acknowledgements and duplicate delivery. Scaffold passed. Locally 131 tests passed with one Linux-only skip. Native CI, deployment and schedule readback pending. No X access or real test post.
+
 ## R28 · December 18, 2026 (PST) · Reply discovery pause
 
 Codex verified the seeded disabled reference, disabled reinstall behavior, forced cron rejection and revocation using synthetic fixtures. OCI showed discovery and publishing disabled, zero named jobs and no running discovery. No live research or X calls. Pending hosted checks and deployment of the host guard.

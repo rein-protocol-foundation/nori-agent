@@ -1,4 +1,3 @@
-import { approvalCode } from './draft-copy.mjs';
 import { creditText } from './attribution.mjs';
 
 const proposedTime = new Intl.DateTimeFormat('en-US', {
@@ -53,13 +52,18 @@ function decision(row, language, paused = false) {
     action: en ? 'Check X manually. Do not resend.' : '请手动核对 X，勿重发' };
   if (paused || row.status === 'paused') return { state: en ? 'Paused' : '运营已暂停' };
   if (row.aiReview?.verdict === 'REJECT') return { state: en ? 'Review failed' : 'AI 审核未通过' };
-  const code = row.id && row.version && !row.approvedVersion && approvalCode(row);
-  if (code) return { state: en ? 'Review passed' : '独立审核通过', code,
-    action: en ? 'Review the copy' : '请审阅正文' };
+  if (row.kind === 'original' && row.aiReview?.verdict === 'PASS' && row.status === 'editorial_review') {
+    if (row.manualCard === 'sent') return { state: en ? 'Card delivered' : '已交稿',
+      action: en ? 'If you use it, post manually and reply to the card with the link' : '如采用，请手动发布并在卡片下回填链接' };
+    if (row.manualCard === 'queued') return { state: en ? 'Reviewed · card pending' : '审稿通过，等待投递卡片' };
+    if (row.manualCard === 'unconfirmed') return { state: en ? 'Delivery unconfirmed' : '卡片送达待核对',
+      action: en ? 'Check the channel before posting' : '请先核对频道，勿重复发布' };
+    return { state: en ? 'Reviewed · no delivery card' : '已审稿，未生成发布卡片' };
+  }
   if (row.aiReview?.verdict === 'PASS' && row.version && row.approvedVersion === row.version &&
       ['ready_to_publish', 'scheduled', 'manual_only'].includes(row.status)) {
     return { state: en ? 'Approved' : 'AI 审核通过，等待手动发布',
-      action: en ? 'Post manually from the approved card' : '请用批准卡片手动发布' };
+      action: en ? 'Post manually from the card if you choose' : '如采用，请按卡片手动发布' };
   }
   if (row.status === 'editorial_review' && ['bio', 'thread', 'article'].includes(row.kind)) {
     return { state: en ? 'Draft saved' : '已存稿', action: en ? 'Review the copy' : '请审阅正文' };
@@ -72,23 +76,18 @@ function decision(row, language, paused = false) {
   return { state: status ?? (en ? 'Status unknown' : '状态待核对') };
 }
 
-function approvalInstruction(code, en) {
-  return (en ? 'To approve, reply in #nori-marketing with ' : '同意请在 #nori-marketing 线程回复 ') + '`approve ' + code + '`';
-}
-
 function handoff(row, language, { paused = false, details = false, revised = false, requested = false } = {}) {
   const en = language === 'en';
-  const { state, code, action } = decision(row, language, paused);
-  const next = code ? approvalInstruction(code, en)
-    : action ?? (en ? 'No action needed' : '暂时无需操作');
+  const { state, action } = decision(row, language, paused);
+  const next = action ?? (en ? 'No action needed' : '暂时无需操作');
   const saved = revised ? (en ? 'Revision saved' : '改稿已保存') : (en ? 'Draft saved' : '稿件已保存');
   const reason = row.aiReview?.verdict === 'REJECT' && shortLine(row.aiReview.reasons?.[0], 80);
   const lines = [(en ? '*Your next step*  ' : '*你需要做*  ') + next,
     (en ? '*Nori*  ' : '*Nori 已完成*  ') + saved + ' · ' + state + (reason ? ' · ' + reason : '')];
-  if (code && Date.parse(row.scheduledAt) > Date.now()) {
+  if (requested && row.manualCard && Date.parse(row.scheduledAt) > Date.now()) {
     lines.push((en ? 'Suggested time  ' : '建议发布  ') + proposedTime.format(new Date(row.scheduledAt)));
   }
-  if (!requested && (row.aiReview?.verdict === 'REJECT' || row.status === 'reconcile_pending' || row.status === 'published')) {
+  if (!requested && (row.manualCard || row.aiReview?.verdict === 'REJECT' || row.status === 'reconcile_pending' || row.status === 'published')) {
     return [...lines, row.publishedUrl].filter(Boolean).join('\n');
   }
   const copy = details ? savedCopy(row, language, undefined, true) : [row.title, row.body].filter(Boolean).join('\n');
@@ -131,7 +130,7 @@ function savedCopy(row, language, number, details = false) {
   }
   if (!details) {
     const { state } = decision(row, language);
-    if (row.aiReview?.verdict === 'REJECT' || ['published', 'reconcile_pending'].includes(row.status)) {
+    if (row.manualCard || row.aiReview?.verdict === 'REJECT' || ['published', 'reconcile_pending'].includes(row.status)) {
       return [lines[0], state, row.publishedUrl].filter(Boolean).join('\n');
     }
     lines.push(state);
@@ -182,8 +181,8 @@ export function delegateText(result, language = 'zh') {
       ? savedCopy(row, language, saved.length > 1 && index + 1) : revised);
     const actions = saved.flatMap((row, index) => {
       if (row.version !== row.currentVersion) return [];
-      const { action, code } = decision(row, language);
-      return action ? ['• #' + (index + 1) + ' ' + (code ? approvalInstruction(code, en) : action)] : [];
+      const { action } = decision(row, language);
+      return action ? ['• #' + (index + 1) + ' ' + action] : [];
     });
     const outcome = [
       (en ? '*Your next steps*  ' : '*你需要做*  ') + (actions.length ? '\n' + actions.join('\n') : (en ? 'None' : '暂时无需操作')),
@@ -191,7 +190,7 @@ export function delegateText(result, language = 'zh') {
         (result.status === 'completed' ? '' : (en ? ' · Part of the assignment is unfinished.' : ' · 本次工作未全部完成')),
     ].join('\n');
     const combined = copies.join('\n');
-    const sources = new Set(saved.filter(row => row.version === row.currentVersion &&
+    const sources = new Set(saved.filter(row => !row.manualCard && row.version === row.currentVersion &&
       linkMissingFrom(combined, row.sourceUrl)).map(row => row.sourceUrl));
     const extra = saved.some(row => row.notes || row.imageBrief || row.alternatives?.length);
     return [outcome, ...copies, ...sources, extra && (en ? 'Ask for draft details for notes and alternatives.' : '需要方案、备选或配图说明时，请指定稿件查看详情。')].filter(Boolean).join('\n\n');

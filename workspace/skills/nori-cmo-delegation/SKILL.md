@@ -15,11 +15,11 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 - For a queue question, report the result and stop. Return the status summary unchanged.
   For the next page add 5 to offset. For "查看第 N 篇" or "show #N" use status with section=drafts, view=copy,
   offset=N-1. For explicit notes, credits, alternatives or briefs use view=details instead.
-  Numbers refer to the current queue. Check the exact text before approving.
+  Numbers refer to the current queue. Check the exact text before manual posting.
 - If a delegation fails, report its outcome and only the drafts saved for that assignment.
   Never substitute a queue lookup for missing drafts. Leave the next attempt to the requester.
 - For a pending thread return, acknowledge once and end the turn.
-- The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics. Return full saved copy, primary links, image if available, proposed time with zone and a manual posting reminder. Relay the exact original approval command for the owner in #nori-marketing. Only an owner URL in the approved card thread is recorded as owner-reported. Reply-target research is paused. Do not delegate lead searches or investigate shared links. Never open X links.
+- The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics. For reviewed marketing originals the host delivers one copy-ready card. Never request an approval command or repeat the card text. The owner decides whether to post manually. Only an owner URL in the delivery card thread counts as owner-reported. Reply-target research is paused. Do not delegate lead searches or investigate shared links. Never open X links.
 - Include the requested order and `draftCount` in one delegation. Use `x_draft` for profile bios too.
   Count a whole thread or Article as one draft. Preserve the order of thread posts and Article titles.
 - For a growth-plan event with an announcement, delegate the ten-part plan and all five campaign

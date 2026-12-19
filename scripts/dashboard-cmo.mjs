@@ -44,10 +44,16 @@ function investigationLabel(observation) {
 }
 
 export function cmoPage(report, now = Date.now()) {
+  const handoff = { queued: '审稿通过，等待交稿', sent: '已交稿，等待手动发布', unconfirmed: '卡片送达待核对' };
+  function progress(draft) {
+    if (draft.publication?.verification === 'owner_reported') return '已发布（负责人报告）';
+    if (draft.status === 'editorial_review' && draft.manualCard) return handoff[draft.manualCard] ?? stateLabel(draft.status);
+    return stateLabel(draft.status);
+  }
   const accountAccess = stateLabel(report.connection);
   const content = [
     table('编辑队列', ['稿件 ID', '正文', '署名', '来源', '类别', '版本', '进度', '异常', '发布回执'], report.drafts.map(d =>
-      [d.id, d.body, creditText(d.credits), d.sourceUrl, stateLabel(d.kind), d.version, d.publication?.verification === 'owner_reported' ? '已发布（负责人报告）' : stateLabel(d.status), d.publication?.errorCode, d.publishedUrl])),
+      [d.id, d.body, creditText(d.credits), d.sourceUrl, stateLabel(d.kind), d.version, progress(d), d.publication?.errorCode, d.publishedUrl])),
     table('选题线索', ['帖子', '来源', '项目证据', '处理状态', '跳过原因'], (report.leads ?? []).map(l =>
       [l.body, l.url, l.projectEvidence, stateLabel(l.status), l.skipReason])),
     table('采集覆盖', ['来源', '最近批次', '此后缺少采集的完整小时数'], (report.scans ?? []).map(s =>

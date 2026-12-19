@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import twitter from 'twitter-text';
 import { httpsUrl, requireValue, text } from './state.mjs';
 
@@ -65,10 +64,4 @@ export function draftCopy(args, previous) {
     if (value != null) result[key] = validate(value);
   }
   return result;
-}
-
-export function approvalCode(draft) {
-  if (draft.kind === 'original' && draft.status === 'editorial_review' && draft.aiReview?.verdict === 'PASS') {
-    return createHash('sha256').update(draft.id + ':' + draft.version).digest('hex').slice(0, 12);
-  }
 }

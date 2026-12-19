@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 19, 2026 (PST) · Direct manual cards
+
+Codex separated Slack card eligibility from publication approval. Only new passing editions enter the marketing handoff. The originals job runs Tuesday, Thursday and Saturday at 10:15 Los Angeles time with no separate cron announcement. Private state and job settings backed up. Scaffold and 131 tests passed, one Linux-only skip. After CI and rollout sync the private editorial skill and prompts, enable originals, leave discovery and publishing disabled and verify the next run.
+
 ## R28 · December 18, 2026 (PST) · Pause reply research
 
 Codex backed up OCI settings, schedules and workspace, disabled discovery and synced the static priority entry and pause guidance. One SSH connection timed out before the sync and the next succeeded. Scaffold passed, 117 local tests passed and one Linux permissions test was skipped. Verify the disabled job and default-off guard after deployment. Keep research off until explicit owner authorization.

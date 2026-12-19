@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { approvalCode } from '../plugins/rein-cmo/draft-copy.mjs';
 import { delegateText } from '../plugins/rein-cmo/member-results.mjs';
 import { manualPosts } from '../plugins/rein-cmo/manual-post.mjs';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
@@ -42,28 +41,37 @@ function fixture(t) {
   const cards = () => manualPosts(() => config, () => ({ commands: { ownerAllowFrom: ['slack:UOWNER1'] } }), deps);
   const inbound = (content, senderId = 'UOWNER1', thread = '123.456') => cards().beforeDispatch({ isGroup: true, content },
     { channelId: 'slack', accountId: 'default', sessionKey: 'agent:main:slack:channel:cmarketing:thread:' + thread, senderId });
-  return { act, calls, cards, inbound, config, deps };
+  const direct = (draft, overrides) => review((action, args, actor) =>
+    act(action, args, { ...actor, manualRoute: cards().route(scope.channelId) }), draft, draft.body, overrides);
+  return { act, calls, cards, inbound, config, deps, direct };
 }
 
-test('reviewed original needs exact owner approval, attaches saved pixels, records only the matching thread once', async t => {
-  const { act, calls, cards, inbound } = fixture(t);
+test('reviewed original skips the command, attaches saved pixels, records only the matching thread once', async t => {
+  const { act, calls, cards, inbound, direct } = fixture(t);
   const draft = act('create_draft', { ...post, imageBrief: { prompt: 'A scope' } }, worker);
-  const edition = review(act, act('attach_reviewed_image', { draftId: draft.id, expectedVersion: 1 }, { ...worker, reviewedImage: image }));
-  await cards().deliver();
-  assert.equal(calls.length, 0);
-  const command = 'approve ' + approvalCode(edition);
-  assert.equal(await inbound(command, 'UOTHER1'), undefined);
-  assert.match((await inbound(command)).text, /已批准/);
+  const edition = direct(act('attach_reviewed_image', { draftId: draft.id, expectedVersion: 1 }, { ...worker, reviewedImage: image }));
+  assert.equal(edition.approvedVersion, null);
+  assert.equal(edition.manualCard, 'queued');
+  assert.equal(await inbound('approve abcdef123456'), undefined);
+  const result = delegateText({ ...act('delegation_result', { runId: 'fixture' }), status: 'completed' });
+  assert.match(result, /等待投递卡片/);
+  assert.doesNotMatch(result, /approve|批准|Try a smaller scope/);
   await Promise.all([cards().deliver(), cards().deliver()]);
   assert.deepEqual(calls.map(x => x[0]), ['chat.postMessage', 'files.getUploadURLExternal', 'upload', 'files.completeUploadExternal', 'chat.update']);
   assert.equal(calls[3][1].thread_ts, '123.456');
   const card = calls.at(-1)[1];
   assert.equal(card.blocks[1].text.text, post.body);
-  assert.match(card.blocks[0].text.text, /^请用 @reinfoundation 手动发帖[\s\S]*PST/);
+  assert.match(card.blocks[0].text.text, /^如采用，请用 @reinfoundation 手动发帖[\s\S]*PST/);
   assert.match(card.text, /手动发帖.*回复新帖链接/);
   assert.doesNotMatch(JSON.stringify(card), /New advisory|为什么现在发/);
   assert.equal(JSON.stringify(card).split(source).length, 2);
   assert.equal(card.unfurl_links, false);
+  const delivered = act('get_draft', { draftId: draft.id });
+  assert.equal(delivered.manualCard, 'sent');
+  assert.equal(delivered.publishedUrl, null);
+  assert.equal(delivered.approvedVersion, null);
+  assert.equal(act('status').audit.some(event => event.action === 'approve_draft'), false);
+  assert.doesNotMatch(JSON.stringify(card), /批准|approve|获批/);
   assert.equal(await inbound(url, 'UOTHER1'), undefined);
   assert.equal(await inbound(url, undefined, '999.123'), undefined);
   assert.equal(await inbound('https://x.com/other/status/123'), undefined);
@@ -107,4 +115,50 @@ test('uncertain Slack sends do not repeat on restart', async t => {
   await assert.rejects(cards().deliver(), /Lost acknowledgement/);
   await cards().deliver();
   assert.equal(count, 1);
+});
+
+test('old, rejected, paused and rebound originals do not enter the delivery channel', async t => {
+  const { act, calls, cards, direct } = fixture(t);
+  const first = act('create_draft', post, worker);
+  review(act, first); // Existing PASS without a new host handoff.
+  const other = act('create_draft', { ...post, body: 'New text' }, worker);
+  direct(other, { verdict: 'REJECT', reasons: ['missing evidence'] });
+  await cards().deliver();
+  assert.equal(calls.length, 0);
+  const edit = act('update_draft', { draftId: other.id, expectedVersion: 1, body: 'Revised text', reason: 'fix' }, worker);
+  direct(edit);
+  act('pause', { reason: 'pause' });
+  await cards().deliver();
+  act('resume', { reason: 'resume' });
+  act('set_account', { accountId: '999', reason: 'change' });
+  act('set_account', { accountId: '1234', reason: 'restore' });
+  await cards().deliver();
+  assert.equal(calls.length, 0);
+});
+
+test('direct original card stays bound to its exact route, version and owner', async t => {
+  const { act, calls, config, cards, direct, inbound } = fixture(t);
+  const edition = direct(act('create_draft', post, worker));
+  assert.equal(cards().route('COTHER'), undefined);
+  config.slackMemberChannels = [{ ...scope, workspaceId: 'TOTHER' }];
+  await cards().deliver();
+  assert.equal(calls.length, 0);
+  config.slackMemberChannels = [scope];
+  await cards().deliver();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1].blocks[1].text.text, edition.body);
+  act('update_draft', { draftId: edition.id, expectedVersion: edition.version, body: 'New copy', reason: 'edit' }, worker);
+  assert.match((await inbound(url)).text, /未能登记/);
+  assert.equal(act('get_draft', { draftId: edition.id }).publishedUrl, null);
+});
+
+test('a lost original card acknowledgement stays unconfirmed and is not sent again', async t => {
+  const { act, cards, direct, deps } = fixture(t);
+  const edition = direct(act('create_draft', post, worker));
+  let attempts = 0;
+  deps.fetchImpl = async () => { attempts++; throw new Error('lost receipt'); };
+  await assert.rejects(cards().deliver(), /lost receipt/);
+  await cards().deliver();
+  assert.equal(attempts, 1);
+  assert.equal(act('get_draft', { draftId: edition.id }).manualCard, 'unconfirmed');
 });
