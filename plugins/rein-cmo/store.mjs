@@ -2,12 +2,12 @@ import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requ
 import { draftCredits, routeUsage } from './attribution.mjs';
 import { assignmentAuthors, assignmentDrafts, markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
 import { readThreadReturn } from './thread-returns.mjs';
-import { APPROVABLE, approveDraft, createDraft, expectedDraft, publicationEligibility, draftHistory, editDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
+import { APPROVABLE, approveDraft, queueHandoff, createDraft, expectedDraft, publicationEligibility, draftHistory, editDraft, setAccount, setPause, settings, viewDraft } from './editorial.mjs';
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
 import { requireValue, text, transaction, withStore } from './state.mjs';
-import { parentDigest, recordReplyReview, isReviewer, reviewerId } from './reply-review.mjs';
+import { parentDigest, replyReview, recordReplyReview, isReviewer, reviewerId } from './reply-review.mjs';
 
 export { createPublicationCoordinator } from './publication.mjs';
 
@@ -79,7 +79,7 @@ const reads = {
         version === currentVersion ? current : JSON.parse(db.prepare(
           'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
       return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
-        ...(version === currentVersion ? { aiReview: current.aiReview, approvedVersion: current.approvedVersion,
+        ...(version === currentVersion ? { aiReview: current.aiReview, manualCard: current.manualCard, approvedVersion: current.approvedVersion,
           scheduledAt: current.scheduledAt, status: current.status, publishedUrl: current.publishedUrl,
           ...(current.publication?.verification ? { publication: { verification: current.publication.verification } } : {}) } : {}),
         platform: current.platform };
@@ -103,11 +103,18 @@ function saveAssignedDraft(db, args, actor, at, principal, updating = false) {
   const origin = principal?.role === 'cmo' ? principal.origin : undefined;
   // Scheduled discovery has no member assignment. Count distinct drafts inside
   // this write transaction, including when the reviewer has already rewritten one.
-  if (origin?.runId && findRun(db, origin.runId)?.job === 'discovery') {
+  const scheduled = origin?.runId && findRun(db, origin.runId)?.job;
+  if (scheduled === 'originals' || scheduled === 'discovery') {
+    if (scheduled === 'originals' && !updating) requireValue(args.kind === 'original', 'original_only');
     const saved = db.prepare(`SELECT draftId FROM draft_versions
       WHERE version = 1 AND json_extract(edition, '$.origin.runId') = ? LIMIT 1`).get(origin.runId);
     requireValue(updating ? saved?.draftId === args.draftId : !saved,
-      'draft_already_saved', 'Only revise the draft created by this discovery run.');
+      'draft_already_saved', 'Only revise the draft created by this scheduled run.');
+    if (scheduled === 'originals' && updating) {
+      const current = expectedDraft(db, args);
+      requireValue(current.kind === 'original' && replyReview(db, current.id, current.version)?.verdict === 'REJECT' &&
+        current.version === 1, 'revision_not_allowed');
+    }
   }
   const save = () => updating ? editDraft(db, args, actor, at, false, origin) : createDraft(db, args, actor, at, origin);
   if (!request || (updating && (request.draftCount ?? 1) === 1)) return save();
@@ -147,6 +154,7 @@ function recordReviewedReply(db, args, id, at, actor) {
       id, at, false, draft.origin, undefined, review.parentDigest);
   }
   const { reason } = recordReplyReview(db, draft, review, at);
+  if (review.verdict === 'PASS' && draft.kind === 'original') queueHandoff(db, draft, actor.manualRoute);
   if (review.verdict === 'PASS' && ['trend_reply', 'manual_reply'].includes(draft.kind)) {
     return approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason }, id, at);
   }

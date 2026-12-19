@@ -74,16 +74,17 @@ test('a pending assignment promises a thread return only when registered', () =>
 });
 
 test('mobile queue leads with decisions and only expands the selected item on request', () => {
-  const other = { ...row, body: '第二份稿件。\n完整正文。', aiReview: { verdict: 'PASS' },
+  const other = { ...row, body: '第二份稿件。\n完整正文。', manualCard: 'sent', aiReview: { verdict: 'PASS' },
     alternatives: ['other candidate'], notes: 'editor notes'.repeat(100), imageBrief: { prompt: 'image instructions' } };
   const data = { drafts: [row, other, { ...row, aiReview: { verdict: 'REJECT', reasons: ['private reason'] } }] };
   const text = supervisionText('status', {}, data, {});
-  assert.match(text, /^\*你需要做\*  1 项\n• 请审阅正文 · #2 第二份稿件。/);
+  assert.match(text, /^\*你需要做\*  1 项\n• 如采用，请手动发布并在卡片下回填链接 · #2 第二份稿件。/);
   assert.match(text, /Nori 已核对.*3 份稿件/);
   assert.ok(text.length < 260);
   assert.doesNotMatch(text, /approve|完整正文|other candidate|editor notes|image instructions|private reason|https:|internal-id/);
   const selected = view => supervisionText('status', { section: 'drafts', view, offset: 1 }, data, {});
-  assert.match(selected('copy').split('\n')[0], /approve [a-f0-9]{12}/);
+  assert.match(selected('copy').split('\n')[0], /手动发布.*回填链接/);
+  assert.doesNotMatch(selected('copy'), /approve|批准/);
   assert.ok(selected('copy').includes(other.body));
   assert.doesNotMatch(selected('copy'), /other candidate|editor notes|image instructions|详细正文/);
   assert.match(selected('details'), /other candidate[\s\S]*editor notes[\s\S]*image instructions/);

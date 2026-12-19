@@ -11,12 +11,41 @@ export function settings(db) {
   return db.prepare('SELECT accountId, pauseReason FROM settings WHERE singleton = 1').get();
 }
 
+export function hasHandoffs(db) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_handoffs'").get());
+}
+
+// Only new, independently reviewed editions enter the Slack outbox. This is
+// separate from approval to publish and never backfills existing reviews.
+export function queueHandoff(db, draft, route) {
+  const { accountId } = settings(db);
+  if (!route || !accountId) return;
+  db.exec(`CREATE TABLE IF NOT EXISTS manual_handoffs (
+    draftId TEXT NOT NULL, version INTEGER NOT NULL, accountId TEXT NOT NULL, route TEXT NOT NULL,
+    PRIMARY KEY(draftId,version),
+    FOREIGN KEY(draftId,version) REFERENCES draft_versions(draftId,version)
+  ) STRICT`);
+  db.prepare('INSERT INTO manual_handoffs VALUES (?,?,?,?)').run(draft.id, draft.version, accountId, route);
+}
+
+function handoffState(db, draft) {
+  if (draft.kind !== 'original' || !hasHandoffs(db)) return;
+  const queued = db.prepare('SELECT route FROM manual_handoffs WHERE draftId=? AND version=? AND accountId=?')
+    .get(draft.id, draft.version, settings(db).accountId);
+  if (!queued) return;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_cards'").get()) return 'queued';
+  const card = db.prepare('SELECT thread FROM manual_cards WHERE draftId=? AND version=? AND route=?')
+    .get(draft.id, draft.version, queued.route);
+  return !card ? 'queued' : card.thread ? 'sent' : 'unconfirmed';
+}
+
 export function setAccount(db, args, actor, at) {
   const accountId = digitalId(args.accountId, 'accountId');
   const reason = text(args.reason, 'reason');
   if (settings(db).accountId !== accountId) {
     const pending = db.prepare("SELECT 1 FROM publications WHERE state = 'reconcile_pending' LIMIT 1").get();
     requireValue(!pending, 'publication_pending');
+    if (hasHandoffs(db)) db.exec('DELETE FROM manual_handoffs');
     db.prepare(`UPDATE drafts SET approvedVersion = NULL, updatedAt = ?
       WHERE approvedVersion IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM publications p WHERE p.draftId = drafts.id AND p.state = 'published'
@@ -115,7 +144,7 @@ export function viewDraft(db, id, at) {
   const publication = lastPublication(db, id);
   const state = publicationEligibility(db, draft, at);
   return {
-    ...draft, credits: draftCredits(db, id),
+    ...draft, credits: draftCredits(db, id), manualCard: handoffState(db, draft),
     ...(['trend_reply', 'manual_reply', 'original'].includes(draft.kind) ? { aiReview: sendableReview(replyReview(db, id, draft.version),
       draft.approvedVersion === draft.version && ['ready_to_publish', 'scheduled'].includes(state)) } : {}), status: state === 'connection_pending' ? 'account_not_bound' : state,
     publishedUrl: publication?.url ?? null,

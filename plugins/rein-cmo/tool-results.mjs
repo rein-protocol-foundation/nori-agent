@@ -1,4 +1,3 @@
-import { approvalCode } from './draft-copy.mjs';
 const PAGE_SIZE = 5;
 const clip = (value, limit = 360) => typeof value === 'string' && value.length > limit
   ? value.slice(0, limit - 1) + '…'
@@ -11,9 +10,8 @@ function pick(row, keys) {
 function draftSummary(row) {
   return {
     ...pick(row, ['id', 'kind', 'version', 'approvedVersion', 'status', 'accountId', 'parentPostId',
-      'scheduledAt', 'expiresAt', 'publishedUrl', 'platform', 'image', 'aiReview']),
+      'scheduledAt', 'expiresAt', 'publishedUrl', 'platform', 'image', 'aiReview', 'manualCard']),
     ...(row.publication?.verification ? { publication: { verification: row.publication.verification } } : {}),
-    ...(approvalCode(row) ? { approvalCode: approvalCode(row) } : {}),
     sourceUrl: clip(row.sourceUrl),
     audience: clip(row.audience),
     cta: clip(row.cta),

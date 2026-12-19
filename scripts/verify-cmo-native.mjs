@@ -188,7 +188,7 @@ try {
   }
   const bindings = await installCmoCron(config, spec => rpc('cron.add', spec));
   const repeated = await installCmoCron(config, spec => rpc('cron.add', spec));
-  assert.equal(Object.keys(bindings).length, 5);
+  assert.equal(Object.keys(bindings).length, 6);
   assert.deepEqual(bindings, repeated);
   writeFileSync(startSignal, 'send', { mode: 0o600 });
   const deadline = Date.now() + 60000;

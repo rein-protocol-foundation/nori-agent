@@ -113,6 +113,14 @@ function toolRegistration({ name, label, description, select }) {
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
           const member = name === SUPERVISOR_TOOL;
+          if (caller.job === 'originals') {
+            if (action === 'status') {
+              if (args.section && args.section !== 'drafts') throw new Error('Originals may only inspect drafts.');
+              args.section = 'drafts';
+            } else if (!['create_draft', 'update_draft', 'draft_history'].includes(action)) {
+              throw new Error('Originals may only inspect or write drafts.');
+            }
+          }
           const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.sessionKey, ctx.sessionId, ctx.runId]);
           if (member && ['draft_history', 'correct_draft'].includes(action)) {
             if (args.originalBody !== undefined) {
@@ -286,7 +294,7 @@ export default {
         signal?.throwIfAborted();
         if ((currentConfig()?.reviewModel ?? REPLY_REVIEW_MODEL) !== model || provider() !== store || current?.dbPath !== caller.dbPath || current.actor.id !== caller.actor.id) throw new Error('Assignment changed.');
         return runAction(current.dbPath, 'record_reply_review', { draftId: draft.id, expectedVersion: draft.version },
-          { role: 'operator', id: reviewerId(model), replyReview: review });
+          { role: 'operator', id: reviewerId(model), replyReview: review, manualRoute: cards.route(current.cardChannel) });
       } catch (error) {
         api.logger.warn('CMO retained unapproved copy: ' +
           (error instanceof CmoError ? error.code : 'reply_review_failed'));

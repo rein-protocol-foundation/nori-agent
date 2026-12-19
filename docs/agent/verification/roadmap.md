@@ -2,6 +2,8 @@
 
 SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
 
+R28 · December 19, 2026 (PST). Codex removed the Slack approval command for new marketing originals. Local checks passed. After native CI and deployment enable only the new originals schedule and verify the manual handoff.
+
 R28 · December 18, 2026 (PST). Codex paused reply discovery on OCI and added a disabled priority reference. The default-off host guard awaits CI and rollout.
 
 R28 · December 18, 2026 (PST). Codex made Slack queue replies action-first, with selected copy and evidence available on demand. Local checks passed. Verify native Slack and sync existing workspace and cron prompts after rollout.
