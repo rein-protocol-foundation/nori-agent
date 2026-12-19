@@ -3190,3 +3190,5 @@ Owner: Nori maintainers (implementation by Codex, revised by Claude Opus 5.5). S
   - The write used the updater lock, sha `f20cd886`→`54fcbf11`, with the backup and `rollback.sh` in `/var/lib/nori-updater/config-backups/dev-codex-413-20261210T190315Z`. The gateway was stopped for the write and started at 11:03:20.
   - Post-restart: the service is active, the token-burn check is OK (0 calls) and the wake check is healthy (0 wake or resume turns).
   - Acceptance is pending: a repository request in the development channel, such as the Sam Liu retry, should go to `codex-development`, and its completion should be reported in the thread.
+
+Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and role defaults passed 50 local tests and scaffold. Pending CI, managed workspace refresh and seven live writing scenarios.
