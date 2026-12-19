@@ -56,6 +56,9 @@ test('seeding copies AGENTS.md, SOUL.md and every CMO skill without overwriting 
   for (const name of CMO_SKILLS.filter(name => name !== 'cmo-editorial')) {
     assert.ok(existsSync(join(workspace, 'skills', name, 'SKILL.md')), name);
   }
+  const examples = 'skills/nori-clear-writing/references/examples.md';
+  assert.equal(readFileSync(join(workspace, examples), 'utf8'), read('workspace/' + examples));
+  assert.match(agents, /Use `nori-clear-writing` to check facts, attribution and wording\. Run `cmo-humanizer`, then save/);
 });
 
 test('upgrades fill missing nested skill files without following links or replacing edits', async t => {

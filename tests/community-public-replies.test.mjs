@@ -29,6 +29,10 @@ test('the staged Community AGENTS.md carries the public facts and reply voice', 
   assert.match(agents, /后端、服务器、数据库、链路、全量开放, backend, server, database, pipeline/);
   assert.match(agents, /你刚才具体做了什么/);
   assert.match(agents, /read the shared rein-foundation-operations skill/);
+  assert.match(agents, /use the shared `nori-clear-writing` skill/);
+  assert.match(agents, /Share a requested ID only when the member and audience may receive it/);
+  const shared = manifest.nativeSettingsToReview.sharedSkillsExtraDir;
+  assert.match(readFileSync(join(shared, 'nori-clear-writing/SKILL.md'), 'utf8'), /^name: nori-clear-writing$/m);
 });
 
 test('the shared operations skill is discoverable for organization and follow-up questions', () => {
