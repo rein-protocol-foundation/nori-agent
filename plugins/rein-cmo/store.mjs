@@ -79,7 +79,8 @@ const reads = {
         version === currentVersion ? current : JSON.parse(db.prepare(
           'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
       return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
-        ...(version === currentVersion && current.aiReview ? { aiReview: current.aiReview, status: current.status, publishedUrl: current.publishedUrl,
+        ...(version === currentVersion ? { aiReview: current.aiReview, approvedVersion: current.approvedVersion,
+          scheduledAt: current.scheduledAt, status: current.status, publishedUrl: current.publishedUrl,
           ...(current.publication?.verification ? { publication: { verification: current.publication.verification } } : {}) } : {}),
         platform: current.platform };
     });

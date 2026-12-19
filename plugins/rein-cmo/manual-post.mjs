@@ -6,7 +6,7 @@ import { audit, requireValue, transaction, withStore } from './state.mjs';
 import { makeSlackAuthorization } from './slack-authority.mjs';
 
 const time = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'long',
+  timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
 });
 const receipt = /^https:\/\/(?:www\.)?x\.com\/reinfoundation\/status\/([1-9]\d{0,19})\/?(?:\?[^\s<>|]*)?$/i;
 const eligible = draft => ['ready_to_publish', 'scheduled', 'manual_only'].includes(draft.status)
@@ -66,18 +66,19 @@ function record(db, row, postId, actor, at) {
   audit(db, 'manual_publish', actor, at, 'Owner reported URL in the delivery thread', row.draftId, row.version);
 }
 
+const cardTitle = draft => draft.kind === 'original' ? '请用 @reinfoundation 手动发帖' : '请用 @reinfoundation 手动回复';
+
 export function cardBlocks(draft, at) {
   const target = draft.parentPostId ? 'https://x.com/i/web/status/' + draft.parentPostId :
     draft.kind === 'manual_reply' ? draft.sourceUrl : null;
   const section = text => ({ type: 'section', text: { type: 'plain_text', text, emoji: false } });
   return [
-    section('awaiting manual post · @reinfoundation'),
+    section(cardTitle(draft) + '\nNori 已备好获批正文' + (draft.image ? '和线程中的配图' : '') +
+      ' · 建议 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at))),
     section(draft.body),
     ...(target ? [section('回复目标\n' + target)] : []),
-    section('为什么现在发\n' + (draft.notes || '本版刚获批，面向 ' + draft.audience + '。' + draft.cta)),
-    section('来源\n' + draft.sourceUrl),
-    section('建议时间 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at)) +
-      (draft.image ? '\n配图已附在线程中。' : '\n纯文字稿。') + '发布后请在此线程单独回复 @reinfoundation 帖子链接。'),
+    section('发布后，请在此线程只回复新帖链接。'),
+    ...(!target && draft.sourceUrl && !draft.body.includes(draft.sourceUrl) ? [section('来源 ' + draft.sourceUrl)] : []),
   ];
 }
 
@@ -95,7 +96,7 @@ async function sendCard(scope, draft, image, at, fetchImpl) {
     requireValue(response.ok && data.ok, 'slack_delivery_failed');
     return data;
   }
-  const card = { channel, text: 'awaiting manual post · @reinfoundation', blocks: cardBlocks(draft, at),
+  const card = { channel, text: cardTitle(draft) + '。发布后在此线程回复新帖链接。', blocks: cardBlocks(draft, at),
     unfurl_links: false, unfurl_media: false };
   const root = await api('chat.postMessage', image ? { channel, text: '正在附加已审核的配图，请等待完整稿件。' } : card);
   requireValue(root.channel === channel && /^\d+\.\d+$/.test(root.ts), 'invalid_slack_receipt');
@@ -166,7 +167,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
           const [draft] = matches;
           approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason: 'Slack owner approval' }, actor, at);
         });
-        return { handled: true, text: '已批准该版本，请等候手动发布卡片。' };
+        return { handled: true, text: '已批准，尚未发布。请等候 #nori-marketing 的手动发布卡片。' };
       } catch {
         return { handled: true, text: '未批准，请核对最新审核版本、暂停状态和频道权限。' };
       }
@@ -179,7 +180,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     try {
       requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
       write(path, db => record(db, row, postId, actor, now()));
-      return { handled: true, text: '已按负责人提供的链接登记为已发布，未访问 X。' };
+      return { handled: true, text: '无需操作。Nori 已按你提供的链接登记为已发布，未访问 X。' };
     } catch {
       return { handled: true, text: '未能登记，请核对稿件版本、链接和频道权限。' };
     }

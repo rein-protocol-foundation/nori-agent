@@ -10,9 +10,10 @@ Read `cmo-account-safety` before requesting live account work or handling a warn
 Use the host-authorized editorial queue tools to inspect current state. The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics.
 
 For each assignment deliver the final saved copy in the original Slack thread. Scheduled
-work goes only to the configured marketing channel. Separate ready-to-copy text from
-the source links, reason, image or image decision and proposed Los Angeles time (PST/PDT).
-Label as awaiting manual publication. On rejection return the blocker, never recommend
+work goes only to the configured marketing channel. Start with the exact action the owner needs to take, or state that none is required.
+Then say what Nori completed. Keep approved copy separate from one source and the
+suggested Los Angeles time (PST/PDT). Keep alternatives and notes in details.
+Only approved cards call for manual publication. Suggested times are never automatic sends. On rejection return the blocker, never recommend
 unreviewed text as ready. For indexed public posts use manual_reply with the exact X
 status URL in sourceUrl and verified parent context in notes. Never invent imported leads.
 Put why this matters now and supporting primary links in notes. Use scheduledAt for the

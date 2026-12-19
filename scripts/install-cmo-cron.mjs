@@ -23,7 +23,7 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
       wakeMode: 'now',
       payload: {
         kind: 'agentTurn',
-        message: `Editorial job: ${job}. ${task} Use the CMO editorial tool. Write a concise Chinese Slack update with no internal IDs, private queue details or credentials. Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners. Originals await owner approval. The host delivers approved copy for manual posting.`,
+        message: `Editorial job: ${job}. ${task} Use the CMO editorial tool. For Slack, start with "*你需要做*  " plus the exact next action or "无需操作". Second line "*Nori 已完成*  " plus the result. Use fewer than 120 Chinese characters outside copy and links. Put one reviewed original in a separate copy block. Keep planning and weekly decisions to three short bullets total. No alternative drafts, editorial notes, process logs, credits, invented next steps, private IDs or credentials. Never call suggested times a publishing queue. Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners. Originals await owner approval. The host delivers approved copy for manual posting.`,
         toolsAllow: ['planning', 'discovery'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: job === 'discovery' ? 480 : 300,
       },

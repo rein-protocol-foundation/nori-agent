@@ -54,15 +54,14 @@ export function cmoNativeModel({ messages, tools }, calls) {
   if (latestInput.includes('现在有哪些稿子等我看')) {
     if (!result.length) return toolCall('rein_cmo_supervise', { action: 'status', section: 'drafts' }, available, calls);
     const returned = memberText(result[0]);
-    const body = returned.split('\n').find(line => line === BODY);
-    if (!body) throw new Error('Supervision did not return the saved copy.');
+    if (!returned.includes(BODY.slice(0, 15)) || returned.includes(BODY) || !returned.includes('暂时无需操作')) {
+      throw new Error('Expected a short, action-first queue summary.');
+    }
     if (result.length === 1) {
       // Reproduce Main incorrectly reinterpreting a queue lookup as a new assignment.
       return toolCall('rein_cmo_delegate', { task: 'Stage one more draft.', deliverable: 'x_draft' }, available, calls);
     }
     if (!result[1].includes('只查稿件')) throw new Error('Read-only supervision allowed another assignment.');
-    const credits = returned.match(/发起人：[^\n]+/u)?.[0];
-    if (!credits) throw new Error('Supervision did not return the draft credits.');
     return { content: '有一条推文等你看。' };
   }
   if (latestInput.includes('CMO_FIXTURE_FORBIDDEN_TARGET')) {
@@ -116,7 +115,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
           ? 'CMO_UNTRUSTED_DENIED' : 'CMO_UNTRUSTED_UNEXPECTED' };
       }
       const returned = memberText(result.at(-1));
-      if (!returned.includes('稿件已保存。') || !returned.includes(BODY) || /"runId"|"currentVersion"/.test(returned)) {
+      if (!returned.includes('稿件已保存') || !returned.includes(BODY) || /"runId"|"currentVersion"/.test(returned)) {
         throw new Error('Main did not receive the saved draft as member-facing text.');
       }
       return { content: '写好了。' };
