@@ -120,7 +120,9 @@ node scripts/install-cmo-cron.mjs "$PWD/active-openclaw.json" /path/to/openclaw
 OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agent cmo-nori --json
 ```
 
-安装器按声明键复用作业，新任务默认关闭。安装时设置 NORI_CMO_SLACK_CHANNEL 为已授权的营销频道 ID。省略该项时所有任务均不投递。启用 planning（周一策划线上和线下营销）、discovery（周二、四、六检索并交稿）、weekly_review（周五复盘）后仅以上三类向指定频道投递。前两类可使用 Web Search，优先查一手来源。measurement 仅检查已有数据，无投递。publishing 强制关闭。重新安装后核对实际任务 ID、工具、目标和启用状态。
+安装器按声明键复用作业，新任务默认关闭。安装时设置 NORI_CMO_SLACK_CHANNEL 为已授权的营销频道 ID。省略时不投递。planning 负责周一活动策划，weekly_review 负责周五复盘，两者均不得搜集回复对象。measurement 仅检查已有数据。publishing 始终关闭。
+
+回复对象调研暂停，涵盖所有来源。每次安装都将 discovery 设为关闭，包括已有任务。插件配置 `replyDiscoveryEnabled` 缺省为 false，即使强制运行也会在模型启动前被拒绝。仅在负责人明确恢复后，才可在私有设置中将该字段设为 true，生成并验证网关配置，再单独启用原 discovery 任务。不要新增扫描任务或访问 X。重新安装后核对任务 ID、工具、目标和启用状态。
 
 ## 验证与撤回
 

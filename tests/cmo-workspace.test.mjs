@@ -108,3 +108,14 @@ test('the seeded growth plan keeps LA event decisions and private sponsor resear
   assert.match(plan, /private research.*Do not send, submit forms/);
   assert.equal(agents.split('\n').filter(line => line.includes('cmo-growth-plan')).length, 1);
 });
+
+test('the seeded priority target stays a disabled reference during the owner pause', async t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'cmo-paused-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  await seedCmoWorkspace(workspace);
+  const plan = readFileSync(join(workspace, 'skills/cmo-growth-plan/SKILL.md'), 'utf8');
+  assert.match(plan, /Reply-target research is paused across all channels and sources/);
+  assert.match(plan, /Dwarkesh Patel \(Dwarkesh Podcast\).*priority, watch-only, disabled/);
+  assert.ok(plan.includes('https://x.com/dwarkesh_sp'));
+  assert.ok(plan.includes('https://www.youtube.com/@DwarkeshPatel'));
+});

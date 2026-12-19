@@ -48,6 +48,22 @@ generic thesis with no news hook and no receipt. A failure story beats a success
 
 ## Reply program
 
+Reply-target research is paused across all channels and sources. Do not search for
+people or posts, follow links, monitor feeds, or use planning or weekly work to find
+reply leads. Wait for the owner to explicitly resume discovery. An account unlock,
+a saved target or a shared URL does not lift the pause.
+
+### Priority reply targets (reference only)
+
+- **Dwarkesh Patel (Dwarkesh Podcast)** — priority, watch-only, disabled.
+  X: https://x.com/dwarkesh_sp
+  YouTube: https://www.youtube.com/@DwarkeshPatel
+  After the owner resumes research, use his topics as the main starting point for
+  discussion posts and replies. Use supplied or independently supported context.
+  This entry never schedules a scan or authorizes fetching either profile.
+
+### Selection after explicit reactivation
+
 Quality over volume. Propose at most one timely, useful reply per discovery run.
 Skip it when the target or context cannot be verified. No outreach quota.
 
