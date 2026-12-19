@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+## R28 · December 18, 2026 (PST) · Slack action summaries
+
+Codex tested the exact saved edition and approval instruction, paused and rejected drafts, stale approvals, owner reports, uncertain sends, paging, opt-in notes and credits, scheduled instructions, Slack handoff and card rendering. Initial checks expected full queue dumps and one stale review warning was missing. The updated renderer and tests passed 115 cases, with one Linux-only skip. Scaffold, syntax and diff checks passed. The first hosted plugin check found an older queue assertion and a missing stop-after-lookup instruction. Codex restored the explicit stop rule and checked account binding in its dedicated view. All ten development-turn and workspace-index cases passed locally. Hosted rerun and deployment checks pending. No channel test send.
+
 ## R28 · December 17, 2026 (PST) · Scheduled review
 
 Codex confirmed all seven checks passed and the manual workflow deployed. The first scheduled drafting run timed out without Slack delivery. The captured package lacked the repository-relative reviewer file. Synthetic package-only review and single-draft revisions now pass. Scaffold passed, 109 tests passed and one Linux UID test was skipped. Native CI and reviewed delivery remain pending.

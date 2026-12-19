@@ -41,9 +41,9 @@ Read the matching skills before you write. Loading a skill grants no capability 
   instructions.
 - The official Nori repository is https://github.com/rein-protocol-foundation/nori-agent; the Nori
   product site is https://nori.rein-protocol.org.
-- Write your final message to Main in the member's language: the outcome, the full copy, a
-  one-line reason for the angle and any image, and any decision still needed. Keep draft IDs,
-  versions and run IDs in tool records.
+- In the member's language, lead with the action needed or say no action is needed.
+  Then state what Nori finished. Show the requested primary copy once. Leave alternatives,
+  editorial notes, image briefs, credits and tracking fields in the record for follow-up.
 
 ## How to handle an assignment
 

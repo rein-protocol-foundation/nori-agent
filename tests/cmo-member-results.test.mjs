@@ -4,12 +4,12 @@ import { delegateText, replyLanguage, supervisionText } from '../plugins/rein-cm
 import { projectToolResult } from '../plugins/rein-cmo/tool-results.mjs';
 
 const body = '详细正文。'.repeat(120);
-const row = { id: 'internal-id', version: 3, currentVersion: 3, body, status: 'editorial_review',
+const row = { kind: 'original', id: 'internal-id', version: 3, currentVersion: 3, body, status: 'editorial_review',
   sourceUrl: 'https://github.com/rein-protocol-foundation/nori-agent/pull/409' };
 
 test('supervision returns full editorial copy and the reason for review in plain language', () => {
   const data = { drafts: [row] };
-  const args = { section: 'drafts' };
+  const args = { section: 'drafts', view: 'copy' };
   const details = projectToolResult('status', data, args);
   const message = supervisionText('status', args, data, details);
   assert.ok(message.includes(body));
@@ -27,7 +27,7 @@ test('supervision returns full editorial copy and the reason for review in plain
 
 test('completion and failure text distinguish a saved draft from worker commentary', () => {
   const result = { status: 'completed', runId: 'internal-run', drafts: [row], summary: 'runId: internal-run' };
-  assert.equal(delegateText(result), '稿件已保存。\n\n' + body + '\n\n' + row.sourceUrl);
+  assert.equal(delegateText(result), '*你需要做*  暂时无需操作\n*Nori 已完成*  稿件已保存 · 尚未完成审核\n\n' + body + '\n\n' + row.sourceUrl);
   assert.doesNotMatch(delegateText({ ...result, drafts: [{ ...row, currentVersion: 4 }] }), /详细正文/);
   assert.doesNotMatch(delegateText({ ...result, status: 'failed', drafts: [], errorCode: 'draft_not_saved' }),
     /internal-run|draft_not_saved|稿件已保存/);
@@ -45,10 +45,10 @@ test('X is the only platform: replies never ask for a platform and the queue sti
   assert.doesNotMatch(receipt, /发在 X 上|审核正文/);
   const queue = supervisionText('status', {}, { drafts: [legacy] }, {});
   for (const message of [receipt, queue]) {
-    assert.ok(message.includes(body));
+    assert.ok(message.includes('尚未完成审核'));
     assert.doesNotMatch(message, /平台|internal-id|ownerConfirmationRequired/);
   }
-  assert.match(queue, /（待审）。请审阅正文/);
+  assert.doesNotMatch(queue, /请审阅正文|approve|internal-id/);
 });
 
 test('a draft whose last line already carries its source link does not repeat it', () => {
@@ -56,16 +56,16 @@ test('a draft whose last line already carries its source link does not repeat it
   const once = (text, link) => text.split(link).length - 1;
   for (const ending of [`Fix: <${url}>`, `Fix: ${url}`, `Fix: <${url}|PR 409>`, `Fix: ${url}/`]) {
     const draft = { ...row, body: 'Fixed a duplicate reply.\n' + ending, sourceUrl: url };
-    for (const text of [supervisionText('status', {}, { drafts: [draft] }, {}),
-      supervisionText('status', {}, { drafts: [draft] }, {}, 'en'),
+    for (const text of [supervisionText('status', { section: 'drafts', view: 'copy' }, { drafts: [draft] }, {}),
+      supervisionText('status', { section: 'drafts', view: 'copy' }, { drafts: [draft] }, {}, 'en'),
       supervisionText('correct_draft', {}, draft, {})]) {
       assert.equal(once(text, url), 1, text);
     }
   }
   const unlinked = { ...row, body: 'Fixed a duplicate reply.', sourceUrl: url };
-  assert.equal(once(supervisionText('status', {}, { drafts: [unlinked] }, {}), url), 1);
+  assert.equal(once(supervisionText('status', { section: 'drafts', view: 'copy' }, { drafts: [unlinked] }, {}), url), 1);
   const otherPull = { ...row, body: `Related: ${url}0`, sourceUrl: url };
-  assert.ok(supervisionText('status', {}, { drafts: [otherPull] }, {}).split('\n').includes(url));
+  assert.ok(supervisionText('status', { section: 'drafts', view: 'copy' }, { drafts: [otherPull] }, {}).split('\n').includes(url));
 });
 
 test('a pending assignment promises a thread return only when registered', () => {
@@ -73,11 +73,33 @@ test('a pending assignment promises a thread return only when registered', () =>
   assert.doesNotMatch(delegateText({ status: 'accepted', followup: 'unavailable' }), /自动/);
 });
 
-test('queue topics and member decisions precede source details', () => {
-  const other = { ...row, body: '第二份稿件。完整正文。', status: 'editorial_review' };
-  const text = supervisionText('status', {}, { drafts: [row, other] }, {});
-  assert.ok(text.indexOf('第二份稿件') < text.indexOf(row.sourceUrl));
-  assert.match(text, /第二份稿件（待审）。请审阅正文/);
+test('mobile queue leads with decisions and only expands the selected item on request', () => {
+  const other = { ...row, body: '第二份稿件。\n完整正文。', aiReview: { verdict: 'PASS' },
+    alternatives: ['other candidate'], notes: 'editor notes'.repeat(100), imageBrief: { prompt: 'image instructions' } };
+  const data = { drafts: [row, other, { ...row, aiReview: { verdict: 'REJECT', reasons: ['private reason'] } }] };
+  const text = supervisionText('status', {}, data, {});
+  assert.match(text, /^\*你需要做\*  1 项\n• 请审阅正文 · #2 第二份稿件。/);
+  assert.match(text, /Nori 已核对.*3 份稿件/);
+  assert.ok(text.length < 260);
+  assert.doesNotMatch(text, /approve|完整正文|other candidate|editor notes|image instructions|private reason|https:|internal-id/);
+  const selected = view => supervisionText('status', { section: 'drafts', view, offset: 1 }, data, {});
+  assert.match(selected('copy').split('\n')[0], /approve [a-f0-9]{12}/);
+  assert.ok(selected('copy').includes(other.body));
+  assert.doesNotMatch(selected('copy'), /other candidate|editor notes|image instructions|详细正文/);
+  assert.match(selected('details'), /other candidate[\s\S]*editor notes[\s\S]*image instructions/);
+  assert.doesNotMatch(supervisionText('status', { section: 'drafts', view: 'copy', offset: 1 }, { ...data, paused: true }, {}), /approve /);
+});
+
+test('pending receipts never prompt a resend and only approved editions prompt manual posting', () => {
+  const pass = { ...row, aiReview: { verdict: 'PASS' }, approvedVersion: row.version };
+  const drafts = [{ ...pass, status: 'reconcile_pending' }, { ...pass, status: 'scheduled' },
+    { ...pass, status: 'expired' }, { ...pass, approvedVersion: null, status: 'manual_only' }];
+  const text = supervisionText('status', {}, { drafts }, {});
+  assert.match(text, /2 项[\s\S]*勿重发[\s\S]*手动发布/);
+  assert.doesNotMatch(text, /已排期|approve/);
+  const many = [...Array(6).fill(row), drafts[1]];
+  assert.match(supervisionText('status', {}, { drafts: many }, {}), /手动发布 · #7/);
+  assert.doesNotMatch(supervisionText('status', { section: 'drafts', offset: 5 }, { drafts: many }, {}), /#7 /);
 });
 
 test('English member replies keep the original draft, verified credits and publication conditions', () => {
@@ -87,32 +109,32 @@ test('English member replies keep the original draft, verified credits and publi
   } };
   for (const text of [
     delegateText({ status: 'completed', drafts: [pending] }, 'en'),
-    supervisionText('status', {}, { accountId: '123', drafts: [pending] }, {}, 'en'),
+    supervisionText('status', { section: 'drafts', view: 'copy' }, { accountId: '123', drafts: [pending] }, {}, 'en'),
   ]) {
     assert.ok(text.includes(body));
-    assert.ok(text.includes('Requested by <@UMEMBER> · Co-author: CMO Nori · Model: recorded-model'));
+    assert.doesNotMatch(text, /Requested by|recorded-model/);
     assert.doesNotMatch(text, /发起人|待审|绑定账号|稿件已保存|platform/);
   }
-  assert.doesNotMatch(delegateText({ status: 'completed', drafts: [pending] }, 'en'), /This draft is for X/);
+  assert.match(supervisionText('status', { section: 'drafts', view: 'details' }, { drafts: [pending] }, {}, 'en'),
+    /Requested by <@UMEMBER> · Co-author: CMO Nori · Model: recorded-model/);
   assert.match(delegateText({ status: 'failed', errorCode: 'draft_not_saved' }, 'en'),
     /No draft was saved.*in this thread/);
 });
 
-test('an event plan in announcement notes reaches members with all five separate posts', () => {
+test('a five-post delivery keeps the event plan available on demand', () => {
   const plan = Array.from({ length: 10 }, (_, i) => (i + 1) + '. Decision ' + (i + 1)).join('\n');
   const drafts = ['T-14', 'T-7', 'T-1', 'T-0', 'T+1'].map((stage, index) => ({
     version: 1, currentVersion: 1, kind: 'original', body: stage + ' copy',
     notes: index === 0 ? plan : undefined,
   }));
   const text = delegateText({ status: 'completed', drafts, summary: 'internal summary' });
-  assert.equal(text.split(plan).length, 2);
-  assert.ok(text.indexOf(plan) > text.indexOf(drafts[0].body));
-  assert.ok(text.indexOf(plan) < text.indexOf(drafts[1].body));
+  assert.ok(!text.includes(plan));
+  assert.ok(supervisionText('status', { section: 'drafts', view: 'details' }, { drafts }, {}).includes(plan));
   assert.deepEqual(text.match(/T[+-]\d+ copy/g), drafts.map(draft => draft.body));
   assert.doesNotMatch(text, /internal summary/);
 });
 
-test('Slack queue separates owner reports from verified receipts in counts, summaries and full copy', () => {
+test('Slack queue separates owner reports from verified receipts in queue summaries', () => {
   const published = { ...row, status: 'published', publishedUrl: 'https://x.com/reinfoundation/status/123' };
   const owner = { ...published, publication: { verification: 'owner_reported', accountId: 'private' } };
   const verified = { ...published, publication: { verification: 'reconciled' } };
@@ -123,11 +145,9 @@ test('Slack queue separates owner reports from verified receipts in counts, summ
     assert.deepEqual(drafts.map(d => d.publication), [{ verification: 'owner_reported' }, { verification: 'reconciled' }]);
     const zh = supervisionText('status', args, data, result);
     const en = supervisionText('status', args, data, result, 'en');
-    assert.equal(zh.match(/已发布（负责人报告）/g).length, args.section ? 2 : 3);
-    assert.equal(en.match(/published \(owner-reported\)/g).length, args.section ? 2 : 3);
-    if (!args.section) {
-      assert.match(zh, /已发布（负责人报告） 1，已发布 1/);
-      assert.match(en, /1 published \(owner-reported\), 1 published\./);
-    }
+    assert.equal(zh.match(/已发布（负责人报告）/g).length, 1);
+    assert.equal(en.match(/published \(owner-reported\)/g).length, 1);
+    assert.match(zh, /暂时无需操作/);
+    assert.doesNotMatch(zh, /approve|请审阅/);
   }
 });

@@ -1,4 +1,4 @@
-import { delegateText } from '../plugins/rein-cmo/member-results.mjs';
+import { delegateText, supervisionText } from '../plugins/rein-cmo/member-results.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -625,7 +625,13 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const englishFinal = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
     sessionKey: source.sessionKey, runId: lookup.runId, payload: { text: 'One draft.' } }, { ...sentContext, runId: lookup.runId });
   assert.equal(englishFinal.payload.text, queueText.content[0].text);
-  assert.match(englishFinal.payload.text, /Drafts in the queue[\s\S]*Co-author: CMO Nori/);
+  assert.match(englishFinal.payload.text, /Your next steps[\s\S]*Nori checked/);
+  assert.doesNotMatch(englishFinal.payload.text, /Co-author|(?:完整稿件){12}/);
+  const inspect = harness.tools.get(SUPERVISOR_TOOL).create(lookup);
+  await assert.rejects(inspect.execute('bad', { action: 'status', section: 'account', view: 'details' }), /Invalid CMO status/);
+  const detail = await inspect.execute('detail', { action: 'status', section: 'drafts', view: 'details', offset: 0 });
+  assert.ok(detail.content[0].text.includes(first.drafts[0].body));
+  assert.match(detail.content[0].text, /Co-author: CMO Nori/);
 
   saveDraft = false;
   const campaign = await (await inbound('campaign', '1000.019', '1000.010')).execute('strategy', { task: '写领英选题' });
@@ -665,7 +671,8 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const delivered = await sendWake(wakePayload, sentContext);
   assert.deepEqual(delivered.payload.mediaUrls, ['/fixture/outbound/draft-1.jpg']);
   assert.equal(await sendWake(wakePayload, sentContext), undefined);
-  assert.match(delivered.payload.text, /^Draft saved\.[\s\S]+Requested by .+Co-author: CMO Nori.+Model:/);
+  assert.match(delivered.payload.text, /^\*Your next step\*  No action needed[\s\S]+Draft saved/);
+  assert.doesNotMatch(delivered.payload.text, /Requested by|Co-author|Model:/);
   assert.equal(withStore(settings.dbPath, true, db => db.prepare('SELECT language FROM cmo_reply_languages WHERE runId=?').get(next.runId)).language, 'en');
   assert.ok(!prompt({ currentUserMessage: message }, internal).prependContext.includes(first.drafts[0].id));
   assert.equal(readStatus(settings.dbPath).runs.find(run => run.runId === next.runId).returnState, 'sending');
@@ -1016,10 +1023,15 @@ test('an X assignment returns every distinct saved post in order with its own cr
   assert.deepEqual(drafts.map(row => row.body), bodies);
   assert.equal(new Set(drafts.map(row => row.id)).size, 3);
   const message = delegateText({ status: 'completed', drafts }, 'en');
-  for (const value of [...bodies, imageBrief.prompt, imageBrief.size, imageBrief.altText, imageBrief.overlayText,
-    'Alternative two', 'Alternative three', 'Best hook']) assert.ok(message.includes(value), value);
+  for (const value of bodies) assert.ok(message.includes(value), value);
+  const expanded = supervisionText('status', { section: 'drafts', view: 'details' }, { drafts }, {}, 'en');
+  for (const value of [imageBrief.prompt, imageBrief.size, imageBrief.altText, imageBrief.overlayText,
+    'Alternative two', 'Alternative three', 'Best hook']) {
+    assert.ok(!message.includes(value), value);
+    assert.ok(expanded.includes(value), value);
+  }
   assert.equal(message.split(edition.sourceUrl).length - 1, 1);
-  assert.equal(message.split('Requested by <@UTEST> · Co-author: CMO Nori').length - 1, 3);
+  assert.ok(expanded.includes('Requested by <@UTEST> · Co-author: CMO Nori'));
 });
 
 test('post weights, bio limits and separate versioned fields apply to creates and edits', t => {
@@ -1049,7 +1061,7 @@ test('post weights, bio limits and separate versioned fields apply to creates an
   runAction(dbPath, 'set_account', { accountId: '123', reason: 'Test' }, host);
   runAction(dbPath, 'approve_draft', { ...args, expectedVersion: 2 }, host);
   assert.equal(runAction(dbPath, 'get_draft', args, host).status, 'profile_copy');
-  assert.match(delegateText({ drafts: [{ ...revision, currentVersion: 2 }] }, 'en'), /X bio\nNew bio\nRanked alternatives/);
+  assert.match(supervisionText('status', { section: 'drafts', view: 'details' }, { drafts: [revision] }, {}, 'en'), /X bio\nNew bio\nRanked alternatives/);
 });
 
 test('an incomplete requested batch keeps its saved work and cannot trigger another worker', t => {
@@ -1151,7 +1163,8 @@ test('a mixed campaign counts an edited announcement once and returns its plan w
   assert.deepEqual(drafts.map(row => row.body), ['Announcement [DATE]', ...stages]);
   assert.equal(drafts[0].id, announcement.id);
   const message = delegateText({ status: 'completed', drafts });
-  assert.equal(message.split('Full event plan').length, 2);
+  assert.doesNotMatch(message, /Full event plan/);
+  assert.ok(supervisionText('status', { section: 'drafts', view: 'details' }, { drafts }, {}).includes('Full event plan'));
   assert.doesNotMatch(message, /Other assignment|Earlier announcement|Preliminary plan/);
   assert.ok(!drafts.some(row => row.id === unrelated.id));
 });
@@ -1189,6 +1202,7 @@ test('marketing reports route only to an explicitly configured channel with web 
     const key = job.declarationKey.slice('cmo-nori-'.length);
     assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning'].includes(key));
     assert.match(job.payload.message, /Only the owner posts manually/);
+    assert.match(job.payload.message, /你需要做.*无需操作.*Nori 已完成/);
     if (key === 'discovery') {
       assert.equal(job.payload.timeoutSeconds, 480);
       assert.match(job.payload.message, /update the same draft once/);

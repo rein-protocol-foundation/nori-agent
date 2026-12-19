@@ -59,7 +59,10 @@ test('reviewed original needs exact owner approval, attaches saved pixels, recor
   assert.equal(calls[3][1].thread_ts, '123.456');
   const card = calls.at(-1)[1];
   assert.equal(card.blocks[1].text.text, post.body);
-  assert.match(JSON.stringify(card), /awaiting manual post.*New advisory.*PST/);
+  assert.match(card.blocks[0].text.text, /^请用 @reinfoundation 手动发帖[\s\S]*PST/);
+  assert.match(card.text, /手动发帖.*回复新帖链接/);
+  assert.doesNotMatch(JSON.stringify(card), /New advisory|为什么现在发/);
+  assert.equal(JSON.stringify(card).split(source).length, 2);
   assert.equal(card.unfurl_links, false);
   assert.equal(await inbound(url, 'UOTHER1'), undefined);
   assert.equal(await inbound(url, undefined, '999.123'), undefined);
@@ -89,6 +92,7 @@ test('web reply includes target and rejects stale receipts, disabled route and r
   deps.authorize = async () => true;
   await cards().deliver();
   assert.equal(calls[0][1].blocks[2].text.text, '回复目标\n' + sourceUrl);
+  assert.equal(JSON.stringify(calls[0][1]).split(sourceUrl).length, 2);
   assert.match((await inbound(url.replace('999', '111'))).text, /未能登记/);
   act('update_draft', { draftId: draft.id, expectedVersion: draft.version, body: 'Changed', reason: 'edit' }, worker);
   assert.match((await inbound(url)).text, /未能登记/);

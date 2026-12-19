@@ -1,5 +1,9 @@
 # Nori-Agent development, verification and deployment record
 
+## R28 · December 18, 2026 (PST) · Mobile Slack handoff
+
+Codex split owner actions from completed work and kept draft variants, notes and credits available in a selected detail view. One approved card keeps the copy separate and asks for a URL after manual posting. Local scaffold passed, 115 tests passed, one Linux-only skip. After CI, verify the updater, back up and sync private CMO instructions and three Slack job prompts. Keep publishing disabled.
+
 ## R28 · December 17, 2026 (PST) · Isolated CMO reviewer
 
 Codex found the gateway copy could not resolve the external reviewer instructions. The 20:01 PST run timed out with two unapproved drafts. Preserve both and the older pending receipt. Package the instructions with the plugin, bound research, keep art recommendations separate and enforce one draft per discovery run. Scaffold and 109 tests passed, one Linux-only skip. After CI and deployment, update the discovery job from its declaration and verify the approved text in Slack.

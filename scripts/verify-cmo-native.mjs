@@ -214,16 +214,19 @@ try {
   for (const tool of FIRECRAWL_TOOLS) assert.ok(workerTools.includes(tool), `Delegated CMO missing ${tool}`);
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
-  const credits = '发起人：<@UMEMBER01>；共同作者：CMO Nori；使用模型：' + model;
-  assert.deepEqual(draftThread.map(reply => reply.text.trim()), ['稿件已保存。\n\n' + cmoFixtureDraft + '\n' + credits + '\n\n' + cmoFixtureSource],
-    'Main must return one final reply with the full draft, credits and source in the requesting thread.');
+  assert.equal(draftThread.length, 1);
+  assert.match(draftThread[0].text, /你需要做.*暂时无需操作[\s\S]*Nori 已完成.*稿件已保存/);
+  assert.ok(draftThread[0].text.includes(cmoFixtureDraft) && draftThread[0].text.includes(cmoFixtureSource));
+  assert.doesNotMatch(draftThread[0].text, /发起人|编辑说明|其他候选/);
   assert.deepEqual(evidence.queueReads, [{
     sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.007', section: 'drafts',
   }]);
   const queueReplies = evidence.replies.filter(reply => reply.threadId === '1000.007');
   assert.equal(queueReplies.length, 1);
-  assert.ok(queueReplies[0].text.includes(cmoFixtureDraft) && queueReplies[0].text.includes(credits),
-    'The queue reply must retain the full draft and its verified credits even when Main omits them.');
+  assert.ok(queueReplies[0].text.includes(cmoFixtureDraft.slice(0, 15)) && !queueReplies[0].text.includes(cmoFixtureDraft),
+    'A queue lookup shows a topic instead of dumping the draft.');
+  assert.match(queueReplies[0].text, /你需要做.*暂时无需操作[\s\S]*尚未完成审核/);
+  assert.doesNotMatch(queueReplies[0].text, /发起人|编辑说明|其他候选|approve/);
   assert.deepEqual(stored.runs.filter(run => run.job === 'delegation').map(run => run.runId).sort(),
     [receipt.runId, receipt.runId + '-correct'].sort(),
     'Only the original writing assignment and its correction may launch.');
@@ -314,10 +317,11 @@ try {
   assert.ok(unspecifiedReply, 'The member receives the saved X draft.');
   const bio = readStatus(settings.dbPath).drafts.find(row => row.kind === 'bio');
   assert.equal(bio.body, 'Synthetic profile');
-  for (const text of [bio.body, 'Second profile', 'Third profile', 'Synthetic illustration', 'Synthetic alt']) {
-    assert.ok(unspecifiedReply.text.includes(text), 'Missing batch copy or brief: ' + text);
-  }
-  assert.equal(unspecifiedReply.text.split(credits).length - 1, 2);
+  assert.ok(unspecifiedReply.text.includes(bio.body));
+  assert.doesNotMatch(unspecifiedReply.text, /Second profile|Third profile|Synthetic illustration|Synthetic alt|发起人/);
+  assert.deepEqual(bio.alternatives, ['Second profile', 'Third profile']);
+  assert.equal(unspecified.imageBrief.prompt, 'Synthetic illustration');
+  assert.equal(unspecified.imageBrief.altText, 'Synthetic alt');
   assert.equal(unspecifiedReply.text.split(cmoFixtureSource).length - 1, 1, 'A shared source appears once per batch.');
   assert.doesNotMatch(unspecifiedReply.text, /哪个平台|确认平台|待确认发布平台|发在 X 上/);
   const otherPlatform = evidence.replies.find(reply => reply.threadId === '1000.008');
