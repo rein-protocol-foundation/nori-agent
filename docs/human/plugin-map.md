@@ -4,12 +4,13 @@
 
 📍 **Trace a feature / 追踪一个功能**
 
-1. Find the package below and open its entry point. / 在下表找到对应的包并打开入口。
-2. Follow `register` to the tool, hook or service. Check its configuration in `openclaw.plugin.json`. / 从 `register` 追踪到工具、钩子或服务，核对清单中的配置。
-3. Check callers and tests before changing a contract. Shared libraries live in `packages/`; plugins use them by package name and never import another plugin's files or read its configuration entry (`scripts/plugin-boundaries.mjs`, run by `pnpm check`). Slack and Discord use the native OpenClaw channel plugins. / 修改接口前检查调用方和测试。共享库在 `packages/` 下；插件按包名引用，不直接 import 其他插件的文件，也不读取其他插件的配置段（`pnpm check` 运行 `scripts/plugin-boundaries.mjs` 检查）。Slack 和 Discord 使用 OpenClaw 原生渠道插件。
+Follow each entry point to its tools, hooks or services. Check the manifest, callers and tests before changing contracts. Plugins use shared packages by name and never import another plugin or read its configuration. Slack and Discord use native OpenClaw plugins.
+
+从入口追踪工具、钩子或服务。修改契约前核对清单、调用方和测试。共享库按包名引用，禁止跨插件导入或读取其他插件配置。Slack 和 Discord 使用原生插件。
 
 | Package / 代码入口 | Responsibility and review boundary | 职责与审查重点 |
 | --- | --- | --- |
+| [rein-tool-bridge](../../plugins/rein-tool-bridge/README.md) | Optional scoped HTTPS reads. Check caller, fields and redirects. | 按需接入只读接口，核对调用人、字段和重定向。 |
 | [rein-cmo](../../plugins/rein-cmo/index.mjs) | CMO editorial queue and supervision. | 编辑队列与监督。 |
 | [rein-operations](../../plugins/rein-operations/index.ts) | Registers proposal, governance, identity and community tools. Check backend authority, channel scope and simulator configuration. | 注册提案、治理、身份和社区工具。核对后端授权、频道范围和模拟配置。 |
 | [rein-router](../../plugins/rein-router/index.ts) | Routes models through Magpie and applies scoped selection and fallback policy, usage limits, the per-run budget and the restart-resume hold (`before_model_resolve`, `before_agent_run` and `before_tool_call` at priority 100, hold at 300). Owns `developmentChannels` and the router console's `decision.allowPaidJev`. An opt-in (`larkDevelopmentGroup`, off in production) lets one internal Lark group delegate to the `nori-development` sandbox; it adds the development tools to that group's exact tool cap, keeps every other group's cap, and gates only the added tools (#278). It fails closed: one step below each moved gate (109, 199) it refuses cron creation and unverified wildcard Slack turns and keeps participation channels (read from the participation entry) silent, unless the owning gate ran for that same dispatch (`scheduling-fallback.mjs`, `@rein-protocol/router-config/split-presence`). Check channel context and provider billing declarations. | 通过 Magpie 路由模型，按上下文选模与回退，负责用量上限、单次运行预算和重启续跑拦截（`before_model_resolve`、`before_agent_run`、`before_tool_call` 优先级 100，拦截 300）。`developmentChannels` 和 router console 的 `decision.allowPaidJev` 归它所有。可选开启 `larkDevelopmentGroup`（线上未开启），让一个内部 Lark 群委派任务给 `nori-development` 沙箱；只在该群的精确工具上限上追加开发工具，其他群上限不变，hook 只拦追加的工具（#278）。失败关闭：在每个迁出 gate 的下一级（109、199），除非对应 gate 在同一次调度中已经运行，它会拒绝创建 cron 和未经验证的 Slack 通配频道消息，并让参与频道（从参与插件的配置段读取）保持沉默（`scheduling-fallback.mjs`、`@rein-protocol/router-config/split-presence`）。核对频道上下文及供应商计费声明。 |
