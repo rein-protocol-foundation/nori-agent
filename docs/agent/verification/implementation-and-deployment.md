@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
+
 ## R28 · December 18, 2026 (PST) · Pause reply research
 
 Codex backed up OCI settings, schedules and workspace, disabled discovery and synced the static priority entry and pause guidance. One SSH connection timed out before the sync and the next succeeded. Scaffold passed, 117 local tests passed and one Linux permissions test was skipped. Verify the disabled job and default-off guard after deployment. Keep research off until explicit owner authorization.

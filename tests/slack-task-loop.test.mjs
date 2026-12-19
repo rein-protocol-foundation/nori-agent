@@ -512,3 +512,11 @@ test('ineligible Slack spawns keep their parent-only target for native validatio
     assert.equal({ ...params, ...gate?.params }.completionTarget, 'parent', JSON.stringify(extra));
   }
 });
+
+test('development first prompt offers scoped follow-up discovery only with continuation enabled', async () => {
+  for (const continuation of [undefined, { enabled: true }]) {
+    const runtime = createTaskLoop({ config: { ...config, continuation, additionalChannelIds: ['CDEV0001'] }, authorize: async () => true });
+    const dev = await runtime.beforePromptBuild({}, source({ sessionKey: 'agent:main:slack:channel:cdev0001:thread:1.2', chatId: 'CDEV0001' }));
+    assert.equal(dev.prependContext.includes('rein_continuation active'), !!continuation);
+  }
+});
