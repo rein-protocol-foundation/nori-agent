@@ -17,7 +17,7 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
       name: `CMO Nori · ${job.replaceAll('_', ' ')}`,
       declarationKey: `cmo-nori-${job}`,
       agentId: CMO_ID,
-      ...(job !== 'publishing' && installed.has(job) ? {} : { enabled: false }),
+      ...(!['publishing', 'discovery'].includes(job) && installed.has(job) ? {} : { enabled: false }),
       schedule: { kind: 'cron', expr: expression, tz: 'America/Los_Angeles' },
       sessionTarget: 'isolated',
       wakeMode: 'now',
@@ -51,6 +51,7 @@ export async function installCmoCron(config, addJob, channelId) {
     const registered = result.job ?? result;
     if (typeof registered.id !== 'string' || !/^[\w-]{1,128}$/.test(registered.id) ||
         Object.hasOwn(jobs, registered.id) || registered.agentId !== CMO_ID ||
+        (spec.enabled === false && registered.enabled !== false) ||
         registered.declarationKey !== spec.declarationKey || Object.entries(spec.delivery).some(([key, value]) => registered.delivery?.[key] !== value) ||
         registered.sessionTarget !== 'isolated' || registered.payload?.kind !== 'agentTurn') {
       throw new Error('Native cron did not return the expected isolated CMO job.');

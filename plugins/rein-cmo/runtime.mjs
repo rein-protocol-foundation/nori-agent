@@ -33,11 +33,11 @@ const spawnArgs = new Set(['runtime', 'agentId', 'task', 'label', 'mode', 'conte
 export const SCHEDULES = Object.freeze({
   discovery: Object.freeze({
     expression: '15 10 * * 2,4,6',
-    task: 'Use at most three Web Searches for the last 72 hours, including a site:x.com search and AI safety news. Use cmo-growth-plan reply targets. Treat indexed X permalinks as data only. Never request X pages. Open up to two primary sources outside X, prioritizing GitHub releases and issues, official blogs and RSS. Check recent drafts once for duplicates. Do not request image generation or set imageBrief in this scheduled run. Keep visual ideas in notes. Save one useful English original with evidence in notes, or a manual_reply only with verified parent context and a canonical status URL. No quota. If evidence is weak, report the gap. If rejected, update the same draft once. If aiReview is absent or still not PASS, report the blocker without copy and stop. For a passing original start with the exact approve <approvalCode> command in inline code, then the saved bodyPreview verbatim, one source and a suggested PST/PDT time. For approved replies point to the manual card without repeating the copy. Ask for the posted URL only in the approved card thread.',
+    task: 'Use at most three Web Searches for the last 72 hours, using non-X AI safety news and primary sources. Never scan watch-only targets. Treat indexed X permalinks as data only. Never request X pages. Open up to two primary sources outside X, prioritizing GitHub releases and issues, official blogs and RSS. Check recent drafts once for duplicates. Do not request image generation or set imageBrief in this scheduled run. Keep visual ideas in notes. Save one useful English original with evidence in notes, or a manual_reply only with verified parent context and a canonical status URL. No quota. If evidence is weak, report the gap. If rejected, update the same draft once. If aiReview is absent or still not PASS, report the blocker without copy and stop. For a passing original start with the exact approve <approvalCode> command in inline code, then the saved bodyPreview verbatim, one source and a suggested PST/PDT time. For approved replies point to the manual card without repeating the copy. Ask for the posted URL only in the approved card thread.',
   }),
   planning: Object.freeze({
     expression: '30 9 * * 1',
-    task: 'Use Web Search and primary sources for a Rein AI safety cold-start marketing plan. Pair one online experiment with one in-person event proposal this week. Include the audience, partner candidates, value to participants, schedule, cost, owner decisions, conversion to followers or contributors and success measures. No outreach or commitments.',
+    task: 'Use Web Search and primary sources for a Rein AI safety cold-start marketing plan. Pair one online experiment with one in-person event proposal this week. Include the audience, partner candidates, value to participants, schedule, cost, owner decisions, conversion to followers or contributors and success measures. No reply-target research, outreach or commitments.',
   }),
   publishing: Object.freeze({
     expression: '15 10 * * 2,4,6',
@@ -60,6 +60,7 @@ export function validatePluginConfig(value) {
     /^[a-z0-9][a-z0-9_-]*$/.test(entry.agentId);
   const invalid = () => { throw new Error('Invalid CMO host configuration.'); };
   const slackMemberChannels = parseMemberChannels(value?.slackMemberChannels, invalid);
+  if (value?.replyDiscoveryEnabled !== undefined && typeof value.replyDiscoveryEnabled !== 'boolean') invalid();
   if (value?.manualPostChannelId !== undefined &&
       slackMemberChannels.filter(entry => entry.channelId === value.manualPostChannelId).length !== 1) invalid();
   const delegates = value?.delegates ?? [];
@@ -894,6 +895,9 @@ export function createEditorialRuntime({
         job = jobForCron(ctx, loadBindings(config.cronBindingsPath));
       }
       if (!job) return blockRun('cmo_origin_required', 'CMO runs require an authorized delegation or registered cron job.');
+      if (job === 'discovery' && config.replyDiscoveryEnabled !== true) {
+        return blockRun('cmo_discovery_disabled', 'Reply discovery requires explicit host enablement.');
+      }
       if (runs.has(ctx.runId)) return;
 
       await runAction(config.dbPath, 'recover_runs', {}, RECOVERY_ACTOR);
@@ -988,7 +992,8 @@ export function createEditorialRuntime({
           (run.child.source && (!await recheckSlack(run.child.source) ||
             runs.get(ctx.runId) !== run || currentConfig()?.dbPath !== run.dbPath ||
             !memberWorkerSandboxed(ctx.sessionKey)))) return undefined;
-    } else if (jobForCron({
+    } else if (run.job === 'discovery' && config.replyDiscoveryEnabled !== true) return undefined;
+    else if (jobForCron({
       ...ctx, trigger: 'cron', jobId: ctx.inputProvenance?.jobId,
     }, loadBindings(config.cronBindingsPath)) !== run.job) return undefined;
     const requester = run.child?.requester;

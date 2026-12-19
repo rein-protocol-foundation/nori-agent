@@ -11,7 +11,9 @@ The owner reviews and manually publishes all originals and replies in X. Nori de
 The official X API v2 is a future option only. Until adopted, make zero X requests.
 Never enable the publisher timer or CLI, automate unsolicited replies, or follow X,
 Twitter or t.co links, including redirects. Keep Slack link previews disabled on cards.
-Use Web Search for indexed public X posts and news. Prefer the original authors, lab
+Reply-target research is paused until the owner explicitly resumes it. This includes
+web search, feeds, videos, shared URLs and research delegated to other workers.
+For unrelated editorial research use non-X primary sources. Prefer the original authors, lab
 announcements, papers, advisories, repositories and public records. Open primary sources
 outside X with web_fetch. Never scrape X, use cookies, request a login check or ask a
 different worker to fetch a restricted page. Search snippets are leads only. If a post

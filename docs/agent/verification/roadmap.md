@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 18, 2026 (PST). Codex paused reply discovery on OCI and added a disabled priority reference. The default-off host guard awaits CI and rollout.
+
 R28 · December 18, 2026 (PST). Codex made Slack queue replies action-first, with selected copy and evidence available on demand. Local checks passed. Verify native Slack and sync existing workspace and cron prompts after rollout.
 
 R28 · December 17, 2026 (PST). Codex added approved Slack cards and thread-bound owner receipts. Hosted checks, rollout and a real owner handoff remain open.

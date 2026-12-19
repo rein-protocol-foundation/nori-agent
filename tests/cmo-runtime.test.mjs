@@ -149,7 +149,29 @@ test('installer preserves native declaration identity, delivery restrictions and
     assert.deepEqual(request.payload.toolsAllow, ['cmo-nori-planning', 'cmo-nori-discovery'].includes(request.declarationKey) ?
       [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch'] : [EDITORIAL_TOOL, 'read']);
   }
-  assert.ok(cron.requests.slice(5).every(request => request.declarationKey === 'cmo-nori-publishing' ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
+  assert.ok(cron.requests.slice(5).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
+});
+
+test('disabled reply discovery blocks forced cron runs before queue access and requires explicit opt-in', async t => {
+  const settings = fixture(t);
+  assert.throws(() => hostConfig({ ...settings, replyDiscoveryEnabled: 'true' }), /Invalid CMO/);
+  const config = hostConfig(settings);
+  const bindings = await installCmoCron(config, cronRegistrar().add);
+  const [jobId] = Object.entries(bindings).find(([, job]) => job === 'discovery');
+  const { hooks, tools } = register(config);
+  const sessionKey = 'agent:cmo-nori:cron:' + jobId;
+  const ctx = { agentId: CMO_ID, runId: 'forced', jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
+    inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+  const plugin = config.plugins.entries[PLUGIN_ID].config;
+  for (const value of [undefined, false]) {
+    plugin.replyDiscoveryEnabled = value;
+    assert.equal((await hooks.get('before_agent_run')({}, ctx)).reason, 'cmo_discovery_disabled');
+    assert.equal(readStatus(settings.dbPath).runs.length, 0);
+  }
+  plugin.replyDiscoveryEnabled = true;
+  assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
+  plugin.replyDiscoveryEnabled = false;
+  await assert.rejects(tools.get(EDITORIAL_TOOL).create(ctx).execute('status', { action: 'status' }), /authority/);
 });
 
 test('delegated runtime only serves a matching host receipt and records actual SQLite usage and timing', async t => {
@@ -1104,6 +1126,7 @@ test('operator selects a private Codex endpoint without provider fallback or ext
 
 test('discovery saves the isolated Qwen rewrite with Codex art enabled and rejects changed parent evidence', async t => {
   const settings = fixture(t);
+  settings.replyDiscoveryEnabled = true;
   settings.reviewModel = 'qwen3.8-flash';
   settings.reviewProviderStore = settings.workspace + '.json';
   settings.codexImageSocket = '/private/art.sock';
@@ -1203,7 +1226,9 @@ test('marketing reports route only to an explicitly configured channel with web 
     assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning'].includes(key));
     assert.match(job.payload.message, /Only the owner posts manually/);
     assert.match(job.payload.message, /你需要做.*无需操作.*Nori 已完成/);
+    assert.doesNotMatch(JSON.stringify(job), /dwarkesh|site:x\.com/i);
     if (key === 'discovery') {
+      assert.equal(job.enabled, false);
       assert.equal(job.payload.timeoutSeconds, 480);
       assert.match(job.payload.message, /update the same draft once/);
       assert.match(job.payload.message, /approve <approvalCode>/);
