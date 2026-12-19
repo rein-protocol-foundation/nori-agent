@@ -228,4 +228,4 @@ python3 scripts/news.py publish-translation --config /absolute/private/config.js
 
 用 `python3 scripts/news.py preview-posters --snapshot 快照 --draft 双语稿 --output-dir 预览目录` 在发布前试排。确认 feature 为 true 且 itemId 与头条一致。超过版面时精简字段，图表校验失败时核对来源或移除可选图表。用相邻的 `xiaohongshu-note/scripts/poster.py` 和本地 Pillow、Noto CJK 生成 1800 × 3600 长图，30 秒超时。禁止下载依赖、启动浏览器、另行发图。
 
-日报 publish --send 在两端文字成功后向 posters.platform 对应的既有频道发送中文、英文各一张。空刊、周报、旧刊英文补发和早于 startDate 的日报跳过。requireFeature 为 true 时缺少长稿会报告海报未完成。图片位于 posters.mediaDirectory/ai-news/版次。检查独立的 posters.status 与 stateDirectory/posters/版次/delivery.json。原版次续发复用所有材料，禁止更改已绑定的稿件。已发送项仅回读，intent 或 uncertain 须先对账。保留两个账本。
+日报 publish --send 在两端文字成功后向 posters.platform 和 posters.additional 中已生效的每个频道发送中文、英文各一张。Slack、Discord 回读图片，Lark 核对两条原生媒体回执。按平台报告成功或失败。空刊、周报、旧刊英文补发和早于 startDate 的日报跳过。requireFeature 为 true 时缺少长稿会报告海报未完成。图片位于 posters.mediaDirectory/ai-news/版次。检查独立的 posters.status 与 stateDirectory/posters/版次/delivery.json。原版次续发复用所有材料，禁止更改已绑定的稿件。新增平台的账本为同目录下的平台名.json。已发送项仅核验，intent 或 uncertain 须先对账。保留所有账本。

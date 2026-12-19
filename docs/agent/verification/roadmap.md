@@ -718,3 +718,5 @@ SA-M1 / Slack completion delivery · 2026-11-27. Original-thread routing passed 
 SA-M2 / 2026-11-29 · Codex verified receipt-gated terminal text reports for managed Slack continuations across a Gateway restart. Production deployment and real Slack acceptance remain pending. [Delivery contract](../reference/task-continuation.md#receipt-gated-slack-reports--2026-11-29)
 
 Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and role defaults passed 50 local tests and scaffold. Pending CI, managed workspace refresh and seven live writing scenarios.
+
+- 2026-12-19 PST · NORI-AI-NEWS · Codex · Daily posters verified on Slack and Discord. Lark awaits upload permission and live media receipts.

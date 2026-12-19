@@ -16,6 +16,6 @@
 6. 正文使用纯文本，不写 Markdown、HTML、频道提及、URL 或换行。标题、时间、原文按钮由脚本生成。不得输出“第 1/3 页”、page、part 或类似消息分段计数。发行时间采用简洁本地格式，如“11 月 16 日 9:00 PST”/“Nov 16, 9:00 AM PST”，不追加技术性的窗口说明。
 7. 执行 preview --snapshot 该版snapshot.json --draft 该版draft.json --output-dir 该版preview，检查两种语言每条均有简介、评论、原文，新闻对应一致、事实一致、编号连续、无重复。验证失败只修稿，最多两次；英文消息过长时压缩措辞，不丢掉评论或链接。仍失败则停止并报告。
 8. 非空日报且配置启用长图时，必须按技能“日报海报”一节在本期 draft.json 旁写 poster.json。对头条深挖三个不同角度，核实所有细节，同一 ID 中英各一张。执行 preview-posters --snapshot 该版snapshot.json --draft 该版draft.json --output-dir 该版preview/posters，确认 feature 为 true、itemId 等于头条 ID 且两张图已生成。修正格式或长度，缺少可比数字就省略对应图表。不要启动浏览器。海报异常仍按时投递文字。
-9. 执行 publish --config 配置 --snapshot 该版snapshot.json --draft 该版draft.json --send。发送器先完成两端双语文字，再投递头条中文、英文海报至指定平台。只用该发送器外发，不另发总结。检查文字 status 和独立的 posters.status。海报只有 sent 才算两张均回读成功。若海报稿有误且尚未生成海报账本，可只修 poster.json 后按原版次预览并续发。已有 intent 或 uncertain 停止并报告，禁止重发。
+9. 执行 publish --config 配置 --snapshot 该版snapshot.json --draft 该版draft.json --send。发送器先完成两端双语文字，再投递头条中文、英文海报至每个已生效的平台。只用该发送器外发，不另发总结。检查文字 status 和独立的 posters.status。海报只有 sent 才算各平台双图均核验成功（Slack、Discord 回读，Lark 核对媒体回执）。若海报稿有误且尚未生成海报账本，可只修 poster.json 后按原版次预览并续发。已有 intent 或 uncertain 停止并报告，禁止重发。
 
-最终返回版次、事件数量、两端中英文字投递结果及账本路径。启用海报时列出头条 ID、选题依据和双图回执或失败原因。没有回执不能声称已发送。
+最终返回版次、事件数量、两端中英文字投递结果及账本路径。启用海报时列出头条 ID、选题依据和各平台双图回执或失败原因。没有回执不能声称已发送。
