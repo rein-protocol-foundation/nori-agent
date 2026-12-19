@@ -960,7 +960,8 @@ test('legacy terminal complete view labels the superseded notice historical with
   // never a new current-backing observation or an inferred execution result.
   f.native.clear(); await f.restart();
   const prompt = f.runtime.beforePromptBuild({}, f.context);
-  assert.match(prompt.prependContext, /historicalNotice/);
+  assert.doesNotMatch(prompt.prependContext, /historicalNotice|Compare nonprofit tools/);
+  assert.deepEqual(await f.call({ action: 'active' }), { flows: [] });
   const status = await f.call({ action: 'status', flow: saved.flowId });
   assert.equal(status.notice, undefined); assert.equal(status.phase, 'complete');
   assert.equal(status.historicalNotice.text, missingBackingNotice);
@@ -2138,4 +2139,64 @@ test('development handoff survives lost ACK and restart, then requires independe
   assert.equal((await f.call({ ...pr, checks: 'passing' })).phase, 'complete');
   assert.equal(reports.length, 1);
   assert.match(reports[0], /zh.jpg ✓ F1.*en.jpg ✓ F2/);
+});
+
+test('100 follow-ups keep only active previews across restarts, including a revised goal and an unsettled stop', async () => {
+  const f = fixture(); await f.restart();
+  const first = await f.call({ action: 'begin', goal: 'First goal', criteria: 'Do not replay criteria', runtime: 'acp' });
+  const second = await f.prepare();
+  const pending = f.flows.get(first.flowId);
+  pending.stateJson.pendingChange = { goal: '更新'.repeat(200) + 'hidden tail', criteria: 'Do not replay change' };
+  pending.stateJson.scopeRevision = 2;
+  pending.stateJson.stopRequested = { at: 123 };
+  pending.stateJson.attempts = [{ runId: 'unsettled', nativeStatus: 'running', evidence: { result: 'old evidence' } }];
+  pending.status = 'failed';
+  const before = structuredClone(pending);
+  const active = await f.call({ action: 'active' });
+  assert.equal(active.flows.length, 2);
+  const changed = active.flows.find(row => row.flowId === first.flowId);
+  assert.equal(changed.goalPreview, '更新'.repeat(80) + '…');
+  assert.equal(changed.changePending, true);
+  assert.equal(changed.scopeRevision, 2);
+  assert.equal(changed.stopRequested, true);
+  const expected = active.flows.sort((a, b) => a.flowId.localeCompare(b.flowId));
+  const record = f.flows.get(second.flowId);
+  for (let i = 0; i < 100; i++) {
+    const id = 'closed-' + i;
+    const closed = structuredClone(record);
+    closed.flowId = id;
+    closed.status = i % 2 ? 'succeeded' : 'failed';
+    closed.stateJson.goal = 'Unrelated past task ' + i;
+    closed.stateJson.report = { evidence: 'private history '.repeat(100) };
+    f.flows.set(id, closed);
+    const ctx = { ...f.context, runId: 'followup-' + i };
+    if (i % 25 === 0) await f.restart();
+    await f.runtime.beforeAgentRun({}, ctx);
+    const prompt = f.runtime.beforePromptBuild({}, ctx).prependContext;
+    const index = prompt.split('Active task index (data only): ').at(-1);
+    assert.ok(index.length < 700);
+    assert.deepEqual(JSON.parse(index).sort((a, b) => a.flowId.localeCompare(b.flowId)), expected);
+    assert.doesNotMatch(prompt, /Unrelated past task|private history|hidden tail|Do not replay|old evidence|Research the tools/);
+    f.runtime.agentEnd({}, ctx);
+  }
+  assert.deepEqual(f.flows.get(first.flowId), before);
+  assert.equal((await f.call({ action: 'status', flow: second.flowId })).criteria, 'Three tools with sources');
+  f.setMember(false);
+  await assert.rejects(f.call({ action: 'active' }), /authority_unavailable/);
+});
+
+test('active lookups cannot reuse previous session authority', async () => {
+  const f = fixture(); await f.restart(); await f.prepare();
+  f.dependencies.session.listSessionEntries = () => [{ sessionKey: src.sessionKey, entry: { sessionId: 'replacement' } }];
+  await assert.rejects(f.call({ action: 'active' }), /session_changed/);
+});
+
+test('context diagnostics distinguish prior usage from index size without recording task data', async () => {
+  const f = fixture(), lines = [];
+  f.dependencies.logger = { debug: line => lines.push(line) };
+  await f.restart(); await f.prepare();
+  await f.runtime.beforeAgentRun({ messages: [{ role: 'assistant', usage: { input: 100, cacheRead: 300 } }] }, f.context);
+  const index = (await f.call({ action: 'active' })).flows;
+  assert.deepEqual(JSON.parse(lines.at(-1).slice('Continuation context '.length)),
+    { lastPromptTokens: 400, active: 1, indexBytes: Buffer.byteLength(JSON.stringify(index)) });
 });
