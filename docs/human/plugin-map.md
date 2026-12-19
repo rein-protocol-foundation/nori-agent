@@ -4,9 +4,9 @@
 
 📍 **Trace a feature / 追踪一个功能**
 
-1. Find the package below and open its entry point. / 在下表找到对应的包并打开入口。
-2. Follow `register` to the tool, hook or service. Check its configuration in `openclaw.plugin.json`. / 从 `register` 追踪到工具、钩子或服务，核对清单中的配置。
-3. Check callers and tests before changing a contract. Shared libraries live in `packages/`; plugins use them by package name and never import another plugin's files or read its configuration entry (`scripts/plugin-boundaries.mjs`, run by `pnpm check`). Slack and Discord use the native OpenClaw channel plugins. / 修改接口前检查调用方和测试。共享库在 `packages/` 下；插件按包名引用，不直接 import 其他插件的文件，也不读取其他插件的配置段（`pnpm check` 运行 `scripts/plugin-boundaries.mjs` 检查）。Slack 和 Discord 使用 OpenClaw 原生渠道插件。
+Follow each entry point to its tools, hooks or services. Check the manifest, callers and tests before changing contracts. Plugins use shared packages by name and never import another plugin or read its configuration. Slack and Discord use native OpenClaw plugins.
+
+从入口追踪工具、钩子或服务。修改契约前核对清单、调用方和测试。共享库按包名引用，禁止跨插件导入或读取其他插件配置。Slack 和 Discord 使用原生插件。
 
 | Package / 代码入口 | Responsibility and review boundary | 职责与审查重点 |
 | --- | --- | --- |
