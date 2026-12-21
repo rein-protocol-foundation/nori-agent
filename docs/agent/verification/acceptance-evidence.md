@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+R28 · December 20, 2026 (PST). Codex verified isolated Firecrawl results, target freshness and deduplication, rejected revisions, no-result completion, one Slack owner mention, manual receipts and unchanged originals with synthetic inputs. No live X requests or Slack test deliveries. Production acceptance pending.
+
 SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
 
 ## R28 · December 19, 2026 (PST) · Direct manual cards

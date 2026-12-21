@@ -162,3 +162,30 @@ test('a lost original card acknowledgement stays unconfirmed and is not sent aga
   assert.equal(attempts, 1);
   assert.equal(act('get_draft', { draftId: edition.id }).manualCard, 'unconfirmed');
 });
+
+test('discovery mentions only the verified owner, keeps text inert and accepts a manual receipt once', async t => {
+  const { act, calls, cards, inbound } = fixture(t);
+  const id = '12345';
+  const sourceUrl = 'https://x.com/example/status/' + id;
+  act('start_run', { runId: 'search', job: 'discovery' });
+  const actor = { role: 'cmo', id: 'cmo-nori', origin: { runId: 'search' },
+    discovery: { posts: new Map([[sourceUrl, { id, evidence: 'Indexed evidence', expiresAt: '2026-12-08T18:00:00.000Z' }]]) } };
+  const draft = act('create_draft', { ...post, kind: 'manual_reply', sourceUrl, notes: '相关话题 <@UOTHER1>' }, actor);
+  await cards().deliver();
+  assert.equal(calls.length, 0);
+  review(act, draft);
+  await cards().deliver();
+  await cards().deliver();
+  assert.equal(calls.length, 1);
+  const card = calls[0][1];
+  assert.match(card.text, /^<@UOWNER1>/);
+  assert.equal(card.blocks[0].text.type, 'mrkdwn');
+  assert.ok(card.blocks[0].text.text.includes('<' + sourceUrl + '|@example'));
+  assert.match(card.blocks[0].text.text, /^<@UOWNER1>/);
+  assert.ok(card.blocks.slice(1).every(b => b.text.type === 'plain_text'));
+  assert.equal(card.blocks[2].text.text, post.body);
+  assert.equal(card.unfurl_links, false);
+  assert.equal(card.unfurl_media, false);
+  assert.equal(await inbound(url, 'UOTHER1'), undefined);
+  assert.match((await inbound(url)).text, /已发布/);
+});

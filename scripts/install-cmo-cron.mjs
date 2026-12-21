@@ -7,7 +7,7 @@ import {
   CMO_ID, CMO_TOOLS, FIRECRAWL_TOOLS, SEARCH_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SCHEDULES, readCronBindings, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
-const reports = new Set(['planning', 'discovery', 'weekly_review']);
+const reports = new Set(['planning', 'weekly_review']);
 
 export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) {
   const installed = new Set(Object.values(previous));
@@ -23,10 +23,11 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
       wakeMode: 'now',
       payload: {
         kind: 'agentTurn',
-        message: job === 'originals'
-          ? `Editorial job: originals. ${task} Use the CMO editorial tool. Only the owner posts manually. Never access X or contact anyone. Return NO_REPLY.`
+        message: ['originals', 'discovery'].includes(job)
+          ? `Editorial job: ${job}. ${task} Use the CMO editorial tool. Only the owner posts manually. Never access X or contact anyone. Return NO_REPLY.`
           : `Editorial job: ${job}. ${task} Use the CMO editorial tool. For Slack, start with "*你需要做*  " plus the exact next action or "无需操作". Second line "*Nori 已完成*  " plus the result. Use fewer than 120 Chinese characters outside copy and links. Keep planning and weekly decisions to three short bullets total. No alternative drafts, editorial notes, process logs, credits, invented next steps, private IDs or credentials. Never call suggested times a publishing queue. Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners. The host delivers reviewed cards. No approval command or duplicate copy. Only ask for a URL in the manual card thread.`,
-        toolsAllow: ['planning', 'discovery', 'originals'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
+        toolsAllow: job === 'discovery' ? [EDITORIAL_TOOL, 'read', SEARCH_TOOL] :
+          ['planning', 'originals'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: ['originals', 'discovery'].includes(job) ? 480 : 300,
       },
       delivery: reports.has(job) && destination ? {

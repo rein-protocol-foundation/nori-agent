@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+R28 · December 20, 2026 (PST). Codex limited discovery to indexed replies, with per-run evidence and a manual Slack handoff. Fixed a repeated skill reference. Ten CLI fixtures initially failed on spaces in the interpreter path. Running the same Node 24.16.0 binary from a space-free path yielded 116 passes and one Linux-only skip. Scaffold passed. After native CI and deployment, back up private settings and prompts, replace the old discovery news instructions, update the existing job, enable only reply discovery and verify the schedule. Keep publishing off.
+
 SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
 
 ## R28 · December 19, 2026 (PST) · Direct manual cards

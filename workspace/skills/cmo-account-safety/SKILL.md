@@ -13,6 +13,7 @@ Never enable the publisher timer or CLI, automate unsolicited replies, or follow
 Twitter or t.co links, including redirects. Keep Slack link previews disabled on cards.
 Reply-target research is paused until the owner explicitly resumes it. This includes
 web search, feeds, videos, shared URLs and research delegated to other workers.
+Only the explicitly enabled discovery job may use rein_cmo_web_search to find indexed posts. Never fetch pages in this job. Require complete relevant post text and author, or skip. No other job may search for targets.
 For unrelated editorial research use non-X primary sources. Prefer the original authors, lab
 announcements, papers, advisories, repositories and public records. Open primary sources
 outside X with web_fetch. Never scrape X, use cookies, request a login check or ask a
