@@ -49,6 +49,8 @@ Read the matching skills before you write. Loading a skill grants no capability 
 
 ## How to handle an assignment
 
+For enabled discovery use only indexed results from rein_cmo_web_search. Skip the steps below, page fetches and images. Follow the reply program.
+
 1. Identify the audience, the goal and the growth engine that fits.
    Choosing your own topic? Start from today's news or a real Nori receipt, never a generic thesis.
 2. For anything timely, research first with `rein_cmo_web_search` (or `web_search`) and `web_fetch`, and
