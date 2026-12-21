@@ -1443,7 +1443,7 @@ test('weekly review thread keeps the subscriber draft through attempted social l
   context.sessionKey = source.sessionKey;
   withStore(settings.dbPath, false, db => db.exec("CREATE TABLE weekly_reviews(ts TEXT); INSERT INTO weekly_reviews VALUES ('123.456')"));
   await hooks.get('before_agent_run')({}, source);
-  assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /Subject:.*Hi everyone,.*Nori alone.*fresh admin approval/);
+  assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /Subject:.*Hi everyone,.*Nori alone.*fresh admin approval.*审批通过.*No separate card/);
   assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /subscriber email/);
   const queue = tools.get(SUPERVISOR_TOOL).create(context);
   for (const section of ['weekly', 'drafts']) {

@@ -62,3 +62,15 @@ test('render the mailing date and the reviewed program link, rejecting other des
   assert.equal(parseLetter(message.replace(scienceProgram, scienceProgram + '?redirect=elsewhere')), undefined);
   assert.equal(parseLetter(message.replace(scienceProgram, scienceProgram + '|other label')), undefined);
 });
+
+test('only a standalone human decision in the matching thread is actionable', async () => {
+  const action = { ...owner, ts: '14.000001', text: '审批通过' };
+  for (const extra of [{ text: '审批通过？' }, { text: '我回复审批通过可以吗' }, { text: '审批通过\n再修改' },
+    { text: '> 审批通过' }, { edited: { ts: '15.000001' } }, { subtype: 'thread_broadcast' },
+    { attachments: [{}] }, { files: [{}] }, { user: 'UOTHER' }, { bot_id: 'B1' },
+    { blocks: [{ type: 'rich_text', elements: [{ type: 'rich_text_quote' }] }] }]) {
+    const actions = [];
+    await readProposal(async () => ({ messages: [root, owner, reply, { ...action, ...extra }] }), roots, 'UBOT', 'UADMIN', actions);
+    assert.deepEqual(actions, []);
+  }
+});

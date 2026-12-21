@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { audit, requireValue, transaction, withStore } from '../plugins/rein-cmo/state.mjs';
 import { latestUpdate, previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { communityMembers, resendOptOuts, unsubscribeUrl } from './lib/weekly-members.mjs';
-import { persistEdit, reviewedDraft, reviewRoots } from './lib/weekly-revisions.mjs';
+import { persistEdit, replyDecision, reviewedDraft, reviewRoots } from './lib/weekly-revisions.mjs';
 import { issueDate, weeklyHtml } from './lib/weekly-layout.mjs';
 import { slackReview } from './lib/weekly-slack.mjs';
 
@@ -67,13 +67,14 @@ export async function weeklyEmail(options) {
   if (mode === 'preview') return snapshot;
   requireValue(['review', 'check', 'tick'].includes(mode), 'weekly_send_blocked');
   // Read every card for this run BEFORE selecting a digest, including replaced
-  // templates. A reply is only a proposal and cannot approve a previous card.
-  const inspect = async record => {
+  // templates. Decisions are read separately and never stored as letter content.
+  const actions = [];
+  const inspect = async (record, replies) => {
     const roots = store(false, db => reviewRoots(db, record));
-    return roots.length ? slack.revision(roots) : undefined;
+    return roots.length ? slack.revision(roots, replies) : undefined;
   };
   if (!snapshot.paused && !snapshot.record.claim && snapshot.record.outcome === 'success') {
-    const proposal = await inspect(snapshot.record);
+    const proposal = await inspect(snapshot.record, actions);
     if (hash(proposal ?? null) !== hash(snapshot.record.edit ?? null)) {
       snapshot = store(true, db => {
         requireValue(hash(read(db)) === hash(snapshot) && previousWeek(clock()).start === week, 'weekly_edition_changed');
@@ -93,17 +94,13 @@ export async function weeklyEmail(options) {
   const excluded = await resendOptOuts(options.unsubscribeKey, options.fetchImpl);
   const recipients = (await members.list()).filter(email => !excluded.has(email));
   requireValue(recipients.length > 0, 'weekly_no_subscribers');
-  const digest = hash([snapshot, recipients, slack.scope]);
-  const lines = record.edit ? [
-    `周报修订版 · ${copy.subject}\n日期按实际发送日填写（洛杉矶时间）\n发件人 ${from}\n收件人 ${recipients.length} 位。此前审批卡已失效。请只在本卡用 ✅ 批准或 ❌ 拒绝，24 小时内有效。`,
-    'Hi everyone,\n\n' + record.body + '\n\nNori',
-    footer,
-    '仅供审核 · 模板示例 https://www.rein-protocol.org/admin/email-templates#weekly-updates',
-    '仅供审核 · 参考资料，不随邮件发送',
-    ...record.items.map(item => item.title + '\n' + item.sourceUrl),
-    '本期编号 ' + digest.slice(0, 16),
-  ] : [
-    `周报审批 · ${copy.subject}\n日期按实际发送日填写（洛杉矶时间）\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
+  const digest = hash(['thread-approval-v1', snapshot, recipients, slack.scope]);
+  // The initial post establishes who will receive the newsletter and which
+  // template will wrap it. Plain text edits can then be approved immediately.
+  const scope = hash([record.runId, recipients, slack.scope, from, footer,
+    weeklyHtml({ edit: { letter: { subject: '', body: '' } } }, null)]);
+  const lines = record.edit ? [] : [
+    `周报审批 · ${copy.subject}\n日期按实际发送日填写（洛杉矶时间）\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。指定管理员请在本线程单独回复「审批通过」或「拒绝发送」。未改稿时也可用 ✅ 或 ❌。24 小时内有效。`,
     ...reviewCopy(record),
     'Warmly,\nCMO Nori\nRein Protocol Foundation\n' + footer,
     '仅供审核 · 基金会模板示例（非本期正文）\nhttps://www.rein-protocol.org/admin/email-templates#weekly-updates',
@@ -122,26 +119,50 @@ export async function weeklyEmail(options) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS weekly_deliveries (
       digest TEXT NOT NULL, recipient TEXT NOT NULL, providerId TEXT UNIQUE, PRIMARY KEY(digest, recipient)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS weekly_review_context (
+      digest TEXT PRIMARY KEY REFERENCES weekly_reviews(digest), runId TEXT NOT NULL,
+      scope TEXT NOT NULL, thread TEXT, afterTs TEXT
     ) STRICT;`);
+    const latest = db.prepare('SELECT * FROM weekly_review_context WHERE runId=? ORDER BY rowid DESC LIMIT 1').get(record.runId);
     const old = db.prepare('SELECT * FROM weekly_reviews WHERE digest=?').get(digest);
-    if (old) return old;
+    if (old) {
+      requireValue(latest?.digest === digest, 'weekly_review_superseded');
+      return { ...old, ...latest };
+    }
     requireValue(mode !== 'check', 'weekly_review_required');
-    db.prepare('INSERT INTO weekly_reviews(digest,created) VALUES (?,?)').run(digest, now.getTime());
+    const edit = record.edit;
+    const thread = edit?.thread ?? null;
+    // The revision itself is the review surface. A changed audience/template
+    // or a legacy thread needs a single inline notice to establish the scope.
+    const afterTs = edit && latest?.thread === thread && latest.scope === scope && latest.afterTs
+      ? edit.reply : null;
+    const created = edit ? Math.floor(Number(edit.reply) * 1000) : now.getTime();
+    db.prepare('INSERT INTO weekly_reviews(digest,created) VALUES (?,?)').run(digest, created);
+    db.prepare('INSERT INTO weekly_review_context VALUES (?,?,?,?,?)').run(digest, record.runId, scope, thread, afterTs);
+    if (afterTs) return { thread, afterTs, created };
   });
   if (!review) {
-    const ts = await slack.post(lines);
+    const ts = record.edit ? await slack.notice(record.edit.thread, copy.subject, recipients.length) : await slack.post(lines);
     store(true, db => {
       current(db);
-      db.prepare('UPDATE weekly_reviews SET ts=? WHERE digest=?').run(ts, digest);
+      // Only top-level Slack messages are roots for conversations.replies.
+      if (!record.edit) db.prepare('UPDATE weekly_reviews SET ts=? WHERE digest=?').run(ts, digest);
+      db.prepare('UPDATE weekly_review_context SET thread=?, afterTs=? WHERE digest=?')
+        .run(record.edit?.thread ?? ts, ts, digest);
     });
     return { status: 'pending', count: recipients.length };
   }
   if (review.rejected) return { status: 'rejected' };
-  const valid = () => requireValue(review.ts && clock().getTime() - review.created < 86400000 &&
+  const valid = () => requireValue(review.thread && review.afterTs && clock().getTime() - review.created < 86400000 &&
     previousWeek(clock()).start === week, 'weekly_review_expired_or_unconfirmed');
   valid();
   if (mode === 'review') return { status: 'pending' };
-  const decision = await slack.decision(review.ts, lines);
+  const draft = record.edit?.reply ?? review.thread;
+  const reply = replyDecision(actions, review, draft);
+  // Only the original, unchanged top-level post can be approved by reaction.
+  const reaction = record.edit ? 'pending' : await slack.decision(review.thread, lines);
+  const decision = reaction === 'rejected' ? reaction : reply?.decision ?? reaction;
   if (decision === 'rejected') {
     store(true, db => db.prepare('UPDATE weekly_reviews SET rejected=1 WHERE digest=?').run(digest));
     return { status: 'rejected' };
@@ -153,17 +174,22 @@ export async function weeklyEmail(options) {
     { redirect: 'error', signal: AbortSignal.timeout(10000) });
   requireValue(probe.ok && (await probe.text()).includes('name="confirm" value="yes"'), 'weekly_unsubscribe_unavailable');
   // A new edit may have arrived while checking the reaction or unsubscribe page.
-  requireValue(hash((await inspect(record)) ?? null) === hash(record.edit ?? null), 'weekly_edition_changed');
+  const fresh = [];
+  requireValue(hash((await inspect(record, fresh)) ?? null) === hash(record.edit ?? null) &&
+    hash(replyDecision(fresh, review, draft) ?? null) === hash(reply ?? null), 'weekly_edition_changed');
+  if (!record.edit) requireValue(await slack.decision(review.thread, lines) === reaction, 'weekly_edition_changed');
   const sentAt = clock();
   const datedCopy = { ...copy, html: copy.html.replace('{{issueDate}}', issueDate(sentAt)) };
   const actor = 'slack:' + slack.scope.approver;
   store(true, db => {
     current(db);
     valid();
+    requireValue(db.prepare('SELECT digest FROM weekly_review_context WHERE runId=? ORDER BY rowid DESC LIMIT 1')
+      .get(record.runId)?.digest === digest, 'weekly_review_superseded');
     requireValue(db.prepare('SELECT rejected FROM weekly_reviews WHERE digest=?').get(digest).rejected === 0, 'weekly_rejected');
     db.prepare('INSERT INTO weekly_broadcasts VALUES (?,?,?,?,?,NULL)')
       .run(week, record.runId, digest, actor, sentAt.toISOString());
-    audit(db, 'claim_weekly_broadcast', actor, clock().toISOString(), 'Approved on Slack ' + review.ts, record.runId);
+    audit(db, 'claim_weekly_broadcast', actor, clock().toISOString(), 'Approved on Slack ' + (reply?.ts ?? review.thread) + ' for ' + draft, record.runId);
   });
   let accepted = 0;
   for (const email of recipients) {
@@ -185,7 +211,7 @@ export async function weeklyEmail(options) {
   store(true, db => audit(db, 'finish_weekly_broadcast', actor, clock().toISOString(),
     'Resend accepted ' + accepted + ', skipped ' + (recipients.length - accepted), record.runId));
   const result = { accepted, skipped: recipients.length - accepted, deliveryVerified: false };
-  if (slack.report) await slack.report(review.ts, result);
+  if (slack.report) await slack.report(review.thread, result);
   return result;
 }
 

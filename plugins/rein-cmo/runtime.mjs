@@ -697,7 +697,8 @@ export function createEditorialRuntime({
     'Use at most 2500 characters of plain English prose. No postscript, PR list, formatting, new links or contact details. Preserve previously approved program and repository links in the draft when relevant. ' +
     'Describe last week in the past tense. Close with this week’s concrete plans if the owner provided them. ' +
     'Keep the author’s voice, cover meaningful changes beyond X and distinguish Nori operations from CMO work. ' +
-    'Use the review card and feedback. Do not use social or delegation tools. The host saves eligible replies and posts a separate card for fresh admin approval. ' +
+    'Use the review card and feedback. Do not use social or delegation tools. The host saves eligible replies for fresh admin approval in this same thread. ' +
+    'The designated admin can reply 审批通过 or 拒绝发送 directly. No separate card. For either command return NO_REPLY and let the host verify it. ' +
     'Never claim that a chat reply was saved, approved or sent.';
 
   function inputPrompt(_event, ctx) {

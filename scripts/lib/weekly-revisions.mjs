@@ -58,7 +58,31 @@ export function persistEdit(db, record, proposal, now) {
     now, 'Weekly review thread ' + proposal.thread, record.runId);
 }
 
-export async function readProposal(api, roots, user, approver) {
+// Authorization must be a standalone human message. Do not interpret quoted
+// blocks, edits, file captions, command examples or a bot's paraphrase.
+function replyAction(message) {
+  if (message.edited || message.subtype || message.files?.length || message.attachments?.length ||
+      message.app_id || message.bot_profile || typeof message.text !== 'string') return;
+  const text = message.text.trim();
+  if (message.blocks?.length) {
+    const [block] = message.blocks;
+    const section = block.elements?.[0];
+    if (message.blocks.length !== 1 || block.type !== 'rich_text' || block.elements?.length !== 1 ||
+        section?.type !== 'rich_text_section' || !section.elements?.length ||
+        !section.elements.every(e => e.type === 'text' && !e.style?.code && !e.style?.strike) ||
+        section.elements.map(e => e.text).join('').trim() !== text) return;
+  }
+  if (/^(审批通过|批准发送)[。！!]?$/.test(text)) return 'approved';
+  if (/^(拒绝发送|审批不通过)[。！!]?$/.test(text)) return 'rejected';
+}
+
+export function replyDecision(actions, review, draft) {
+  const matches = actions.filter(a => a.thread === review.thread && a.draft === draft &&
+    Number(a.ts) > Number(review.afterTs));
+  return matches.find(a => a.decision === 'rejected') ?? matches.at(-1);
+}
+
+export async function readProposal(api, roots, user, approver, actions = []) {
   let newest;
   for (const { ts, digest } of roots) {
     let cursor, root, proposal, last = Number(ts);
@@ -77,6 +101,11 @@ export async function readProposal(api, roots, user, approver) {
           Number(message.ts) > last, 'weekly_thread_unavailable');
         last = Number(message.ts);
         if (message.user === approver && !message.bot_id) {
+          const decision = replyAction(message);
+          if (decision) {
+            actions.push({ thread: ts, draft: proposal ? proposal.reply : ts, ts: message.ts, decision });
+            continue;
+          }
           const request = message.edited?.ts ?? message.ts;
           requireValue(/^\d+\.\d+$/.test(request) && Number(request) >= last, 'weekly_thread_unavailable');
           if (!proposal || Number(request) > Number(proposal.request)) proposal = { owner: approver, thread: ts, request };
