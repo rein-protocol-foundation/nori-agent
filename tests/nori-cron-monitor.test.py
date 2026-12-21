@@ -27,6 +27,38 @@ class MonitorTests(unittest.TestCase):
         monitor.advance(state, 'slack', [('d', 'job', 'error', 104, 'test')])
         self.assertEqual(len(state['outbox']), 3)
 
+    def test_matching_native_alert_preserves_recovery_and_falls_back_on_uncertainty(self):
+        start = 1797872400008
+        end = start + 300000
+        text = ('定时任务失败\n开始时间：12/21 GMT-8 09:00\n<' + monitor.automation_url(JOB)
+                + '|查看运行记录>\n来源：Cron 调度器')
+        message = {'user': 'bot', 'text': text}
+        self.assertTrue(monitor.matches_native(message, 'bot', JOB, start))
+        self.assertFalse(monitor.matches_native(message, 'other', JOB, start))
+        self.assertFalse(monitor.matches_native(message, 'bot', JOB, start + 60000))
+        self.assertFalse(monitor.matches_native(dict(message, edited=True), 'bot', JOB, start))
+        message['text'] = text.replace(monitor.automation_url(JOB), monitor.automation_url(JOB, start))
+        self.assertTrue(monitor.matches_native(message, 'bot', JOB, start))
+        self.assertFalse(monitor.matches_native(message, 'bot', JOB, start + 1))
+        rows = [('r', JOB, 'error', end, 'fixture', start), ('a', JOB, 'ok', end + 60000, 'fixture', end)]
+        state = self.state()
+        def confirmed(job, started, finished):
+            return monitor.matches_native(message, 'bot', job, started)
+        monitor.advance(state, 'slack', rows[:1], now=end + 10, confirmed=confirmed)
+        self.assertEqual(state['cursors']['slack'], [100, ''])
+        monitor.advance(state, 'slack', rows[:1], now=end + 20000, confirmed=confirmed)
+        self.assertFalse(state['outbox'])
+        self.assertIn('slack:' + JOB, state['incidents'])
+        monitor.advance(state, 'slack', rows, confirmed=confirmed)
+        self.assertEqual(len(state['outbox']), 1)
+        self.assertIn('已恢复', state['outbox'][0]['text'])
+        def offline(*args):
+            raise OSError('offline')
+        for lookup in (offline, lambda *args: False):
+            state = self.state()
+            monitor.advance(state, 'slack', rows[:1], confirmed=lookup)
+            self.assertEqual(len(state['outbox']), 1)
+
     def test_outbox_survives_failed_delivery(self):
         state = self.state()
         monitor.advance(state, 'slack', [('a', 'job', 'error', 101, 'test')])

@@ -7,21 +7,45 @@ const AUTOMATIONS_URL = 'https://nori-admin.rein-protocol.org/slack/automations'
 // The native alert names the job but carries no ID; the Control UI opens `?job=<id>` directly,
 // whichever agent is selected. Read-only, and only an unambiguous name match is linked.
 export function createJobLookup(database) {
-  return name => {
+  return (name, started) => {
     let db;
     try {
       db = new DatabaseSync(database, { readOnly: true, timeout: 500 });
       const rows = db.prepare('SELECT job_id AS id, agent_id AS agentId FROM cron_jobs WHERE name = ? LIMIT 2').all(name);
-      return rows.length === 1 ? { id: rows[0].id, agentId: rows[0].agentId } : null;
+      if (rows.length !== 1) return null;
+      const job = { id: rows[0].id, agentId: rows[0].agentId };
+      if (Number.isFinite(started)) {
+        try {
+          // Native notices carry only minute precision. Keep diagnostics local and
+          // emit fixed categories only for the corresponding failed run.
+          const row = db.prepare(`SELECT json_extract(state_json, '$.lastDiagnosticSummary') AS summary,
+            json_extract(state_json, '$.lastRunAtMs') AS runAt
+            FROM cron_jobs WHERE name = ? AND job_id = ?
+            AND json_extract(state_json, '$.lastRunStatus') = 'error'
+            AND json_extract(state_json, '$.lastRunAtMs') BETWEEN ? AND ?`).get(name, job.id, started, started + 59999);
+          if (row) job.runAt = row.runAt;
+          const reason = failureReason(row?.summary);
+          if (reason) job.reason = reason;
+        } catch { /* Older stores can still supply a job link. */ }
+      }
+      return job;
     } catch { return null; } finally { db?.close(); }
   };
+}
+
+function failureReason(summary) {
+  if (typeof summary !== 'string') return;
+  if (summary.includes('Lark requires im:resource:upload')) return '飞书海报上传失败，应用缺少 im:resource:upload 权限';
+  if (/poster receipt missing or invalid/.test(summary)) return '海报投递回执缺失或无效，请先核实投递状态';
+  if (summary.includes('last phase: model-call-started')) return '任务超时，最后记录的阶段为模型调用';
+  if (summary.includes('Rein Cmo Editorial failed')) return 'CMO 编辑工具调用失败，请检查运行记录中的操作和参数';
 }
 
 function historyLink(detail, job) {
   // Prefer the native inspection link when the gateway publishes one for this dashboard.
   const inspect = /^Inspect: (\S+)$/m.exec(detail)?.[1];
   if (inspect?.startsWith(AUTOMATIONS_URL + '?job=')) return [`[查看运行记录 ↗](${inspect})`];
-  if (job?.id) return [`[查看运行记录 ↗](${AUTOMATIONS_URL}?${new URLSearchParams({ job: job.id })})`];
+  if (job?.id) return [`[查看运行记录 ↗](${AUTOMATIONS_URL}?${new URLSearchParams({ job: job.id, ...(job.runAt ? { run: `cron:${job.id}:${job.runAt}` } : {}) })})`];
   return [`[查看运行记录 ↗](${AUTOMATIONS_URL})`,
     '打开后在左上角切换到该任务所属的智能体，再在列表中找到上面的任务名。'];
 }
@@ -42,7 +66,8 @@ export function formatCronAlert(event, context, channelId, findJob = () => null)
   const title = name.startsWith('TEST-')
     ? `🧪 测试通知 · ${status}`
     : recovered ? '🟢 定时任务已恢复' : skipped ? '🟡 定时任务已跳过' : '🔴 定时任务失败';
-  const job = findJob(name);
+  const started = Date.parse(/^Run started: (.+)$/m.exec(detail)?.[1] ?? '');
+  const job = findJob(name, verb === 'failed' ? started : undefined);
   const lines = detail.split('\n').filter(Boolean).flatMap(line => {
     if (line === 'The latest run completed successfully.') return ['最新一次执行已成功，故障已解除。'];
     if (line.startsWith('Run started: ')) {
@@ -59,6 +84,7 @@ export function formatCronAlert(event, context, channelId, findJob = () => null)
   });
   return {content: [`**${title}**`, `**${escape(name)}**`,
     ...(!recovered ? [`连续${skipped ? '跳过' : '失败'} ${count} 次`] : []), '', ...lines, '',
+    ...(verb === 'failed' && job?.reason ? [job.reason, ''] : []),
     ...historyLink(detail, job),
     `来源：Cron 调度器${job?.agentId ? ` · 智能体 ${escape(job.agentId)}` : ''}`].join('\n')};
 }
