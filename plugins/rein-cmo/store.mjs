@@ -75,10 +75,10 @@ const reads = {
       const current = viewDraft(db, id, at);
       const { kind, version: currentVersion } = current;
       if (currentVersion === version + 1 && isReviewer(current.actor)) version = currentVersion;
-      const { body, title, posts, notes, alternatives, imageBrief, image, sourceUrl } =
+      const { body, title, posts, topicReason, notes, alternatives, imageBrief, image, sourceUrl } =
         version === currentVersion ? current : JSON.parse(db.prepare(
           'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
-      return { id, kind, version, currentVersion, body, title, posts, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
+      return { id, kind, version, currentVersion, body, title, posts, topicReason, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
         ...(version === currentVersion ? { aiReview: current.aiReview, manualCard: current.manualCard, approvedVersion: current.approvedVersion,
           scheduledAt: current.scheduledAt, status: current.status, publishedUrl: current.publishedUrl,
           ...(current.publication?.verification ? { publication: { verification: current.publication.verification } } : {}) } : {}),

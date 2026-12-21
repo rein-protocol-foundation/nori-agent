@@ -215,7 +215,7 @@ try {
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
   assert.equal(draftThread.length, 1);
-  assert.match(draftThread[0].text, /你需要做.*暂时无需操作[\s\S]*Nori 已完成.*稿件已保存/);
+  assert.match(draftThread[0].text, /我把草稿存好了.*暂时不用你看/);
   assert.ok(draftThread[0].text.includes(cmoFixtureDraft) && draftThread[0].text.includes(cmoFixtureSource));
   assert.doesNotMatch(draftThread[0].text, /发起人|编辑说明|其他候选/);
   assert.deepEqual(evidence.queueReads, [{
@@ -225,7 +225,7 @@ try {
   assert.equal(queueReplies.length, 1);
   assert.ok(queueReplies[0].text.includes(cmoFixtureDraft.slice(0, 15)) && !queueReplies[0].text.includes(cmoFixtureDraft),
     'A queue lookup shows a topic instead of dumping the draft.');
-  assert.match(queueReplies[0].text, /你需要做.*暂时无需操作[\s\S]*尚未完成审核/);
+  assert.match(queueReplies[0].text, /暂时没有需要你审核的内容[\s\S]*还没审完/);
   assert.doesNotMatch(queueReplies[0].text, /发起人|编辑说明|其他候选|approve/);
   assert.deepEqual(stored.runs.filter(run => run.job === 'delegation').map(run => run.runId).sort(),
     [receipt.runId, receipt.runId + '-correct'].sort(),

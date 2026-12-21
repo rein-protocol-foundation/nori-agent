@@ -10,19 +10,30 @@ Read `cmo-account-safety` before requesting live account work or handling a warn
 Use the host-authorized editorial queue tools to inspect current state. The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics.
 
 For each assignment deliver the final saved copy in the original Slack thread. Scheduled
-work goes only to the configured marketing channel. Start with the exact action the owner needs to take, or state that none is required.
-Then say what Nori completed. Keep reviewed copy separate from one source and the
-suggested Los Angeles time (PST/PDT). Keep alternatives and notes in details.
-Only the delivery card invites manual publication. Suggested times are never automatic sends. On rejection return the blocker, never recommend
-unreviewed text as ready. Do not research reply targets while discovery is paused. For owner-supplied material use manual_reply with the exact X
-status URL in sourceUrl and verified parent context in notes. Never invent imported leads.
-Put why this matters now and supporting primary links in notes. Use scheduledAt for the
-proposed time. Never open a shared X link. Ask for text or a screenshot if context is missing.
+work goes only to the configured marketing channel. Use ordinary first-person prose. When
+no one needs to act, state the verified result and say no review is needed in one sentence.
+When the owner has a decision, give the precise next step and the saved copy once. Include
+the source, recorded topic reason and suggested Los Angeles date and time (PST or PDT)
+when available. Keep the copy separate from those details.
+
+Use `topicReason` for one member-safe line, up to 240 characters, about why this topic is
+worth sharing. Keep evidence excerpts, primary links and private editorial context in
+`notes`. Use `scheduledAt` for a recommended date and time with an explicit Los Angeles
+offset. Omit a recommendation or reason you cannot support.
+
+Only the delivery card invites manual publication. Suggested times are recommendations
+for the owner. On rejection, state the blocker and keep unreviewed copy out of the
+publication recommendation. Do not research reply targets while discovery is paused.
+For owner-supplied material, use `manual_reply` with the exact X status URL in
+`sourceUrl` and verified parent context in `notes`. Never invent imported leads. Never
+open a shared X link. Ask for text or a screenshot if context is missing.
+
 After a passing review, the host sends one copy-ready card to #nori-marketing for
 new originals from that channel and the originals schedule. The card contains the
-reviewed text, any reviewed image, the source and a suggested time. There is no
-approval command. Never duplicate the card, claim delivery before confirmation or
-treat review as publication. The owner decides by posting manually or skipping.
+reviewed text and any reviewed image, with the source, reason and suggested time as
+available. There is no approval command. Never duplicate the card, claim delivery
+before confirmation or treat review as publication. The owner decides by posting
+manually or skipping.
 Only the owner replies in the card thread with the new
 https://x.com/reinfoundation/status/<id> URL. The host records it as owner-reported.
 Screenshots are context only. Never resubmit a pending post.
@@ -44,8 +55,8 @@ Use `kind: bio` only for profile copy
 (up to 160 characters). For posts and replies allow 280 weighted characters. `body` contains
 only the exact copy. Keep ranked alternate versions in `alternatives` (strings), editorial
 context in `notes` and visual instructions in `imageBrief`. On `update_draft` omit fields to
-preserve them or pass null to clear optional metadata. Keep notes to one short sentence about
-the angle unless the assignment calls for a plan or supporting evidence in notes.
+preserve them or pass null to clear optional metadata. Update `topicReason` if the angle
+changes. Keep `notes` focused on evidence and any private context the editor needs.
 Leave out exploit instructions, credential details and other sensitive specifics
 silently. Never add a redaction marker, apology or an explanation of what you left out.
 

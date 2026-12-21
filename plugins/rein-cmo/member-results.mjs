@@ -1,8 +1,5 @@
 import { creditText } from './attribution.mjs';
-
-const proposedTime = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-});
+import { postingContext } from './posting-context.mjs';
 
 const states = {
   manual_only: '等待手动发布', profile_copy: '个人简介（人工更新）', original: '原创', trend_reply: '回复', published: '已发布', scheduled: '建议时间已记录',
@@ -49,51 +46,56 @@ function decision(row, language, paused = false) {
   const status = draftStatus(row, language);
   if (row.status === 'published') return { state: status };
   if (row.status === 'reconcile_pending') return { state: status,
-    action: en ? 'Check X manually. Do not resend.' : '请手动核对 X，勿重发' };
+    action: en ? 'Check X manually. Do not resend.' : '请先去 X 看看有没有发出去，别重复发。' };
   if (paused || row.status === 'paused') return { state: en ? 'Paused' : '运营已暂停' };
-  if (row.aiReview?.verdict === 'REJECT') return { state: en ? 'Review failed' : 'AI 审核未通过' };
+  if (row.aiReview?.verdict === 'REJECT') return { state: en ? 'Review failed' : '这版没通过审核' };
   if (row.kind === 'original' && row.aiReview?.verdict === 'PASS' && row.status === 'editorial_review') {
-    if (row.manualCard === 'sent') return { state: en ? 'Card delivered' : '已交稿',
-      action: en ? 'If you use it, post manually and reply to the card with the link' : '如采用，请手动发布并在卡片下回填链接' };
-    if (row.manualCard === 'queued') return { state: en ? 'Reviewed · card pending' : '审稿通过，等待投递卡片' };
-    if (row.manualCard === 'unconfirmed') return { state: en ? 'Delivery unconfirmed' : '卡片送达待核对',
-      action: en ? 'Check the channel before posting' : '请先核对频道，勿重复发布' };
-    return { state: en ? 'Reviewed · no delivery card' : '已审稿，未生成发布卡片' };
+    if (row.manualCard === 'sent') return { state: en ? 'Card delivered' : '我把稿子发到频道里了',
+      publish: true, action: en ? 'If you post it manually, reply to the original card with the link.' : '如果你决定手动发布，发完请在原卡片下回复新帖链接。' };
+    if (row.manualCard === 'queued') return { state: en ? 'The draft passed review and is waiting for delivery' : '稿子审过了，还没发到频道里' };
+    if (row.manualCard === 'unconfirmed') return { state: en ? 'Delivery unconfirmed' : '我还没确认卡片有没有送到',
+      action: en ? 'Check the channel before posting' : '请先看看频道里有没有这条消息，别重复发。' };
+    return { state: en ? 'The draft passed review but has no delivery card' : '稿子审过了，还没生成发布卡片' };
   }
   if (row.aiReview?.verdict === 'PASS' && row.version && row.approvedVersion === row.version &&
       ['ready_to_publish', 'scheduled', 'manual_only'].includes(row.status)) {
-    return { state: en ? 'Approved' : 'AI 审核通过，等待手动发布',
-      action: en ? 'Post manually from the card if you choose' : '如采用，请按卡片手动发布' };
+    return { state: en ? 'Approved' : '稿子审过了，还没发',
+      publish: true, action: en ? 'If you decide to post it, use the copy on the card and reply there with the link.' : '如果你决定手动发布，请用卡片上的正文，发完在卡片下回复新帖链接。' };
   }
   if (row.status === 'editorial_review' && ['bio', 'thread', 'article'].includes(row.kind)) {
-    return { state: en ? 'Draft saved' : '已存稿', action: en ? 'Review the copy' : '请审阅正文' };
+    return { state: en ? 'Draft saved' : '我存好了草稿', review: true, action: en ? 'Does this wording work for you?' : '你看这样写合适吗？' };
   }
   if (row.kind?.endsWith('_reply') && row.aiReview?.verdict === 'PASS') {
-    return { state: en ? 'Approval no longer valid' : 'AI 审核曾通过，但这条回复目前不能发送' };
+    return { state: en ? 'Approval no longer valid' : '这条回复之前审过了，现在还不能发' };
   }
-  if (row.status === 'sensitive_review') return { state: status, action: en ? 'Review sensitivity. Do not post.' : '请核对敏感内容，勿发布' };
-  if (row.status === 'editorial_review' || !row.status) return { state: en ? 'Review incomplete' : '尚未完成审核' };
+  if (row.status === 'sensitive_review') return { state: status, action: en ? 'Review sensitivity. Do not post.' : '请先看看这段敏感内容，暂时别发。' };
+  if (row.status === 'editorial_review' || !row.status) return { state: en ? 'Still under review' : '还没审完' };
   return { state: status ?? (en ? 'Status unknown' : '状态待核对') };
 }
 
 function handoff(row, language, { paused = false, details = false, revised = false, requested = false } = {}) {
   const en = language === 'en';
-  const { state, action } = decision(row, language, paused);
-  const next = action ?? (en ? 'No action needed' : '暂时无需操作');
-  const saved = revised ? (en ? 'Revision saved' : '改稿已保存') : (en ? 'Draft saved' : '稿件已保存');
+  const { state, action, review, publish } = decision(row, language, paused);
+  const pending = !paused && !action && !row.manualCard && !row.aiReview?.verdict &&
+    (!row.status || row.status === 'editorial_review');
+  const saved = revised ? (en ? 'I saved the revision' : '我改好稿子了') : (en ? 'I saved the draft' : '我把草稿存好了');
   const reason = row.aiReview?.verdict === 'REJECT' && shortLine(row.aiReview.reasons?.[0], 80);
-  const lines = [(en ? '*Your next step*  ' : '*你需要做*  ') + next,
-    (en ? '*Nori*  ' : '*Nori 已完成*  ') + saved + ' · ' + state + (reason ? ' · ' + reason : '')];
-  if (requested && row.manualCard && Date.parse(row.scheduledAt) > Date.now()) {
-    lines.push((en ? 'Suggested time  ' : '建议发布  ') + proposedTime.format(new Date(row.scheduledAt)));
-  }
+  const update = pending
+    ? saved + (en ? '. It’s still under review, so there’s nothing for you to check yet.' : '。稿子还没审完，暂时不用你看。')
+    : state + (en ? '.' : '。') + (reason ? ' ' + reason : '');
+  const summary = [update, action].filter(Boolean).join(en ? ' ' : '');
   if (!requested && (row.manualCard || row.aiReview?.verdict === 'REJECT' || row.status === 'reconcile_pending' || row.status === 'published')) {
-    return [...lines, row.publishedUrl].filter(Boolean).join('\n');
+    return [summary, row.publishedUrl].filter(Boolean).join('\n');
   }
   const copy = details ? savedCopy(row, language, undefined, true) : [row.title, row.body].filter(Boolean).join('\n');
   const source = linkMissingFrom(copy, row.sourceUrl) && row.sourceUrl;
   const receipt = linkMissingFrom(copy, row.publishedUrl) && row.publishedUrl !== source && row.publishedUrl;
-  return [lines.join('\n'), copy, source, receipt, details && row.credits && creditText(row.credits, true, language)].filter(Boolean).join('\n\n');
+  const credits = details && row.credits && creditText(row.credits, true, language);
+  if (review || publish) {
+    const opening = review ? (en ? 'Here’s my draft.' : '我写了这一版。') : update;
+    return [opening, copy, ...postingContext(row, language, Date.now()), source, action, credits].filter(Boolean).join('\n\n');
+  }
+  return [summary, copy, source, receipt, credits].filter(Boolean).join('\n\n');
 }
 
 function queueText(rows, offset, paused, language) {
@@ -104,17 +106,15 @@ function queueText(rows, offset, paused, language) {
   const rest = entries.filter(item => !item.action);
   const page = [...todo, ...rest].slice(offset, offset + 5);
   if (!page.length) return en ? 'No entries on this page.' : '这一页没有记录。';
-  const lines = [en ? '*Your next steps*  ' + (todo.length || 'None') : '*你需要做*  ' + (todo.length ? todo.length + ' 项' : '暂时无需操作')];
-  for (const item of page.filter(item => item.action)) {
-    lines.push('• ' + item.action + ' · #' + item.number + ' ' + item.topic);
-  }
-  lines.push('', en ? '*Nori checked*  ' + rows.length + (rows.length === 1 ? ' draft' : ' drafts') : '*Nori 已核对*  ' + rows.length + ' 份稿件');
-  for (const item of page.filter(item => !item.action)) {
-    lines.push('• #' + item.number + ' ' + item.topic + ' · ' + item.state);
+  const count = rows.length;
+  const summary = en
+    ? `I checked ${count} ${count === 1 ? 'draft' : 'drafts'}. ` + (todo.length ? `${todo.length} need${todo.length === 1 ? 's' : ''} your attention.` : 'Nothing needs your review right now.')
+    : `我看了 ${count} 篇稿子，` + (todo.length ? `有 ${todo.length} 篇需要你看一下。` : '暂时没有需要你审核的内容。');
+  const lines = [summary, ''];
+  for (const item of page) {
+    lines.push('• #' + item.number + ' ' + item.topic + (item.action ? '\n  ' + item.action : ' · ' + item.state));
   }
   if (offset + page.length < rows.length) lines.push(en ? 'Ask for the next page.' : '还有更多，回复「下一页」查看。');
-  const n = page[0].number;
-  lines.push('', en ? 'Ask for “show #' + n + '” or “details #' + n + '”.' : '回复「查看第 ' + n + ' 篇」看正文，「第 ' + n + ' 篇详情」看备选和依据。');
   return lines.join('\n');
 }
 
@@ -129,11 +129,12 @@ function savedCopy(row, language, number, details = false) {
       ...row.alternatives.map((text, index) => `${index + 2}. ${text}`));
   }
   if (!details) {
-    const { state } = decision(row, language);
+    const { state, action, review, publish } = decision(row, language);
     if (row.manualCard || row.aiReview?.verdict === 'REJECT' || ['published', 'reconcile_pending'].includes(row.status)) {
-      return [lines[0], state, row.publishedUrl].filter(Boolean).join('\n');
+      return [lines[0], state, action, row.publishedUrl].filter(Boolean).join('\n');
     }
-    lines.push(state);
+    if (review || publish) lines.push(...postingContext(row, language, Date.now()));
+    lines.push(action || state);
     return lines.filter(Boolean).join('\n');
   }
   if (row.notes) lines.push(en ? 'Notes' : '编辑说明', row.notes);
@@ -155,7 +156,7 @@ function savedCopy(row, language, number, details = false) {
 
 function draftStatus(row, language) {
   if (row.status === 'published' && row.publication?.verification === 'owner_reported') {
-    return language === 'en' ? 'published (owner-reported)' : '已发布（负责人报告）';
+    return language === 'en' ? 'published (owner-reported)' : '负责人说已经发了，我还没核实';
   }
   return (language === 'en' ? englishStates : states)[row.status];
 }
@@ -168,7 +169,7 @@ function draft(row, language) {
 
 export function delegateText(result, language = 'zh') {
   const en = language === 'en';
-  if (result.status === 'needs_input') return (en ? '*Please confirm*  ' : '*请你确认*  ') + result.question;
+  if (result.status === 'needs_input') return result.question;
   if (result.errorCode === 'supplement_exhausted') return (en ? 'An editor needs to review this question. ' : '补充资料后仍需编辑判断。') + result.question;
   if (result.errorCode === 'supplement_no_draft_change') return en ? 'The draft still needs an editor after the follow-up.' : '已经补充过一次资料，稿件仍未完成，需要编辑接手。';
   const saved = result.drafts ?? [];
@@ -179,16 +180,8 @@ export function delegateText(result, language = 'zh') {
     const revised = en ? 'The draft has changed. See the queue for its latest text.' : '稿件后来有修改，请查看队列里的最新正文。';
     const copies = saved.map((row, index) => row.version === row.currentVersion
       ? savedCopy(row, language, saved.length > 1 && index + 1) : revised);
-    const actions = saved.flatMap((row, index) => {
-      if (row.version !== row.currentVersion) return [];
-      const { action } = decision(row, language);
-      return action ? ['• #' + (index + 1) + ' ' + action] : [];
-    });
-    const outcome = [
-      (en ? '*Your next steps*  ' : '*你需要做*  ') + (actions.length ? '\n' + actions.join('\n') : (en ? 'None' : '暂时无需操作')),
-      (en ? '*Nori saved*  ' : '*Nori 已保存*  ') + saved.length + (en ? ' drafts' : ' 份稿件') +
-        (result.status === 'completed' ? '' : (en ? ' · Part of the assignment is unfinished.' : ' · 本次工作未全部完成')),
-    ].join('\n');
+    const outcome = (en ? `I saved ${saved.length} draft${saved.length === 1 ? '' : 's'}.` : `我存好了 ${saved.length} 篇稿子。`) +
+      (result.status === 'completed' ? '' : (en ? ' Part of the assignment is unfinished.' : '还有一部分没写完。'));
     const combined = copies.join('\n');
     const sources = new Set(saved.filter(row => !row.manualCard && row.version === row.currentVersion &&
       linkMissingFrom(combined, row.sourceUrl)).map(row => row.sourceUrl));
@@ -209,9 +202,9 @@ export function delegateText(result, language = 'zh') {
   if (result.errorCode === 'stalled_editorial_cutoff') return '编辑任务卡住了。我已停止它继续改稿。后台进程是否已经退出还没有确认。';
   if (result.status === 'completed') return result.summary || '编辑工作已结束，本次没有保存新稿。';
   if (result.status === 'accepted' && result.followup === 'on_settlement') {
-    return 'CMO 仍在工作，结果会自动发回本线程。本轮只需告诉成员已经开始。';
+    return en ? 'I’ve started. I’ll reply here when it’s ready.' : '我已经开始写了，写好就回在这里。';
   }
-  if (result.status === 'accepted' || result.outcome === 'running') return '任务已开始，目前还没有可交付的结果。';
+  if (result.status === 'accepted' || result.outcome === 'running') return en ? 'I’ve started working on it.' : '我已经开始写了。';
   return '本次编辑任务未能确认完成，没有可核实的新稿。';
 }
 
@@ -232,7 +225,7 @@ function sectionLine(section, row) {
 // Structured tracking data stays in details. Editorial copy is returned verbatim.
 export function supervisionText(action, args, raw, details, language = 'zh') {
   const en = language === 'en';
-  if (action === 'pause') return '已暂停运营。';
+  if (action === 'pause') return en ? 'I paused editorial work.' : '我已经暂停运营了。';
   if (action === 'correct_draft') return handoff(raw, language, { revised: true });
   if (action === 'draft_history') return details.version ? draft({ ...details.version, kind: details.kind }, language) : '没有找到这份稿件的对应修订。';
   if (args.postId) return details.lead ? sectionLine('leads', details.lead) : '没有找到这条线索。';
@@ -249,7 +242,7 @@ export function supervisionText(action, args, raw, details, language = 'zh') {
   const offset = args.offset || 0;
   if (section === 'drafts') {
     if (action === 'prepare_correction') return rows.slice(offset, offset + limit).map(row => row.body).join('\n\n') || (en ? 'No drafts found.' : '没有找到稿件。');
-    if (!rows.length) return en ? 'The queue is empty.' : '编辑队列里没有稿件。';
+    if (!rows.length) return en ? 'The queue is empty.' : '我看过了，暂时没有需要你审核的稿子。';
     if (args.view) {
       if (!rows[offset]) return en ? 'Draft not found. Refresh the queue.' : '未找到这篇稿件，请刷新队列。';
       return handoff(rows[offset], language, { paused: raw.paused, details: args.view === 'details', requested: true });

@@ -651,7 +651,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const englishFinal = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
     sessionKey: source.sessionKey, runId: lookup.runId, payload: { text: 'One draft.' } }, { ...sentContext, runId: lookup.runId });
   assert.equal(englishFinal.payload.text, queueText.content[0].text);
-  assert.match(englishFinal.payload.text, /Your next steps[\s\S]*Nori checked/);
+  assert.match(englishFinal.payload.text, /^I checked \d+ drafts?\./);
   assert.doesNotMatch(englishFinal.payload.text, /Co-author|(?:完整稿件){12}/);
   const inspect = harness.tools.get(SUPERVISOR_TOOL).create(lookup);
   await assert.rejects(inspect.execute('bad', { action: 'status', section: 'account', view: 'details' }), /Invalid CMO status/);
@@ -697,7 +697,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const delivered = await sendWake(wakePayload, sentContext);
   assert.deepEqual(delivered.payload.mediaUrls, ['/fixture/outbound/draft-1.jpg']);
   assert.equal(await sendWake(wakePayload, sentContext), undefined);
-  assert.match(delivered.payload.text, /^\*Your next step\*  No action needed[\s\S]+Draft saved/);
+  assert.match(delivered.payload.text, /^I saved the draft\..*nothing for you to check/);
   assert.doesNotMatch(delivered.payload.text, /Requested by|Co-author|Model:/);
   assert.equal(withStore(settings.dbPath, true, db => db.prepare('SELECT language FROM cmo_reply_languages WHERE runId=?').get(next.runId)).language, 'en');
   assert.ok(!prompt({ currentUserMessage: message }, internal).prependContext.includes(first.drafts[0].id));
@@ -1235,7 +1235,13 @@ test('marketing reports route only to an explicitly configured channel with web 
       assert.equal(job.schedule.expr, '15 10 * * 2,4,6');
       assert.equal(job.schedule.tz, 'America/Los_Angeles');
       assert.match(job.payload.message, /No replies or reply-target research.*kind=original.*NO_REPLY/);
-    } else assert.match(job.payload.message, /你需要做.*无需操作.*Nori 已完成/);
+    } else {
+      assert.match(job.payload.message, /natural first-person prose without fixed status headings/);
+      assert.match(job.payload.message, /verified result and say no review is needed in one sentence/);
+      assert.match(job.payload.message, /exact next step, the relevant copy once, the recorded topicReason.*date and time with PST or PDT/);
+      assert.match(job.payload.message, /The host delivers reviewed cards.*No approval command or duplicate copy/);
+      assert.doesNotMatch(job.payload.message, /你需要做|Nori 已完成/);
+    }
     assert.doesNotMatch(JSON.stringify(job), /dwarkesh|site:x\.com/i);
     if (key === 'discovery') {
       assert.equal(job.enabled, false);

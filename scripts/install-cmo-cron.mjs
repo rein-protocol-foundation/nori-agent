@@ -8,6 +8,17 @@ import {
 } from '../plugins/rein-cmo/runtime.mjs';
 
 const reports = new Set(['planning', 'discovery', 'weekly_review']);
+const reportGuidance = [
+  'Use the CMO editorial tool.',
+  'For Slack, write in natural first-person prose without fixed status headings.',
+  'When no member action is needed, give the verified result and say no review is needed in one sentence.',
+  'When a decision is needed, give the exact next step, the relevant copy once, the recorded topicReason and any suggested posting date and time with PST or PDT.',
+  'Use only recorded details. Suggested times are recommendations for the owner.',
+  'For routine updates use fewer than 120 Chinese characters outside copy and links. Keep planning and weekly decisions to three short bullets total.',
+  'Leave alternatives, private notes, process logs, credits, tracking IDs and credentials in the record.',
+  'Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners.',
+  'The host delivers reviewed cards. No approval command or duplicate copy. Only ask for a URL in the manual card thread.',
+].join(' ');
 
 export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) {
   const installed = new Set(Object.values(previous));
@@ -25,7 +36,7 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
         kind: 'agentTurn',
         message: job === 'originals'
           ? `Editorial job: originals. ${task} Use the CMO editorial tool. Only the owner posts manually. Never access X or contact anyone. Return NO_REPLY.`
-          : `Editorial job: ${job}. ${task} Use the CMO editorial tool. For Slack, start with "*你需要做*  " plus the exact next action or "无需操作". Second line "*Nori 已完成*  " plus the result. Use fewer than 120 Chinese characters outside copy and links. Keep planning and weekly decisions to three short bullets total. No alternative drafts, editorial notes, process logs, credits, invented next steps, private IDs or credentials. Never call suggested times a publishing queue. Only the owner posts manually. Never access an X account, fetch X pages, use twitter-cli or contact partners. The host delivers reviewed cards. No approval command or duplicate copy. Only ask for a URL in the manual card thread.`,
+          : `Editorial job: ${job}. ${task} ${reportGuidance}`,
         toolsAllow: ['planning', 'discovery', 'originals'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: ['originals', 'discovery'].includes(job) ? 480 : 300,
       },
