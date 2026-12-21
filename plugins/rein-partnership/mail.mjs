@@ -1,3 +1,4 @@
+export const unsubscribeFooter = '\n\nUnsubscribe from partnership emails: mailto:admin@rein-protocol.org?subject=Unsubscribe%20partnership';
 const emailId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 
 /** One HTTP POST per durable intent; errors after dispatch are deliberately uncertain. */
@@ -16,6 +17,7 @@ export function createResendMail({ apiKey, fetchImpl = globalThis.fetch }) {
   }
   return {
     async send(material, idempotencyKey) {
+      if (!material.text.endsWith(unsubscribeFooter)) throw Error('partnership_unsubscribe_missing');
       const body = await request('/emails', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ from: material.from, to: [material.to], subject: material.subject, text: material.text }) });
       if (!emailId(body.id)) throw Error('partnership_mail_receipt_missing');

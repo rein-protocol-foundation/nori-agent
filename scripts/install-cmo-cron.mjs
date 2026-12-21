@@ -34,11 +34,11 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
       wakeMode: 'now',
       payload: {
         kind: 'agentTurn',
-        message: ['originals', 'discovery'].includes(job)
+        message: job === 'weekly_updates' ? task : ['originals', 'discovery'].includes(job)
           ? `Editorial job: ${job}. ${task} Use the CMO editorial tool. Only the owner posts manually. Never access X or contact anyone. Return NO_REPLY.`
           : `Editorial job: ${job}. ${task} ${reportGuidance}`,
         toolsAllow: job === 'discovery' ? [EDITORIAL_TOOL, 'read', SEARCH_TOOL] :
-          ['planning', 'originals'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
+          ['planning', 'originals', 'weekly_updates'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: ['originals', 'discovery'].includes(job) ? 480 : 300,
       },
       delivery: reports.has(job) && destination ? {

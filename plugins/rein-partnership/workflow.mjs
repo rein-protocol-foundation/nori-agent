@@ -1,3 +1,4 @@
+import { unsubscribeFooter } from './mail.mjs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -100,7 +101,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
         old.status = 'superseded'; await current(); await store.write(old);
         try { await lobster.resume({ checkpoint: old.checkpoint, approve: false, actor: source.senderId }); } catch { /* Old association is permanently unsendable. */ }
       } else if (old) throw Error('partnership_task_conflict');
-      const material = { sourceTaskId: args.sourceTaskId, entry: args.entry, from: config.from, to: args.to, subject: args.subject, text: args.text };
+      const material = { sourceTaskId: args.sourceTaskId, entry: args.entry, from: config.from, to: args.to, subject: args.subject, text: args.text + unsubscribeFooter };
       const record = { taskId, version: (old?.version ?? 0) + 1, scope: scopeOf(source), initiator: source.senderId,
         approverId: config.approverId ?? source.senderId, material, materialHash: hash(material), status: 'preparing',
         createdAt: clock(), expiresAt: clock() + config.approvalTtlMs };

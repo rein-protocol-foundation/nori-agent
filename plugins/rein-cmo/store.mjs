@@ -1,3 +1,4 @@
+import { saveWeeklyUpdate } from './weekly-updates.mjs';
 import { discoveryDraft } from './reply-discovery.mjs';
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
 import { draftCredits, routeUsage } from './attribution.mjs';
@@ -167,6 +168,7 @@ function recordReviewedReply(db, args, id, at, actor) {
 }
 
 const writes = {
+  save_weekly_update: { roles: cmo, requiresActive: true, fn: saveWeeklyUpdate },
   needs_input: { roles: cmo, requiresActive: true, fn: requestInput },
   supplement_unconfirmed: { roles: [], fn: (db, args) => db.prepare(
     'UPDATE editorial_inputs SET launchUnconfirmed=1 WHERE supplementRunId=?'

@@ -1,0 +1,67 @@
+import { audit, httpsUrl, monday, requireValue, text } from './state.mjs';
+
+export function previousWeek(at) {
+  const end = monday(at);
+  const date = new Date(end);
+  date.setUTCDate(date.getUTCDate() - 7);
+  return { start: date.toISOString().slice(0, 10), end };
+}
+
+function line(value, field, limit) {
+  const result = text(value, field, limit).trim();
+  requireValue(!/[{}<>\p{Cc}\p{Cf}]/u.test(result), 'invalid_weekly_text');
+  return result;
+}
+
+function validateItem(item, { start, end }) {
+  const { date, title, summary, sourceUrl, excerpt } = item ?? {};
+  requireValue(typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date) &&
+    date >= start && date < end && Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().startsWith(date), 'outside_reporting_week');
+  for (const copy of [title, summary]) {
+    requireValue(typeof copy === 'string' && !/(?:@|https?:|www\.)/i.test(copy), 'unexpected_contact_or_link');
+  }
+  const url = new URL(httpsUrl(sourceUrl, 'sourceUrl'));
+  requireValue(!url.port && !url.search && !url.hash && !/[{}]/.test(sourceUrl) &&
+    (['rein-protocol.org', 'www.rein-protocol.org', 'nori.rein-protocol.org'].includes(url.hostname) ||
+      (url.hostname === 'github.com' && url.pathname.startsWith('/rein-protocol-foundation/'))),
+    'expected_public_foundation_source');
+  return { date, title: line(title, 'title', 120), summary: line(summary, 'summary', 600),
+    sourceUrl: url.href, excerpt: line(excerpt, 'excerpt', 300) };
+}
+
+// Additive tables keep old CMO databases and the independent X queue usable.
+export function saveWeeklyUpdate(db, { items, gaps }, actor, at, principal) {
+  const runId = principal.origin?.runId;
+  const run = runId && db.prepare('SELECT * FROM runs WHERE runId=?').get(runId);
+  requireValue(run?.job === 'weekly_updates' && run.actor === actor && run.outcome === 'running', 'forbidden');
+  const period = previousWeek(run.startedAt);
+  requireValue(Array.isArray(items) && items.length <= 5 && typeof gaps === 'string' &&
+    gaps.length <= 500 && (items.length || gaps.trim()), 'invalid_weekly_update');
+  const entries = items.map(item => validateItem(item, period));
+  requireValue(new Set(entries.map(item => item.sourceUrl)).size === entries.length, 'duplicate_weekly_source');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS weekly_updates (
+      runId TEXT PRIMARY KEY REFERENCES runs(runId), week TEXT NOT NULL,
+      items TEXT NOT NULL, gaps TEXT NOT NULL, createdAt TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS weekly_broadcasts (
+      week TEXT PRIMARY KEY, runId TEXT NOT NULL REFERENCES weekly_updates(runId),
+      digest TEXT NOT NULL, actor TEXT NOT NULL, claimedAt TEXT NOT NULL, providerId TEXT UNIQUE
+    ) STRICT;
+  `);
+  requireValue(!db.prepare('SELECT 1 FROM weekly_updates WHERE runId=?').get(runId), 'weekly_update_already_saved');
+  db.prepare('INSERT INTO weekly_updates VALUES (?,?,?,?,?)')
+    .run(runId, period.start, JSON.stringify(entries), gaps.trim(), at);
+  audit(db, 'save_weekly_update', actor, at, 'Recorded weekly email evidence', runId);
+  return { week: period.start, status: entries.length ? 'draft' : 'no_evidence', count: entries.length };
+}
+
+export function latestUpdate(db, week) {
+  requireValue(db?.prepare("SELECT 1 FROM sqlite_master WHERE name='weekly_updates'").get(), 'no_weekly_update');
+  const row = db.prepare(`SELECT u.*, r.outcome FROM weekly_updates u JOIN runs r USING(runId)
+    WHERE week=? ORDER BY u.rowid DESC LIMIT 1`).get(week);
+  requireValue(row, 'no_weekly_update');
+  const claim = db.prepare('SELECT * FROM weekly_broadcasts WHERE week=?').get(week);
+  return { ...row, items: JSON.parse(row.items), claim };
+}

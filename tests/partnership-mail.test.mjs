@@ -1,8 +1,9 @@
+import { unsubscribeFooter } from '../plugins/rein-partnership/mail.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createResendMail } from '../plugins/rein-partnership/mail.mjs';
 
-const material = { from: 'noreply@example.org', to: 'test@example.org', subject: 'Test draft', text: 'Exact body.' };
+const material = { from: 'noreply@example.org', to: 'test@example.org', subject: 'Test draft', text: 'Exact body.' + unsubscribeFooter };
 
 test('Resend adapter uses exact plain-text material, a fixed endpoint and idempotency key', async () => {
   const calls = [];
@@ -33,4 +34,11 @@ test('receipt reconciliation is read-only and rejects mismatched provider IDs', 
   assert.equal(calls[0].options.method, 'GET'); assert.equal(calls[0].url, 'https://api.resend.com/emails/receipt-1');
   await assert.rejects(mail.retrieve('../emails'), /receipt_invalid/);
   await assert.rejects(mail.retrieve('another-id'), /receipt_mismatch/);
+});
+
+test('pre-upgrade partnership drafts must be reviewed with unsubscribe instructions before sending', async () => {
+  let called = false;
+  const mail = createResendMail({ apiKey: 'fixture', fetchImpl: async () => { called = true; } });
+  await assert.rejects(mail.send({ ...material, text: 'Legacy' }, 'old'), /unsubscribe_missing/);
+  assert.equal(called, false);
 });

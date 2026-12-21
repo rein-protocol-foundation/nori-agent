@@ -142,17 +142,17 @@ test('installer preserves native declaration identity, delivery restrictions and
   const second = await installCmoCron(config, cron.add);
   assert.deepEqual(first, second);
   assert.deepEqual(readCronBindings(settings.cronBindingsPath), first);
-  assert.equal(Object.keys(first).length, 6);
-  for (const request of cron.requests.slice(0, 6)) {
+  assert.equal(Object.keys(first).length, 7);
+  for (const request of cron.requests.slice(0, 7)) {
     assert.equal(request.enabled, false);
     assert.equal(request.agentId, CMO_ID);
     assert.equal(request.sessionTarget, 'isolated');
     assert.deepEqual(request.delivery, { mode: 'none' });
     assert.deepEqual(request.payload.toolsAllow, request.declarationKey === 'cmo-nori-discovery' ?
-      [EDITORIAL_TOOL, 'read', 'rein_cmo_web_search'] : ['cmo-nori-planning', 'cmo-nori-originals'].includes(request.declarationKey) ?
+      [EDITORIAL_TOOL, 'read', 'rein_cmo_web_search'] : ['cmo-nori-planning', 'cmo-nori-originals', 'cmo-nori-weekly_updates'].includes(request.declarationKey) ?
       [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch'] : [EDITORIAL_TOOL, 'read']);
   }
-  assert.ok(cron.requests.slice(6).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
+  assert.ok(cron.requests.slice(7).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
 });
 
 test('disabled reply discovery blocks forced cron runs before queue access and requires explicit opt-in', async t => {
@@ -1235,6 +1235,13 @@ test('marketing reports route only to an explicitly configured channel with web 
   await installCmoCron(config, cron.add, memberChannel.channelId);
   for (const job of cron.requests) {
     const key = job.declarationKey.slice('cmo-nori-'.length);
+    if (key === 'weekly_updates') {
+      assert.equal(job.enabled, false);
+      assert.deepEqual(job.delivery, { mode: 'none' });
+      assert.deepEqual(job.schedule, { kind: 'cron', expr: '0 9 * * 1', tz: 'America/Los_Angeles' });
+      assert.match(job.payload.message, /save_weekly_update.*NO_REPLY/);
+      continue;
+    }
     assert.equal(job.payload.toolsAllow.includes('web_search'), ['planning', 'originals'].includes(key));
     assert.match(job.payload.message, /Only the owner posts manually/);
     assert.doesNotMatch(job.payload.message, /approvalCode|approve |await owner approval/i);
@@ -1367,4 +1374,27 @@ test('originals-only cron delivers the reviewed rewrite without a publish approv
   await assert.rejects(tool.execute('again', args), { code: 'draft_already_saved' });
   await assert.rejects(tool.execute('edit', { action: 'update_draft', draftId: details.id, expectedVersion: details.version,
     body: 'A second version', reason: 'try' }), { code: 'revision_not_allowed' });
+});
+
+test('weekly cron can only save its own email and cannot access the social queue', async t => {
+  const settings = fixture(t);
+  const config = hostConfig(settings);
+  const bindings = await installCmoCron(config, cronRegistrar().add);
+  const { hooks, tools } = register(config);
+  for (const job of ['weekly_updates', 'weekly_review']) {
+    const [jobId] = Object.entries(bindings).find(([, value]) => value === job);
+    const sessionKey = 'agent:cmo-nori:cron:' + jobId;
+    const ctx = { agentId: CMO_ID, runId: 'run-' + job, jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
+      inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+    assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
+    const editor = tools.get(EDITORIAL_TOOL).create(ctx);
+    const save = () => editor.execute('save', { action: 'save_weekly_update', items: [], gaps: 'No evidence' });
+    if (job === 'weekly_review') {
+      await assert.rejects(save(), /own scheduled run/);
+      continue;
+    }
+    await assert.rejects(editor.execute('queue', { action: 'status' }), /own scheduled run/);
+    assert.equal((await save()).details.status, 'no_evidence');
+    await assert.rejects(save(), /already_saved/);
+  }
 });

@@ -1,0 +1,206 @@
+import { createHmac } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { runAction } from '../plugins/rein-cmo/store.mjs';
+import { previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
+import { weeklyEmail } from '../scripts/cmo-weekly-updates.mjs';
+
+const item = { date: '2026-03-08', title: 'Work & progress', summary: 'Opened a sample project.',
+  sourceUrl: 'https://github.com/rein-protocol-foundation/sample/releases/tag/v1', excerpt: 'internal evidence' };
+import { communityMembers } from '../scripts/lib/weekly-members.mjs';
+import { slackReview } from '../scripts/lib/weekly-slack.mjs';
+const providerId = '32345678-1234-1234-1234-123456789012';
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'weekly-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dbPath = join(root, 'cmo.sqlite');
+  const now = new Date('2026-03-09T16:00:00Z');
+  const calls = [];
+  const fetchImpl = async (url, request) => {
+    if (url.endsWith('/email-exclusions')) return Response.json({ stamp: request.headers['X-Review-Time'], excluded: [] });
+    if (url.startsWith('https://www.rein-protocol.org/api/community/unsubscribe?t=')) {
+      return new Response('<button name="confirm" value="yes">Unsubscribe</button>');
+    }
+    calls.push({ url, request });
+    return Response.json({ object: 'broadcast', id: providerId });
+  };
+  const members = { list: async () => ['test@example.org'], active: async () => true };
+  const slack = { scope: { approver: 'UOWNER' }, post: async () => '123.456', decision: async () => 'approved' };
+  const mail = (options = {}) => weeklyEmail({ dbPath, clock: () => now, members, slack, unsubscribeKey: '12'.repeat(32),
+    apiKey: 'synthetic', fetchImpl, delay: async () => {}, ...options });
+  const act = (action, args, runId = 'one') => runAction(dbPath, action, args,
+    { role: 'cmo', id: 'cmo-nori', origin: { runId } }, { now: () => now });
+  const save = (items = [item], runId = 'one') => {
+    act('start_run', { runId, job: 'weekly_updates' }, runId);
+    act('save_weekly_update', { items, gaps: 'internal notes' }, runId);
+    act('finish_run', { runId, outcome: 'success' }, runId);
+  };
+  return { dbPath, calls, mail, act, save, slack, members };
+}
+
+test('LA weeks use local calendar boundaries through both DST changes', () => {
+  assert.deepEqual(previousWeek('2026-03-09T07:00:00Z'), { start: '2026-03-02', end: '2026-03-09' });
+  assert.deepEqual(previousWeek('2026-11-02T07:59:59Z'), { start: '2026-10-19', end: '2026-10-26' });
+  assert.deepEqual(previousWeek('2026-11-02T08:00:00Z'), { start: '2026-10-26', end: '2026-11-02' });
+});
+
+test('rejects out-of-range, injected or unrelated evidence and suppresses empty weeks', async t => {
+  const { act, save, mail, calls } = fixture(t);
+  await assert.rejects(mail(), /no_weekly_update/);
+  act('start_run', { runId: 'one', job: 'weekly_updates' });
+  for (const change of [{ date: '2026-03-09' }, { date: '2026-03-01' }, { summary: 'https://example.org' }, { title: '{{{contact.email}}}' },
+    { sourceUrl: 'https://github.com/other/sample' }, { sourceUrl: 'https://rein-protocol.org/?secret=1' }]) {
+    assert.throws(() => act('save_weekly_update', { items: [{ ...item, ...change }], gaps: '' }));
+  }
+  save([]);
+  assert.equal((await mail()).copy, null);
+  await assert.rejects(mail({ mode: 'review' }), /blocked/);
+  assert.equal(calls.length, 0);
+});
+
+const review = { mode: 'review' }, check = { mode: 'check' };
+test('old CLI approval, missing review, stale edition, changed list, expired and paused runs cannot send', async t => {
+  const { save, mail, calls, dbPath, members } = fixture(t);
+  save();
+  await assert.rejects(mail({ mode: 'send', approval: 'digest' }), /blocked/);
+  await assert.rejects(mail(check), /review_required/);
+  await mail(review);
+  await assert.rejects(mail({ ...check, clock: () => new Date('2026-03-10T16:00:00Z') }), /expired/);
+  const original = members.list;
+  members.list = async () => ['different@example.org'];
+  await assert.rejects(mail(check), /review_required/);
+  members.list = original;
+  save([{ ...item, title: 'New edition' }], 'two');
+  await assert.rejects(mail(check), /review_required/);
+  await mail(review);
+  runAction(dbPath, 'pause', { reason: 'hold' }, { role: 'operator', id: 'fixture' });
+  await assert.rejects(mail(check), /blocked/);
+  assert.equal(calls.length, 0);
+});
+
+test('approval check binds exact Slack card, workspace, and designated Slack admin account', async t => {
+  const { save, mail, calls } = fixture(t);
+  save();
+  let blocks, edited = false, reactor = 'UOTHER';
+  const slack = slackReview({ workspace: 'TTEAM', approver: 'UOWNER', channel: 'CTEAM', token: 'fake',
+    fetchImpl: async (url, request) => {
+      const respond = body => Response.json({ ok: true, ...body });
+      switch (url.pathname.split('/').pop()) {
+        case 'auth.test': return respond({ team_id: 'TTEAM', bot_id: 'BBOT', user_id: 'UBOT' });
+        case 'chat.postMessage':
+          if (JSON.parse(request.body).thread_ts) return respond({});
+          blocks = JSON.parse(request.body).blocks;
+          assert.match(request.body, /Work & progress/);
+          assert.doesNotMatch(request.body, /test@example.org/);
+          return respond({ channel: 'CTEAM', ts: '123.456' });
+        case 'conversations.info': return respond({ channel: { id: 'CTEAM', is_private: true, is_member: true } });
+        case 'conversations.members': return respond({ members: ['UOWNER'] });
+        case 'conversations.history':
+          assert.equal(url.searchParams.get('oldest'), '123.456');
+          assert.equal(url.searchParams.get('latest'), '123.456');
+          return respond({ messages: [{ ts: '123.456', user: 'UBOT', blocks,
+          edited, reactions: [{ name: 'white_check_mark', users: [reactor] }] }] });
+        default: throw Error('unexpected');
+      }
+    } });
+  assert.equal((await mail({ ...review, slack })).status, 'pending');
+  assert.equal((await mail({ ...check, slack })).status, 'pending');
+  reactor = 'UOWNER';
+  edited = true;
+  await assert.rejects(mail({ ...check, slack }), /card_changed/);
+  edited = false;
+  assert.equal(calls.length, 0);
+  const results = await Promise.allSettled([mail({ ...check, slack }), mail({ ...check, slack })]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(calls.length, 1);
+  const { url, request } = calls[0];
+  const body = JSON.parse(request.body);
+  assert.equal(url, 'https://api.resend.com/emails');
+  assert.deepEqual(body.to, ['test@example.org']);
+  assert.match(body.html, /Work &amp; progress/);
+  assert.doesNotMatch(body.html, /internal|test@example|\{\{/);
+  assert.equal(body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  assert.ok(body.html.includes(body.headers['List-Unsubscribe'].slice(1, -1)));
+  assert.match(request.headers['Idempotency-Key'], /^weekly\//);
+  await assert.rejects(mail({ ...check, slack }), /blocked/);
+});
+
+test('rejection remains final and unsubscribe after review skips delivery', async t => {
+  const { save, mail, calls, slack, members } = fixture(t);
+  save();
+  await mail(review);
+  slack.decision = async () => 'rejected';
+  assert.equal((await mail(check)).status, 'rejected');
+  slack.decision = async () => 'approved';
+  assert.equal((await mail(check)).status, 'rejected');
+  save([item], 'two');
+  await mail(review);
+  members.active = async () => false;
+  assert.equal((await mail(check)).skipped, 1);
+  assert.equal(calls.length, 0);
+});
+
+test('lost response blocks a repeat even on restart', async t => {
+  const { save, mail, calls } = fixture(t);
+  save();
+  await mail(review);
+  await assert.rejects(mail({ ...check, fetchImpl: async (url, request) => {
+    if (url.endsWith('/email-exclusions')) return Response.json({ stamp: request.headers['X-Review-Time'], excluded: [] });
+    if (url.startsWith('https://www.rein-protocol.org')) return new Response('name="confirm" value="yes"');
+    throw Error('private');
+  } }), /unconfirmed/);
+  await assert.rejects(mail(check), /blocked/);
+  assert.equal(calls.length, 0);
+});
+
+test('only the scoped website supplies recipients and a fresh ID check precedes each send', async () => {
+  let active = true;
+  const row = { id: 'fixture', email: 'ONE@example.org' };
+  const members = communityMembers({ callerId: 'fixture', credential: 'test', workspace: 'TTEST', channel: 'CTEST',
+    fetchImpl: async (url, request) => {
+      assert.equal(url, 'https://www.rein-protocol.org/api/community/weekly-recipients');
+      assert.equal(request.headers['x-rein-caller-id'], 'fixture');
+      const { id, offset, channel } = JSON.parse(request.body);
+      assert.equal(channel, 'CTEST');
+      if (id === 'fixture') return Response.json(active ? { rows: [row], total: 1 } : { rows: [], total: 0 });
+      assert.ok(offset < 2);
+      return Response.json({ rows: [row], total: 2 });
+    } });
+  assert.deepEqual(await members.list(), ['one@example.org']);
+  assert.equal(await members.active('one@example.org'), true);
+  active = false;
+  assert.equal(await members.active('one@example.org'), false);
+});
+
+test('scheduled checks wait for an approval and a working unsubscribe page', async t => {
+  const { save, mail, calls, slack } = fixture(t);
+  const tick = { mode: 'tick' };
+  assert.equal((await mail(tick)).status, 'idle');
+  save();
+  assert.equal((await mail(tick)).status, 'pending');
+  slack.decision = async () => 'pending';
+  assert.equal((await mail(tick)).status, 'pending');
+  slack.decision = async () => 'approved';
+  await assert.rejects(mail({ ...tick, fetchImpl: async (url, request) => url.endsWith('/email-exclusions') ? Response.json({ stamp: request.headers['X-Review-Time'], excluded: [] }) : new Response('missing', { status: 404 }) }), /unsubscribe_unavailable/);
+  assert.equal(calls.length, 0);
+  assert.equal((await mail(tick)).accepted, 1);
+  assert.equal((await mail(tick)).status, 'claimed');
+  assert.equal(calls.length, 1);
+});
+
+test('honors historical Resend opt-outs without sending addresses or sender credentials to the site', async t => {
+  const { save, mail, calls } = fixture(t);
+  save();
+  await assert.rejects(mail({ ...review, fetchImpl: async (url, request) => {
+    assert.equal(url, 'https://www.rein-protocol.org/api/community/email-exclusions');
+    assert.doesNotMatch(JSON.stringify(request), /synthetic|example.org/);
+    const stamp = request.headers['X-Review-Time'];
+    const mac = value => createHmac('sha256', Buffer.from('12'.repeat(32), 'hex')).update(value).digest('hex');
+    assert.equal(request.headers.Authorization, 'Bearer ' + mac('exclusions-v1:' + stamp));
+    return Response.json({ stamp, excluded: [mac('address-v1:' + stamp + ':test@example.org')] });
+  } }), /no_subscribers/);
+  assert.equal(calls.length, 0);
+});

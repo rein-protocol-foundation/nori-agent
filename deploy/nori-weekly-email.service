@@ -1,0 +1,14 @@
+[Unit]
+Description=Review CMO weekly updates and check for a current Slack approval
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+UMask=0077
+WorkingDirectory=/home/ubuntu/rein-agent
+EnvironmentFile=/etc/nori-weekly-email.env
+ExecStart=/home/ubuntu/rein-agent/.toolchain/node_modules/.bin/node scripts/cmo-weekly-updates.mjs tick
+TimeoutStartSec=2h
+NoNewPrivileges=true
+PrivateTmp=true

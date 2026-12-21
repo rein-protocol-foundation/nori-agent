@@ -18,7 +18,7 @@ const distinct = (left, right) => {
 // Skills CMO Nori loads from its own workspace. Brand and format guidance live in
 // skills so the workspace AGENTS.md stays short.
 export const CMO_SKILLS = [
-  'cmo-editorial', 'cmo-account-safety', 'cmo-positioning', 'cmo-brand-voice', 'cmo-x-playbook',
+  'cmo-weekly-updates', 'cmo-editorial', 'cmo-account-safety', 'cmo-positioning', 'cmo-brand-voice', 'cmo-x-playbook',
   'cmo-trend-jacking', 'cmo-visuals', 'cmo-humanizer', 'cmo-growth-plan', 'nori-clear-writing',
 ];
 
