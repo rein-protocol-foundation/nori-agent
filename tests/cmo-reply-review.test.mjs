@@ -56,13 +56,13 @@ test('a passing AI review approves the exact trend reply edition as the reviewer
   const { drafts } = act('delegation_result', { runId: 'fixture' });
   assert.equal(drafts[0].body, approved.body);
   assert.equal(drafts[0].aiReview.sendable, true);
-  assert.match(delegateText({ status: 'completed', drafts }), /AI 审核通过/);
+  assert.match(delegateText({ status: 'completed', drafts }), /稿子审过了/);
   act('set_account', { accountId: '9007199254740993199', reason: 'rebound account revokes approval' });
   const revoked = act('get_draft', ref);
   assert.equal(revoked.approvedVersion, null);
   assert.deepEqual([revoked.aiReview.verdict, revoked.aiReview.sendable], ['PASS', false]);
   const stale = act('delegation_result', { runId: 'fixture' }).drafts;
-  assert.match(delegateText({ status: 'completed', drafts: stale }), /AI 审核曾通过，但这条回复目前不能发送/);
+  assert.match(delegateText({ status: 'completed', drafts: stale }), /这条回复之前审过了，现在还不能发/);
   assert.doesNotMatch(delegateText({ status: 'completed', drafts: stale }), /可以直接作为回复发出/);
   act('set_account', { accountId: ACCOUNT, reason: 'restore fixture account' });
   const revised = act('update_draft', { ...ref, body: 'Scoped per-task tokens fixed it for us.', reason: 'tighter' }, WORKER);
@@ -77,7 +77,7 @@ test('rejection blocks approval and original rewrites still require owner approv
   const rejected = review(act, draft, undefined, { verdict: 'REJECT', reasons: ['unsourced number'] });
   assert.equal(rejected.approvedVersion, null);
   assert.deepEqual(rejected.aiReview.reasons, ['unsourced number']);
-  assert.match(delegateText({ status: 'completed', drafts: [{ ...rejected, currentVersion: 1 }] }), /AI 审核未通过.*unsourced number/);
+  assert.match(delegateText({ status: 'completed', drafts: [{ ...rejected, currentVersion: 1 }] }), /这版没通过审核.*unsourced number/);
   const sensitive = act('create_draft', { ...reply, body: 'A different take.', sensitive: true }, WORKER);
   const held = review(act, sensitive);
   assert.equal(held.approvedVersion, null);
@@ -143,7 +143,7 @@ test('public web replies require evidence without a CLI import and stay manual a
   assert.equal(draft.aiReview.sendable, false);
   const { drafts } = act('delegation_result', { runId: 'fixture' });
   const result = delegateText({ status: 'completed', drafts });
-  assert.match(result, /等待手动发布/);
+  assert.match(result, /还没发[\s\S]*手动发布/);
   assert.ok(result.includes(args.sourceUrl));
 });
 

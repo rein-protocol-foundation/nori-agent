@@ -55,6 +55,11 @@ export function draftCopy(args, previous) {
     }
   }
   const fields = {
+    topicReason: value => {
+      const reason = text(value, 'topicReason', 240).trim();
+      requireValue(!/[<>\r\n\u2028\u2029]/u.test(reason), 'invalid_input', 'Use one plain-text line for topicReason');
+      return reason;
+    },
     notes: value => text(value, 'notes', 2000),
     alternatives: value => list(value, 'alternatives', item => copy(item, kind, 'alternative')),
     imageBrief,
