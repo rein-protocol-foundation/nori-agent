@@ -660,6 +660,21 @@ test('member result returns only this run’s saved editions; a timeout wakes th
     sessionKey: source.sessionKey, runId: incidental.runId, payload: { text: 'The planning job.' } },
   { ...sentContext, runId: incidental.runId }), undefined);
 
+  for (const [runId, question, requested] of [
+    ['pending-copy', '现在有哪些稿子等我看？', true],
+    ['copy-origin', '这些稿子来自哪个任务？', false],
+  ]) {
+    const turn = { ...context, runId };
+    await inbound(runId, requested ? '1000.026' : '1000.027', '1000.010', question);
+    const answer = await harness.tools.get(SUPERVISOR_TOOL).create(turn).execute('read', { action: 'status', section: 'drafts' });
+    const final = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+      sessionKey: source.sessionKey, runId, payload: { text: '有一条推文等你看。' } }, { ...sentContext, runId });
+    if (requested) {
+      assert.equal(final?.payload.text, answer.content[0].text);
+      assert.ok(!final.payload.text.includes(first.drafts[0].body));
+    } else assert.equal(final, undefined);
+  }
+
   const lookup = { ...context, runId: 'english-queue' };
   await inbound(lookup.runId, '1000.021', '1000.010', 'Which drafts need my review?');
   const queueText = await harness.tools.get(SUPERVISOR_TOOL).create(lookup).execute('read', { action: 'status' });

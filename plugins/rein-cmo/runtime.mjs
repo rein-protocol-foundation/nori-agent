@@ -1,4 +1,4 @@
-import { recordReport, weeklyThread } from './report-threads.mjs';
+import { asksForOrigin, recordReport, weeklyThread } from './report-threads.mjs';
 import { REVIEW_MODELS } from './reply-review.mjs';
 import { stageImages } from './images.mjs';
 import { recordModelCall, recordOutput } from './attribution.mjs';
@@ -1084,8 +1084,8 @@ export function createEditorialRuntime({
       }
       memberReplies.delete(replyKey(ctx.runId, ctx.sessionKey));
       const request = trustedIngress(source)?.memberText;
-      const queueRequested = Boolean(request &&
-        /稿件|草稿|队列|进度|待审|下一页|第.{1,4}篇|#\d+|\b(?:drafts?|queue|progress|status|next page)\b/i.test(request));
+      const queueRequested = Boolean(request && !asksForOrigin(request) &&
+        /稿件|稿子|草稿|队列|进度|待审|下一页|第.{1,4}篇|#\d+|\b(?:drafts?|queue|progress|status|next page)\b/i.test(request));
       return { queueRequested, dbPath: config.dbPath, cardChannel: scope.channelId, actor: {
         role: 'supervisor', id: `slack:${scope.workspaceId}:${source.senderId}`,
       } };
