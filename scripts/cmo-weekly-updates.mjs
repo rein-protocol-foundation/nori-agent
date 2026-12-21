@@ -25,6 +25,16 @@ function render({ week, items, body }) {
   return { from, subject, html };
 }
 
+function reviewCopy({ body, items }) {
+  if (!body) return items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`);
+  const text = 'Hi everyone,\n\n' + body;
+  if (text.length <= 3000) return [text];
+  // Only five legacy summaries can overflow one Slack section. Keep the
+  // last summary intact, with no change to the approved email itself.
+  const last = items.at(-1).summary;
+  return [text.slice(0, -last.length - 1), last];
+}
+
 async function deliver(copy, email, id, { apiKey, unsubscribeKey, fetchImpl = globalThis.fetch }) {
   const link = unsubscribeUrl(email, unsubscribeKey);
   try {
@@ -74,7 +84,7 @@ export async function weeklyEmail(options) {
   const digest = hash([snapshot, recipients, slack.scope]);
   const lines = [
     `周报审批 · ${copy.subject}\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
-    ...record.body ? ['Hi everyone,\n\n' + record.body] : record.items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`),
+    ...reviewCopy(record),
     'CMO Nori\nRein Protocol Foundation\n' + footer,
     ...record.body ? ['仅供审核 · 证据及缺口', ...record.items.map(item =>
       `${item.title} · ${item.date}\n${item.sourceUrl}\n${item.excerpt}`), ...(record.gaps ? [record.gaps] : [])] :

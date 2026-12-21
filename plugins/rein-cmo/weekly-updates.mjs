@@ -40,8 +40,10 @@ export function saveWeeklyUpdate(db, { items, gaps, emailBody }, actor, at, prin
     gaps.length <= 500 && (items.length || gaps.trim()), 'invalid_weekly_update');
   const entries = items.map(item => validateItem(item, period));
   requireValue(new Set(entries.map(item => item.sourceUrl)).size === entries.length, 'duplicate_weekly_source');
-  // Older installed skills supply consecutive sentences in summary.
-  const body = entries.length ? line(emailBody ?? entries.map(item => item.summary).join(' '), 'emailBody', 1600) : '';
+  // Legacy summaries already passed their individual 600-character limits.
+  const body = entries.length && emailBody !== undefined
+    ? line(emailBody, 'emailBody', 1600)
+    : entries.map(item => item.summary).join(' ');
   requireValue(!/(?:@|https?:|www\.)/i.test(body), 'unexpected_contact_or_link');
   db.exec(`
     CREATE TABLE IF NOT EXISTS weekly_updates (

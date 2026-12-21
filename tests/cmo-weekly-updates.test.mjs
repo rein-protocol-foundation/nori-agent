@@ -219,7 +219,7 @@ test('one connected email is reviewed and sent, with all supporting links confin
   act('start_run', { runId: 'one', job: 'weekly_updates' });
   const items = [item, { ...item, sourceUrl: item.sourceUrl + '2' }];
   const save = emailBody => act('save_weekly_update', { items, gaps: '', emailBody });
-  for (const invalid of ['{{unsubscribe}}', '<b>text</b>', 'https://example.org']) assert.throws(() => save(invalid));
+  for (const invalid of ['a'.repeat(1601), '{{unsubscribe}}', '<b>text</b>', 'https://example.org']) assert.throws(() => save(invalid));
   const copy = 'You can now suggest a topic and review the resulting draft in one place.';
   save(copy);
   act('finish_run', { runId: 'one', outcome: 'success' });
@@ -231,4 +231,20 @@ test('one connected email is reviewed and sent, with all supporting links confin
   const { html } = JSON.parse(calls[0].request.body);
   assert.ok(html.includes(copy));
   assert.doesNotMatch(html, /sample project|github|evidence|<h2>/);
+});
+
+test('legacy summaries keep the full five-item allowance and fit Slack review blocks', async t => {
+  const { save, mail, slack, calls } = fixture(t);
+  const items = Array.from({ length: 5 }, (_, i) => ({
+    ...item, summary: String(i).repeat(600), sourceUrl: item.sourceUrl + i,
+  }));
+  const full = items.map(entry => entry.summary).join(' ');
+  save(items);
+  let card;
+  slack.post = async lines => { card = lines; return '123.456'; };
+  await mail(review);
+  assert.ok(card.every(line => line.length <= 3000));
+  assert.equal(card.slice(1, card.findIndex(line => line.startsWith('CMO Nori'))).join(' '), 'Hi everyone,\n\n' + full);
+  await mail(check);
+  assert.ok(JSON.parse(calls[0].request.body).html.includes(full));
 });
