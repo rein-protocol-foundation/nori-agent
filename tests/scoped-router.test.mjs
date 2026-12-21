@@ -393,3 +393,14 @@ test('Photon DMs require an enrolled account and the exact native sender session
     assert.equal(resolveScopedPolicy(policies, { ...dm, ...change }), null);
   assert.equal(resolveScopedPolicy(validateRouterConfig(config()).scopedPolicies, dm), null);
 });
+
+test('unenrolled Discord channel stays blocked without a public diagnosis or gateway call', async () => {
+  const observations = [];
+  const router = fixtureRouter(config(), { observe: event => observations.push(event),
+    fetchImpl: () => assert.fail('must not contact gateway'), usage: { admit: () => assert.fail('must not reserve usage') } });
+  const turn = ctx({ chatId: 'PROJECTS', sessionKey: 'agent:nori-community:discord:channel:PROJECTS' });
+  assert.equal(await router.beforeModelResolve({ prompt: 'Synthetic notice' }, turn), undefined);
+  const reason = 'rein_router_scoped_route_disallowed';
+  assert.deepEqual(router.beforeAgentRun({}, turn), { outcome: 'block', reason });
+  assert.deepEqual(observations.at(-1), { event: 'discord-route-blocked', reason, agentId: turn.agentId });
+});
