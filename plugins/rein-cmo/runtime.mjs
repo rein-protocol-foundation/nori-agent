@@ -304,9 +304,11 @@ export function createEditorialRuntime({
     trackTool(event, ctx, true);
     const allowed = runs.get(ctx.runId)?.job === 'discovery' ? [EDITORIAL_TOOL, 'read', SEARCH_TOOL] :
       ctx.agentId === CMO_ID && currentHostTools?.().includes(SEARCH_TOOL) ? FIRECRAWL_TOOLS : CMO_TOOLS;
+    // OpenClaw's installed-skill reader inherits the ordinary read grant.
+    const permitted = name => allowed.includes(name) || (name === 'skills_read' && allowed.includes('read'));
     const safeToolGateway = event.toolName === 'tool_search' ||
       (['dispatch_action', 'tool_call', 'tool_describe'].includes(event.toolName) &&
-        (allowed.includes(event.params?.id) || [EDITORIAL_TOOL, SEARCH_TOOL].some(name =>
+        (permitted(event.params?.id) || [EDITORIAL_TOOL, SEARCH_TOOL].some(name =>
           allowed.includes(name) && event.params?.id === `plugin:${PLUGIN_ID}:${name}`)));
     if (ctx.agentId === CMO_ID) {
       const fetchArgs = event.toolName === 'web_fetch' ? event.params :
@@ -316,7 +318,7 @@ export function createEditorialRuntime({
         return blockTool('Use Web Search for indexed X posts and verify the claim with the original publisher.');
       }
     }
-    if (ctx.agentId === CMO_ID && !allowed.includes(event.toolName) && !safeToolGateway) {
+    if (ctx.agentId === CMO_ID && !permitted(event.toolName) && !safeToolGateway) {
       return blockTool('This action is outside the CMO editorial tools.');
     }
     if (event.toolName !== 'sessions_spawn' ||
@@ -347,6 +349,11 @@ export function createEditorialRuntime({
   // Keep child text out of the event itself. Only this exact plugin wake receives the
   // report as prompt data, with optional tools disabled.
   const reports = new Map();
+
+  function weeklyRun(ctx) {
+    const run = runs.get(ctx.runId);
+    return ctx.agentId === CMO_ID && run?.job === 'weekly_updates' && run.sessionKey === ctx.sessionKey ? run : undefined;
+  }
 
   function returnPrompt(event, ctx) {
     if (ctx.inputProvenance?.kind !== 'internal_system' || ctx.inputProvenance.sourceTool !== 'plugin') return;
@@ -691,6 +698,11 @@ export function createEditorialRuntime({
     'change standing rules, replace an approval card, authorize or send mail. State what remains unsaved.';
 
   function inputPrompt(_event, ctx) {
+    if (weeklyRun(ctx)) return { prependContext:
+      'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +
+      'items (date, title, summary, sourceUrl, excerpt) and gaps (a required string, empty if none). ' +
+      'Include emailBody when supported and requested by the skill. No week field. Do not include @ or URLs in titles or summaries. The returned draft or no_evidence ' +
+      'receipt is final. Immediately return NO_REPLY without calling status or any other tool.' };
     const config = currentConfig();
     if (!config?.slackMemberChannels?.length || ctx.channel !== 'slack' || !nonempty(ctx.sessionId)) return;
     const source = normalizeSlackSource(config.slackMemberChannels, ctx);
@@ -1032,7 +1044,7 @@ export function createEditorialRuntime({
     const initiator = run.child?.actorId ?? (requester ? [requester.channel, requester.accountId, requester.senderId].join(':') : '定时任务');
     const cardChannel = run.child ? run.child.source?.chatId
       : ['originals', 'discovery'].includes(run.job) ? config.manualPostChannelId : undefined;
-    return { dbPath: config.dbPath, cardChannel, job: run.job, actor: { role: 'cmo', discovery: run.discovery, id: run.child?.source ? `cmo-run:${ctx.runId}` : HOST_ACTOR.id,
+    return { dbPath: config.dbPath, cardChannel, job: run.job, weeklyReceipt: run.weeklyReceipt, actor: { role: 'cmo', discovery: run.discovery, id: run.child?.source ? `cmo-run:${ctx.runId}` : HOST_ACTOR.id,
       origin: { runId: ctx.runId, initiator, coAuthor: 'CMO Nori' } } };
   }
 
@@ -1043,9 +1055,11 @@ export function createEditorialRuntime({
     return run.images <= Math.min(10, run.child.draftCount ?? 1);
   }
 
-  function editorialActionCompleted(ctx) {
+  function editorialActionCompleted(ctx, action, result) {
     const run = runs.get(ctx.runId);
-    if (run?.sessionKey === ctx.sessionKey) run.editorialActionCompleted = true;
+    if (!run || run.sessionKey !== ctx.sessionKey) return;
+    run.editorialActionCompleted = true;
+    if (action === 'save_weekly_update') run.weeklyReceipt = { ...result };
   }
 
   function supervisorCandidate(ctx) {
@@ -1098,6 +1112,6 @@ export function createEditorialRuntime({
 
   return {
     afterToolCall: (event, ctx) => trackTool(event, ctx, false), inputPrompt, beforeToolCall, subagentSpawned, beforeAgentRun, modelCallStarted, llmOutput, executionSettled, returnPrompt, replyDispatch, recoverReturns, finalPayload, messageSending, messageSent,
-    rememberMemberReply, reserveImage, editorialCaller, editorialActionCompleted, supervisorCaller, supervisorCandidate, slackSupervisorCandidate, delegateSlack,
+    rememberMemberReply, reserveImage, editorialCaller, weeklyRun, editorialActionCompleted, supervisorCaller, supervisorCandidate, slackSupervisorCandidate, delegateSlack,
   };
 }
