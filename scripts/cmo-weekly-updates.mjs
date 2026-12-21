@@ -13,11 +13,11 @@ const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 const from = 'Nori <nori@rein-protocol.org>';
 const footer = 'You registered for Rein community updates. Unsubscribe from community emails';
 
-function render({ week, items }) {
+function render({ week, items, body }) {
   const subject = 'Rein Protocol Foundation | Weekly updates · Week of ' + week;
   const html = [
     '<h1>' + subject + '</h1>',
-    ...items.map(item => `<h2>${escape(item.title)}</h2><p>${escape(item.summary)}</p>` +
+    ...body ? [`<p>Hi everyone,</p><p>${escape(body)}</p>`] : items.map(item => `<h2>${escape(item.title)}</h2><p>${escape(item.summary)}</p>` +
       `<p><a href="${escape(item.sourceUrl)}">Source · ${item.date}</a></p>`),
     '<p>CMO Nori<br>Rein Protocol Foundation</p>',
     '<p><a href="{{unsubscribe}}">' + footer + '</a></p>',
@@ -74,9 +74,11 @@ export async function weeklyEmail(options) {
   const digest = hash([snapshot, recipients, slack.scope]);
   const lines = [
     `周报审批 · ${copy.subject}\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
-    ...record.items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`),
+    ...record.body ? ['Hi everyone,\n\n' + record.body] : record.items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`),
     'CMO Nori\nRein Protocol Foundation\n' + footer,
-    '仅供审核 · 证据及缺口\n' + record.items.map(item => item.excerpt).join('\n') + '\n' + record.gaps,
+    ...record.body ? ['仅供审核 · 证据及缺口', ...record.items.map(item =>
+      `${item.title} · ${item.date}\n${item.sourceUrl}\n${item.excerpt}`), ...(record.gaps ? [record.gaps] : [])] :
+      ['仅供审核 · 证据及缺口\n' + record.items.map(item => item.excerpt).join('\n') + '\n' + record.gaps],
     '本期编号 ' + digest.slice(0, 16),
   ];
   const current = db => {

@@ -1,3 +1,4 @@
+import { asksForOrigin, reportAnswers, reportOrigin } from './report-threads.mjs';
 import { randomUUID } from 'node:crypto';
 import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
@@ -171,6 +172,12 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const input = event.content.trim().replace(/^<@U[A-Z0-9]+>\s+/, '');
     const actor = 'slack:' + scope.workspaceId + ':' + dest.owner;
     const postId = receipt.exec(input.replace(/^<([^<>]+)>$/, '$1'))?.[1];
+    if (asksForOrigin(input)) {
+      if (!await allowed(dest, ctx.sessionKey)) return;
+      const job = await reportOrigin(dest, thread, fetchImpl).catch(() => undefined);
+      if (job && JSON.stringify(destination()) === JSON.stringify(dest)) return { handled: true, text: reportAnswers[job] };
+      return;
+    }
     if (!postId) return;
     const row = withStore(path, true, db => db?.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_cards'").get()
       && db.prepare('SELECT * FROM manual_cards WHERE route=? AND thread=?').get(route, thread));

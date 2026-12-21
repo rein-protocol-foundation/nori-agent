@@ -653,6 +653,13 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   observeSent(sent, sentContext);
   assert.equal(returnState(first.runId), 'slack_confirmed');
 
+  const incidental = { ...context, runId: 'research' };
+  await inbound(incidental.runId, '1000.020', '1000.010', 'Where did this suggestion come from?');
+  await harness.tools.get(SUPERVISOR_TOOL).create(incidental).execute('read', { action: 'status', section: 'drafts' });
+  assert.equal(await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    sessionKey: source.sessionKey, runId: incidental.runId, payload: { text: 'The planning job.' } },
+  { ...sentContext, runId: incidental.runId }), undefined);
+
   const lookup = { ...context, runId: 'english-queue' };
   await inbound(lookup.runId, '1000.021', '1000.010', 'Which drafts need my review?');
   const queueText = await harness.tools.get(SUPERVISOR_TOOL).create(lookup).execute('read', { action: 'status' });
@@ -1397,4 +1404,24 @@ test('weekly cron can only save its own email and cannot access the social queue
     assert.equal((await save()).details.status, 'no_evidence');
     await assert.rejects(save(), /already_saved/);
   }
+});
+
+test('weekly review thread keeps the subscriber draft through attempted social lookups and delegation', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const { hooks, tools } = register(hostConfig(settings));
+  const { source, context } = memberContexts();
+  source.sessionKey += ':thread:123.456';
+  context.sessionKey = source.sessionKey;
+  withStore(settings.dbPath, false, db => db.exec("CREATE TABLE weekly_reviews(ts TEXT); INSERT INTO weekly_reviews VALUES ('123.456')"));
+  await hooks.get('before_agent_run')({}, source);
+  assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /subscriber email/);
+  const queue = tools.get(SUPERVISOR_TOOL).create(context);
+  for (const section of ['weekly', 'drafts']) {
+    await assert.rejects(queue.execute('read', { action: 'status', section }), /subscriber email/);
+  }
+  await assert.rejects(tools.get(DELEGATE_TOOL).create(context).execute('rewrite',
+    { task: 'revise the community email', deliverable: 'other' }), /subscriber email/);
+  assert.equal(await hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    sessionKey: source.sessionKey, runId: source.runId, payload: { text: 'Hi everyone, welcome!' } }, source), undefined);
 });

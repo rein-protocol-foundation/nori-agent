@@ -31,7 +31,7 @@ function validateItem(item, { start, end }) {
 }
 
 // Additive tables keep old CMO databases and the independent X queue usable.
-export function saveWeeklyUpdate(db, { items, gaps }, actor, at, principal) {
+export function saveWeeklyUpdate(db, { items, gaps, emailBody }, actor, at, principal) {
   const runId = principal.origin?.runId;
   const run = runId && db.prepare('SELECT * FROM runs WHERE runId=?').get(runId);
   requireValue(run?.job === 'weekly_updates' && run.actor === actor && run.outcome === 'running', 'forbidden');
@@ -40,10 +40,16 @@ export function saveWeeklyUpdate(db, { items, gaps }, actor, at, principal) {
     gaps.length <= 500 && (items.length || gaps.trim()), 'invalid_weekly_update');
   const entries = items.map(item => validateItem(item, period));
   requireValue(new Set(entries.map(item => item.sourceUrl)).size === entries.length, 'duplicate_weekly_source');
+  // Older installed skills supply consecutive sentences in summary.
+  const body = entries.length ? line(emailBody ?? entries.map(item => item.summary).join(' '), 'emailBody', 1600) : '';
+  requireValue(!/(?:@|https?:|www\.)/i.test(body), 'unexpected_contact_or_link');
   db.exec(`
     CREATE TABLE IF NOT EXISTS weekly_updates (
       runId TEXT PRIMARY KEY REFERENCES runs(runId), week TEXT NOT NULL,
       items TEXT NOT NULL, gaps TEXT NOT NULL, createdAt TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS weekly_copy (
+      runId TEXT PRIMARY KEY REFERENCES weekly_updates(runId), body TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS weekly_broadcasts (
       week TEXT PRIMARY KEY, runId TEXT NOT NULL REFERENCES weekly_updates(runId),
@@ -53,6 +59,7 @@ export function saveWeeklyUpdate(db, { items, gaps }, actor, at, principal) {
   requireValue(!db.prepare('SELECT 1 FROM weekly_updates WHERE runId=?').get(runId), 'weekly_update_already_saved');
   db.prepare('INSERT INTO weekly_updates VALUES (?,?,?,?,?)')
     .run(runId, period.start, JSON.stringify(entries), gaps.trim(), at);
+  db.prepare('INSERT INTO weekly_copy VALUES (?,?)').run(runId, body);
   audit(db, 'save_weekly_update', actor, at, 'Recorded weekly email evidence', runId);
   return { week: period.start, status: entries.length ? 'draft' : 'no_evidence', count: entries.length };
 }
@@ -63,5 +70,8 @@ export function latestUpdate(db, week) {
     WHERE week=? ORDER BY u.rowid DESC LIMIT 1`).get(week);
   requireValue(row, 'no_weekly_update');
   const claim = db.prepare('SELECT * FROM weekly_broadcasts WHERE week=?').get(week);
-  return { ...row, items: JSON.parse(row.items), claim };
+  // Keep already issued approvals byte-for-byte stable through an upgrade.
+  const copy = db.prepare("SELECT 1 FROM sqlite_master WHERE name='weekly_copy'").get()
+    ? db.prepare('SELECT body FROM weekly_copy WHERE runId=?').get(row.runId) : undefined;
+  return { ...row, ...copy, items: JSON.parse(row.items), claim };
 }

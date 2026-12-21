@@ -8,7 +8,7 @@ import { runAction } from '../plugins/rein-cmo/store.mjs';
 import { previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { weeklyEmail } from '../scripts/cmo-weekly-updates.mjs';
 
-const item = { date: '2026-03-08', title: 'Work & progress', summary: 'Opened a sample project.',
+const item = { date: '2026-03-08', title: 'Work & progress', summary: 'Open & try a sample project.',
   sourceUrl: 'https://github.com/rein-protocol-foundation/sample/releases/tag/v1', excerpt: 'internal evidence' };
 import { communityMembers } from '../scripts/lib/weekly-members.mjs';
 import { slackReview } from '../scripts/lib/weekly-slack.mjs';
@@ -108,6 +108,14 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
     } });
   assert.equal((await mail({ ...review, slack })).status, 'pending');
   assert.equal((await mail({ ...check, slack })).status, 'pending');
+  const header = blocks[0].text.text;
+  blocks[0].text.text = header.replace('<', '&lt;').replace('>', '&gt;');
+  assert.notEqual(blocks[0].text.text, header);
+  assert.equal((await mail({ ...check, slack })).status, 'pending');
+  const original = blocks[1].text.text;
+  blocks[1].text.text += ' changed';
+  await assert.rejects(mail({ ...check, slack }), /card_changed/);
+  blocks[1].text.text = original;
   reactor = 'UOWNER';
   edited = true;
   await assert.rejects(mail({ ...check, slack }), /card_changed/);
@@ -120,7 +128,8 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
   const body = JSON.parse(request.body);
   assert.equal(url, 'https://api.resend.com/emails');
   assert.deepEqual(body.to, ['test@example.org']);
-  assert.match(body.html, /Work &amp; progress/);
+  assert.match(body.html, /Open &amp; try a sample project/);
+  assert.doesNotMatch(body.html, /Work &amp; progress|Source ·|github.com|<h2>/);
   assert.doesNotMatch(body.html, /internal|test@example|\{\{/);
   assert.equal(body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
   assert.ok(body.html.includes(body.headers['List-Unsubscribe'].slice(1, -1)));
@@ -203,4 +212,23 @@ test('honors historical Resend opt-outs without sending addresses or sender cred
     return Response.json({ stamp, excluded: [mac('address-v1:' + stamp + ':test@example.org')] });
   } }), /no_subscribers/);
   assert.equal(calls.length, 0);
+});
+
+test('one connected email is reviewed and sent, with all supporting links confined to review', async t => {
+  const { act, mail, calls, slack } = fixture(t);
+  act('start_run', { runId: 'one', job: 'weekly_updates' });
+  const items = [item, { ...item, sourceUrl: item.sourceUrl + '2' }];
+  const save = emailBody => act('save_weekly_update', { items, gaps: '', emailBody });
+  for (const invalid of ['{{unsubscribe}}', '<b>text</b>', 'https://example.org']) assert.throws(() => save(invalid));
+  const copy = 'You can now suggest a topic and review the resulting draft in one place.';
+  save(copy);
+  act('finish_run', { runId: 'one', outcome: 'success' });
+  let card;
+  slack.post = async lines => { card = lines.join('\n'); return '123.456'; };
+  await mail(review);
+  assert.ok(card.includes(copy) && card.indexOf(item.sourceUrl) > card.indexOf('仅供审核'));
+  await mail(check);
+  const { html } = JSON.parse(calls[0].request.body);
+  assert.ok(html.includes(copy));
+  assert.doesNotMatch(html, /sample project|github|evidence|<h2>/);
 });
