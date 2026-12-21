@@ -1109,7 +1109,20 @@ def _poster_send(command, runner, ledger, path, lang, png):
         if not result.returncode:
             return result
         error = result.stderr or ""
-        if (platform != "feishu" or "--message" in command or (result.stdout or "").strip()
+        # OpenClaw --json can print a failure envelope on stdout as well as stderr.
+        if (result.stdout or "").strip():
+            try:
+                failure = json.loads(result.stdout)
+            except ValueError as exc:
+                raise NewsError("unrecognized media send output") from exc
+            if (not isinstance(failure, dict) or set(failure) != {"ok", "error"}
+                    or failure["ok"] is not False or not isinstance(failure["error"], dict)
+                    or failure["error"].get("type") != "cli_error"
+                    or set(failure["error"]) != {"type", "message"}
+                    or not isinstance(failure["error"]["message"], str)):
+                raise NewsError("unconfirmed media send outcome")
+            error += "\n" + failure["error"]["message"]
+        if (platform != "feishu" or "--message" in command
                 or "media preparation failed before message dispatch" not in error
                 or "sentBeforeError" in error or "partial_failed" in error):
             raise NewsError("native media send failed")

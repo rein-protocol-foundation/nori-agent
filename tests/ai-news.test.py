@@ -485,6 +485,21 @@ class PosterTests(unittest.TestCase):
             self.assertEqual(len(self.calls), 10)
             news.verify_delivery(self.cfg, "daily", NOW, runner=sender(self.calls))
 
+    def test_native_cli_json_upload_failure_is_not_a_receipt(self):
+        self.extra_routes()
+        attempts = []
+        def run(cmd, **kwargs):
+            if "feishu" in cmd:
+                attempts.append(cmd)
+                if len(attempts) == 1:
+                    error = self.lark_error(cmd).stderr
+                    output = {"ok": False, "error": {"type": "cli_error", "message": error}}
+                    return subprocess.CompletedProcess(cmd, 1, json.dumps(output), "warning")
+            return sender(self.calls)(cmd, **kwargs)
+        with patch.object(news, "render_posters", side_effect=self.images), patch.object(news.time, "sleep"):
+            self.assertEqual(self.publish(run)["posters"]["status"], "sent")
+            self.assertEqual(len(attempts), 3)
+
     def test_lark_upload_retries_exhausted_then_resume(self):
         self.extra_routes()
         codes = iter([502, 503, 504])
