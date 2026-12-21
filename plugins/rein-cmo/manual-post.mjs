@@ -3,10 +3,8 @@ import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
 import { audit, requireValue, transaction, withStore } from './state.mjs';
 import { makeSlackAuthorization } from './slack-authority.mjs';
+import { postingContext } from './posting-context.mjs';
 
-const time = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-});
 const receipt = /^https:\/\/(?:www\.)?x\.com\/reinfoundation\/status\/([1-9]\d{0,19})\/?(?:\?[^\s<>|]*)?$/i;
 const eligible = draft => ['ready_to_publish', 'scheduled', 'manual_only'].includes(draft.status)
   && draft.approvedVersion === draft.version && draft.aiReview?.verdict === 'PASS';
@@ -72,31 +70,29 @@ function record(db, row, postId, actor, at) {
   audit(db, 'manual_publish', actor, at, 'Owner reported URL in the delivery thread', row.draftId, row.version);
 }
 
-const cardTitle = draft => draft.kind === 'original' ? '如采用，请用 @reinfoundation 手动发帖' : '如采用，请用 @reinfoundation 手动回复';
+const cardAction = draft => '如果你觉得合适，请用 @reinfoundation 手动' +
+  (draft.kind === 'original' ? '发帖' : '回复原帖') + '。发完后，在这里单独回复新帖链接就好。';
 
 export function cardBlocks(draft, at, owner) {
   const target = draft.parentPostId ? 'https://x.com/i/web/status/' + draft.parentPostId :
     draft.kind === 'manual_reply' ? draft.sourceUrl : null;
   const section = text => ({ type: 'section', text: { type: 'plain_text', text, emoji: false } });
-  if (draft.kind === 'manual_reply' && draft.origin?.recommendation && owner) {
+  const recommendation = draft.kind === 'manual_reply' && owner && draft.origin?.recommendation;
+  let opening = section(draft.kind === 'original' ? '这条推文审过了，你看这样发合适吗？' : '这条回复审过了，你看这样回合适吗？');
+  if (recommendation) {
     // Only the verified Slack owner and the validated status URL enter mrkdwn.
     const author = new URL(target).pathname.split('/')[1];
-    return [
-      { type: 'section', text: { type: 'mrkdwn', verbatim: true,
-        text: `<@${owner}> 请核对 <${target}|@${author} 的原帖>，如采用，请用 @reinfoundation 手动回复。` } },
-      section('推荐原因 · ' + draft.origin.recommendation),
-      section(draft.body),
-      section('已独立审稿 · 建议 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at)) +
-        '。发布后，请在此线程只回复新帖链接。'),
-    ];
+    opening = { type: 'section', text: { type: 'mrkdwn', verbatim: true,
+      text: `<@${owner}> 这条回复审过了。请先看一下 <${target}|@${author} 的原帖>，你觉得这样回合适吗？` } };
   }
   return [
-    section(cardTitle(draft) + '\nNori 已完成独立审稿' + (draft.image ? ' · 配图在此线程' : '') +
-      ' · 建议 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at))),
+    opening,
     section(draft.body),
-    ...(target ? [section('回复目标\n' + target)] : []),
-    section('发布后，请在此线程只回复新帖链接。'),
-    ...(!target && draft.sourceUrl && !draft.body.includes(draft.sourceUrl) ? [section('来源 ' + draft.sourceUrl)] : []),
+    ...(target && !recommendation ? [section('回复目标\n' + target)] : []),
+    ...postingContext({ ...draft, topicReason: recommendation || draft.topicReason }, 'zh', Date.parse(at)).map(section),
+    ...(draft.image ? [section('配图在这条消息下。')] : []),
+    ...(!target && draft.sourceUrl && !draft.body.includes(draft.sourceUrl) ? [section('来源\n' + draft.sourceUrl)] : []),
+    section(cardAction(draft)),
   ];
 }
 
@@ -114,8 +110,8 @@ async function sendCard({ scope, owner }, draft, image, at, fetchImpl) {
     requireValue(response.ok && data.ok, 'slack_delivery_failed');
     return data;
   }
-  const mention = draft.kind === 'manual_reply' && draft.origin?.recommendation ? `<@${owner}> ` : '';
-  const card = { channel, text: mention + cardTitle(draft) + '。发布后在此线程回复新帖链接。', blocks: cardBlocks(draft, at, owner),
+  const mention = owner && draft.kind === 'manual_reply' && draft.origin?.recommendation ? `<@${owner}> ` : '';
+  const card = { channel, text: mention + cardAction(draft), blocks: cardBlocks(draft, at, owner),
     unfurl_links: false, unfurl_media: false };
   const root = await api('chat.postMessage', image ? { channel, text: '正在附加已审核的配图，请等待完整稿件。' } : card);
   requireValue(root.channel === channel && /^\d+\.\d+$/.test(root.ts), 'invalid_slack_receipt');
@@ -182,7 +178,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     try {
       requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
       write(path, db => record(db, row, postId, actor, now()));
-      return { handled: true, text: '无需操作。Nori 已按你提供的链接登记为已发布，未访问 X。' };
+      return { handled: true, text: '我按你给的链接记为已发布了，还没在 X 上核实。' };
     } catch {
       return { handled: true, text: '未能登记，请核对稿件版本、链接和频道权限。' };
     }

@@ -10,7 +10,7 @@ function pick(row, keys) {
 function draftSummary(row) {
   return {
     ...pick(row, ['id', 'kind', 'version', 'approvedVersion', 'status', 'accountId', 'parentPostId',
-      'scheduledAt', 'expiresAt', 'publishedUrl', 'platform', 'image', 'aiReview', 'manualCard']),
+      'scheduledAt', 'topicReason', 'expiresAt', 'publishedUrl', 'platform', 'image', 'aiReview', 'manualCard']),
     ...(row.publication?.verification ? { publication: { verification: row.publication.verification } } : {}),
     sourceUrl: clip(row.sourceUrl),
     audience: clip(row.audience),

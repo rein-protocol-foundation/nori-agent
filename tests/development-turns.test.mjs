@@ -106,10 +106,10 @@ test('the default CMO status view answers a queue question in one call', () => {
   const raw = { accountId: '12345', lastScanAt: null, paused: false, leads: [], runs: [],
     drafts: [row('published'), row('published'), row('editorial_review')] };
   const text = supervisionText('status', {}, raw, projectToolResult('status', raw, {}));
-  assert.match(text, /^\*你需要做\*  暂时无需操作/);
-  assert.match(text, /Nori 已核对\*  3 份稿件/);
+  assert.match(text, /^我看了 3 篇稿子，暂时没有需要你审核的内容。/);
+  assert.doesNotMatch(text, /你需要做|Nori 已/);
   assert.equal(text.match(/· 已发布/g)?.length, 2);
-  assert.match(text, /正文 editorial_review · 尚未完成审核/);
+  assert.match(text, /正文 editorial_review · 还没审完/);
   assert.doesNotMatch(text, /请审阅|approve|授权来源|已绑定账号|12345|internal|https:|下一页/);
   // Queue views share a compact summary. Account details have their own view.
   const page = supervisionText('status', { section: 'drafts' }, raw, projectToolResult('status', raw, { section: 'drafts' }));
@@ -117,7 +117,7 @@ test('the default CMO status view answers a queue question in one call', () => {
   const last = supervisionText('status', { offset: 2 }, raw, {});
   assert.match(last, /#3 正文 editorial_review/);
   assert.doesNotMatch(last, /正文 published/);
-  assert.equal(supervisionText('status', {}, { ...raw, drafts: [] }, {}), '编辑队列里没有稿件。');
+  assert.equal(supervisionText('status', {}, { ...raw, drafts: [] }, {}), '我看过了，暂时没有需要你审核的稿子。');
   const account = supervisionText('status', { section: 'account' }, raw, {});
   assert.match(account, /已绑定账号，本次没有检查在线登录/);
   assert.doesNotMatch(account, /12345|正文/);

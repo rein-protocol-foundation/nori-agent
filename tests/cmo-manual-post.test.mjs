@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { delegateText } from '../plugins/rein-cmo/member-results.mjs';
-import { manualPosts } from '../plugins/rein-cmo/manual-post.mjs';
+import { cardBlocks, manualPosts } from '../plugins/rein-cmo/manual-post.mjs';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
 import { review } from './cmo-review-fixture.mjs';
 
@@ -48,22 +48,28 @@ function fixture(t) {
 
 test('reviewed original skips the command, attaches saved pixels, records only the matching thread once', async t => {
   const { act, calls, cards, inbound, direct } = fixture(t);
-  const draft = act('create_draft', { ...post, imageBrief: { prompt: 'A scope' } }, worker);
+  const draft = act('create_draft', { ...post, topicReason: '读者可以用这个例子检查权限范围。',
+    scheduledAt: '2026-12-08T17:00:00.000Z', imageBrief: { prompt: 'A scope' } }, worker);
   const edition = direct(act('attach_reviewed_image', { draftId: draft.id, expectedVersion: 1 }, { ...worker, reviewedImage: image }));
   assert.equal(edition.approvedVersion, null);
   assert.equal(edition.manualCard, 'queued');
   assert.equal(await inbound('approve abcdef123456'), undefined);
   const result = delegateText({ ...act('delegation_result', { runId: 'fixture' }), status: 'completed' });
-  assert.match(result, /等待投递卡片/);
+  assert.match(result, /还没发到频道里/);
   assert.doesNotMatch(result, /approve|批准|Try a smaller scope/);
   await Promise.all([cards().deliver(), cards().deliver()]);
   assert.deepEqual(calls.map(x => x[0]), ['chat.postMessage', 'files.getUploadURLExternal', 'upload', 'files.completeUploadExternal', 'chat.update']);
   assert.equal(calls[3][1].thread_ts, '123.456');
   const card = calls.at(-1)[1];
   assert.equal(card.blocks[1].text.text, post.body);
-  assert.match(card.blocks[0].text.text, /^如采用，请用 @reinfoundation 手动发帖[\s\S]*PST/);
+  assert.equal(card.blocks[0].text.text, '这条推文审过了，你看这样发合适吗？');
+  assert.equal(card.blocks[2].text.text, '建议在洛杉矶时间 2026年12月8日 09:00（PST）发布。');
+  assert.equal(card.blocks[3].text.text, draft.topicReason);
+  assert.equal(card.blocks.at(-1).text.text, card.text);
+  assert.equal(edition.topicReason, draft.topicReason);
+  assert.equal(act('delegation_result', { runId: 'fixture' }).drafts[0].topicReason, draft.topicReason);
   assert.match(card.text, /手动发帖.*回复新帖链接/);
-  assert.doesNotMatch(JSON.stringify(card), /New advisory|为什么现在发/);
+  assert.doesNotMatch(JSON.stringify(card), /New advisory|你需要做|Nori 已完成/);
   assert.equal(JSON.stringify(card).split(source).length, 2);
   assert.equal(card.unfurl_links, false);
   const delivered = act('get_draft', { draftId: draft.id });
@@ -80,7 +86,7 @@ test('reviewed original skips the command, attaches saved pixels, records only t
   assert.equal(saved.publishedUrl, url);
   assert.equal(saved.publication.verification, 'owner_reported');
   const assignment = act('delegation_result', { runId: 'fixture' });
-  assert.match(delegateText({ ...assignment, status: 'completed' }), /已发布（负责人报告）/);
+  assert.match(delegateText({ ...assignment, status: 'completed' }), /负责人说已经发了，我还没核实/);
   assert.equal(act('status').audit.filter(a => a.action === 'manual_publish').length, 1);
   const summary = act('weekly_review', { week: '2026-12-07', experiment: 'test', hypothesis: 'test', successMeasure: 'test' });
   assert.equal(summary.verified, 0);
@@ -163,6 +169,19 @@ test('a lost original card acknowledgement stays unconfirmed and is not sent aga
   assert.equal(act('get_draft', { draftId: edition.id }).manualCard, 'unconfirmed');
 });
 
+test('cards never turn delivery time or internal notes into a recommendation', t => {
+  const { act } = fixture(t);
+  for (const topicReason of ['line one\nline two', '<!channel>', 'x'.repeat(241)]) {
+    assert.throws(() => act('create_draft', { ...post, topicReason }, worker), { code: 'invalid_input' });
+  }
+  for (const scheduledAt of [null, undefined, now(), '2026-12-06T01:00:00Z']) {
+    const blocks = cardBlocks({ ...post, scheduledAt }, now());
+    assert.doesNotMatch(JSON.stringify(blocks), /建议|New advisory|PST|PDT/);
+  }
+  const summer = cardBlocks({ ...post, scheduledAt: '2027-07-02T02:00:00Z' }, now());
+  assert.match(summer[2].text.text, /2027年7月1日 19:00（PDT）/);
+});
+
 test('discovery mentions only the verified owner, keeps text inert and accepts a manual receipt once', async t => {
   const { act, calls, cards, inbound } = fixture(t);
   const id = '12345';
@@ -183,7 +202,14 @@ test('discovery mentions only the verified owner, keeps text inert and accepts a
   assert.ok(card.blocks[0].text.text.includes('<' + sourceUrl + '|@example'));
   assert.match(card.blocks[0].text.text, /^<@UOWNER1>/);
   assert.ok(card.blocks.slice(1).every(b => b.text.type === 'plain_text'));
-  assert.equal(card.blocks[2].text.text, post.body);
+  assert.equal(card.blocks[1].text.text, post.body);
+  assert.equal(card.blocks[2].text.text, '相关话题 <@UOTHER1>');
+  assert.doesNotMatch(JSON.stringify(card), /Indexed evidence|建议在|PST|PDT|Nori 已完成/);
+  const timed = cardBlocks({ ...draft, scheduledAt: '2026-12-08T17:00:00Z' }, now(), 'UOWNER1');
+  assert.equal(timed[1].text.text, post.body);
+  assert.match(timed[2].text.text, /2026年12月8日 09:00（PST）/);
+  assert.equal(timed[3].text.text, card.blocks[2].text.text);
+  assert.match(card.blocks.at(-1).text.text, /手动回复原帖.*回复新帖链接/);
   assert.equal(card.unfurl_links, false);
   assert.equal(card.unfurl_media, false);
   assert.equal(await inbound(url, 'UOTHER1'), undefined);
