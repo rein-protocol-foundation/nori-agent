@@ -543,6 +543,40 @@ class PosterTests(unittest.TestCase):
                 self.assertEqual(self.publish(run)["posters"]["status"], "incomplete")
             self.assertEqual(len(attempts), 1)
 
+    def test_lark_direct_plugin_receipt_and_conflicting_evidence(self):
+        self.extra_routes()
+        target = self.cfg["posters"]["additional"]["feishu"]["target"]
+        def plugin(cmd, **kwargs):
+            result = sender(self.calls)(cmd, **kwargs)
+            if "feishu" in cmd:
+                out = news.final_json(result.stdout)
+                native = out["payload"]["result"]
+                mid = out["messageId"]
+                native.update(ok=True, action="send", channel="feishu", messageId=mid)
+                native["receipt"]["primaryPlatformMessageId"] = mid
+                native["receipt"]["parts"][0]["raw"] = {
+                    "chatId": target, "conversationId": target, "messageId": mid, "channel": "feishu"}
+                out.update(handledBy="plugin", payload=native)
+                result.stdout = json.dumps(out)
+            return result
+        with patch.object(news, "render_posters", side_effect=self.images):
+            self.assertEqual(self.publish(plugin)["posters"]["status"], "sent")
+            self.assertEqual(self.publish(plugin)["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 10)
+            news.verify_delivery(self.cfg, "daily", NOW, runner=sender(self.calls))
+        output = plugin(self.calls[-1]).stdout
+        for path in ("ok", "action", "channel", "messageId", "target.id", "target.kind",
+                     "receipt.primaryPlatformMessageId", "receipt.parts.0.kind",
+                     "receipt.parts.0.platformMessageId", "receipt.parts.0.raw.chatId"):
+            with self.subTest(path=path), self.assertRaises(news.NewsError):
+                out = json.loads(output)
+                node = out["payload"]
+                *parents, field = path.split(".")
+                for key in parents:
+                    node = node[int(key) if key.isdigit() else key]
+                node[field] = "wrong"
+                news.verified_receipt(json.dumps(out), "feishu", target)
+
     def test_denied_lark_upload_can_resume_after_permission_change(self):
         self.extra_routes()
         def denied(cmd, **kwargs):
