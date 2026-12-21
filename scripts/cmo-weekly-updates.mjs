@@ -37,12 +37,27 @@ async function deliver(copy, email, id, { apiKey, unsubscribeKey, fetchImpl = gl
       body: JSON.stringify({ ...copy, to: [email], html: copy.html.replace('{{unsubscribe}}', link),
         headers: { 'List-Unsubscribe': '<' + link + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }),
     });
+    if (response.status === 422) throw Error('weekly_send_rejected_422');
     const receipt = await response.json();
     if (!response.ok || typeof receipt.id !== 'string' || !/^[\w-]{1,128}$/.test(receipt.id)) throw Error();
     return receipt.id;
-  } catch {
+  } catch (error) {
+    if (error.message === 'weekly_send_rejected_422') throw error;
     throw Error('weekly_send_unconfirmed');
   }
+}
+
+// Retry only the aggregate Slack receipt. Delivery claims are never cleared.
+async function flushReport(store, slack, digest) {
+  if (!slack.report) return;
+  const queued = store(false, db => {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='weekly_reports'").get()) return;
+    return db.prepare('SELECT * FROM weekly_reports WHERE digest=? AND posted=0').get(digest);
+  });
+  if (!queued) return;
+  requireValue(queued.scope === hash(slack.scope), 'weekly_report_scope_changed');
+  await slack.report(queued.thread, JSON.parse(queued.summary));
+  store(true, db => db.prepare('UPDATE weekly_reports SET posted=1 WHERE digest=?').run(digest));
 }
 
 // No caller-supplied approval, recipient, timestamp or draft hash is accepted by the CLI.
@@ -87,6 +102,7 @@ export async function weeklyEmail(options) {
   }
   const { record, copy, paused } = snapshot;
   if (mode === 'tick' && (paused || record.claim || !copy || record.outcome !== 'success')) {
+    if (record.claim) await flushReport(store, slack, record.claim.digest);
     return { status: record.claim ? 'claimed' : 'idle' };
   }
   requireValue(!paused && !record.claim &&
@@ -191,27 +207,54 @@ export async function weeklyEmail(options) {
       .run(week, record.runId, digest, actor, sentAt.toISOString());
     audit(db, 'claim_weekly_broadcast', actor, clock().toISOString(), 'Approved on Slack ' + (reply?.ts ?? review.thread) + ' for ' + draft, record.runId);
   });
-  let accepted = 0;
-  for (const email of recipients) {
-    if (accepted) await delay(600);
-    if (!await members.active(email)) continue;
-    const recipient = hash([digest, email]);
-    store(true, db => {
-      valid();
-      const latest = read(db);
-      requireValue(!latest.paused && latest.record.runId === record.runId &&
-        latest.record.claim?.digest === digest, 'weekly_run_changed');
-      db.prepare('INSERT INTO weekly_deliveries VALUES (?,?,NULL)').run(digest, recipient);
-    });
-    const receipt = await deliver(datedCopy, email, 'weekly/' + recipient, options);
-    store(true, db => db.prepare('UPDATE weekly_deliveries SET providerId=? WHERE digest=? AND recipient=?')
-      .run(receipt, digest, recipient));
-    accepted++;
+  let accepted = 0, skipped = 0;
+  // A notification failure cannot cancel a verified approval or authorize a retry.
+  if (slack.started) {
+    try { await slack.started(review.thread, recipients.length); }
+    catch { console.error('weekly_start_notice_failed'); }
   }
-  store(true, db => audit(db, 'finish_weekly_broadcast', actor, clock().toISOString(),
-    'Resend accepted ' + accepted + ', skipped ' + (recipients.length - accepted), record.runId));
-  const result = { accepted, skipped: recipients.length - accepted, deliveryVerified: false };
-  if (slack.report) await slack.report(review.thread, result);
+  const queueReport = error => store(true, db => {
+    const { attempted, confirmed } = db.prepare(`SELECT count(*) AS attempted, count(providerId) AS confirmed
+      FROM weekly_deliveries WHERE digest=?`).get(digest);
+    const rejected = error?.message === 'weekly_send_rejected_422' ? 1 : 0;
+    const result = { accepted: confirmed, skipped, deliveryVerified: false,
+      ...(error ? { interrupted: true, rejected, unconfirmed: attempted - confirmed - rejected,
+        remaining: recipients.length - attempted - skipped } : {}) };
+    db.exec(`CREATE TABLE IF NOT EXISTS weekly_reports (
+      digest TEXT PRIMARY KEY, scope TEXT NOT NULL, thread TEXT NOT NULL, summary TEXT NOT NULL,
+      posted INTEGER NOT NULL DEFAULT 0
+    ) STRICT`);
+    db.prepare('INSERT INTO weekly_reports(digest,scope,thread,summary) VALUES (?,?,?,?)')
+      .run(digest, hash(slack.scope), review.thread, JSON.stringify(result));
+    audit(db, error ? 'interrupt_weekly_broadcast' : 'finish_weekly_broadcast',
+      actor, clock().toISOString(), JSON.stringify(result), record.runId);
+    return result;
+  });
+  try {
+    for (const email of recipients) {
+      if (accepted) await delay(600);
+      if (!await members.active(email)) { skipped++; continue; }
+      const recipient = hash([digest, email]);
+      store(true, db => {
+        valid();
+        const latest = read(db);
+        requireValue(!latest.paused && latest.record.runId === record.runId &&
+          latest.record.claim?.digest === digest, 'weekly_run_changed');
+        db.prepare('INSERT INTO weekly_deliveries VALUES (?,?,NULL)').run(digest, recipient);
+      });
+      const receipt = await deliver(datedCopy, email, 'weekly/' + recipient, options);
+      store(true, db => db.prepare('UPDATE weekly_deliveries SET providerId=? WHERE digest=? AND recipient=?')
+        .run(receipt, digest, recipient));
+      accepted++;
+    }
+  } catch (error) {
+    queueReport(error);
+    try { await flushReport(store, slack, digest); }
+    catch { console.error('weekly_receipt_pending'); }
+    throw error;
+  }
+  const result = queueReport();
+  await flushReport(store, slack, digest);
   return result;
 }
 

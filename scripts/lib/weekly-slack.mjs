@@ -68,9 +68,21 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
       await api('chat.postMessage', { channel, thread_ts: ts,
         text: '收到管理员留言，旧卡已暂停。等 Nori 在这里贴出含主题、称呼和署名的完整英文邮件后，可直接在本线程回复「审批通过」。若只看到讨论，请让 Nori 在本线程贴出完整修订稿。' });
     },
-    async report(ts, { accepted, skipped }) {
+    async started(ts, total) {
+      await bot();
+      await checkChannel();
       await api('chat.postMessage', { channel, thread_ts: ts,
-        text: 'Resend 已受理 ' + accepted + ' 封，跳过 ' + skipped + ' 封。尚未核实实际送达。' });
+        text: '已收到审批，开始处理本期 ' + total + ' 封周报。完成或中断后会在这里报告。' });
+    },
+    async report(ts, { accepted, skipped, interrupted, rejected, unconfirmed, remaining }) {
+      await bot();
+      await checkChannel();
+      const counts = 'Resend 已受理 ' + accepted + ' 封，跳过 ' + skipped + ' 封。';
+      const text = interrupted
+        ? '周报发送中断。' + counts + '明确拒绝 ' + rejected + ' 封，回执待核对 ' + unconfirmed +
+          ' 封，尚未尝试 ' + remaining + ' 封。已停止发送，不会自动重发。'
+        : '周报发送处理完成。' + counts + '尚未核实实际送达。';
+      await api('chat.postMessage', { channel, thread_ts: ts, text });
     },
     async decision(ts, lines) {
       const user = await bot();
