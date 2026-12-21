@@ -18,6 +18,16 @@ function render(record, at) {
   return { from, subject, html: weeklyHtml(record, at) };
 }
 
+function reviewCopy({ body, items }) {
+  if (!body) return items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`);
+  const text = 'Hi everyone,\n\n' + body;
+  if (text.length <= 3000) return [text];
+  // Only five legacy summaries can overflow one Slack section. Keep the
+  // last summary intact, with no change to the approved email itself.
+  const last = items.at(-1).summary;
+  return [text.slice(0, -last.length - 1), last];
+}
+
 async function deliver(copy, email, id, { apiKey, unsubscribeKey, fetchImpl = globalThis.fetch }) {
   const link = unsubscribeUrl(email, unsubscribeKey);
   try {
@@ -94,10 +104,12 @@ export async function weeklyEmail(options) {
     '本期编号 ' + digest.slice(0, 16),
   ] : [
     `周报审批 · ${copy.subject}\n日期按实际发送日填写（洛杉矶时间）\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
-    ...record.items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`),
+    ...reviewCopy(record),
     'Warmly,\nCMO Nori\nRein Protocol Foundation\n' + footer,
     '仅供审核 · 基金会模板示例（非本期正文）\nhttps://www.rein-protocol.org/admin/email-templates#weekly-updates',
-    '仅供审核 · 证据及缺口\n' + record.items.map(item => item.excerpt).join('\n') + '\n' + record.gaps,
+    ...record.body ? ['仅供审核 · 证据及缺口', ...record.items.map(item =>
+      `${item.title} · ${item.date}\n${item.sourceUrl}\n${item.excerpt}`), ...(record.gaps ? [record.gaps] : [])] :
+      ['仅供审核 · 证据及缺口\n' + record.items.map(item => item.excerpt).join('\n') + '\n' + record.gaps],
     '本期编号 ' + digest.slice(0, 16),
   ];
   const current = db => {

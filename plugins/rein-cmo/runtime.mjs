@@ -1,3 +1,4 @@
+import { asksForOrigin, recordReport, weeklyThread } from './report-threads.mjs';
 import { REVIEW_MODELS } from './reply-review.mjs';
 import { stageImages } from './images.mjs';
 import { recordModelCall, recordOutput } from './attribution.mjs';
@@ -684,18 +685,19 @@ export function createEditorialRuntime({
   function isWeeklyReply(config, source) {
     const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
     if (!thread || config.manualPostChannelId !== source.chatId) return false;
-    return withStore(config.dbPath, true, db => Boolean(
-      db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='weekly_reviews'").get() &&
-      db.prepare('SELECT 1 FROM weekly_reviews WHERE ts=?').get(thread)));
+    const request = trustedIngress(source)?.memberText ?? '';
+    // An explicit switch to a separate X task still uses normal supervision.
+    if (/^(?:请|帮我|please )?(?:查看|列出|暂停|show |list |pause )(?:一下)?(?:X |X的|the X )?(?:稿件队列|推文草稿|draft queue|X drafts)/i.test(request)) return false;
+    return weeklyThread(config.dbPath, thread);
   }
 
   const emailGuidance = 'This thread reviews a weekly subscriber email. Answer questions directly. ' +
     'For edits, reply with one full English letter, first line Subject: followed by the subject, ' +
     'then Hi everyone, on its own line, a blank line, the revised paragraphs and Nori alone on the last line. ' +
-    'Use at most 2500 characters of plain English prose. No postscript, formatting, sources, URLs or contact details. ' +
+    'Use at most 2500 characters of plain English prose. No postscript, PR list, formatting, new links or contact details. Preserve previously approved program and repository links in the draft when relevant. ' +
     'Describe last week in the past tense. Close with this week’s concrete plans if the owner provided them. ' +
     'Keep the author’s voice, cover meaningful changes beyond X and distinguish Nori operations from CMO work. ' +
-    'Do not use social tools. The host saves eligible replies and posts a separate card for fresh admin approval. ' +
+    'Use the review card and feedback. Do not use social or delegation tools. The host saves eligible replies and posts a separate card for fresh admin approval. ' +
     'Never claim that a chat reply was saved, approved or sent.';
 
   function inputPrompt(_event, ctx) {
@@ -975,10 +977,12 @@ export function createEditorialRuntime({
       if (!recorded) return;
     }
     run.usages.push(event.usage);
-    if (run.child?.source) {
+    if (run.child?.source || ['planning', 'weekly_review'].includes(run.job)) {
       const last = event.lastAssistant;
-      run.child.summary = ['stop', 'end_turn'].includes(last?.stopReason) && Array.isArray(last.content)
+      const summary = ['stop', 'end_turn'].includes(last?.stopReason) && Array.isArray(last.content)
         ? last.content.filter(part => part.type === 'text').map(part => part.text).join('\n').slice(0, 8000) : undefined;
+      if (run.child?.source) run.child.summary = summary;
+      else if (summary) withStore(run.dbPath, false, db => recordReport(db, ctx.runId, summary));
     }
   }
 
@@ -1096,7 +1100,10 @@ export function createEditorialRuntime({
         }
       }
       memberReplies.delete(replyKey(ctx.runId, ctx.sessionKey));
-      return { dbPath: config.dbPath, cardChannel: scope.channelId, actor: {
+      const request = trustedIngress(source)?.memberText;
+      const queueRequested = Boolean(request && !asksForOrigin(request) &&
+        /稿件|稿子|草稿|队列|进度|待审|下一页|第.{1,4}篇|#\d+|\b(?:drafts?|queue|progress|status|next page)\b/i.test(request));
+      return { queueRequested, dbPath: config.dbPath, cardChannel: scope.channelId, actor: {
         role: 'supervisor', id: `slack:${scope.workspaceId}:${source.senderId}`,
       } };
     }

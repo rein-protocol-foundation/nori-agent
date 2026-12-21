@@ -653,6 +653,28 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   observeSent(sent, sentContext);
   assert.equal(returnState(first.runId), 'slack_confirmed');
 
+  const incidental = { ...context, runId: 'research' };
+  await inbound(incidental.runId, '1000.020', '1000.010', 'Where did this suggestion come from?');
+  await harness.tools.get(SUPERVISOR_TOOL).create(incidental).execute('read', { action: 'status', section: 'drafts' });
+  assert.equal(await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    sessionKey: source.sessionKey, runId: incidental.runId, payload: { text: 'The planning job.' } },
+  { ...sentContext, runId: incidental.runId }), undefined);
+
+  for (const [runId, question, requested] of [
+    ['pending-copy', '现在有哪些稿子等我看？', true],
+    ['copy-origin', '这些稿子来自哪个任务？', false],
+  ]) {
+    const turn = { ...context, runId };
+    await inbound(runId, requested ? '1000.026' : '1000.027', '1000.010', question);
+    const answer = await harness.tools.get(SUPERVISOR_TOOL).create(turn).execute('read', { action: 'status', section: 'drafts' });
+    const final = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+      sessionKey: source.sessionKey, runId, payload: { text: '有一条推文等你看。' } }, { ...sentContext, runId });
+    if (requested) {
+      assert.equal(final?.payload.text, answer.content[0].text);
+      assert.ok(!final.payload.text.includes(first.drafts[0].body));
+    } else assert.equal(final, undefined);
+  }
+
   const lookup = { ...context, runId: 'english-queue' };
   await inbound(lookup.runId, '1000.021', '1000.010', 'Which drafts need my review?');
   const queueText = await harness.tools.get(SUPERVISOR_TOOL).create(lookup).execute('read', { action: 'status' });
@@ -1412,7 +1434,7 @@ test('weekly cron can only save its own email and cannot access the social queue
   }
 });
 
-test('weekly review revisions keep the English letter format instead of launching social operations', async t => {
+test('weekly review thread keeps the subscriber draft through attempted social lookups and delegation', async t => {
   slackFixtures(t);
   const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
   const { hooks, tools } = register(hostConfig(settings));
@@ -1422,7 +1444,13 @@ test('weekly review revisions keep the English letter format instead of launchin
   withStore(settings.dbPath, false, db => db.exec("CREATE TABLE weekly_reviews(ts TEXT); INSERT INTO weekly_reviews VALUES ('123.456')"));
   await hooks.get('before_agent_run')({}, source);
   assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /Subject:.*Hi everyone,.*Nori alone.*fresh admin approval/);
-  await assert.rejects(tools.get(SUPERVISOR_TOOL).create(context).execute('read', { action: 'status', section: 'drafts' }), /subscriber email/);
+  assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /subscriber email/);
+  const queue = tools.get(SUPERVISOR_TOOL).create(context);
+  for (const section of ['weekly', 'drafts']) {
+    await assert.rejects(queue.execute('read', { action: 'status', section }), /subscriber email/);
+  }
   await assert.rejects(tools.get(DELEGATE_TOOL).create(context).execute('rewrite',
     { task: 'revise the community email', deliverable: 'other' }), /subscriber email/);
+  assert.equal(await hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    sessionKey: source.sessionKey, runId: source.runId, payload: { text: 'Hi everyone, welcome!' } }, source), undefined);
 });
