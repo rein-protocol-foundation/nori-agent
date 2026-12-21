@@ -1386,6 +1386,7 @@ test('weekly cron can only save its own email and cannot access the social queue
     const sessionKey = 'agent:cmo-nori:cron:' + jobId;
     const ctx = { agentId: CMO_ID, runId: 'run-' + job, jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
       inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+    const early = tools.get(EDITORIAL_TOOL).create(ctx);
     assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
     const editor = tools.get(EDITORIAL_TOOL).create(ctx);
     const save = () => editor.execute('save', { action: 'save_weekly_update', items: [], gaps: 'No evidence' });
@@ -1393,8 +1394,20 @@ test('weekly cron can only save its own email and cannot access the social queue
       await assert.rejects(save(), /own scheduled run/);
       continue;
     }
-    await assert.rejects(editor.execute('queue', { action: 'status' }), /own scheduled run/);
-    assert.equal((await save()).details.status, 'no_evidence');
+    for (const event of [{ toolName: 'skills_read' }, { toolName: 'dispatch_action', params: { id: 'skills_read' } }]) {
+      assert.equal(hooks.get('before_tool_call')(event, ctx), undefined);
+    }
+    assert.match(hooks.get('before_prompt_build')({}, ctx).prependContext, /gaps.*NO_REPLY/);
+    assert.deepEqual(editor.parameters.required, ['action', 'items', 'gaps']);
+    assert.deepEqual(editor.parameters.properties.action.enum, ['save_weekly_update']);
+    await assert.rejects(editor.execute('missing', { action: 'save_weekly_update', items: [] }), /gaps/);
+    const probe = () => early.execute('verify', { action: 'status', section: 'weekly' });
+    await assert.rejects(probe(), /own scheduled run/);
+    await assert.rejects(early.execute('queue', { action: 'status' }), /own scheduled run/);
+    const saved = await save();
+    assert.equal(saved.details.status, 'no_evidence');
+    assert.deepEqual((await probe()).details, saved.details);
+    await assert.rejects(early.execute('queue', { action: 'status', section: 'drafts' }), /own scheduled run/);
     await assert.rejects(save(), /already_saved/);
   }
 });
