@@ -4,6 +4,7 @@
   "type": "module",
   "private": true,
   "files": ["index.ts", "querit-search.mjs", "openclaw.plugin.json"],
+  "dependencies": { "@rein-protocol/querit-client": "workspace:*" },
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" },
   "openclaw": { "extensions": ["./index.ts"], "compat": { "pluginApi": ">=2026.11.13", "minGatewayVersion": "2026.11.13" } }

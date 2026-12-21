@@ -271,7 +271,8 @@ export default {
         ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
-    api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params)),
+    api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params),
+      { warn: message => api.logger.warn(message) }),
       { names: [SEARCH_TOOL], optional: true });
     async function illustrate(ctx, caller, draft, signal) {
       const { imageProviderStore: store, codexImageSocket: socket } = currentConfig() ?? {};

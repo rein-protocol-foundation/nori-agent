@@ -62,6 +62,7 @@ const settings = {
   agentDir: join(temp, 'cmo-agent'),
   dbPath: join(temp, 'editorial.sqlite'),
   cronBindingsPath: join(temp, 'cron-bindings.json'),
+  discoverySearch: { primary: 'firecrawl', compareUntil: '2027-01-04T00:00:00-08:00' },
   model,
   delegates: [{ agentId: 'main', channel: 'slack', accountId: 'default', conversationId: 'COTHERFIX1', senderId: 'UFIXTURE1' }],
   slackMemberChannels: [{ agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1',
