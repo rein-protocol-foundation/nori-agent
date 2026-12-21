@@ -1,6 +1,6 @@
 # Nori-Agent development, verification and deployment record
 
-CMO Weekly Updates · December 20, 2026 (PST) · Codex. [Weekly email](../reference/cmo-weekly-updates.md) prepared locally. Disabled cron drafts from public evidence. Only the host can submit a reviewed broadcast. Scaffold passed, 125 tests passed, one Linux root case skipped. Native CI and authorized sender, subscription, reply and delivery checks remain. No rollout or live send.
+CMO Weekly Updates · December 20, 2026 (PST) · Codex. Mandatory per-edition Slack approval by the designated Foundation administrator replaces the CLI digest. Community consent, historical exclusions, per-recipient recheck and one-click unsubscribe are covered in the [runbook](../reference/cmo-weekly-updates.md). Cloudflare forwarding created and read back. Resend domain verified and send-only credential provisioned. 154 Nori cases passed, one Linux-only skip. Website 513 passed, one pre-existing admin layout assertion failed on both branches. 40 Go render cases passed. Pending coordinated deployment, native CI, live approval and delivery checks. No email sent.
 
 SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
 

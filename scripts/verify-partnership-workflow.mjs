@@ -1,3 +1,4 @@
+import { unsubscribeFooter } from '../plugins/rein-partnership/mail.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createServer as socketServer } from 'node:net';
@@ -137,7 +138,7 @@ try {
   assert.equal(modelCalls, callsBefore, 'approval commands must bypass the model');
   assert.equal(e.mail.length, 1, 'unauthorized/foreign-thread/duplicate approvals must not send');
   assert.deepEqual(e.dispatches.filter(d => d.text.startsWith('/partnership')).map(d => d.mailAfter - d.mailBefore), [0, 0, 0, 0, 0, 0, 0]);
-  assert.deepEqual(e.mail[0].body.to, [draft.to]); assert.equal(e.mail[0].body.text, draft.text); assert.equal(e.mail[0].body.subject, draft.subject); assert.ok(e.mail[0].key);
+  assert.deepEqual(e.mail[0].body.to, [draft.to]); assert.equal(e.mail[0].body.text, draft.text + unsubscribeFooter); assert.equal(e.mail[0].body.subject, draft.subject); assert.ok(e.mail[0].key);
   const replies = e.sent.filter(s => s.request?.startsWith('/partnership'));
   assert.ok(replies.some(s => /accepted/.test(s.text) && s.text.includes('fixture-receipt-1')));
   assert.ok(replies.some(s => /delivered/.test(s.text)));

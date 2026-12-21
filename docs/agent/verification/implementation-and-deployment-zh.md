@@ -1,6 +1,6 @@
 # Nori-Agent 开发、验证与部署记录
 
-CMO Weekly Updates · 2026-12-20（PST）· Codex。[组织周报邮件](../reference/cmo-weekly-updates.md)本地筹备完成。起草任务默认关闭，主机经授权后才能发送。结构检查通过，125 项测试通过，跳过 1 项 Linux root 用例。待原生 CI 和获授权后的发件域、订阅、回复及投递验证。未部署或发信。
+CMO Weekly Updates · 2026-12-20（PST）· Codex。每期必须由本人在 Slack 审批，并实时验证基金会管理员身份。移除命令行摘要发送，接入社区订阅、历史退订和逐人复查，详见[上线手册](../reference/cmo-weekly-updates.md)。已创建并核对 Cloudflare 转发，确认 Resend 发件域，生成专用发信密钥。Nori 通过 154 项、跳过 1 项 Linux 测试。官网通过 513 项，主分支和本分支均有 1 项后台布局断言失败。Go 模板渲染 40 项通过。待联合部署、原生 CI、真实审批与投递验收。未发信。
 
 SA-M2 · 2026-12-19（PST） · Codex。按任务查询进度，默认只提供待处理目标索引。三种后端的百轮模拟、重启和权限检查通过。排除本地缺失的原生 SDK 用例并补齐 twitter-text 后，选定测试通过 308 项、跳过 26 项。待 CI、部署及 Slack 实测。
 

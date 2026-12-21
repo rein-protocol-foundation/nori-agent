@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll weekly email review while a draft is eligible
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=2min
+Unit=nori-weekly-email.service
+
+[Install]
+WantedBy=timers.target

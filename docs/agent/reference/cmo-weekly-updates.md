@@ -1,29 +1,24 @@
 # CMO Nori 组织周报邮件
 
-2026-12-20（PST）· CMO Weekly Updates · Codex · 本地筹备完成，未启用。
+2026-12-20（PST）· Codex · 代码本地验证，邮件基础设施部分就绪，未启用定时发信。
 
-## 产品范围与缺口
+## 每期都需要本人审批
 
-第一版假设读者主动订阅公开英文周报。每周一洛杉矶时间 09:00 起草，覆盖上一周一零时至本周一零时，按当地日期计算。每期选一至五条，说明做了什么、对读者有什么影响，并链接原始材料。优先查社区活动、研究、合作成果和产品发布。合并代码只证明合并，不能据此宣称上线或采用。来源不足时只留缺口记录。
+每周一洛杉矶时间 09:00，weekly_updates 在隔离会话起草上一自然周的英文周报。只取一至五条有日期的基金会官网、Nori 官网或 GitHub 组织公开资料。讲清做了什么和读者能看到的变化。合并代码只证明合并。证据和缺口仅供审核。未公开的活动暂不纳入。没有合格条目就不发。原来的 weekly_review 继续复盘 X，内部运营信息不进周报。
 
-- 现有 weekly_review 复盘 X 运营，templates/weekly-summary.md 包含内部预算、治理和待决事项。两者均保留，周报另用 weekly_updates。
-- 仓库记录了 Cloudflare 入站别名与 Resend 出站服务，没有确认 Nori 专用地址、发件域当前状态、订阅来源或 Broadcast 权限。rein-partnership 只向指定测试对象发送经审批的邀约，保持原权限边界。
-- 现有 CMO 搜索和网页读取可发现公开证据。第一版只收录基金会官网、Nori 官网和 GitHub 基金会组织路径。域名和日期检查无法证明内容准确或页面确实公开，编辑须逐条核对原文。没有公开记录的活动不会自动纳入。后续可接入经发布负责人标记为公开的活动台账，禁止直接取私聊、成员资料和运营记忆。
-- 如果实际需求是内部团队简报，先重新确定读者和可共享的数据源。不能把成员或合作对象直接导入营销名单。
+审核在私有营销频道 #nori-marketing 完成。主机发出全文、来源、证据、发件人及人数，隐藏名单。负责人在**本期原始卡片**上添加 ✅ 表情批准，或 ❌ 拒绝。两者同时存在时拒绝优先。发送前读取 Slack 原始消息及反应，核对工作区、机器人、频道、时间戳、卡片内容、指定本人账号及其当前基金会管理员身份。文字回复、转贴、他人反应、命令行摘要都不能授权。卡片被编辑、查询失败或缺少管理员证明均不发送。只有一次性审批，24 小时或跨周后失效。改稿、换审批人或收件范围变化须重新审核。拒绝、过期或 Slack 提交结果不明时重新起草，不沿用旧稿。
 
-## 选型
+## 收件与退订
 
-选择 [Resend Broadcasts](https://resend.com/docs/dashboard/broadcasts/introduction)。用独立 Segment 限定订阅名单，用 [Topic](https://resend.com/docs/dashboard/contacts/manage-topics) 控制偏好。Topic 默认订阅状态选 **Opt-out**，即未显式订阅者不接收。核对控制台解释再创建，默认值创建后不可变。每封邮件保留平台退订入口。主机只持有分组和主题 ID，模型不接触邮箱列表。
+- 覆盖官网正式社区注册表 prod_community_participants。要求有通信同意时间、subscribed 且无退订时间。邮箱去空白、转小写、去重，排除 Resend 全局退订。只有其他账号、申请或社交资料不能加入。发送前逐人按记录 ID 复查，刚退订的人跳过。名单只在进程内处理。
+- 使用 [Resend 单封 API](https://resend.com/docs/dashboard/emails/add-unsubscribe-to-transactional-emails)，每封一个收件人。原 Broadcast 原型已退出发送路径，避免审批后分组成员变化或重复同步把退订者加回。发件地址为 Nori <nori@rein-protocol.org>。Cloudflare 已将此地址转发到 admin 别名的同一目标。域名 SPF 和 DKIM 在 Resend 已验证。尚未发现根域 DMARC 记录，域级策略须另行协调。
+- 官网 /api/community/unsubscribe 只接受带认证的加密地址。GET 只显示确认页，POST 接受人工确认或 [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058.html) 一键退订，只停社区邮件，不删除会员。每期发信前先验证官网能读取合成退订链接。官网 /api/community/email-exclusions 使用当前时间和认证码返回临时地址标签，发信主机不持有 Resend 全权限密钥。
+- 官网其他邮件均提供社区退订入口。静态模板和合作测试信提供发往 admin 的退订请求，管理员须处理邮箱中的请求。合作测试仍只允许指定测试对象，审批预览包含退订文字。登录、安全、用户主动请求的服务邮件继续可用。
 
-建议使用 nori@rein-protocol.org。[Resend 的发件地址说明](https://resend.com/docs/knowledge-base/how-do-I-create-an-email-address-or-sender-in-resend)允许验证域下的地址发信。用 [Cloudflare Email Routing](https://developers.cloudflare.com/email-service/) 把同地址的回复转到指定值守邮箱。这样保留根域入站路由，暂时无需独立邮箱、IMAP 或自动读信权限。若只能验证子域，先确定对应的回复路径。
+## 发布与回退
 
-Cloudflare Email Sending 或既有 Resend 单封 API 可用于事务通知，走这条路还要另接订阅偏好、退订和批量处理。独立邮箱适合需要 Nori 直接处理往来的阶段。当前先复用已有服务。启用前核对实际营销联系人额度、发送上限及费用，仓库没有当前套餐和名单规模。
-
-## 运行和授权
-
-1. 按[运行手册](cmo-nori-runtime.md)备份配置、私有工作区、cron 绑定和 SQLite。同步新技能和已有 AGENTS.md 的邮件例外，保留本地定制。更新 CMO 的 skills 配置，安装并检查 cmo-nori-weekly_updates 为 disabled，isolated，delivery none。安装器会同时协调其他作业，核对原任务状态。获准后仅启用周报起草。编辑工具只允许该任务调用 save_weekly_update，不能操作 X 队列或发信。
-2. 在受控主机设置 NORI_CMO_DB 指向绝对路径。运行 `node scripts/cmo-weekly-updates.mjs preview` 可离线查看上一周最新一稿、内部摘录、缺口和邮件 HTML。内部字段不进入正文。核对日期、匿名访问、事实、受众和页脚。需改稿时重新起草并审阅，旧摘要失效。
-3. 在授权后验证发件域 SPF、DKIM、DMARC 对齐和回复转发。为周报单独设置 NORI_WEEKLY_FROM、NORI_WEEKLY_SEGMENT 和 NORI_WEEKLY_TOPIC。只在发送进程的私有环境注入有 Broadcast 权限的 NORI_WEEKLY_RESEND_KEY。不得放入网关、聊天、仓库或模型环境。测试用独立数据库、合成内容和专用测试分组，防止占用正式周次。先验证订阅、未订阅、退订、回复、退信、投诉和抑制，再启用正式分组。
-4. 配好上述非密钥参数后再次 preview，核对收件分组和主题在 Resend 的实时成员范围。摘要绑定稿件、发件地址、分组 ID 和主题 ID，分组内成员会动态变化。摘要用于防止改稿后误发，不能证明操作者获授权。仅持有主机发送权限、已获本期授权的运营人员执行 `node scripts/cmo-weekly-updates.mjs send <已核对的摘要>`。本版没有授予定时任务群发权限。
-5. 使用[创建并发送](https://resend.com/docs/api-reference/broadcasts/create-broadcast)一次提交。[幂等键支持清单](https://resend.com/docs/dashboard/emails/idempotency-keys)未列 Broadcast，因此一套组织使用同一权威数据库，按周在事务中先占用，再发请求。成功时保留 Broadcast ID，只代表服务受理。通过 Resend 控制台核对实际投递。若超时、进程退出或无有效回执，保留占用，按发件人、主题和时间核对供应商记录，禁止盲重试或恢复旧库后补发。没有自动对账或自动解锁。
-6. 停用时关闭该 cron，撤销发送凭证并保留审计表。回滚前先移除新作业及其私有绑定，再恢复旧插件和工作区配置，旧版无法识别新绑定。保留最新数据库和发送记录。已提交的邮件无法靠回滚撤回。
+1. 先发布 ReinProtocolFoundation 的配套改动，部署前设置生产环境 COMMUNITY_UNSUBSCRIBE_KEY（32 字节随机数的 64 位十六进制，与周报主机一致），确保官网 RESEND_API_KEY 可读取联系人。按官网运行手册同步托管 Auth 和邮件模板。用测试地址验证退订、重复提交、旧退订排除、成员资格不变。保留旧解密能力，避免已发链接失效。
+2. 按[运行手册](cmo-nori-runtime.md)备份配置、绑定、私有工作区和 SQLite。合入新增技能和 AGENTS.md 邮件例外，保留本地定制。更新 CMO skills、安装作业并检查 cmo-nori-weekly_updates 为 disabled、isolated、delivery none。核对其他作业原状态。经授权后单独开启起草。
+3. 独立主机服务读取受限的 /etc/nori-weekly-email.env。提供 NORI_CMO_DB、NORI_WEEKLY_WORKSPACE、NORI_WEEKLY_CHANNEL、NORI_WEEKLY_APPROVER、NORI_WEEKLY_SLACK_TOKEN、REIN_BACKEND_URL、REIN_AGENT_CALLER_ID、REIN_AGENT_CREDENTIAL、SUPABASE_URL、SUPABASE_SECRET_KEY、COMMUNITY_UNSUBSCRIBE_KEY 和 NORI_WEEKLY_RESEND_KEY。使用官网对应的生产 Supabase 项目。Slack 机器人需具备 chat:write、reactions:read、users:read 和私有营销频道访问权。验证与主配置中唯一的负责人一致，后台能解析其当前管理员身份。勿把服务凭据放入模型、网关工作区、命令行或 Git。
+4. node scripts/cmo-weekly-updates.mjs preview 只读本地。review 向 Slack 提交审核。check 查验已有审批，满足条件才发信。tick 在两者之间按状态选择。核对部署目录、运行身份、Node 路径与私有数据库访问权限后，使用 deploy/nori-weekly-email.service 和 .timer 每两分钟执行。仅在获准部署并验证后开启。整期共用同一权威 SQLite，发信前事务占用，逐件写入请求及回执。Slack 线程报告服务受理数，实际送达须单独核实。
+5. 超时、拒收或中途退出时停止，保留 weekly_broadcasts、weekly_reviews、weekly_deliveries 和审计记录，按 Resend 回执核查。禁止清表、回滚旧库或自动重发。补发也需新的 Slack 人工审批，本版没有自动补发。停用时先停主机定时器及正在运行的服务，再停起草作业，必要时吊销发送密钥。回滚旧插件前先撤下新 cron 绑定。保留官网退订服务。

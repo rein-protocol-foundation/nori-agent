@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { audit, requireValue, transaction, withStore } from '../plugins/rein-cmo/state.mjs';
 import { latestUpdate, previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
-import { broadcastPayload, sendBroadcast } from './lib/resend-broadcast.mjs';
+import { communityMembers, resendOptOuts, unsubscribeUrl } from './lib/weekly-members.mjs';
+import { foundationAdmin, slackReview } from './lib/weekly-slack.mjs';
 
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const from = 'Nori <nori@rein-protocol.org>';
+const footer = 'You registered for Rein community updates. Unsubscribe from community emails';
 
 function render({ week, items }) {
   const subject = 'Rein Protocol Foundation | Weekly updates · Week of ' + week;
@@ -15,57 +20,156 @@ function render({ week, items }) {
     ...items.map(item => `<h2>${escape(item.title)}</h2><p>${escape(item.summary)}</p>` +
       `<p><a href="${escape(item.sourceUrl)}">Source · ${item.date}</a></p>`),
     '<p>CMO Nori<br>Rein Protocol Foundation</p>',
-    '<p>You subscribed to weekly updates. <a href="{{{RESEND_UNSUBSCRIBE_URL}}}">Unsubscribe</a></p>',
+    '<p><a href="{{unsubscribe}}">' + footer + '</a></p>',
   ].join('\n');
-  return { subject, html };
+  return { from, subject, html };
 }
 
-export async function weeklyEmail({ dbPath, audience, approval, apiKey, fetchImpl, now = new Date() }) {
-  const { start: week } = previousWeek(now);
-  const sending = approval !== undefined;
-  const actor = 'host:uid:' + process.geteuid();
-  const edition = withStore(dbPath, !sending, db => {
-    requireValue(db, 'no_weekly_update');
-    return transaction(db, sending, () => {
-      const record = latestUpdate(db, week);
-      const paused = Boolean(db.prepare('SELECT pauseReason FROM settings').get().pauseReason);
-      const ready = !paused && !record.claim && record.outcome === 'success' && record.items.length > 0;
-      const copy = record.items.length ? render(record) : null;
-      const payload = copy && audience ? broadcastPayload(audience, copy) : null;
-      const digest = ready && payload ? createHash('sha256').update(JSON.stringify({ record, payload })).digest('hex') : null;
-      if (!sending) return { record, paused, copy, audience, digest };
-      requireValue(ready && digest && digest === approval, 'weekly_send_blocked_or_changed');
-      requireValue(typeof apiKey === 'string' && apiKey.trim(), 'weekly_key_missing');
-      db.prepare('INSERT INTO weekly_broadcasts VALUES (?,?,?,?,?,NULL)')
-        .run(week, record.runId, digest, actor, now.toISOString());
-      audit(db, 'claim_weekly_broadcast', actor, now.toISOString(), 'Claimed weekly email', record.runId);
-      return { payload, digest };
+async function deliver(copy, email, id, { apiKey, unsubscribeKey, fetchImpl = globalThis.fetch }) {
+  const link = unsubscribeUrl(email, unsubscribeKey);
+  try {
+    const response = await fetchImpl('https://api.resend.com/emails', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', 'Idempotency-Key': id },
+      body: JSON.stringify({ ...copy, to: [email], html: copy.html.replace('{{unsubscribe}}', link),
+        headers: { 'List-Unsubscribe': '<' + link + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }),
     });
+    const receipt = await response.json();
+    if (!response.ok || typeof receipt.id !== 'string' || !/^[\w-]{1,128}$/.test(receipt.id)) throw Error();
+    return receipt.id;
+  } catch {
+    throw Error('weekly_send_unconfirmed');
+  }
+}
+
+// No caller-supplied approval, recipient, timestamp or draft hash is accepted by the CLI.
+export async function weeklyEmail(options) {
+  const { dbPath, members, slack, mode = 'preview', clock = () => new Date(), delay = sleep } = options;
+  const now = clock();
+  const { start: week } = previousWeek(now);
+  const store = (write, fn) => withStore(dbPath, !write, db => {
+    requireValue(db, 'no_weekly_update');
+    return transaction(db, write, () => fn(db));
   });
-  if (!sending) return edition;
-  const providerId = await sendBroadcast(edition.payload, apiKey, fetchImpl);
-  withStore(dbPath, false, db => transaction(db, true, () => {
-    const result = db.prepare('UPDATE weekly_broadcasts SET providerId=? WHERE week=? AND digest=? AND providerId IS NULL')
-      .run(providerId, week, edition.digest);
-    requireValue(result.changes === 1, 'weekly_receipt_unconfirmed');
-  }));
-  return { week, providerId, accepted: true, deliveryVerified: false };
+  const read = db => {
+    const record = latestUpdate(db, week);
+    const paused = Boolean(db.prepare('SELECT pauseReason FROM settings').get().pauseReason);
+    return { record, paused, copy: record.items.length ? render(record) : null };
+  };
+  let snapshot;
+  try { snapshot = store(false, read); } catch (error) {
+    if (mode === 'tick' && error.code === 'no_weekly_update') return { status: 'idle' };
+    throw error;
+  }
+  if (mode === 'preview') return snapshot;
+  const { record, copy, paused } = snapshot;
+  if (mode === 'tick' && (paused || record.claim || !copy || record.outcome !== 'success')) {
+    return { status: record.claim ? 'claimed' : 'idle' };
+  }
+  requireValue(['review', 'check', 'tick'].includes(mode) && !paused && !record.claim &&
+    record.outcome === 'success' && copy, 'weekly_send_blocked');
+  const excluded = await resendOptOuts(options.unsubscribeKey, options.fetchImpl);
+  const recipients = (await members.list()).filter(email => !excluded.has(email));
+  requireValue(recipients.length > 0, 'weekly_no_subscribers');
+  const digest = hash([snapshot, recipients, slack.scope]);
+  const lines = [
+    `周报审批 · ${copy.subject}\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
+    ...record.items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`),
+    'CMO Nori\nRein Protocol Foundation\n' + footer,
+    '仅供审核 · 证据及缺口\n' + record.items.map(item => item.excerpt).join('\n') + '\n' + record.gaps,
+    '本期编号 ' + digest.slice(0, 16),
+  ];
+  const current = db => {
+    requireValue(previousWeek(clock()).start === week && hash(read(db)) === hash(snapshot), 'weekly_edition_changed');
+  };
+  const review = store(true, db => {
+    current(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS weekly_reviews (
+      digest TEXT PRIMARY KEY, ts TEXT, created INTEGER NOT NULL, rejected INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS weekly_deliveries (
+      digest TEXT NOT NULL, recipient TEXT NOT NULL, providerId TEXT UNIQUE, PRIMARY KEY(digest, recipient)
+    ) STRICT;`);
+    const old = db.prepare('SELECT * FROM weekly_reviews WHERE digest=?').get(digest);
+    if (old) return old;
+    requireValue(mode !== 'check', 'weekly_review_required');
+    db.prepare('INSERT INTO weekly_reviews(digest,created) VALUES (?,?)').run(digest, now.getTime());
+  });
+  if (!review) {
+    const ts = await slack.post(lines);
+    store(true, db => {
+      current(db);
+      db.prepare('UPDATE weekly_reviews SET ts=? WHERE digest=?').run(ts, digest);
+    });
+    return { status: 'pending', count: recipients.length };
+  }
+  if (review.rejected) return { status: 'rejected' };
+  const valid = () => requireValue(review.ts && clock().getTime() - review.created < 86400000 &&
+    previousWeek(clock()).start === week, 'weekly_review_expired_or_unconfirmed');
+  valid();
+  if (mode === 'review') return { status: 'pending' };
+  const decision = await slack.decision(review.ts, lines);
+  if (decision === 'rejected') {
+    store(true, db => db.prepare('UPDATE weekly_reviews SET rejected=1 WHERE digest=?').run(digest));
+    return { status: 'rejected' };
+  }
+  if (decision !== 'approved') return { status: 'pending' };
+  requireValue(options.apiKey?.trim() && /^[a-f0-9]{64}$/i.test(options.unsubscribeKey), 'weekly_credentials_missing');
+  // Confirm that the production site understands this sender's key. GET never unsubscribes.
+  const probe = await (options.fetchImpl ?? globalThis.fetch)(unsubscribeUrl('check@example.invalid', options.unsubscribeKey),
+    { redirect: 'error', signal: AbortSignal.timeout(10000) });
+  requireValue(probe.ok && (await probe.text()).includes('name="confirm" value="yes"'), 'weekly_unsubscribe_unavailable');
+  const actor = 'slack:' + slack.scope.approver;
+  store(true, db => {
+    current(db);
+    valid();
+    requireValue(db.prepare('SELECT rejected FROM weekly_reviews WHERE digest=?').get(digest).rejected === 0, 'weekly_rejected');
+    db.prepare('INSERT INTO weekly_broadcasts VALUES (?,?,?,?,?,NULL)')
+      .run(week, record.runId, digest, actor, clock().toISOString());
+    audit(db, 'claim_weekly_broadcast', actor, clock().toISOString(), 'Approved on Slack ' + review.ts, record.runId);
+  });
+  let accepted = 0;
+  for (const email of recipients) {
+    if (accepted) await delay(600);
+    if (!await members.active(email)) continue;
+    const recipient = hash([digest, email]);
+    store(true, db => {
+      valid();
+      const latest = read(db);
+      requireValue(!latest.paused && latest.record.runId === record.runId &&
+        latest.record.claim?.digest === digest, 'weekly_run_changed');
+      db.prepare('INSERT INTO weekly_deliveries VALUES (?,?,NULL)').run(digest, recipient);
+    });
+    const receipt = await deliver(copy, email, 'weekly/' + recipient, options);
+    store(true, db => db.prepare('UPDATE weekly_deliveries SET providerId=? WHERE digest=? AND recipient=?')
+      .run(receipt, digest, recipient));
+    accepted++;
+  }
+  store(true, db => audit(db, 'finish_weekly_broadcast', actor, clock().toISOString(),
+    'Resend accepted ' + accepted + ', skipped ' + (recipients.length - accepted), record.runId));
+  const result = { accepted, skipped: recipients.length - accepted, deliveryVerified: false };
+  if (slack.report) await slack.report(review.ts, result);
+  return result;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [command, approval, ...extra] = process.argv.slice(2);
-  const { NORI_CMO_DB: dbPath, NORI_WEEKLY_FROM: from, NORI_WEEKLY_SEGMENT: segmentId,
-    NORI_WEEKLY_TOPIC: topicId, NORI_WEEKLY_RESEND_KEY: apiKey } = process.env;
-  if (!dbPath || !isAbsolute(dbPath) || extra.length ||
-      !(command === 'preview' && approval === undefined || command === 'send' && /^[a-f0-9]{64}$/.test(approval))) {
-    console.error('Set NORI_CMO_DB and use preview or send <reviewed digest>.');
+  const [mode, ...extra] = process.argv.slice(2);
+  const env = process.env;
+  const dbPath = env.NORI_CMO_DB;
+  if (!dbPath || !isAbsolute(dbPath) || extra.length || !['preview', 'review', 'check', 'tick'].includes(mode)) {
+    console.error('Set NORI_CMO_DB and use preview, review, check or tick.');
     process.exitCode = 2;
   } else {
     try {
-      const audience = from || segmentId || topicId ? { from, segmentId, topicId } : undefined;
-      console.log(JSON.stringify(await weeklyEmail({ dbPath, audience, approval, apiKey }), null, 2));
+      const services = mode === 'preview' ? {} : {
+        members: communityMembers({ url: env.SUPABASE_URL, key: env.SUPABASE_SECRET_KEY }),
+        slack: slackReview({ token: env.NORI_WEEKLY_SLACK_TOKEN, workspace: env.NORI_WEEKLY_WORKSPACE,
+          channel: env.NORI_WEEKLY_CHANNEL, approver: env.NORI_WEEKLY_APPROVER, isAdmin: foundationAdmin(env) }),
+        apiKey: env.NORI_WEEKLY_RESEND_KEY, unsubscribeKey: env.COMMUNITY_UNSUBSCRIBE_KEY,
+      };
+      console.log(JSON.stringify(await weeklyEmail({ dbPath, mode, ...services }), null, 2));
     } catch (error) {
-      console.error(error.code ?? error.message);
+      console.error(/^weekly_[a-z_]+$/.test(error.message) ? error.message : 'weekly_operation_failed');
       process.exitCode = 1;
     }
   }

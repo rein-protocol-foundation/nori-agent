@@ -1,3 +1,4 @@
+import { unsubscribeFooter } from '../plugins/rein-partnership/mail.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises';
@@ -25,7 +26,7 @@ async function fixture(t, options = {}) {
   const config = validatePartnershipConfig({ ...base, ...options.config });
   const mail = options.mail ?? {
     async send(material, key) { posts.push({ material, key }); return { id: 'receipt-1', provider: 'resend', accepted: true, deliveryVerified: false }; },
-    async retrieve(id) { gets.push(id); return { id, from: base.from, to: [args.to], subject: args.subject, text: args.text, last_event: 'delivered' }; },
+    async retrieve(id) { gets.push(id); return { id, from: base.from, to: [args.to], subject: args.subject, text: args.text + unsubscribeFooter, last_event: 'delivered' }; },
   };
   const lobster = options.lobster ?? createNativeLobster({ stateDir: path.join(stateDir, 'lobster') });
   const make = (changes = {}) => createPartnershipWorkflow({ config, authorize: async () => member, stateDir, lobster, mail, clock: () => now,
@@ -59,7 +60,7 @@ test('real native approval preserves exact material, requires designated approve
   assert.ok(f.previews[0].text.includes(draft.material.text));
   assert.ok(f.previews[0].text.includes(draft.approveCommand));
   assert.ok(f.previews[0].text.includes(`Test recipient: ${draft.material.to}`));
-  assert.equal(draft.material.text, args.text); assert.match(draft.digest, /^[a-f0-9]{64}$/);
+  assert.equal(draft.material.text, args.text + unsubscribeFooter); assert.match(draft.digest, /^[a-f0-9]{64}$/);
   assert.equal((await f.command(draft.approveCommand, { senderId: 'UBOB0001' })).error, 'partnership_unavailable');
   const accepted = await f.command(draft.approveCommand);
   assert.equal(accepted.status, 'accepted'); assert.equal(accepted.receipt.deliveryVerified, false);
@@ -91,7 +92,7 @@ test('supersession rejects the old material and checkpoint; only exact new draft
   assert.equal(revised.version, 2); assert.notEqual(revised.digest, old.digest); assert.notEqual(revised.checkpointId, old.checkpointId);
   assert.equal((await f.command(old.approveCommand)).error, 'partnership_decision_stale');
   assert.equal((await f.command(revised.approveCommand)).status, 'accepted'); assert.equal(f.posts.length, 1);
-  assert.equal(f.posts[0].material.text, 'Revised exact version.');
+  assert.equal(f.posts[0].material.text, 'Revised exact version.' + unsubscribeFooter);
 });
 
 test('expiry, changed approver configuration, and membership revocation block sending', async t => {
