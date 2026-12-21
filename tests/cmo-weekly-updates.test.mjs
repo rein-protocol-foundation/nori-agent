@@ -188,7 +188,7 @@ test('lost response blocks a repeat even on restart', async t => {
 
 test('only the scoped website supplies recipients and a fresh ID check precedes each send', async () => {
   let active = true;
-  const row = { id: 'fixture', email: 'ONE@example.org' };
+  const row = { id: 'fixture', email: 'ONE@community.fixture' };
   const members = communityMembers({ callerId: 'fixture', credential: 'test', workspace: 'TTEST', channel: 'CTEST',
     fetchImpl: async (url, request) => {
       assert.equal(url, 'https://www.rein-protocol.org/api/community/weekly-recipients');
@@ -199,10 +199,10 @@ test('only the scoped website supplies recipients and a fresh ID check precedes 
       assert.ok(offset < 2);
       return Response.json({ rows: [row], total: 2 });
     } });
-  assert.deepEqual(await members.list(), ['one@example.org']);
-  assert.equal(await members.active('one@example.org'), true);
+  assert.deepEqual(await members.list(), ['one@community.fixture']);
+  assert.equal(await members.active('one@community.fixture'), true);
   active = false;
-  assert.equal(await members.active('one@example.org'), false);
+  assert.equal(await members.active('one@community.fixture'), false);
 });
 
 test('scheduled checks wait for an approval and a working unsubscribe page', async t => {
@@ -445,4 +445,63 @@ test('a deletion during the final approval read or a changed audience prevents r
   assert.equal(calls.length, 0);
   owner('审批通过');
   assert.equal((await tick()).accepted, 1);
+});
+
+test('reserved domains never enter the reviewed community list', async () => {
+  const rows = ['ONE@community.fixture', 'test@example.com', 'info@EXAMPLE.ORG', 'user@qa.example.net',
+    'one@example.invalid', 'two@host.test', 'three@localhost', 'four@qa.example', 'user@notexample.com'].map(
+    (email, index) => ({ id: String(index), email }));
+  const members = communityMembers({ callerId: 'fixture', credential: 'test', workspace: 'TTEST', channel: 'CTEST',
+    fetchImpl: async () => Response.json({ rows, total: rows.length }) });
+  assert.deepEqual(await members.list(), ['one@community.fixture', 'user@notexample.com']);
+  assert.equal(await members.active('test@example.com'), false);
+});
+
+test('partial delivery reports accepted, skipped, rejected and untouched addresses in the original thread', async t => {
+  const { save, mail, slack, members } = fixture(t);
+  save();
+  members.list = async () => ['one', 'two', 'three', 'four'].map(s => s + '@community.fixture');
+  members.active = async email => !email.startsWith('two@');
+  const notes = [];
+  slack.started = async (ts, total) => notes.push([ts, total]);
+  slack.report = async (ts, result) => notes.push([ts, result]);
+  let requests = 0;
+  const fetchImpl = async (url, request) => {
+    if (url.endsWith('/email-exclusions')) return Response.json({ stamp: request.headers['X-Review-Time'], excluded: [] });
+    if (url.startsWith('https://www.rein-protocol.org')) return new Response('name="confirm" value="yes"');
+    return ++requests === 1 ? Response.json({ id: 'first' })
+      : Response.json({ message: 'private validation details' }, { status: 422 });
+  };
+  await mail(review);
+  assert.deepEqual(notes, []);
+  await assert.rejects(mail({ ...check, fetchImpl }), /weekly_send_rejected_422/);
+  assert.deepEqual(notes, [['123.456', 4], ['123.456', { accepted: 1, skipped: 1, interrupted: true,
+    rejected: 1, unconfirmed: 0, remaining: 1, deliveryVerified: false }]]);
+  assert.equal((await mail({ mode: 'tick', fetchImpl })).status, 'claimed');
+  assert.equal(requests, 2);
+  assert.equal(notes.length, 2);
+});
+
+test('a lost provider response and a Slack outage retry only the original status message', async t => {
+  const { save, mail, slack, calls } = fixture(t);
+  save();
+  await mail(review);
+  slack.report = async () => { throw Error('simulated Slack outage'); };
+  let requests = 0;
+  await assert.rejects(mail({ ...check, fetchImpl: async (url, request) => {
+    if (url.endsWith('/email-exclusions')) return Response.json({ stamp: request.headers['X-Review-Time'], excluded: [] });
+    if (url.startsWith('https://www.rein-protocol.org')) return new Response('name="confirm" value="yes"');
+    requests++;
+    throw Error('transport timeout');
+  } }), /weekly_send_unconfirmed/);
+  const notes = [];
+  slack.report = async (ts, result) => notes.push([ts, result]);
+  const tick = { mode: 'tick' };
+  await assert.rejects(mail({ ...tick, slack: { ...slack, scope: { approver: 'UOTHER' } } }), /scope_changed/);
+  await mail(tick);
+  await mail(tick);
+  assert.deepEqual(notes, [['123.456', { accepted: 0, skipped: 0, interrupted: true,
+    rejected: 0, unconfirmed: 1, remaining: 0, deliveryVerified: false }]]);
+  assert.equal(requests, 1);
+  assert.equal(calls.length, 0);
 });

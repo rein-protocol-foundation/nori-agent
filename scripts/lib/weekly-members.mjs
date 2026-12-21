@@ -32,6 +32,10 @@ export function communityMembers({ callerId, credential, workspace, channel, fet
         const email = row.email?.trim().toLowerCase();
         if (!row.id || (id && id !== row.id)) throw Error('invalid_community_record');
         if (!email || !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email)) continue;
+        // Reserved examples and test domains cannot receive community mail.
+        // Filter before both the approval count and the per-address recheck.
+        const domain = email.split('@')[1].replace(/\.$/, '');
+        if (/(?:^|\.)(?:example\.(?:com|net|org)|example|invalid|test|localhost)$/.test(domain)) continue;
         active.add(email);
         if (!id) ids.set(email, row.id);
       }

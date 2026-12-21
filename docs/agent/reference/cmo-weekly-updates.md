@@ -34,7 +34,7 @@
 
 ## 收件与退订
 
-- 覆盖官网正式社区注册表 prod_community_participants。要求有通信同意时间、subscribed 且无退订时间。邮箱去空白、转小写、去重，排除 Resend 全局退订。只有其他账号、申请或社交资料不能加入。发送前逐人按记录 ID 复查，刚退订的人跳过。名单只在进程内处理。
+- 覆盖官网正式社区注册表 prod_community_participants。要求有通信同意时间、subscribed 且无退订时间。邮箱去空白、转小写、去重，审批计数前排除示例域、保留测试域和 Resend 全局退订。只有其他账号、申请或社交资料不能加入。发送前逐人按记录 ID 复查，刚退订的人跳过。名单只在进程内处理。
 - 使用 [Resend 单封 API](https://resend.com/docs/dashboard/emails/add-unsubscribe-to-transactional-emails)，每封一个收件人。原 Broadcast 原型已退出发送路径，避免审批后分组成员变化或重复同步把退订者加回。发件地址为 Nori <nori@rein-protocol.org>。Cloudflare 已将此地址转发到 admin 别名的同一目标。域名 SPF 和 DKIM 在 Resend 已验证。尚未发现根域 DMARC 记录，域级策略须另行协调。
 - 官网 /api/community/unsubscribe 只接受带认证的加密地址。GET 只显示确认页，POST 接受人工确认或 [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058.html) 一键退订，只停社区邮件，不删除会员。每期发信前先验证官网能读取合成退订链接。官网 /api/community/email-exclusions 使用当前时间和认证码返回临时地址标签，发信主机不持有 Resend 全权限密钥。
 - 官网其他邮件均提供社区退订入口。静态模板和合作测试信提供发往 admin 的退订请求，管理员须处理邮箱中的请求。合作测试仍只允许指定测试对象，审批预览包含退订文字。登录、安全、用户主动请求的服务邮件继续可用。
@@ -44,5 +44,5 @@
 1. 先发布 ReinProtocolFoundation 的配套改动，部署前核对 COMMUNITY_UNSUBSCRIBE_KEY（官网默认使用独立 HKDF 上下文派生，主机仅接收派生值，轮换前固定旧值以保留链接），确保官网 RESEND_API_KEY 可读取联系人。按官网运行手册同步托管 Auth 和邮件模板。用测试地址验证退订、重复提交、旧退订排除、成员资格不变。保留旧解密能力，避免已发链接失效。
 2. 按[运行手册](cmo-nori-runtime.md)备份配置、绑定、私有工作区和 SQLite。合入新增技能和 AGENTS.md 邮件例外，保留本地定制。更新 CMO skills、安装作业并检查 cmo-nori-weekly_updates 为 disabled、isolated、delivery none。核对其他作业原状态。经授权后单独开启起草。
 3. 独立主机服务读取受限的 /etc/nori-weekly-email.env。提供 NORI_CMO_DB、NORI_WEEKLY_WORKSPACE、NORI_WEEKLY_CHANNEL、NORI_WEEKLY_APPROVER、NORI_WEEKLY_SLACK_TOKEN、REIN_AGENT_CALLER_ID、REIN_AGENT_CREDENTIAL、COMMUNITY_UNSUBSCRIBE_KEY 和 NORI_WEEKLY_RESEND_KEY。数据库密钥仅留在官网。专用调用方限定在营销频道，仅授权 weekly.recipients。Slack 机器人需具备 chat:write、groups:history、groups:read 和私有营销频道访问权。配置时核对审批账号与主配置中唯一的 Slack 负责人一致。更换负责人时须同步更新审批账号并重审。勿把服务凭据放入模型、网关工作区、命令行或 Git。
-4. node scripts/cmo-weekly-updates.mjs preview 只读本地。review 向 Slack 提交审核。check 查验已有审批，满足条件才发信。tick 在两者之间按状态选择。核对部署目录、运行身份、Node 路径与私有数据库访问权限后，使用 deploy/nori-weekly-email.service 和 .timer 每两分钟执行。仅在获准部署并验证后开启。整期共用同一权威 SQLite，发信前事务占用，逐件写入请求及回执。Slack 线程报告服务受理数，实际送达须单独核实。
-5. 超时、拒收或中途退出时停止，保留 weekly_broadcasts、weekly_reviews、weekly_thread_edits、weekly_review_context、weekly_deliveries 和审计记录，按 Resend 回执核查。禁止清表、回滚旧库或自动重发。补发也需新的 Slack 人工审批，本版没有自动补发。停用时先停主机定时器及正在运行的服务，再停起草作业，必要时吊销发送密钥。回滚旧插件前先撤下新 cron 绑定。保留官网退订服务。
+4. node scripts/cmo-weekly-updates.mjs preview 只读本地。review 向 Slack 提交审核。check 查验已有审批，满足条件才发信。tick 在两者之间按状态选择。核对部署目录、运行身份、Node 路径与私有数据库访问权限后，使用 deploy/nori-weekly-email.service 和 .timer 每两分钟执行。仅在获准部署并验证后开启。整期共用同一权威 SQLite，发信前事务占用，逐件写入请求及回执。Slack 原线程先确认已收到批准，再报告受理数、跳过数。若发送中断，还会区分明确拒绝、回执不明和未尝试数量。实际送达须单独核实。若 Slack 回执发送失败，本周下一次检查会核对频道和审批范围，仅重试通知。
+5. 超时、拒收或中途退出时停止，保留 weekly_broadcasts、weekly_reviews、weekly_thread_edits、weekly_review_context、weekly_reports、weekly_deliveries 和审计记录，按 Resend 回执核查。禁止清表、回滚旧库或自动重发。补发也需新的 Slack 人工审批，本版没有自动补发。停用时先停主机定时器及正在运行的服务，再停起草作业，必要时吊销发送密钥。回滚旧插件前先撤下新 cron 绑定。保留官网退订服务。
