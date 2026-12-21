@@ -115,6 +115,17 @@ test('the reviewer rewrites filler and fails closed on changed facts or malforme
   }
   answer = JSON.stringify({ verdict: 'PASS', finalText: 'Nori 重试了 2 次。' });
   assert.equal((await reviewReply(store, { kind: 'original', body: '值得注意的是，Nori 重试了 2 次。' }, null, undefined, deps)).verdict, 'PASS');
+  // Run sample edits through both reviewer requests. The responses are synthetic.
+  for (const [body, finalText] of [
+    ['值得注意的是，我觉得这次可能只省了 2 分钟。', '我觉得这次可能只省了 2 分钟。'],
+    ['In our test, 2 of 12 reminders still arrived twice.', 'In our test, 2 of 12 reminders still arrived twice.'],
+  ]) {
+    const before = calls;
+    answer = JSON.stringify({ verdict: 'PASS', finalText });
+    const result = await reviewReply(store, { kind: 'original', body }, null, undefined, deps);
+    assert.equal(result.finalText, finalText);
+    assert.equal(calls - before, 2, 'Even unchanged copy needs the evidence check');
+  }
   answer = JSON.stringify({ verdict: 'PASS', finalText: 'same request id on retry?' });
   assert.equal((await reviewReply(store, { kind: 'trend_reply', body: 'Did it reuse the same request ID?' },
     { body: 'We retried.' }, undefined, deps)).verdict, 'PASS');
@@ -172,5 +183,7 @@ test('isolated plugin can review a post without a repository workspace', async t
   assert.equal(review.verdict, 'PASS');
   assert.equal(prompts.length, 2);
   assert.match(prompts[0], /independent reviewer/);
+  assert.match(prompts[0], /Keep natural copy unchanged/);
   assert.match(prompts[1], /Independently compare/);
+  assert.match(prompts[1], /test scope, comparison, conditions or commitments/);
 });

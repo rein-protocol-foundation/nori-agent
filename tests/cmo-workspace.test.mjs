@@ -58,6 +58,10 @@ test('seeding copies AGENTS.md, SOUL.md and every CMO skill without overwriting 
   }
   const examples = 'skills/nori-clear-writing/references/examples.md';
   assert.equal(readFileSync(join(workspace, examples), 'utf8'), read('workspace/' + examples));
+  for (const skill of ['nori-clear-writing', 'cmo-humanizer']) {
+    const path = 'skills/' + skill + '/SKILL.md';
+    assert.equal(readFileSync(join(workspace, path), 'utf8'), read('workspace/' + path));
+  }
   assert.match(agents, /Use `nori-clear-writing` to check facts, attribution and wording\. Run `cmo-humanizer`, then save/);
 });
 

@@ -1,91 +1,87 @@
 ---
 name: cmo-humanizer
-description: Strip AI tells and defensive writing from X copy so it reads like a sharp human wrote it, then run the final pre-save check. Use on every draft and revision before saving it.
+description: Use before saving every X draft or revision. Write a post someone would say aloud, preserve the author's voice and evidence, and check the final copy.
 ---
 
-# Humanizer and final check
+# Editing X copy
 
-Readers scroll past anything that smells generated, and on X they quote-dunk it. Run this pass on
-every draft, then reread the result once more for the same patterns: rewrites love to sneak them
-back in.
+## Start with the reason to post
 
-## Kill defensive writing first
+For an original, find the one detail a reader would repeat to a colleague. Put the
+topic and the point early. It can be a concrete observation, a choice we made or
+a useful question. Give enough context for someone who missed the discussion.
+For a reply, pick up one detail from the parent. Skip the compliment and recap.
+If the whole point is a question, ask it and stop.
 
-Models hedge, disclaim and apologize. Marketing that does this reads as weak and robotic. Cut:
+A real opinion needs a reason. If a test changed our minds, name the observation
+that did it. Use "we tried" only for a documented experience. Never manufacture
+controversy, a conversation, frustration, a lesson or a trend for a stronger hook.
+A small result can stay small. If there's no supported point, tell the editor
+what is missing instead of stretching the evidence.
 
-- **Disclaimers and caveats nobody asked for:** "illustrative", "currently only", "early stage",
-  "not yet production-ready", "results may vary", "this is not financial advice".
-- **Pre-emptive both-sidesing:** "While X has merits...", "Of course, there are trade-offs...",
-  "Some might argue...", "To be fair...".
-- **Hedge stacks:** "could potentially", "may arguably", "it seems that", "in some cases",
-  "we believe that" in front of every claim. State it. Keep one honest qualifier only where it
-  changes the meaning.
-- **Self-diminishing:** "just a small team", "trying our best", "humble experiment".
-- **Safety-theater phrasing:** "responsibly", "with appropriate safeguards", "people remain in
-  control" used as filler instead of a concrete mechanism.
+## Edit the sentence you have
 
-If a fact is uncertain, the fix is to verify it or drop it, not to wrap it in hedges.
+Read the draft as a whole. Keep any line that already works. Make the smallest
+edit that lets the reader see the point. These are clues, never a replacement list.
 
-## AI tells to remove
+- Cut praise, stage directions, a second telling of the same fact and a closing
+  moral that adds nothing. Delete a warm-up only after checking for an attribution,
+  deadline, promise or real change of mind inside it.
+- Prefer the actor and a verb over an abstract announcement. Keep the term a builder
+  needs. Remove vague intensifiers from new copy. When editing supplied words,
+  preserve the author's judgment and intensity unless asked to tone them down.
+- Keep a meaningful "might", "only" or "so far". Cut stacked hedges that add no
+  information. Preserve who did what, what failed, what was compared, and under
+  what conditions. A reported outcome must stay attributed. If a source is missing,
+  get evidence or withhold the claim. Removing "researchers say" proves nothing.
+- Match the author's rhythm. Keep deliberate repetition, dry humor or hesitation
+  when it carries meaning. Skip forced slang, fake intimacy, canned contrasts,
+  question-and-answer hooks, dramatic line breaks, empty superlatives and engagement
+  bait. Write Chinese in the order someone would say it. Read English aloud for
+  stiff translations. Preserve names, handles, quoted words and technical terms.
 
-**Staging instead of stating**
-- "It's not X, it's Y" / "Not because X. Because Y." when nobody said X. State Y. A real correction
-  of a named claim is fine.
-- Self-answered setups: "The result? 3x faster." "The best part: ..." "Here's the thing:"
-- Announcing the point: "Let's dive in", "Here's what you need to know", "I'm thrilled to announce".
-- Arguing with no one: "I'm not saying...", "Don't get me wrong...".
+## Practice edits
 
-**Rhythm by rule**
-- Forced triads ("speed, scale and simplicity") where the third item is filler.
-- Broetry: one short sentence per line for the whole post.
-- Dramatic one-line closer that restates the post ("That's the real win." "Let that sink in.").
-- Em dashes. Use a period, comma or line break.
-- Every sentence starting the same way.
+These examples are synthetic. Never use them as evidence or publish them.
 
-**Inflation**
-- Stock AI words: delve, landscape, tapestry, testament, pivotal, crucial, robust, seamless,
-  leverage, unlock, empower, elevate, navigate, realm, journey, game-changer, revolutionize,
-  cutting-edge, in today's fast-paced world, at its core, the future of.
-- Inflated significance: calling an ordinary update a milestone or a paradigm shift.
-- Vague authority: "experts say", "studies show" without naming who.
-- Shallow -ing tails: "..., highlighting the importance of safety."
+Draft
 
-**Chat residue and formatting**
-- "Great question", "I hope this helps", "Feel free to".
-- Emoji as bullets, bold labels on every line, a hashtag wall.
-- Engagement bait: "Agree?", "Thoughts?", "Read that again."
+> We're excited to share that, in our test, 2 of 12 reminders still arrived twice.
+> This highlights the importance of reliable delivery.
 
-**Chinese posts:** avoid corporate buzzwords for empower, enable, build, lever and closed loop
-(fu-neng, zhu-li, da-zao, zhua-shou, bi-huan), and the stock connectors "it is worth noting", "in
-summary", "it is not hard to see", "against the backdrop of", "not only... but also" and "let us
-together". Write the way Chinese tech people actually post: short, direct, a bit of slang.
+Edit
 
-## What good sounds like
+> In our test, 2 of 12 reminders still arrived twice.
 
-**Before (AI)**
-> In today's rapidly evolving AI landscape, ensuring agent safety is more crucial than ever. At Rein,
-> we believe that transparency, stability, and control are key — empowering teams to deploy agents
-> responsibly. 🚀 Thoughts?
+Keep the denominator and the test boundary. The result says nothing about production.
 
-**After (Rein)**
-> Your agent can push to main, read your inbox and spend your money. Can you watch it do that live
-> and stop it mid-task? If not, you don't have an agent. You have an incident waiting for a date.
-> #AIagents
+Draft reply
 
-## Final check before saving
+> Great point! I was wondering whether your team checked the recipient again after the retry.
 
-1. **Hook:** a specific claim in the first eight words; topic named in the first ten.
-2. **Position:** could someone disagree? If not, sharpen it.
-3. **Facts:** every name, number, date and quote matches a source you opened or the assignment.
-   Quotes are word for word with a link to the original.
-4. **Length:** under 280 weighted characters per post (CJK and emoji count 2, links 23).
-5. **Share test:** would a builder DM this to their team? Would a stranger follow us after reading it?
-6. **One ask** at most (follow, read, reply, talk to us), and no engagement bait.
-7. **Emoji 0 to 2, hashtags 1 to 2**, none as bullets.
-8. **Image:** attached when it earns its place (`cmo-visuals`), with alt text, or a one-line reason
-   for skipping it.
-9. **Nothing private:** no member names, internal IDs, secrets or unannounced deals.
-10. **Read it aloud.** If it sounds like a press release or a chatbot, rewrite it.
+Edit
+
+> Did your team check the recipient again after the retry?
+
+Leave this one alone
+
+> I'd wait. We tested the reminder with one team, and they all use the same calendar.
+
+## Before saving
+
+1. Compare each change to the draft and evidence. Restore any lost qualifier, actor,
+   unit, date, comparison, negation or commitment. Check quotes word for word and
+   link the original. Preserve the requested language and edit scope.
+2. Follow the format and brand guidance for the assignment. Check the 280 weighted
+   character limit for each short post or reply, including URLs, tags and emoji.
+   A thread or Article follows its own format. Keep at most one genuine ask.
+3. Keep private names, IDs, credentials, unannounced deals and editorial notes out
+   of the copy. Use cmo-visuals for image choice and alt text. Keep image rationale,
+   sources for review, timing and the recommendation separate from the post.
+4. Read it once as the person receiving it. If the line sounds natural and still
+   says exactly what the author meant, stop editing.
+
+For Chinese examples see [CMO edits](../nori-clear-writing/references/examples.md).
 
 ## References
 
