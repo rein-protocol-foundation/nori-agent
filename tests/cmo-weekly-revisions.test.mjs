@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseLetter, readProposal, repository } from '../scripts/lib/weekly-revisions.mjs';
+import { weeklyHtml } from '../scripts/lib/weekly-layout.mjs';
+import { scienceProgram, parseLetter, readProposal, repository } from '../scripts/lib/weekly-revisions.mjs';
 
 const letter = 'Revised version:\n\n*Subject: Our news #7*\n\nHi everyone,\n\nNew stories &amp; photos.\n\nNori';
 const root = { ts: '10.000001', user: 'UBOT', bot_id: 'B1', blocks: [{ text: { text: '本期编号 0123456789abcdef' } }] };
@@ -50,4 +51,14 @@ test('page through replies and choose the newest admin request across replacemen
   assert.equal(result.request, next.ts);
   assert.equal(result.letter, undefined);
   await assert.rejects(readProposal(async () => ({ messages: [root], has_more: true }), roots, 'UBOT', 'UADMIN'), /incomplete/);
+});
+
+test('render the mailing date and the reviewed program link, rejecting other destinations', () => {
+  const message = letter.replace('New stories', 'Kimi for Science (<' + scienceProgram + '>)');
+  const edit = { letter: parseLetter(message) };
+  const html = weeklyHtml({ edit }, '2026-12-22T07:59:59Z');
+  assert.match(html, /December 21, 2026/);
+  assert.ok(html.includes('href="' + scienceProgram + '">Kimi for Science</a>'));
+  assert.equal(parseLetter(message.replace(scienceProgram, scienceProgram + '?redirect=elsewhere')), undefined);
+  assert.equal(parseLetter(message.replace(scienceProgram, scienceProgram + '|other label')), undefined);
 });

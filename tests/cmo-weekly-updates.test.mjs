@@ -137,7 +137,8 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
   assert.match(body.html, /Work &amp; progress/);
   assert.match(body.html, /rein-mark-header.png/);
   assert.match(body.html, /welcome-golden-gate-cover.jpg/);
-  assert.match(body.html, /WEEK OF 2026-03-02/);
+  assert.match(body.html, /March 9, 2026/);
+  assert.doesNotMatch(body.subject + body.html, /week of|2026-03-02/i);
   assert.equal(body.html.match(/Unsubscribe from community emails/g)?.length, 1);
   assert.doesNotMatch(body.html, /admin\/email-templates|mailto:|仅供审核/);
   assert.doesNotMatch(body.html, /internal|test@example|\{\{/);
@@ -281,4 +282,16 @@ test('a new edit during an approval lookup blocks the send claim', async t => {
   };
   await assert.rejects(mail(check), /edition_changed/);
   assert.equal(calls.length, 0);
+});
+
+test('the LA batch date follows actual approval without changing the week or renewing an old card', async t => {
+  const { save, mail, calls } = fixture(t);
+  save();
+  await mail(review);
+  const nextDay = () => new Date('2026-03-10T07:30:00Z');
+  const preview = await mail({ clock: nextDay });
+  assert.equal(preview.record.week, '2026-03-02');
+  assert.match(preview.copy.html, /March 10, 2026/);
+  assert.equal((await mail({ ...check, clock: nextDay })).accepted, 1);
+  assert.equal(JSON.parse(calls[0].request.body).html.replace(/https:\/\/www.rein-protocol.org\/api\/community\/unsubscribe\?t=[^"]+/, '{{unsubscribe}}'), preview.copy.html);
 });

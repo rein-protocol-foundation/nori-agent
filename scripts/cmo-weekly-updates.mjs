@@ -6,16 +6,16 @@ import { audit, requireValue, transaction, withStore } from '../plugins/rein-cmo
 import { latestUpdate, previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { communityMembers, resendOptOuts, unsubscribeUrl } from './lib/weekly-members.mjs';
 import { persistEdit, reviewedDraft, reviewRoots } from './lib/weekly-revisions.mjs';
-import { weeklyHtml } from './lib/weekly-layout.mjs';
+import { issueDate, weeklyHtml } from './lib/weekly-layout.mjs';
 import { slackReview } from './lib/weekly-slack.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const from = 'Nori <nori@rein-protocol.org>';
 const footer = 'You registered for Rein community updates. Unsubscribe from community emails';
 
-function render(record) {
-  const subject = record.edit?.letter?.subject ?? 'Rein Protocol Foundation | Weekly updates · Week of ' + record.week;
-  return { from, subject, html: weeklyHtml(record) };
+function render(record, at) {
+  const subject = record.edit?.letter?.subject ?? 'Rein Protocol Foundation | Weekly updates';
+  return { from, subject, html: weeklyHtml(record, at) };
 }
 
 async function deliver(copy, email, id, { apiKey, unsubscribeKey, fetchImpl = globalThis.fetch }) {
@@ -47,7 +47,7 @@ export async function weeklyEmail(options) {
   const read = db => {
     const record = reviewedDraft(db, latestUpdate(db, week));
     const paused = Boolean(db.prepare('SELECT pauseReason FROM settings').get().pauseReason);
-    return { record, paused, copy: record.items.length && (!record.edit || record.edit.letter) ? render(record) : null };
+    return { record, paused, copy: record.items.length && (!record.edit || record.edit.letter) ? render(record, mode === 'preview' ? record.claim?.claimedAt ?? now : null) : null };
   };
   let snapshot;
   try { snapshot = store(false, read); } catch (error) {
@@ -85,7 +85,7 @@ export async function weeklyEmail(options) {
   requireValue(recipients.length > 0, 'weekly_no_subscribers');
   const digest = hash([snapshot, recipients, slack.scope]);
   const lines = record.edit ? [
-    `周报修订版 · ${copy.subject}\n发件人 ${from}\n收件人 ${recipients.length} 位。此前审批卡已失效。请只在本卡用 ✅ 批准或 ❌ 拒绝，24 小时内有效。`,
+    `周报修订版 · ${copy.subject}\n日期按实际发送日填写（洛杉矶时间）\n发件人 ${from}\n收件人 ${recipients.length} 位。此前审批卡已失效。请只在本卡用 ✅ 批准或 ❌ 拒绝，24 小时内有效。`,
     'Hi everyone,\n\n' + record.body + '\n\nNori',
     footer,
     '仅供审核 · 模板示例 https://www.rein-protocol.org/admin/email-templates#weekly-updates',
@@ -93,7 +93,7 @@ export async function weeklyEmail(options) {
     ...record.items.map(item => item.title + '\n' + item.sourceUrl),
     '本期编号 ' + digest.slice(0, 16),
   ] : [
-    `周报审批 · ${copy.subject}\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
+    `周报审批 · ${copy.subject}\n日期按实际发送日填写（洛杉矶时间）\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
     ...record.items.map(item => `${item.title}\n${item.summary}\nSource · ${item.date}\n${item.sourceUrl}`),
     'Warmly,\nCMO Nori\nRein Protocol Foundation\n' + footer,
     '仅供审核 · 基金会模板示例（非本期正文）\nhttps://www.rein-protocol.org/admin/email-templates#weekly-updates',
@@ -142,13 +142,15 @@ export async function weeklyEmail(options) {
   requireValue(probe.ok && (await probe.text()).includes('name="confirm" value="yes"'), 'weekly_unsubscribe_unavailable');
   // A new edit may have arrived while checking the reaction or unsubscribe page.
   requireValue(hash((await inspect(record)) ?? null) === hash(record.edit ?? null), 'weekly_edition_changed');
+  const sentAt = clock();
+  const datedCopy = { ...copy, html: copy.html.replace('{{issueDate}}', issueDate(sentAt)) };
   const actor = 'slack:' + slack.scope.approver;
   store(true, db => {
     current(db);
     valid();
     requireValue(db.prepare('SELECT rejected FROM weekly_reviews WHERE digest=?').get(digest).rejected === 0, 'weekly_rejected');
     db.prepare('INSERT INTO weekly_broadcasts VALUES (?,?,?,?,?,NULL)')
-      .run(week, record.runId, digest, actor, clock().toISOString());
+      .run(week, record.runId, digest, actor, sentAt.toISOString());
     audit(db, 'claim_weekly_broadcast', actor, clock().toISOString(), 'Approved on Slack ' + review.ts, record.runId);
   });
   let accepted = 0;
@@ -163,7 +165,7 @@ export async function weeklyEmail(options) {
         latest.record.claim?.digest === digest, 'weekly_run_changed');
       db.prepare('INSERT INTO weekly_deliveries VALUES (?,?,NULL)').run(digest, recipient);
     });
-    const receipt = await deliver(copy, email, 'weekly/' + recipient, options);
+    const receipt = await deliver(datedCopy, email, 'weekly/' + recipient, options);
     store(true, db => db.prepare('UPDATE weekly_deliveries SET providerId=? WHERE digest=? AND recipient=?')
       .run(receipt, digest, recipient));
     accepted++;

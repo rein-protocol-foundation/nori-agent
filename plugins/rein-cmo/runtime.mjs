@@ -693,6 +693,7 @@ export function createEditorialRuntime({
     'For edits, reply with one full English letter, first line Subject: followed by the subject, ' +
     'then Hi everyone, on its own line, a blank line, the revised paragraphs and Nori alone on the last line. ' +
     'Use at most 2500 characters of plain English prose. No postscript, formatting, sources, URLs or contact details. ' +
+    'Describe last week in the past tense. Close with this week’s concrete plans if the owner provided them. ' +
     'Keep the author’s voice, cover meaningful changes beyond X and distinguish Nori operations from CMO work. ' +
     'Do not use social tools. The host saves eligible replies and posts a separate card for fresh admin approval. ' +
     'Never claim that a chat reply was saved, approved or sent.';

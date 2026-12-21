@@ -1,7 +1,9 @@
 import { audit, requireValue } from '../../plugins/rein-cmo/state.mjs';
 
 // Accept a complete English letter, never the bot's surrounding chat or a quoted proposal.
-// The only optional link is the Foundation repository, at the end of the letter.
+// Normalize only known destinations. Never let Slack supply arbitrary link labels or HTML.
+export const scienceProgram = 'https://www.kimi.ai/news/kimi-for-science-program';
+export const programReference = 'Kimi for Science (' + scienceProgram + ')';
 export const repository = 'https://github.com/rein-protocol-foundation/nori-agent';
 export function parseLetter(text) {
   if (typeof text !== 'string' || text.length > 4000) return;
@@ -12,8 +14,10 @@ export function parseLetter(text) {
   if (!match) return;
   const subject = match[1].trim();
   const body = match[2].trim().replace(/\n{3,}/g, '\n\n')
+    .replace('Kimi for Science (<' + scienceProgram + '>)', programReference)
     .replace(/(?:<https?:\/\/github\.com\/rein-protocol-foundation\/nori-agent(?:\|github\.com\/rein-protocol-foundation\/nori-agent)?>|https?:\/\/github\.com\/rein-protocol-foundation\/nori-agent)$/, repository);
-  const plain = subject + ' ' + (body.endsWith(repository) ? body.slice(0, -repository.length) : body);
+  const prose = body.endsWith(repository) ? body.slice(0, -repository.length) : body;
+  const plain = subject + ' ' + prose.replace(programReference, 'Kimi for Science');
   if (!subject || subject.length > 150 || !body || body.length > 2500 || !/[a-zA-Z]/.test(body) ||
       /[{}<>@*\p{Cc}\p{Cf}\p{Script=Han}]|https?:|www\./iu.test(plain.replaceAll('\n', ' '))) return;
   return { subject, body };
