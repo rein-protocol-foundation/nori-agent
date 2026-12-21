@@ -2,6 +2,8 @@
 
 R28 · December 20, 2026 (PST). Codex limited discovery to indexed replies, with per-run evidence and a manual Slack handoff. Fixed a repeated skill reference. Ten CLI fixtures initially failed on spaces in the interpreter path. Running the same Node 24.16.0 binary from a space-free path yielded 116 passes and one Linux-only skip. Scaffold passed. After native CI and deployment, back up private settings and prompts, replace the old discovery news instructions, update the existing job, enable only reply discovery and verify the schedule. Keep publishing off.
 
+R28 · December 20, 2026 (PST) · Codex. Slack updates use conversational prose. Review cards separate the copy, a future Los Angeles posting suggestion, a member-facing reason and the manual posting request. No recommendation comes from delivery time or internal notes. After resolving the isolated plugin dependency, native CI failed on an obsolete pause phrase in the simulated model. Reproduced locally and verified the actual confirmation, with native checks for the original thread, persistent pause and blocked follow-up. Merged indexed reply discovery, preserving the owner mention, original link and single delivery without inventing a posting time. Trimmed oversized workspace instructions. Scaffold and 154 local tests passed. One Linux UID test skipped on macOS. Pending native CI and deployment, then refresh private CMO instructions and existing job prompts without changing job enablement or publication permissions.
+
 ## Discord ingress · December 20, 2026 (PST) · Codex
 
 The native mention gate admitted a broadcast outside the community model allowlist. Refuse

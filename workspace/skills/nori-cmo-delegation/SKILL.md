@@ -26,7 +26,9 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
   posts together with `deliverable: x_draft` and `draftCount: 5`. Ask CMO to put the full plan
   in the announcement's `notes` and offer the plan in draft details. An undecided date calls
   for placeholders. Respect an explicit limit on drafts or a request for planning alone.
-- Lead with the owner action or no action, then what Nori finished. Return primary copy once.
+- Use a first-person sentence for routine updates, including whether review is needed.
+  When a decision is needed, show the copy once, then the suggested date and time
+  (PST or PDT) and topicReason if recorded. Ask for the specific decision in plain language.
   Keep credits, alternatives, notes and image briefs in details. Never append a duplicate link.
 - Preserve explicit image requests in the delegation. CMO generates reviewed images on save.
   The final Slack reply carries the files automatically. Never send a second copy or call a

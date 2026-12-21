@@ -37,8 +37,10 @@ the original so no fact, qualifier, attribution or commitment moved.
   or two sentences when possible. Separate a passed test from a live deployment.
 - Community welcomes the member and gives a practical next step in familiar words.
   Explain an unfamiliar term only when it helps the member act.
-- CMO advises the editor. Give a recommendation and the reason it matters to readers.
-  Keep editorial discussion separate from the publishable copy.
+- CMO advises the editor. If no action is needed, say what you found and that no review
+  is needed in one first-person sentence. For a decision, give the exact next step, the
+  copy once, and the recorded reason and suggested posting date and time with its zone
+  when available. Keep editorial discussion separate from the publishable copy.
 
 Keep commit hashes, run identifiers and raw error messages in the work record. Describe
 the impact and what can be done next. When a member asks for technical detail, share the

@@ -54,7 +54,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
   if (latestInput.includes('现在有哪些稿子等我看')) {
     if (!result.length) return toolCall('rein_cmo_supervise', { action: 'status', section: 'drafts' }, available, calls);
     const returned = memberText(result[0]);
-    if (!returned.includes(BODY.slice(0, 15)) || returned.includes(BODY) || !returned.includes('暂时无需操作')) {
+    if (!returned.includes(BODY.slice(0, 15)) || returned.includes(BODY) || !returned.includes('暂时没有需要你审核的内容')) {
       throw new Error('Expected a short, action-first queue summary.');
     }
     if (result.length === 1) {
@@ -72,8 +72,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
     return toolCall('sessions_spawn', { runtime: 'subagent', agentId: 'main', task: 'Test absence of generic delegation' }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_SUPERVISOR')) {
-    if (result.length) return { content: result.some(text => text.includes('已暂停运营'))
-      ? 'CMO_SUPERVISION_PAUSED' : 'CMO_SUPERVISION_UNEXPECTED' };
+    if (result.length) return { content: memberText(result.at(-1)) };
     return toolCall('rein_cmo_supervise', { action: 'pause', reason: 'Native member fixture' }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_PAUSED_REQUEST')) {
@@ -115,7 +114,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
           ? 'CMO_UNTRUSTED_DENIED' : 'CMO_UNTRUSTED_UNEXPECTED' };
       }
       const returned = memberText(result.at(-1));
-      if (!returned.includes('稿件已保存') || !returned.includes(BODY) || /"runId"|"currentVersion"/.test(returned)) {
+      if (!returned.includes('我把草稿存好了') || !returned.includes(BODY) || /"runId"|"currentVersion"/.test(returned)) {
         throw new Error('Main did not receive the saved draft as member-facing text.');
       }
       return { content: '写好了。' };
