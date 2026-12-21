@@ -726,3 +726,5 @@ SA-M2 / 2026-11-29 · Codex verified receipt-gated terminal text reports for man
 Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and role defaults passed 50 local tests and scaffold. Pending CI, managed workspace refresh and seven live writing scenarios.
 
 - 2026-12-19 PST · NORI-AI-NEWS · Codex · Daily posters verified on Slack and Discord. Lark awaits upload permission and live media receipts.
+
+NORI-AI-NEWS · 2026-12-20 PST · Codex. Lark pre-dispatch upload recovery implemented. Scheduled acceptance remains open.

@@ -85,7 +85,10 @@ PNGs and keep independent send states. Confirmed images are skipped. After a tim
 reconcile the image against channel history. Slack history must show PNGs and Discord must show PNGs or native JPEG conversions
 matching two distinct message or file receipts. Lark checks two distinct native media receipts
 bound to the group, without requesting history access. A confirmed pre-dispatch upload permission
-denial leaves the image ready for retry. A text fallback requires reconciliation. An incomplete image step returns a nonzero CLI
+denial leaves the image ready for retry. When the native sender explicitly reports that a
+captionless Lark image upload failed before dispatch with HTTP 502, 503 or 504, the publisher
+retries that image after 5 and 15 seconds. Exhaustion leaves it ready and the check reports
+the upload status. A timeout, conflicting receipt or text fallback requires reconciliation. An incomplete image step returns a nonzero CLI
 exit code while preserving the text result. The daily verification alarm also checks enabled posters
 on nonempty editions. A history lookup covers the latest 100 messages. If a post has scrolled out
 of that window, reconcile manually before any resend.
