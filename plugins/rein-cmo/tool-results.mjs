@@ -61,6 +61,9 @@ export function projectToolResult(action, result, args) {
         ...pick(result, ['connection', 'sessionCheck', 'lastScanAt', 'paused', 'accountId', 'lastSuccessAt']),
         pauseReason: clip(result.pauseReason),
       };
+      if (result.growth && (!args.section || ['account', 'metrics', 'weekly'].includes(args.section))) {
+        overall.growth = result.growth;
+      }
       if (args.section === 'account') return overall;
       if (args.section === 'leads' && args.postId) {
         const lead = result.leads.find(row => row.postId === args.postId && row.accountId === args.accountId);

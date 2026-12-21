@@ -50,7 +50,7 @@ export const SCHEDULES = Object.freeze({
   }),
   measurement: Object.freeze({
     expression: '30 11 * * *',
-    task: 'Check the recorded 24-hour and seven-day measurements and surface missing coverage as unknown.',
+    task: 'Read status section=metrics for the dated growth snapshot. Never initiate collection. Check the recorded 24-hour and seven-day measurements and surface missing coverage as unknown.',
   }),
   weekly_updates: Object.freeze({
     expression: '0 9 * * 1',
@@ -58,7 +58,7 @@ export const SCHEDULES = Object.freeze({
   }),
   weekly_review: Object.freeze({
     expression: '0 14 * * 5',
-    task: 'Review available verified posts and measurements. Report known follower growth, attendance, contributors and citations, marking unavailable metrics unknown. Decide what to repeat or stop. Record one testable experiment with its hypothesis, success measure and evidence for next week.',
+    task: 'Read status section=metrics for dated follower counts and changes. Never treat stale or missing counts as current. Review available verified posts and measurements. Report known follower growth, attendance, contributors and citations, marking unavailable metrics unknown. Decide what to repeat or stop. Record one testable experiment with its hypothesis, success measure and evidence for next week.',
   }),
 });
 

@@ -204,6 +204,22 @@ export function weeklyReview(db, args, actor, at) {
   return { week, ...report, actor, updatedAt: at };
 }
 
+// Host observations only. No action exposed to agents can initiate or record a lookup.
+function growthStatus(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_growth'").get()) return null;
+  const rows = db.prepare(`SELECT day, sampledAt, followers, following, posts FROM account_growth
+    WHERE accountId=(SELECT accountId FROM settings WHERE singleton=1) ORDER BY day DESC LIMIT 8`).all();
+  if (!rows.length) return null;
+  const [latest] = rows;
+  const change = days => {
+    const date = new Date(latest.day);
+    date.setUTCDate(date.getUTCDate() - days);
+    const prior = rows.find(row => row.day === date.toISOString().slice(0, 10));
+    return latest.followers == null || prior?.followers == null ? null : latest.followers - prior.followers;
+  };
+  return { ...latest, dailyChange: change(1), weeklyChange: change(7) };
+}
+
 export function reportingStatus(db) {
   const runs = db.prepare('SELECT * FROM runs ORDER BY startedAt DESC, rowid DESC LIMIT 100').all().map(runView);
   runInvestigations(db, runs);
@@ -213,5 +229,5 @@ export function reportingStatus(db) {
   const weekly = db.prepare('SELECT * FROM weekly ORDER BY week DESC LIMIT 20').all()
     .map(({ report, ...fields }) => ({ ...fields, ...JSON.parse(report) }));
   const lastSuccessAt = db.prepare("SELECT MAX(finishedAt) AS at FROM runs WHERE outcome = 'success'").get().at;
-  return { runs, metrics, weekly, lastSuccessAt };
+  return { runs, metrics, weekly, lastSuccessAt, growth: growthStatus(db) };
 }
