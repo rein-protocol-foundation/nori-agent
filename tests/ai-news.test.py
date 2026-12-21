@@ -463,6 +463,86 @@ class PosterTests(unittest.TestCase):
             news.verify_delivery(self.cfg, "daily", NOW, readback=False)
         self.assertEqual(len(self.calls), 10)
 
+    def lark_error(self, cmd, code=502, stdout=""):
+        error = ("Feishu media preparation failed before message dispatch: Feishu image upload failed: "
+                 + json.dumps({"message": f"Request failed with status code {code}"}, separators=(",", ":")))
+        return subprocess.CompletedProcess(cmd, 1, stdout, error)
+
+    def test_lark_upload_retry_only_repeats_failed_image(self):
+        self.extra_routes()
+        attempts = []
+        def run(cmd, **kwargs):
+            if "feishu" in cmd:
+                attempts.append(Path(cmd[cmd.index("--media") + 1]).name)
+                if len(attempts) == 2:
+                    return self.lark_error(cmd)
+            return sender(self.calls)(cmd, **kwargs)
+        with patch.object(news, "render_posters", side_effect=self.images), patch.object(news.time, "sleep") as sleep:
+            self.assertEqual(self.publish(run)["posters"]["status"], "sent")
+            sleep.assert_called_once_with(5)
+            self.assertEqual(attempts, ["zh.png", "en.png", "en.png"])
+            self.assertEqual(self.publish()["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 10)
+            news.verify_delivery(self.cfg, "daily", NOW, runner=sender(self.calls))
+
+    def test_native_cli_json_upload_failure_is_not_a_receipt(self):
+        self.extra_routes()
+        attempts = []
+        def run(cmd, **kwargs):
+            if "feishu" in cmd:
+                attempts.append(cmd)
+                if len(attempts) == 1:
+                    error = self.lark_error(cmd).stderr
+                    output = {"ok": False, "error": {"type": "cli_error", "message": error}}
+                    return subprocess.CompletedProcess(cmd, 1, json.dumps(output), "warning")
+            return sender(self.calls)(cmd, **kwargs)
+        with patch.object(news, "render_posters", side_effect=self.images), patch.object(news.time, "sleep"):
+            self.assertEqual(self.publish(run)["posters"]["status"], "sent")
+            self.assertEqual(len(attempts), 3)
+
+    def test_lark_upload_retries_exhausted_then_resume(self):
+        self.extra_routes()
+        codes = iter([502, 503, 504])
+        def run(cmd, **kwargs):
+            if "feishu" in cmd:
+                return self.lark_error(cmd, next(codes))
+            return sender(self.calls)(cmd, **kwargs)
+        with patch.object(news, "render_posters", side_effect=self.images), patch.object(news.time, "sleep") as sleep:
+            self.assertEqual(self.publish(run)["posters"]["status"], "incomplete")
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [5, 15])
+            with self.assertRaisesRegex(news.NewsError, "feishu zh poster: .*HTTP 504"):
+                news.verify_delivery(self.cfg, "daily", NOW, readback=False)
+            self.assertEqual(self.publish()["posters"]["status"], "sent")
+            self.assertEqual(len(self.calls), 10)
+
+    def test_lark_ambiguous_failure_after_upload_retry_stops(self):
+        self.extra_routes()
+        attempts = []
+        def run(cmd, **kwargs):
+            if "feishu" in cmd:
+                attempts.append(cmd)
+                if len(attempts) == 1:
+                    return self.lark_error(cmd)
+                return subprocess.CompletedProcess(cmd, 1, "", "Request failed with status code 502")
+            return sender(self.calls)(cmd, **kwargs)
+        with patch.object(news, "render_posters", side_effect=self.images), patch.object(news.time, "sleep"):
+            for _ in range(2):
+                self.assertEqual(self.publish(run)["posters"]["status"], "incomplete")
+            self.assertEqual(len(attempts), 2)
+
+    def test_lark_upload_error_with_conflicting_receipt_is_uncertain(self):
+        self.extra_routes()
+        attempts = []
+        def run(cmd, **kwargs):
+            if "feishu" in cmd:
+                attempts.append(cmd)
+                return self.lark_error(cmd, stdout='{"sentBeforeError":true}')
+            return sender(self.calls)(cmd, **kwargs)
+        with patch.object(news, "render_posters", side_effect=self.images), patch.object(news.time, "sleep"):
+            for _ in range(2):
+                self.assertEqual(self.publish(run)["posters"]["status"], "incomplete")
+            self.assertEqual(len(attempts), 1)
+
     def test_denied_lark_upload_can_resume_after_permission_change(self):
         self.extra_routes()
         def denied(cmd, **kwargs):

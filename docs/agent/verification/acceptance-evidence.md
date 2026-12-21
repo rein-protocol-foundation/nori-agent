@@ -1355,3 +1355,5 @@ Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and
 ### NORI-AI-NEWS · 2026-12-19 PST · Codex
 
 Multi-channel posters. Scaffold passed, news tests 64 passed with two optional renderer tests skipped (local Pillow unavailable), cron monitor 11 passed. Synthetic retries preserve existing Slack receipts and reject Lark text fallbacks. Live history confirmed all four Slack and Discord images after accepting native Discord JPEG conversion. Lark upload permission and two real media receipts remain pending.
+
+NORI-AI-NEWS · 2026-12-20 PST · Codex. The 09:30 PST check correctly failed after an HTTP 502 during Lark upload at 09:03 PST. Slack and Discord text and images passed. All 70 synthetic tests including both rendering cases passed locally. Retry exhaustion remains visible, and conflicting evidence blocks resend.

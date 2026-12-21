@@ -1095,6 +1095,54 @@ def deliver_posters(config, snapshot, draft, text_fingerprint, runner, poster_pa
     return {"status": "sent" if complete else "incomplete", "itemId": item["id"], "platforms": results}
 
 
+def _poster_send(command, runner, ledger, path, lang, png):
+    platform = ledger["binding"]["platform"]
+    entry = ledger["languages"][lang]
+    # Only a captionless Lark upload can prove that dispatch never started.
+    for delay in (5, 15, None):
+        if hashlib.sha256(png.read_bytes()).hexdigest() != entry["sha256"]:
+            raise NewsError("poster PNG changed after rendering")
+        entry.pop("uploadError", None)
+        entry["status"] = "intent"
+        write_json(path, ledger)
+        result = runner(command, capture_output=True, text=True, timeout=90, check=False)
+        if not result.returncode:
+            return result
+        error = result.stderr or ""
+        # OpenClaw --json can print a failure envelope on stdout as well as stderr.
+        if (result.stdout or "").strip():
+            try:
+                failure = json.loads(result.stdout)
+            except ValueError as exc:
+                raise NewsError("unrecognized media send output") from exc
+            if (not isinstance(failure, dict) or set(failure) != {"ok", "error"}
+                    or failure["ok"] is not False or not isinstance(failure["error"], dict)
+                    or failure["error"].get("type") != "cli_error"
+                    or set(failure["error"]) != {"type", "message"}
+                    or not isinstance(failure["error"]["message"], str)):
+                raise NewsError("unconfirmed media send outcome")
+            error += "\n" + failure["error"]["message"]
+        if (platform != "feishu" or "--message" in command
+                or "media preparation failed before message dispatch" not in error
+                or "sentBeforeError" in error or "partial_failed" in error):
+            raise NewsError("native media send failed")
+        transient = re.search(
+            r'Feishu media preparation failed before message dispatch: Feishu image upload failed: '
+            r'\{"message":"Request failed with status code (502|503|504)"', error)
+        if "99991672" in error and "im:resource:upload" in error:
+            reason = "Lark requires im:resource:upload"
+            delay = None
+        elif transient:
+            reason = "Lark image upload failed before dispatch: HTTP " + transient[1]
+        else:
+            raise NewsError("native media send failed")
+        entry.update(status="ready", uploadError=reason)
+        write_json(path, ledger)
+        if delay is None:
+            raise NewsError(reason)
+        time.sleep(delay)
+
+
 def send_poster_pair(config, ledger, path, media, runner):
     binding = ledger["binding"]
     platform, target, item = binding["platform"], binding["target"], binding["item"]
@@ -1110,8 +1158,6 @@ def send_poster_pair(config, ledger, path, media, runner):
         if entry["status"] != "ready":
             raise NewsError(lang + " poster delivery uncertain; reconcile before retry")
         png = media / (lang + ".png")
-        if hashlib.sha256(png.read_bytes()).hexdigest() != entry["sha256"]:
-            raise NewsError("poster PNG changed after rendering")
         command = [config["nodeExecutable"], launcher, "message", "send",
                    "--channel", platform, "--target", target, "--media", str(png), "--json"]
         if platform == "feishu":
@@ -1122,19 +1168,8 @@ def send_poster_pair(config, ledger, path, media, runner):
         if platform == "slack":
             # Keep the original PNG and small type through the native media pipeline.
             command.append("--force-document")
-        entry["status"] = "intent"
-        write_json(path, ledger)
         try:
-            result = runner(command, capture_output=True, text=True, timeout=90, check=False)
-            if result.returncode:
-                # A denied image upload precedes any Lark message dispatch (no caption).
-                error = result.stderr or ""
-                if (platform == "feishu" and "media preparation failed before message dispatch" in error
-                        and "99991672" in error and "im:resource:upload" in error):
-                    entry["status"] = "ready"
-                    write_json(path, ledger)
-                    raise NewsError("Lark requires im:resource:upload")
-                raise NewsError("native media send failed")
+            result = _poster_send(command, runner, ledger, path, lang, png)
             receipt = verified_receipt(result.stdout, platform, target)
             if platform == "feishu":
                 native = final_json(result.stdout)["payload"]["result"]
@@ -1258,6 +1293,8 @@ def verify_images(config, ledger, platform, runner, pause=time.sleep, readback=T
     for lang in ("zh", "en"):
         entry = ledger.get("languages", {}).get(lang, {})
         receipt = entry.get("receipt", {})
+        if platform == "feishu" and entry.get("status") == "ready" and entry.get("uploadError"):
+            raise NewsError("feishu " + lang + " poster: " + entry["uploadError"])
         if (entry.get("status") != "sent" or receipt.get("target") != target
                 or (platform == "feishu" and receipt.get("kind") != "media")
                 or receipt.get("channel") != platform or not isinstance(receipt.get("messageId"), str)
@@ -1429,7 +1466,7 @@ def main(argv=None):
         return 1 if incomplete else 0
     except Exception as exc:
         if args.command == "verify":
-            # The native Cron failure alert shows this one line as the cause, never a traceback.
+            # Cron stores this line in the run summary. The alert may only show the exit code.
             detail = str(exc) if isinstance(exc, NewsError) else "检查程序出错（" + type(exc).__name__ + "），需要人工核对"
             print("AI 新闻未确认送达：" + detail, file=sys.stderr)
             return 1
