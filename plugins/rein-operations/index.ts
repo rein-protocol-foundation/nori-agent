@@ -21,9 +21,10 @@ export default definePluginEntry({
     const mvpEnabled = Boolean(mvpConfig && typeof mvpConfig === 'object' && (mvpConfig as Record<string, unknown>).enabled === true);
     if (mvpEnabled) {
       // MVP mode exposes the database-backed read and write tools instead of the synthetic
-      // simulators and the legacy local-ledger proposal tools. Configuration is validated here so
-      // an enabled but incomplete block fails loudly; the Supabase key is read from the server
-      // environment and never stored in plugin config.
+      // simulators and the legacy local-ledger proposal tools. The read slice carries the identity
+      // status, available funds and the eligible proposals of one configured vote type.
+      // Configuration is validated here so an enabled but incomplete block fails loudly; the
+      // Supabase key is read from the server environment and never stored in plugin config.
       api.registerTool(createMvpReadToolRegistration({ config: mvpConfig as Record<string, unknown> }), {
         names: [...MVP_READ_TOOL_NAMES],
       });

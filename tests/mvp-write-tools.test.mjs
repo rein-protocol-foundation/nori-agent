@@ -136,6 +136,7 @@ function createFakes({
   rule = voteTypeRule(),
   configuredVoteTypes = [VOTE_TYPE],
   candidates = [candidateRecord(CANDIDATE_A), candidateRecord(CANDIDATE_B)],
+  proposals = candidates,
   inserts,
 } = {}) {
   const calls = {
@@ -144,6 +145,7 @@ function createFakes({
     createPoll: [],
     castBallot: [],
     getPoll: [],
+    getProposal: [],
     listBallots: [],
     getVoteType: [],
     listVoteTypes: [],
@@ -209,6 +211,15 @@ function createFakes({
         return { ok: false, status: 'rejected', reason: 'poll_not_found', poll: null, httpStatus: null };
       }
       return { ok: true, status: 'found', reason: 'poll', poll, httpStatus: 200 };
+    },
+    async getProposal(id) {
+      calls.getProposal.push(id);
+      if (inserts?.getProposal) return inserts.getProposal(id);
+      const found = proposals.find(proposal => proposal.id === id);
+      if (!found) {
+        return { ok: false, status: 'rejected', reason: 'proposal_not_found', proposal: null, httpStatus: 200 };
+      }
+      return { ok: true, status: 'found', reason: 'proposal', proposal: found, httpStatus: 200 };
     },
     async listBallots(pollId) {
       calls.listBallots.push(pollId);
@@ -1038,6 +1049,22 @@ test('a verified director opens a round over the capped candidate pool of the st
   assert.equal(result.details.candidateCount, 3);
   assert.equal(result.details.candidateLimit, 3);
   assert.equal(result.details.maxApprovalsPerVoter, 1);
+  // The frozen identifiers travel with the stored title behind each one, in the round's own order,
+  // so a spoken proposal name is matched against this list instead of being guessed at.
+  assert.deepEqual(result.details.candidateProposals, [
+    { proposalId: CANDIDATE_A, title: 'Stored request aaaa' },
+    { proposalId: CANDIDATE_B, title: 'Stored request bbbb' },
+    { proposalId: CANDIDATE_C, title: 'Stored request cccc' },
+  ]);
+  assert.deepEqual(
+    result.details.candidateProposals.map(entry => entry.proposalId),
+    result.details.candidateProposalIds,
+    'the reported candidate list is exactly the frozen list, in order',
+  );
+  assert.deepEqual(Object.keys(result.details.candidateProposals[0]), ['proposalId', 'title']);
+  assert.equal(result.details.candidateTitlesResolved, true);
+  assert.deepEqual(result.details.ambiguousCandidateTitles, []);
+  assert.deepEqual(calls.getProposal, [], 'the pool read already carried every stored title');
   assert.equal(guard.calls, 1, 'the invocation guard runs once before the write');
   assert.ok(!JSON.stringify(result.details).includes(CONTACT), 'the private contact id is not returned');
   assert.ok(!JSON.stringify(result.details).includes('options'), 'no option label is invented for the round');
@@ -1099,6 +1126,43 @@ test('a single-candidate round is valid and an empty pool opens nothing', async 
   assert.equal(refused.details.ok, false);
   assert.equal(refused.details.error, 'no_candidate_proposals');
   assert.deepEqual(empty.calls.createPoll, [], 'a round without a candidate is never stored');
+});
+
+test('a round whose candidate titles are shared or unreadable says so instead of guessing', async () => {
+  // Two stored proposals carry the same title and a third row cannot be read at all. The answer
+  // keeps the frozen identifiers, names the shared title as ambiguous and leaves the unreadable one
+  // null, so a caller has to ask which proposal is meant rather than pick one identifier.
+  const shared = candidateRecord(CANDIDATE_A, { title: 'Reading group, second session' });
+  const twin = candidateRecord(CANDIDATE_B, { title: 'reading   group,   second SESSION ' });
+  const fakes = createFakes({
+    member: director(),
+    candidates: [shared, twin],
+    proposals: [shared],
+  });
+  const { tool, calls } = build({ fakes });
+
+  const result = await tool('rein_poll_open').execute('call-2', {
+    voteType: VOTE_TYPE,
+    title: 'Two reading groups?',
+    closesAt: CLOSES_AT,
+  });
+
+  assert.equal(result.details.ok, true);
+  assert.deepEqual(result.details.candidateProposalIds, [CANDIDATE_A, CANDIDATE_B]);
+  assert.deepEqual(result.details.candidateProposals, [
+    { proposalId: CANDIDATE_A, title: 'Reading group, second session' },
+    { proposalId: CANDIDATE_B, title: 'reading   group,   second SESSION ' },
+  ]);
+  assert.deepEqual(
+    result.details.ambiguousCandidateTitles,
+    ['Reading group, second session', 'reading   group,   second SESSION '],
+    'a title two frozen candidates share is named rather than matched',
+  );
+  assert.equal(result.details.candidateTitlesResolved, true, 'both titles are stored, so none is missing');
+
+  // The same round opened over identifiers the pool answered for still reads no extra row: the pool
+  // is the source the frozen list came from.
+  assert.deepEqual(calls.getProposal, [], 'the pool read carried both titles');
 });
 
 test('an unknown or unreadable vote type opens nothing and is never guessed', async () => {
@@ -1522,7 +1586,7 @@ test('a vote write that fails reports the endpoint reason and never echoes provi
 // `rein_poll_result`
 // ---------------------------------------------------------------------------------------------
 
-test('before the deadline the result is provisional: readable facts, no count and no winner', async () => {
+test('before the deadline the result is provisional: window and candidates only, no total and no voter', async () => {
   const ballots = [
     ballotRecord({ voterContactId: OTHER_CONTACT, approvedProposalIds: [CANDIDATE_A] }),
     ballotRecord({
@@ -1545,14 +1609,44 @@ test('before the deadline the result is provisional: readable facts, no count an
   assert.equal(pending.details.outcome, null);
   assert.equal(pending.details.winner, null);
   assert.equal(pending.details.counts, null, 'an open poll publishes no tally');
-  assert.equal(pending.details.totalBallots, 2, 'the readable ballot count is still a fact');
+  assert.equal(
+    pending.details.totalBallots,
+    null,
+    'an open round publishes no participation total, even though two ballots are stored',
+  );
+  assert.equal(pending.details.abstainCount, undefined, 'an open round publishes no abstention figure');
   assert.equal(pending.details.pollStatus, 'open');
   assert.equal(pending.details.closesAt, CLOSES_AT, 'the stored deadline is returned to the caller');
   assert.equal(pending.details.authorizesSpending, false);
-  assert.deepEqual(calls.listBallots, [POLL]);
+  // The ballot rows are not read for a provisional answer, so no count and no voter identity can be
+  // inferred from it: the readable facts are the stored window and the frozen candidates.
+  assert.deepEqual(calls.listBallots, [], 'an open round never reads the ballot list');
+  assert.ok(
+    !pending.content[0].text.includes('ballot'),
+    'the provisional answer names no ballot row',
+  );
   assert.deepEqual(calls.finalizePoll, [], 'an open poll is never finalized');
   assert.equal(guard.calls, 1);
   assert.ok(!pending.content[0].text.includes(CONTACT), 'the private contact id is not returned');
+  assert.ok(
+    !pending.content[0].text.includes(OTHER_CONTACT),
+    'no recorded voter identity appears in an open round',
+  );
+  // A later director turn is addressed by the round's own identifier and gets the frozen candidate
+  // list with the stored title behind each identifier, so a spoken proposal name is matched against
+  // that list. The count and the winner stay unpublished while the round is open.
+  assert.deepEqual(pending.details.candidateProposals, [
+    { proposalId: CANDIDATE_A, title: 'Stored request aaaa' },
+    { proposalId: CANDIDATE_B, title: 'Stored request bbbb' },
+  ]);
+  assert.equal(pending.details.candidateTitlesResolved, true);
+  assert.deepEqual(pending.details.ambiguousCandidateTitles, []);
+  assert.deepEqual(
+    calls.getProposal,
+    [CANDIDATE_A, CANDIDATE_B],
+    'each frozen identifier is read from the stored proposals, in the frozen order',
+  );
+  assert.deepEqual(calls.getPoll, [POLL], 'the stored poll row is the source of the frozen list');
 
   // The instant the window closes is already past the deadline, exactly as it is for a ballot.
   const atDeadline = createFakes({ member: director(), ballots });
@@ -1574,6 +1668,60 @@ test('before the deadline the result is provisional: readable facts, no count an
   assert.equal(cancelled.details.official, false);
   assert.equal(cancelled.details.outcome, null, 'a cancelled round names no outcome');
   assert.deepEqual(cancelledFakes.calls.finalizePoll, [], 'a cancelled round is never finalized');
+  assert.deepEqual(
+    cancelled.details.candidateProposals.map(entry => entry.proposalId),
+    [CANDIDATE_A, CANDIDATE_B],
+    'a cancelled round still names its frozen candidates',
+  );
+  assert.equal(cancelled.details.candidateTitlesResolved, true);
+});
+
+test('a candidate title the stored row cannot answer for stays null and is not guessed', async () => {
+  // The frozen list comes from the poll row, so a proposal row that is gone or unreadable cannot
+  // erase the candidate: the identifier stays, the title stays null, and the answer says the titles
+  // are not all resolved. No title is invented and no identifier is substituted.
+  const fakes = createFakes({
+    member: director(),
+    inserts: {
+      getProposal: id =>
+        id === CANDIDATE_A
+          ? { ok: true, status: 'found', reason: 'proposal', proposal: candidateRecord(id), httpStatus: 200 }
+          : { ok: false, status: 'unavailable', reason: 'http_error', proposal: null, httpStatus: 503 },
+    },
+  });
+  const { tool, calls } = build({ fakes });
+
+  const pending = await tool('rein_poll_result').execute('call-4', { pollId: POLL });
+  assert.equal(pending.details.ok, false);
+  assert.equal(pending.details.reason, 'poll_still_open');
+  assert.equal(pending.details.counts, null, 'an unresolved title is not an outcome either');
+  assert.equal(pending.details.winner, null);
+  assert.deepEqual(pending.details.candidateProposals, [
+    { proposalId: CANDIDATE_A, title: 'Stored request aaaa' },
+    { proposalId: CANDIDATE_B, title: null },
+  ]);
+  assert.equal(pending.details.candidateTitlesResolved, false);
+  assert.deepEqual(pending.details.ambiguousCandidateTitles, []);
+  assert.deepEqual(calls.getProposal, [CANDIDATE_A, CANDIDATE_B]);
+
+  // An injected writer with no single-proposal read leaves every title unresolved instead of
+  // failing the read: the frozen identifiers are still the auditable fact of the round.
+  const withoutTitleReads = createFakes({ member: director() });
+  const { getProposal: _omitted, ...writerWithoutTitleReads } = withoutTitleReads.writer;
+  const bare = await build({ fakes: { ...withoutTitleReads, writer: writerWithoutTitleReads } })
+    .tool('rein_poll_result')
+    .execute('call-4', { pollId: POLL });
+  assert.equal(bare.details.status, 'provisional');
+  assert.equal(bare.details.reason, 'poll_still_open');
+  assert.deepEqual(
+    bare.details.candidateProposals,
+    [
+      { proposalId: CANDIDATE_A, title: null },
+      { proposalId: CANDIDATE_B, title: null },
+    ],
+  );
+  assert.equal(bare.details.candidateTitlesResolved, false);
+  assert.deepEqual(withoutTitleReads.calls.getProposal, []);
 });
 
 test('a row a finalization already closed replays the stored outcome instead of a provisional read', async () => {
@@ -1620,6 +1768,13 @@ test('a row a finalization already closed replays the stored outcome instead of 
   assert.equal(result.details.totalBallots, 1);
   assert.equal(result.details.eligibleVoters, undefined, 'a closed row publishes no eligible-voter figure');
   assert.equal(result.details.authorizesSpending, false);
+  // The closed round names the same recorded candidates with the stored title behind each
+  // identifier, so the outcome can be read by proposal name as well as by identifier.
+  assert.deepEqual(result.details.candidateProposals, [
+    { proposalId: CANDIDATE_A, title: 'Stored request aaaa' },
+    { proposalId: CANDIDATE_B, title: 'Stored request bbbb' },
+  ]);
+  assert.equal(result.details.candidateTitlesResolved, true);
   assert.ok(!JSON.stringify(result.details).includes(CONTACT), 'the private contact id is not returned');
 
   // A cancelled round is still refused even though its row is equally not `open`.
@@ -1835,23 +1990,27 @@ test('the result read counts the stored ballots without re-evaluating voter elig
   assert.deepEqual(fakes.calls.finalizePoll, [{ pollId: POLL, actorContactId: CONTACT }]);
 });
 
-test('the result tool refuses a failed ballot read, an unknown poll or an unusable identifier', async () => {
-  // An open poll whose ballots cannot be read is refused before any finalization is attempted.
-  const failed = createFakes({ member: director(), now: () => new Date(NOW) });
-  failed.writer.listBallots = async () => ({
+test('the result tool refuses an unknown poll or an unusable identifier, and an open round reads no ballot', async () => {
+  // An open round never reads the ballot rows, so a ballot reader that would fail changes nothing:
+  // the provisional answer is still the window and the frozen candidates, with no total and no voter.
+  const unreadableBallots = createFakes({ member: director(), now: () => new Date(NOW) });
+  unreadableBallots.writer.listBallots = async () => ({
     ok: false,
     status: 'unavailable',
     reason: 'http_error',
     ballots: null,
     httpStatus: 503,
   });
-  const failedResult = await build({ fakes: failed })
+  const provisional = await build({ fakes: unreadableBallots })
     .tool('rein_poll_result')
     .execute('call-4', { pollId: POLL });
-  assert.equal(failedResult.details.ok, false);
-  assert.equal(failedResult.details.error, 'result_unavailable');
-  assert.equal(failedResult.details.winner, undefined, 'an error answer names no winner at all');
-  assert.deepEqual(failed.calls.finalizePoll, [], 'an unreadable round is never finalized');
+  assert.equal(provisional.details.ok, false);
+  assert.equal(provisional.details.status, 'provisional');
+  assert.equal(provisional.details.reason, 'poll_still_open');
+  assert.equal(provisional.details.winner, null);
+  assert.equal(provisional.details.totalBallots, null, 'an open round publishes no participation total');
+  assert.deepEqual(unreadableBallots.calls.listBallots, [], 'an open round never reads the ballot list');
+  assert.deepEqual(unreadableBallots.calls.finalizePoll, [], 'an open round is never finalized');
 
   // A poll whose stored definition cannot be read is reported as missing rather than as an outage
   // that never happened, and a missing poll is never finalized either.

@@ -74,6 +74,13 @@ try {
               supabaseUrlEnvVar: MVP_URL_ENV,
               supabaseServiceKeyEnvVar: MVP_KEY_ENV,
               proposalConfirmationKeyEnvVar: MVP_CONFIRM_ENV,
+              // The operator's own names for the configured types. Real release values are
+              // operator configuration; these two prove the loader accepts the block and that the
+              // resolver tool registers from it without any built-in vocabulary.
+              voteTypeAliases: {
+                event_single: { displayName: 'Single event', aliases: ['single'] },
+                event_pair: { displayName: 'Paired event' },
+              },
             },
           },
         },
@@ -93,7 +100,8 @@ try {
   assert.deepEqual(
     mvp.report.tools.flatMap(tool => tool.names),
     [
-      'rein_member_status', 'rein_funds',
+      'rein_member_status', 'rein_funds', 'rein_poll_candidates',
+      'rein_vote_type_resolve',
       'rein_governance_proposal_submit', 'rein_poll_open', 'rein_poll_vote', 'rein_poll_result',
       'rein_proposal_comment_suggest', 'rein_revision_approve', 'rein_revision_apply',
       'rein_status',

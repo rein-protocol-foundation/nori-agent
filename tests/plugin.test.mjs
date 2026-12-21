@@ -140,6 +140,10 @@ test('mvp mode registers the database-backed read tools instead of the simulator
           supabaseUrlEnvVar: 'REIN_TEST_MVP_SUPABASE_URL',
           supabaseServiceKeyEnvVar: 'REIN_TEST_MVP_SUPABASE_SERVICE_KEY',
           proposalConfirmationKeyEnvVar: 'REIN_TEST_MVP_CONFIRMATION_KEY',
+          voteTypeAliases: {
+            event_single: { displayName: 'Single event', aliases: ['single'] },
+            event_pair: { displayName: 'Paired event' },
+          },
         },
         // Configured but superseded: MVP mode exposes the real read slice, not local rehearsals.
         proposalTools: { enabled: true, platform: 'slack', allowedNativeChannelIds: ['C_PROPOSAL'], statePath: join(dir, 'state.json') },
@@ -148,7 +152,7 @@ test('mvp mode registers the database-backed read tools instead of the simulator
     });
 
     assert.deepEqual(registrations.map(entry => entry.tool.name ?? entry.options.names.join(',')), [
-      'rein_member_status,rein_funds',
+      'rein_member_status,rein_funds,rein_poll_candidates,rein_vote_type_resolve',
       'rein_governance_proposal_submit,rein_poll_open,rein_poll_vote,rein_poll_result',
       'rein_proposal_comment_suggest,rein_revision_approve,rein_revision_apply',
       'rein_status',
@@ -160,13 +164,13 @@ test('mvp mode registers the database-backed read tools instead of the simulator
       nativeChannelId: 'C_BOARD',
       requesterSenderId: 'U0123456ABC',
       assertInvocationCurrent() {},
-    }).map(tool => tool.name), ['rein_member_status', 'rein_funds']);
-    assert.deepEqual(mvp.options.names, manifest.contracts.tools.slice(7, 9));
+    }).map(tool => tool.name), ['rein_member_status', 'rein_funds', 'rein_poll_candidates', 'rein_vote_type_resolve']);
+    assert.deepEqual(mvp.options.names, manifest.contracts.tools.slice(7, 11));
 
     const writes = registrations.find(entry => entry.options?.names?.includes('rein_poll_open'));
     assert.ok(writes, 'MVP mode must register the write tools');
     assert.equal(writes.tool.contextVersion, 2);
-    assert.deepEqual(writes.options.names, manifest.contracts.tools.slice(9, 13));
+    assert.deepEqual(writes.options.names, manifest.contracts.tools.slice(11, 15));
     assert.deepEqual(writes.tool.create({
       messageChannel: 'slack',
       nativeChannelId: 'C_BOARD',
@@ -178,7 +182,7 @@ test('mvp mode registers the database-backed read tools instead of the simulator
     const feedback = registrations.find(entry => entry.options?.names?.includes('rein_revision_apply'));
     assert.ok(feedback, 'MVP mode must register the post-result feedback tools');
     assert.equal(feedback.tool.contextVersion, 2);
-    assert.deepEqual(feedback.options.names, manifest.contracts.tools.slice(13));
+    assert.deepEqual(feedback.options.names, manifest.contracts.tools.slice(15));
     assert.deepEqual(feedback.tool.create({
       messageChannel: 'slack',
       nativeChannelId: 'C_BOARD',
@@ -189,7 +193,7 @@ test('mvp mode registers the database-backed read tools instead of the simulator
     const status = registrations.find(entry => entry.tool.name === 'rein_status');
     const result = await status.tool.execute('status-call', {});
     assert.deepEqual(result.details.implemented, [
-      'rein_status', 'rein_member_status', 'rein_funds',
+      'rein_status', 'rein_member_status', 'rein_funds', 'rein_poll_candidates', 'rein_vote_type_resolve',
       'rein_governance_proposal_submit', 'rein_poll_open', 'rein_poll_vote', 'rein_poll_result',
       'rein_proposal_comment_suggest', 'rein_revision_approve', 'rein_revision_apply',
     ]);

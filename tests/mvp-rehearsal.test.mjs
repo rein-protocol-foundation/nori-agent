@@ -764,7 +764,11 @@ test('a Slack rehearsal runs proposal intake, a capped candidate pool, ballots a
   assert.equal(provisional.details.official, false);
   assert.equal(provisional.details.winner, null);
   assert.equal(provisional.details.counts, null, 'a provisional read publishes no tally');
-  assert.equal(provisional.details.totalBallots, 2, 'the recorded ballots are counted as a readable fact');
+  assert.equal(
+    provisional.details.totalBallots,
+    null,
+    'a provisional read publishes no participation total, even with two ballots stored',
+  );
   assert.equal(provisional.details.finalized, false);
   assert.equal(world.finalizations.size, 0, 'nothing is finalized before the deadline');
 

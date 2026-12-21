@@ -34,7 +34,8 @@ assert.equal(manifest.id, 'rein-operations');
 assert.deepEqual(manifest.contracts.tools, [
   'rein_status', 'rein_simulate_vote', 'rein_simulate_proposal',
   'rein_proposal_create', 'rein_proposal_revise', 'rein_proposal_confirm', 'rein_proposal_submit',
-  'rein_member_status', 'rein_funds',
+  'rein_member_status', 'rein_funds', 'rein_poll_candidates',
+  'rein_vote_type_resolve',
   'rein_governance_proposal_submit', 'rein_poll_open', 'rein_poll_vote', 'rein_poll_result',
   'rein_proposal_comment_suggest', 'rein_revision_approve', 'rein_revision_apply',
 ]);
@@ -45,7 +46,7 @@ assert.equal(mvpSchema.additionalProperties, false, 'foundationDb config block m
 assert.deepEqual(Object.keys(mvpSchema.properties).sort(), [
   'boardChannelIds', 'enabled', 'environment', 'identityEmailMatch', 'platform',
   'proposalChannelIds', 'proposalConfirmationKeyEnvVar', 'slackBotTokenEnvVar', 'slackTeamId',
-  'supabaseServiceKeyEnvVar', 'supabaseUrlEnvVar',
+  'supabaseServiceKeyEnvVar', 'supabaseUrlEnvVar', 'voteTypeAliases',
 ]);
 for (const field of ['supabaseUrlEnvVar', 'supabaseServiceKeyEnvVar', 'proposalConfirmationKeyEnvVar', 'slackBotTokenEnvVar']) {
   assert.match(mvpSchema.properties[field].description, /environment variable/i, `foundationDb.${field} must name a server environment variable`);
@@ -70,6 +71,25 @@ for (const p of ['mvp-read-tools.ts', 'mvp-write-tools.ts', 'mvp-feedback-tools.
 }
 assert.ok(existsSync(resolve(root, 'plugins/rein-operations/mvp-read-tools.ts')), 'Missing plugins/rein-operations/mvp-read-tools.ts');
 assert.ok(pluginPackage.files.includes('mvp-read-tools.ts'), 'package files must ship mvp-read-tools.ts');
+// Spoken-name resolution is operator configuration, not a built-in dictionary: the matcher may
+// carry no synonym, translation or production mapping of its own, so both the pure resolver and the
+// tool that wires it must stay free of any non-ASCII label literal.
+assert.ok(existsSync(resolve(root, 'plugins/rein-operations/mvp-vote-type-resolve.ts')), 'Missing plugins/rein-operations/mvp-vote-type-resolve.ts');
+assert.ok(pluginPackage.files.includes('mvp-vote-type-resolve.ts'), 'package files must ship mvp-vote-type-resolve.ts');
+for (const p of ['mvp-vote-type-resolve.ts', 'mvp-read-tools.ts']) {
+  assert.ok(
+    !/[\u0080-\uffff]/.test(read(`plugins/rein-operations/${p}`)),
+    `${p} must not embed a hardcoded label, synonym or translation; the operator writes the vocabulary`,
+  );
+}
+assert.ok(
+  read('plugins/rein-operations/mvp-read-tools.ts').includes("'./mvp-vote-type-resolve.ts'"),
+  'mvp-read-tools.ts must resolve phrases through mvp-vote-type-resolve.ts',
+);
+assert.ok(
+  read('plugins/rein-operations/mvp-read-tools.ts').includes('voteTypeAliases'),
+  'mvp-read-tools.ts must read the operator-authored voteTypeAliases block',
+);
 assert.ok(pluginPackage.files.includes('foundation-db-reader.ts'), 'package files must ship foundation-db-reader.ts');
 // The proposal confirmation token is minted and verified by this module, and the tool that needs it
 // must ship alongside the writer it guards.

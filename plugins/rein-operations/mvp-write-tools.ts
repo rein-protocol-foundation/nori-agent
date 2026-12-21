@@ -33,14 +33,21 @@
 //   reads that type's own candidate cap, assembles the candidate pool from stored proposals
 //   (offering recently unselected proposals too) and lets the database freeze the list. No caller
 //   supplies candidates, a candidate limit or option labels, and a round needs at least one
-//   candidate.
-// - `rein_poll_result` is wired: before the deadline it returns the readable facts of the round
-//   and answers `provisional` with no count and no winner; at or after the deadline it calls
-//   `writer.finalizePoll` with the trusted sender's own director record, so the database closes the
-//   round and the stored outcome is what comes back. A finalized round reports its own recorded
-//   outcome on every later call rather than counting again, and a tie or an all-abstain round keeps
-//   its `no_winner` outcome. This module never counts ballots into an outcome of its own and never
-//   reads a caller-supplied weight.
+//   candidate. The answer names the frozen identifiers together with their stored titles, so a
+//   spoken proposal name is resolved against the round's own frozen list instead of being guessed.
+// - `rein_poll_result` is wired: before the deadline it returns the readable facts of the round,
+//   which are the stored window and the round's frozen candidates with their stored titles, and
+//   answers `provisional` with no count, no winner, no participation total and no voter identity; the
+//   frozen list is what a later director turn maps a spoken name against. At or after the deadline
+//   it calls `writer.finalizePoll` with the trusted sender's own director record, so the database
+//   closes the round and the stored outcome is what comes back.
+//   A finalized round reports its own recorded outcome on every later call rather than counting
+//   again, and a tie or an all-abstain round keeps its `no_winner` outcome. This module never counts
+//   ballots into an outcome of its own and never reads a caller-supplied weight.
+// - The candidate titles are read from the proposals table, never assumed to sit on the poll row.
+//   A title the database cannot answer for stays null and the answer says so, and two frozen
+//   candidates that share one title are named as ambiguous, so a caller asks which one is meant
+//   instead of this module mapping a spoken name onto an identifier.
 // - Every wired path reaches only the writer methods `foundation-db-writer.ts` already exposes.
 //
 // Nothing in this module posts a message, and no tool here authorizes, moves or records money: a
@@ -434,9 +441,56 @@ function errorResult(tool: string, error: unknown) {
 }
 
 /**
- * Report a round that is still open, or one that holds no record yet. The stored poll and the
- * readable ballots are real facts, but no count and no winner is published and nothing is finalized,
- * so `ok` stays false: a provisional read is not an outcome.
+ * One frozen candidate as an answer reports it: the identifier the stored poll row holds and the
+ * stored title of that proposal. The title is null when the database could not answer for the
+ * identifier, which is stated rather than filled in.
+ */
+export interface CandidateProposalTitle {
+  proposalId: string;
+  title: string | null;
+}
+
+/**
+ * How two stored titles compare when deciding whether a spoken name is ambiguous. Case and inner
+ * whitespace are not what a person means by a different proposal, so two frozen candidates whose
+ * titles compare equal cannot be told apart by name.
+ */
+function comparableTitle(title: string): string {
+  return title.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Shape the ordered frozen candidate list of one round, and name every title that more than one
+ * frozen candidate carries. The identifiers are always the ones demanded from the stored poll row,
+ * so this never turns a spoken name into an identifier and never invents a title: an unresolved
+ * title stays null and `candidateTitlesResolved` says so, and a shared title is listed so the caller
+ * asks which one is meant instead of picking one.
+ */
+function candidateTitleList(entries: readonly CandidateProposalTitle[]) {
+  const counts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.title === null) continue;
+    const key = comparableTitle(entry.title);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const ambiguous: string[] = [];
+  for (const entry of entries) {
+    if (entry.title === null) continue;
+    if ((counts.get(comparableTitle(entry.title)) ?? 0) > 1 && !ambiguous.includes(entry.title)) {
+      ambiguous.push(entry.title);
+    }
+  }
+  return {
+    candidateProposals: entries.map(entry => ({ proposalId: entry.proposalId, title: entry.title })),
+    candidateTitlesResolved: entries.every(entry => entry.title !== null),
+    ambiguousCandidateTitles: ambiguous,
+  };
+}
+
+/**
+ * Report a round that is still open, or one that holds no record yet. The stored poll is the fact
+ * behind this answer, but no count, no winner, no participation total and no voter identity is
+ * published and nothing is finalized, so `ok` stays false: a provisional read is not an outcome.
  */
 function provisionalResult(
   tool: string,
@@ -715,6 +769,37 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
       );
     }
     return [...listed.proposals];
+  };
+
+  /**
+   * Read the stored title of each frozen candidate of one round, in the round's own candidate
+   * order. The identifiers come from the stored poll row, so nothing here turns a spoken name into
+   * an identifier; a spoken name is matched against the stored titles by the caller, and this module
+   * only reports them. A title the proposals table cannot answer for stays null so the caller asks
+   * rather than guesses, and an injected writer that cannot read one proposal by identifier leaves
+   * the titles unresolved instead of failing the round: the frozen identifiers are still the
+   * auditable fact.
+   */
+  const resolveCandidateProposals = async (
+    candidateProposalIds: readonly string[],
+    knownTitles: ReadonlyMap<string, string> = new Map(),
+  ): Promise<CandidateProposalTitle[]> => {
+    const canReadOneProposal = typeof (writer as { getProposal?: unknown }).getProposal === 'function';
+    const entries: CandidateProposalTitle[] = [];
+    for (const proposalId of candidateProposalIds) {
+      const known = knownTitles.get(proposalId);
+      if (typeof known === 'string') {
+        entries.push({ proposalId, title: known });
+        continue;
+      }
+      if (!canReadOneProposal) {
+        entries.push({ proposalId, title: null });
+        continue;
+      }
+      const read = await writer.getProposal(proposalId);
+      entries.push({ proposalId, title: read.ok && read.proposal ? read.proposal.title : null });
+    }
+    return entries;
   };
 
   /**
@@ -1003,6 +1088,13 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
             closesAt,
           });
           const storedCandidates = written.poll?.candidateProposalIds ?? candidateProposalIds;
+          // The frozen identifiers are the stored row's own. Their titles come from the proposals
+          // table: the pool read already holds the title of every identifier it returned, and an
+          // identifier it did not answer for is read by identifier alone.
+          const candidateProposals = await resolveCandidateProposals(
+            storedCandidates,
+            new Map<string, string>(pool.map(proposal => [proposal.id, proposal.title] as const)),
+          );
           const details = {
             tool: 'rein_poll_open',
             ok: written.ok,
@@ -1015,6 +1107,7 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
             closesAt,
             candidateProposalIds: storedCandidates,
             candidateCount: storedCandidates.length,
+            ...candidateTitleList(candidateProposals),
             candidateLimit: rule.maxCandidates,
             maxApprovalsPerVoter: rule.maxApprovalsPerVoter,
             recorded: written.ok,
@@ -1096,7 +1189,7 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
     {
       name: 'rein_poll_result',
       description:
-        'Report the result of one stored poll. Before the deadline this is provisional: it returns the readable facts of the round and publishes no count and no winner. At or after the deadline the database closes the round and counts the recorded ballots at one equal weight per director; the stored outcome is what comes back, so a tie or an all-abstain round reports no winner and an already finalized round reports its recorded outcome unchanged. Limited to the trusted Board channel and to senders whose current community record is a director. A decision record moves no money.',
+        'Report the result of one stored poll. Before the deadline this is provisional: the readable facts of the round are the stored window and the frozen candidates in order as proposalId and title pairs read from the stored proposals, and it publishes no count, no winner, no participation total and no voter identity, so the recorded ballots are not read for it. At or after the deadline the database closes the round and counts the recorded ballots at one equal weight per director; the stored outcome is what comes back, so a tie or an all-abstain round reports no winner and an already finalized round reports its recorded outcome unchanged. Limited to the trusted Board channel and to senders whose current community record is a director. A decision record moves no money.',
       parameters: Type.Object(
         { pollId: Type.String({ minLength: 1, maxLength: 64, description: 'Stored poll identifier' }) },
         { additionalProperties: false },
@@ -1115,17 +1208,17 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
           // reopened and is never finalized, so its provisional read names no outcome.
           const closed = poll.status !== 'open' || Date.parse(at) >= Date.parse(poll.closesAt);
           if (!closed) {
-            const recorded = await writer.listBallots(pollId);
-            if (!recorded.ok || !recorded.ballots) {
-              throw new MvpWriteToolError('result_unavailable', 'The recorded ballots could not be read.');
-            }
-            // A provisional read is not an outcome: the ballots are counted as a readable fact and
-            // no tally and no winner is published. The database is the only counter of an outcome.
+            // A provisional read is not an outcome, and it publishes no participation figure: the
+            // ballot rows are deliberately not read here, so neither a total nor a voter can be
+            // inferred from this answer. The database is the only counter of an outcome. The frozen
+            // candidates travel with their stored titles, which is what a later director turn maps a
+            // spoken proposal name against; a title no row answers for stays null.
+            const candidateProposals = await resolveCandidateProposals(poll.candidateProposalIds);
             assertCurrentInvocation(ctx);
             return provisionalResult(
               'rein_poll_result',
               'poll_still_open',
-              'This poll is still open, so no outcome exists yet. The recorded ballots are readable, but no count and no winner is published and nothing is finalized before the deadline.',
+              'This poll is still open, so no outcome exists yet. Before the deadline only the round window and the frozen candidates are published: no count, no winner, no participation total and no voter identity, and nothing is finalized.',
               {
                 pollId,
                 pollStatus: poll.status,
@@ -1135,8 +1228,11 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
                 outcome: null,
                 winner: null,
                 counts: null,
-                totalBallots: recorded.ballots.length,
+                // Kept as a stable field for callers, but withheld before the deadline: an open round
+                // publishes no participation total and no voter identity.
+                totalBallots: null,
                 finalized: false,
+                ...candidateTitleList(candidateProposals),
               },
             );
           }
@@ -1144,6 +1240,7 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
             if (poll.status === 'cancelled') {
               // A cancelled round is over but holds no outcome: it is read back as provisional, never
               // finalized and never re-counted.
+              const candidateProposals = await resolveCandidateProposals(poll.candidateProposalIds);
               assertCurrentInvocation(ctx);
               return provisionalResult(
                 'rein_poll_result',
@@ -1160,6 +1257,7 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
                   counts: null,
                   totalBallots: null,
                   finalized: false,
+                  ...candidateTitleList(candidateProposals),
                 },
               );
             }
@@ -1177,6 +1275,9 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
             throw new MvpWriteToolError(written.reason || 'finalize_failed', 'The outcome could not be finalized.');
           }
           const finalization = written.finalization;
+          // The recorded candidates of the closed round, with the stored title behind each
+          // identifier, so the outcome can be read by proposal name as well as by identifier.
+          const candidateProposals = await resolveCandidateProposals(finalization.candidates);
           const details = {
             tool: 'rein_poll_result',
             ok: true,
@@ -1198,6 +1299,7 @@ function buildTools(config: ResolvedMvpWriteConfig, ctx: any) {
             abstainCount: finalization.abstentions,
             proposalsRecorded: finalization.proposalsRecorded,
             candidates: [...finalization.candidates],
+            ...candidateTitleList(candidateProposals),
             finalized: true,
             // An already finalized round answers with the record it stored, so a repeat reports the
             // same outcome instead of counting the ballots a second time.
