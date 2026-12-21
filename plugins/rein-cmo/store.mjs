@@ -1,4 +1,5 @@
 import { saveWeeklyUpdate } from './weekly-updates.mjs';
+import { discoveryDraft } from './reply-discovery.mjs';
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
 import { draftCredits, routeUsage } from './attribution.mjs';
 import { assignmentAuthors, assignmentDrafts, markCorrectionUnconfirmed, requestXDraftRevision, xDraftRequest } from './x-draft-request.mjs';
@@ -101,7 +102,7 @@ function saveAssignedDraft(db, args, actor, at, principal, updating = false) {
   const runId = principal?.role === 'cmo' && actor.startsWith('cmo-run:') ? actor.slice('cmo-run:'.length) : undefined;
   const input = runId && inputForRun(db, runId);
   const request = runId && xDraftRequest(db, input?.rootRunId ?? runId);
-  const origin = principal?.role === 'cmo' ? principal.origin : undefined;
+  let origin = principal?.role === 'cmo' ? principal.origin : undefined;
   // Scheduled discovery has no member assignment. Count distinct drafts inside
   // this write transaction, including when the reviewer has already rewritten one.
   const scheduled = origin?.runId && findRun(db, origin.runId)?.job;
@@ -111,9 +112,13 @@ function saveAssignedDraft(db, args, actor, at, principal, updating = false) {
       WHERE version = 1 AND json_extract(edition, '$.origin.runId') = ? LIMIT 1`).get(origin.runId);
     requireValue(updating ? saved?.draftId === args.draftId : !saved,
       'draft_already_saved', 'Only revise the draft created by this scheduled run.');
-    if (scheduled === 'originals' && updating) {
-      const current = expectedDraft(db, args);
-      requireValue(current.kind === 'original' && replyReview(db, current.id, current.version)?.verdict === 'REJECT' &&
+    const current = updating ? expectedDraft(db, args) : undefined;
+    if (scheduled === 'discovery') {
+      ({ args, origin } = discoveryDraft(db, args, principal, current, at));
+    }
+    if (current) {
+      requireValue(current.kind === (scheduled === 'originals' ? 'original' : 'manual_reply') &&
+        replyReview(db, current.id, current.version)?.verdict === 'REJECT' &&
         current.version === 1, 'revision_not_allowed');
     }
   }

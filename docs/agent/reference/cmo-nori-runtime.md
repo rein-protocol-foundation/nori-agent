@@ -126,7 +126,7 @@ OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agen
 
 原创任务 `originals` 每周二、四、六洛杉矶时间 10:15 启动。仅使用非 X 一手资料或 Nori 自己的工作记录，每次最多保存一份原创，拒稿后允许修改一次。启用前核对营销频道及独立审稿配置。任务本身不广播，审核通过后由网关交付卡片。没有合格选题时不发消息。
 
-回复对象调研暂停，涵盖所有来源。每次安装都将 discovery 设为关闭，包括已有任务。插件配置 `replyDiscoveryEnabled` 缺省为 false，即使强制运行也会在模型启动前被拒绝。仅在负责人明确恢复后，才可在私有设置中将该字段设为 true，生成并验证网关配置，再单独启用原 discovery 任务。不要新增扫描任务或访问 X。重新安装后核对任务 ID、工具、目标和启用状态。
+回复调研默认关闭。启用前确认已配置 Firecrawl、独立审稿、营销频道和唯一 Slack 负责人。discovery 仅用 rein_cmo_web_search 搜索最近 72 小时的 X 索引，最多三次，优先考虑 Dwarkesh Patel。禁止直接抓取。无完整上下文则跳过。每轮只保存一条 manual_reply，notes 填写给管理员的简短中文推荐理由，宿主将实际搜索证据写入审稿备注。按原帖 ID 去重。审稿通过后卡片在营销频道提醒负责人手动回复并回填链接。关闭额外的 cron 广播。每次安装都将 discovery 设为关闭，包括已有任务。插件配置 `replyDiscoveryEnabled` 缺省为 false，即使强制运行也会在模型启动前被拒绝。仅在负责人明确恢复后，才可在私有设置中将该字段设为 true，生成并验证网关配置，再单独启用原 discovery 任务。不要新增扫描任务或访问 X。重新安装后核对任务 ID、工具、目标和启用状态。
 
 ## 验证与撤回
 

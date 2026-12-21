@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { audit, requireValue, transaction, withStore } from '../plugins/rein-cmo/state.mjs';
 import { latestUpdate, previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { communityMembers, resendOptOuts, unsubscribeUrl } from './lib/weekly-members.mjs';
-import { foundationAdmin, slackReview } from './lib/weekly-slack.mjs';
+import { slackReview } from './lib/weekly-slack.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -165,7 +165,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         members: communityMembers({ callerId: env.REIN_AGENT_CALLER_ID, credential: env.REIN_AGENT_CREDENTIAL,
           workspace: env.NORI_WEEKLY_WORKSPACE, channel: env.NORI_WEEKLY_CHANNEL }),
         slack: slackReview({ token: env.NORI_WEEKLY_SLACK_TOKEN, workspace: env.NORI_WEEKLY_WORKSPACE,
-          channel: env.NORI_WEEKLY_CHANNEL, approver: env.NORI_WEEKLY_APPROVER, isAdmin: foundationAdmin(env) }),
+          channel: env.NORI_WEEKLY_CHANNEL, approver: env.NORI_WEEKLY_APPROVER }),
         apiKey: env.NORI_WEEKLY_RESEND_KEY, unsubscribeKey: env.COMMUNITY_UNSUBSCRIBE_KEY,
       };
       console.log(JSON.stringify(await weeklyEmail({ dbPath, mode, ...services }), null, 2));

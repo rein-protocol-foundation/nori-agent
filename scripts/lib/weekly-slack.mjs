@@ -1,21 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import { createBackendTransport } from '../../packages/foundation-backend/backend-transport.ts';
-
-export function foundationAdmin(env) {
-  const backend = createBackendTransport({ baseUrl: env.REIN_BACKEND_URL, callerId: env.REIN_AGENT_CALLER_ID,
-    credential: env.REIN_AGENT_CREDENTIAL, timeoutMs: 5000 });
-  return async ({ workspace, channel, approver }) => {
-    const relay = await backend.relayIngress({ platform: 'slack', workspace_id: workspace, channel_id: channel,
-      platform_user_id: approver, event_id: randomUUID(), event_ts: new Date().toISOString() });
-    if (!relay.ok || relay.body?.ok !== true || !relay.body.assertion) return false;
-    const identity = await backend.resolveIdentity({ kind: 'assertion', assertion: relay.body.assertion });
-    const member = identity.body;
-    return identity.ok && member?.ok === true && member.status === 'resolved' &&
-      Boolean(member.contact_id) && member.is_administrator === true;
-  };
-}
-
-export function slackReview({ token, workspace, channel, approver, isAdmin, fetchImpl = globalThis.fetch }) {
+export function slackReview({ token, workspace, channel, approver, fetchImpl = globalThis.fetch }) {
   if (!token || !/^T[A-Z0-9]+$/.test(workspace) || !/^[CG][A-Z0-9]+$/.test(channel) ||
       !/^[UW][A-Z0-9]+$/.test(approver)) throw Error('invalid_weekly_slack_config');
   const scope = { workspace, channel, approver };
@@ -32,7 +15,7 @@ export function slackReview({ token, workspace, channel, approver, isAdmin, fetc
   }
   async function bot() {
     const auth = await api('auth.test');
-    if (auth.team_id !== workspace || !auth.bot_id || !auth.user_id) throw Error('weekly_wrong_workspace');
+    if (auth.team_id !== workspace || !auth.bot_id || !auth.user_id || auth.user_id === approver) throw Error('weekly_wrong_workspace');
     return auth.user_id;
   }
   async function checkChannel() {
@@ -75,7 +58,6 @@ export function slackReview({ token, workspace, channel, approver, isAdmin, fetc
       const reacted = name => msg.reactions?.some(r => r.name === name && Array.isArray(r.users) && r.users.includes(approver));
       if (reacted('x')) return 'rejected';
       if (!reacted('white_check_mark')) return 'pending';
-      if (!await isAdmin(scope)) throw Error('weekly_admin_required');
       return 'approved';
     },
   };

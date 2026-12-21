@@ -81,12 +81,12 @@ test('old CLI approval, missing review, stale edition, changed list, expired and
   assert.equal(calls.length, 0);
 });
 
-test('approval check binds exact Slack card, workspace, human and live Foundation admin', async t => {
+test('approval check binds exact Slack card, workspace, and designated Slack admin account', async t => {
   const { save, mail, calls } = fixture(t);
   save();
-  let blocks, admin = false, edited = false, reactor = 'UOTHER';
+  let blocks, edited = false, reactor = 'UOTHER';
   const slack = slackReview({ workspace: 'TTEAM', approver: 'UOWNER', channel: 'CTEAM', token: 'fake',
-    isAdmin: async () => admin, fetchImpl: async (url, request) => {
+    fetchImpl: async (url, request) => {
       const respond = body => Response.json({ ok: true, ...body });
       switch (url.pathname.split('/').pop()) {
         case 'auth.test': return respond({ team_id: 'TTEAM', bot_id: 'BBOT', user_id: 'UBOT' });
@@ -109,8 +109,7 @@ test('approval check binds exact Slack card, workspace, human and live Foundatio
   assert.equal((await mail({ ...review, slack })).status, 'pending');
   assert.equal((await mail({ ...check, slack })).status, 'pending');
   reactor = 'UOWNER';
-  await assert.rejects(mail({ ...check, slack }), /admin_required/);
-  admin = true; edited = true;
+  edited = true;
   await assert.rejects(mail({ ...check, slack }), /card_changed/);
   edited = false;
   assert.equal(calls.length, 0);

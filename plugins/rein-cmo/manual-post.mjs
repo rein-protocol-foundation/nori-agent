@@ -74,10 +74,22 @@ function record(db, row, postId, actor, at) {
 
 const cardTitle = draft => draft.kind === 'original' ? '如采用，请用 @reinfoundation 手动发帖' : '如采用，请用 @reinfoundation 手动回复';
 
-export function cardBlocks(draft, at) {
+export function cardBlocks(draft, at, owner) {
   const target = draft.parentPostId ? 'https://x.com/i/web/status/' + draft.parentPostId :
     draft.kind === 'manual_reply' ? draft.sourceUrl : null;
   const section = text => ({ type: 'section', text: { type: 'plain_text', text, emoji: false } });
+  if (draft.kind === 'manual_reply' && draft.origin?.recommendation && owner) {
+    // Only the verified Slack owner and the validated status URL enter mrkdwn.
+    const author = new URL(target).pathname.split('/')[1];
+    return [
+      { type: 'section', text: { type: 'mrkdwn', verbatim: true,
+        text: `<@${owner}> 请核对 <${target}|@${author} 的原帖>，如采用，请用 @reinfoundation 手动回复。` } },
+      section('推荐原因 · ' + draft.origin.recommendation),
+      section(draft.body),
+      section('已独立审稿 · 建议 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at)) +
+        '。发布后，请在此线程只回复新帖链接。'),
+    ];
+  }
   return [
     section(cardTitle(draft) + '\nNori 已完成独立审稿' + (draft.image ? ' · 配图在此线程' : '') +
       ' · 建议 ' + time.format(new Date(draft.scheduledAt > at ? draft.scheduledAt : at))),
@@ -88,7 +100,7 @@ export function cardBlocks(draft, at) {
   ];
 }
 
-async function sendCard(scope, draft, image, at, fetchImpl) {
+async function sendCard({ scope, owner }, draft, image, at, fetchImpl) {
   const token = process.env[scope.botTokenEnvVar];
   const channel = scope.channelId;
   const signal = AbortSignal.timeout(30000);
@@ -102,7 +114,8 @@ async function sendCard(scope, draft, image, at, fetchImpl) {
     requireValue(response.ok && data.ok, 'slack_delivery_failed');
     return data;
   }
-  const card = { channel, text: cardTitle(draft) + '。发布后在此线程回复新帖链接。', blocks: cardBlocks(draft, at),
+  const mention = draft.kind === 'manual_reply' && draft.origin?.recommendation ? `<@${owner}> ` : '';
+  const card = { channel, text: mention + cardTitle(draft) + '。发布后在此线程回复新帖链接。', blocks: cardBlocks(draft, at, owner),
     unfurl_links: false, unfurl_media: false };
   const root = await api('chat.postMessage', image ? { channel, text: '正在附加已审核的配图，请等待完整稿件。' } : card);
   requireValue(root.channel === channel && /^\d+\.\d+$/.test(root.ts), 'invalid_slack_receipt');
@@ -138,7 +151,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
   async function deliver() {
     const dest = destination();
     if (!dest) return;
-    const { path, scope, route } = dest;
+    const { path, route } = dest;
     const pending = withStore(path, true, db => nextDraft(db, route, now()));
     if (!pending) return;
     requireValue(await allowed(dest, 'manual-card'), 'slack_authority_unavailable');
@@ -146,7 +159,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const item = write(path, db => claim(db, route, at));
     if (!item) return;
     // A lost Slack response must not cause a second card after a restart.
-    const thread = await sendCard(scope, item.draft, item.image, at, fetchImpl);
+    const thread = await sendCard(dest, item.draft, item.image, at, fetchImpl);
     write(path, db => db.prepare('UPDATE manual_cards SET thread=? WHERE draftId=? AND version=? AND route=?')
       .run(thread, item.draft.id, item.draft.version, route));
   }

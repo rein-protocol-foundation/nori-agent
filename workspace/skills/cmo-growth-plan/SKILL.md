@@ -48,21 +48,16 @@ generic thesis with no news hook and no receipt. A failure story beats a success
 
 ## Reply program
 
-Reply-target research is paused across all channels and sources. Do not search for
-people or posts, follow links, monitor feeds, or use planning or weekly work to find
-reply leads. Wait for the owner to explicitly resume discovery. An account unlock,
-a saved target or a shared URL does not lift the pause.
+Only an explicitly enabled discovery cron may search for reply targets. Otherwise
+reply research stays paused. Planning, news, weekly tasks and other workers must
+never scan for targets. Use only rein_cmo_web_search (Firecrawl Search API) for
+indexed X posts. Never fetch pages, profiles, feeds or videos.
 
-### Priority reply targets (reference only)
+### Priority reply targets
 
-- **Dwarkesh Patel (Dwarkesh Podcast)** — priority, watch-only, disabled.
-  X: https://x.com/dwarkesh_sp
-  YouTube: https://www.youtube.com/@DwarkeshPatel
-  After the owner resumes research, use his topics as the main starting point for
-  discussion posts and replies. Use supplied or independently supported context.
-  This entry never schedules a scan or authorizes fetching either profile.
-
-### Selection after explicit reactivation
+- **Dwarkesh Patel (Dwarkesh Podcast)** — prioritize indexed posts by @dwarkesh_sp
+  about AI safety or agents. Never fetch https://x.com/dwarkesh_sp or
+  https://www.youtube.com/@DwarkeshPatel. Skip if nothing relevant is indexed.
 
 Quality over volume. Propose at most one timely, useful reply per discovery run.
 Skip it when the target or context cannot be verified. No outreach quota.
@@ -76,14 +71,14 @@ Skip it when the target or context cannot be verified. No outreach quota.
   - Los Angeles AI builders and meetup organizers interested in a social demo night,
     a Skydive walkthrough or an agent safety workshop. No event is confirmed.
   - Potential partners or sponsors in agent security, sandboxing, observability and infrastructure.
-- Use web search, GitHub issues and releases, blogs, news, RSS and post URLs the owner
-  shares in Slack. Never open X. Verify context from primary material or supplied text,
-  check the queue for duplicates, and ask for missing context instead of guessing.
-  A story without a specific post URL is a research lead, never a made-up reply target.
+- Use up to three searches for posts from the last 72 hours. Check the queue.
+  Require a specific status URL, an unambiguous author and complete relevant text.
+  Skip teasers, ambiguous attribution, incomplete quotes and duplicates.
 - Suggest a timely reply for the owner. Add a fact, a counterpoint or a lived example from running
   Nori. One idea per reply. No pitch for Rein unless the post asks for tools or examples.
-- Save a web-sourced reply as manual_reply with the exact X status URL and parent
-  evidence in notes. Use trend_reply only for a matching existing imported lead.
+- In discovery save only manual_reply with the exact returned sourceUrl and a short
+  Chinese recommendation in notes. The host supplies parent evidence separately.
+  Only a passing review triggers the Slack owner mention. Stop with NO_REPLY.
 - The independent reviewer checks facts and rewrites each saved reply or original.
   Fix a rejection once. Return the final version to the owner for manual posting.
 - The review rejects unsourced third-party facts, misreading the parent, attacks on people,
