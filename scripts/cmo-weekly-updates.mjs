@@ -5,24 +5,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { audit, requireValue, transaction, withStore } from '../plugins/rein-cmo/state.mjs';
 import { latestUpdate, previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { communityMembers, resendOptOuts, unsubscribeUrl } from './lib/weekly-members.mjs';
+import { weeklyHtml } from './lib/weekly-layout.mjs';
 import { slackReview } from './lib/weekly-slack.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
-  .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const from = 'Nori <nori@rein-protocol.org>';
 const footer = 'You registered for Rein community updates. Unsubscribe from community emails';
 
-function render({ week, items, body }) {
-  const subject = 'Rein Protocol Foundation | Weekly updates · Week of ' + week;
-  const html = [
-    '<h1>' + subject + '</h1>',
-    ...body ? [`<p>Hi everyone,</p><p>${escape(body)}</p>`] : items.map(item => `<h2>${escape(item.title)}</h2><p>${escape(item.summary)}</p>` +
-      `<p><a href="${escape(item.sourceUrl)}">Source · ${item.date}</a></p>`),
-    '<p>CMO Nori<br>Rein Protocol Foundation</p>',
-    '<p><a href="{{unsubscribe}}">' + footer + '</a></p>',
-  ].join('\n');
-  return { from, subject, html };
+function render(record) {
+  const subject = 'Rein Protocol Foundation | Weekly updates · Week of ' + record.week;
+  return { from, subject, html: weeklyHtml(record) };
 }
 
 function reviewCopy({ body, items }) {
@@ -85,7 +77,8 @@ export async function weeklyEmail(options) {
   const lines = [
     `周报审批 · ${copy.subject}\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。仅指定管理员可用 ✅ 批准本期发送，❌ 拒绝。24 小时内有效。`,
     ...reviewCopy(record),
-    'CMO Nori\nRein Protocol Foundation\n' + footer,
+    'Warmly,\nCMO Nori\nRein Protocol Foundation\n' + footer,
+    '仅供审核 · 基金会模板示例（非本期正文）\nhttps://www.rein-protocol.org/admin/email-templates#weekly-updates',
     ...record.body ? ['仅供审核 · 证据及缺口', ...record.items.map(item =>
       `${item.title} · ${item.date}\n${item.sourceUrl}\n${item.excerpt}`), ...(record.gaps ? [record.gaps] : [])] :
       ['仅供审核 · 证据及缺口\n' + record.items.map(item => item.excerpt).join('\n') + '\n' + record.gaps],

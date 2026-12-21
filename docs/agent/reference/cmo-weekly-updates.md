@@ -14,6 +14,12 @@
 
 审核在私有营销频道 #nori-marketing 完成。主机发出全文、来源、证据、发件人及人数，隐藏名单。负责人在**本期原始卡片**上添加 ✅ 表情批准，或 ❌ 拒绝。两者同时存在时拒绝优先。发送前读取 Slack 原始消息及反应，核对工作区、机器人、频道、时间戳、卡片内容、指定的 Slack 管理员账号 ID，不查询官网角色。文字回复、转贴、他人反应、命令行摘要都不能授权。卡片被编辑、查询失败或缺少指定账号的批准均不发送。只有一次性审批，24 小时或跨周后失效。改稿、换审批人或收件范围变化须重新审核。拒绝、过期或 Slack 提交结果不明时重新起草，不沿用旧稿。
 
+## 查看与更新版式
+
+官网后台「系统 → 邮件模板 → Weekly Updates」提供[样例预览](https://www.rein-protocol.org/admin/email-templates#weekly-updates)，可切换桌面和手机。预览没有真实收件人或退订凭据。以私有频道最新审批卡为本期稿件。样式变化会改变审批摘要，旧卡不能批准新版。
+
+更新时在 ReinProtocolFoundation 执行 npm run preview:emails，将生成的 docs/outreach/weekly-updates-template.html 原样复制到本仓库 scripts/lib/weekly-updates.html。两端示例应在代入同一正文、日期和演示退订链接后逐字节一致。发送时只使用随版本发布的文件，不从网络加载模板。
+
 ## 收件与退订
 
 - 覆盖官网正式社区注册表 prod_community_participants。要求有通信同意时间、subscribed 且无退订时间。邮箱去空白、转小写、去重，排除 Resend 全局退订。只有其他账号、申请或社交资料不能加入。发送前逐人按记录 ID 复查，刚退订的人跳过。名单只在进程内处理。

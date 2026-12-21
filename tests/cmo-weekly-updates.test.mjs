@@ -142,6 +142,11 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
   assert.deepEqual(body.to, ['test@example.org']);
   assert.match(body.html, /Open &amp; try a sample project/);
   assert.doesNotMatch(body.html, /Work &amp; progress|Source ·|github.com|<h2>/);
+  assert.match(body.html, /rein-mark-header.png/);
+  assert.match(body.html, /welcome-golden-gate-cover.jpg/);
+  assert.match(body.html, /WEEK OF 2026-03-02/);
+  assert.equal(body.html.match(/Unsubscribe from community emails/g)?.length, 1);
+  assert.doesNotMatch(body.html, /admin\/email-templates|mailto:|仅供审核/);
   assert.doesNotMatch(body.html, /internal|test@example|\{\{/);
   assert.equal(body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
   assert.ok(body.html.includes(body.headers['List-Unsubscribe'].slice(1, -1)));
@@ -238,6 +243,7 @@ test('one connected email is reviewed and sent, with all supporting links confin
   let card;
   slack.post = async lines => { card = lines.join('\n'); return '123.456'; };
   await mail(review);
+  assert.match(card, /Warmly,\nCMO Nori[\s\S]*仅供审核[\s\S]*admin\/email-templates#weekly-updates/);
   assert.ok(card.includes(copy) && card.indexOf(item.sourceUrl) > card.indexOf('仅供审核'));
   await mail(check);
   const { html } = JSON.parse(calls[0].request.body);
@@ -256,7 +262,7 @@ test('legacy summaries keep the full five-item allowance and fit Slack review bl
   slack.post = async lines => { card = lines; return '123.456'; };
   await mail(review);
   assert.ok(card.every(line => line.length <= 3000));
-  assert.equal(card.slice(1, card.findIndex(line => line.startsWith('CMO Nori'))).join(' '), 'Hi everyone,\n\n' + full);
+  assert.equal(card.slice(1, card.findIndex(line => line.startsWith('Warmly,\nCMO Nori'))).join(' '), 'Hi everyone,\n\n' + full);
   await mail(check);
   assert.ok(JSON.parse(calls[0].request.body).html.includes(full));
 });
