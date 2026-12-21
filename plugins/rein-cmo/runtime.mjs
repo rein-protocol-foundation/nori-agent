@@ -69,6 +69,12 @@ export function validatePluginConfig(value) {
     /^[a-z0-9][a-z0-9_-]*$/.test(entry.agentId);
   const invalid = () => { throw new Error('Invalid CMO host configuration.'); };
   const slackMemberChannels = parseMemberChannels(value?.slackMemberChannels, invalid);
+  const search = value?.discoverySearch;
+  if (search !== undefined && (!plainObject(search) ||
+      Object.keys(search).some(key => !['primary', 'compareUntil'].includes(key)) ||
+      !['firecrawl', 'querit', undefined].includes(search.primary) ||
+      (search.compareUntil !== undefined && (typeof search.compareUntil !== 'string' ||
+        !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(search.compareUntil) || !Number.isFinite(Date.parse(search.compareUntil)))))) invalid();
   if (value?.replyDiscoveryEnabled !== undefined && typeof value.replyDiscoveryEnabled !== 'boolean') invalid();
   if (value?.manualPostChannelId !== undefined &&
       slackMemberChannels.filter(entry => entry.channelId === value.manualPostChannelId).length !== 1) invalid();

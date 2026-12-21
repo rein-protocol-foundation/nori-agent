@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 21, 2026 (PST) · Codex. Added an optional paired search trial for actual discovery queries. Pending hosted checks and rollout.
+
 R28 · December 21, 2026 (PST) · Codex. Owner authorized the isolated growth timer only. One self-account GET per Los Angeles date, fail closed on interruption or incomplete response. Model jobs read stored counts. Scaffold and 149 tests passed, one Linux-only skip. Installed CLI with synthetic data and network disabled passed after correcting the test working directory. Pending native CI, operator installation and the first scheduled observation. No live X test.
 
 R28 · December 21, 2026 (PST) · Codex. Folded Shuorenhua editing guidance into the two existing writing skills. Main covers everyday follow-ups and CMO preserves the author's voice in X drafts. Scaffold and 159 local tests passed, one Linux-only skip. Pending native CI, deployment and live tone checks.

@@ -56,7 +56,7 @@ function addScopedSlackTools(config, scope) {
 }
 
 export function configureCmo(original, {
-  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], replyDiscoveryEnabled, manualPostChannelId, slackMemberChannels, model, sandbox, returnTimeoutMinutes, reviewModel, reviewProviderStore, imageProviderStore, codexImageSocket,
+  workspace, agentDir, dbPath, cronBindingsPath, delegates, supervisors = [], replyDiscoveryEnabled, discoverySearch, manualPostChannelId, slackMemberChannels, model, sandbox, returnTimeoutMinutes, reviewModel, reviewProviderStore, imageProviderStore, codexImageSocket,
   pluginPath = join(repository, 'plugins', PLUGIN_ID),
 }) {
   if (![workspace, agentDir, pluginPath].every(path => typeof path === 'string' && isAbsolute(path)) ||
@@ -89,6 +89,7 @@ export function configureCmo(original, {
 
   const cmoConfig = validatePluginConfig({
     dbPath, cronBindingsPath, delegates, supervisors,
+    ...(discoverySearch === undefined ? {} : { discoverySearch }),
     ...(replyDiscoveryEnabled === undefined ? {} : { replyDiscoveryEnabled }),
     ...(manualPostChannelId === undefined ? {} : { manualPostChannelId }),
     ...(codexImageSocket === undefined ? {} : { codexImageSocket }),
@@ -122,6 +123,7 @@ export function configureCmo(original, {
   // ineligible in a sandbox. Keep Main's choice and use the SDK's per-call selector.
   const search = config.tools?.web?.search;
   const useFirecrawl = cmoSandbox?.mode === 'all' && search?.enabled !== false && search?.provider === 'querit';
+  if (discoverySearch && !useFirecrawl) throw new Error('Discovery search routing requires the sandboxed CMO search tool.');
   const firecrawl = config.plugins?.entries?.firecrawl;
   if (useFirecrawl && (!firecrawl?.enabled || !firecrawl.config?.webSearch?.apiKey ||
       config.plugins.deny?.includes('firecrawl') || (config.plugins.allow?.length && !config.plugins.allow.includes('firecrawl')))) {

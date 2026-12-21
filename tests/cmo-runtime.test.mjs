@@ -1032,9 +1032,12 @@ test('sandboxed CMO selects bundled Firecrawl per request and leaves Main on Que
   original.tools = { web: { search: { enabled: true, provider: 'querit' } } };
   delete original.agents.entries[CMO_ID];
   assert.throws(() => configureCmo(original, settings), /Firecrawl/);
+  assert.throws(() => hostConfig({ ...fixture(t), discoverySearch: { primary: 'querit' } }), /sandboxed CMO/);
   original.plugins.allow.push('firecrawl');
   original.plugins.entries.firecrawl = { enabled: true, config: { webSearch: { apiKey: 'fixture-only' } } };
+  settings.discoverySearch = { primary: 'firecrawl', compareUntil: '2027-01-04T00:00:00-08:00' };
   const config = configureCmo(original, settings);
+  assert.deepEqual(config.plugins.entries[PLUGIN_ID].config.discoverySearch, settings.discoverySearch);
   const { tools } = config.agents.entries[CMO_ID];
   assert.deepEqual(config.tools, original.tools);
   assert.deepEqual(config.agents.entries.main, original.agents.entries.main);
