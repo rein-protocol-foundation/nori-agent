@@ -53,6 +53,16 @@ const editorialActions = {
     required: ['kind', 'sourceUrl', 'audience', 'cta'],
   },
   update_draft: correction,
+  save_weekly_update: {
+    properties: {
+      gaps: { type: 'string', maxLength: 500 },
+      items: { type: 'array', maxItems: 5, items: {
+        type: 'object', additionalProperties: false, required: ['date', 'title', 'summary', 'sourceUrl', 'excerpt'],
+        properties: { date: string, title: string, summary: string, sourceUrl: string, excerpt: string },
+      } },
+    },
+    required: ['items', 'gaps'],
+  },
   weekly_review: {
     properties: { week: string, experiment: string, hypothesis: string, successMeasure: string,
       evidence: { type: 'array', maxItems: 20, items: string }, previousOutcome: string },
@@ -113,6 +123,9 @@ function toolRegistration({ name, label, description, select }) {
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
           const member = name === SUPERVISOR_TOOL;
+          if ((caller.job === 'weekly_updates') !== (action === 'save_weekly_update')) {
+            throw new Error('Weekly email drafting requires its own scheduled run.');
+          }
           if (caller.job === 'originals') {
             if (action === 'status') {
               if (args.section && args.section !== 'drafts') throw new Error('Originals may only inspect drafts.');

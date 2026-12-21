@@ -122,6 +122,8 @@ OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agen
 
 安装器按声明键复用作业，新任务默认关闭。安装时设置 NORI_CMO_SLACK_CHANNEL 为已授权的营销频道 ID。省略时不投递。planning 负责周一活动策划，weekly_review 负责周五复盘，两者均不得搜集回复对象。measurement 仅检查已有数据。publishing 始终关闭。
 
+[组织周报邮件](cmo-weekly-updates.md)由独立的 `weekly_updates` 作业起草。洛杉矶时间每周一 09:00 汇总上一自然周，默认关闭，不向 Slack 或订阅者自动发送。
+
 原创任务 `originals` 每周二、四、六洛杉矶时间 10:15 启动。仅使用非 X 一手资料或 Nori 自己的工作记录，每次最多保存一份原创，拒稿后允许修改一次。启用前核对营销频道及独立审稿配置。任务本身不广播，审核通过后由网关交付卡片。没有合格选题时不发消息。
 
 回复对象调研暂停，涵盖所有来源。每次安装都将 discovery 设为关闭，包括已有任务。插件配置 `replyDiscoveryEnabled` 缺省为 false，即使强制运行也会在模型启动前被拒绝。仅在负责人明确恢复后，才可在私有设置中将该字段设为 true，生成并验证网关配置，再单独启用原 discovery 任务。不要新增扫描任务或访问 X。重新安装后核对任务 ID、工具、目标和启用状态。

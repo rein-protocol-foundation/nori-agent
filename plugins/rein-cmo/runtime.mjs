@@ -51,6 +51,10 @@ export const SCHEDULES = Object.freeze({
     expression: '30 11 * * *',
     task: 'Check the recorded 24-hour and seven-day measurements and surface missing coverage as unknown.',
   }),
+  weekly_updates: Object.freeze({
+    expression: '0 9 * * 1',
+    task: 'Editorial job: weekly_updates. Read skills/cmo-weekly-updates/SKILL.md. Draft a public Foundation email about the previous Los Angeles calendar week using dated primary sources. Use rein_cmo_editorial save_weekly_update. No X access, outreach or sending. Return NO_REPLY.',
+  }),
   weekly_review: Object.freeze({
     expression: '0 14 * * 5',
     task: 'Review available verified posts and measurements. Report known follower growth, attendance, contributors and citations, marking unavailable metrics unknown. Decide what to repeat or stop. Record one testable experiment with its hypothesis, success measure and evidence for next week.',
