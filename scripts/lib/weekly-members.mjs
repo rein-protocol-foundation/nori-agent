@@ -11,42 +11,33 @@ export function unsubscribeUrl(email, key) {
   return 'https://www.rein-protocol.org/api/community/unsubscribe?t=' + token;
 }
 
-export function communityMembers({ url, key, fetchImpl = globalThis.fetch }) {
-  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url) || !key) throw Error('invalid_community_source');
-  async function page(offset, id) {
-    const endpoint = new URL('/rest/v1/prod_community_participants', url);
-    endpoint.search = new URLSearchParams({ select: 'id,email,subscription_status,unsubscribed_at,communications_consent_at',
-      subscription_status: 'eq.subscribed', unsubscribed_at: 'is.null', communications_consent_at: 'not.is.null',
-      order: 'id.asc', offset: String(offset), limit: '500', ...(id ? { id: 'eq.' + id } : {}) });
-    const response = await fetchImpl(endpoint, { redirect: 'error', signal: AbortSignal.timeout(15000),
-      headers: { apikey: key, Prefer: 'count=exact' } });
-    const total = response.headers.get('content-range')?.split('/')[1];
-    if (!response.ok || !/^\d+$/.test(total)) throw Error('community_read_failed');
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw Error('community_read_failed');
-    return { rows, total: Number(total) };
-  }
+export function communityMembers({ callerId, credential, workspace, channel, fetchImpl = globalThis.fetch }) {
+  if (!callerId || !credential || !workspace || !channel) throw Error('invalid_community_source');
   const ids = new Map();
   async function members(id) {
-    const active = new Set(), excluded = new Set();
+    const active = new Set();
     let offset = 0, count;
     do {
-      const { rows, total } = await page(offset, id);
-      if (count !== undefined && total !== count || !rows.length && offset < total) throw Error('community_list_changed');
+      const response = await fetchImpl('https://www.rein-protocol.org/api/community/weekly-recipients', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { 'x-rein-caller-id': callerId, authorization: 'Bearer ' + credential, 'content-type': 'application/json' },
+        body: JSON.stringify({ workspace, channel, offset, id }),
+      });
+      if (!response.ok) throw Error('community_read_failed');
+      const { rows, total } = await response.json();
+      if (!Array.isArray(rows) || !Number.isSafeInteger(total) || total < 0 || offset + rows.length > total ||
+          (count !== undefined && total !== count) || (!rows.length && offset < total)) throw Error('community_list_changed');
       count = total;
       for (const row of rows) {
         const email = row.email?.trim().toLowerCase();
+        if (!row.id || (id && id !== row.id)) throw Error('invalid_community_record');
         if (!email || !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email)) continue;
-        if (row.subscription_status === 'subscribed' && row.unsubscribed_at === null &&
-            Number.isFinite(Date.parse(row.communications_consent_at))) {
-          active.add(email);
-          if (!id && row.id) ids.set(email, row.id);
-        }
-        else excluded.add(email);
+        active.add(email);
+        if (!id) ids.set(email, row.id);
       }
       offset += rows.length;
     } while (offset < count);
-    return [...active].filter(email => !excluded.has(email)).sort();
+    return [...active].sort();
   }
   return { list: () => members(), active: async email => ids.has(email) && (await members(ids.get(email))).includes(email) };
 }

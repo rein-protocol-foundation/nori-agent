@@ -35,10 +35,23 @@ export function slackReview({ token, workspace, channel, approver, isAdmin, fetc
     if (auth.team_id !== workspace || !auth.bot_id || !auth.user_id) throw Error('weekly_wrong_workspace');
     return auth.user_id;
   }
+  async function checkChannel() {
+    const info = await api('conversations.info', { channel });
+    if (info.channel?.id !== channel || !info.channel.is_private || !info.channel.is_member || info.channel.is_archived ||
+        info.channel.is_ext_shared) throw Error('weekly_private_channel_required');
+    let cursor;
+    do {
+      const page = await api('conversations.members', { channel, limit: '200', ...(cursor ? { cursor } : {}) });
+      if (page.members?.includes(approver)) return;
+      cursor = page.response_metadata?.next_cursor;
+    } while (cursor);
+    throw Error('weekly_approver_not_member');
+  }
   return {
     scope,
     async post(lines) {
       await bot();
+      await checkChannel();
       const blocks = lines.map(text => ({ type: 'section', text: { type: 'plain_text', emoji: false, text } }));
       const card = await api('chat.postMessage', { channel, blocks, text: 'CMO Nori · Weekly updates · 待管理员审核',
         unfurl_links: false, unfurl_media: false });
@@ -51,9 +64,10 @@ export function slackReview({ token, workspace, channel, approver, isAdmin, fetc
     },
     async decision(ts, lines) {
       const user = await bot();
-      const data = await api('reactions.get', { channel, timestamp: ts, full: 'true' });
-      const msg = data.message;
-      if (data.channel !== channel || msg?.ts !== ts || msg.user !== user || msg.edited ||
+      await checkChannel();
+      const data = await api('conversations.history', { channel, oldest: ts, latest: ts, inclusive: 'true', limit: '1' });
+      const msg = data.messages?.[0];
+      if (msg?.ts !== ts || msg.user !== user || msg.edited ||
           msg.blocks?.length !== lines.length || !lines.every((line, i) => {
             const b = msg.blocks[i];
             return b.type === 'section' && b.text?.type === 'plain_text' && b.text.text === line;
@@ -61,9 +75,7 @@ export function slackReview({ token, workspace, channel, approver, isAdmin, fetc
       const reacted = name => msg.reactions?.some(r => r.name === name && Array.isArray(r.users) && r.users.includes(approver));
       if (reacted('x')) return 'rejected';
       if (!reacted('white_check_mark')) return 'pending';
-      const { user: person } = await api('users.info', { user: approver });
-      if (person?.id !== approver || person.team_id !== workspace || person.deleted !== false ||
-          person.is_bot !== false || !await isAdmin(scope)) throw Error('weekly_admin_required');
+      if (!await isAdmin(scope)) throw Error('weekly_admin_required');
       return 'approved';
     },
   };

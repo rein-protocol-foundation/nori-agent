@@ -96,9 +96,13 @@ test('approval check binds exact Slack card, workspace, human and live Foundatio
           assert.match(request.body, /Work & progress/);
           assert.doesNotMatch(request.body, /test@example.org/);
           return respond({ channel: 'CTEAM', ts: '123.456' });
-        case 'reactions.get': return respond({ channel: 'CTEAM', message: { ts: '123.456', user: 'UBOT', blocks,
-          edited, reactions: [{ name: 'white_check_mark', users: [reactor] }] } });
-        case 'users.info': return respond({ user: { id: 'UOWNER', team_id: 'TTEAM', deleted: false, is_bot: false } });
+        case 'conversations.info': return respond({ channel: { id: 'CTEAM', is_private: true, is_member: true } });
+        case 'conversations.members': return respond({ members: ['UOWNER'] });
+        case 'conversations.history':
+          assert.equal(url.searchParams.get('oldest'), '123.456');
+          assert.equal(url.searchParams.get('latest'), '123.456');
+          return respond({ messages: [{ ts: '123.456', user: 'UBOT', blocks,
+          edited, reactions: [{ name: 'white_check_mark', users: [reactor] }] }] });
         default: throw Error('unexpected');
       }
     } });
@@ -153,23 +157,22 @@ test('lost response blocks a repeat even on restart', async t => {
   assert.equal(calls.length, 0);
 });
 
-test('community source pages through consent records, excludes opt outs and deduplicates addresses', async () => {
-  const row = { id: 'fixture', subscription_status: 'subscribed', unsubscribed_at: null, communications_consent_at: '2026-01-01' };
-  const rows = ['one', 'ONE', 'two', 'three', 'four', 'two'].map(name => ({ ...row, email: name + '@example.org' }));
-  rows[2].subscription_status = 'unsubscribed';
-  rows[3].communications_consent_at = null;
-  rows[4].subscription_status = 'deleted';
-  const members = communityMembers({ url: 'https://example.supabase.co', key: 'fixture', fetchImpl: async url => {
-    assert.match(url.pathname, /prod_community_participants/);
-    assert.equal(url.searchParams.get('subscription_status'), 'eq.subscribed');
-    assert.ok(!url.href.includes('example.org'));
-    if (url.searchParams.get('id') === 'eq.fixture') return Response.json([rows[0]], { headers: { 'content-range': '0-0/1' } });
-    const start = Number(url.searchParams.get('offset'));
-    return Response.json(rows.slice(start, start + 2), { headers: { 'content-range': '*/6' } });
-  } });
+test('only the scoped website supplies recipients and a fresh ID check precedes each send', async () => {
+  let active = true;
+  const row = { id: 'fixture', email: 'ONE@example.org' };
+  const members = communityMembers({ callerId: 'fixture', credential: 'test', workspace: 'TTEST', channel: 'CTEST',
+    fetchImpl: async (url, request) => {
+      assert.equal(url, 'https://www.rein-protocol.org/api/community/weekly-recipients');
+      assert.equal(request.headers['x-rein-caller-id'], 'fixture');
+      const { id, offset, channel } = JSON.parse(request.body);
+      assert.equal(channel, 'CTEST');
+      if (id === 'fixture') return Response.json(active ? { rows: [row], total: 1 } : { rows: [], total: 0 });
+      assert.ok(offset < 2);
+      return Response.json({ rows: [row], total: 2 });
+    } });
   assert.deepEqual(await members.list(), ['one@example.org']);
   assert.equal(await members.active('one@example.org'), true);
-  rows[0].unsubscribed_at = '2026-03-10';
+  active = false;
   assert.equal(await members.active('one@example.org'), false);
 });
 

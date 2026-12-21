@@ -162,7 +162,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else {
     try {
       const services = mode === 'preview' ? {} : {
-        members: communityMembers({ url: env.SUPABASE_URL, key: env.SUPABASE_SECRET_KEY }),
+        members: communityMembers({ callerId: env.REIN_AGENT_CALLER_ID, credential: env.REIN_AGENT_CREDENTIAL,
+          workspace: env.NORI_WEEKLY_WORKSPACE, channel: env.NORI_WEEKLY_CHANNEL }),
         slack: slackReview({ token: env.NORI_WEEKLY_SLACK_TOKEN, workspace: env.NORI_WEEKLY_WORKSPACE,
           channel: env.NORI_WEEKLY_CHANNEL, approver: env.NORI_WEEKLY_APPROVER, isAdmin: foundationAdmin(env) }),
         apiKey: env.NORI_WEEKLY_RESEND_KEY, unsubscribeKey: env.COMMUNITY_UNSUBSCRIBE_KEY,
