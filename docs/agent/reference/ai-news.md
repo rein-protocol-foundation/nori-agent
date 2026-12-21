@@ -65,8 +65,10 @@ that arbitrary future model prose is natural.
 The optional `posters` block in [the example config](../../../config/ai-news.example.json) selects
 a primary text destination by platform. Optional `additional` entries activate independently
 by local edition date. Discord reuses its text target. Lark uses the shared gateway launcher,
-native channel `feishu`, an explicit account and a group chat ID. Provision `im:resource:upload`
-and bot sending permission. Remove unused entries before enabling posters. Set `mediaDirectory` to an absolute directory the native
+native channel `feishu`, an explicit account and a group chat ID. Provision bot sending permission and
+`im:resource:upload` if available. The Lark console may offer only `im:resource`, which
+also allows reading images and files. Obtain authorization for that broader tenant
+scope before enabling it. No user token scope is needed. Remove unused entries before enabling posters. Set `mediaDirectory` to an absolute directory the native
 launcher can already read. Omit the block or set `enabled` to `false` for text-only delivery.
 When enabled, a successful bilingual daily `publish --send` releases the text lock, selects the
 first published story ranked by real-world impact and evidence of public discussion,
@@ -84,7 +86,9 @@ Additional ledgers (`discord.json` and `feishu.json` for a Slack primary) reuse 
 PNGs and keep independent send states. Confirmed images are skipped. After a timeout, crash with a saved intent, or ambiguous receipt,
 reconcile the image against channel history. Slack history must show PNGs and Discord must show PNGs or native JPEG conversions
 matching two distinct message or file receipts. Lark checks two distinct native media receipts
-bound to the group, without requesting history access. A confirmed pre-dispatch upload permission
+bound to the group, without requesting history access. For plugin sends the target
+and receipt are directly in `payload`. Core sends may wrap them in `payload.result`.
+A matching group and media message ID are required in both cases. A confirmed pre-dispatch upload permission
 denial leaves the image ready for retry. When the native sender explicitly reports that a
 captionless Lark image upload failed before dispatch with HTTP 502, 503 or 504, the publisher
 retries that image after 5 and 15 seconds. Exhaustion leaves it ready and the check reports
