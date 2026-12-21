@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Rein growth sample before the recorded metrics review
+
+[Timer]
+OnCalendar=*-*-* 11:20:00 America/Los_Angeles
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
