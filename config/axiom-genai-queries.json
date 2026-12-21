@@ -1,0 +1,47 @@
+{
+  "dashboard": "https://app.axiom.co/rein-protocol-foundation-qzel/dashboards/uid/nori-genai-production",
+  "dataset": "nori-traces",
+  "parameter": {
+    "name": "param_service",
+    "default": "",
+    "values": [
+      "",
+      "nori-slack",
+      "nori-discord"
+    ]
+  },
+  "charts": [
+    {
+      "title": "Model requests · volume",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where name != 'openclaw.model.usage' and ['attributes.gen_ai.operation.name'] in ('chat', 'text_completion', 'generate_content')\n| extend provider=coalesce(column_ifexists('attributes.gen_ai.provider.name', ''), column_ifexists('attributes.gen_ai.system', ''), 'unknown'), model=coalesce(column_ifexists('attributes.gen_ai.request.model', ''), 'unknown')\n| summarize requests=count() by bin_auto(_time), ['service.name'], provider, model"
+    },
+    {
+      "title": "Model requests · error rate (%)",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where name != 'openclaw.model.usage' and ['attributes.gen_ai.operation.name'] in ('chat', 'text_completion', 'generate_content')\n| extend provider=coalesce(column_ifexists('attributes.gen_ai.provider.name', ''), column_ifexists('attributes.gen_ai.system', ''), 'unknown'), model=coalesce(column_ifexists('attributes.gen_ai.request.model', ''), 'unknown')\n| summarize error_rate_pct=100.0 * countif(error == true) / count() by bin_auto(_time), ['service.name'], provider, model"
+    },
+    {
+      "title": "Model requests · p50 / p95 latency (ms)",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where name != 'openclaw.model.usage' and ['attributes.gen_ai.operation.name'] in ('chat', 'text_completion', 'generate_content')\n| extend provider=coalesce(column_ifexists('attributes.gen_ai.provider.name', ''), column_ifexists('attributes.gen_ai.system', ''), 'unknown'), model=coalesce(column_ifexists('attributes.gen_ai.request.model', ''), 'unknown')\n| summarize p50_ms=percentile(duration / 1ms, 50), p95_ms=percentile(duration / 1ms, 95) by bin_auto(_time), ['service.name'], provider, model"
+    },
+    {
+      "title": "Reported usage · input / output tokens",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where name == 'openclaw.model.usage'\n| extend provider=coalesce(column_ifexists('attributes.gen_ai.provider.name', ''), column_ifexists('attributes.gen_ai.system', ''), 'unknown'), model=coalesce(column_ifexists('attributes.gen_ai.request.model', ''), 'unknown')\n| where isnotnull(['attributes.gen_ai.usage.input_tokens']) or isnotnull(['attributes.gen_ai.usage.output_tokens'])\n| summarize input_tokens=sum(['attributes.gen_ai.usage.input_tokens']), output_tokens=sum(['attributes.gen_ai.usage.output_tokens']) by bin_auto(_time), ['service.name'], model"
+    },
+    {
+      "title": "Tools · executions / errors",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where ['attributes.gen_ai.operation.name'] == 'execute_tool'\n| extend tool=coalesce(column_ifexists('attributes.gen_ai.tool.name', ''), 'unknown')\n| summarize executions=count(), errors=countif(error == true) by bin_auto(_time), ['service.name'], tool"
+    },
+    {
+      "title": "Tools · p50 / p95 latency (ms)",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where ['attributes.gen_ai.operation.name'] == 'execute_tool'\n| extend tool=coalesce(column_ifexists('attributes.gen_ai.tool.name', ''), 'unknown')\n| summarize p50_ms=percentile(duration / 1ms, 50), p95_ms=percentile(duration / 1ms, 95) by bin_auto(_time), ['service.name'], tool"
+    },
+    {
+      "title": "Usage records · model & token coverage",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where name == 'openclaw.model.usage'\n| extend provider=coalesce(column_ifexists('attributes.gen_ai.provider.name', ''), column_ifexists('attributes.gen_ai.system', ''), 'unknown'), model=coalesce(column_ifexists('attributes.gen_ai.request.model', ''), 'unknown')\n| summarize records=count(), input_reports=countif(isnotnull(['attributes.gen_ai.usage.input_tokens'])), output_reports=countif(isnotnull(['attributes.gen_ai.usage.output_tokens'])), input_tokens=sum(['attributes.gen_ai.usage.input_tokens']), output_tokens=sum(['attributes.gen_ai.usage.output_tokens']), latest=max(_time) by ['service.name'], provider, model\n| order by records desc"
+    },
+    {
+      "title": "GenAI spans · source & freshness",
+      "query": "declare query_parameters(param_service:string = '');\n['nori-traces']\n| where ['service.name'] in ('nori-slack', 'nori-discord') and ['resource.deployment.environment.name'] == 'production'\n| where isempty(param_service) or ['service.name'] == param_service\n| where isnotempty(['attributes.gen_ai.operation.name'])\n| summarize spans=count(), error_spans=countif(error == true), latest=max(_time) by ['service.name'], name, ['attributes.gen_ai.operation.name']\n| order by spans desc"
+    }
+  ]
+}
