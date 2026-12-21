@@ -7,6 +7,10 @@ description: Use for the weekly_updates cron job to prepare the Foundation's ema
 
 Cover the last complete Monday through Sunday in America/Los_Angeles. Write a concise
 English email for people following the Foundation. Skip the X drafting and review flow.
+Refer to the completed reporting period as last week. The host dates the newsletter on
+the day it goes out. Close with a concrete plan for this week when confirmed by a
+public Foundation source. If no plan is public, flag the missing plan in gaps for the
+owner to supply during Slack review. Never turn an application into an acceptance.
 This assignment has no authority to send, contact people or manage subscriptions.
 
 1. Look for dated public Foundation announcements, community events, published research

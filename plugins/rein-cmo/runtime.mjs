@@ -691,11 +691,15 @@ export function createEditorialRuntime({
     return weeklyThread(config.dbPath, thread);
   }
 
-  const emailGuidance = 'This thread reviews a weekly subscriber email. Answer the latest request directly. ' +
-    'For revisions, include the complete English email in your final reply, even after a completion check. ' +
-    'Write one concise story about user-facing capabilities and outcomes. No PR list or inline sources. ' +
-    'Use the review card and user feedback, never the X queue or delegation tools. A chat draft does not ' +
-    'change standing rules, replace an approval card, authorize or send mail. State what remains unsaved.';
+  const emailGuidance = 'This thread reviews a weekly subscriber email. Answer questions directly. ' +
+    'For edits, reply with one full English letter, first line Subject: followed by the subject, ' +
+    'then Hi everyone, on its own line, a blank line, the revised paragraphs and Nori alone on the last line. ' +
+    'Use at most 2500 characters of plain English prose. No postscript, PR list, formatting, new links or contact details. Preserve previously approved program and repository links in the draft when relevant. ' +
+    'Describe last week in the past tense. Close with this week’s concrete plans if the owner provided them. ' +
+    'Keep the author’s voice, cover meaningful changes beyond X and distinguish Nori operations from CMO work. ' +
+    'Use the review card and feedback. Do not use social or delegation tools. The host saves eligible replies for fresh admin approval in this same thread. ' +
+    'The designated admin can reply 审批通过 or 拒绝发送 directly. No separate card. For either command return NO_REPLY and let the host verify it. ' +
+    'Never claim that a chat reply was saved, approved or sent.';
 
   function inputPrompt(_event, ctx) {
     if (weeklyRun(ctx)) return { prependContext:

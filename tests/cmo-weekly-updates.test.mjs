@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
 import { previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
+import { readProposal } from '../scripts/lib/weekly-revisions.mjs';
 import { weeklyEmail } from '../scripts/cmo-weekly-updates.mjs';
 
 const item = { date: '2026-03-08', title: 'Work & progress', summary: 'Open & try a sample project.',
@@ -28,7 +29,7 @@ function fixture(t) {
     return Response.json({ object: 'broadcast', id: providerId });
   };
   const members = { list: async () => ['test@example.org'], active: async () => true };
-  const slack = { scope: { approver: 'UOWNER' }, post: async () => '123.456', decision: async () => 'approved' };
+  const slack = { scope: { approver: 'UOWNER' }, revision: async () => undefined, post: async () => '123.456', decision: async () => 'approved' };
   const mail = (options = {}) => weeklyEmail({ dbPath, clock: () => now, members, slack, unsubscribeKey: '12'.repeat(32),
     apiKey: 'synthetic', fetchImpl, delay: async () => {}, ...options });
   const act = (action, args, runId = 'one') => runAction(dbPath, action, args,
@@ -98,6 +99,8 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
           return respond({ channel: 'CTEAM', ts: '123.456' });
         case 'conversations.info': return respond({ channel: { id: 'CTEAM', is_private: true, is_member: true } });
         case 'conversations.members': return respond({ members: ['UOWNER'] });
+        case 'conversations.replies':
+          return respond({ messages: [{ ts: '123.456', user: 'UBOT', bot_id: 'B1', blocks }] });
         case 'conversations.history':
           assert.equal(url.searchParams.get('oldest'), '123.456');
           assert.equal(url.searchParams.get('latest'), '123.456');
@@ -144,7 +147,8 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
   assert.doesNotMatch(body.html, /Work &amp; progress|Source ·|github.com|<h2>/);
   assert.match(body.html, /rein-mark-header.png/);
   assert.match(body.html, /welcome-golden-gate-cover.jpg/);
-  assert.match(body.html, /WEEK OF 2026-03-02/);
+  assert.match(body.html, /March 9, 2026/);
+  assert.doesNotMatch(body.subject + body.html, /week of|2026-03-02/i);
   assert.equal(body.html.match(/Unsubscribe from community emails/g)?.length, 1);
   assert.doesNotMatch(body.html, /admin\/email-templates|mailto:|仅供审核/);
   assert.doesNotMatch(body.html, /internal|test@example|\{\{/);
@@ -231,6 +235,84 @@ test('honors historical Resend opt-outs without sending addresses or sender cred
   assert.equal(calls.length, 0);
 });
 
+test('an older thread can revise the current run, replacing subject and body before a new approval', async t => {
+  const { mail, save, calls, slack, members } = fixture(t);
+  save();
+  let proposal;
+  const cards = [], decisions = [], notices = [], actions = [];
+  slack.notice = async (thread, subject, count) => {
+    notices.push([thread,subject,count]);
+    return '1773071998.000001';
+  };
+  slack.post = async lines => {
+    cards.push(lines);
+    return cards.length + '.000001';
+  };
+  slack.revision = async (roots, replies) => {
+    replies.push(...actions);
+    assert.equal(roots[0].ts, '1.000001');
+    return proposal;
+  };
+  slack.decision = async ts => { decisions.push(ts); return 'approved'; };
+  await mail(review);
+  members.list = async () => ['other@example.org'];
+  await mail(review);
+  proposal = { owner: 'UOWNER', thread: '1.000001', request: '2.000001' };
+  const holds = [];
+  slack.hold = async ts => holds.push(ts);
+  assert.equal((await mail(check)).status, 'awaiting_revision');
+  assert.equal((await mail(check)).status, 'awaiting_revision');
+  assert.deepEqual(holds, ['1.000001']);
+  assert.equal((await mail()).copy, null);
+  proposal = { ...proposal, reply: '1773071997.000001', letter: { subject: 'Our first letter', body: 'Try the new library.\n\nSee photos & notes.' } };
+  await assert.rejects(mail(check), /review_required/);
+  assert.deepEqual(decisions, []);
+  assert.equal((await mail({ mode: 'tick' })).status, 'pending');
+  assert.equal(cards.length, 2);
+  assert.deepEqual(notices, [['1.000001','Our first letter',1]]);
+  actions.push({ thread: proposal.thread, draft: proposal.reply, ts: '1773071997.500000', decision: 'approved' });
+  assert.equal((await mail(check)).status, 'pending');
+  assert.equal(calls.length, 0);
+  assert.equal((await mail()).copy.subject, 'Our first letter');
+  const saved = proposal;
+  proposal = undefined;
+  await assert.rejects(mail(check), /revision_changed/);
+  proposal = saved;
+  actions.push({ thread: proposal.thread, draft: proposal.reply, ts: '1773071999.000001', decision: 'approved' });
+  assert.equal((await mail(check)).accepted, 1);
+  assert.deepEqual(decisions, []);
+  const email = JSON.parse(calls[0].request.body);
+  assert.equal(email.subject, 'Our first letter');
+  assert.match(email.html, /<p>Try the new library.<\/p><p>See photos &amp; notes.<\/p>/);
+  assert.doesNotMatch(email.html, /Work &amp; progress|internal evidence|Source ·|Warmly|<h2/);
+  assert.equal(email.html.match(/Unsubscribe from community emails/g).length, 1);
+  assert.equal((await mail({ mode: 'tick' })).status, 'claimed');
+});
+
+test('a new edit during an approval lookup blocks the send claim', async t => {
+  const { save, mail, slack, calls } = fixture(t);
+  save();
+  await mail(review);
+  slack.decision = async () => {
+    slack.revision = async () => ({ owner: 'UOWNER', thread: '123.456', request: '124.123' });
+    return 'approved';
+  };
+  await assert.rejects(mail(check), /edition_changed/);
+  assert.equal(calls.length, 0);
+});
+
+test('the LA batch date follows actual approval without changing the week or renewing an old card', async t => {
+  const { save, mail, calls } = fixture(t);
+  save();
+  await mail(review);
+  const nextDay = () => new Date('2026-03-10T07:30:00Z');
+  const preview = await mail({ clock: nextDay });
+  assert.equal(preview.record.week, '2026-03-02');
+  assert.match(preview.copy.html, /March 10, 2026/);
+  assert.equal((await mail({ ...check, clock: nextDay })).accepted, 1);
+  assert.equal(JSON.parse(calls[0].request.body).html.replace(/https:\/\/www.rein-protocol.org\/api\/community\/unsubscribe\?t=[^"]+/, '{{unsubscribe}}'), preview.copy.html);
+});
+
 test('one connected email is reviewed and sent, with all supporting links confined to review', async t => {
   const { act, mail, calls, slack } = fixture(t);
   act('start_run', { runId: 'one', job: 'weekly_updates' });
@@ -265,4 +347,102 @@ test('legacy summaries keep the full five-item allowance and fit Slack review bl
   assert.equal(card.slice(1, card.findIndex(line => line.startsWith('Warmly,\nCMO Nori'))).join(' '), 'Hi everyone,\n\n' + full);
   await mail(check);
   assert.ok(JSON.parse(calls[0].request.body).html.includes(full));
+});
+
+function discussion(t) {
+  const { save, mail, slack, calls, members } = fixture(t);
+  save();
+  const thread = '1773071900.000001';
+  const messages = [], notices = [];
+  let stamp = 1773071900;
+  const add = (user, text, extra = {}) => messages.push({
+    user, thread_ts: thread, ts: ++stamp + '.000001', text, ...extra,
+  });
+  const owner = (text, extra) => add('UOWNER', text, extra);
+  const letter = subject => add('UBOT', 'Subject: ' + subject + '\n\nHi everyone,\n\nHere is our news.\n\nNori', { bot_id: 'B1' });
+  slack.post = async lines => {
+    assert.equal(messages.length, 0, 'no duplicate top-level card');
+    messages.push({ ts: thread, user: 'UBOT', bot_id: 'B1', blocks: [{ text: { text: lines.at(-1) } }] });
+    return thread;
+  };
+  slack.notice = async (root, subject, count) => {
+    notices.push({ root, subject, count });
+    return ++stamp + '.000001';
+  };
+  slack.revision = (roots, actions) => readProposal(async () => ({ messages }), roots, 'UBOT', 'UOWNER', actions);
+  slack.decision = async () => 'pending';
+  return { owner, letter, add, messages, calls, mail, notices, members, slack, tick: () => mail({ mode: 'tick' }) };
+}
+
+test('a direct admin reply approves the latest revision in the original thread even before the next tick', async t => {
+  const { tick, owner, letter, calls, notices, slack, add } = discussion(t);
+  await tick();
+  owner('Rewrite');
+  letter('Old version');
+  owner('审批通过');
+  owner('One more change');
+  letter('Final version');
+  add('UOTHER', '审批通过');
+  add('UOWNER', '审批通过', { bot_id: 'B3' });
+  slack.decision = async () => { throw Error('never consult old reactions for a revision'); };
+  assert.equal((await tick()).status, 'pending');
+  assert.equal(calls.length, 0);
+  owner('审批通过', { blocks: [{ type: 'rich_text', elements: [{ type: 'rich_text_section',
+    elements: [{ type: 'text', text: '审批通过' }] }] }] });
+  assert.equal((await tick()).accepted, 1);
+  assert.equal(JSON.parse(calls[0].request.body).subject, 'Final version');
+  assert.equal((await tick()).status, 'claimed');
+  assert.equal(calls.length, 1);
+  assert.equal(notices.length, 0);
+});
+
+test('an immediate reply after the revised letter needs no intermediate notice or reaction', async t => {
+  const { tick, owner, letter, notices } = discussion(t);
+  await tick();
+  owner('Rewrite');
+  letter('New version');
+  owner('审批通过');
+  assert.equal((await tick()).accepted, 1);
+  assert.deepEqual(notices, []);
+});
+
+test('initial full draft accepts text, while explicit rejection takes priority and stays final', async t => {
+  const first = discussion(t);
+  await first.tick();
+  first.owner('审批通过');
+  assert.equal((await first.tick()).accepted, 1);
+  const second = discussion(t);
+  await second.tick();
+  second.owner('Rewrite');
+  second.letter('Revised');
+  second.owner('拒绝发送');
+  second.owner('审批通过');
+  assert.equal((await second.tick()).status, 'rejected');
+  second.messages.splice(-2, 1);
+  assert.equal((await second.tick()).status, 'rejected');
+  assert.equal(second.calls.length, 0);
+});
+
+test('a deletion during the final approval read or a changed audience prevents reusing approval', async t => {
+  const { tick, owner, letter, slack, calls, messages, members, notices } = discussion(t);
+  await tick();
+  owner('Rewrite');
+  letter('One');
+  owner('审批通过');
+  const revision = slack.revision;
+  let reads = 0;
+  slack.revision = (...args) => {
+    if (++reads === 2) messages.pop();
+    return revision(...args);
+  };
+  await assert.rejects(tick(), /edition_changed/);
+  assert.equal(calls.length, 0);
+  owner('审批通过');
+  members.list = async () => ['new@example.org'];
+  assert.equal((await tick()).status, 'pending');
+  assert.equal((await tick()).status, 'pending');
+  assert.equal(notices.length, 1);
+  assert.equal(calls.length, 0);
+  owner('审批通过');
+  assert.equal((await tick()).accepted, 1);
 });
