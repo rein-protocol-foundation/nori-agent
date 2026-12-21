@@ -242,7 +242,7 @@ export function shapeQueritResults(payload, { count, wrap = text => text } = {})
 
 // Read-only host resolver. A provider configured for a private endpoint must
 // never have its credential forwarded to the public Querit service.
-export function publicQueritKey(config) {
+export function publicQueritKey(config, env = process.env) {
   const plugins = config.plugins;
   const entry = plugins?.entries?.[QUERIT_PLUGIN_ID];
   const search = entry?.config?.webSearch;
@@ -250,5 +250,8 @@ export function publicQueritKey(config) {
       plugins.deny?.includes(QUERIT_PLUGIN_ID) ||
       (plugins.allow?.length && !plugins.allow.includes(QUERIT_PLUGIN_ID)) ||
       resolveQueritEndpoint(search?.baseUrl) !== resolveQueritEndpoint()) return undefined;
-  return search?.apiKey;
+  // An explicit SecretRef must be resolved by the gateway, never silently replaced.
+  const key = search?.apiKey;
+  if (key != null && typeof key !== 'string') return key;
+  return str(key) || QUERIT_ENV_VARS.map(name => str(env[name])).find(Boolean);
 }
