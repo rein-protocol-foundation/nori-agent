@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   QUERIT_CREDENTIAL_PATH,
+  publicQueritKey,
   QUERIT_MAX_COUNT,
   QUERIT_SNIPPET_MAX_CHARS,
   QUERIT_TOTAL_TEXT_MAX_CHARS,
@@ -127,4 +128,32 @@ test('throws on an error inside an HTTP 200 body, with the code as a string or n
     /Querit Search error \(429\): Too many requests/);
   assert.throws(() => shapeQueritResults({ error_code: 400, error_msg: 'Missing request parameter(query)' }, { count: 5 }), /\(400\)/);
   assert.throws(() => shapeQueritResults(null, { count: 5 }), /non-object/);
+});
+
+test('CMO public search only falls back to the gateway key after provider and endpoint checks', () => {
+  const env = { QUERIT_API_KEY: '  synthetic-env  ' };
+  const entry = { enabled: true };
+  const plugins = { entries: { 'rein-querit-search': entry } };
+  const key = () => publicQueritKey({ plugins }, env);
+  assert.equal(key(), 'synthetic-env');
+  const webSearch = { apiKey: '  ' };
+  entry.config = { webSearch };
+  assert.equal(key(), 'synthetic-env');
+  webSearch.apiKey = 'explicit';
+  assert.equal(key(), 'explicit');
+  webSearch.apiKey = { source: 'env', provider: 'default', id: 'SYNTHETIC_OTHER' };
+  assert.equal(key(), webSearch.apiKey);
+  delete webSearch.apiKey;
+  assert.equal(publicQueritKey({ plugins }, {}), undefined);
+  webSearch.baseUrl = 'https://other.example.org';
+  assert.equal(key(), undefined);
+  delete webSearch.baseUrl;
+  plugins.deny = ['rein-querit-search'];
+  assert.equal(key(), undefined);
+  delete plugins.deny;
+  plugins.allow = ['firecrawl'];
+  assert.equal(key(), undefined);
+  delete plugins.allow;
+  entry.enabled = false;
+  assert.equal(key(), undefined);
 });
