@@ -1,3 +1,4 @@
+import { communityDiscordIngress, suppressDiscordRouterBlock } from './discord-policy.mjs';
 import { createRestartResumeHolds, RESTART_HOLD_MESSAGE } from './restart-resume-holds.mjs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createRouter, assertRuntimeConfig, bindRouterLifecycle, PROVIDER_ID } from './runtime.mjs';
@@ -47,7 +48,10 @@ export default definePluginEntry({
     const restartHolds = createRestartResumeHolds({ stateDir: api.runtime.state.resolveStateDir(), logger: api.logger });
     const router = createRouter({ config, decisions: api.runtime.decisions, gatewayReady: gateway?.isReady,
       authorizeAdmin, authorizeDevelopment, usage, hostConfig: () => api.runtime.config.current(),
-      observe: (observation: Record<string, unknown>) => api.logger.warn(`rein_router_run_budget ${JSON.stringify(observation)}`),
+      observe: (observation: Record<string, unknown>) => {
+        const tag = observation.event === 'discord-route-blocked' ? 'rein_router_discord_block' : 'rein_router_run_budget';
+        api.logger.warn(`${tag} ${JSON.stringify(observation)}`);
+      },
       onBudgetExhausted: ({ sessionKey, reason }: { sessionKey?: string; reason?: string }) => {
         restartHolds.hold(sessionKey, 'run-budget');
         // deploy/nori-cron-monitor.py turns this line into a #nori-alerts notice.
@@ -55,6 +59,18 @@ export default definePluginEntry({
         if (cron) api.logger.warn(`rein_cron_blocked ${JSON.stringify({ source: 'run-budget', ...cron, rule: reason })}`);
       } });
     if (!router.config.enabled) return;
+    const origins = config.scopedPolicies?.['nori-community']?.origins ?? [];
+    if (origins.some(origin => origin.platform === 'discord')) {
+      if (!api.runtime.capabilities?.includes('channel-ingress-transform-v1'))
+        throw new Error('rein_router_discord_ingress_unsupported');
+      api.on('before_channel_ingress', communityDiscordIngress(origins), { priority: 1000 });
+    }
+    if (api.config.channels?.discord) {
+      api.on('reply_payload_sending', ({ payload }, ctx) =>
+        suppressDiscordRouterBlock(payload.text, ctx.channelId), { priority: 1000 });
+      api.on('message_sending', ({ content }, ctx) =>
+        suppressDiscordRouterBlock(content, ctx.channelId), { priority: 1000 });
+    }
     // #264 fail closed. The router keeps a fallback one step below each gate that moved out (110 -> 109,
     // 200 -> 199); each stands down only when the owning gate ran for this same dispatch.
     const warn = (message: string) => api.logger.warn(message);

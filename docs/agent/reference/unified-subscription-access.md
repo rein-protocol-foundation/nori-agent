@@ -337,6 +337,19 @@ combine `reasoning_effort` with `thinking_budget` or add contradictory `enable_t
 overrides. Actual plan-specific tool and effort behavior still needs live verification.
 [Alibaba Chat API reasoning controls](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/).
 
+### Discord community broadcasts
+
+For each Discord account and guild in the `nori-community` origins, `before_channel_ingress`
+refuses genuine `@everyone` broadcasts across the guild, including rooms outside the model
+allowlist. The native Discord adapter runs this hook before queueing, reactions and dispatch.
+The pinned SDK reports refusals internally as `Channel ingress transform failed`. It has no
+silent drop result. Keep `hooks.allowConversationAccess` enabled and check runtime hook
+registration after upgrading. Existing queue entries are unaffected.
+
+Discord model denials remain blocks. The internal `discord-route-blocked` observation records
+the reason without message text. The reply and message sending hooks cancel the native router
+block envelope on Discord, including queued messages from the earlier release.
+
 ### Router split (#264)
 
 rein-router owns model routing only. Two plugins carry the rest, with the same hooks:
