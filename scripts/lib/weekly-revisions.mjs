@@ -1,0 +1,94 @@
+import { audit, requireValue } from '../../plugins/rein-cmo/state.mjs';
+
+// Accept a complete English letter, never the bot's surrounding chat or a quoted proposal.
+// The only optional link is the Foundation repository, at the end of the letter.
+export const repository = 'https://github.com/rein-protocol-foundation/nori-agent';
+export function parseLetter(text) {
+  if (typeof text !== 'string' || text.length > 4000) return;
+  const parts = text.trim().split(/(?:^|\n)\*?Subject: */im);
+  if (parts.length !== 2) return;
+  const letter = parts[1].replaceAll('\r\n', '\n').replaceAll('&amp;', '&');
+  const match = /^([^\n]+?)\*?\n+Hi everyone,\n+([\s\S]+?)\n+Nori$/.exec(letter);
+  if (!match) return;
+  const subject = match[1].trim();
+  const body = match[2].trim().replace(/\n{3,}/g, '\n\n')
+    .replace(/(?:<https?:\/\/github\.com\/rein-protocol-foundation\/nori-agent(?:\|github\.com\/rein-protocol-foundation\/nori-agent)?>|https?:\/\/github\.com\/rein-protocol-foundation\/nori-agent)$/, repository);
+  const plain = subject + ' ' + (body.endsWith(repository) ? body.slice(0, -repository.length) : body);
+  if (!subject || subject.length > 150 || !body || body.length > 2500 || !/[a-zA-Z]/.test(body) ||
+      /[{}<>@*\p{Cc}\p{Cf}\p{Script=Han}]|https?:|www\./iu.test(plain.replaceAll('\n', ' '))) return;
+  return { subject, body };
+}
+
+const exists = (db, name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+
+export function reviewedDraft(db, record) {
+  if (!exists(db, 'weekly_thread_edits')) return record;
+  const row = db.prepare('SELECT proposal FROM weekly_thread_edits WHERE runId=? ORDER BY rowid DESC LIMIT 1').get(record.runId);
+  if (!row) return record;
+  const edit = JSON.parse(row.proposal);
+  return { ...record, edit, ...(edit.letter ? { body: edit.letter.body } : {}) };
+}
+
+// A layout or audience change can issue multiple cards for the same saved run.
+// Older deployments only stored the digest and creation time. The latest run's
+// save time is a lower bound; Slack also has to prove authorship and digest.
+export function reviewRoots(db, record) {
+  if (!exists(db, 'weekly_reviews')) return [];
+  return db.prepare('SELECT ts,digest FROM weekly_reviews WHERE created>=? AND ts IS NOT NULL ORDER BY created')
+    .all(Date.parse(record.createdAt));
+}
+
+export function persistEdit(db, record, proposal, now) {
+  const prior = record.edit;
+  if (JSON.stringify(prior) === JSON.stringify(proposal)) return;
+  // Deletions, edits in place and late reads must never restore a superseded version.
+  requireValue(proposal && (!prior || Number(proposal.request) > Number(prior.request) ||
+    (proposal.request === prior.request && Number(proposal.reply) > Number(prior.reply || 0))), 'weekly_revision_changed');
+  db.exec(`CREATE TABLE IF NOT EXISTS weekly_thread_edits (
+    runId TEXT NOT NULL REFERENCES weekly_updates(runId), source TEXT NOT NULL, proposal TEXT NOT NULL,
+    savedAt TEXT NOT NULL, PRIMARY KEY (runId,source)
+  ) STRICT`);
+  db.prepare('INSERT INTO weekly_thread_edits VALUES (?,?,?,?)')
+    .run(record.runId, proposal.reply || proposal.request, JSON.stringify(proposal), now);
+  audit(db, proposal.letter ? 'revise_weekly_update' : 'hold_weekly_update', 'slack:' + proposal.owner,
+    now, 'Weekly review thread ' + proposal.thread, record.runId);
+}
+
+export async function readProposal(api, roots, user, approver) {
+  let newest;
+  for (const { ts, digest } of roots) {
+    let cursor, root, proposal, last = Number(ts);
+    const seen = new Set();
+    do {
+      const page = await api('conversations.replies', { ts, limit: '100', ...(cursor ? { cursor } : {}) });
+      requireValue(Array.isArray(page.messages) && page.messages.length, 'weekly_thread_unavailable');
+      for (const message of page.messages) {
+        if (message.ts === ts) {
+          requireValue(message.user === user && message.bot_id && !message.edited &&
+            message.blocks?.at(-1)?.text?.text === '本期编号 ' + digest.slice(0, 16), 'weekly_slack_card_changed');
+          root = message;
+          continue;
+        }
+        requireValue(root && message.thread_ts === ts && /^\d+\.\d+$/.test(message.ts) &&
+          Number(message.ts) > last, 'weekly_thread_unavailable');
+        last = Number(message.ts);
+        if (message.user === approver && !message.bot_id) {
+          const request = message.edited?.ts ?? message.ts;
+          requireValue(/^\d+\.\d+$/.test(request) && Number(request) >= last, 'weekly_thread_unavailable');
+          if (!proposal || Number(request) > Number(proposal.request)) proposal = { owner: approver, thread: ts, request };
+        } else if (proposal && message.user === user && message.bot_id === root.bot_id &&
+            Number(message.ts) > Number(proposal.request) && /subject\s*[:：]/i.test(message.text)) {
+          const letter = !message.edited && parseLetter(message.text);
+          proposal = { owner: approver, thread: ts, request: proposal.request, reply: message.ts,
+            ...(letter ? { letter } : {}) };
+        }
+      }
+      cursor = page.response_metadata?.next_cursor;
+      requireValue((!page.has_more || cursor) && !seen.has(cursor) && seen.size < 20, 'weekly_thread_incomplete');
+      seen.add(cursor);
+    } while (cursor);
+    requireValue(root, 'weekly_thread_unavailable');
+    if (proposal && (!newest || Number(proposal.request) > Number(newest.request))) newest = proposal;
+  }
+  return newest;
+}

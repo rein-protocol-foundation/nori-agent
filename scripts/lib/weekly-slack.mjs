@@ -1,3 +1,5 @@
+import { readProposal } from './weekly-revisions.mjs';
+
 // conversations.history may serialize Slack's three control characters as entities.
 // Compare the whole expected block, never decode arbitrary HTML or trim changes.
 const slackText = line => line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -36,6 +38,12 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
   }
   return {
     scope,
+    async revision(roots) {
+      if (!roots.length) return;
+      const user = await bot();
+      await checkChannel();
+      return readProposal((method, args) => api(method, { channel, ...args }), roots, user, approver);
+    },
     async post(lines) {
       await bot();
       await checkChannel();
@@ -44,6 +52,10 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
         unfurl_links: false, unfurl_media: false });
       if (card.channel !== channel || !/^\d+\.\d+$/.test(card.ts)) throw Error('weekly_slack_card_missing');
       return card.ts;
+    },
+    async hold(ts) {
+      await api('chat.postMessage', { channel, thread_ts: ts,
+        text: '收到管理员留言，旧卡已暂停。等 Nori 在这里贴出含主题、称呼和署名的完整英文邮件后，会另发审批卡。若只看到讨论，请让 Nori 在本线程贴出完整修订稿。' });
     },
     async report(ts, { accepted, skipped }) {
       await api('chat.postMessage', { channel, thread_ts: ts,

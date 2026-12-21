@@ -681,6 +681,22 @@ export function createEditorialRuntime({
       chatId: source.chatId, threadId: route.threadId, senderId: source.senderId, workspaceId: scope.workspaceId, agentId: source.agentId };
   }
 
+  function isWeeklyReply(config, source) {
+    const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
+    if (!thread || config.manualPostChannelId !== source.chatId) return false;
+    return withStore(config.dbPath, true, db => Boolean(
+      db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='weekly_reviews'").get() &&
+      db.prepare('SELECT 1 FROM weekly_reviews WHERE ts=?').get(thread)));
+  }
+
+  const emailGuidance = 'This thread reviews a weekly subscriber email. Answer questions directly. ' +
+    'For edits, reply with one full English letter, first line Subject: followed by the subject, ' +
+    'then Hi everyone, on its own line, a blank line, the revised paragraphs and Nori alone on the last line. ' +
+    'Use at most 2500 characters of plain English prose. No postscript, formatting, sources, URLs or contact details. ' +
+    'Keep the author’s voice, cover meaningful changes beyond X and distinguish Nori operations from CMO work. ' +
+    'Do not use social tools. The host saves eligible replies and posts a separate card for fresh admin approval. ' +
+    'Never claim that a chat reply was saved, approved or sent.';
+
   function inputPrompt(_event, ctx) {
     if (weeklyRun(ctx)) return { prependContext:
       'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +
@@ -693,6 +709,7 @@ export function createEditorialRuntime({
     const scope = currentSlackScope(source);
     const route = scope && replyRoute(ctx, source);
     if (!route) return;
+    if (isWeeklyReply(config, source)) return { prependContext: emailGuidance };
     const questions = runAction(config.dbPath, 'input_questions', inputScope(source, scope, route), RECOVERY_ACTOR);
     if (!questions.length) return;
     return recheckSlack(source).then(authorized => {
@@ -707,6 +724,7 @@ export function createEditorialRuntime({
     const candidate = supervisorCandidate(ctx);
     const source = candidate?.scope && sourceForRequester(ctx, candidate.requester, candidate.scope);
     if (source && nonempty(task) && task.length <= 8000) {
+      if (isWeeklyReply(candidate.config, source)) throw new Error(emailGuidance);
       selectEditorialAction(slackTurns.get(ctx.runId), 'delegate');
     }
     if (!source || !nonempty(task) || task.length > 8000 || !await recheckSlack(source)) {
@@ -1062,6 +1080,7 @@ export function createEditorialRuntime({
     const { config, requester, scope } = candidate;
     if (scope) {
       const source = sourceForRequester(ctx, requester, scope);
+      if (source && isWeeklyReply(config, source)) throw new Error(emailGuidance);
       if (source) selectEditorialAction(slackTurns.get(ctx.runId), action);
       if (!source || !await recheckSlack(source) ||
           currentConfig()?.dbPath !== config.dbPath || !sourceForRequester(ctx, requester, scope)) return undefined;

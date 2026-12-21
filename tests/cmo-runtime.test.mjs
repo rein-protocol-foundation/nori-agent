@@ -1411,3 +1411,18 @@ test('weekly cron can only save its own email and cannot access the social queue
     await assert.rejects(save(), /already_saved/);
   }
 });
+
+test('weekly review revisions keep the English letter format instead of launching social operations', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const { hooks, tools } = register(hostConfig(settings));
+  const { source, context } = memberContexts();
+  source.sessionKey += ':thread:123.456';
+  context.sessionKey = source.sessionKey;
+  withStore(settings.dbPath, false, db => db.exec("CREATE TABLE weekly_reviews(ts TEXT); INSERT INTO weekly_reviews VALUES ('123.456')"));
+  await hooks.get('before_agent_run')({}, source);
+  assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /Subject:.*Hi everyone,.*Nori alone.*fresh admin approval/);
+  await assert.rejects(tools.get(SUPERVISOR_TOOL).create(context).execute('read', { action: 'status', section: 'drafts' }), /subscriber email/);
+  await assert.rejects(tools.get(DELEGATE_TOOL).create(context).execute('rewrite',
+    { task: 'revise the community email', deliverable: 'other' }), /subscriber email/);
+});
