@@ -348,7 +348,8 @@ registration after upgrading. Existing queue entries are unaffected.
 
 Discord model denials remain blocks. The internal `discord-route-blocked` observation records
 the reason without message text. The reply and message sending hooks cancel the native router
-block envelope on Discord, including queued messages from the earlier release.
+block envelope on Discord, including queued messages from the earlier release. For usage
+limits they keep only a short retry notice without the plugin name or operator instructions.
 
 ### Router split (#264)
 

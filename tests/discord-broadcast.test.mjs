@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { communityDiscordIngress, suppressDiscordRouterBlock } from '../plugins/rein-router/discord-policy.mjs';
+import { DISCORD_RETRY_NOTICE, communityDiscordIngress, filterDiscordRouterBlock } from '../plugins/rein-router/discord-policy.mjs';
 import { resolveScopedPolicy } from '../plugins/rein-router/scoped-policy.mjs';
 
 const origin = { platform: 'discord', workspaceId: 'GUILD', accountId: 'default', channelIds: ['HELP', 'CHAT'] };
@@ -44,8 +44,15 @@ test('community route requires an enrolled channel even when Discord accepted th
 test('only Discord router block envelopes are suppressed, including queued old diagnostics', () => {
   const old = 'Your message could not be sent: Check the route configuration. (blocked by rein-router)';
   for (const text of [old, 'Your message could not be sent: blocked by rein-router', old + '\nUsage: 0'])
-    assert.deepEqual(suppressDiscordRouterBlock(text, 'discord'), { cancel: true });
+    assert.deepEqual(filterDiscordRouterBlock(text, 'discord'), { cancel: true });
   for (const text of [undefined, 'Hello', 'Quoted: ' + old, old.replace('rein-router', 'another-plugin')])
-    assert.equal(suppressDiscordRouterBlock(text, 'discord'), undefined);
-  assert.equal(suppressDiscordRouterBlock(old, 'slack'), undefined);
+    assert.equal(filterDiscordRouterBlock(text, 'discord'), undefined);
+  assert.equal(filterDiscordRouterBlock(old, 'slack'), undefined);
+});
+
+test('a quota refusal keeps only the public retry notice', () => {
+  const text = `Your message could not be sent: ${DISCORD_RETRY_NOTICE} (blocked by rein-router)`;
+  assert.deepEqual(filterDiscordRouterBlock(text, 'discord'), { content: DISCORD_RETRY_NOTICE });
+  assert.equal(filterDiscordRouterBlock(DISCORD_RETRY_NOTICE, 'discord'), undefined);
+  assert.equal(filterDiscordRouterBlock(text, 'slack'), undefined);
 });

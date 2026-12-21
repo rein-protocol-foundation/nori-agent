@@ -1,4 +1,4 @@
-import { communityDiscordIngress, suppressDiscordRouterBlock } from './discord-policy.mjs';
+import { communityDiscordIngress, filterDiscordRouterBlock } from './discord-policy.mjs';
 import { createRestartResumeHolds, RESTART_HOLD_MESSAGE } from './restart-resume-holds.mjs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createRouter, assertRuntimeConfig, bindRouterLifecycle, PROVIDER_ID } from './runtime.mjs';
@@ -66,10 +66,13 @@ export default definePluginEntry({
       api.on('before_channel_ingress', communityDiscordIngress(origins), { priority: 1000 });
     }
     if (api.config.channels?.discord) {
-      api.on('reply_payload_sending', ({ payload }, ctx) =>
-        suppressDiscordRouterBlock(payload.text, ctx.channelId), { priority: 1000 });
+      api.on('reply_payload_sending', ({ payload }, ctx) => {
+        const result = filterDiscordRouterBlock(payload.text, ctx.channelId);
+        if (result?.content) return { payload: { ...payload, text: result.content } };
+        if (result?.cancel) return { cancel: true };
+      }, { priority: 1000 });
       api.on('message_sending', ({ content }, ctx) =>
-        suppressDiscordRouterBlock(content, ctx.channelId), { priority: 1000 });
+        filterDiscordRouterBlock(content, ctx.channelId), { priority: 1000 });
     }
     // #264 fail closed. The router keeps a fallback one step below each gate that moved out (110 -> 109,
     // 200 -> 199); each stands down only when the owning gate ran for this same dispatch.

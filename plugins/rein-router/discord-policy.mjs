@@ -23,10 +23,15 @@ export function communityDiscordIngress(origins) {
   };
 }
 
+export const DISCORD_RETRY_NOTICE = 'I can’t respond right now. Please try again later.';
+
 // OpenClaw appends the blocking plugin name even with no decision.message.
 // Cover both live replies and durable delivery of an older block envelope.
-export function suppressDiscordRouterBlock(text, channelId) {
-  if (channelId === 'discord' && typeof text === 'string' &&
-      /^Your message could not be sent: (?:[^\n]*\(blocked by rein-router\)|blocked by rein-router)(?:\s|$)/.test(text.trimStart()))
+export function filterDiscordRouterBlock(text, channelId) {
+  if (channelId !== 'discord' || typeof text !== 'string') return;
+  // Preserve retry guidance for ordinary quota refusals without exposing the plugin name.
+  if (text.trimStart().startsWith(`Your message could not be sent: ${DISCORD_RETRY_NOTICE} (blocked by rein-router)`))
+    return { content: DISCORD_RETRY_NOTICE };
+  if (/^Your message could not be sent: (?:[^\n]*\(blocked by rein-router\)|blocked by rein-router)(?:\s|$)/.test(text.trimStart()))
     return { cancel: true };
 }

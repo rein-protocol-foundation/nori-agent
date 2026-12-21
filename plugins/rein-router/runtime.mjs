@@ -1,3 +1,4 @@
+import { DISCORD_RETRY_NOTICE } from './discord-policy.mjs';
 import { photonDirectPeer, resolveLarkGroupTurn, resolveScopedPolicy, describeScopedPolicies } from './scoped-policy.mjs';
 import { createScopedFallbackStream, createLocalReplyStream } from './scoped-stream.mjs';
 import { aliasToolCallStream, createToolCallIdAliases, restoreToolCallIdsInPayload } from './tool-call-ids.mjs';
@@ -722,6 +723,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     if (decision?.outcome === 'block' && ctx.channel === 'discord') {
       observe({ event: 'discord-route-blocked', reason: decision.reason, agentId: ctx.agentId });
       // Never put operator guidance in the transcript or a Discord error payload.
+      if (decision.reason === 'rein_router_usage_limit') return { ...decision, message: DISCORD_RETRY_NOTICE };
       return { outcome: 'block', reason: decision.reason };
     }
     return decision;
