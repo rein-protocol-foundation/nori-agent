@@ -135,3 +135,23 @@ test('plugin registers a presentation hook without cancelling delivery', t => {
   assert.deepEqual(Object.keys(result), ['content']);
   assert.match(result.content, /automations\?job=j1\)/);
 });
+
+test('native alert projects a safe reason only for the matching failed run', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'cron-reason-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const database = join(folder, 'openclaw.sqlite');
+  const db = new DatabaseSync(database);
+  db.exec('CREATE TABLE cron_jobs(job_id, name, agent_id, state_json)');
+  db.prepare('INSERT INTO cron_jobs VALUES (?,?,?,?)').run('j', 'fixture-review', 'main', JSON.stringify({
+    lastRunAtMs: Date.parse('2026-11-07T06:48:00.008Z'), lastRunStatus: 'error',
+    lastDiagnosticSummary: 'private-data <!channel> Lark requires im:resource:upload',
+  }));
+  db.close();
+  const format = content => formatCronAlert({ ...event, content }, context, channelId, createJobLookup(database)).content;
+  const matched = format(event.content.replace('2026-11-07 06:48 UTC', '2026-11-06 22:48 PST'));
+  assert.match(matched, /im:resource:upload/);
+  assert.match(matched, /run=cron%3Aj%3A/);
+  assert.doesNotMatch(matched, /private-data|<!channel>/);
+  assert.doesNotMatch(format(event.content.replace('06:48', '06:49')), /im:resource:upload/);
+  assert.doesNotMatch(format(event.content.replace('failed', 'skipped')), /im:resource:upload/);
+});

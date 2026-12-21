@@ -97,9 +97,9 @@ function toolRegistration({ name, label, description, select }) {
       const { actions, authorize, onAction } = capability;
       const properties = Object.assign({}, ...Object.values(actions).map(action => action.properties));
       return {
-        name, label, description,
+        name, label, description: capability.description ?? description,
         parameters: {
-          type: 'object', additionalProperties: false, required: ['action'],
+          type: 'object', additionalProperties: false, required: ['action', ...(capability.required ?? [])],
           properties: { ...properties, action: { type: 'string', enum: Object.keys(actions) } },
         },
         async execute(_toolCallId, params, signal) {
@@ -110,6 +110,7 @@ function toolRegistration({ name, label, description, select }) {
           if ((['correct_draft', 'update_draft'].includes(action) && !['body', 'title', 'posts'].some(key => Object.hasOwn(args, key))) ||
               Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
               required.some(key => !Object.hasOwn(args, key))) {
+            if (action === 'save_weekly_update') throw new Error('Provide action, items and gaps. Use an empty string for no gaps. Omit week and unsupported fields.');
             throw new Error('Invalid fields for the CMO editorial action.');
           }
           ctx.assertInvocationCurrent();
@@ -124,6 +125,11 @@ function toolRegistration({ name, label, description, select }) {
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
           const member = name === SUPERVISOR_TOOL;
+          // A verification probe can only replay this run's committed receipt. Never query the social queue.
+          if (caller.job === 'weekly_updates' && caller.weeklyReceipt && action === 'status' &&
+              args.section === 'weekly' && Object.keys(args).length === 1) {
+            return { content: [{ type: 'text', text: JSON.stringify(caller.weeklyReceipt) }], details: { ...caller.weeklyReceipt } };
+          }
           if ((caller.job === 'weekly_updates') !== (action === 'save_weekly_update')) {
             throw new Error('Weekly email drafting requires its own scheduled run.');
           }
@@ -169,7 +175,7 @@ function toolRegistration({ name, label, description, select }) {
             raw = await capability.reviewReply(ctx, caller, raw, signal, () => authorize(ctx, action));
           }
           const result = projectToolResult(operation, raw, args);
-          onAction?.(ctx);
+          onAction?.(ctx, operation, result);
           if (member) {
             if (operation === 'status' && (!args.section || args.section === 'drafts')) {
               if (!observed.has(scope) && observed.size >= 128) observed.delete(observed.keys().next().value);
@@ -322,7 +328,12 @@ export default {
       label: 'CMO editorial queue',
       description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
-        ? { actions: editorialActions, illustrate, reviewReply: reviewEdition, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
+        ? { ...(runtime.weeklyRun(ctx) ? {
+            actions: { save_weekly_update: editorialActions.save_weekly_update },
+            required: editorialActions.save_weekly_update.required,
+            description: 'Save the Foundation email draft once with items and gaps. The receipt is final. Return NO_REPLY immediately.',
+          } : { actions: editorialActions }), illustrate, reviewReply: reviewEdition,
+          authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
     }), { names: [EDITORIAL_TOOL], optional: true });
     api.registerTool({
