@@ -121,6 +121,11 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
   assert.equal(url, 'https://api.resend.com/emails');
   assert.deepEqual(body.to, ['test@example.org']);
   assert.match(body.html, /Work &amp; progress/);
+  assert.match(body.html, /rein-mark-header.png/);
+  assert.match(body.html, /welcome-golden-gate-cover.jpg/);
+  assert.match(body.html, /WEEK OF 2026-03-02/);
+  assert.equal(body.html.match(/Unsubscribe from community emails/g)?.length, 1);
+  assert.doesNotMatch(body.html, /admin\/email-templates|mailto:|仅供审核/);
   assert.doesNotMatch(body.html, /internal|test@example|\{\{/);
   assert.equal(body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
   assert.ok(body.html.includes(body.headers['List-Unsubscribe'].slice(1, -1)));

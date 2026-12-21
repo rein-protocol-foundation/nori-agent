@@ -1,3 +1,7 @@
+// conversations.history may serialize Slack's three control characters as entities.
+// Compare the whole expected block, never decode arbitrary HTML or trim changes.
+const slackText = line => line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
 export function slackReview({ token, workspace, channel, approver, fetchImpl = globalThis.fetch }) {
   if (!token || !/^T[A-Z0-9]+$/.test(workspace) || !/^[CG][A-Z0-9]+$/.test(channel) ||
       !/^[UW][A-Z0-9]+$/.test(approver)) throw Error('invalid_weekly_slack_config');
@@ -53,7 +57,8 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
       if (msg?.ts !== ts || msg.user !== user || msg.edited ||
           msg.blocks?.length !== lines.length || !lines.every((line, i) => {
             const b = msg.blocks[i];
-            return b.type === 'section' && b.text?.type === 'plain_text' && b.text.text === line;
+            return b.type === 'section' && b.text?.type === 'plain_text' &&
+              (b.text.text === line || b.text.text === slackText(line));
           })) throw Error('weekly_slack_card_changed');
       const reacted = name => msg.reactions?.some(r => r.name === name && Array.isArray(r.users) && r.users.includes(approver));
       if (reacted('x')) return 'rejected';
