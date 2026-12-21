@@ -73,22 +73,30 @@ function record(db, row, postId, actor, at) {
 const cardAction = draft => '如果你觉得合适，请用 @reinfoundation 手动' +
   (draft.kind === 'original' ? '发帖' : '回复原帖') + '。发完后，在这里单独回复新帖链接就好。';
 
-export function cardBlocks(draft, at) {
+export function cardBlocks(draft, at, owner) {
   const target = draft.parentPostId ? 'https://x.com/i/web/status/' + draft.parentPostId :
     draft.kind === 'manual_reply' ? draft.sourceUrl : null;
   const section = text => ({ type: 'section', text: { type: 'plain_text', text, emoji: false } });
+  const recommendation = draft.kind === 'manual_reply' && owner && draft.origin?.recommendation;
+  let opening = section(draft.kind === 'original' ? '这条推文审过了，你看这样发合适吗？' : '这条回复审过了，你看这样回合适吗？');
+  if (recommendation) {
+    // Only the verified Slack owner and the validated status URL enter mrkdwn.
+    const author = new URL(target).pathname.split('/')[1];
+    opening = { type: 'section', text: { type: 'mrkdwn', verbatim: true,
+      text: `<@${owner}> 这条回复审过了。请先看一下 <${target}|@${author} 的原帖>，你觉得这样回合适吗？` } };
+  }
   return [
-    section(draft.kind === 'original' ? '这条推文审过了，你看这样发合适吗？' : '这条回复审过了，你看这样回合适吗？'),
+    opening,
     section(draft.body),
-    ...(target ? [section('回复目标\n' + target)] : []),
-    ...postingContext(draft, 'zh', Date.parse(at)).map(section),
+    ...(target && !recommendation ? [section('回复目标\n' + target)] : []),
+    ...postingContext({ ...draft, topicReason: recommendation || draft.topicReason }, 'zh', Date.parse(at)).map(section),
     ...(draft.image ? [section('配图在这条消息下。')] : []),
     ...(!target && draft.sourceUrl && !draft.body.includes(draft.sourceUrl) ? [section('来源\n' + draft.sourceUrl)] : []),
     section(cardAction(draft)),
   ];
 }
 
-async function sendCard(scope, draft, image, at, fetchImpl) {
+async function sendCard({ scope, owner }, draft, image, at, fetchImpl) {
   const token = process.env[scope.botTokenEnvVar];
   const channel = scope.channelId;
   const signal = AbortSignal.timeout(30000);
@@ -102,7 +110,8 @@ async function sendCard(scope, draft, image, at, fetchImpl) {
     requireValue(response.ok && data.ok, 'slack_delivery_failed');
     return data;
   }
-  const card = { channel, text: cardAction(draft), blocks: cardBlocks(draft, at),
+  const mention = owner && draft.kind === 'manual_reply' && draft.origin?.recommendation ? `<@${owner}> ` : '';
+  const card = { channel, text: mention + cardAction(draft), blocks: cardBlocks(draft, at, owner),
     unfurl_links: false, unfurl_media: false };
   const root = await api('chat.postMessage', image ? { channel, text: '正在附加已审核的配图，请等待完整稿件。' } : card);
   requireValue(root.channel === channel && /^\d+\.\d+$/.test(root.ts), 'invalid_slack_receipt');
@@ -138,7 +147,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
   async function deliver() {
     const dest = destination();
     if (!dest) return;
-    const { path, scope, route } = dest;
+    const { path, route } = dest;
     const pending = withStore(path, true, db => nextDraft(db, route, now()));
     if (!pending) return;
     requireValue(await allowed(dest, 'manual-card'), 'slack_authority_unavailable');
@@ -146,7 +155,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const item = write(path, db => claim(db, route, at));
     if (!item) return;
     // A lost Slack response must not cause a second card after a restart.
-    const thread = await sendCard(scope, item.draft, item.image, at, fetchImpl);
+    const thread = await sendCard(dest, item.draft, item.image, at, fetchImpl);
     write(path, db => db.prepare('UPDATE manual_cards SET thread=? WHERE draftId=? AND version=? AND route=?')
       .run(thread, item.draft.id, item.draft.version, route));
   }

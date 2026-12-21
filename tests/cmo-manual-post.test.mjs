@@ -181,3 +181,37 @@ test('cards never turn delivery time or internal notes into a recommendation', t
   const summer = cardBlocks({ ...post, scheduledAt: '2027-07-02T02:00:00Z' }, now());
   assert.match(summer[2].text.text, /2027年7月1日 19:00（PDT）/);
 });
+
+test('discovery mentions only the verified owner, keeps text inert and accepts a manual receipt once', async t => {
+  const { act, calls, cards, inbound } = fixture(t);
+  const id = '12345';
+  const sourceUrl = 'https://x.com/example/status/' + id;
+  act('start_run', { runId: 'search', job: 'discovery' });
+  const actor = { role: 'cmo', id: 'cmo-nori', origin: { runId: 'search' },
+    discovery: { posts: new Map([[sourceUrl, { id, evidence: 'Indexed evidence', expiresAt: '2026-12-08T18:00:00.000Z' }]]) } };
+  const draft = act('create_draft', { ...post, kind: 'manual_reply', sourceUrl, notes: '相关话题 <@UOTHER1>' }, actor);
+  await cards().deliver();
+  assert.equal(calls.length, 0);
+  review(act, draft);
+  await cards().deliver();
+  await cards().deliver();
+  assert.equal(calls.length, 1);
+  const card = calls[0][1];
+  assert.match(card.text, /^<@UOWNER1>/);
+  assert.equal(card.blocks[0].text.type, 'mrkdwn');
+  assert.ok(card.blocks[0].text.text.includes('<' + sourceUrl + '|@example'));
+  assert.match(card.blocks[0].text.text, /^<@UOWNER1>/);
+  assert.ok(card.blocks.slice(1).every(b => b.text.type === 'plain_text'));
+  assert.equal(card.blocks[1].text.text, post.body);
+  assert.equal(card.blocks[2].text.text, '相关话题 <@UOTHER1>');
+  assert.doesNotMatch(JSON.stringify(card), /Indexed evidence|建议在|PST|PDT|Nori 已完成/);
+  const timed = cardBlocks({ ...draft, scheduledAt: '2026-12-08T17:00:00Z' }, now(), 'UOWNER1');
+  assert.equal(timed[1].text.text, post.body);
+  assert.match(timed[2].text.text, /2026年12月8日 09:00（PST）/);
+  assert.equal(timed[3].text.text, card.blocks[2].text.text);
+  assert.match(card.blocks.at(-1).text.text, /手动回复原帖.*回复新帖链接/);
+  assert.equal(card.unfurl_links, false);
+  assert.equal(card.unfurl_media, false);
+  assert.equal(await inbound(url, 'UOTHER1'), undefined);
+  assert.match((await inbound(url)).text, /已发布/);
+});

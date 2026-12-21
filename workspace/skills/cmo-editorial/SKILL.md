@@ -28,6 +28,13 @@ For owner-supplied material, use `manual_reply` with the exact X status URL in
 `sourceUrl` and verified parent context in `notes`. Never invent imported leads. Never
 open a shared X link. Ask for text or a screenshot if context is missing.
 
+Only an explicitly enabled discovery run may search for reply targets. Use only
+rein_cmo_web_search, skip uncertain results and never fetch pages. Save at most one
+manual_reply with the exact returned URL. In this job only, the notes input is a
+short public Chinese recommendation (up to 200 characters) for the owner. Leave
+topicReason out. The host stores the indexed evidence separately, mentions the owner
+on a passing review and sends the card. Never send a second message.
+
 After a passing review, the host sends one copy-ready card to #nori-marketing for
 new originals from that channel and the originals schedule. The card contains the
 reviewed text and any reviewed image, with the source, reason and suggested time as

@@ -114,12 +114,12 @@ function toolRegistration({ name, label, description, select }) {
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
           const member = name === SUPERVISOR_TOOL;
-          if (caller.job === 'originals') {
+          if (['originals', 'discovery'].includes(caller.job)) {
             if (action === 'status') {
-              if (args.section && args.section !== 'drafts') throw new Error('Originals may only inspect drafts.');
+              if (args.section && args.section !== 'drafts') throw new Error('Scheduled writers may only inspect drafts.');
               args.section = 'drafts';
             } else if (!['create_draft', 'update_draft', 'draft_history'].includes(action)) {
-              throw new Error('Originals may only inspect or write drafts.');
+              throw new Error('Scheduled writers may only inspect or write drafts.');
             }
           }
           const scope = JSON.stringify([caller.dbPath, caller.actor.id, ctx.sessionKey, ctx.sessionId, ctx.runId]);
