@@ -1,3 +1,4 @@
+import { DISCORD_RETRY_NOTICE } from './discord-policy.mjs';
 import { photonDirectPeer, resolveLarkGroupTurn, resolveScopedPolicy, describeScopedPolicies } from './scoped-policy.mjs';
 import { createScopedFallbackStream, createLocalReplyStream } from './scoped-stream.mjs';
 import { aliasToolCallStream, createToolCallIdAliases, restoreToolCallIdsInPayload } from './tool-call-ids.mjs';
@@ -705,7 +706,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
   // OpenClaw 2026.11 posts every before_agent_run block to the conversation ("Your message could not
   // be sent"). A host continuation (ACP relay follow-up, plugin wake) that cannot be routed ends
   // silently instead: it passes here and its first model call becomes a local NO_REPLY, so no model
-  // or gateway request is made (#344). Human turns keep the visible refusal.
+  // or gateway request is made (#344). Discord refusals stay blocked and are filtered at delivery.
   router.beforeAgentRun = (event, ctx) => {
     const decision = router.gateAgentRun(event, ctx);
     const run = runs.get(ctx.runId);
@@ -718,6 +719,12 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       observe({ event: 'internal-turn-silenced', reason: decision.reason, agentId: ctx.agentId,
         sourceTool: typeof ctx.inputProvenance.sourceTool === 'string' ? ctx.inputProvenance.sourceTool.slice(0, 40) : undefined });
       return { outcome: 'pass' };
+    }
+    if (decision?.outcome === 'block' && ctx.channel === 'discord') {
+      observe({ event: 'discord-route-blocked', reason: decision.reason, agentId: ctx.agentId });
+      // Never put operator guidance in the transcript or a Discord error payload.
+      if (decision.reason === 'rein_router_usage_limit') return { ...decision, message: DISCORD_RETRY_NOTICE };
+      return { outcome: 'block', reason: decision.reason };
     }
     return decision;
   };

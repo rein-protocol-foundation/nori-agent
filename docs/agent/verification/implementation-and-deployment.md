@@ -1,5 +1,15 @@
 # Nori-Agent development, verification and deployment record
 
+## Discord ingress · December 20, 2026 (PST) · Codex
+
+The native mention gate admitted a broadcast outside the community model allowlist. Refuse
+guild-wide everyone broadcasts before durable intake and keep Discord route blocks internal.
+Scaffold and four synthetic cases passed. Local router suites could not load the unbuilt SDK.
+Pending native CI, merge and OCI hook and health checks. No community test sends. Revert the
+change to restore previous handling without changing billing or channel scope.
+
+The first native budget probe timed out waiting for a quota reply. Preserve the retry notice and assert its exact text alongside zero provider calls. Local rerun passed 21 tests. Native rerun pending.
+
 SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
 
 ## R28 · December 19, 2026 (PST) · Direct manual cards
