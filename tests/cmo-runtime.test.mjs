@@ -41,7 +41,7 @@ function hostConfig(settings) {
   }, settings);
 }
 
-function register(config, { media, launch = () => assert.fail('Unexpected native launch'), waitForRun, system, session } = {}) {
+function register(config, { media, webSearch, launch = () => assert.fail('Unexpected native launch'), waitForRun, system, session } = {}) {
   const hooks = new Map();
   const tools = new Map();
   let terminal, service;
@@ -49,7 +49,7 @@ function register(config, { media, launch = () => assert.fail('Unexpected native
   plugin.register({
     config, pluginConfig, lifecycle: { onDispose() {} },
     logger: { warn: message => assert.fail(message) },
-    runtime: { channel: { media }, config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
+    runtime: { webSearch, channel: { media }, config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
       subagent: { run: launch, waitForRun }, system, agent: { session },
       sandbox: { resolveWorkspaceAuthority: ({ config, agentId }) => ({
         sandboxed: config.agents.entries[agentId].sandbox?.mode === 'all',
@@ -147,7 +147,8 @@ test('installer preserves native declaration identity, delivery restrictions and
     assert.equal(request.agentId, CMO_ID);
     assert.equal(request.sessionTarget, 'isolated');
     assert.deepEqual(request.delivery, { mode: 'none' });
-    assert.deepEqual(request.payload.toolsAllow, ['cmo-nori-planning', 'cmo-nori-discovery', 'cmo-nori-originals'].includes(request.declarationKey) ?
+    assert.deepEqual(request.payload.toolsAllow, request.declarationKey === 'cmo-nori-discovery' ?
+      [EDITORIAL_TOOL, 'read', 'rein_cmo_web_search'] : ['cmo-nori-planning', 'cmo-nori-originals'].includes(request.declarationKey) ?
       [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch'] : [EDITORIAL_TOOL, 'read']);
   }
   assert.ok(cron.requests.slice(6).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
@@ -1128,7 +1129,7 @@ test('operator selects a private Codex endpoint without provider fallback or ext
   assert.throws(() => hostConfig({ ...settings, imageProviderStore: '/store' }), /Invalid CMO/);
 });
 
-test('discovery saves the isolated Qwen rewrite with Codex art enabled and rejects changed parent evidence', async t => {
+test('legacy lead review saves the isolated Qwen rewrite with Codex art enabled and rejects changed parent evidence', async t => {
   const settings = fixture(t);
   settings.replyDiscoveryEnabled = true;
   settings.reviewModel = 'qwen3.8-flash';
@@ -1137,7 +1138,7 @@ test('discovery saves the isolated Qwen rewrite with Codex art enabled and rejec
   writeFileSync(settings.reviewProviderStore, JSON.stringify({ providers: [{ id: 'bailian-token-plan', key: 'fixture' }] }), { mode: 0o600 });
   const config = hostConfig(settings);
   const bindings = await installCmoCron(config, cronRegistrar().add);
-  const [jobId] = Object.entries(bindings).find(([, job]) => job === 'discovery');
+  const [jobId] = Object.entries(bindings).find(([, job]) => job === 'planning');
   const { hooks, tools } = register(config);
   const sessionKey = 'agent:cmo-nori:cron:' + jobId + ':run:fixture';
   const ctx = { agentId: CMO_ID, runId: 'cron-review', jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
@@ -1227,7 +1228,7 @@ test('marketing reports route only to an explicitly configured channel with web 
   await installCmoCron(config, cron.add, memberChannel.channelId);
   for (const job of cron.requests) {
     const key = job.declarationKey.slice('cmo-nori-'.length);
-    assert.equal(job.payload.toolsAllow.includes('web_search'), ['discovery', 'planning', 'originals'].includes(key));
+    assert.equal(job.payload.toolsAllow.includes('web_search'), ['planning', 'originals'].includes(key));
     assert.match(job.payload.message, /Only the owner posts manually/);
     assert.doesNotMatch(job.payload.message, /approvalCode|approve |await owner approval/i);
     if (key === 'originals') {
@@ -1235,32 +1236,91 @@ test('marketing reports route only to an explicitly configured channel with web 
       assert.equal(job.schedule.expr, '15 10 * * 2,4,6');
       assert.equal(job.schedule.tz, 'America/Los_Angeles');
       assert.match(job.payload.message, /No replies or reply-target research.*kind=original.*NO_REPLY/);
-    } else assert.match(job.payload.message, /你需要做.*无需操作.*Nori 已完成/);
-    assert.doesNotMatch(JSON.stringify(job), /dwarkesh|site:x\.com/i);
+    } else if (key !== 'discovery') assert.match(job.payload.message, /你需要做.*无需操作.*Nori 已完成/);
+    if (key !== 'discovery') assert.doesNotMatch(JSON.stringify(job), /dwarkesh|site:x\.com/i);
     if (key === 'discovery') {
       assert.equal(job.enabled, false);
       assert.equal(job.payload.timeoutSeconds, 480);
+      assert.match(job.payload.message, /site:x\.com.*dwarkesh_sp.*manual_reply/);
+      assert.deepEqual(job.payload.toolsAllow, [EDITORIAL_TOOL, 'read', 'rein_cmo_web_search']);
       assert.match(job.payload.message, /update the same draft once/);
       assert.match(job.payload.message, /NO_REPLY/);
     }
-    assert.deepEqual(job.delivery, ['discovery', 'planning', 'weekly_review'].includes(key) ?
+    assert.deepEqual(job.delivery, ['planning', 'weekly_review'].includes(key) ?
       { mode: 'announce', channel: 'slack', accountId: memberChannel.accountId, to: 'channel:' + memberChannel.channelId } :
       { mode: 'none' });
   }
 });
 
-test('scheduled discovery can revise its one draft but never create a second or edit another run', t => {
-  const { dbPath } = fixture(t);
-  const run = (action, args, runId) => runAction(dbPath, action, args,
-    { role: 'cmo', id: CMO_ID, origin: { runId, initiator: 'scheduled', coAuthor: 'CMO Nori' } });
-  const post = { kind: 'original', body: 'One observation.', sourceUrl: 'https://example.org', audience: 'Builders', cta: 'Read' };
-  for (const runId of ['first', 'second']) run('start_run', { runId, job: 'discovery' }, runId);
-  const draft = run('create_draft', post, 'first');
-  const edit = { draftId: draft.id, expectedVersion: 1, body: 'Revised.', reason: 'Review' };
-  assert.throws(() => run('update_draft', edit, 'second'), { code: 'draft_already_saved' });
-  assert.equal(run('update_draft', edit, 'first').version, 2);
-  assert.throws(() => run('create_draft', post, 'first'), { code: 'draft_already_saved' });
-  assert.notEqual(run('create_draft', post, 'second').id, draft.id);
+test('discovery accepts only recent Firecrawl results and keeps the target and review bound to one run', async t => {
+  const settings = { ...fixture(t), replyDiscoveryEnabled: true, reviewModel: 'qwen3.8-flash' };
+  settings.reviewProviderStore = settings.workspace + '.json';
+  writeFileSync(settings.reviewProviderStore, JSON.stringify({ providers: [{ id: 'bailian-token-plan', key: 'fixture' }] }), { mode: 0o600 });
+  const config = hostConfig(settings);
+  config.plugins.entries.firecrawl = { enabled: true, config: { webSearch: { apiKey: 'fixture' } } };
+  config.agents.entries[CMO_ID].tools.allow = [EDITORIAL_TOOL, 'read', 'rein_cmo_web_search', 'web_fetch'];
+  const bindings = await installCmoCron(config, cronRegistrar().add);
+  const [jobId] = Object.entries(bindings).find(([, job]) => job === 'discovery');
+  const id = hours => String(BigInt(Date.now() - hours * 3600000 - 1288834974657) << 22n);
+  const sourceUrl = 'https://x.com/example/status/' + id(2);
+  let empty = false;
+  const second = 'https://x.com/another/status/' + id(3);
+  const { hooks, tools, terminal } = register(config, { webSearch: { search: async ({ providerId, args }) => {
+    assert.equal(providerId, 'firecrawl');
+    assert.equal(args.count, 5);
+    assert.match(args.query, /^site:x\.com after:\d{4}-\d{2}-\d{2} agent safety$/);
+    if (empty) return { result: { results: [] } };
+    return { result: { results: [sourceUrl + '?s=1', second, 'https://x.com/example/status/' + id(73),
+      sourceUrl.replace('example', 'reinfoundation'), 'https://evil.example/', 'https://x.com/example']
+      .map(url => ({ url, title: 'Example', description: 'We ran the agent in a sandbox.' })) } };
+  } } });
+  runAction(settings.dbPath, 'set_account', { accountId: '123', reason: 'fixture' }, host);
+  const sessionKey = 'agent:cmo-nori:cron:' + jobId;
+  const start = async runId => {
+    const ctx = { agentId: CMO_ID, runId, jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
+      inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+    assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
+    for (const event of [{ toolName: 'web_fetch' }, { toolName: 'web_search' },
+      { toolName: 'tool_call', params: { id: 'web_fetch' } }]) assert.ok(hooks.get('before_tool_call')(event, ctx).block);
+    const search = tools.get('rein_cmo_web_search').create(ctx);
+    return { save: args => tools.get(EDITORIAL_TOOL).create(ctx).execute('write', args),
+      lookup: () => search.execute('search', { query: 'agent safety' }) };
+  };
+  const { save, lookup } = await start('first');
+  const post = { action: 'create_draft', kind: 'manual_reply', sourceUrl, body: 'What was isolated?',
+    audience: 'Builders', cta: 'Ask', notes: '对方在讨论隔离边界。' };
+  await assert.rejects(save(post), { code: 'unverified_reply_target' });
+  assert.deepEqual((await lookup()).details.results.map(r => r.url), [sourceUrl, second]);
+  await lookup();
+  await lookup();
+  await assert.rejects(lookup(), /limit/);
+  for (const kind of ['original', 'trend_reply']) await assert.rejects(save({ ...post, kind }), { code: 'manual_reply_only' });
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const input = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.match(input.parentContextFromEditor, /We ran the agent/);
+    const content = JSON.stringify({ verdict: ++calls === 1 ? 'REJECT' : 'PASS', finalText: 'What did you isolate?' });
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] });
+  });
+  const { details: draft } = await save(post);
+  const edit = { action: 'update_draft', draftId: draft.id, expectedVersion: 1, body: 'What did you isolate?', reason: 'Review' };
+  await assert.rejects(save({ ...edit, sourceUrl: second }), { code: 'unverified_reply_target' });
+  await assert.rejects(save({ ...post, sourceUrl: second }), { code: 'draft_already_saved' });
+  const other = await start('second');
+  await assert.rejects(other.save(post), { code: 'unverified_reply_target' });
+  await other.lookup();
+  await assert.rejects(other.save(edit), { code: 'draft_already_saved' });
+  await assert.rejects(other.save(post), { code: 'duplicate_reply_target' });
+  const { details } = await save(edit);
+  assert.equal(details.status, 'manual_only');
+  assert.equal(details.approvedVersion, 3);
+  await assert.rejects(save({ ...edit, expectedVersion: 3 }), { code: 'revision_not_allowed' });
+  empty = true;
+  const noTargets = await start('empty');
+  assert.equal((await noTargets.lookup()).details.count, 0);
+  terminal({ stream: 'lifecycle', runId: 'empty', data: { phase: 'end', executionSettled: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readStatus(settings.dbPath).runs.find(row => row.runId === 'empty').outcome, 'success');
 });
 
 test('originals-only cron delivers the reviewed rewrite without a publish approval or reply discovery', async t => {
