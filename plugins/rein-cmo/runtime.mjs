@@ -1,3 +1,4 @@
+import { asksForOrigin, recordReport, weeklyThread } from './report-threads.mjs';
 import { REVIEW_MODELS } from './reply-review.mjs';
 import { stageImages } from './images.mjs';
 import { recordModelCall, recordOutput } from './attribution.mjs';
@@ -687,6 +688,21 @@ export function createEditorialRuntime({
       chatId: source.chatId, threadId: route.threadId, senderId: source.senderId, workspaceId: scope.workspaceId, agentId: source.agentId };
   }
 
+  function isWeeklyReply(config, source) {
+    const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
+    if (!thread || config.manualPostChannelId !== source.chatId) return false;
+    const request = trustedIngress(source)?.memberText ?? '';
+    // An explicit switch to a separate X task still uses normal supervision.
+    if (/^(?:请|帮我|please )?(?:查看|列出|暂停|show |list |pause )(?:一下)?(?:X |X的|the X )?(?:稿件队列|推文草稿|draft queue|X drafts)/i.test(request)) return false;
+    return weeklyThread(config.dbPath, thread);
+  }
+
+  const emailGuidance = 'This thread reviews a weekly subscriber email. Answer the latest request directly. ' +
+    'For revisions, include the complete English email in your final reply, even after a completion check. ' +
+    'Write one concise story about user-facing capabilities and outcomes. No PR list or inline sources. ' +
+    'Use the review card and user feedback, never the X queue or delegation tools. A chat draft does not ' +
+    'change standing rules, replace an approval card, authorize or send mail. State what remains unsaved.';
+
   function inputPrompt(_event, ctx) {
     if (weeklyRun(ctx)) return { prependContext:
       'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +
@@ -699,6 +715,7 @@ export function createEditorialRuntime({
     const scope = currentSlackScope(source);
     const route = scope && replyRoute(ctx, source);
     if (!route) return;
+    if (isWeeklyReply(config, source)) return { prependContext: emailGuidance };
     const questions = runAction(config.dbPath, 'input_questions', inputScope(source, scope, route), RECOVERY_ACTOR);
     if (!questions.length) return;
     return recheckSlack(source).then(authorized => {
@@ -713,6 +730,7 @@ export function createEditorialRuntime({
     const candidate = supervisorCandidate(ctx);
     const source = candidate?.scope && sourceForRequester(ctx, candidate.requester, candidate.scope);
     if (source && nonempty(task) && task.length <= 8000) {
+      if (isWeeklyReply(candidate.config, source)) throw new Error(emailGuidance);
       selectEditorialAction(slackTurns.get(ctx.runId), 'delegate');
     }
     if (!source || !nonempty(task) || task.length > 8000 || !await recheckSlack(source)) {
@@ -962,10 +980,12 @@ export function createEditorialRuntime({
       if (!recorded) return;
     }
     run.usages.push(event.usage);
-    if (run.child?.source) {
+    if (run.child?.source || ['planning', 'weekly_review'].includes(run.job)) {
       const last = event.lastAssistant;
-      run.child.summary = ['stop', 'end_turn'].includes(last?.stopReason) && Array.isArray(last.content)
+      const summary = ['stop', 'end_turn'].includes(last?.stopReason) && Array.isArray(last.content)
         ? last.content.filter(part => part.type === 'text').map(part => part.text).join('\n').slice(0, 8000) : undefined;
+      if (run.child?.source) run.child.summary = summary;
+      else if (summary) withStore(run.dbPath, false, db => recordReport(db, ctx.runId, summary));
     }
   }
 
@@ -1068,6 +1088,7 @@ export function createEditorialRuntime({
     const { config, requester, scope } = candidate;
     if (scope) {
       const source = sourceForRequester(ctx, requester, scope);
+      if (source && isWeeklyReply(config, source)) throw new Error(emailGuidance);
       if (source) selectEditorialAction(slackTurns.get(ctx.runId), action);
       if (!source || !await recheckSlack(source) ||
           currentConfig()?.dbPath !== config.dbPath || !sourceForRequester(ctx, requester, scope)) return undefined;
@@ -1082,7 +1103,10 @@ export function createEditorialRuntime({
         }
       }
       memberReplies.delete(replyKey(ctx.runId, ctx.sessionKey));
-      return { dbPath: config.dbPath, cardChannel: scope.channelId, actor: {
+      const request = trustedIngress(source)?.memberText;
+      const queueRequested = Boolean(request && !asksForOrigin(request) &&
+        /稿件|稿子|草稿|队列|进度|待审|下一页|第.{1,4}篇|#\d+|\b(?:drafts?|queue|progress|status|next page)\b/i.test(request));
+      return { queueRequested, dbPath: config.dbPath, cardChannel: scope.channelId, actor: {
         role: 'supervisor', id: `slack:${scope.workspaceId}:${source.senderId}`,
       } };
     }

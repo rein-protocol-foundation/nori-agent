@@ -215,3 +215,29 @@ test('discovery mentions only the verified owner, keeps text inert and accepts a
   assert.equal(await inbound(url, 'UOTHER1'), undefined);
   assert.match((await inbound(url)).text, /已发布/);
 });
+
+test('owner can trace a scheduled report only to a matching bot parent and successful run', async t => {
+  const { act, deps, config, inbound } = fixture(t);
+  const { withStore } = await import('../plugins/rein-cmo/state.mjs');
+  const { recordReport } = await import('../plugins/rein-cmo/report-threads.mjs');
+  const runId = 'plan';
+  act('start_run', { runId, job: 'planning' });
+  withStore(config.dbPath, false, db => recordReport(db, runId, '- **Online** host an open discussion about safety'));
+  act('finish_run', { runId, outcome: 'success' });
+  const ts = Math.floor(Date.parse(now()) / 1000) + '.101';
+  const parent = { ts, user: 'UBOT', text: '• *Online* host an open discussion about safety' };
+  const prior = process.env.SYNTHETIC;
+  process.env.SYNTHETIC = 'synthetic';
+  t.after(() => { if (prior === undefined) delete process.env.SYNTHETIC; else process.env.SYNTHETIC = prior; });
+  deps.fetchImpl = async url => Response.json(url.pathname.endsWith('auth.test')
+    ? { ok: true, team_id: scope.workspaceId, bot_id: 'BBOT', user_id: 'UBOT' } : { ok: true, messages: [parent] });
+  const ask = () => inbound('这是什么？来自哪个任务？', undefined, ts);
+  assert.match((await ask()).text, /09:30.*planning/);
+  assert.equal(await inbound('继续写吧', undefined, ts), undefined);
+  assert.equal(await inbound('哪个任务', 'UOTHER1', ts), undefined);
+  parent.user = 'UOTHER';
+  assert.equal(await ask(), undefined);
+  parent.user = 'UBOT';
+  parent.text += ' Another request';
+  assert.equal(await ask(), undefined);
+});

@@ -56,6 +56,7 @@ const editorialActions = {
   update_draft: correction,
   save_weekly_update: {
     properties: {
+      emailBody: { type: 'string', maxLength: 1600, description: 'One concise, connected English subscriber update. Evidence goes in items only.' },
       gaps: { type: 'string', maxLength: 500 },
       items: { type: 'array', maxItems: 5, items: {
         type: 'object', additionalProperties: false, required: ['date', 'title', 'summary', 'sourceUrl', 'excerpt'],
@@ -184,7 +185,9 @@ function toolRegistration({ name, label, description, select }) {
                 .map(({ id, version, body }) => ({ id, version, body })));
             }
             const render = language => supervisionText(action, args, raw, result, language);
-            const queue = action === 'correct_draft' || (action === 'status' && (!args.section || args.section === 'drafts'));
+            // A lookup used as background evidence must not replace the answer to another question.
+            const queue = action === 'correct_draft' || (caller.queueRequested !== false &&
+              action === 'status' && (!args.section || args.section === 'drafts'));
             const text = queue ? capability.rememberMemberReply(ctx, render) : render();
             return { content: [{ type: 'text', text }], details: result };
           }
@@ -385,7 +388,7 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Queue or progress question: call action=status with no other fields. It returns action items and progress. For show #N use status section=drafts view=copy offset=N-1. Only for explicit notes or alternatives use view=details. Stop after the requested view. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history use prepare_correction and select originalBody from that page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner manually publishes all posts and replies. Return saved copy via Slack.',
+      description: 'X editorial queue only. Never use for subscriber emails, weekly updates or task provenance. Queue or progress question: call action=status with no other fields. It returns action items and progress. For show #N use status section=drafts view=copy offset=N-1. Only for explicit notes or alternatives use view=details. Stop after the requested view. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history use prepare_correction and select originalBody from that page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner manually publishes all posts and replies. Return saved copy via Slack.',
       select: ctx => runtime.supervisorCandidate(ctx)
         ? { actions: supervisionActions, reviewReply: reviewEdition, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
         : undefined,
