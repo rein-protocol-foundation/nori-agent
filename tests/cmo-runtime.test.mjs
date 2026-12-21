@@ -10,6 +10,7 @@ import { recordModelCall, recordOutput } from '../plugins/rein-cmo/attribution.m
 import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, readCronBindings } from '../plugins/rein-cmo/runtime.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { configureCmo } from '../scripts/configure-cmo.mjs';
+import { cmoNativeModel } from './fixtures/cmo-native-model.mjs';
 import { installCmoCron } from '../scripts/install-cmo-cron.mjs';
 
 const delegate = {
@@ -486,7 +487,13 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
     action: 'draft_history', originalBody: 'Corrected review', expectedVersion: 1,
   });
   assert.equal(history.details.version.body, 'Initial review');
-  assert.equal((await control.execute('pause', { action: 'pause', reason: 'Source is being checked' })).details.paused, true);
+  const pause = await control.execute('pause', { action: 'pause', reason: 'Source is being checked' });
+  assert.equal(pause.details.paused, true);
+  const reply = cmoNativeModel({ messages: [
+    { role: 'user', content: 'CMO_FIXTURE_SUPERVISOR' },
+    { role: 'tool', content: JSON.stringify({ result: pause }) },
+  ] });
+  assert.equal(reply.content, '我已经暂停运营了。');
   const audit = readStatus(settings.dbPath).audit;
   assert.ok(audit.some(row => row.action === 'correct_draft' && row.actor === 'slack:TSYNTHETIC1:UMEMBER1234'));
   assert.equal(state.calls.length, 24);

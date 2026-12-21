@@ -72,8 +72,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
     return toolCall('sessions_spawn', { runtime: 'subagent', agentId: 'main', task: 'Test absence of generic delegation' }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_SUPERVISOR')) {
-    if (result.length) return { content: result.some(text => text.includes('已暂停运营'))
-      ? 'CMO_SUPERVISION_PAUSED' : 'CMO_SUPERVISION_UNEXPECTED' };
+    if (result.length) return { content: memberText(result.at(-1)) };
     return toolCall('rein_cmo_supervise', { action: 'pause', reason: 'Native member fixture' }, available, calls);
   }
   if (latestInput.includes('CMO_FIXTURE_PAUSED_REQUEST')) {

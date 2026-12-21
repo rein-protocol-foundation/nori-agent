@@ -231,7 +231,9 @@ try {
     [receipt.runId, receipt.runId + '-correct'].sort(),
     'Only the original writing assignment and its correction may launch.');
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_WRONG_TARGET_DENIED')), 'The marketing channel could target another agent.');
-  assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_SUPERVISION_PAUSED')), 'The ordinary Slack member could not pause through native tools.');
+  assert.equal(stored.paused, true, 'The ordinary Slack member could not pause through native tools.');
+  assert.deepEqual(evidence.replies.filter(reply => reply.threadId === '1000.004').map(reply => reply.text),
+    ['我已经暂停运营了。'], 'The member should receive one pause confirmation in the requesting thread.');
   assert.ok(stored.audit.some(item => item.action === 'pause' && item.actor === 'slack:TFIXTURE1:UMEMBER01'));
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_PAUSED_REQUEST_DENIED')), 'Pause did not block a new member task.');
   const marketing = rpc('tools.effective', { agentId: 'main', sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.002' });

@@ -1,6 +1,6 @@
 # Nori-Agent development, verification and deployment record
 
-R28 · December 20, 2026 (PST) · Codex. Slack updates use conversational prose. Review cards separate the copy, a future Los Angeles posting suggestion, a member-facing reason and the manual posting request. No recommendation comes from delivery time or internal notes. Local scaffold and 148 tests passed after resolving the isolated plugin dependency. One Linux UID test skipped on macOS. Pending native CI and deployment, then refresh private CMO instructions and existing job prompts without changing job enablement or publication permissions.
+R28 · December 20, 2026 (PST) · Codex. Slack updates use conversational prose. Review cards separate the copy, a future Los Angeles posting suggestion, a member-facing reason and the manual posting request. No recommendation comes from delivery time or internal notes. After resolving the isolated plugin dependency, native CI failed on an obsolete pause phrase in the simulated model. Reproduced locally and verified the actual confirmation, with native checks for the original thread, persistent pause and blocked follow-up. Scaffold and 153 local tests passed. One Linux UID test skipped on macOS. Pending native CI and deployment, then refresh private CMO instructions and existing job prompts without changing job enablement or publication permissions.
 
 ## Discord ingress · December 20, 2026 (PST) · Codex
 
