@@ -2,6 +2,16 @@
 
 CMO Weekly Updates · December 20, 2026 (PST) · Codex. Mandatory per-edition Slack approval by the designated Foundation administrator replaces the CLI digest. Community consent, historical exclusions, per-recipient recheck and one-click unsubscribe are covered in the [runbook](../reference/cmo-weekly-updates.md). Cloudflare forwarding created and read back. Resend domain verified and send-only credential provisioned. 154 Nori cases passed, one Linux-only skip. Website 513 passed, one pre-existing admin layout assertion failed on both branches. 40 Go render cases passed. Pending coordinated deployment, native CI, live approval and delivery checks. No email sent.
 
+## Discord ingress · December 20, 2026 (PST) · Codex
+
+The native mention gate admitted a broadcast outside the community model allowlist. Refuse
+guild-wide everyone broadcasts before durable intake and keep Discord route blocks internal.
+Scaffold and four synthetic cases passed. Local router suites could not load the unbuilt SDK.
+Pending native CI, merge and OCI hook and health checks. No community test sends. Revert the
+change to restore previous handling without changing billing or channel scope.
+
+The first native budget probe timed out waiting for a quota reply. Preserve the retry notice and assert its exact text alongside zero provider calls. Local rerun passed 21 tests. Native rerun pending.
+
 SA-M2 · December 19, 2026 (PST) · Codex. Scoped follow-ups use an active goal index and per-flow status. Synthetic 100-turn restart and authority checks passed across three backends. 308 passed, 26 skipped in the local selection after excluding unavailable native SDK cases and resolving twitter-text. Pending CI, deployment and live Slack context measurement.
 
 ## R28 · December 19, 2026 (PST) · Direct manual cards

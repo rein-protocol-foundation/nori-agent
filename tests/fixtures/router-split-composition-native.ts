@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveBlockMessage } from '../../vendor/openclaw/src/plugins/hook-decision-types.js';
 import { createHookRunner } from '../../vendor/openclaw/src/plugins/hooks.js';
 import { createMockPluginRegistry } from '../../vendor/openclaw/src/plugins/hooks.test-helpers.js';
 import routerEntry from '../../plugins/rein-router/index.ts';
@@ -52,7 +53,7 @@ function register(order: string[], config: Record<string, any> = host,
     try {
       entries[pluginId].register({
         id: pluginId, config, pluginConfig: config.plugins.entries[pluginId]?.config,
-        runtime: { state: { resolveStateDir: () => stateDir }, config: { current },
+        runtime: { capabilities: ['channel-ingress-transform-v1'], state: { resolveStateDir: () => stateDir }, config: { current },
           decisions: { evaluate: async () => ({ status: 'unavailable' }) }, events: { onAgentEvent: () => () => {} } },
         logger: { info() {}, warn: (message: string) => warnings.push(message), error() {}, debug() {} },
         lifecycle: { onDispose() {} },
@@ -477,5 +478,30 @@ console.log('PASS: the dispatch guard refuses after participation and never pre-
   assert.equal(unclaimed.cutoffFor(sessionKey), undefined);
 }
 console.log('PASS: the stop cutoff observes a stop ahead of rein-run-stop and is discarded when nobody claims it.');
+// The Discord-only hooks must be registered by the real entry, leaving the Slack table above unchanged.
+{
+  const discord = variant(config => {
+    config.channels.discord = { enabled: true };
+    config.agents.entries = { 'nori-community': { model: { primary: 'rein-magpie/auto', fallbacks: [] } } };
+    const policy = config.plugins.entries['rein-router'].config;
+    policy.routes[0].gatewayKeyEnvVar = 'FIXTURE_ROUTE_KEY';
+    policy.scopedPolicies = { 'nori-community': {
+      allowedRoutes: ['general'], allowPaidUsage: false, default: { primary: 'general', fallbacks: [] },
+      origins: [{ platform: 'discord', accountId: 'default', workspaceId: 'GUILD', channelIds: ['HELP'] }],
+      maxOutputTokens: 512, requestTimeoutMs: 1000, usageLimits: { perUserPerMinute: 10, perConversationPerMinute: 20,
+        perUserConcurrent: 2, perConversationConcurrent: 3, maxConcurrent: 4, maxGatewayRequestsPerDay: 100 },
+    } };
+  });
+  const { runner, failed } = register(['rein-router'], discord);
+  assert.deepEqual(failed, []);
+  const ctx = { channelId: 'discord', accountId: 'default', signal: new AbortController().signal };
+  const event = { guild_id: 'GUILD', channel_id: 'PROJECTS', id: 'NOTICE', content: '@everyone', mention_everyone: true };
+  await assert.rejects(runner.runBeforeChannelIngress({ event }, ctx), /Channel ingress transform failed/);
+  const next = { ...event, id: 'NEXT', content: '@here' };
+  assert.deepEqual((await runner.runBeforeChannelIngress({ event: next }, ctx))?.event, next);
+  const text = resolveBlockMessage({ outcome: 'block', reason: 'private' }, { blockedBy: 'rein-router' });
+  assert.equal((await runner.runReplyPayloadSending({ payload: { text, isError: true }, kind: 'final' }, ctx))?.cancel, true);
+  assert.equal((await runner.runMessageSending({ to: 'PROJECTS', content: text }, ctx))?.cancel, true);
+}
 rmSync(stateDir, { recursive: true, force: true });
 console.log('PASS: router split composition.');

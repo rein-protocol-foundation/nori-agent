@@ -132,6 +132,8 @@ try {
   assert.ok(report.sent.some(reply => reply.marker === 'CASE_BUDGET_FIRST' && reply.text.includes('OK CASE_BUDGET_FIRST')));
   assert.equal(calls('CASE_BUDGET_FIRST').length, 1, JSON.stringify(requests));
   assert.equal(calls('CASE_BUDGET_EXHAUSTED').length, 0, JSON.stringify(requests));
+  assert.deepEqual(report.sent.filter(reply => reply.marker === 'CASE_BUDGET_EXHAUSTED').map(reply => reply.text),
+    ['I can’t respond right now. Please try again later.'], 'quota refusals must not expose router diagnostics');
   console.log('PASS: durable daily budget blocks the next request; native settlement frees sequential concurrency slots. Synthetic ingress only.');
   console.log('PASS: actual OpenClaw scoped hooks and pinned Magpie; two agents, platform/channel precedence, ordered fallback, empty fallback, hidden paid provider denied, capped output; Jev absent. Synthetic ingress, not live platform acceptance.');
 } finally {
