@@ -756,9 +756,35 @@ def verified_receipt(output, platform, target):
         raise NewsError("native sender reported a failed, partial or unconfirmed delivery")
     destinations = [str(n[k]).removeprefix("channel:") for n in nodes
                     for k in ("to", "channelId") if n.get(k)]
+    confirmed = {"messageId": message_id.strip(), "channel": platform, "target": target}
+    if platform == "feishu" and isinstance(payload, dict):
+        # The plugin returns the media receipt directly. Core wraps it in result.
+        native = payload.get("result", payload)
+        group = native.get("target") if isinstance(native, dict) else None
+        if not isinstance(group, dict) or group.get("kind") != "chat" or group.get("id") != target:
+            raise NewsError("Lark did not confirm the group")
+        if native is payload:
+            if (receipt.get("handledBy") != "plugin" or payload.get("ok") is not True
+                    or payload.get("action") != "send" or payload.get("channel") != platform
+                    or payload.get("messageId") != message_id):
+                raise NewsError("Lark did not confirm the plugin send")
+            destinations.append(native["target"]["id"])
+        media = native.get("receipt") or {}
+        parts = media.get("parts") if isinstance(media, dict) else None
+        if (not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict)
+                or media.get("primaryPlatformMessageId", message_id) != message_id
+                or media.get("platformMessageIds", [message_id]) != [message_id]
+                or parts[0].get("kind") != "media"
+                or parts[0].get("platformMessageId") != confirmed["messageId"]):
+            raise NewsError("Lark did not confirm the image")
+        raw = parts[0].get("raw") or {}
+        if (not isinstance(raw, dict) or any(raw.get(key, target) != target for key in ("chatId", "conversationId"))
+                or raw.get("channel", platform) != platform or raw.get("messageId", message_id) != message_id):
+            raise NewsError("Lark media receipt conflicts with the send")
+        confirmed["kind"] = "media"
     if not destinations or any(d != target.removeprefix("channel:") for d in destinations):
         raise NewsError("native sender receipt does not confirm the configured target")
-    return {"messageId": message_id.strip(), "channel": platform, "target": target}
+    return confirmed
 
 
 def validate_config(config):
@@ -1171,14 +1197,6 @@ def send_poster_pair(config, ledger, path, media, runner):
         try:
             result = _poster_send(command, runner, ledger, path, lang, png)
             receipt = verified_receipt(result.stdout, platform, target)
-            if platform == "feishu":
-                native = final_json(result.stdout)["payload"]["result"]
-                parts = native["receipt"]["parts"]
-                if (native.get("target", {}).get("id") != target or not any(
-                        part.get("kind") == "media" and part.get("platformMessageId") == receipt["messageId"]
-                        for part in parts)):
-                    raise NewsError("Lark did not confirm the image")
-                receipt["kind"] = "media"
         except Exception as exc:
             if entry["status"] == "ready":
                 raise
