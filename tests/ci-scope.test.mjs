@@ -4,98 +4,104 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { classifyChanges, changedPaths, pluginReviewSummary, requiredChecksPass } from '../scripts/ci-scope.mjs';
 
-const none = { plugins: false, routing: false, isolation: false };
-const plugins = { plugins: true, routing: false, isolation: false };
-const all = { plugins: true, routing: true, isolation: true };
+const none = {
+  standalone: false, plugins: false, operations: false, host: false, skills: false, settlement: false,
+  director: false, cmo: false, slack: false, partnership: false, routing: false, isolation: false,
+};
+const standalone = { ...none, standalone: true };
+const plugins = { ...none, plugins: true };
+const all = Object.fromEntries(Object.keys(none).map(key => [key, true]));
 
-test('ordinary Nori tools and reply guards avoid unrelated native integrations', () => {
+test('ordinary Nori changes run standalone tests without fetching OpenClaw', () => {
   for (const path of [
-    'plugins/rein-operations/index.ts', 'plugins/rein-operations/openclaw.plugin.json',
-    'plugins/rein-operations/community-tools.ts', 'plugins/rein-operations/vote-reply-guard.ts',
-    'tests/plugin.test.mjs', 'tests/vote-reply-guard.test.mjs', 'scripts/verify-plugin.mjs',
-    'workspace/skills/rein-community-discovery/SKILL.md',
-  ]) {
-    assert.deepEqual(classifyChanges([path]), path.endsWith('.md') ? none : plugins, path);
-  }
+    'scripts/cmo-weekly-updates.mjs', 'scripts/lib/weekly-layout.mjs', 'plugins/rein-cmo/reporting.mjs',
+    'deploy/cmo-growth/collect.py', 'tests/cmo-growth.test.mjs', 'web/dashboard/main.js',
+    'scripts/agent-browser.mjs', '.github/workflows/browser.yml', 'new-runtime/file.mjs',
+  ]) assert.deepEqual(classifyChanges([path]), standalone, path);
 });
 
-test('routing changes select routing; shared libraries fail safe to both native suites', () => {
-  assert.deepEqual(classifyChanges(['plugins/rein-router/runtime.mjs']), { ...plugins, routing: true });
-  assert.deepEqual(classifyChanges(['plugins/rein-router/magpie.lock.json']), { ...plugins, routing: true });
-  for (const path of ['packages/isolation-core/scope.mjs', 'packages/isolation-core/package.json', 'packages/future-library/index.mjs']) {
-    assert.deepEqual(classifyChanges([path]), all, path);
-  }
+test('SDK tests and new packages get the SDK without opting into every gateway', () => {
+  for (const path of [
+    'tests/plugin.test.mjs', 'tests/task-continuation-sqlite.test.mjs', 'tests/new-native.test.mjs',
+    'plugins/future-plugin/index.ts', 'packages/future-library/index.mjs', 'pnpm-lock.yaml',
+  ]) assert.deepEqual(classifyChanges([path]), plugins, path);
 });
 
-test('upstream, CI, dependencies, native fixtures and unknown code fail safe to full coverage', () => {
+test('select the matching gateway and merge the impact of concurrent changes', () => {
+  // #471 and #470 touch the host runtime. #469 also edits the partnership verifier.
+  const growth = ['plugins/rein-cmo/runtime.mjs', 'tests/cmo-growth.test.mjs', 'deploy/cmo-growth/collect.py'];
+  assert.deepEqual(classifyChanges(growth), { ...plugins, cmo: true });
+  assert.deepEqual(classifyChanges(['plugins/rein-cmo/index.mjs', 'packages/querit-client/index.mjs',
+    'pnpm-lock.yaml', 'scripts/verify-cmo-native.mjs']), { ...plugins, cmo: true });
+  assert.deepEqual(classifyChanges([...growth, 'scripts/verify-partnership-workflow.mjs']),
+    { ...plugins, cmo: true, partnership: true });
+  assert.deepEqual(classifyChanges(['plugins/rein-acp/task-loop.mjs']), { ...plugins, director: true, slack: true });
+  assert.deepEqual(classifyChanges(['tests/fixtures/slack-task-loop.ts']), { ...plugins, settlement: true, slack: true });
+  assert.deepEqual(classifyChanges(['plugins/rein-operations/index.ts']), { ...plugins, operations: true, director: true });
+  assert.deepEqual(classifyChanges(['plugins/rein-host-guard/index.ts']), { ...plugins, host: true });
+  assert.deepEqual(classifyChanges(['scripts/verify-workspace-skills.mjs']), { ...plugins, skills: true });
+});
+
+test('routing and isolation have independent triggers and shared fixtures', () => {
+  for (const path of ['scripts/verify-router-split.mjs', 'config/subscription-router.example.json',
+    'tests/fixtures/scoped-routing-gateway.ts', 'tests/magpie-ui-native.test.mjs']) {
+    assert.deepEqual(classifyChanges([path]), { ...plugins, routing: true }, path);
+  }
+  assert.deepEqual(classifyChanges(['plugins/rein-router/runtime.mjs']),
+    { ...plugins, routing: true, slack: true, partnership: true });
+  assert.deepEqual(classifyChanges(['packages/isolation-core/scope.mjs']), { ...plugins, isolation: true });
+  assert.deepEqual(classifyChanges(['templates/community-agents.md', 'tests/fixtures/native-owner-scope.ts']),
+    { ...plugins, isolation: true });
+});
+
+test('shared runtime, pin, workflow and manual runs select all native checks', () => {
   for (const path of [
-    'vendor/openclaw', '.gitmodules', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
-    'scripts/runtime-env.mjs', 'scripts/ci-scope.mjs', '.github/workflows/openclaw.yml',
-    '.github/actions/setup-openclaw/action.yml', 'tests/fixtures/scoped-routing-gateway.ts',
-    'tests/magpie-ui-native.test.mjs', 'plugins/future-plugin/index.ts', 'new-runtime/file.mjs',
-    'config/subscription-router.example.json',
-  ]) assert.deepEqual(classifyChanges([path]), all, path);
+    'vendor/openclaw', '.gitmodules', 'package.json', 'pnpm-workspace.yaml', 'scripts/runtime-env.mjs',
+    'scripts/ci-scope.mjs', 'scripts/ci-tests.mjs', '.github/workflows/openclaw.yml',
+    '.github/actions/setup-openclaw/action.yml', '.github/actions/checkout-openclaw/action.yml',
+  ]) assert.deepEqual(classifyChanges(['docs/guide.md', path]), all, path);
   assert.deepEqual(classifyChanges([], { full: true }), all);
 });
 
-test('documentation avoids runtime setup and combined changes retain all selected coverage', () => {
-  assert.deepEqual(classifyChanges(['README.md', 'docs/agent/reference/setup.md', 'assets/brand/logo.png']), none);
-  assert.deepEqual(classifyChanges(['docs/agent/reference/setup.md', 'plugins/rein-operations/community-tools.ts']), plugins);
-  assert.deepEqual(classifyChanges(['plugins/rein-operations/community-tools.ts', 'vendor/openclaw']), all);
-  assert.deepEqual(classifyChanges(['scripts/agent-browser.mjs', '.github/workflows/browser.yml']), plugins);
-});
-
-test('Codex-only PRs skip runtime suites without suppressing mixed changes or manual runs', () => {
-  // PR #62: development agent configuration and its verification records.
+test('documentation and assistant configuration skip runtime work with exact path boundaries', () => {
   const paths = [
-    '.codex/agents/implementation.toml', '.codex/agents/routine.toml', '.codex/config.toml',
-    'AGENTS.md', 'docs/agent/verification/implementation-and-deployment-zh.md', 'docs/agent/verification/implementation-and-deployment.md',
+    'README.md', 'docs/agent/reference/setup.md', 'assets/brand/logo.png', 'workspace/skills/demo/SKILL.md',
+    '.codex/agents/implementation.toml', '.claude/settings.json', '.opencode/plugins/local.ts',
+    'opencode.json', 'opencode.jsonc',
   ];
   assert.deepEqual(classifyChanges(paths), none);
-  assert.deepEqual(classifyChanges([...paths, 'plugins/rein-operations/index.ts']), plugins);
-  assert.deepEqual(classifyChanges([...paths, 'plugins/rein-router/runtime.mjs']), { ...plugins, routing: true });
-  for (const path of ['vendor/openclaw', '.github/workflows/openclaw.yml', 'package.json', '.codex-runtime/index.mjs']) {
-    assert.deepEqual(classifyChanges([...paths, path]), all, path);
+  for (const path of ['.claude-runtime/index.ts', '.opencode-runtime/index.ts', 'opencode.jsonc.ts',
+    'config/opencode.json', 'scripts/opencode.json']) {
+    assert.deepEqual(classifyChanges([...paths, path]), standalone, path);
   }
+  assert.deepEqual(classifyChanges([...paths, 'vendor/openclaw']), all);
   assert.deepEqual(classifyChanges(paths, { full: true }), all);
 });
 
-test('Claude Code and OpenCode configuration skips runtime suites with exact path boundaries', () => {
-  const paths = [
-    '.claude/settings.json', '.claude/settings.local.json', '.claude/agents/reviewer.md',
-    'CLAUDE.md', 'CLAUDE.local.md', '.opencode/opencode.json', '.opencode/package.json',
-    '.opencode/plugins/local.ts', 'opencode.json', 'opencode.jsonc',
-  ];
-  for (const path of paths) {
-    assert.deepEqual(classifyChanges([path]), none, path);
-    assert.deepEqual(classifyChanges([path, 'plugins/rein-operations/index.ts']), plugins, path);
-    assert.deepEqual(classifyChanges([path, 'vendor/openclaw']), all, path);
-    assert.deepEqual(classifyChanges([path], { full: true }), all, path);
-  }
-  for (const path of [
-    '.claude-runtime/index.ts', '.opencode-runtime/index.ts', 'opencode.jsonc.ts',
-    'config/opencode.json', 'scripts/opencode.json',
-  ]) assert.deepEqual(classifyChanges([path]), all, path);
-});
-
 test('required gate rejects failed, cancelled or unexpectedly skipped selected checks', () => {
-  const results = { changes: 'success', prepare: 'skipped', plugins: 'success', routing: 'skipped', isolation: 'skipped' };
+  const results = { changes: 'success', standalone: 'skipped', prepare: 'skipped', plugins: 'success', routing: 'skipped', isolation: 'skipped' };
   assert.equal(requiredChecksPass(plugins, results), true);
+  const portable = { ...results, standalone: 'success', plugins: 'skipped' };
+  assert.equal(requiredChecksPass(standalone, portable), true);
+  assert.equal(requiredChecksPass(standalone, { ...portable, standalone: 'skipped' }), false);
+  assert.equal(requiredChecksPass({ ...standalone, cmo: true }, portable), false);
+  assert.equal(requiredChecksPass({}, { ...results, plugins: 'skipped' }), false);
   assert.equal(requiredChecksPass(none, { ...results, prepare: 'skipped', plugins: 'skipped' }), true);
   for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
     assert.equal(requiredChecksPass(plugins, { ...results, plugins: result }), false);
     assert.equal(requiredChecksPass(plugins, { ...results, changes: result }), false);
-    for (const name of ['prepare', 'plugins', 'routing', 'isolation']) {
-      const complete = { changes: 'success', prepare: 'success', plugins: 'success', routing: 'success', isolation: 'success' };
+    for (const name of ['standalone', 'prepare', 'plugins', 'routing', 'isolation']) {
+      const complete = { changes: 'success', standalone: 'success', prepare: 'success', plugins: 'success', routing: 'success', isolation: 'success' };
       assert.equal(requiredChecksPass(all, { ...complete, [name]: result }), false, `${name}: ${result}`);
     }
   }
   assert.equal(requiredChecksPass(none, { ...results, prepare: 'success', plugins: 'skipped' }), false);
   assert.equal(requiredChecksPass(plugins, { ...results, prepare: 'failure' }), false);
   assert.equal(requiredChecksPass(all, results), false);
-  assert.equal(requiredChecksPass(all, { changes: 'success', prepare: 'success', plugins: 'success', routing: 'success', isolation: 'success' }), true);
+  assert.equal(requiredChecksPass(all, { changes: 'success', standalone: 'success', prepare: 'success', plugins: 'success', routing: 'success', isolation: 'success' }), true);
 });
 
 test('git diff includes deletions, both sides of renames, and uses the PR merge base', t => {
@@ -121,6 +127,22 @@ test('git diff includes deletions, both sides of renames, and uses the PR merge 
   const advancedBase = git('rev-parse', 'HEAD');
   assert.deepEqual(changedPaths(advancedBase, head, { cwd, pullRequest: true }).sort(), ['docs/moved.md', 'plugins/rein-router/runtime.mjs']);
   assert.throws(() => changedPaths('0'.repeat(40), head, { cwd }), /Missing base/);
+});
+
+test('workflow output is a single boolean map and a missing base runs everything', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'nori-ci-event-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const event = join(cwd, 'event.json');
+  const output = join(cwd, 'output');
+  writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: '' }, head: { sha: 'HEAD' } } }));
+  for (const name of ['pull_request', 'workflow_dispatch']) {
+    writeFileSync(output, '');
+    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/ci-scope.mjs', import.meta.url))], {
+      cwd, stdio: 'pipe', env: { ...process.env, GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: event,
+        GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(cwd, 'summary') },
+    });
+    assert.equal(readFileSync(output, 'utf8'), `scope=${JSON.stringify(all)}\n`);
+  }
 });
 
 test('review summary groups direct edits independently of CI selection', () => {

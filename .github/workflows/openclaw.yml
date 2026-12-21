@@ -1,8 +1,7 @@
 name: OpenClaw integration
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+  # Required on the PR merge result. Do not replay the same probes after merge.
   pull_request:
 permissions:
   contents: read
@@ -13,9 +12,7 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      plugins: ${{ steps.scope.outputs.plugins }}
-      routing: ${{ steps.scope.outputs.routing }}
-      isolation: ${{ steps.scope.outputs.isolation }}
+      scope: ${{ steps.scope.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +26,7 @@ jobs:
     name: Prepare shared OpenClaw caches
     needs: changes
     # Plugin-only changes prepare inline; sharing only pays off with native consumers.
-    if: needs.changes.outputs.routing == 'true' || needs.changes.outputs.isolation == 'true'
+    if: fromJSON(needs.changes.outputs.scope).routing || fromJSON(needs.changes.outputs.scope).isolation
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,39 +36,62 @@ jobs:
       - name: Confirm upstream tracked files remain unchanged
         if: always()
         run: test -z "$(git -C vendor/openclaw status --porcelain)"
+  standalone:
+    name: Nori tests without OpenClaw
+    needs: changes
+    if: fromJSON(needs.changes.outputs.scope).standalone
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.16.0'
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/ci-tests.mjs
   plugins:
-    name: Nori plugin checks
+    name: Nori tests and selected plugin checks
     needs: [changes, prepare]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.plugins == 'true' && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.scope).plugins && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/checkout-openclaw
       - uses: ./.github/actions/setup-openclaw
-      - run: pnpm check
-      - name: Test Rein tools, hooks, adapters and routing logic
+      - name: Run all tests including SDK consumers
         run: pnpm test
-      - name: Validate routing evaluation corpus without hosted calls
-        run: pnpm eval:subscriptions
-      - name: Validate runtime plugin loading and tool registration
+      - name: Validate routing corpus and plugin split
+        if: fromJSON(needs.changes.outputs.scope).routing
+        run: |
+          pnpm eval:subscriptions
+          pnpm verify:router-split
+      - name: Validate operations plugin loading and tool registration
+        if: fromJSON(needs.changes.outputs.scope).operations
         run: |
           pnpm verify:plugin
-          pnpm verify:router-split
           pnpm verify:proposal-tools
-          node scripts/verify-host-guard.mjs
-          node scripts/verify-workspace-skills.mjs
+      - run: node scripts/verify-host-guard.mjs
+        if: fromJSON(needs.changes.outputs.scope).host
+      - run: node scripts/verify-workspace-skills.mjs
+        if: fromJSON(needs.changes.outputs.scope).skills
       - name: Verify a yielded ACP completion settles once and never replays across restarts (#282)
+        if: fromJSON(needs.changes.outputs.scope).settlement
         env:
           ACP_YIELD_OBSERVE_MS: '30000'
         run: pnpm verify:acp-yield-settle
       - name: Verify Director ACP delegation and task status with local fixtures
+        if: fromJSON(needs.changes.outputs.scope).director
         run: pnpm verify:director-acp
       - name: Verify CMO delegation and replies with the native gateway
+        if: fromJSON(needs.changes.outputs.scope).cmo
         run: node scripts/verify-cmo-native.mjs
       - name: Verify Slack task loop with local native fixtures
+        if: fromJSON(needs.changes.outputs.scope).slack
         run: pnpm verify:slack-task-loop
       - name: Verify partnership approvals and restart with local native fixtures
+        if: fromJSON(needs.changes.outputs.scope).partnership
         run: pnpm verify:partnership-workflow
       - name: Confirm upstream tracked files remain unchanged
         if: always()
@@ -79,7 +99,7 @@ jobs:
   routing:
     name: Router and Magpie integration
     needs: [changes, prepare]
-    if: needs.changes.outputs.routing == 'true'
+    if: fromJSON(needs.changes.outputs.scope).routing
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -165,7 +185,7 @@ jobs:
   isolation:
     name: Discord and Slack integration
     needs: [changes, prepare]
-    if: needs.changes.outputs.isolation == 'true'
+    if: fromJSON(needs.changes.outputs.scope).isolation
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -182,7 +202,7 @@ jobs:
         run: test -z "$(git -C vendor/openclaw status --porcelain)"
   # Preserve the existing required check, including on documentation-only PRs.
   integration:
-    needs: [changes, prepare, plugins, routing, isolation]
+    needs: [changes, standalone, prepare, plugins, routing, isolation]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -194,7 +214,7 @@ jobs:
           node --input-type=module <<'JS'
           import { requiredChecksPass } from './scripts/ci-scope.mjs';
           const needs = JSON.parse(process.env.CI_NEEDS);
-          const scope = Object.fromEntries(['plugins', 'routing', 'isolation'].map(name => [name, needs.changes.outputs[name] === 'true']));
+          const scope = JSON.parse(needs.changes.outputs.scope);
           const results = Object.fromEntries(Object.entries(needs).map(([name, job]) => [name, job.result]));
           console.log({ scope, results });
           if (!requiredChecksPass(scope, results)) process.exit(1);
