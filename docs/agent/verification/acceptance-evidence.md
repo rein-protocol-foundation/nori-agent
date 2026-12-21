@@ -1379,3 +1379,5 @@ Multi-channel posters. Scaffold passed, news tests 64 passed with two optional r
 NORI-AI-NEWS · 2026-12-20 PST · Codex. The 09:30 PST check correctly failed after an HTTP 502 during Lark upload at 09:03 PST. Slack and Discord text and images passed. All 70 synthetic tests including both rendering cases passed locally. Retry exhaustion remains visible, and conflicting evidence blocks resend.
 
 NORI-AI-NEWS · 2026-12-21 PST · Codex. All 72 synthetic tests passed with Pillow and Noto CJK. The December 20 and 21 editions have four distinct native Lark media receipts for the configured group. The original December 20 Chinese receipt was reconciled without replay. The December 21 manual run of the native daily check returned ok and reset consecutive errors to zero.
+
+CI scope · December 21, 2026 (PST) · Codex. Replayed PR diffs against the selector. #467 and #472 select standalone tests. #470 and #471 select SDK tests and the CMO gateway. #469 also selects its edited partnership verifier. Local scope tests cover moves, missing diffs, manual dispatch and skipped or cancelled required jobs. Hosted verification of both paths pending. No runtime acceptance claimed.
