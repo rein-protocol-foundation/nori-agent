@@ -106,6 +106,17 @@ try {
   const prepared = evidence().tools.find(t => t.name === 'rein_partnership')?.result?.details;
   assert.equal(prepared?.status, 'awaiting_approval', JSON.stringify(evidence().tools));
   const cancelled = evidence().tools.find(t => t.name === 'rein_partnership' && t.params?.subject === 'Synthetic cancelled draft')?.result?.details;
+  // Distinguish missing ingress, an omitted tool call and a blocked checkpoint
+  // without exposing the draft, approval identifiers or command payloads.
+  if (cancelled?.status !== 'awaiting_approval') {
+    const { dispatches, runs, tools, sent } = evidence();
+    console.error('Synthetic cancellation preparation', {
+      dispatches: dispatches?.length, runs: runs.length, modelCalls,
+      calls: tools.map(t => ({ name: t.name, cancelDraft: t.params?.subject === 'Synthetic cancelled draft',
+        failed: Boolean(t.error), status: t.result?.details?.status })),
+      previews: sent.filter(s => s.blocks?.some(b => b.type === 'actions')).length,
+    });
+  }
   assert.equal(cancelled?.status, 'awaiting_approval');
   assert.equal(evidence().mail.length, 0); assert.equal(prepared.approvalMode, 'buttons'); assert.ok(prepared.checkpointId);
   assert.equal(prepared.approveCommand, undefined, 'the model must not receive copy/paste approval instructions');
