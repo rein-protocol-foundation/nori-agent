@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { classifyChanges, changedPaths, pluginReviewSummary, requiredChecksPass } from '../scripts/ci-scope.mjs';
 
 const none = {
-  standalone: false, plugins: false, operations: false, host: false, skills: false, settlement: false,
+  standalone: false, plugins: false, loader: false, proposals: false, host: false, skills: false, settlement: false,
   director: false, cmo: false, slack: false, partnership: false, routing: false, isolation: false,
 };
 const standalone = { ...none, standalone: true };
@@ -40,9 +40,18 @@ test('select the matching gateway and merge the impact of concurrent changes', (
     { ...plugins, cmo: true, partnership: true });
   assert.deepEqual(classifyChanges(['plugins/rein-acp/task-loop.mjs']), { ...plugins, director: true, slack: true });
   assert.deepEqual(classifyChanges(['tests/fixtures/slack-task-loop.ts']), { ...plugins, settlement: true, slack: true });
-  assert.deepEqual(classifyChanges(['plugins/rein-operations/index.ts']), { ...plugins, operations: true, director: true });
+  assert.deepEqual(classifyChanges(['plugins/rein-operations/index.ts']), { ...plugins, loader: true, proposals: true, director: true });
   assert.deepEqual(classifyChanges(['plugins/rein-host-guard/index.ts']), { ...plugins, host: true });
   assert.deepEqual(classifyChanges(['scripts/verify-workspace-skills.mjs']), { ...plugins, skills: true });
+});
+
+test('native plugin loader covers each registration and the MCP fixture independently of proposals', () => {
+  for (const path of [
+    'plugins/rein-member-introductions/index.ts', 'plugins/rein-member-introductions/openclaw.plugin.json',
+    'plugins/rein-tool-bridge/bridge.mjs', 'plugins/rein-tool-bridge/openclaw.plugin.json',
+    'tests/fixtures/tool-bridge-mcp.mjs', 'scripts/verify-plugin.mjs',
+  ]) assert.deepEqual(classifyChanges([path]), { ...plugins, loader: true }, path);
+  assert.deepEqual(classifyChanges(['scripts/verify-proposal-tools.mjs']), { ...plugins, proposals: true });
 });
 
 test('routing and isolation have independent triggers and shared fixtures', () => {

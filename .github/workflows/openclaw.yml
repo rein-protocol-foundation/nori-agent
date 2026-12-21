@@ -67,11 +67,12 @@ jobs:
         run: |
           pnpm eval:subscriptions
           pnpm verify:router-split
-      - name: Validate operations plugin loading and tool registration
-        if: fromJSON(needs.changes.outputs.scope).operations
-        run: |
-          pnpm verify:plugin
-          pnpm verify:proposal-tools
+      - name: Validate native plugin loading and tool registration
+        if: fromJSON(needs.changes.outputs.scope).loader
+        run: pnpm verify:plugin
+      - name: Validate proposal tools
+        if: fromJSON(needs.changes.outputs.scope).proposals
+        run: pnpm verify:proposal-tools
       - run: node scripts/verify-host-guard.mjs
         if: fromJSON(needs.changes.outputs.scope).host
       - run: node scripts/verify-workspace-skills.mjs

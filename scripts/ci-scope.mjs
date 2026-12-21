@@ -15,11 +15,13 @@ const shared = [
 // fragment with Slack scheduling. The settlement fixture uses the Slack model.
 const trust = 'packages/slack-trust/**';
 const gateway = ['plugins/rein-{router,slack-scheduling}/**', 'packages/router-config/**', 'scripts/router-split-config.mjs'];
+const operations = ['plugins/rein-operations/**', 'packages/foundation-backend/**', 'config/operations.*'];
 const probes = {
-  operations: [
-    'plugins/rein-operations/**', 'packages/foundation-backend/**', 'config/operations.*',
-    'scripts/verify-{plugin,proposal-tools}.mjs',
+  loader: [
+    ...operations, 'plugins/rein-{member-introductions,tool-bridge}/**',
+    'scripts/verify-plugin.mjs', 'tests/fixtures/tool-bridge-mcp.mjs',
   ],
+  proposals: [...operations, 'scripts/verify-proposal-tools.mjs'],
   host: ['plugins/rein-host-guard/**', 'scripts/verify-host-guard.mjs'],
   skills: ['scripts/verify-workspace-skills.mjs'],
   settlement: ['scripts/verify-acp-yield-settle.mjs', 'tests/fixtures/slack-task-loop.ts'],
