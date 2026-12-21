@@ -22,9 +22,7 @@ This assignment has no authority to send, contact people or manage subscriptions
    Each item has date (YYYY-MM-DD), title, summary, sourceUrl and excerpt.
    Keep the copy plain, with no links in prose, HTML, addresses or template variables.
    Record missing coverage in gaps, visible only to the editor. If nothing can be
-   verified, use an empty items array and explain why in gaps. Always include gaps
-   (empty string if none), omit week. The returned draft or no_evidence receipt
-   completes the task. Stop immediately without calling status or any other tool.
+   verified, use an empty items array and explain why in gaps. Check the receipt.
    Return NO_REPLY. Never describe a saved draft as sent.
 
 ## References

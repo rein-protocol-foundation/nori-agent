@@ -349,6 +349,11 @@ export function createEditorialRuntime({
   // report as prompt data, with optional tools disabled.
   const reports = new Map();
 
+  function weeklyRun(ctx) {
+    const run = runs.get(ctx.runId);
+    return ctx.agentId === CMO_ID && run?.job === 'weekly_updates' && run.sessionKey === ctx.sessionKey ? run : undefined;
+  }
+
   function returnPrompt(event, ctx) {
     if (ctx.inputProvenance?.kind !== 'internal_system' || ctx.inputProvenance.sourceTool !== 'plugin') return;
     const request = event.currentUserMessage ?? event.prompt;
@@ -676,16 +681,11 @@ export function createEditorialRuntime({
       chatId: source.chatId, threadId: route.threadId, senderId: source.senderId, workspaceId: scope.workspaceId, agentId: source.agentId };
   }
 
-  function weeklyRun(ctx) {
-    const run = runs.get(ctx.runId);
-    return ctx.agentId === CMO_ID && run?.job === 'weekly_updates' && run.sessionKey === ctx.sessionKey ? run : undefined;
-  }
-
   function inputPrompt(_event, ctx) {
     if (weeklyRun(ctx)) return { prependContext:
-      'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with exactly action="save_weekly_update", ' +
+      'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +
       'items (date, title, summary, sourceUrl, excerpt) and gaps (a required string, empty if none). ' +
-      'No week field. Do not include @ or URLs in titles or summaries. The returned draft or no_evidence ' +
+      'Include emailBody when supported and requested by the skill. No week field. Do not include @ or URLs in titles or summaries. The returned draft or no_evidence ' +
       'receipt is final. Immediately return NO_REPLY without calling status or any other tool.' };
     const config = currentConfig();
     if (!config?.slackMemberChannels?.length || ctx.channel !== 'slack' || !nonempty(ctx.sessionId)) return;

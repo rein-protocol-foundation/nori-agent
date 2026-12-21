@@ -107,19 +107,20 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
       }
     } });
   assert.equal((await mail({ ...review, slack })).status, 'pending');
-  assert.equal((await mail({ ...check, slack })).status, 'pending');
-  reactor = 'UOWNER';
-  const original = structuredClone(blocks);
+  const savedBlocks = structuredClone(blocks);
   for (const block of blocks) {
     block.text.text = block.text.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   }
-  assert.notDeepEqual(blocks, original);
-  const header = blocks[0].text.text;
-  blocks[0].text.text = header.replace('&lt;', '&amp;lt;');
+  assert.notDeepEqual(blocks, savedBlocks);
+  assert.equal((await mail({ ...check, slack })).status, 'pending');
+  const encodedHeader = blocks[0].text.text;
+  blocks[0].text.text = encodedHeader.replace('&lt;', '&amp;lt;');
   await assert.rejects(mail({ ...check, slack }), /card_changed/);
-  blocks[0].text.text = header.replace('nori@', 'other@');
+  blocks[0].text.text = encodedHeader.replace('nori@', 'other@');
   await assert.rejects(mail({ ...check, slack }), /card_changed/);
-  blocks[0].text.text = header;
+  blocks = savedBlocks;
+  assert.equal((await mail({ ...check, slack })).status, 'pending');
+  reactor = 'UOWNER';
   edited = true;
   await assert.rejects(mail({ ...check, slack }), /card_changed/);
   edited = false;

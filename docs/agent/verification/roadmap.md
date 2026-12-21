@@ -1,8 +1,8 @@
 # Nori-Agent implementation roadmap
 
-Cron reliability · December 21, 2026 (PST) · Codex. Weekly drafting, Slack approval matching and alert deduplication implemented. Production verification and the Lark community app upload grant remain pending.
-
 CMO Weekly Updates · December 20, 2026 (PST) · Codex. Mandatory per-edition Slack approval by the designated Slack admin account replaces the CLI digest. Community consent, historical exclusions, per-recipient recheck and one-click unsubscribe are covered in the [runbook](../reference/cmo-weekly-updates.md). Cloudflare forwarding created and read back. Resend domain verified and send-only credential provisioned. 157 Nori cases passed, one Linux-only skip. Website 513 passed, one pre-existing admin layout assertion failed on both branches. 40 Go render cases passed. Website deployed and opt-out verified with a synthetic address. Resend hosted welcome template opt-out published and verified. Native CI passed before main advanced. Pending refreshed CI, OCI activation, live approval and delivery checks. No email sent.
+
+Cron reliability · December 21, 2026 (PST) · Codex. Weekly drafting, Slack approval matching and alert deduplication implemented. Production verification and the Lark community app upload grant remain pending.
 
 R28 · December 20, 2026 (PST). Codex implemented search-only reply discovery and Slack owner mentions. Hosted checks, activation and live acceptance pending.
 

@@ -110,7 +110,7 @@ function toolRegistration({ name, label, description, select }) {
           if ((['correct_draft', 'update_draft'].includes(action) && !['body', 'title', 'posts'].some(key => Object.hasOwn(args, key))) ||
               Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
               required.some(key => !Object.hasOwn(args, key))) {
-            if (action === 'save_weekly_update') throw new Error('Provide only action, items and gaps. Use an empty string for no gaps. Omit week.');
+            if (action === 'save_weekly_update') throw new Error('Provide action, items and gaps. Use an empty string for no gaps. Omit week and unsupported fields.');
             throw new Error('Invalid fields for the CMO editorial action.');
           }
           ctx.assertInvocationCurrent();
