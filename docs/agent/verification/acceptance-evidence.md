@@ -1,6 +1,6 @@
 # Acceptance evidence
 
-Development host access · December 21, 2026 (PST) · Codex. Reproduced both refusals with the deployed guard. In-memory candidate replay with production configuration passed both commands for Development and refused them in an ordinary channel. Direct credential reads, token output and recursive archives remained blocked. The host CLI returned 20 merged PRs and read PR checks. Slack acceptance pending.
+Development host access · December 21, 2026 (PST) · Codex. Reproduced both refusals with the deployed guard. In-memory candidate replay with production configuration passed both commands for Development and refused them in an ordinary channel. Direct credential reads, token output and recursive archives remained blocked. The host CLI returned 20 merged PRs and read PR checks. Slack acceptance pending. Reproduced and fixed both review findings on clustered search flags and wildcard reuse across commands. Both original queries still passed replay.
 
 R28 · December 21, 2026 (PST) · Codex. Synthetic cases verified primary-only output and draft eligibility, bounded Querit transport, opt-in, expiry, unrelated jobs, primary failure, slow comparisons, private storage, blind scoring and idempotent pilot import. Native loading and live paired-search evidence pending.
 

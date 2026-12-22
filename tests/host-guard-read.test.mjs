@@ -516,7 +516,8 @@ test('trusted main Slack development can query GitHub and inspect the checkout r
     "gh pr checks 12 --json name,state --jq '.[] | .state'",
     "gh api repos/{owner}/{repo}/pulls --jq '.[0].title'",
     "gh run list --json name | jq -r '.[]? | .name'",
-    'git show HEAD', 'git diff', 'git grep TODO', 'rg TODO .', 'find . -name README.md',
+    'git show HEAD', 'git diff', 'git grep TODO', 'rg TODO .',
+    "find . -name '*'", "find . -maxdepth 2 -iname '*.md'", 'rg -ni TODO .', 'find . -name README.md',
   ]) {
     for (const key of [base, base + ':thread:1.2']) assert.equal(run(command, key), undefined, command);
     for (const key of [base + 'x', base + ':other', channel.sessionKey, 'agent:main:main', undefined])
@@ -524,6 +525,9 @@ test('trusted main Slack development can query GitHub and inspect the checkout r
   }
   for (const command of ['gh pr list; gh auth token', "gh pr list --jq '.[]' && cat .env", 'printenv',
     'git show HEAD && cat ~/.config/gh/hosts.yml', 'rg TODO ./runtime', 'find ./secrets', 'rg --no-ignore TOKEN .',
+    'rg -un TOKEN .', 'rg -nu TOKEN .', 'rg -iun TOKEN .', 'rg -Ln TOKEN .',
+    "find . -name '*' && cat *", "cat *; find . -name '*'", "find . -iname '.*' | cat .*",
+    "find . -name '*' *", "rg TODO . && echo -name '*' && cat *",
     'find . -exec cat {} +', 'tar cf /tmp/a.tar .', 'find . && tar cf /tmp/a.tar .', 'find . && cat .*',
     "gh pr list --jq '.[]' && cat .[0]", 'cat .*', `rm -rf ${app}/runtime`])
     assert.ok(run(command, base)?.block, command);

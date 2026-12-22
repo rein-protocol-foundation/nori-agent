@@ -194,7 +194,14 @@ const shellTools = new Set(['exec', 'process', 'terminal', 'bash']);
 const CMD = String.raw`(?:^|[;&|(\x60\n]|\$\(|\b(?:xargs|nohup|time|exec|command)(?=\s)|\bsudo(?:\s+(?:-[ugCDhpRTU]\s+[^\s-]\S*|-[A-Za-z]+)){0,8}(?=\s)|\b(?:ba|z|da)?sh\s+-[a-z]*c(?=\s)|(?:^|\s)(?:if|then|else|do|while|until|!)(?=\s))[ \t]*(?:/(?:[\w.+-]+/)*)?`;
 // Commands that walk directory trees; an ancestor of protected data is refused for these.
 const DISCOVERY = new RegExp(String.raw`${CMD}(?:rg|fd|fdfind|find|tree)(?=[\s;&|)]|$)`);
-const UNSAFE_DISCOVERY = /\s(?:-(?:exec|execdir|ok|okdir|delete|fprint\w*|fprintf)|--(?:no-ignore[\w-]*|hidden|unrestricted|pre|follow|exec|exec-batch)|-[a-zA-Z]*[uHLxX])(?:[=\s;&|)]|$)/;
+// -maxdepth is a find predicate. In a short option cluster the unsafe letter can occur anywhere.
+const UNSAFE_DISCOVERY = /\s(?:-(?:exec|execdir|ok|okdir|delete|fprint\w*|fprintf)|--(?:no-ignore[\w-]*|hidden|unrestricted|pre|follow|exec|exec-batch))(?:[=\s;&|)]|$)|\s-(?!maxdepth\b)[a-zA-Z]*[uHLxX]/;
+// Normalize only the quoted pattern operand within each find invocation, before spellings
+// strips quotes and merges fragments. Keep path prefixes for the ordinary credential checks.
+const FIND_CALL = new RegExp(String.raw`${CMD}find(?=\s)[^;&|()\x60\n]*`, 'g');
+const findPatterns = text => text.replace(FIND_CALL, call =>
+  call.replace(/(\s-i?(?:name|path)\s+)(['"])([^'"\s$\\]+)\2(?=\s|$)/g,
+    (_, flag, quote, pattern) => flag + quote + pattern.replace(/[*?]/g, '') + quote));
 const RECURSIVE = new RegExp([
   String.raw`${CMD}(?:ag|ack|du|tar|zip|7z|locate|rsync)(?=[\s;&|)]|$)`,
   String.raw`\b[ef]?grep\b[^;&|\n]{0,200}\s-(?:[a-zA-Z]*[rR]|-recursive|-dereference-recursive)`,
@@ -425,9 +432,7 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
       const strictWalk = variants.some(variant => RECURSIVE.test(variant));
       const recursive = strictWalk || variants.some(variant => DISCOVERY.test(variant));
       const discovery = developer && recursive && !strictWalk && !variants.some(variant => UNSAFE_DISCOVERY.test(variant));
-      // find matches these patterns itself. A separate shell wildcard in the same command
-      // still needs the usual walk check (e.g. find . -name README && cat .*).
-      const patterns = discovery && new Set([...query.matchAll(/\s-i?(?:name|path)\s+(['"])([^'"\s]+)\1/g)].map(match => match[2]));
+      const commands = discovery && query.includes('find') ? spellings(findPatterns(query)) : variants;
       // Bounded: a long script with many cd lines must not multiply the work.
       const bases = new Set([cwd]);
       const addBases = dirs => { for (const dir of dirs) if (bases.size < 32) bases.add(dir); };
@@ -435,7 +440,7 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
       const fragments = new Set();
       let gitInRunDir = false;
       let runDirs = [cwd];
-      for (const variant of variants) {
+      for (const variant of commands) {
         // Each cd target resolves from the directory before it, as in the shell.
         let current = [cwd];
         let changes = 0;
@@ -479,7 +484,7 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
         const wildcard = WILDCARD.test(fragment);
         const fixed = wildcard ? fragment.split(WILDCARD)[0] : fragment;
         const literal = (wildcard && !fixed.endsWith('/') ? path.dirname(fixed || '.') : fixed) || '.';
-        const inspectCheckout = discovery && (!wildcard || patterns.has(fragment));
+        const inspectCheckout = discovery && !wildcard;
         if (resolveAll(baseList, literal).some(candidate => protectedTarget(candidate, walk || wildcard, inspectCheckout)))
           return true;
       }
