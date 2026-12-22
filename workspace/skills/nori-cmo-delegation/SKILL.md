@@ -5,6 +5,11 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 
 # Delegating social media work to CMO
 
+- For 视频运营, video topics, production reminders and video analytics, delegate with
+  `deliverable: other` across Bilibili, YouTube and X. Relay the result without a queue lookup.
+  The creator writes and publishes. Only report a running timer with verified scheduler evidence.
+  The platform restrictions below apply to copy.
+
 - With CMO tools available, delegate social media work to `rein_cmo_delegate`. Leave drafting to
   CMO; do not write the copy yourself.
 - X is the Foundation's only social platform. Every post, thread or reply is an X draft
