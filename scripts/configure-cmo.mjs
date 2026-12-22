@@ -32,7 +32,7 @@ const priorMemberGuidance = 'Delegate social media writing, planning and analysi
 
 const slackCmoGuidance = 'Delegate social media writing, planning and analysis to rein_cmo_delegate. For a queue or progress question use rein_cmo_supervise, report what it found and finish. If the queue is empty, say so. A new draft requires a writing request. For a combined inspection and writing request, delegate once and let CMO inspect the queue. Use supervision for requested corrections and pauses. Reply in this thread with the verified result and requested copy.';
 
-function addScopedSlackTools(config, scope) {
+function addScopedSlackTools(config, scope, marketing) {
   const slack = (config.channels ??= {}).slack ??= {};
   const account = scope.accountId === 'default' && !slack.accounts?.default ? slack :
     slack.accounts?.[scope.accountId];
@@ -50,7 +50,7 @@ function addScopedSlackTools(config, scope) {
   }
   for (const policy of [rule.tools, ...Object.values(rule.toolsBySender ?? {})]) {
     if (policy?.allow?.length) {
-      policy.allow = [...new Set([...policy.allow, DELEGATE_TOOL, SUPERVISOR_TOOL])];
+      policy.allow = [...new Set([...policy.allow, DELEGATE_TOOL, SUPERVISOR_TOOL, ...(marketing ? ['automations'] : [])])];
     }
   }
 }
@@ -98,7 +98,7 @@ export function configureCmo(original, {
     ...(imageProviderStore === undefined ? {} : { imageProviderStore }),
     ...(returnTimeoutMinutes === undefined ? {} : { returnTimeoutMinutes }), ...(slackMemberChannels ? { slackMemberChannels } : {}),
   });
-  for (const scope of cmoConfig.slackMemberChannels ?? []) addScopedSlackTools(config, scope);
+  for (const scope of cmoConfig.slackMemberChannels ?? []) addScopedSlackTools(config, scope, scope.channelId === manualPostChannelId);
   const memberAgents = (cmoConfig.slackMemberChannels ?? []).map(scope => scope.agentId);
   // Preserve an implicit default if adding the first configured named agent.
   const main = entries.main ??= {};

@@ -1,4 +1,5 @@
 import { buildQueritSearchRequest, publicQueritKey, resolveQueritEndpoint, shapeQueritResults } from '@rein-protocol/querit-client';
+import { sensitive } from './private-work.mjs';
 import { indexedReplies } from './reply-discovery.mjs';
 import { CMO_ID, PLUGIN_ID, SEARCH_TOOL } from './runtime.mjs';
 import { savePair } from './search-trial.mjs';
@@ -13,7 +14,7 @@ async function credential(config, key) {
   return value;
 }
 
-async function firecrawl(config, search, args, signal, assertCurrent) {
+export async function firecrawl(config, search, args, signal, assertCurrent) {
   const entry = config.plugins?.entries?.firecrawl;
   if (entry?.enabled !== true) throw new Error('Search unavailable.');
   const key = entry.config?.webSearch?.apiKey;
@@ -66,6 +67,7 @@ export function cmoSearch(currentConfig, authorize, search, {
           properties: { query: { type: 'string', minLength: 1 }, count: { type: 'integer', minimum: 1, maximum: 10 } } },
         async execute(_id, { query, count = 5 }, signal) {
           ctx.assertInvocationCurrent();
+          if (sensitive(query)) throw Error('Credential withheld.');
           const caller = await authorize(ctx);
           if (!caller) throw new Error('CMO search requires an active assignment.');
           const discovery = caller.actor?.discovery;
@@ -114,7 +116,7 @@ export function cmoSearch(currentConfig, authorize, search, {
           const { result } = await main;
           signal?.throwIfAborted();
           ctx.assertInvocationCurrent();
-          if (!result) throw new Error('CMO web search failed. Check the configured provider and credential.');
+          if (!result || sensitive(result)) throw new Error('CMO web search failed. Check the configured provider and credential.');
           if (discovery && (await authorize(ctx))?.actor?.discovery !== discovery) throw new Error('Discovery paused.');
           const details = discovery ? indexedReplies(result, discovery, now) : result;
           return { content: [{ type: 'text', text: JSON.stringify(details) }], details };

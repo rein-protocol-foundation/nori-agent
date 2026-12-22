@@ -1652,7 +1652,21 @@ test('unregistered Slack review retains its bot parent across queued turns witho
   const next = { ...source, runId: 'queued', chatId: source.sessionKey.split(':channel:')[1], channelContext: {} };
   assert.match(await prompt(next), /reminder is a separate request.*合成社区帖/s);
   await hooks.get('before_agent_run')({ prompt: '提醒我明天转发微信的帖子' }, next);
-  await assert.rejects(tools.get(SUPERVISOR_TOOL).create({ ...context, runId: next.runId }).execute('weekly', { action: 'status', section: 'weekly' }), /subscriber email/);
+  const caller = { ...context, runId: next.runId };
+  await assert.rejects(tools.get(SUPERVISOR_TOOL).create(caller).execute('weekly', { action: 'status', section: 'weekly' }), /subscriber email/);
+  // The review guard must still allow a separate reminder on the original Main thread.
+  const args = { action: 'add', job: { agentId: CMO_ID, sessionTarget: 'current',
+    schedule: { kind: 'at', at: '2099-01-01T18:30:00Z' }, payload: { kind: 'agentTurn', message: '提醒我转发微信帖子' } } };
+  const result = hooks.get('before_tool_call')({ toolName: 'dispatch_action', params: { id: 'openclaw:core:automations', args } }, caller);
+  const { schedulingTurn } = await import('../packages/slack-trust/slack-queued-turn.mjs');
+  const { scheduleInThread } = await import('../packages/slack-trust/scheduled-development.mjs');
+  const reminder = scheduleInThread({ ...result.params.args,
+    source: schedulingTurn(next, { channels: { [source.chatId]: {} } }) });
+  assert.equal(reminder.agentId, source.agentId);
+  assert.equal(reminder.sessionTarget, 'isolated');
+  assert.equal(reminder.delivery.threadId, root);
+  assert.equal(reminder.delivery.to, 'channel:' + source.chatId);
+  assert.deepEqual(reminder.payload.toolsAllow, []);
   assert.doesNotMatch(await prompt({ ...source, sessionKey: source.sessionKey + '2' }), /合成社区帖/);
   for (const change of [{ user: 'UOTHER' }, { bot_id: 'BOTHER' }, { edited: {} }, { ts: '1000.199' }]) {
     const original = state.parent;
@@ -1665,4 +1679,103 @@ test('unregistered Slack review retains its bot parent across queued turns witho
   await hooks.get('before_agent_run')({}, revoked);
   assert.doesNotMatch(await prompt(revoked), /合成社区帖/);
   assert.equal(state.calls.includes('chat.postMessage'), false);
+});
+
+test('marketing member work is isolated across threads and rechecks authority for children and searches', async t => {
+  const state = slackFixtures(t);
+  const config = hostConfig({ ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId });
+  const agent = config.agents.entries[CMO_ID];
+  agent.tools.allow.push('rein_cmo_web_search');
+  config.plugins.entries.firecrawl = { enabled: true, config: { webSearch: { apiKey: 'synthetic' } } };
+  let launches = 0, searches = 0;
+  const { tools, hooks } = register(config, {
+    launch: async request => {
+      launches++;
+      assert.equal(request.disableTools, true);
+      assert.equal(request.deliver, false);
+      assert.equal(request.lane, 'subagent');
+      const child = { agentId: CMO_ID, sessionKey: request.sessionKey, runId: request.idempotencyKey, assertInvocationCurrent() {} };
+      assert.equal(await hooks.get('before_agent_run')({}, child), undefined);
+      assert.equal(hooks.get('before_tool_call')({ toolName: 'read', params: {} }, child).block, true);
+      await assert.rejects(tools.get(EDITORIAL_TOOL).create(child).execute('x', { action: 'work', work: { action: 'list' } }));
+      return { runId: child.runId, sessionKey: child.sessionKey };
+    },
+    waitForRun: async () => ({ status: 'ok', endedAt: 1, terminalReply: { disposition: 'visible', text: 'Done' } }),
+    webSearch: { search: async req => {
+      searches++;
+      assert.equal(req.sandboxed, true);
+      assert.equal(req.providerId, 'firecrawl');
+      assert.deepEqual(req.args, { query: 'public evidence', count: 5 });
+      return { result: { title: 'Untrusted' } };
+    } },
+  });
+  async function turn(thread) {
+    const { context, source } = memberContexts();
+    context.sessionKey += ':thread:' + thread;
+    context.runId += thread;
+    Object.assign(source, { sessionKey: context.sessionKey, runId: context.runId,
+      chatId: memberChannel.channelId.toLowerCase() + ':thread:' + thread });
+    await hooks.get('before_agent_run')({}, source);
+    const tool = tools.get(DELEGATE_TOOL).create(context);
+    return { context, work: async work => (await tool.execute('call', { work })).details };
+  }
+  const { work, context } = await turn('123.456');
+  await work({ action: 'write', name: '计划.csv', text: 'a,b' });
+  assert.equal((await work({ action: 'read', name: '计划.csv' })).text, 'a,b');
+  assert.deepEqual(await (await turn('123.457')).work({ action: 'list' }), []);
+  assert.equal((await work({ action: 'subagent', task: 'Check grammar' })).text, 'Done');
+  assert.equal((await work({ action: 'search', task: 'public evidence' })).title, 'Untrusted');
+  for (const params of [
+    { action: 'read', name: '../auth.json' }, { action: 'python', task: 'pass', env: {} },
+    { action: 'acp', task: 'read', agentId: 'codex-development' },
+    { action: 'search', task: 'secret_key=1234567890abcdef' },
+    { action: 'subagent', task: 'sk-proj-synthetic0123456789' },
+  ]) await assert.rejects(work(params));
+  const before = hooks.get('before_tool_call');
+  const args = { action: 'add', job: { agentId: CMO_ID, payload: { kind: 'agentTurn', message: 'Reminder' } } };
+  assert.equal(before({ toolName: 'automations', params: args }, context).params.job.agentId, 'main');
+  assert.equal(before({ toolName: 'dispatch_action', params: { id: 'openclaw:core:automations', args } }, context).params.args.job.agentId, 'main');
+  args.job.payload.message = 'api_key=0123456789abcdef';
+  assert.equal(before({ toolName: 'automations', params: args }, context).block, true);
+  state.members = [];
+  await assert.rejects(work({ action: 'read', name: '计划.csv' }));
+  await assert.rejects(work({ action: 'subagent', task: 'again' }));
+  assert.equal(launches, 1);
+  assert.equal(searches, 1);
+});
+
+test('admitted CMO worker uses only its original member workspace and loses it on revocation', async t => {
+  const state = slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const config = hostConfig(settings);
+  const { context, source } = memberContexts();
+  let child;
+  const { tools, hooks } = register(config, { launch: async request => {
+    child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey, assertInvocationCurrent() {} };
+    assert.equal(await hooks.get('before_agent_run')({}, child), undefined);
+    return { runId: child.runId, sessionKey: child.sessionKey };
+  } });
+  await hooks.get('before_agent_run')({}, source);
+  const delegate = tools.get(DELEGATE_TOOL).create(context);
+  await delegate.execute('write', { work: { action: 'write', name: 'plan.md', text: 'draft' } });
+  await delegate.execute('launch', { task: 'check plan', deliverable: 'other' });
+  const read = ctx => tools.get(EDITORIAL_TOOL).create(ctx).execute('read', {
+    action: 'work', work: { action: 'read', name: 'plan.md' },
+  });
+  assert.equal((await read(child)).details.text, 'draft');
+  await assert.rejects(read({ ...child, runId: 'different' }));
+  state.members = [];
+  await assert.rejects(read(child));
+});
+
+test('marketing setup adds scheduling to existing exact tool caps without granting host access', t => {
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const config = hostConfig(settings);
+  const channels = config.channels.slack.accounts.operations.channels;
+  channels[memberChannel.channelId].tools.allow = [DELEGATE_TOOL];
+  const updated = configureCmo(config, settings);
+  assert.deepEqual(updated.channels.slack.accounts.operations.channels[memberChannel.channelId].tools.allow,
+    [DELEGATE_TOOL, SUPERVISOR_TOOL, 'automations']);
+  assert.deepEqual(updated.agents.entries[CMO_ID].subagents.allowAgents, []);
+  assert.deepEqual(configureCmo(updated, settings), updated);
 });
