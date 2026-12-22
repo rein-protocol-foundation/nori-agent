@@ -96,7 +96,11 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
         case 'chat.postMessage':
           if (JSON.parse(request.body).thread_ts) return respond({ channel: 'CTEAM', ts: '124.456',
             message: { thread_ts: '123.456' } });
-          blocks = JSON.parse(request.body).blocks;
+          const card = JSON.parse(request.body);
+          assert.match(card.text, /待管理员审核.*周报审批.*审批通过.*本期编号/s);
+          assert.doesNotMatch(card.text, /仅供审核|internal evidence|发件人|订阅的邮箱/);
+          assert.equal(card.mrkdwn, false);
+          blocks = card.blocks;
           assert.match(request.body, /Work & progress/);
           assert.doesNotMatch(request.body, /test@example.org/);
           return respond({ channel: 'CTEAM', ts: '123.456' });

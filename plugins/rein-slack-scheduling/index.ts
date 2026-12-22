@@ -1,7 +1,9 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-store-runtime';
+import { schedulingTurn } from '@rein-protocol/slack-trust/slack-queued-turn';
+import { ownerThread } from '@rein-protocol/slack-trust/scheduled-development';
 import { createCronIngress } from '@rein-protocol/slack-trust/cron-ingress';
-import { createPrivateScheduleAuthorizer, createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
+import { scheduleChannelFor, createPrivateScheduleAuthorizer, createSlackScheduleAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { enabledDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
 import { assertTrustedSlackRuntime } from '@rein-protocol/slack-trust/trusted-channels';
 import { gateKeys, recordGatePass } from '@rein-protocol/router-config/split-presence';
@@ -78,18 +80,26 @@ export default definePluginEntry({
     // Each gate records a pass for its dispatch only after it finished, so rein-router's fallback one step
     // below stands down for exactly the decisions this plugin made (@rein-protocol/router-config/split-presence).
     api.on('before_agent_run', async (event, ctx) => {
-      const channelId = ctx.channelContext?.chat?.id ?? ctx.chatId;
       const slack = host().channels?.slack;
+      const source = schedulingTurn(ctx, slack);
+      const channelId = source.channelContext?.chat?.id ?? source.chatId;
       if (ctx.channel === 'slack' && ctx.trigger === 'user' && /^[CG][A-Z0-9]+$/.test(channelId) &&
           slack?.channels?.['*'] && !Object.hasOwn(slack.channels, channelId) && workspaceScoped(ctx.accountId)) {
-        if (!await authorizeCreator(ctx)) return { outcome: 'block', reason: 'rein_scheduler_membership_required',
+        if (!await authorizeCreator(source)) return { outcome: 'block', reason: 'rein_scheduler_membership_required',
           message: 'Nori could not verify current membership in this Slack workspace channel.' };
       }
-      const result = cronIngress.observe(event, ctx);
+      const result = cronIngress.observe(event, source);
       // Only an account with this plugin's own workspace scope had its membership checked here.
       if (workspaceScoped(ctx.accountId)) recordGatePass('wildcard', ctx, gateKeys.wildcard(ctx));
       return result;
     }, { priority: 110, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
+    api.on('before_prompt_build', (_event, ctx) => {
+      const source = schedulingTurn(ctx, host().channels?.slack);
+      if (!scheduleChannelFor(current().trustedSlackChannels, source)?.workspaceSchedule || !ownerThread(source)) return;
+      return { prependContext: 'For reminders requested in this Slack thread use automations add with sessionTarget="isolated", ' +
+        'a time-based schedule and payload.kind="agentTurn" with a self-contained message. Omit delivery: the host binds the original thread. ' +
+        'Do not select another session or claim success without a creation receipt. A rejected request is not evidence of a membership change.' };
+    });
     api.on('agent_end', cronIngress.end);
     api.on('before_tool_call', async (event, ctx) => {
       const result = await cronIngress.beforeToolCall(event, ctx);

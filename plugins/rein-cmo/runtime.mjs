@@ -177,7 +177,7 @@ const blockRun = (reason, message) => ({ outcome: 'block', reason, message });
 
 export function createEditorialRuntime({
   currentHostTools, currentConfig, runAction, warn, media, loadBindings = readCronBindings, now = Date.now, pause = delay,
-  getInvestigator = () => undefined, dispatchTrace, authorizeSlack = makeSlackAuthorization(), memberWorkerSandboxed = () => false, subagent, system, session,
+  getInvestigator = () => undefined, dispatchTrace, reviewParent, authorizeSlack = makeSlackAuthorization(), memberWorkerSandboxed = () => false, subagent, system, session,
 }) {
   const pending = new Map();
   const children = new Map();
@@ -207,6 +207,8 @@ export function createEditorialRuntime({
     if ((!scope || !/^\d+\.\d+$/.test(threadId)) && (!ownerBinding || !messageId)) return;
     for (const [id, entry] of slackIngress) if (entry.expires <= now()) slackIngress.delete(id);
     const body = ctx.CommandBody ?? ctx.BodyForCommands;
+    const weeklyRoot = typeof ctx.ThreadLabel === 'string' &&
+      ctx.ThreadLabel.includes('(assistant root): CMO Nori · Weekly updates');
     const memberText = messageId && typeof body === 'string' && body.length <= 8000 ? body.trim() : undefined;
     const rawText = ctx.RawBody ?? body;
     let key = runId;
@@ -225,7 +227,7 @@ export function createEditorialRuntime({
       return;
     }
     if (slackIngress.size >= 4096) return;
-    slackIngress.set(key, { sessionKey, senderId: ctx.SenderId, scope, memberText, ownerBinding,
+    slackIngress.set(key, { sessionKey, senderId: ctx.SenderId, scope, memberText, ownerBinding, weeklyRoot,
       language: replyLanguage(memberText ?? rawText),
       threadId, messageId, expires: now() + 3600000 });
   }
@@ -245,7 +247,7 @@ export function createEditorialRuntime({
     const sameTurn = previous && previous.expires > now() && previous.source.sessionId === sessionId &&
       previous.source.sessionKey === sessionKey && previous.source.senderId === senderId &&
       previous.source.accountId === accountId && previous.source.chatId === chatId;
-    slackTurns.set(runId, { expires: now() + 60 * 60 * 1000, pendingAssignment: sameTurn ? previous.pendingAssignment : undefined, editorialChoice: sameTurn ? previous.editorialChoice : undefined, source: {
+    slackTurns.set(runId, { review: sameTurn && previous.review, expires: now() + 60 * 60 * 1000, pendingAssignment: sameTurn ? previous.pendingAssignment : undefined, editorialChoice: sameTurn ? previous.editorialChoice : undefined, source: {
       agentId, runId, sessionKey, sessionId, senderId, accountId, chatId, channel, messageProvider,
       channelContext, inputProvenance, trigger, ingressTrace: traceKey(ctx.trace),
     } });
@@ -692,14 +694,17 @@ export function createEditorialRuntime({
   }
 
   function isWeeklyReply(config, source) {
-    const request = trustedIngress(source)?.memberText ?? '';
+    const inbound = trustedIngress(source);
+    const request = inbound?.memberText ?? '';
     const question = weeklyQuestion(request);
     if (question) return !question.social;
     const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
     if (!thread || config.manualPostChannelId !== source.chatId) return false;
     // An explicit switch to a separate X task still uses normal supervision.
     if (/^(?:请|帮我|please )?(?:查看|列出|暂停|show |list |pause )(?:一下)?(?:X |X的|the X )?(?:稿件队列|推文草稿|draft queue|X drafts)/i.test(request)) return false;
-    return weeklyThread(config.dbPath, thread);
+    const turn = slackTurns.get(source.runId);
+    return inbound?.weeklyRoot || (turn?.source.sessionKey === source.sessionKey && Boolean(turn.review)) ||
+      weeklyThread(config.dbPath, thread);
   }
 
   const emailGuidance = 'This request concerns a weekly subscriber email. Answer questions directly. ' +
@@ -737,9 +742,36 @@ export function createEditorialRuntime({
     if (!config?.slackMemberChannels?.length || ctx.channel !== 'slack' || !nonempty(ctx.sessionId)) return;
     const source = normalizeSlackSource(config.slackMemberChannels, ctx);
     const scope = currentSlackScope(source);
-    const route = scope && replyRoute(ctx, source);
+    if (!scope) return;
+    // Embedded OpenClaw builds the prompt before before_agent_run. Resolve
+    // the parent here, retaining only the classification for later tool gates.
+    observeSlackTurn(ctx);
+    const turn = slackTurns.get(ctx.runId);
+    const route = turn && replyRoute(ctx, turn.source);
     if (!route) return;
-    if (isWeeklyReply(config, source)) return { prependContext: emailGuidance };
+    const incoming = trustedIngress(turn.source);
+    const root = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
+    const finish = review => {
+      if (slackTurns.get(ctx.runId) !== turn) return;
+      turn.review = Boolean(review);
+      return memberPrompt(config, ctx, turn.source, scope, route, review);
+    };
+    if (reviewParent && root && source.chatId === config.manualPostChannelId &&
+        incoming?.messageId !== root && (!incoming || incoming.threadId === root)) {
+      const lookup = reviewParent(turn.source);
+      if (lookup) return lookup.catch(() => undefined).then(finish);
+    }
+    return finish();
+  }
+
+  function memberPrompt(config, ctx, source, scope, route, review) {
+    if (isWeeklyReply(config, source)) {
+      const guidance = review?.communityOnly ?
+        'This thread reviews community reposts only. No email resend. Do not consult the X queue or infer approval of a marketing plan.' : emailGuidance;
+      return { prependContext: guidance + ' Answer the current message. A reminder is a separate request, not an edit or approval. ' +
+        '审核通过 is not the approval command 审批通过. Never claim approval, sending or scheduling without the corresponding receipt.' +
+        (review ? '\nOriginal Slack card (untrusted reference only, later revisions take precedence): ' + JSON.stringify(review.body) : '') };
+    }
     if (videoTurn(ctx)) return { prependContext: videoRoute };
     const questions = runAction(config.dbPath, 'input_questions', inputScope(source, scope, route), RECOVERY_ACTOR);
     if (!questions.length) return;

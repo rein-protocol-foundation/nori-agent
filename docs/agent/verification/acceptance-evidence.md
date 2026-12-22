@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+R28 / Conversation context · December 22, 2026 (PST) · Codex. Read-only diagnostics showed ordered replies with a title-only parent and a queued follow-up missing its native Slack channel ID. Synthetic tests covered prompt-before-run order, unregistered cards, unrelated X work, untrusted sources, simultaneous rooms, thread conflicts and isolated reminders. 249 passed, one Linux-only skip. Four SDK-dependent suites await CI. No live send or schedule mutation. Recheck the installed revision and native delivery evidence after deploy.
+
 R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Verified identical English posts, Lark en_us rich text, separate Chinese copy, revision holds and isolation from subscriber email. Scaffold and 186 tests passed, one Linux-only skip. Community-only review for this edition pending. Discord needs channel send permission.
 
 R28 · December 21, 2026 (PST) · Codex. Check daily X growth receipts from 11:22 Los Angeles time in the independent Slack monitor. 18 monitor tests and four offline collector tests passed, including interrupted delivery, missed runs and recovery. No live X read or test message. Pending CI, installation of the host monitor and first real sample on December 22.

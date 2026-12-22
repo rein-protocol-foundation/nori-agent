@@ -61,7 +61,13 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
       await bot();
       await checkChannel();
       const blocks = lines.map(text => ({ type: 'section', text: { type: 'plain_text', emoji: false, text } }));
-      const card = await api('chat.postMessage', { channel, blocks, text: 'CMO Nori · Weekly updates · 待管理员审核',
+      // Native thread history uses text, not the Slack Block Kit rendering.
+      // Keep the review topic and community copy; omit the evidence appendix.
+      const context = [lines[0].split('\n')[0], '指定管理员请按卡片说明单独回复「审批通过」或「拒绝发送」。',
+        ...lines.slice(-3, -1).filter(line => /^(?:三端共用英文稿 · |WeChat · 手动转发\n)/.test(line)),
+        lines.at(-1)];
+      const card = await api('chat.postMessage', { channel, blocks, mrkdwn: false,
+        text: ['CMO Nori · Weekly updates · 待管理员审核', ...context].join('\n').slice(0, 3900),
         unfurl_links: false, unfurl_media: false });
       if (card.channel !== channel || !/^\d+\.\d+$/.test(card.ts)) throw Error('weekly_slack_card_missing');
       return card.ts;

@@ -61,6 +61,12 @@ export function scheduleInThread({ job, source, action, current, worker }) {
   if (action === 'update' && (!current || current.owner?.agentId !== source.agentId ||
       current.owner.accountId !== source.accountId || current.owner.sessionKey !== source.sessionKey))
     fail('This automation belongs to another thread.');
+  // Native models sometimes request "current" for a one-off reminder.
+  // Keep the current thread as the destination, never as the execution context.
+  if (action === 'add' && !worker && job.sessionTarget === 'current' && job.schedule?.kind === 'at' &&
+      job.payload?.kind === 'agentTurn' && !job.payload.toolsAllow && !job.delivery) {
+    job = { ...job, sessionTarget: 'isolated' };
+  }
   const supported = ['name','description','displayName','enabled','deleteAfterRun','schedule','sessionTarget','payload','delivery','wakeMode','agentId'];
   if (Object.keys(job).some(key => !supported.includes(key)) ||
       (Object.hasOwn(job, 'sessionTarget') && job.sessionTarget !== 'isolated') ||

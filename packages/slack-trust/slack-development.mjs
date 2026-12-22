@@ -24,7 +24,10 @@ export function developmentChannelFor(config, ctx) {
 }
 
 export function scheduleChannelFor(channels, ctx) {
-  return slackChannelFor(channels, ctx, true);
+  const selected = slackChannelFor(channels, ctx, true);
+  const chat = ctx?.channelContext?.chat;
+  if ([chat?.workspaceId, chat?.teamId].some(id => id !== undefined && id !== selected?.workspaceId)) return null;
+  return selected;
 }
 
 export function createSlackDevelopmentAuthorizer(options) {

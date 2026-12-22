@@ -1,6 +1,6 @@
 import { marketingStatus, statusTopics, weeklyQuestion } from './marketing-status.mjs';
 import { deliveryQuestion } from './weekly-updates.mjs';
-import { asksForOrigin, reportAnswers, reportOrigin, weeklyThread } from './report-threads.mjs';
+import { asksForOrigin, reportAnswers, reportOrigin, readReviewParent, weeklyThread } from './report-threads.mjs';
 import { randomUUID } from 'node:crypto';
 import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
@@ -147,6 +147,20 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
       chatId: scope.channelId, trigger: 'user', senderId: owner, sessionKey, runId: randomUUID() });
     return ok && JSON.stringify(destination()) === JSON.stringify(dest);
   }
+  function reviewParent(source) {
+    const dest = destination();
+    if (!dest || source.senderId !== dest.owner || source.accountId !== dest.scope.accountId ||
+        source.agentId !== dest.scope.agentId || source.chatId !== dest.scope.channelId) return;
+    const prefix = 'agent:' + source.agentId + ':slack:channel:' + source.chatId.toLowerCase() + ':thread:';
+    const thread = source.sessionKey?.startsWith(prefix) && source.sessionKey.slice(prefix.length);
+    if (!thread || !/^\d+\.\d+$/.test(thread)) return;
+    return lookupParent(dest, source.sessionKey, thread);
+  }
+  async function lookupParent(dest, sessionKey, thread) {
+    if (!await allowed(dest, sessionKey)) return;
+    const parent = await readReviewParent(dest.scope, thread, fetchImpl);
+    if (JSON.stringify(destination()) === JSON.stringify(dest)) return parent;
+  }
   async function deliver() {
     const dest = destination();
     if (!dest) return;
@@ -173,6 +187,14 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const thread = ctx.sessionKey?.startsWith(prefix) && ctx.sessionKey.slice(prefix.length);
     if (!root && !/^\d+\.\d+$/.test(thread)) return;
     const input = event.content.trim().replace(/^<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '');
+    if (thread && /^审核通过[。！!]?$/.test(input)) {
+      // Do not reinterpret a near miss as authorization, including on cards
+      // produced outside the weekly mail ledger.
+      const parent = await reviewParent({ senderId: ctx.senderId, accountId: ctx.accountId,
+        agentId: scope.agentId, chatId: scope.channelId, sessionKey: ctx.sessionKey })?.catch(() => undefined);
+      if (parent) return { handled: true, text: (parent.communityOnly ? '这是周报社区补发审批，不会重发邮件。' : '这是周报审批。') +
+        '「审核通过」不是卡片指定的「审批通过」，不能据此确认已经发布。请先核对最新审批卡是否仍有效。' };
+    }
     const query = weeklyQuestion(input);
     const topics = asksForOrigin(input) ? [] : statusTopics(input, query);
     if (topics.length || (thread && deliveryQuestion(input))) {
@@ -217,7 +239,7 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
   function weeklyDispatch(event, context) {
     return answerWeeklyStatus(event, context, { destination, allowed, now });
   }
-  return { deliver, beforeDispatch, route, weeklyDispatch };
+  return { deliver, beforeDispatch, route, weeklyDispatch, reviewParent };
 }
 
 // Run after Slack participation and membership guards. Use the host dispatcher

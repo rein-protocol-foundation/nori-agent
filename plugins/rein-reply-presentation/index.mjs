@@ -1,3 +1,4 @@
+import { createTurnContext } from './turn-context.mjs';
 import { normalizeReplyMarkdown } from '@rein-protocol/reply-presentation/markdown';
 import { createCompletionCheckAnswers } from './completion-check-answer.mjs';
 
@@ -9,13 +10,16 @@ export default {
   register(api) {
     // Opt-in per channel. Reading the run's messages needs hooks.allowConversationAccess.
     const keep = api.pluginConfig?.keepAnswerAfterCompletionCheck?.channels ?? [];
-    if (keep.length) {
-      const answers = createCompletionCheckAnswers({ channels: keep, logger: api.logger });
-      api.on('before_agent_finalize', answers.beforeAgentFinalize);
-      api.on('reply_payload_sending', answers.replyPayloadSending);
-    }
+    const answers = keep.length ? createCompletionCheckAnswers({ channels: keep, logger: api.logger }) : undefined;
+    if (answers) api.on('before_agent_finalize', answers.beforeAgentFinalize);
     const channels = api.config.channels ?? {};
-    if (!Array.from(surfaces).some(id => channels[id] && channels[id].enabled !== false)) return;
+    const active = Array.from(surfaces).some(id => channels[id] && channels[id].enabled !== false);
+    const turns = active && api.config.plugins?.entries?.['rein-reply-presentation']?.hooks?.allowConversationAccess === true
+      ? createTurnContext(api.logger) : undefined;
+    if (turns) api.on('before_prompt_build', turns.beforePromptBuild);
+    if (turns || answers) api.on('reply_payload_sending', (event, ctx) =>
+      turns?.replyPayloadSending(event, ctx) ?? answers?.replyPayloadSending(event, ctx), { priority: 1000 });
+    if (!active) return;
     // All three native adapters declare messageSendingHooks. This includes
     // durable/tool sends without an originating reply dispatcher. Higher
     // priority lets existing destination-specific formatters own their message.

@@ -26,3 +26,13 @@ export function normalizeQueuedSlackChat(ctx, channelIds = []) {
   const channelId = canonicalQueuedSlackChannel(ctx, channelIds);
   return channelId ? { ...ctx, chatId: channelId } : ctx;
 }
+
+// For the scheduler's workspace wildcard only. Reconstruct the native ID from
+// the exact host pair, never from an argument supplied by the user or model.
+// This is a candidate for live workspace and membership checks, not a grant.
+export function schedulingTurn(ctx, slack) {
+  if (!ctx || typeof ctx.chatId !== 'string') return ctx;
+  const candidate = ctx.chatId.split(':', 1)[0].toUpperCase();
+  if (!slack?.channels?.['*'] && !Object.hasOwn(slack?.channels ?? {}, candidate)) return ctx;
+  return normalizeQueuedSlackChat(ctx, [candidate]);
+}
