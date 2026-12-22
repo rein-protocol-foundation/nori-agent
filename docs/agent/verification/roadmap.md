@@ -2,7 +2,7 @@
 
 R28 · December 21, 2026 (PST) · Codex. Added an optional paired search trial for actual discovery queries. Pending hosted checks and rollout.
 
-R28 / Slack weekly email status · December 21, 2026 (PST) · Codex. Routed delivery questions before social supervision and restricted aggregate receipts to the verified private marketing owner. Scaffold passed. 189 local tests passed with one Linux-only skip. Reproduced both review findings and verified routing for newsletter promotions on X and unsupported dates, including in approval threads. All 38 synthetic channel and thread replays passed. Local Slack participation tests require the OpenClaw SDK, unavailable in this checkout. Pending native CI and production verification with captured replies. No live test posts or mail.
+R28 / Slack weekly email status · December 21, 2026 (PST) · Codex. Routed delivery questions before social supervision and restricted aggregate receipts to the verified private marketing owner. Scaffold passed. After integrating video planning from main, 191 local tests passed with one Linux-only skip. Reproduced both review findings and verified routing for newsletter promotions on X and unsupported dates, including in approval threads. All 38 synthetic channel and thread replays passed. Local Slack participation tests require the OpenClaw SDK, unavailable in this checkout. Pending native CI and production verification with captured replies. No live test posts or mail.
 
 R28 · December 21, 2026 (PST) · Codex. Owner authorized the isolated growth timer only. One self-account GET per Los Angeles date, fail closed on interruption or incomplete response. Model jobs read stored counts. Scaffold and 149 tests passed, one Linux-only skip. Installed CLI with synthetic data and network disabled passed after correcting the test working directory. Pending native CI, operator installation and the first scheduled observation. No live X test.
 
@@ -754,3 +754,5 @@ Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and
 NORI-AI-NEWS · 2026-12-20 PST · Codex. Lark pre-dispatch upload recovery implemented. Scheduled acceptance remains open.
 
 NORI-AI-NEWS · 2026-12-21 PST · Codex. Nori now recognizes direct plugin receipts for Lark posters. Four authorized images recovered. Check the next scheduled edition.
+
+2026-12-21 PST · Codex · R28 · Video planning now has an isolated Monday/Friday planning and review option. Slack acceptance pending.
