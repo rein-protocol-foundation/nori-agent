@@ -1459,6 +1459,23 @@ test('weekly review thread keeps the subscriber draft through attempted social l
     sessionKey: source.sessionKey, runId: source.runId, payload: { text: 'Hi everyone, welcome!' } }, source), undefined);
 });
 
+test('a promotional post question in a weekly approval thread can still inspect social drafts', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const { hooks, tools } = register(hostConfig(settings));
+  const { source, context } = memberContexts();
+  source.sessionKey += ':thread:123.456';
+  context.sessionKey = source.sessionKey;
+  withStore(settings.dbPath, false, db => db.exec("CREATE TABLE weekly_reviews(ts TEXT); INSERT INTO weekly_reviews VALUES ('123.456')"));
+  await hooks.get('reply_dispatch')({ runId: source.runId, sessionKey: source.sessionKey,
+    ctx: { Provider: 'slack', Surface: 'slack', GroupSpace: memberChannel.workspaceId, InboundEventKind: 'user_request',
+      AccountId: source.accountId, NativeChannelId: source.chatId, SenderId: source.senderId, MessageSid: '123.789',
+      MessageThreadId: '123.456', CommandBody: 'Has the weekly newsletter post on X gone out?' } });
+  await hooks.get('before_agent_run')({}, source);
+  const queue = tools.get(SUPERVISOR_TOOL).create(context);
+  assert.ok((await queue.execute('read', { action: 'status', section: 'drafts' })).details);
+});
+
 test('Slack newsletter status dispatch precedes X in new topics, threads and non-CMO channels', async t => {
   const slack = slackFixtures(t);
   const settings = { ...fixture(t), manualPostChannelId: memberChannel.channelId, slackMemberChannels: [memberChannel] };
@@ -1517,6 +1534,7 @@ test('Slack newsletter status dispatch precedes X in new topics, threads and non
   assert.match(answers.at(-1), /私有营销频道/);
   const sent = answers.length;
   for (const CommandBody of ['Weekly update 的 X 帖子发出去了吗？', '发一条 Weekly update 推文', '现在有哪些稿子等我看？',
+    'Has the weekly newsletter post on X gone out?', '周报邮件的 X 宣传推文发出去了吗？',
     '重写这周的周报', '审批通过', 'Did the weekly update tweet go out?', 'please send the weekly update']) {
     assert.equal(await dispatch({ CommandBody }), undefined);
   }

@@ -4,6 +4,8 @@ import { previousWeek } from './weekly-updates.mjs';
 const newsletter = /weekly[\s-]*updates?\b|weekly[\s-]*(?:newsletter|email)\b|rein weekly\b|周报|周邮件|每周更新|每周通讯|周更邮件/iu;
 const social = /(?:^|[^a-z0-9])(?:x|twitter|tweets?|posts?)\b|推文|推特|发帖|帖子|社媒|运营复盘/i;
 const email = /邮件|邮箱|订阅|通讯|\b(?:e-?mail|newsletter|subscribers?)\b/i;
+const socialPost = /\b(?:tweets?|posts?|on (?:x|twitter))\b|推文|发帖|帖子|社媒|发到\s*(?:X\b|推特)/i;
+const unsupportedDate = /上上周|上个月|下周|\d+月|\d{4}年|\b\d{4}\b|\d{1,4}[./-]\d{1,2}|#\d+|next week|last month|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?!\s+(?:i|we|you)\b)|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
 const question = /[?？吗呢么没]|是否|进度|状态|回执|送达率|多少|几封|何时|什么时候|\b(?:did|has|have|was|were|is|when|how many|status|receipts?)\b/i;
 const delivery = /发(?:出|过|送|完|了|没|给|到)|寄出|收到|投递|送达|退信|回执|群发|发放|发信|状态|\b(?:sen[dt]|sending|go out|went out|gone out|deliver(?:ed|y)?|mailed|receipts?|status)\b/i;
 
@@ -11,9 +13,11 @@ export function weeklyQuestion(input) {
   if (typeof input !== 'string') return;
   const text = input.normalize('NFKC').replace(/^\s*<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '').trim();
   if (!newsletter.test(text) || !delivery.test(text) || !question.test(text) ||
-      (social.test(text) && !email.test(text)) || /^(?:[!/]|>|\x60)|\n|帮我写|改写|重写|起草|翻译|请发送|帮我发|能否发|可以发|\b(?:rewrite|translate|draft a|(?:can|could|would) you send)\b/i.test(text)) return;
+      /^(?:[!/]|>|\x60)|\n|帮我写|改写|重写|起草|翻译|请发送|帮我发|能否发|可以发|\b(?:rewrite|translate|draft a|(?:can|could|would) you send)\b/i.test(text)) return;
+  if (socialPost.test(text)) return { social: true };
+  if (social.test(text) && !email.test(text)) return;
   return { current: /这周|本周|这星期|this week/i.test(text), zh: /\p{Script=Han}/u.test(text), previous: /上周|上星期|last week/i.test(text),
-    historical: /上上周|上个月|下周|\d+月|\d{4}-\d|#\d+|next week|last month/i.test(text) };
+    historical: unsupportedDate.test(text) };
 }
 
 const hasTable = (db, name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
@@ -77,7 +81,7 @@ export async function answerWeeklyStatus(event, context, { destination, allowed,
       event.isTailDispatch || event.sendPolicy !== 'allow' || event.suppressUserDelivery || event.shouldRouteToOriginating ||
       context?.abortSignal?.aborted || !context?.dispatcher) return;
   const query = weeklyQuestion(ctx.CommandBody || ctx.BodyForCommands || ctx.RawBody);
-  if (!query) return;
+  if (!query || query.social) return;
   const dest = destination();
   const scope = dest?.scope;
   let text = query.zh ? '周报邮件的发送记录仅供授权人员在私有营销频道核对。我在这里不能确认是否已发送。' :

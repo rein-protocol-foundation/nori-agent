@@ -522,6 +522,10 @@ test('Slack send questions use this mailing week, never X activity or approval a
   assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', query), /无法确认/);
   assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', weeklyQuestion('上周的周报发了吗')), /已经发出/);
   assert.match(weeklyStatus(dbPath, at, weeklyQuestion('Weekly Update #7 发了吗？')), /不能按/);
+  for (const date of ['November 30', 'Nov. 30th', '30 May', 'Sept 5', '11/30/2026', '2026-11-30']) {
+    const dated = weeklyQuestion(`Was the ${date} weekly update sent?`);
+    assert.match(weeklyStatus(dbPath, at, dated, '123.456'), /can’t verify that edition/);
+  }
   const later = '2026-03-23T16:00:00Z';
   assert.match(weeklyStatus(dbPath, later, weeklyQuestion('这期周报发了吗？'), '123.456'), /已经发出/);
   assert.match(weeklyStatus(dbPath, later, query, '123.456'), /无法确认/);

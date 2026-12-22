@@ -691,7 +691,8 @@ export function createEditorialRuntime({
 
   function isWeeklyReply(config, source) {
     const request = trustedIngress(source)?.memberText ?? '';
-    if (weeklyQuestion(request)) return true;
+    const question = weeklyQuestion(request);
+    if (question) return !question.social;
     const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
     if (!thread || config.manualPostChannelId !== source.chatId) return false;
     // An explicit switch to a separate X task still uses normal supervision.
