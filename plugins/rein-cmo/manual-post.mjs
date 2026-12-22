@@ -1,4 +1,6 @@
-import { asksForOrigin, reportAnswers, reportOrigin } from './report-threads.mjs';
+import { marketingStatus, statusTopics } from './marketing-status.mjs';
+import { deliveryQuestion } from './weekly-updates.mjs';
+import { asksForOrigin, reportAnswers, reportOrigin, weeklyThread } from './report-threads.mjs';
 import { randomUUID } from 'node:crypto';
 import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
@@ -165,11 +167,27 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const dest = destination();
     if (!dest || ctx.senderId !== dest.owner || ctx.accountId !== dest.scope.accountId) return;
     const { scope, path, route } = dest;
-    const prefix = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase() + ':thread:';
-    if (!ctx.sessionKey?.startsWith(prefix)) return;
-    const thread = ctx.sessionKey.slice(prefix.length);
-    if (!/^\d+\.\d+$/.test(thread)) return;
-    const input = event.content.trim().replace(/^<@U[A-Z0-9]+>\s+/, '');
+    const channel = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase();
+    const prefix = channel + ':thread:';
+    const root = ctx.sessionKey === channel;
+    const thread = ctx.sessionKey?.startsWith(prefix) && ctx.sessionKey.slice(prefix.length);
+    if (!root && !/^\d+\.\d+$/.test(thread)) return;
+    const input = event.content.trim().replace(/^<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '');
+    const topics = asksForOrigin(input) ? [] : statusTopics(input);
+    if (topics.length || (thread && deliveryQuestion(input))) {
+      try {
+        requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
+        if (!topics.length) {
+          if (!weeklyThread(path, thread)) return;
+          topics.push('history');
+        }
+        return { handled: true, text: marketingStatus(path, topics, now()) };
+      } catch {
+        // Never fall through to an unrelated model-generated queue answer.
+        return { handled: true, text: '暂时无法核实这次查询，请稍后再试。' };
+      }
+    }
+    if (root) return;
     const actor = 'slack:' + scope.workspaceId + ':' + dest.owner;
     const postId = receipt.exec(input.replace(/^<([^<>]+)>$/, '$1'))?.[1];
     if (asksForOrigin(input)) {

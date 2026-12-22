@@ -1,4 +1,4 @@
-import { communityCopy } from '../../plugins/rein-cmo/weekly-updates.mjs';
+import { communityCopy, deliveryQuestion } from '../../plugins/rein-cmo/weekly-updates.mjs';
 import { audit, requireValue } from '../../plugins/rein-cmo/state.mjs';
 
 // Accept a complete English letter, never the bot's surrounding chat or a quoted proposal.
@@ -69,7 +69,7 @@ export function persistEdit(db, record, proposal, now) {
 
 // Authorization must be a standalone human message. Do not interpret quoted
 // blocks, edits, file captions, command examples or a bot's paraphrase.
-function replyAction(message) {
+function plainReply(message, allowMention = false) {
   if (message.edited || message.subtype || message.files?.length || message.attachments?.length ||
       message.app_id || message.bot_profile || typeof message.text !== 'string') return;
   const text = message.text.trim();
@@ -78,9 +78,14 @@ function replyAction(message) {
     const section = block.elements?.[0];
     if (message.blocks.length !== 1 || block.type !== 'rich_text' || block.elements?.length !== 1 ||
         section?.type !== 'rich_text_section' || !section.elements?.length ||
-        !section.elements.every(e => e.type === 'text' && !e.style?.code && !e.style?.strike) ||
-        section.elements.map(e => e.text).join('').trim() !== text) return;
+        !section.elements.every(e => (e.type === 'text' || (allowMention && e.type === 'user')) && !e.style?.code && !e.style?.strike) ||
+        section.elements.map(e => e.type === 'user' ? '<@' + e.user_id + '>' : e.text).join('').trim() !== text) return;
   }
+  return text;
+}
+
+function replyAction(message) {
+  const text = plainReply(message);
   if (/^(审批通过|批准发送)[。！!]?$/.test(text)) return 'approved';
   if (/^(拒绝发送|审批不通过)[。！!]?$/.test(text)) return 'rejected';
 }
@@ -110,6 +115,7 @@ export async function readProposal(api, roots, user, approver, actions = []) {
           Number(message.ts) > last, 'weekly_thread_unavailable');
         last = Number(message.ts);
         if (message.user === approver && !message.bot_id) {
+          if (deliveryQuestion(plainReply(message, true))) continue;
           const decision = replyAction(message);
           if (decision) {
             actions.push({ thread: ts, draft: proposal ? proposal.reply : ts, ts: message.ts, decision });
