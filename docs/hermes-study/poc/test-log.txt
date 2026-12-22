@@ -1,0 +1,73 @@
+2026-12-13 PST | synthetic study | final runs, selected lines
+---- c2
+🔧 Routed deferred tool 'implement_fixture' through 'tool_call'
+wire /v1/responses False
+wire /v1/responses True
+codex exited 0 0.69 verified True
+codex 1.48 codex verified {'codex': True} 3
+🔧 Routed deferred tool 'implement_fixture' through 'tool_call'
+wire /v1/messages False
+wire /v1/messages False
+wire /v1/messages True
+claude exited 0 0.79 verified True
+claude 0.95 claude verified {'codex': True, 'claude': True} 5
+---- base4
+codex 6.41 0 3 True True
+claude 6.33 0 2 True True
+---- probe
+Hook 'pre_gateway_dispatch' callback inbound (plugin 'study') raised: synthetic membership outage (hook provides: event, gateway, session_store, telemetry_schema_version; identical failures are logged at DEBUG from now on)
+guard deny/allow OK
+clean-exit classification OK x3
+format OK
+allow continued
+deny dropped
+fault continued
+TS proof grant and 4 denials OK
+---- res2
+parallel markers + progress + non-destructive wait timeout OK
+deadline kill exited -15
+3 environment blocks OK
+unexpected termination -9
+wire /v1/responses False
+wire /v1/responses True
+codex exited 0 0.68 verified True
+fresh delegation passed
+adopted 1 running
+post-exit {'status': 'not_found', 'error': 'No process with ID proc_REDACTED'} receipt True
+---- parallel
+wire /v1/responses False
+wire /v1/responses True
+wire /v1/messages False
+wire /v1/messages False
+wire /v1/messages True
+codex exited 0 0.81 verified True
+claude exited 0 0.84 verified True
+both independent Git trees verified
+---- drop
+🔁 Transient APIConnectionError on custom — rebuilt client, waiting 4s before one last primary attempt.
+requests 2 recovered True
+---- ntest4
+ℹ tests 186
+ℹ suites 0
+ℹ pass 186
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1107.946125
+---- htest
+127 passed, 19 skipped, 1 warning in 22.36s
+---- stest
+19 passed in 1.57s
+---- itest
+35 passed in 0.38s
+---- chaos
+23 skipped in 0.03s
+
+---- earlier negative controls (selected lines, synthetic)
+No such tool available: Write
+claude exited 0 0.75 verified False
+claude exited 1 0.78 verified False
+claude 0.94 claude verified {'codex': True, 'claude': False} 5
+adopted 0 not_found
+post-exit [process ID omitted] receipt False
