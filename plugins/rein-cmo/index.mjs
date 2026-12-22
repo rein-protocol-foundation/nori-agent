@@ -5,7 +5,8 @@ import { manualPosts } from './manual-post.mjs';
 import { delegateText, supervisionText } from './member-results.mjs';
 import { renderCodexImage, renderImage } from './images.mjs';
 import { REPLY_REVIEW_MODEL, reviewerId, reviewReply } from './reply-review.mjs';
-import { cmoSearch } from './search.mjs';
+import { privateWork, workSchema, workDescription } from './private-work.mjs';
+import { cmoSearch, firecrawl } from './search.mjs';
 import { communityKeys, communityLimit } from './weekly-updates.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
@@ -110,6 +111,12 @@ function toolRegistration({ name, label, description, select }) {
           ctx.assertInvocationCurrent();
           const { action, ...args } = params ?? {};
           if (!Object.hasOwn(actions, action)) throw new Error('Invalid CMO editorial action.');
+          if (action === 'work') {
+            if (!capability.work || Object.keys(args).length !== 1 || !args.work) throw Error('Supply only a private work request.');
+            const result = await capability.work(ctx, args.work, signal);
+            onAction(ctx, action, result);
+            return result;
+          }
           const { properties, required } = actions[action];
           if ((['correct_draft', 'update_draft'].includes(action) && !['body', 'title', 'posts'].some(key => Object.hasOwn(args, key))) ||
               Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
@@ -335,35 +342,51 @@ export default {
         return draft;
       }
     }
+    const work = privateWork({
+      authorize: runtime.workCaller,
+      search: async (query, signal, assertCurrent) => {
+        const host = currentHostConfig();
+        if (host.tools?.web?.search?.enabled === false ||
+            !host.agents?.entries?.[CMO_ID]?.tools?.allow?.includes(SEARCH_TOOL)) throw Error();
+        return (await firecrawl(host, params => api.runtime.webSearch.search(params),
+          { query, count: 5 }, signal, assertCurrent)).result;
+      },
+      complete: runtime.analyze,
+    });
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
-      description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
+      description: 'For private member assignments only, use action=work if listed. ' + workDescription + ' For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
         ? { ...(runtime.weeklyRun(ctx) ? {
             actions: { save_weekly_update: editorialActions.save_weekly_update },
             required: editorialActions.save_weekly_update.required,
             description: 'Save the Foundation email and community drafts once with items and gaps. The receipt is final. Return NO_REPLY immediately.',
-          } : { actions: editorialActions }), illustrate, reviewReply: reviewEdition,
+          } : ctx.sessionKey?.startsWith('agent:cmo-nori:subagent:') && currentConfig()?.manualPostChannelId
+            ? { actions: { ...editorialActions, work: { properties: { work: workSchema }, required: ['work'] } }, work }
+            : { actions: editorialActions }), illustrate, reviewReply: reviewEdition,
           authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
     }), { names: [EDITORIAL_TOOL], optional: true });
     api.registerTool({
       contextVersion: 2,
       create(ctx) {
-        if (!runtime.slackSupervisorCandidate(ctx)) return null;
+        const scope = runtime.slackSupervisorCandidate(ctx);
+        if (!scope) return null;
+        const marketing = scope.channelId === currentConfig()?.manualPostChannelId;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'For 视频运营, video planning, reminders and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: (marketing ? workDescription + ' Call with work alone. ' : '') + 'For actual reminders call automations directly. For 视频运营, video planning and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
-            oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],
-            properties: { supplement: { type: 'string', minLength: 1, maxLength: 8000 },
+            oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }, ...(marketing ? [{ required: ['work'] }] : [])],
+            properties: { ...(marketing ? { work: workSchema } : {}), supplement: { type: 'string', minLength: 1, maxLength: 8000 },
               question: { type: 'string', minLength: 1, maxLength: 800 },
               draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For three standalone posts use 3. One thread or article counts as 1. For a bio and a pinned post with alternatives use 2.' },
               task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new bio, post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
           },
-          async execute(_toolCallId, params) {
+          async execute(_toolCallId, params, signal) {
+            if (marketing && params?.work && Object.keys(params).length === 1) return work(ctx, params.work, signal);
             if (params?.supplement !== undefined) {
               if (Object.keys(params).some(key => !['supplement', 'question'].includes(key)) ||
                   typeof params.supplement !== 'string' || (params.question !== undefined &&

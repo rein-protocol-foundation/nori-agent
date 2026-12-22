@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+R28 · December 22, 2026 (PST) · Codex. Verified private marketing member and delegated-worker file scope, credential rejection, revocation, restricted subagents and scheduling. An isolated OCI probe used the pinned scheduler SDK without writing a job. A transient service ran offline Python and the installed Codex ACP client with simulated model responses. No external message or paid inference. Pending native CI and live thread acceptance.
+
 R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Verified identical English posts, Lark en_us rich text, separate Chinese copy, revision holds and isolation from subscriber email. Scaffold and 186 tests passed, one Linux-only skip. Community-only review for this edition pending. Discord needs channel send permission.
 
 R28 · December 21, 2026 (PST) · Codex. Check daily X growth receipts from 11:22 Los Angeles time in the independent Slack monitor. 18 monitor tests and four offline collector tests passed, including interrupted delivery, missed runs and recovery. No live X read or test message. Pending CI, installation of the host monitor and first real sample on December 22.

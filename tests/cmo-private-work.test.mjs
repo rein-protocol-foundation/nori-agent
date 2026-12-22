@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { privateWork, sensitive } from '../plugins/rein-cmo/private-work.mjs';
+import { modelRequest, sandboxArgs } from '../plugins/rein-cmo/work-sandbox.mjs';
+
+test('private scratch only accepts validated files and never commits after revocation', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'private-work-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let granted = true;
+  const execute = privateWork({
+    authorize: async () => granted && { dbPath: join(dir, 'test.db'), scope: ['mock'] },
+    sandbox: async ({ action, files, task }) => {
+      if (action === 'acp') assert.deepEqual(files.map(f => f.name), ['a']);
+      if (task === 'revoke') granted = false;
+      if (task === 'unsafe') return { files: [{ name: '../auth.json', text: 'x' }], output: '' };
+      if (task === 'leak') return { files: [], output: 'secretKey=0123456789abcdef' };
+      return { files: [{ name: 'a', text: task }], output: 'OK' };
+    },
+  });
+  const run = async params => (await execute({ assertInvocationCurrent() {} }, params)).details;
+  for (const name of ['a', 'b']) await run({ action: 'write', name, text: 'before' });
+  await run({ action: 'acp', task: 'after', inputs: ['a'] });
+  for (const task of ['unsafe', 'leak', 'revoke']) await assert.rejects(run({ action: 'python', task }));
+  granted = true;
+  assert.equal((await run({ action: 'read', name: 'a' })).text, 'after');
+  assert.equal((await run({ action: 'read', name: 'b' })).text, 'before');
+});
+
+test('sandbox has no home mount or inherited environment and model relay rejects hosted tools', () => {
+  const args = sandboxArgs(false);
+  for (const flag of ['--unshare-all', '--disable-userns', '--clearenv', '--die-with-parent']) assert.ok(args.includes(flag));
+  assert.ok(!args.includes('/acp/node_modules'));
+  assert.ok(sandboxArgs(true).every(a => !/auth.json|sudo|\/home\//.test(a)));
+  const request = { model: 'gpt-6.2-astra', stream: true, input: [{ type: 'additional_tools',
+    tools: [{ type: 'namespace', tools: [{ type: 'function' }] }] }], previous_response_id: 'unrelated' };
+  assert.equal(modelRequest(request).previous_response_id, undefined);
+  for (const override of [{ tools: [{ type: 'web_search' }] }, { model: 'other' },
+    { input: [{ type: 'item_reference' }] }, { input: [{ type: 'additional_tools', tools: [{ type: 'mcp' }] }] }])
+    assert.throws(() => modelRequest({ ...request, ...override }));
+  const token = 'sk-proj-synthetic1234567890123';
+  for (const value of [token, Buffer.from(token).toString('base64'), 'secret_key%3Dabcdefghijklmnop'])
+    assert.equal(sensitive({ task: value }), true);
+});
