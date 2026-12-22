@@ -17,12 +17,10 @@ export const videoBrief = [
 ].join(' ');
 
 export const videoSchedule = Object.freeze({
-  expression: '15 9 * * *',
-  task: videoBrief + ' Send only today’s useful reminder in Slack, using the current Los Angeles weekday. ' +
-    'Monday: shortlist topics for both releases and request Sunday 24h metrics. Tuesday: remind creator to write Thursday material. ' +
-    'Wednesday and Saturday: remind creator to record and check both language versions for the next release. ' +
-    'Thursday and Sunday: remind creator to publish all three versions, return missing links and review last week’s same-day 7d stats. ' +
-    'Friday: request Thursday 24h metrics and remind creator to write Sunday material. ' +
-    'For stats ask for views, CTR, retention, engagement and follows, using @Nori 视频复盘 with the platform and episode. ' +
-    'Ask only for outstanding steps, never guess completion. Except Monday keep it under 160 Chinese characters.',
+  expression: '15 16 * * 1,5',
+  task: videoBrief + ' In Slack, Monday: propose questions for both upcoming releases and ask for Sunday analytics. ' +
+    'Friday: ask only for Thursday analytics. Request the 24h snapshot and the prior week’s 7d snapshot once each window has elapsed. ' +
+    'Ask the creator to send @Nori 视频复盘 with episode, platform links, actual sample age, views, CTR, retention, engagement and follows. ' +
+    'If there are no metrics, do not infer results. Keep the data request under 120 Chinese characters. ' +
+    'Separate reminders cover production and posting. Do not duplicate them.',
 });

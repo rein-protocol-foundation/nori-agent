@@ -718,7 +718,7 @@ export function createEditorialRuntime({
     const run = runs.get(ctx.runId);
     if (ctx.agentId === CMO_ID && run?.job === 'video' && run.sessionKey === ctx.sessionKey) {
       const day = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long' }).format(now());
-      return { prependContext: 'Today in Los Angeles is ' + day + '. Use only the video reminder for that weekday.' };
+      return { prependContext: 'Today in Los Angeles is ' + day + '. Use only the video planning or analytics task for that weekday.' };
     }
     if (weeklyRun(ctx)) return { prependContext:
       'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +

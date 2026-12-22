@@ -155,7 +155,7 @@ test('installer preserves native declaration identity, delivery restrictions and
   assert.ok(cron.requests.slice(7).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
 });
 
-test('video reminders install independently and cannot read the editorial queue', async t => {
+test('video planning and analysis install independently and cannot read the editorial queue', async t => {
   const settings = { ...fixture(t), slackMemberChannels: [memberChannel] };
   const config = hostConfig(settings);
   const cron = cronRegistrar();
@@ -165,10 +165,11 @@ test('video reminders install independently and cannot read the editorial queue'
   assert.equal(cron.requests.length, Object.keys(original).length + 1);
   const job = cron.requests.at(-1);
   assert.equal(job.enabled, false);
-  assert.deepEqual(job.schedule, { kind: 'cron', expr: '15 9 * * *', tz: 'America/Los_Angeles' });
+  assert.deepEqual(job.schedule, { kind: 'cron', expr: '15 16 * * 1,5', tz: 'America/Los_Angeles' });
   assert.equal(job.delivery.to, 'channel:' + memberChannel.channelId);
   assert.equal(job.payload.toolsAllow.includes(EDITORIAL_TOOL), false);
   assert.match(job.payload.message, /Thursday and Sunday/);
+  assert.match(job.payload.message, /Monday: propose.*Friday: ask only.*Do not duplicate/);
   const [jobId] = Object.entries(bindings).find(([, name]) => name === 'video');
   assert.deepEqual(bindings, { ...original, [jobId]: 'video' });
   assert.deepEqual(await installCmoCron(config, cron.add), bindings);

@@ -3249,4 +3249,4 @@ CI scope · December 21, 2026 (PST) · Codex. Split standalone Nori tests from S
 
 CI review · December 21, 2026 (PST) · Codex. Reproduced the missing loader selection and separated it from proposal checks. Member introductions, tool bridge and its MCP fixture now select native loading. After syncing #469, all 12 scope tests, scaffold and workflow mapping passed. Standalone suite passed 1,609 with two skips. Hosted native run pending.
 
-2026-12-21 PST · Codex · R28 · Corrected an initial tool-use requirement that failed read-only video results and shortened the workspace instructions. Scaffold and 159 CMO tests passed, one Linux UID test skipped. After CI and deployment verify video routing, install only the video reminder, verify delivery and submit the brief once.
+2026-12-21 PST · Codex · R28 · Corrected an initial tool-use requirement that failed read-only video results and shortened the workspace instructions. Scaffold and 159 CMO tests passed, one Linux UID test skipped. After CI and deployment verify video routing, install only video planning and review alongside existing reminders, verify delivery and submit the brief once.
