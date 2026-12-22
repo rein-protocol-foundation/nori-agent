@@ -291,6 +291,8 @@ Local tests exercised the plugin against SQLite, the foreground terminal in a ps
 
 The pinned gateway validator on OCI accepted a candidate built from the actual two Slack channels and the SSH sandbox. A dedicated member tool successfully started CMO in a local native run. Pausing now stops new runs and draft writes atomically while allowing supervisor corrections and in-flight accounting.
 
+PR #415 was squash-merged as `eb2dd7050c5d` and deployed on OCI on December 11, 2026 (PST). The gateway became ready at 11:34 PST and reconnected to Slack. Both private channels are configured for current-member delegation and supervision. At 11:37 PST the native measurement job completed in 14,795 ms. SQLite recorded 29,741 input tokens, including 22,528 cached, and 1,530 output tokens. The production dashboard renderer showed the recorded usage. Discovery, planning, measurement and weekly review are enabled with channel delivery disabled. The publication window remains disabled pending the first approved original. Acceptance still needs a real member action in each channel, an authenticated dashboard visit and readback of a new Foundation post.
+
 ## December 8, 2026 (PST) · Querit becomes the default web search provider
 
 Owner Claude Opus 5.5 · PR #410. Owner request: configure the Querit Search API key on OCI, add Querit as the default search method and test it in Slack. See [Querit web search](../reference/querit-web-search.md).
