@@ -184,7 +184,7 @@ function summarizeWeek(db, week) {
   };
 }
 
-export function weeklyReview(db, args, actor, at) {
+export function weeklyReview(db, args, actor, at, principal) {
   const week = weekKey(args.week, at);
   const evidence = args.evidence ?? [];
   requireValue(Array.isArray(evidence) && evidence.length <= 20, 'invalid_review_evidence');
@@ -200,6 +200,16 @@ export function weeklyReview(db, args, actor, at) {
     INSERT INTO weekly VALUES (?,?,?,?) ON CONFLICT (week) DO UPDATE
     SET report = excluded.report, actor = excluded.actor, updatedAt = excluded.updatedAt
   `).run(week, JSON.stringify(report), actor, at);
+  // A Friday retrospective must not replace the Monday plan used in Slack.
+  const runId = principal?.origin?.runId;
+  if (runId && db.prepare("SELECT 1 FROM runs WHERE job='planning' AND actor=? AND runId=? AND outcome='running'").get(actor, runId)) {
+    db.exec(`CREATE TABLE IF NOT EXISTS marketing_plans (
+      runId TEXT PRIMARY KEY REFERENCES runs(runId), week TEXT NOT NULL,
+      experiment TEXT NOT NULL, successMeasure TEXT NOT NULL
+    ) STRICT`);
+    db.prepare('INSERT OR REPLACE INTO marketing_plans VALUES (?,?,?,?)')
+      .run(runId, week, report.experiment, report.successMeasure);
+  }
   audit(db, 'weekly_review', actor, at, 'Saved weekly review', week);
   return { week, ...report, actor, updatedAt: at };
 }

@@ -1,5 +1,6 @@
-import { asksForOrigin, reportAnswers, reportOrigin } from './report-threads.mjs';
-import { answerWeeklyStatus } from './weekly-status.mjs';
+import { marketingStatus, statusTopics, weeklyQuestion } from './marketing-status.mjs';
+import { deliveryQuestion } from './weekly-updates.mjs';
+import { asksForOrigin, reportAnswers, reportOrigin, weeklyThread } from './report-threads.mjs';
 import { randomUUID } from 'node:crypto';
 import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
@@ -166,11 +167,29 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const dest = destination();
     if (!dest || ctx.senderId !== dest.owner || ctx.accountId !== dest.scope.accountId) return;
     const { scope, path, route } = dest;
-    const prefix = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase() + ':thread:';
-    if (!ctx.sessionKey?.startsWith(prefix)) return;
-    const thread = ctx.sessionKey.slice(prefix.length);
-    if (!/^\d+\.\d+$/.test(thread)) return;
-    const input = event.content.trim().replace(/^<@U[A-Z0-9]+>\s+/, '');
+    const channel = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase();
+    const prefix = channel + ':thread:';
+    const root = ctx.sessionKey === channel;
+    const thread = ctx.sessionKey?.startsWith(prefix) && ctx.sessionKey.slice(prefix.length);
+    if (!root && !/^\d+\.\d+$/.test(thread)) return;
+    const input = event.content.trim().replace(/^<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '');
+    const query = weeklyQuestion(input);
+    const topics = asksForOrigin(input) ? [] : statusTopics(input, query);
+    if (topics.length || (thread && deliveryQuestion(input))) {
+      try {
+        requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
+        if (!topics.length) {
+          if (!weeklyThread(path, thread)) return;
+          return { handled: true, text: marketingStatus(path, ['email'], now(),
+            { zh: true, current: /本周|这周/.test(input) }, thread) };
+        }
+        return { handled: true, text: marketingStatus(path, topics, now(), query, thread) };
+      } catch {
+        // Never fall through to an unrelated model-generated queue answer.
+        return { handled: true, text: '暂时无法核实这次查询，请稍后再试。' };
+      }
+    }
+    if (root) return;
     const actor = 'slack:' + scope.workspaceId + ':' + dest.owner;
     const postId = receipt.exec(input.replace(/^<([^<>]+)>$/, '$1'))?.[1];
     if (asksForOrigin(input)) {
@@ -199,4 +218,55 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     return answerWeeklyStatus(event, context, { destination, allowed, now });
   }
   return { deliver, beforeDispatch, route, weeklyDispatch };
+}
+
+// Run after Slack participation and membership guards. Use the host dispatcher
+// so the reply stays in the originating channel/thread, without a model tool loop.
+async function answerWeeklyStatus(event, context, { destination, allowed, now }) {
+  const { ctx, sessionKey } = event;
+  if (ctx?.Provider !== 'slack' || ctx.Surface !== 'slack' || ctx.InboundEventKind !== 'user_request' ||
+      ctx.SenderIsSelf || ctx.SenderIsBot || !ctx.SenderId || !/^[CG][A-Z0-9]+$/.test(ctx.NativeChannelId) ||
+      (ctx.InputProvenance && ctx.InputProvenance.kind !== 'external_user') ||
+      event.isTailDispatch || event.sendPolicy !== 'allow' || event.suppressUserDelivery || event.shouldRouteToOriginating ||
+      context?.abortSignal?.aborted || !context?.dispatcher) return;
+  const raw = ctx.CommandBody || ctx.BodyForCommands || ctx.RawBody;
+  if (typeof raw !== 'string') return;
+  const input = raw.trim().replace(/^<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '');
+  if (asksForOrigin(input)) return;
+  const query = weeklyQuestion(input);
+  if (!query || query.social) return;
+  const dest = query.community ? undefined : destination();
+  const scope = dest?.scope;
+  let text = query.zh ? '周报邮件的发送记录仅供授权人员在私有营销频道核对。我在这里不能确认是否已发送。' :
+    'I can’t confirm newsletter delivery here. An authorized reviewer can check in the private marketing channel.';
+  if (query.community) {
+    text = query.zh ? '我无法从邮件回执确认社区帖是否已发布，请核对对应平台的发布记录。' :
+      'Email receipts cannot confirm a community post. Please check the publication record on that platform.';
+  }
+  if (scope && ctx.GroupSpace === scope.workspaceId && ctx.NativeChannelId === scope.channelId &&
+      ctx.AccountId === scope.accountId && ctx.SenderId === dest.owner && (!ctx.AgentId || ctx.AgentId === scope.agentId)) {
+    const base = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase();
+    const prefix = base + ':thread:';
+    const suffix = sessionKey?.startsWith(prefix) && sessionKey.slice(prefix.length);
+    const ids = [suffix || undefined, ctx.MessageThreadId, event.originatingThreadId]
+      .filter(id => id != null).map(String);
+    const valid = (sessionKey === base || suffix) && new Set(ids).size <= 1 && ids.every(id => /^\d+\.\d+$/.test(id));
+    const target = event.originatingTo?.toLowerCase();
+    const sameChannel = !target || [scope.channelId, 'channel:' + scope.channelId, 'slack:channel:' + scope.channelId]
+      .some(value => value.toLowerCase() === target);
+    if (valid && sameChannel && (!event.originatingAccountId || event.originatingAccountId === scope.accountId) &&
+        (!event.originatingChannel || event.originatingChannel === 'slack') &&
+        await allowed(dest, sessionKey).catch(() => false)) {
+      try {
+        text = marketingStatus(dest.path, statusTopics(input, query), now(), query, ids[0]);
+      } catch {
+        text = query.zh ? '暂时无法核实周报发送记录，请稍后再试。' : 'I can’t verify the newsletter sending record right now.';
+      }
+    }
+  }
+  if (context.abortSignal?.aborted) return;
+  const queuedFinal = context.dispatcher.sendFinalReply({ text });
+  context.recordProcessed('completed', { reason: 'cmo_weekly_email_status' });
+  context.markIdle('message_completed');
+  return { handled: true, queuedFinal, counts: context.dispatcher.getQueuedCounts() };
 }

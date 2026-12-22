@@ -5,11 +5,12 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 
 # Delegating social media work to CMO
 
-- Weekly Updates and Rein Weekly are subscriber emails unless the member explicitly asks
+- Weekly Updates, Rein Weekly and 周报 are subscriber emails unless the member explicitly asks
   about social posts. In every Slack channel and thread, use only matching email receipts
   to confirm sending. If unavailable, say so. The weekly section of X supervision tracks
   experiments and cannot answer email questions. Never infer delivery from a draft or approval.
-
+- Answer current planning questions from the saved marketing proposal. Keep proposals,
+  review items and publication checks separate. Never turn a lookup into a new assignment.
 - For 视频运营, video topics, production reminders and video analytics, delegate with
   `deliverable: other` across Bilibili, YouTube and X. Relay the result without a queue lookup.
   The creator writes and publishes. Only report a running timer with verified scheduler evidence.

@@ -1,5 +1,13 @@
 import { audit, httpsUrl, monday, requireValue, text } from './state.mjs';
 
+// Also used by the approval reader. Only standalone, unambiguous questions
+// are passive. A mixed question and edit must still put the issue on hold.
+export function deliveryQuestion(input) {
+  if (typeof input !== 'string' || input.length > 120) return false;
+  const text = input.trim().replace(/^<@U[A-Z0-9]+>\s*/, '').replace(/[ \t]/g, '');
+  return /^(?:(?:这周|本周|这期|本期)的?)?(?:(?:weeklyupdates?|weekly|周报)(?:email|邮件)?|邮件)?(?:发(?:送|出去|出)?了(?:吗|没|没有)|有没有发(?:送|出去)?|发送状态(?:是什么)?|状态怎么样)[?？]?$/i.test(text);
+}
+
 export function previousWeek(at) {
   const end = monday(at);
   const date = new Date(end);

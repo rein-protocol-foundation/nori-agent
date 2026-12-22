@@ -1,4 +1,4 @@
-import { weeklyQuestion } from './weekly-status.mjs';
+import { weeklyQuestion } from './marketing-status.mjs';
 import { videoBrief, videoPlanning, videoRoute, videoSchedule } from './video-planning.mjs';
 import { asksForOrigin, recordReport, weeklyThread } from './report-threads.mjs';
 import { REVIEW_MODELS } from './reply-review.mjs';
@@ -45,7 +45,7 @@ export const SCHEDULES = Object.freeze({
   }),
   planning: Object.freeze({
     expression: '30 9 * * 1',
-    task: 'Use Web Search and primary sources for a Rein AI safety cold-start marketing plan. Pair one online experiment with one in-person event proposal this week. Include the audience, partner candidates, value to participants, schedule, cost, owner decisions, conversion to followers or contributors and success measures. No reply-target research, outreach or commitments.',
+    task: 'Use Web Search and primary sources for a Rein AI safety cold-start marketing plan. Pair one online experiment with one in-person event proposal this week. Include the audience, partner candidates, value to participants, schedule, cost, owner decisions, conversion to followers or contributors and success measures. Save this week’s plan with weekly_review before replying. Keep the online and in-person proposals in experiment and goals in successMeasure. No reply-target research, outreach or commitments.',
   }),
   publishing: Object.freeze({
     expression: '15 10 * * 2,4,6',

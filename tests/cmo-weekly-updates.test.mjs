@@ -1,11 +1,12 @@
-import { createHmac } from 'node:crypto';
+import { marketingStatus, weeklyQuestion } from '../plugins/rein-cmo/marketing-status.mjs';
+import { audit, withStore } from '../plugins/rein-cmo/state.mjs';
+import { createHash, createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
-import { weeklyQuestion, weeklyStatus } from '../plugins/rein-cmo/weekly-status.mjs';
 import { previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { readProposal } from '../scripts/lib/weekly-revisions.mjs';
 import { weeklyEmail } from '../scripts/cmo-weekly-updates.mjs';
@@ -460,7 +461,7 @@ test('reserved domains never enter the reviewed community list', async () => {
 });
 
 test('partial delivery reports accepted, skipped, rejected and untouched addresses in the original thread', async t => {
-  const { save, mail, slack, members } = fixture(t);
+  const { save, mail, slack, members, dbPath } = fixture(t);
   save();
   members.list = async () => ['one', 'two', 'three', 'four'].map(s => s + '@community.fixture');
   members.active = async email => !email.startsWith('two@');
@@ -480,6 +481,7 @@ test('partial delivery reports accepted, skipped, rejected and untouched address
   assert.deepEqual(notes, [['123.456', 4], ['123.456', { accepted: 1, skipped: 1, interrupted: true,
     rejected: 1, unconfirmed: 0, remaining: 1, deliveryVerified: false }]]);
   assert.equal((await mail({ mode: 'tick', fetchImpl })).status, 'claimed');
+  assert.match(marketingStatus(dbPath, ['email'], '2026-03-09T17:00:00Z'), /发送中断.*受理 1 封.*拒绝 1.*未尝试 1.*跳过 1/);
   assert.equal(requests, 2);
   assert.equal(notes.length, 2);
 });
@@ -508,28 +510,34 @@ test('a lost provider response and a Slack outage retry only the original status
   assert.equal(calls.length, 0);
 });
 
+function weeklyStatus(path, at, query, thread) {
+  return marketingStatus(path, ['email'], at, query, thread);
+}
+
 test('Slack send questions use this mailing week, never X activity or approval alone', async t => {
   const { dbPath, save, mail, calls } = fixture(t);
   const query = weeklyQuestion('<@UFIXTURE01> 这周的Weekly update 发出去了吗');
   const at = '2026-03-09T16:01:00Z';
   const status = () => weeklyStatus(dbPath, at, query);
-  assert.match(status(), /无法确认/);
+  assert.throws(status, /status_unavailable/);
+  withStore(dbPath, false, () => {});
+  assert.match(status(), /没有已保存/);
   save();
   await mail(review);
-  assert.match(status(), /无法确认/);
+  assert.match(status(), /已提交 Slack 审批/);
   await mail(check);
-  assert.match(status(), /2026-03-02.*已经发出.*受理 1 封.*实际送达数还需要查/);
+  assert.match(status(), /2026-03-09.*已发送.*受理 1 封.*实际送达数尚未核实/);
   assert.match(weeklyStatus(dbPath, at, weeklyQuestion('Did this week’s Weekly Update go out?')), /was sent.*accepted 1/);
-  assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', query), /无法确认/);
-  assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', weeklyQuestion('上周的周报发了吗')), /已经发出/);
+  assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', query), /没有已保存/);
+  assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', weeklyQuestion('上周的周报发了吗')), /已发送/);
   assert.match(weeklyStatus(dbPath, at, weeklyQuestion('Weekly Update #7 发了吗？')), /不能按/);
   for (const date of ['November 30', 'Nov. 30th', '30 May', 'Sept 5', '11/30/2026', '2026-11-30']) {
     const dated = weeklyQuestion(`Was the ${date} weekly update sent?`);
     assert.match(weeklyStatus(dbPath, at, dated, '123.456'), /can’t verify that edition/);
   }
   const later = '2026-03-23T16:00:00Z';
-  assert.match(weeklyStatus(dbPath, later, weeklyQuestion('这期周报发了吗？'), '123.456'), /已经发出/);
-  assert.match(weeklyStatus(dbPath, later, query, '123.456'), /无法确认/);
+  assert.match(weeklyStatus(dbPath, later, weeklyQuestion('这期周报发了吗？'), '123.456'), /已发送/);
+  assert.match(weeklyStatus(dbPath, later, query, '123.456'), /没有已保存/);
   assert.equal(calls.length, 1);
 });
 
@@ -543,7 +551,37 @@ test('an interrupted batch with a provider receipt never claims a completed mail
   await assert.rejects(mail(check));
   const answer = weeklyStatus(dbPath, '2026-03-09T16:01:00Z', weeklyQuestion('本周周报邮件发送了吗？'));
   assert.match(answer, /发送中断.*受理 1 封/);
-  assert.doesNotMatch(answer, /已经发出|example.org/);
+  assert.doesNotMatch(answer, /已发送|example.org/);
+});
+
+test('Slack status follows the sender ledger through review, acceptance, history and legacy delivery verification', async t => {
+  const { save, mail, calls, dbPath } = fixture(t);
+  const at = '2026-03-09T17:00:00Z';
+  const query = (date = at) => marketingStatus(dbPath, ['history'], date);
+  save();
+  assert.match(query(), /已存草稿/);
+  await mail(review);
+  assert.match(query(), /已提交 Slack 审批/);
+  assert.match(query('2026-03-10T16:00:00Z'), /审批已过期/);
+  await mail(check);
+  assert.match(query(), /2026-03-09.*已发送.*受理 1 封.*实际送达数尚未核实/);
+  assert.doesNotMatch(query(), /example|internal|32345678|2026-03-02/);
+  assert.match(query('2026-03-16T07:00:00Z'), /本周还没有.*\n最近的其他发送记录\n2026-03-09.*已发送/);
+  withStore(dbPath, false, db => db.exec('DROP TABLE weekly_reports'));
+  assert.match(query(), /尚未确认发送完成/);
+  withStore(dbPath, false, db => {
+    const { digest, runId } = db.prepare('SELECT digest,runId FROM weekly_broadcasts').get();
+    const receipts = createHash('sha256').update(JSON.stringify([providerId])).digest('hex');
+    audit(db, 'verify_weekly_delivery', 'operator', at, JSON.stringify({ digest, receipts,
+      delivered: 1, bounced: 0, suppressed: 0, skipped: 0, rejected: 0 }), runId);
+  });
+  assert.match(query(), /受理 1 封.*1 封已送达/);
+  assert.match(weeklyStatus(dbPath, at, weeklyQuestion('Was the weekly email delivered?')), /accepted 1 message.*1 delivered/);
+  withStore(dbPath, false, db => db.exec("UPDATE weekly_deliveries SET providerId='other'"));
+  assert.doesNotMatch(query(), /已送达/);
+  withStore(dbPath, false, db => db.exec('DELETE FROM weekly_deliveries'));
+  assert.match(query(), /尚未确认发送完成。尚无 Resend 受理回执/);
+  assert.equal(calls.length, 1);
 });
 
 const community = { discord: 'Tried our sample yet? What would you change?', slack: 'Try the sample and reply in thread.',

@@ -1,48 +1,86 @@
-import { transaction, withStore } from './state.mjs';
+import { createHash } from 'node:crypto';
 import { previousWeek } from './weekly-updates.mjs';
+import { HOUR, requireValue } from './state.mjs';
 
-const newsletter = /weekly[\s-]*updates?\b|weekly[\s-]*(?:newsletter|email)\b|rein weekly\b|周报|周邮件|每周更新|每周通讯|周更邮件/iu;
-const social = /(?:^|[^a-z0-9])(?:x|twitter|tweets?|posts?)\b|推文|推特|发帖|帖子|社媒|运营复盘/i;
-const email = /邮件|邮箱|订阅|通讯|\b(?:e-?mail|newsletter|subscribers?)\b/i;
-const socialPost = /\b(?:tweets?|posts?|on (?:x|twitter))\b|推文|发帖|帖子|社媒|发到\s*(?:X\b|推特)/i;
-const unsupportedDate = /上上周|上个月|下周|\d+月|\d{4}年|\b\d{4}\b|\d{1,4}[./-]\d{1,2}|#\d+|next week|last month|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?!\s+(?:i|we|you)\b)|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
-const question = /[?？吗呢么没]|是否|进度|状态|回执|送达率|多少|几封|何时|什么时候|\b(?:did|has|have|was|were|is|when|how many|status|receipts?)\b/i;
-const delivery = /发(?:出|过|送|完|了|没|给|到)|寄出|收到|投递|送达|退信|回执|群发|发放|发信|状态|\b(?:sen[dt]|sending|go out|went out|gone out|deliver(?:ed|y)?|mailed|receipts?|status)\b/i;
+const has = (db, name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+const date = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const count = n => Number.isSafeInteger(n) && n >= 0;
 
-export function weeklyQuestion(input) {
-  if (typeof input !== 'string') return;
-  const text = input.normalize('NFKC').replace(/^\s*<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '').trim();
-  if (!newsletter.test(text) || !delivery.test(text) || !question.test(text) ||
-      /^(?:[!/]|>|\x60)|\n|帮我写|改写|重写|起草|翻译|请发送|帮我发|能否发|可以发|\b(?:rewrite|translate|draft a|(?:can|could|would) you send)\b/i.test(text)) return;
-  const platform = /\b(?:discord|slack|lark|wechat)\b|微信|飞书|社区帖|社区群/i;
-  const communityTarget = /(?:\b(?:on|to|via)\s+|发到\s*|发至\s*|发布到\s*)(?:discord|slack|lark|wechat|微信|飞书)|社区帖|社区群/i;
-  if (platform.test(text) && (!email.test(text) || communityTarget.test(text) || socialPost.test(text))) {
-    return { community: true, zh: /\p{Script=Han}/u.test(text) };
-  }
-  if (socialPost.test(text)) return { social: true };
-  if (social.test(text) && !email.test(text)) return;
-  return { current: /这周|本周|这星期|this week/i.test(text), zh: /\p{Script=Han}/u.test(text), previous: /上周|上星期|last week/i.test(text),
-    historical: unsupportedDate.test(text) };
+function editFor(db, runId) {
+  const row = has(db, 'weekly_thread_edits') &&
+    db.prepare('SELECT proposal FROM weekly_thread_edits WHERE runId=? ORDER BY rowid DESC LIMIT 1').get(runId);
+  return row ? JSON.parse(row.proposal) : null;
 }
 
-const hasTable = (db, name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+function pending(db, week, at) {
+  const row = has(db, 'weekly_updates') && db.prepare(`SELECT u.runId,r.outcome,json_array_length(u.items) AS items
+    FROM weekly_updates u JOIN runs r USING(runId) WHERE week=? ORDER BY u.rowid DESC LIMIT 1`).get(week);
+  if (!row) return '本周还没有已保存的周报邮件或发送记录。';
+  if (row.outcome !== 'success') return '本周周报起草任务尚未成功完成，没有发送记录。';
+  if (!row.items) return '本周周报缺少可用素材，没有发送记录。';
+  if (db.prepare('SELECT pauseReason FROM settings').get()?.pauseReason) return '运营已暂停，未发送本周周报。';
+  const edit = editFor(db, row.runId);
+  if (edit && !edit.letter) return '本周周报正在等修订稿，尚未发送。';
+  const review = has(db, 'weekly_review_context') && db.prepare(`SELECT thread,afterTs,created,rejected
+    FROM weekly_review_context c JOIN weekly_reviews USING(digest) WHERE runId=? ORDER BY c.rowid DESC LIMIT 1`).get(row.runId);
+  if (!review?.thread || !review.afterTs || (edit && Number(edit.reply) > Number(review.afterTs))) {
+    return '本周周报已存草稿，尚未确认提交审批，也没有发送记录。';
+  }
+  if (review.rejected) return '本周周报已拒绝发送。';
+  if (Date.parse(at) - review.created >= 24 * HOUR) return '本周周报审批已过期，尚未发送。';
+  return '本周周报已提交 Slack 审批，尚无发送记录。';
+}
 
-// The Monday mailing covers the preceding LA calendar week. A claim is not a
-// receipt, and even a provider receipt does not prove inbox delivery.
-function summary(db, week) {
-  if (!hasTable(db, 'weekly_broadcasts')) return;
-  const claim = db.prepare('SELECT digest,runId FROM weekly_broadcasts WHERE week=?').get(week);
-  if (!claim) return;
-  const { accepted } = db.prepare('SELECT count(providerId) AS accepted FROM weekly_deliveries WHERE digest=?').get(claim.digest);
-  const last = db.prepare(`SELECT action FROM audit WHERE target=? AND action IN
-    ('finish_weekly_broadcast','interrupt_weekly_broadcast','continue_weekly_broadcast')
-    ORDER BY sequence DESC LIMIT 1`).get(claim.runId);
-  return { accepted, finished: last?.action === 'finish_weekly_broadcast', interrupted: last?.action === 'interrupt_weekly_broadcast' };
+// The sender can attest to acceptance only. An operator may separately audit
+// delivery against the exact set of provider receipts without exposing addresses.
+function verifiedDelivery(db, row, ids, attempted, english) {
+  const audit = db.prepare(`SELECT reason,at FROM audit WHERE target=? AND action='verify_weekly_delivery'
+    ORDER BY sequence DESC LIMIT 1`).get(row.runId);
+  if (!audit) return;
+  const data = JSON.parse(audit.reason);
+  const { delivered, bounced, suppressed, rejected, skipped } = data;
+  if (data.digest !== row.digest || data.receipts !== createHash('sha256').update(JSON.stringify(ids.sort())).digest('hex') ||
+      ![delivered, bounced, suppressed, rejected, skipped].every(count) ||
+      delivered + bounced + suppressed !== ids.length || attempted !== ids.length + rejected) return;
+  if (english) return `As of ${date.format(new Date(audit.at))} (Los Angeles), ${delivered} delivered, ${bounced} bounced, ${suppressed} suppressed, ${rejected} rejected and ${skipped} skipped.`;
+  return `截至洛杉矶时间 ${date.format(new Date(audit.at))} 核对，${delivered} 封已送达，${bounced} 封退信，${suppressed} 封被抑制。另有 ${rejected} 个地址被拒绝，${skipped} 个跳过。`;
+}
+
+function broadcast(db, row, english = false) {
+  const title = editFor(db, row.runId)?.letter?.subject || 'Rein Protocol Foundation | Weekly updates';
+  const heading = `${date.format(new Date(row.claimedAt))}《${title}》`;
+  const attempts = has(db, 'weekly_deliveries') ? db.prepare('SELECT providerId FROM weekly_deliveries WHERE digest=?').all(row.digest) : [];
+  const ids = attempts.map(x => x.providerId).filter(Boolean);
+  const saved = has(db, 'weekly_reports') && db.prepare('SELECT summary FROM weekly_reports WHERE digest=?').get(row.digest);
+  const report = saved && JSON.parse(saved.summary);
+  const verified = verifiedDelivery(db, row, ids, attempts.length, english);
+  const label = `The newsletter covering the week of ${row.week}`;
+  const receipt = `The provider accepted ${ids.length} message${ids.length === 1 ? '' : 's'}. ` +
+    (verified || 'Actual delivery has not been verified.');
+  const accepted = ids.length ? `Resend 已受理 ${ids.length} 封。` : '尚无 Resend 受理回执。';
+  if (report) {
+    requireValue(report.accepted === ids.length && count(report.skipped), 'inconsistent_report');
+    if (report.interrupted) {
+      const { rejected, unconfirmed, remaining } = report;
+      requireValue([rejected, unconfirmed, remaining].every(count), 'inconsistent_report');
+      if (english) return label + ' was interrupted. ' + receipt;
+      return heading + '发送中断。' + accepted + `拒绝 ${rejected}，结果待核对 ${unconfirmed}，未尝试 ${remaining}，跳过 ${report.skipped}。`;
+    }
+    requireValue(attempts.length === ids.length, 'inconsistent_report');
+    if (english) return label + (ids.length ? ' was sent. ' : ' was not sent. ') + receipt;
+    return heading + (ids.length ? '已发送。' : '未发出。') + accepted +
+      (verified || (report.skipped ? `跳过 ${report.skipped} 个地址。` : '') + (ids.length ? '实际送达数尚未核实。' : ''));
+  }
+  if (english) return label + (verified && ids.length ? ' was sent. ' : ' has no confirmed completion. ') + receipt;
+  if (verified && ids.length) return heading + '已发送。' + accepted + verified;
+  return heading + '已批准，尚未确认发送完成。' + accepted;
 }
 
 function threadWeek(db, thread) {
-  if (!thread || !hasTable(db, 'weekly_reviews')) return;
-  if (hasTable(db, 'weekly_review_context')) {
+  if (!thread || !has(db, 'weekly_reviews')) return;
+  if (has(db, 'weekly_review_context')) {
     const row = db.prepare(`SELECT u.week FROM weekly_review_context r JOIN weekly_updates u USING(runId)
       WHERE r.thread=? ORDER BY r.rowid DESC LIMIT 1`).get(thread);
     if (row) return row.week;
@@ -52,69 +90,24 @@ function threadWeek(db, thread) {
   if (review) return previousWeek(review.created).start;
 }
 
-export function weeklyStatus(path, at, { zh, previous, historical, current }, thread) {
-  if (historical) return zh ? '我暂时不能按这个日期或编号核实，请在对应审批串里问「这期周报发了吗？」。' :
+export function weeklyStatus(db, at, history, query, thread) {
+  if (query?.historical) return query.zh ? '我暂时不能按这个日期或编号核实，请在对应审批串里问「这期周报发了吗？」。' :
     'I can’t verify that edition here. Please check its original email approval thread.';
-  let { start: week } = previousWeek(at);
-  if (previous) week = previousWeek(week + 'T12:00:00Z').start;
-  let result;
-  try {
-    result = withStore(path, true, db => db && transaction(db, false, () => {
-      if (!current && !previous) week = threadWeek(db, thread) ?? week;
-      return summary(db, week);
-    }));
-  } catch { /* No fallback to the social queue when the email ledger is unavailable. */ }
-  const label = zh ? `${week} 这一期周报` : `The newsletter covering the week of ${week}`;
-  if (!result) return zh ? `我暂时无法确认 ${label}是否已发出，缺少可核实的发送记录。` :
-    `${label} has no verified send record available. I can’t confirm it was sent.`;
-  const { accepted, finished, interrupted } = result;
-  if (zh) {
-    const state = interrupted ? '发送中断' : finished && accepted ? '已经发出' : '尚未确认完成发送';
-    return `${label}${state}。邮件服务商已受理 ${accepted} 封，实际送达数还需要查投递记录。`;
+  const currentWeek = previousWeek(at).start;
+  let week = currentWeek;
+  if (query?.previous) week = previousWeek(currentWeek + 'T12:00:00Z').start;
+  else if (!history && query && !query.current) week = threadWeek(db, thread) ?? currentWeek;
+  const rows = has(db, 'weekly_broadcasts') ? db.prepare(`SELECT week,runId,digest,claimedAt FROM weekly_broadcasts
+    WHERE week=? OR ? ORDER BY claimedAt DESC LIMIT 5`).all(week, Number(history)) : [];
+  const current = rows.find(row => row.week === week);
+  if (!history && query?.zh === false) return current ? broadcast(db, current, true) :
+    `The newsletter covering the week of ${week} has no verified send record available. I can’t confirm it was sent.`;
+  if (week !== currentWeek) return current ? broadcast(db, current) : `我暂时无法确认 ${week} 这一期周报是否已发出。`;
+  const lines = ['本周周报邮件（洛杉矶时间）', current ? broadcast(db, current) : pending(db, week, at)];
+  if (history) {
+    const older = rows.filter(row => row !== current);
+    if (older.length) lines.push('最近的其他发送记录', ...older.map(row => broadcast(db, row)));
+    else lines.push(current ? '发送记录仅此一期。' : '没有历史发送记录。');
   }
-  const state = interrupted ? 'was interrupted' : finished && accepted ? 'was sent' : 'has no confirmed completion';
-  return `${label} ${state}. The provider accepted ${accepted} messages. This does not confirm inbox delivery.`;
-}
-
-// Run after Slack participation and membership guards. Use the host dispatcher
-// so the reply stays in the originating channel/thread, without a model tool loop.
-export async function answerWeeklyStatus(event, context, { destination, allowed, now }) {
-  const { ctx, sessionKey } = event;
-  if (ctx?.Provider !== 'slack' || ctx.Surface !== 'slack' || ctx.InboundEventKind !== 'user_request' ||
-      ctx.SenderIsSelf || ctx.SenderIsBot || !ctx.SenderId || !/^[CG][A-Z0-9]+$/.test(ctx.NativeChannelId) ||
-      (ctx.InputProvenance && ctx.InputProvenance.kind !== 'external_user') ||
-      event.isTailDispatch || event.sendPolicy !== 'allow' || event.suppressUserDelivery || event.shouldRouteToOriginating ||
-      context?.abortSignal?.aborted || !context?.dispatcher) return;
-  const query = weeklyQuestion(ctx.CommandBody || ctx.BodyForCommands || ctx.RawBody);
-  if (!query || query.social) return;
-  const dest = query.community ? undefined : destination();
-  const scope = dest?.scope;
-  let text = query.zh ? '周报邮件的发送记录仅供授权人员在私有营销频道核对。我在这里不能确认是否已发送。' :
-    'I can’t confirm newsletter delivery here. An authorized reviewer can check in the private marketing channel.';
-  if (query.community) {
-    text = query.zh ? '我无法从邮件回执确认社区帖是否已发布，请核对对应平台的发布记录。' :
-      'Email receipts cannot confirm a community post. Please check the publication record on that platform.';
-  }
-  if (scope && ctx.GroupSpace === scope.workspaceId && ctx.NativeChannelId === scope.channelId &&
-      ctx.AccountId === scope.accountId && ctx.SenderId === dest.owner && (!ctx.AgentId || ctx.AgentId === scope.agentId)) {
-    const base = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase();
-    const prefix = base + ':thread:';
-    const suffix = sessionKey?.startsWith(prefix) && sessionKey.slice(prefix.length);
-    const ids = [suffix || undefined, ctx.MessageThreadId, event.originatingThreadId]
-      .filter(id => id != null).map(String);
-    const valid = (sessionKey === base || suffix) && new Set(ids).size <= 1 && ids.every(id => /^\d+\.\d+$/.test(id));
-    const target = event.originatingTo?.toLowerCase();
-    const sameChannel = !target || [scope.channelId, 'channel:' + scope.channelId, 'slack:channel:' + scope.channelId]
-      .some(value => value.toLowerCase() === target);
-    if (valid && sameChannel && (!event.originatingAccountId || event.originatingAccountId === scope.accountId) &&
-        (!event.originatingChannel || event.originatingChannel === 'slack') &&
-        await allowed(dest, sessionKey).catch(() => false)) {
-      text = weeklyStatus(dest.path, now(), query, ids[0]);
-    }
-  }
-  if (context.abortSignal?.aborted) return;
-  const queuedFinal = context.dispatcher.sendFinalReply({ text });
-  context.recordProcessed('completed', { reason: 'cmo_weekly_email_status' });
-  context.markIdle('message_completed');
-  return { handled: true, queuedFinal, counts: context.dispatcher.getQueuedCounts() };
+  return lines.join('\n');
 }
