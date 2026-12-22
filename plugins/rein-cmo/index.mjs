@@ -237,10 +237,10 @@ export default {
       return createDiagnosticTraceContextFromActiveScope();
     };
     const getInvestigator = () => process[Symbol.for('rein.task.return-investigations')]?.get(api.runtime.state?.resolveStateDir());
-    const runtime = createEditorialRuntime({ currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
-      getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, media: api.runtime.channel?.media, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     const cards = manualPosts(currentConfig, currentHostConfig);
-    api.on('before_dispatch', cards.beforeDispatch, { priority: 940, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1500 });
+    const runtime = createEditorialRuntime({ reviewParent: cards.reviewParent, currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
+      getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, media: api.runtime.channel?.media, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
+    api.on('before_dispatch', cards.beforeDispatch, { priority: 940, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 4000 });
     let cardTimer;
     const deliverCard = () => cards.deliver().catch(() => api.logger.warn('CMO card delivery failed. Check manual_cards and Slack before retrying.'));
     let recoveryTimer;
@@ -278,7 +278,8 @@ export default {
     api.on('message_sent', runtime.messageSent);
     api.on('model_call_started', runtime.modelCallStarted);
     api.on('llm_output', runtime.llmOutput);
-    api.on('before_prompt_build', (event, ctx) => runtime.returnPrompt(event, ctx) ?? runtime.inputPrompt(event, ctx));
+    api.on('before_prompt_build', (event, ctx) => runtime.returnPrompt(event, ctx) ?? runtime.inputPrompt(event, ctx),
+      { timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 4000 });
     const unsubscribe = api.runtime.events.onAgentEvent(runtime.executionSettled);
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(unsubscribe);
     else api.lifecycle.registerRuntimeLifecycle({ id: PLUGIN_ID, dispose: unsubscribe });

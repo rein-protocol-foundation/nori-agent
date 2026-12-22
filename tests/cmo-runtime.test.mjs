@@ -401,6 +401,13 @@ function slackFixtures(t) {
       return Response.json({ ok: true, channel: { id: memberChannel.channelId, context_team_id: state.workspace,
         is_private: state.isPrivate, is_member: true, is_archived: false, is_im: false, is_mpim: false } });
     }
+    if (method === 'conversations.history' && state.parent) {
+      const query = new URL(url).searchParams;
+      assert.equal(query.get('channel'), memberChannel.channelId);
+      assert.equal(query.get('oldest'), query.get('latest'));
+      assert.equal(query.get('limit'), '1');
+      return Response.json({ ok: true, messages: [state.parent] });
+    }
     assert.equal(method, 'conversations.members');
     assert.equal(options.body.get('channel'), memberChannel.channelId);
     return Response.json({ ok: true, members: state.members });
@@ -1614,6 +1621,64 @@ test('Slack newsletter status dispatch precedes X in new topics, threads and non
     assert.equal(await dispatch({}, flags), undefined);
   }
   assert.equal(answers.length, sent);
+});
+
+test('unregistered Slack review retains its bot parent across queued turns without granting approval or X access', async t => {
+  const state = slackFixtures(t);
+  const settings = { ...fixture(t), manualPostChannelId: memberChannel.channelId, slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  config.commands = { ownerAllowFrom: ['slack:' + member.senderId] };
+  const { hooks, tools } = register(config);
+  const { source, context } = memberContexts();
+  const root = '1000.100';
+  source.sessionKey += ':thread:' + root;
+  context.sessionKey = source.sessionKey;
+  state.parent = { ts: root, user: 'USYNTHBOT1', bot_id: 'BSYNTHBOT1', text: 'CMO Nori · Weekly updates · 待管理员审核',
+    blocks: ['Weekly Updates · 社区补发审批', '请单独回复「审批通过」', 'WeChat · 手动转发\n合成社区帖',
+      '本期编号 1234567890abcdef'].map(text => ({ type: 'section', text: { type: 'plain_text', text } })) };
+  const before = (content, senderId = source.senderId) => hooks.get('before_dispatch')({ isGroup: true, content },
+    { channelId: 'slack', accountId: source.accountId, sessionKey: source.sessionKey, senderId });
+  assert.match((await before('审核通过')).text, /社区补发.*不是.*审批通过.*不能据此确认/);
+  assert.equal(await before('审核通过', 'UOTHER'), undefined);
+  assert.equal(await before('审批通过'), undefined);
+  await hooks.get('reply_dispatch')({ runId: source.runId, sessionKey: source.sessionKey, ctx: {
+    Provider: 'slack', Surface: 'slack', GroupSpace: memberChannel.workspaceId, InboundEventKind: 'user_request',
+    AccountId: source.accountId, NativeChannelId: source.chatId, SenderId: source.senderId, MessageSid: '1000.101',
+    ThreadLabel: 'Slack thread #test (assistant root): ' + state.parent.text, MessageThreadId: root, CommandBody: '审核通过' } });
+  const prompt = async ctx => (await hooks.get('before_prompt_build')({}, ctx))?.prependContext ?? '';
+  assert.match(await prompt(source), /community reposts only.*合成社区帖/s);
+  await hooks.get('before_agent_run')({}, source);
+  await assert.rejects(tools.get(SUPERVISOR_TOOL).create(context).execute('weekly', { action: 'status', section: 'weekly' }), /subscriber email/);
+  const next = { ...source, runId: 'queued', chatId: source.sessionKey.split(':channel:')[1], channelContext: {} };
+  assert.match(await prompt(next), /reminder is a separate request.*合成社区帖/s);
+  await hooks.get('before_agent_run')({ prompt: '提醒我明天转发微信的帖子' }, next);
+  const caller = { ...context, runId: next.runId };
+  await assert.rejects(tools.get(SUPERVISOR_TOOL).create(caller).execute('weekly', { action: 'status', section: 'weekly' }), /subscriber email/);
+  // The review guard must still allow a separate reminder on the original Main thread.
+  const args = { action: 'add', job: { agentId: CMO_ID, sessionTarget: 'current',
+    schedule: { kind: 'at', at: '2099-01-01T18:30:00Z' }, payload: { kind: 'agentTurn', message: '提醒我转发微信帖子' } } };
+  const result = hooks.get('before_tool_call')({ toolName: 'dispatch_action', params: { id: 'openclaw:core:automations', args } }, caller);
+  const { schedulingTurn } = await import('../packages/slack-trust/slack-queued-turn.mjs');
+  const { scheduleInThread } = await import('../packages/slack-trust/scheduled-development.mjs');
+  const reminder = scheduleInThread({ ...result.params.args,
+    source: schedulingTurn(next, { channels: { [source.chatId]: {} } }) });
+  assert.equal(reminder.agentId, source.agentId);
+  assert.equal(reminder.sessionTarget, 'isolated');
+  assert.equal(reminder.delivery.threadId, root);
+  assert.equal(reminder.delivery.to, 'channel:' + source.chatId);
+  assert.deepEqual(reminder.payload.toolsAllow, []);
+  assert.doesNotMatch(await prompt({ ...source, sessionKey: source.sessionKey + '2' }), /合成社区帖/);
+  for (const change of [{ user: 'UOTHER' }, { bot_id: 'BOTHER' }, { edited: {} }, { ts: '1000.199' }]) {
+    const original = state.parent;
+    state.parent = { ...original, ...change };
+    assert.equal(await before('审核通过'), undefined);
+    state.parent = original;
+  }
+  state.members = [];
+  const revoked = { ...next, runId: 'revoked' };
+  await hooks.get('before_agent_run')({}, revoked);
+  assert.doesNotMatch(await prompt(revoked), /合成社区帖/);
+  assert.equal(state.calls.includes('chat.postMessage'), false);
 });
 
 test('marketing member work is isolated across threads and rechecks authority for children and searches', async t => {

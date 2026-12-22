@@ -1,3 +1,4 @@
+import { schedulingTurn } from '@rein-protocol/slack-trust/slack-queued-turn';
 import { createCronIngress } from '@rein-protocol/slack-trust/cron-ingress';
 import { gateKeys, takeGatePass } from '@rein-protocol/router-config/split-presence';
 
@@ -55,8 +56,9 @@ export function createWildcardAdmissionFallback(accountsFor, hostConfig, { warn 
   return (_event, ctx) => {
     const host = hostConfig();
     if (!accountsFor(host).has(ctx?.accountId)) return undefined;
-    const channelId = ctx.channelContext?.chat?.id ?? ctx.chatId;
     const slack = host?.channels?.slack;
+    const source = schedulingTurn(ctx, slack);
+    const channelId = source.channelContext?.chat?.id ?? source.chatId;
     if (ctx.channel !== 'slack' || ctx.trigger !== 'user' || typeof channelId !== 'string' || !/^[CG][A-Z0-9]+$/.test(channelId) ||
         !slack?.channels?.['*'] || Object.hasOwn(slack.channels, channelId)) return undefined;
     if (takeGatePass('wildcard', ctx, gateKeys.wildcard(ctx))) return undefined;

@@ -335,6 +335,25 @@ test('public reachability uses native normalized targets and catches indirect sp
   assert.throws(()=>assertTrustedSlackBoundaries([channel],list),/reachable/);
 });
 
+test('a queued compact reminder retains its owner thread and rechecks the current member', async () => {
+  const { schedulingTurn } = await import('../packages/slack-trust/slack-queued-turn.mjs');
+  const raw = { ...source, messageProvider: 'slack', chatId: 'cfixture1:thread:123.456', sessionKey: source.sessionKey + ':thread:123.456' };
+  let member = true;
+  const gate = createCronIngress({ channels: [{ ...channel, channelId: '*' }],
+    authorize: async ctx => member && ctx.chatId === channel.channelId, readJobs: async () => [] });
+  gate.observe({}, schedulingTurn(raw, { channels: { '*': {} } }));
+  const args = add('Share the post manually').params;
+  args.job.sessionTarget = 'current';
+  const event = { toolName: 'dispatch_action', params: { id: 'openclaw:core:automations', args } };
+  const caller = { ...tool(raw), channelId: raw.chatId };
+  const result = await gate.beforeToolCall(event, caller);
+  assert.equal(result.params.args.job.delivery.threadId, '123.456');
+  assert.equal(result.params.args.job.sessionTarget, 'isolated');
+  assert.equal((await gate.beforeToolCall(event, { ...caller, channelId: 'cfixture1:thread:123.457' })).block, true);
+  member = false;
+  assert.equal((await gate.beforeToolCall(event, caller)).block, true);
+});
+
 test('queued marketing reminder retains exact thread ownership and live authorization', async () => {
   let member = true;
   const gate = createCronIngress({ channels: [{ ...channel, channelId: '*' }],

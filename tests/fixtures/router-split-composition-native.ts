@@ -14,6 +14,7 @@ import participationEntry from '../../plugins/rein-slack-participation/index.ts'
 import schedulingEntry from '../../plugins/rein-slack-scheduling/index.ts';
 import { buildOpenClawFragment } from '../../plugins/rein-router/policy.mjs';
 import { createRestartResumeHolds } from '../../plugins/rein-router/restart-resume-holds.mjs';
+import { expectedSplitHooks } from '../../scripts/router-split-hooks.mjs';
 import { addSplitPlugin, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from '../../scripts/router-split-config.mjs';
 import { readFileSync } from 'node:fs';
 import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command-primitives-runtime.js';
@@ -70,29 +71,12 @@ function register(order: string[], config: Record<string, any> = host,
   return { hooks, failed, calls, runner: createHookRunner(createMockPluginRegistry(traced), { catchErrors: false }) };
 }
 
-// 1. The registration table: the pre-split rein-router's 13 hooks (recorded from origin/main e5117b8
-//    with the same configuration), plus rein-router's three fail-closed fallbacks one step below the
-//    moved gates (cron creation, wildcard admission, participation silence).
+// 1. Verify the full registration table, including timeouts and dispatch kinds.
 const describe = (hooks: Registration[]) => hooks.map(({ pluginId, hookName, priority, timeoutMs, eligibleDispatchKinds }) =>
   [hookName, priority ?? 0, timeoutMs ?? '-', eligibleDispatchKinds?.join(',') ?? '-', pluginId].join(' ')).sort();
-const preSplit = [
-  'agent_end 0 - - rein-slack-scheduling',
-  'after_tool_call 0 - - rein-router',
-  'before_agent_run 100 - - rein-router',
-  'before_agent_run 110 9000 - rein-slack-scheduling',
-  'before_agent_run 300 - - rein-router',
-  'before_model_resolve 100 18500 - rein-router',
-  'before_tool_call 100 9000 - rein-router',
-  'before_tool_call 110 9000 - rein-slack-scheduling',
-  'llm_output 0 - - rein-router',
-  'llm_output 0 - - rein-slack-participation',
-  'message_sent 0 - - rein-slack-participation',
-  'reply_dispatch 200 6000 agent,acp rein-slack-participation',
-  'reply_payload_sending 0 - - rein-slack-participation',
-];
-const fallbacks = ['before_agent_run 109 9000 - rein-router', 'before_tool_call 109 9000 - rein-router', 'reply_dispatch 199 - agent,acp rein-router'];
-assert.deepEqual(describe(register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]).hooks), [...preSplit, ...fallbacks].sort());
-console.log('PASS: three plugins register the pre-split hook table (names, priorities, timeouts, dispatch kinds) plus the three router fallbacks.');
+assert.deepEqual(describe(register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]).hooks),
+  expectedSplitHooks);
+console.log('PASS: three plugins register the pre-split hook table plus the three router fallbacks and the reminder prompt.');
 
 // 2. Execution through OpenClaw's hook runner is the same in every load order.
 const restart = { agentId: 'main', sessionKey: 'agent:main:slack:channel:cfixture1:thread:1.001', runId: 'resume-1',
@@ -112,6 +96,16 @@ const outcomes = [];
 for (const order of orders) {
   createRestartResumeHolds({ stateDir }).hold(restart.sessionKey, 'operator');
   const generation = register(order);
+  const prompt = generation.hooks.find(hook => hook.hookName === 'before_prompt_build' && hook.pluginId === SCHEDULING_PLUGIN_ID);
+  assert.ok(prompt);
+  const queued = { ...wildcardTurn(), messageProvider: 'slack', chatId: 'cnew00001:thread:1.001',
+    sessionKey: 'agent:main:slack:channel:cnew00001:thread:1.001', runId: 'queued-1' };
+  assert.match((await prompt.handler({}, queued)).prependContext, /sessionTarget="isolated".*original thread/);
+  assert.equal(await prompt.handler({}, wildcardTurn()), undefined);
+  assert.equal(await prompt.handler({}, { ...queued, messageProvider: 'discord' }), undefined);
+  const denied = await generation.runner.runBeforeAgentRun({}, queued as never);
+  assert.deepEqual([denied?.pluginId, denied?.decision.reason], [SCHEDULING_PLUGIN_ID, 'rein_scheduler_membership_required']);
+  generation.calls.splice(0);
   const held = await generation.runner.runBeforeAgentRun({}, { ...restart } as never);
   const heldCalls = generation.calls.splice(0);
   const gated = await generation.runner.runBeforeAgentRun({}, wildcardTurn() as never);
