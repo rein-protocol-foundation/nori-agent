@@ -3220,3 +3220,5 @@ Partial rollout. Backed up the private bundle, configuration and ledger, then in
 NORI-AI-NEWS · 2026-12-20 PST · Codex. The Lark image sender retries verified pre-dispatch HTTP 502/503/504 failures twice. All 70 local tests and scaffold passed. Pending CI, private runtime sync and authorized reconciliation of the December 20 edition. Check the next scheduled run and confirm Lark permissions if upload is denied.
 
 NORI-AI-NEWS · 2026-12-20 22:41 PST · Codex. Backed up the runtime and reconciled the upload against the native pre-dispatch error and empty queue. Authorized Lark-only recovery stopped before dispatch on 99991672. Both images remain ready pending im:resource:upload. The CLI failure envelope now has regression coverage. All 71 local tests passed. Resume only these two images after permission activation and verify all routes.
+
+SA-OBS · December 21, 2026 (PST) · Codex. Added eight copyable Axiom queries for production gateway traces and linked them from both observability guides. Verified the APL tokens against the recovered query set, both links and the scaffold. No live Axiom queries were run for this documentation change.

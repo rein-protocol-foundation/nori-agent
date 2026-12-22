@@ -2,10 +2,10 @@
 
 🧭 [Handbook / 维护手册](../../human/README.md)
 
-Current rollout status and alert-delivery gaps are documented in the
-[Chinese status and operations report](../reference/observability-status-zh.md)
-(last checked 2026-11-05 22:59 America/Los_Angeles). The three monitors currently
-show `Normal` and `No notifiers`; Slack alert delivery is not yet connected.
+For the rollout history and Slack notifier delivery checks, see the
+[Chinese status and operations report](../reference/observability-status-zh.md).
+For model request volume, errors, latency, tool execution and reported tokens,
+use the [GenAI trace queries](axiom-genai-queries.md).
 
 Operational support for PRD US14 (exception handling) and US15 (recovery):
 OpenClaw's official `diagnostics-otel` plugin collects and exports gateway

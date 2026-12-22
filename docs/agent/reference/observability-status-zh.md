@@ -4,6 +4,8 @@
 
 2026-11-19 更新：生产 Slack 的 120 秒报警已切换到逐条消息的 👀 确认期限。下文的 Slack 消息处理 p95 触发条件为历史配置。Discord 和网关 RPC 沿用现有阈值。[当前口径与回滚](slack-acknowledgement-alert.md)
 
+生产 Slack、Discord 网关的模型请求量、错误率、延迟、工具执行及 token 上报覆盖率，可用[八条 Axiom 查询](../runbooks/axiom-genai-queries.md)复核。
+
 ## 当前结论
 
 **遥测采集、Axiom 数据入库、仪表盘、三条监控及 Slack 通知已接通；通知器测试的告警与恢复消息均已送达。三条生产规则尚未进行受控故障触发验收。**
