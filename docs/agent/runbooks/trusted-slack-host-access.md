@@ -123,6 +123,11 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
 `.env*` and `SECRETs.md` match by name, and so does `runtime/magpie/config` (`providers.json`,
 `logins.json`), which is also covered by its directory.
 
+- **Development checkout inspection.** Main's exempt Slack channels and their threads may use
+  GitHub CLI with jq selectors, inspect Git history and diffs, and search the deployment checkout
+  root (the parent of the configured `workspace`) with ordinary `rg`, `find`, `fd` and `tree`.
+  This permits filename discovery under the checkout. Explicit credential paths, environment
+  dumps, token output and deletion checks still apply. Use plain `gh pr checks NUMBER` on gh 2.45.
 - **Credentials are never exempt.** Since #396 the development channel runs host tools directly, so
   an optional `credentials` block inside `readProtection` is checked in every session, exempt ones
   included. It takes `paths`, `globs` and `names` like the outer block, and its refusals also cover

@@ -126,6 +126,10 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   其他会话一律检查，没有会话键的调用也检查：其他 Slack 频道、Lark、cron 模型回合、OpenClaw 后台
   curator，以及 subagent（即使由开发频道派生，其键 `agent:main:subagent:<id>` 无法证明来源）。
   cron 的 `command` 负载不经模型工具，不受影响。
+- **开发频道检查仓库**。main 在已豁免的 Slack 频道及其线程中可直接用 GitHub CLI 和 jq 查询，
+  查看 Git 历史及差异，并在部署仓库根目录（配置的 `workspace` 的上级）使用普通的 `rg`、`find`、
+  `fd` 和 `tree` 搜索。这允许发现仓库下的文件名。明确指定凭据路径、导出环境、打印令牌和删除操作仍受检查。
+  gh 2.45 上直接运行 `gh pr checks NUMBER`。
 - **凭据不豁免**：#396 起开发频道直接使用宿主工具，因此 `readProtection` 中可选的 `credentials` 配置块
   在所有会话中检查，豁免会话也不例外。它与外层一样接受 `paths`、`globs`、`names`，并拦截打印进程环境变量的
   命令（`env`、`printenv`、`/proc/*/environ`、`systemctl show-environment`），以及打印已存凭据的命令（`gh auth token`、
