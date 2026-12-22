@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+R28 · December 21, 2026 (PST) · Codex. Check daily X growth receipts from 11:22 Los Angeles time in the independent Slack monitor. 18 monitor tests and four offline collector tests passed, including interrupted delivery, missed runs and recovery. No live X read or test message. Pending CI, installation of the host monitor and first real sample on December 22.
+
 Development credential access · December 21, 2026 (PST) · Codex. Scaffold, 158 Node and 13 monitor tests passed. Native loader, direct Slack transport and dependency checks pending in CI. Back up and install the separate monitor, verify timer and production hooks, then check Slack. No live token test or external test message.
 
 R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Bound Discord, Slack and Lark destinations and four drafts to one approval. Shortened the workspace index and ran Node from a path without spaces after fixture failures. Scaffold and 176 tests passed, one Linux UID skip. Pending CI and authorized rollout. Follow the [runbook](../reference/cmo-weekly-updates.md) to sync the skill and host, verify channels, then check receipts and the private manual WeChat reminder. No live sends.
