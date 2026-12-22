@@ -1,3 +1,4 @@
+import { videoPlanning } from './video-planning.mjs';
 import { viewDraft } from './editorial.mjs';
 import { monday, requireValue, transaction, withStore } from './state.mjs';
 import { weeklyStatus } from './weekly-status.mjs';
@@ -14,7 +15,7 @@ export function statusTopics(input) {
   if (control.test(text.replace(/\s/g, '')) || operation.test(text)) return [];
   const action = /视频|提醒|委派|转交|审批通过|拒绝发送|批准发送|别发|先不发|加上|加入|补充|删掉|删除|改成|改为|重发|补发|退订|改写|重写|修改|更新一下|帮我发|请发|起草|写一|做一|创建|生成|设计|制定|安排|帮我写|请写|你写|改一下|改稿|润色/;
   const command = /\b(?:video|remind|delegate|draft a|write|create|revise|edit|approve|reject|resend the|schedule|pause)\b/;
-  if (action.test(text) || command.test(text) || /[<>\x60“”「」]|https?:|文案|怎么写|为什么|收件人|打开率|点击率/.test(text)) return [];
+  if (videoPlanning(text) || action.test(text) || command.test(text) || /[<>\x60“”「」]|https?:|文案|怎么写|为什么|收件人|打开率|点击率/.test(text)) return [];
   const asks = /[?]|吗|了没|没有|是否|哪几|什么|多少|如何|怎样|怎么样|怎么了|状态|情况|进展|进度|记录|历史|查一下|查看|列出|看看|待审|发了没|发过|发出去|送达|哪条|哪些|发没发|发完|发出|发了吗|\b(?:status|which|what|show|list|how|did|sent|history|pending|any|has|have|was|were)\b/.test(text);
   if (!asks) return [];
   const topics = [];

@@ -104,3 +104,15 @@ for (const binding of ['member channel', 'independent owner']) test(binding + ' 
   assert.throws(() => runAction(dbPath, 'confirm_platform', { draftId: draft.id, expectedVersion: 1, platform: 'x' },
     { ...caller.actor, senderIsOwner: true }), { code: 'unknown_action' });
 });
+
+test('video operations rely on current member text and cannot reuse a past video request', async t => {
+  const { runtime, turn } = fixture(t, async () => true);
+  const ctx = turn('video', '1000.112', '本周视频选题和发布提醒，周四、周日各一期。');
+  await runtime.beforeAgentRun({}, ctx);
+  assert.equal(runtime.videoTurn(ctx), true);
+  assert.equal(runtime.videoTurn({ ...ctx, sessionKey: 'another-thread' }), false);
+  const next = turn('post', '1000.113', '给这条 YouTube 视频写一条 X 推文');
+  await runtime.beforeAgentRun({}, next);
+  assert.equal(runtime.videoTurn(next), false);
+  assert.ok(await runtime.supervisorCaller(next, 'status'));
+});
