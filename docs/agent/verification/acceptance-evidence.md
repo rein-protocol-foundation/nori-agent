@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Verified identical English posts, Lark en_us rich text, separate Chinese copy, revision holds and isolation from subscriber email. Scaffold and 186 tests passed, one Linux-only skip. Community-only review for this edition pending. Discord needs channel send permission.
+
 R28 · December 21, 2026 (PST) · Codex. Check daily X growth receipts from 11:22 Los Angeles time in the independent Slack monitor. 18 monitor tests and four offline collector tests passed, including interrupted delivery, missed runs and recovery. No live X read or test message. Pending CI, installation of the host monitor and first real sample on December 22.
 
 Development credential access · December 21, 2026 (PST) · Codex. Verified arbitrary local commands, file reads and dispatch with synthetic private-channel membership. Rejected missing or revoked identity, non-user runs, attachments and protected deletions. Checked synthetic secret redaction, refusal, delivery detection and independent alert cooldowns. Live output may reach the model. Direct network clients, encoded secrets and binary attachments remain outside full coverage.

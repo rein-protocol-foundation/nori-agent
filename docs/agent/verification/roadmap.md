@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Share one English update on Discord, Slack and Lark. WeChat remains a manual Chinese forward. Local checks passed. Host sync and live approval pending.
+
 R28 · December 21, 2026 (PST) · Codex. Check daily X growth receipts from 11:22 Los Angeles time in the independent Slack monitor. 18 monitor tests and four offline collector tests passed, including interrupted delivery, missed runs and recovery. No live X read or test message. Pending CI, installation of the host monitor and first real sample on December 22.
 
 Development credential access · December 21, 2026 (PST) · Codex. General local credential use for verified interactive main development turns. Added transcript and delivery screening plus stage-specific alerts. Pending native CI, monitor installation and deployment.

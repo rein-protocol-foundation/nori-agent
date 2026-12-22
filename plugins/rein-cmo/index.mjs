@@ -6,7 +6,7 @@ import { delegateText, supervisionText } from './member-results.mjs';
 import { renderCodexImage, renderImage } from './images.mjs';
 import { REPLY_REVIEW_MODEL, reviewerId, reviewReply } from './reply-review.mjs';
 import { cmoSearch } from './search.mjs';
-import { communityKeys } from './weekly-updates.mjs';
+import { communityKeys, communityLimit } from './weekly-updates.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
 import { DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
@@ -58,7 +58,7 @@ const editorialActions = {
   save_weekly_update: {
     properties: {
       community: { type: 'object', additionalProperties: false, required: communityKeys,
-        properties: Object.fromEntries(communityKeys.map(key => [key, { type: 'string', maxLength: 320 }])) },
+        properties: Object.fromEntries(communityKeys.map(key => [key, { type: 'string', maxLength: communityLimit }])) },
       emailBody: { type: 'string', maxLength: 1600, description: 'One concise, connected English subscriber update. Evidence goes in items only.' },
       gaps: { type: 'string', maxLength: 500 },
       items: { type: 'array', maxItems: 5, items: {

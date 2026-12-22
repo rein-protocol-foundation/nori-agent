@@ -584,8 +584,7 @@ test('Slack status follows the sender ledger through review, acceptance, history
   assert.equal(calls.length, 1);
 });
 
-const community = { discord: 'Tried our sample yet? What would you change?', slack: 'Try the sample and reply in thread.',
-  lark: '本周开放了示例，欢迎试用。', wechat: 'Nori 的新示例上线啦，大家可以试试。' };
+const community = { english: 'Try the new Nori sample.', wechat: 'Nori 的新示例上线啦，大家可以试试。' };
 function publisher(sent) {
   return { targets: { Discord: 'guild/news', Slack: 'team/announcements', Lark: 'app/community' },
     async Discord(title, text) { sent.push(text); return '123'; },
@@ -614,15 +613,15 @@ test('community approval binds destinations and copy, isolates uncertain sends a
   await assert.rejects(tick(), /offline/);
   assert.equal((await tick()).status, 'claimed');
   await tick();
-  assert.deepEqual(sent, [community.discord, community.slack, community.lark]);
+  assert.deepEqual(sent, Array(3).fill(community.english));
   assert.equal(reports.length, 2);
   assert.deepEqual(reports[0].community, { Discord: '已发布', Slack: '待核对', Lark: '已发布' });
   assert.equal(reports[1].wechat, community.wechat);
   assert.equal(calls.length, 1);
-  assert.doesNotMatch(calls[0].request.body, /Tried our sample|本周开放/);
+  assert.doesNotMatch(calls[0].request.body, /Try the new Nori sample|新示例/);
 });
 
-test('a revised letter never reuses stale posts and the admin approves all four revised versions', async t => {
+test('a revised letter never reuses stale posts and the admin approves both revised versions', async t => {
   const { mail, owner, add, letter, calls } = discussion(t, community);
   const sent = [], pub = publisher(sent);
   const tick = () => mail({ mode: 'tick', publisher: pub });
@@ -633,19 +632,35 @@ test('a revised letter never reuses stale posts and the admin approves all four 
   await tick();
   assert.equal((await tick()).status, 'awaiting_community_copy');
   assert.deepEqual(sent, []);
-  owner('Update all four');
-  add('UBOT', 'Discord: Try this?\nSlack: New task\nLark: 新进展\nWeChat: 微信新稿\n\nSubject: New letter\n\nHi everyone,\n\nLatest story.\n\nNori', { bot_id: 'B1' });
+  owner('Update both');
+  add('UBOT', 'English: New task\nWeChat: 微信新稿\n\nSubject: New letter\n\nHi everyone,\n\nLatest story.\n\nNori', { bot_id: 'B1' });
   await tick();
   owner('审批通过');
   assert.equal((await tick()).accepted, 1);
-  assert.deepEqual(sent, ['Try this?', 'New task', '新进展']);
+  assert.deepEqual(sent, Array(3).fill('New task'));
   assert.doesNotMatch(calls[0].request.body, /新进展|New task/);
 });
 
-test('unsafe, missing and copy-pasted social drafts fail validation', t => {
+test('unsafe, missing and wrong-language social drafts fail validation', t => {
   const { act } = fixture(t);
   act('start_run', { runId: 'one', job: 'weekly_updates' });
-  for (const discord of ['@everyone', 'https://example.org', community.slack, '', 'x'.repeat(321)]) {
-    assert.throws(() => act('save_weekly_update', { items: [item], gaps: '', community: { ...community, discord } }));
+  assert.throws(() => act('save_weekly_update', { items: [item], gaps: '',
+    community: { ...community, wechat: community.english } }), /invalid_weekly_language/);
+  for (const english of ['@everyone', 'https://example.org', community.wechat, '', 'x'.repeat(801)]) {
+    assert.throws(() => act('save_weekly_update', { items: [item], gaps: '', community: { ...community, english } }));
   }
+});
+
+test('old platform-specific revisions cannot authorize a shared publication', async t => {
+  const { mail, owner, add, calls } = discussion(t, community);
+  const sent = [], pub = publisher(sent);
+  const tick = () => mail({ mode: 'tick', publisher: pub });
+  await tick();
+  owner('Please revise');
+  add('UBOT', 'Discord: Older story\nSlack: Other story\nLark: 旧稿\nWeChat: 微信稿\n\nSubject: Old letter\n\nHi everyone,\n\nStory.\n\nNori', { bot_id: 'B1' });
+  owner('审批通过');
+  await tick();
+  assert.equal((await tick()).status, 'awaiting_community_copy');
+  assert.deepEqual(sent, []);
+  assert.deepEqual(calls, []);
 });

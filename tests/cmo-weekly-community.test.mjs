@@ -39,7 +39,7 @@ test('one native post per public destination and a private manual WeChat reminde
   const { posts, slack, pub } = fixture();
   assert.equal(await pub.Discord('Title', 'Question?'), '345678901234567890');
   assert.equal(await pub.Slack('Title', 'Next step'), '123.001');
-  assert.equal(await pub.Lark('标题', '进展'), 'om_test');
+  assert.equal(await pub.Lark('Title', 'Next step'), 'om_test');
   await slack.report('100.001', { accepted: 1, skipped: 0, community: { Slack: '待核对' }, wechat: '手动转发稿' });
   assert.equal(posts.length, 4);
   assert.deepEqual(posts[0], { content: '**Title**\nQuestion?', allowed_mentions: { parse: [] } });
@@ -47,7 +47,7 @@ test('one native post per public destination and a private manual WeChat reminde
   assert.equal(posts[1].blocks[1].text.text, 'Next step');
   assert.equal(posts[1].thread_ts, undefined);
   assert.equal(posts[2].receive_id, 'oc_news');
-  assert.deepEqual(JSON.parse(posts[2].content).zh_cn, { title: '标题', content: [[{ tag: 'text', text: '进展' }]] });
+  assert.deepEqual(JSON.parse(posts[2].content).en_us, { title: 'Title', content: [[{ tag: 'text', text: 'Next step' }]] });
   assert.equal(posts[3].channel, 'CREVIEW');
   assert.equal(posts[3].thread_ts, '100.001');
   assert.match(posts[3].text, /Slack 待核对\n<@UOWNER> 请手动在微信.*\n\n手动转发稿/);

@@ -38,17 +38,29 @@ function validateItem(item, { start, end }) {
     sourceUrl: url.href, excerpt: line(excerpt, 'excerpt', 300) };
 }
 
-export const communityKeys = ['discord', 'slack', 'lark', 'wechat'];
+export const communityKeys = ['english', 'wechat'];
+export const communityLimit = 800;
 
-export function communityCopy(value) {
-  requireValue(value && Object.keys(value).length === communityKeys.length, 'invalid_weekly_community');
-  const entries = communityKeys.map(key => {
-    const copy = line(value[key], key, 320);
+function communityFields(value, keys, limit) {
+  requireValue(value && Object.keys(value).length === keys.length, 'invalid_weekly_community');
+  return Object.fromEntries(keys.map(key => {
+    const copy = line(value[key], key, limit);
     requireValue(!/[@*`<>]|https?:|www\.|subject\s*[:：]/iu.test(copy), 'invalid_weekly_community');
     return [key, copy];
-  });
-  requireValue(new Set(entries.map(([, copy]) => copy)).size === entries.length, 'duplicate_weekly_community');
-  return Object.fromEntries(entries);
+  }));
+}
+
+export function legacyCommunityCopy(value) {
+  const posts = communityFields(value, ['discord', 'slack', 'lark', 'wechat'], 320);
+  requireValue(new Set(Object.values(posts)).size === 4, 'duplicate_weekly_community');
+  return posts;
+}
+
+export function communityCopy(value) {
+  const posts = communityFields(value, communityKeys, communityLimit);
+  requireValue(/[A-Za-z]/.test(posts.english) && !/\p{Script=Han}/u.test(posts.english) &&
+    /\p{Script=Han}/u.test(posts.wechat), 'invalid_weekly_language');
+  return posts;
 }
 
 // Additive tables keep old CMO databases and the independent X queue usable.

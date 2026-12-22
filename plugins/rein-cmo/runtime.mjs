@@ -705,9 +705,9 @@ export function createEditorialRuntime({
   const emailGuidance = 'This request concerns a weekly subscriber email. Answer questions directly. ' +
     'If asked about delivery without a verified email receipt, say that you cannot confirm it. ' +
     'Never infer email status from X account, draft, weekly experiment or metrics data. ' +
-    'For edits, if the review includes community posts, rewrite all four from the revised email, even if only one changed. ' +
-    'Start with exactly four plain lines labeled Discord: Slack: Lark: WeChat: in that order, each label followed by a space and distinct copy up to 320 characters. ' +
-    'Use conversational English for Discord, actionable English for Slack, concise Chinese for Lark and natural Chinese for manual WeChat forwarding. No links, @, asterisks or backticks. ' +
+    'For edits, if the card mentions community copy, refresh both versions from the revised email. ' +
+    'Begin with exactly two plain lines labeled English: and WeChat: in order. Follow each label with a space and up to 800 characters. ' +
+    'Write one shared English update for Discord, Slack and Lark, then the same facts in natural Chinese for manual WeChat forwarding. No links, @, asterisks or backticks. ' +
     'Then include one full English letter, first line Subject: followed by the subject, ' +
     'then Hi everyone, on its own line, a blank line, the revised paragraphs and Nori alone on the last line. ' +
     'Use at most 2500 characters of plain English prose. No postscript, PR list, formatting, new links or contact details. Preserve previously approved program and repository links in the draft when relevant. ' +
@@ -731,7 +731,7 @@ export function createEditorialRuntime({
     if (weeklyRun(ctx)) return { prependContext:
       'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +
       'items (date, title, summary, sourceUrl, excerpt) and gaps (a required string, empty if none). ' +
-      'For nonempty editions include emailBody and community (discord, slack, lark, wechat) per skill. No week field. Do not include @ or URLs in titles or summaries. The returned draft or no_evidence ' +
+      'For nonempty editions include emailBody and community (english shared by Discord, Slack and Lark, wechat in Chinese) per skill. No week field. Do not include @ or URLs in titles or summaries. The returned draft or no_evidence ' +
       'receipt is final. Immediately return NO_REPLY without calling status or any other tool.' };
     const config = currentConfig();
     if (!config?.slackMemberChannels?.length || ctx.channel !== 'slack' || !nonempty(ctx.sessionId)) return;
