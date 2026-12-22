@@ -1,8 +1,8 @@
 // Shared by native delivery and the managed Slack report transport. Never put matches,
 // command arguments, user identifiers or payload excerpts in diagnostic events.
-const field = /(?:^|[_-])(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie)$|(?:accessToken|refreshToken|clientSecret|apiKey|privateKey)$/i;
+const field = /(?:^|[_-])(?:token|password|passwd|secret(?:[_-]?key)?|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie)$|(?:accessToken|refreshToken|clientSecret|apiKey|privateKey)$/i;
 const recognizable = /\b(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|xapp-|sk-(?:proj-|ant-)?|AIza|AKIA|ASIA)[a-zA-Z0-9_-]{16,}|\bre_[a-zA-Z0-9]{8,}_[a-zA-Z0-9_-]{12,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:Bearer|Authorization:[ \t]*Basic)[ \t]+[a-zA-Z0-9+./_=-]{12,}|https:\/\/hooks\.slack\.com\/services\/|\b[a-z]{2,12}:\/\/[^/\s:@]+:[^/\s@]+@/i;
-const assignment = /(?:^|[\s?&,"'{])(?:[\w-]{0,80}[_-])?(?:token|accessToken|refreshToken|password|passwd|secret|clientSecret|api[_-]?key|private[_-]?key|cookie)["']?\s*[:=]\s*["']?[a-zA-Z0-9+./_=-]{10,}/i;
+const assignment = /(?:^|[\s?&,"'{])(?:[\w-]{0,80}[_-])?(?:token|accessToken|refreshToken|password|passwd|secret(?:[_-]?key)?|clientSecret|api[_-]?key|private[_-]?key|cookie)["']?\s*[:=]\s*["']?[a-zA-Z0-9+./_=-]{10,}/i;
 export const hidden = '[credential withheld]';
 
 export function createCredentialSafety({ env = process.env, warn = () => {} } = {}) {

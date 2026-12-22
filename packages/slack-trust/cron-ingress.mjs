@@ -3,6 +3,7 @@ import { createAgentToAgentPolicy } from 'openclaw/plugin-sdk/session-visibility
 import { resolveAgentRoute, normalizeAgentId, parseAgentSessionKey, parseThreadSessionSuffix } from 'openclaw/plugin-sdk/routing';
 import { ownerThread, scheduleInThread } from './scheduled-development.mjs';
 import { scheduleChannelFor } from './slack-development.mjs';
+import { normalizeQueuedSlackChat } from './slack-queued-turn.mjs';
 import { isDispatchEnvelope } from './tool-search-dispatch.mjs';
 
 const PREFIX = '[Nori creation v1 ';
@@ -44,6 +45,13 @@ export function createCronIngress({ channels: channelsInput, authorize, authoriz
   return {
     observe(_event, ctx) {
       sources.delete(ctx.runId);
+      // A queued human turn can reach the tool without the native peer field.
+      // Recover only the exact configured channel/session pair. The workspace
+      // wildcard alone cannot turn an arbitrary peer string into an identity.
+      if (typeof ctx.chatId === 'string' && /^[cg]/.test(ctx.chatId)) {
+        const candidate = normalizeQueuedSlackChat(ctx, [ctx.chatId.split(':', 1)[0].toUpperCase()]);
+        if (candidate !== ctx && hasExistingNativeControls(candidate)) ctx = candidate;
+      }
       if (!scheduleChannelFor(channelList(), ctx)) return;
       for (const [id, value] of sources) if (clock() - value.at > 3_600_000) sources.delete(id);
       if (sources.size >= 4096) return; // Refuse new creation, never block native execution.

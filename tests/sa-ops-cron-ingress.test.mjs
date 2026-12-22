@@ -334,3 +334,23 @@ test('public reachability uses native normalized targets and catches indirect sp
   list.agents.list.find(entry=>entry.id==='public').subagents={allowAgents:[' WORKER ']};
   assert.throws(()=>assertTrustedSlackBoundaries([channel],list),/reachable/);
 });
+
+test('queued marketing reminder retains exact thread ownership and live authorization', async () => {
+  let member = true;
+  const gate = createCronIngress({ channels: [{ ...channel, channelId: '*' }],
+    authorize: async source => member && source.chatId === channel.channelId,
+    hasExistingNativeControls: ctx => ctx.chatId === channel.channelId });
+  const ctx = { ...source, chatId: 'cfixture1:thread:1000.002', messageProvider: 'slack',
+    sessionKey: source.sessionKey + ':thread:1000.002' };
+  const caller = { ...tool(ctx), channelId: ctx.chatId };
+  gate.observe({}, ctx);
+  const job = (await gate.beforeToolCall(add('reminder'), caller)).params.job;
+  assert.equal(job.delivery.threadId, '1000.002');
+  assert.equal(job.delivery.to, 'channel:CFIXTURE1');
+  assert.deepEqual(job.payload.toolsAllow, []);
+  member = false;
+  assert.equal((await gate.beforeToolCall(add('revoked'), caller)).block, true);
+  member = true;
+  gate.observe({}, { ...ctx, chatId: 'cfixture1:thread:1000.003' });
+  assert.equal((await gate.beforeToolCall(add('mismatch'), caller)).block, true);
+});
