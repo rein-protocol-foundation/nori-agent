@@ -1403,3 +1403,7 @@ NORI-AI-NEWS · 2026-12-21 PST · Codex. All 72 synthetic tests passed with Pill
 CI scope · December 21, 2026 (PST) · Codex. Replayed PR diffs against the selector. #467 and #472 select standalone tests. #470 and #471 select SDK tests and the CMO gateway. #469 also selects its edited partnership verifier. Local scope tests cover moves, missing diffs, manual dispatch and skipped or cancelled required jobs. Hosted verification of both paths pending. No runtime acceptance claimed.
 
 2026-12-21 PST · Codex · R28 · Synthetic authenticated video requests blocked the X queue, returned without drafts and preserved subsequent X calls. Installing video separately preserved existing bindings. Live reminders and Slack delegation pending.
+
+## HERMES-FEASIBILITY · December 14, 2026 (PST)
+
+Codex verified scripted local edits with two external clients on each harness. Nori 186 passed, Hermes process and Slack 146 passed and 19 skipped, importer 35 passed. Linux chaos 23 skipped. Ingress exception and detached terminal evidence remain gaps. [Results and limits](../../hermes-study/poc-results.md)
