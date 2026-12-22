@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Independent, read-only Cron receipt watcher with durable Slack outbox."""
 import argparse
+from contextlib import closing
 import datetime
 import fcntl
 import json
@@ -334,6 +335,75 @@ def flush(config, state, path, sender=send):
         print('notification delivered', item['id'], receipt, flush=True)
 
 
+# This timer is outside OpenClaw. Its exit status alone can be "success" for a
+# skipped attempt, so check both the separate allowance and the committed sample.
+GROWTH_LEDGER = Path('/var/lib/nori-cmo-growth/budget.sqlite')
+GROWTH_DATABASE = Path('/var/lib/nori-cmo/editorial.sqlite')
+
+
+def growth_problem(day):
+    if not GROWTH_LEDGER.exists():
+        return '没有采集记录。请检查增长定时器和服务。'
+    with closing(sqlite3.connect(GROWTH_LEDGER.as_uri() + '?mode=ro', uri=True, timeout=2)) as ledger:
+        if ledger.execute("SELECT 1 FROM attempts WHERE state='blocked' AND day<=? LIMIT 1", (day,)).fetchone():
+            return '采集已暂停。请在 X 官方应用中检查账号安全提示，确认后再决定是否恢复。'
+        if not ledger.execute("SELECT 1 FROM attempts WHERE day=? AND state='ok'", (day,)).fetchone():
+            return '没有成功记录。请检查增长定时器和服务。'
+    with closing(sqlite3.connect(GROWTH_DATABASE.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+        if not db.execute("""SELECT 1 FROM account_growth g JOIN settings s ON g.accountId=s.accountId
+                             WHERE s.singleton=1 AND g.day=? AND typeof(g.followers)='integer'
+                             AND g.followers>=0""", (day,)).fetchone():
+            return '没有找到当天的粉丝数。请检查本地统计记录。'
+    return None
+
+
+def advance_growth(state, first_day, now):
+    zone = ZoneInfo('America/Los_Angeles')
+    local = datetime.datetime.fromtimestamp(now / 1000, zone)
+    # Allow the full 30-second service timeout and scheduling jitter.
+    due = local.date() - datetime.timedelta(days=int((local.hour, local.minute) < (11, 22)))
+    # Resume in date order after downtime. One day per scan bounds the work.
+    expected = datetime.date.fromisoformat(first_day)
+    if state.get('growthCheckedDay'):
+        expected = max(expected, datetime.date.fromisoformat(state['growthCheckedDay']) + datetime.timedelta(days=1))
+    if expected > due:
+        return
+    day = expected.isoformat()
+    key = 'systemd:nori-cmo-growth'
+    incident = state['incidents'].get(key)
+    try:
+        problem = growth_problem(day)
+    except (OSError, sqlite3.Error):
+        # A transient database error must not advance the checkpoint.
+        problem = '暂时无法核实采集结果。请检查本地记录，监控会继续核实。'
+    else:
+        state['growthCheckedDay'] = day
+    if bool(incident) == bool(problem):
+        return
+    if problem:
+        state['incidents'][key] = {'since': now, 'day': day}
+        title = '🔴 X 增长采集失败或未确认'
+    else:
+        del state['incidents'][key]
+        title = '🟢 X 增长数据已恢复'
+    stamp = datetime.datetime.combine(expected, datetime.time(11, 20), zone).strftime('%Y-%m-%d %H:%M %Z')
+    summary = problem or '已核实当天的账号统计，无需操作。'
+    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, key + ':' + day + ':' + title))
+    state['outbox'].append({'id': event_id, 'text': f'{title} · {stamp}\n{summary}'})
+
+
+def monitor_growth(config, directory, now, sender=send):
+    # Independent state keeps a gateway DB outage or an unrelated undeliverable
+    # notification from suppressing this alert. Reuse the monitor lock and route.
+    path = directory / 'growth.json'
+    state = json.loads(path.read_text()) if path.exists() else {'incidents': {}, 'outbox': []}
+    before = state.get('growthCheckedDay')
+    advance_growth(state, config['growthFirstDay'], now)
+    if state['outbox'] or state.get('growthCheckedDay') != before:
+        save(path, state)
+        flush(config, state, path, sender)
+
+
 def run(config):
     directory = Path(config['stateDirectory'])
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -346,6 +416,11 @@ def run(config):
             state = {'version': 1, 'cursors': {}, 'incidents': {}, 'outbox': []}
         # Initial baseline intentionally does not re-alert old resolved history.
         now = int(time.time() * 1000)
+        if config.get('growthFirstDay'):
+            try:
+                monitor_growth(config, directory, now)
+            except Exception as error:
+                print('growth monitor failed:', type(error).__name__, flush=True)
         # Leave time for journal collection and outbox delivery under the systemd timeout.
         deadline = time.monotonic() + 10
 
