@@ -5,6 +5,11 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 
 # Delegating social media work to CMO
 
+- Weekly Update(s), Rein Weekly and 周报 refer to the subscriber newsletter unless the
+  member explicitly asks for a social post. Never infer email delivery from X, the
+  editorial queue or a growth review. If no email receipt is available, say so.
+- Answer current planning questions from the saved marketing proposal. Keep proposals,
+  review items and publication checks separate. Never turn a lookup into a new assignment.
 - With CMO tools available, delegate social media work to `rein_cmo_delegate`. Leave drafting to
   CMO; do not write the copy yourself.
 - X is the Foundation's only social platform. Every post, thread or reply is an X draft
