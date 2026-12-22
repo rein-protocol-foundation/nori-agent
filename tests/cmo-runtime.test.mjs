@@ -603,7 +603,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
       if (request.message.startsWith('Video operations')) {
         harness.hooks.get('llm_output')({ runId: child.runId, lastAssistant: {
           stopReason: 'stop', content: [{ type: 'text', text: '视频选题建议' }] } }, child);
-        assert.match(request.message, /视频运营/);
+        assert.match(request.message, /视频运营|Suggest video topics for YouTube and Bilibili|Review my YouTube video performance/);
         assert.doesNotMatch(request.message, /create_draft|wrong task/);
         await assert.rejects(tool.execute('read', { action: 'status' }), /Video planning/);
         await assert.rejects(tool.execute('draft', { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/test', body: 'example', audience: 'example', cta: 'example' }), /Video planning/);
@@ -726,13 +726,19 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   assert.match(detail.content[0].text, /Co-author: CMO Nori/);
 
   saveDraft = false;
-  const videoTool = await inbound('video', '1000.097', '1000.010', '长期视频运营，帮我选题和提醒我发布，B 站、YouTube、X，不要代写。');
-  const videoCtx = { ...context, runId: 'video' };
-  assert.match(harness.hooks.get('before_prompt_build')({}, { ...source, runId: 'video' }).prependContext, /deliverable="other"/);
-  await assert.rejects(harness.tools.get(SUPERVISOR_TOOL).create(videoCtx).execute('queue', { action: 'status' }), /Video planning/);
-  const video = await videoTool.execute('plan', { task: 'wrong task', deliverable: 'unsupported_platform' });
-  assert.equal(video.details.status, 'completed', JSON.stringify(video.details));
-  assert.deepEqual(video.details.drafts, []);
+  for (const [runId, messageId, body, deliverable] of [
+    ['video', '1000.097', '长期视频运营，帮我选题和提醒我发布，B 站、YouTube、X，不要代写。', 'unsupported_platform'],
+    ['topics', '1000.098', 'Suggest video topics for YouTube and Bilibili', 'other'],
+    ['metrics', '1000.099', 'Review my YouTube video performance', 'other'],
+  ]) {
+    const videoTool = await inbound(runId, messageId, '1000.010', body);
+    const videoCtx = { ...context, runId };
+    assert.match(harness.hooks.get('before_prompt_build')({}, { ...source, runId }).prependContext, /deliverable="other"/);
+    await assert.rejects(harness.tools.get(SUPERVISOR_TOOL).create(videoCtx).execute('queue', { action: 'status' }), /Video planning/);
+    const video = await videoTool.execute('plan', { task: 'wrong task', deliverable });
+    assert.equal(video.details.status, 'completed', JSON.stringify(video.details));
+    assert.deepEqual(video.details.drafts, []);
+  }
   const campaign = await (await inbound('campaign', '1000.019', '1000.010')).execute('strategy', { task: '写领英选题' });
   const campaignRetry = await (await inbound('campaign-retry', '1000.019', '1000.010'))
     .execute('again', { task: '同一条领英内容策划' });
