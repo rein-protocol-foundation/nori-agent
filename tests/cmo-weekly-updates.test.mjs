@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
+import { weeklyQuestion, weeklyStatus } from '../plugins/rein-cmo/weekly-status.mjs';
 import { previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { readProposal } from '../scripts/lib/weekly-revisions.mjs';
 import { weeklyEmail } from '../scripts/cmo-weekly-updates.mjs';
@@ -504,4 +505,38 @@ test('a lost provider response and a Slack outage retry only the original status
     rejected: 0, unconfirmed: 1, remaining: 0, deliveryVerified: false }]]);
   assert.equal(requests, 1);
   assert.equal(calls.length, 0);
+});
+
+test('Slack send questions use this mailing week, never X activity or approval alone', async t => {
+  const { dbPath, save, mail, calls } = fixture(t);
+  const query = weeklyQuestion('<@UFIXTURE01> 这周的Weekly update 发出去了吗');
+  const at = '2026-03-09T16:01:00Z';
+  const status = () => weeklyStatus(dbPath, at, query);
+  assert.match(status(), /无法确认/);
+  save();
+  await mail(review);
+  assert.match(status(), /无法确认/);
+  await mail(check);
+  assert.match(status(), /2026-03-02.*已经发出.*受理 1 封.*实际送达数还需要查/);
+  assert.match(weeklyStatus(dbPath, at, weeklyQuestion('Did this week’s Weekly Update go out?')), /was sent.*accepted 1/);
+  assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', query), /无法确认/);
+  assert.match(weeklyStatus(dbPath, '2026-03-16T07:01:00Z', weeklyQuestion('上周的周报发了吗')), /已经发出/);
+  assert.match(weeklyStatus(dbPath, at, weeklyQuestion('Weekly Update #7 发了吗？')), /不能按/);
+  const later = '2026-03-23T16:00:00Z';
+  assert.match(weeklyStatus(dbPath, later, weeklyQuestion('这期周报发了吗？'), '123.456'), /已经发出/);
+  assert.match(weeklyStatus(dbPath, later, query, '123.456'), /无法确认/);
+  assert.equal(calls.length, 1);
+});
+
+test('an interrupted batch with a provider receipt never claims a completed mailing', async t => {
+  const { dbPath, save, mail, members } = fixture(t);
+  members.list = async () => ['one@example.org', 'two@example.org'];
+  let i = 0;
+  members.active = async () => { if (i++) throw Error('offline'); return true; };
+  save();
+  await mail(review);
+  await assert.rejects(mail(check));
+  const answer = weeklyStatus(dbPath, '2026-03-09T16:01:00Z', weeklyQuestion('本周周报邮件发送了吗？'));
+  assert.match(answer, /发送中断.*受理 1 封/);
+  assert.doesNotMatch(answer, /已经发出|example.org/);
 });

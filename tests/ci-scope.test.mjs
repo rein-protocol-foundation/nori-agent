@@ -32,6 +32,7 @@ test('SDK tests and new packages get the SDK without opting into every gateway',
 
 test('select the matching gateway and merge the impact of concurrent changes', () => {
   // #471 and #470 touch the host runtime. #469 also edits the partnership verifier.
+  assert.deepEqual(classifyChanges(['plugins/rein-cmo/weekly-status.mjs']), { ...plugins, cmo: true });
   const growth = ['plugins/rein-cmo/runtime.mjs', 'tests/cmo-growth.test.mjs', 'deploy/cmo-growth/collect.py'];
   assert.deepEqual(classifyChanges(growth), { ...plugins, cmo: true });
   assert.deepEqual(classifyChanges(['plugins/rein-cmo/index.mjs', 'packages/querit-client/index.mjs',

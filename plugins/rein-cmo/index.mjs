@@ -33,7 +33,7 @@ const correction = {
 };
 const status = {
   properties: {
-    section: { type: 'string', enum: ['drafts', 'leads', 'scans', 'runs', 'metrics', 'weekly', 'dueMetrics'] },
+    section: { type: 'string', description: 'weekly means X experiments only. Never use these sections for newsletter delivery.', enum: ['drafts', 'leads', 'scans', 'runs', 'metrics', 'weekly', 'dueMetrics'] },
     offset: { type: 'integer', minimum: 0, maximum: 200 },
     postId: string,
     accountId: string,
@@ -257,7 +257,11 @@ export default {
     api.on('after_tool_call', runtime.afterToolCall);
     api.on('subagent_spawned', runtime.subagentSpawned);
     api.on('before_agent_run', runtime.beforeAgentRun, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
-    api.on('reply_dispatch', runtime.replyDispatch, { eligibleDispatchKinds: ['agent'] });
+    api.on('reply_dispatch', async (event, context) => {
+      // Record ordinary ingress synchronously when no diagnostic lookup is needed.
+      if (context?.dispatchKind !== 'acp') await runtime.replyDispatch(event);
+      if (currentConfig()) return cards.weeklyDispatch(event, context);
+    }, { eligibleDispatchKinds: ['agent', 'acp'], timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
     api.on('reply_payload_sending', runtime.finalPayload);
     api.on('message_sending', runtime.messageSending);
     api.on('message_sent', runtime.messageSent);

@@ -1,3 +1,4 @@
+import { weeklyQuestion } from './weekly-status.mjs';
 import { asksForOrigin, recordReport, weeklyThread } from './report-threads.mjs';
 import { REVIEW_MODELS } from './reply-review.mjs';
 import { stageImages } from './images.mjs';
@@ -689,15 +690,17 @@ export function createEditorialRuntime({
   }
 
   function isWeeklyReply(config, source) {
+    const request = trustedIngress(source)?.memberText ?? '';
+    if (weeklyQuestion(request)) return true;
     const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
     if (!thread || config.manualPostChannelId !== source.chatId) return false;
-    const request = trustedIngress(source)?.memberText ?? '';
     // An explicit switch to a separate X task still uses normal supervision.
     if (/^(?:请|帮我|please )?(?:查看|列出|暂停|show |list |pause )(?:一下)?(?:X |X的|the X )?(?:稿件队列|推文草稿|draft queue|X drafts)/i.test(request)) return false;
     return weeklyThread(config.dbPath, thread);
   }
 
-  const emailGuidance = 'This thread reviews a weekly subscriber email. Answer questions directly. ' +
+  const emailGuidance = 'This request concerns a weekly subscriber email. If asked about delivery without a verified email receipt, ' +
+    'say that you cannot confirm it. Never infer email status from X account, draft, weekly experiment or metrics data. ' +
     'For edits, reply with one full English letter, first line Subject: followed by the subject, ' +
     'then Hi everyone, on its own line, a blank line, the revised paragraphs and Nori alone on the last line. ' +
     'Use at most 2500 characters of plain English prose. No postscript, PR list, formatting, new links or contact details. Preserve previously approved program and repository links in the draft when relevant. ' +

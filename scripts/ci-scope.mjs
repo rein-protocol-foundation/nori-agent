@@ -30,7 +30,7 @@ const probes = {
     'scripts/verify-director-acp.mjs', 'tests/fixtures/director-acp-native.ts',
   ],
   cmo: [
-    trust, 'plugins/rein-cmo/{index,runtime,slack-authority,search}.mjs',
+    trust, 'plugins/rein-cmo/{index,runtime,slack-authority,search,weekly-status}.mjs',
     'plugins/rein-cmo/{openclaw.plugin,package}.json', 'plugins/rein-querit-search/**',
     'packages/querit-client/**', 'scripts/{configure-cmo,install-cmo-cron,verify-cmo-native}.mjs',
     'tests/fixtures/cmo-native-*',

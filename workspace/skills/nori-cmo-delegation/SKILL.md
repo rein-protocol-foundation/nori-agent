@@ -5,6 +5,10 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 
 # Delegating social media work to CMO
 
+- Weekly Updates and Rein Weekly are subscriber emails unless the member explicitly asks
+  about social posts. In every Slack channel and thread, use only matching email receipts
+  to confirm sending. If unavailable, say so. The weekly section of X supervision tracks
+  experiments and cannot answer email questions. Never infer delivery from a draft or approval.
 - With CMO tools available, delegate social media work to `rein_cmo_delegate`. Leave drafting to
   CMO; do not write the copy yourself.
 - X is the Foundation's only social platform. Every post, thread or reply is an X draft

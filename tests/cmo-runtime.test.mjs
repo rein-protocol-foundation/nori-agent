@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import plugin from '../plugins/rein-cmo/index.mjs';
 import { recordModelCall, recordOutput } from '../plugins/rein-cmo/attribution.mjs';
@@ -1456,4 +1457,74 @@ test('weekly review thread keeps the subscriber draft through attempted social l
     { task: 'revise the community email', deliverable: 'other' }), /subscriber email/);
   assert.equal(await hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
     sessionKey: source.sessionKey, runId: source.runId, payload: { text: 'Hi everyone, welcome!' } }, source), undefined);
+});
+
+test('Slack newsletter status dispatch precedes X in new topics, threads and non-CMO channels', async t => {
+  const slack = slackFixtures(t);
+  const settings = { ...fixture(t), manualPostChannelId: memberChannel.channelId, slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  config.commands = { ownerAllowFrom: ['slack:' + member.senderId] };
+  const { hooks } = register(config);
+  const answers = [];
+  const context = { dispatcher: { sendFinalReply({ text }) { answers.push(text); return true; },
+    getQueuedCounts() { return { final: 1 }; } }, recordProcessed() {}, markIdle() {} };
+  const channel = memberChannel.channelId;
+  const sessionKey = 'agent:main:slack:channel:' + channel.toLowerCase();
+  const ctx = { Provider: 'slack', Surface: 'slack', InboundEventKind: 'user_request', SenderId: member.senderId,
+    GroupSpace: memberChannel.workspaceId, NativeChannelId: channel, AccountId: memberChannel.accountId,
+    MessageSid: '2000.123', CommandBody: '<@UFAKEBOT> 这周的Weekly update 发出去了吗' };
+  const dispatch = (changes = {}, event = {}) => hooks.get('reply_dispatch')({
+    sessionKey, sendPolicy: 'allow', ctx: { ...ctx, ...changes }, ...event }, context);
+  for (const suffix of ['', ':thread:2000.123', ':thread:1000.123']) {
+    const reply = await dispatch({}, { sessionKey: sessionKey + suffix });
+    assert.ok(reply.handled && reply.queuedFinal);
+    assert.match(answers.at(-1), /缺少可核实的发送记录/);
+  }
+  const week = previousWeek(new Date()).start;
+  withStore(settings.dbPath, false, db => {
+    db.exec(`CREATE TABLE weekly_broadcasts (week TEXT, runId TEXT, digest TEXT);
+      CREATE TABLE weekly_deliveries (digest TEXT, providerId TEXT);
+      INSERT INTO weekly_deliveries VALUES ('batch','receipt'), ('batch',NULL), ('unrelated','receipt2');
+      INSERT INTO audit(action,actor,target,reason,at) VALUES ('finish_weekly_broadcast','fixture','run','done','now')`);
+    db.prepare("INSERT INTO weekly_broadcasts VALUES (?, 'run', 'batch')").run(week);
+  });
+  await dispatch({ MessageThreadId: '2000.123' }, { sessionKey: sessionKey + ':thread:2000.123',
+    originatingThreadId: '2000.123', originatingTo: 'channel:' + channel, originatingChannel: 'slack' });
+  assert.match(answers.at(-1), /已经发出.*受理 1 封/);
+  assert.doesNotMatch(answers.at(-1), /receipt|队列|推文|X 账号/);
+  const count = slack.calls.length;
+  assert.ok(count > 0);
+  // No CMO tool binding is needed to recognize a newsletter question.
+  for (const other of ['COTHER123', 'GPRIVATE1', 'CWILDCARD']) {
+    for (const suffix of ['', ':thread:123.456']) {
+      const reply = await dispatch({ NativeChannelId: other, CommandBody: 'Was the Weekly Update sent?' },
+        { sessionKey: 'agent:main:slack:channel:' + other.toLowerCase() + suffix });
+      assert.ok(reply.handled && reply.queuedFinal);
+      assert.match(answers.at(-1), /private marketing channel/);
+      assert.doesNotMatch(answers.at(-1), /accepted|receipt|X account|draft|\d/);
+    }
+  }
+  for (const changes of [{ NativeChannelId: 'COTHER123' }, { SenderId: 'UOTHER123' },
+    { GroupSpace: 'TOTHER123' }, { AccountId: 'other' }]) {
+    assert.ok((await dispatch(changes)).handled);
+    assert.match(answers.at(-1), /私有营销频道/);
+  }
+  await dispatch({}, { originatingTo: 'channel:COTHER123' });
+  assert.match(answers.at(-1), /私有营销频道/);
+  assert.equal(slack.calls.length, count);
+  slack.apiFailure = true;
+  await dispatch();
+  assert.match(answers.at(-1), /私有营销频道/);
+  const sent = answers.length;
+  for (const CommandBody of ['Weekly update 的 X 帖子发出去了吗？', '发一条 Weekly update 推文', '现在有哪些稿子等我看？',
+    '重写这周的周报', '审批通过', 'Did the weekly update tweet go out?', 'please send the weekly update']) {
+    assert.equal(await dispatch({ CommandBody }), undefined);
+  }
+  for (const changes of [{ SenderIsBot: true }, { SenderIsSelf: true }, { Surface: 'discord' }, { NativeChannelId: 'DPRIVATE' }]) {
+    assert.equal(await dispatch(changes), undefined);
+  }
+  for (const flags of [{ sendPolicy: 'deny' }, { suppressUserDelivery: true }, { isTailDispatch: true }]) {
+    assert.equal(await dispatch({}, flags), undefined);
+  }
+  assert.equal(answers.length, sent);
 });

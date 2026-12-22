@@ -1,4 +1,5 @@
 import { asksForOrigin, reportAnswers, reportOrigin } from './report-threads.mjs';
+import { answerWeeklyStatus } from './weekly-status.mjs';
 import { randomUUID } from 'node:crypto';
 import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
@@ -194,5 +195,8 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const dest = destination();
     if (dest && channel === dest.scope.channelId) return dest.route;
   }
-  return { deliver, beforeDispatch, route };
+  function weeklyDispatch(event, context) {
+    return answerWeeklyStatus(event, context, { destination, allowed, now });
+  }
+  return { deliver, beforeDispatch, route, weeklyDispatch };
 }

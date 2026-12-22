@@ -2,6 +2,8 @@
 
 R28 · December 21, 2026 (PST) · Codex. Synthetic cases verified primary-only output and draft eligibility, bounded Querit transport, opt-in, expiry, unrelated jobs, primary failure, slow comparisons, private storage, blind scoring and idempotent pilot import. Native loading and live paired-search evidence pending.
 
+R28 / Slack weekly email status · December 21, 2026 (PST) · Codex. Routed delivery questions before social supervision and restricted aggregate receipts to the verified private marketing owner. Scaffold passed. 188 local tests passed with one Linux-only skip. All 38 synthetic channel and thread replays passed. Local Slack participation tests require the OpenClaw SDK, unavailable in this checkout. Pending native CI and production verification with captured replies. No live test posts or mail.
+
 R28 · December 21, 2026 (PST) · Codex. Owner authorized the isolated growth timer only. One self-account GET per Los Angeles date, fail closed on interruption or incomplete response. Model jobs read stored counts. Scaffold and 149 tests passed, one Linux-only skip. Installed CLI with synthetic data and network disabled passed after correcting the test working directory. Pending native CI, operator installation and the first scheduled observation. No live X test.
 
 R28 · December 21, 2026 (PST) · Codex. Reviewed synthetic examples for short follow-ups, missing evidence, conditional offers, repeated reminders and genuine questions. Verified skill delivery into a fresh CMO workspace, a Chinese edit and an unchanged English post through two mocked reviewer passes. Scaffold and 159 tests passed, one Linux UID test skipped on macOS. Native CI and real-model tone acceptance pending.
