@@ -1472,6 +1472,7 @@ test('weekly cron can only save its own email and cannot access the social queue
       assert.equal(hooks.get('before_tool_call')(event, ctx), undefined);
     }
     assert.match(hooks.get('before_prompt_build')({}, ctx).prependContext, /gaps.*NO_REPLY/);
+    assert.deepEqual(editor.parameters.properties.community.required, ['discord', 'slack', 'lark', 'wechat']);
     assert.deepEqual(editor.parameters.required, ['action', 'items', 'gaps']);
     assert.deepEqual(editor.parameters.properties.action.enum, ['save_weekly_update']);
     await assert.rejects(editor.execute('missing', { action: 'save_weekly_update', items: [] }), /gaps/);

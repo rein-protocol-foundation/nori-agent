@@ -1,4 +1,4 @@
-import { deliveryQuestion } from '../../plugins/rein-cmo/weekly-updates.mjs';
+import { communityCopy, deliveryQuestion } from '../../plugins/rein-cmo/weekly-updates.mjs';
 import { audit, requireValue } from '../../plugins/rein-cmo/state.mjs';
 
 // Accept a complete English letter, never the bot's surrounding chat or a quoted proposal.
@@ -7,7 +7,7 @@ export const scienceProgram = 'https://www.kimi.ai/news/kimi-for-science-program
 export const programReference = 'Kimi for Science (' + scienceProgram + ')';
 export const repository = 'https://github.com/rein-protocol-foundation/nori-agent';
 export function parseLetter(text) {
-  if (typeof text !== 'string' || text.length > 4000) return;
+  if (typeof text !== 'string' || text.length > 4500) return;
   const parts = text.trim().split(/(?:^|\n)\*?Subject: */im);
   if (parts.length !== 2) return;
   const letter = parts[1].replaceAll('\r\n', '\n').replaceAll('&amp;', '&');
@@ -21,6 +21,14 @@ export function parseLetter(text) {
   const plain = subject + ' ' + prose.replace(programReference, 'Kimi for Science');
   if (!subject || subject.length > 150 || !body || body.length > 2500 || !/[a-zA-Z]/.test(body) ||
       /[{}<>@*\p{Cc}\p{Cf}\p{Script=Han}]|https?:|www\./iu.test(plain.replaceAll('\n', ' '))) return;
+  const prefix = parts[0].trim().replaceAll('\r\n', '\n').replaceAll('&amp;', '&');
+  if (/^(Discord|Slack|Lark|WeChat)[:：]/im.test(prefix)) {
+    const fields = /^Discord: (.+)\n+Slack: (.+)\n+Lark: (.+)\n+WeChat: (.+)$/i.exec(prefix);
+    if (!fields) return;
+    const [, discord, slack, lark, wechat] = fields;
+    try { return { subject, body, community: communityCopy({ discord, slack, lark, wechat }) }; }
+    catch { return; }
+  }
   return { subject, body };
 }
 
@@ -31,7 +39,7 @@ export function reviewedDraft(db, record) {
   const row = db.prepare('SELECT proposal FROM weekly_thread_edits WHERE runId=? ORDER BY rowid DESC LIMIT 1').get(record.runId);
   if (!row) return record;
   const edit = JSON.parse(row.proposal);
-  return { ...record, edit, ...(edit.letter ? { body: edit.letter.body } : {}) };
+  return { ...record, edit, ...(edit.letter ? { body: edit.letter.body, community: edit.letter.community } : {}) };
 }
 
 // A layout or audience change can issue multiple cards for the same saved run.

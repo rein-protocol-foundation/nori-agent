@@ -38,8 +38,21 @@ function validateItem(item, { start, end }) {
     sourceUrl: url.href, excerpt: line(excerpt, 'excerpt', 300) };
 }
 
+export const communityKeys = ['discord', 'slack', 'lark', 'wechat'];
+
+export function communityCopy(value) {
+  requireValue(value && Object.keys(value).length === communityKeys.length, 'invalid_weekly_community');
+  const entries = communityKeys.map(key => {
+    const copy = line(value[key], key, 320);
+    requireValue(!/[@*`<>]|https?:|www\.|subject\s*[:：]/iu.test(copy), 'invalid_weekly_community');
+    return [key, copy];
+  });
+  requireValue(new Set(entries.map(([, copy]) => copy)).size === entries.length, 'duplicate_weekly_community');
+  return Object.fromEntries(entries);
+}
+
 // Additive tables keep old CMO databases and the independent X queue usable.
-export function saveWeeklyUpdate(db, { items, gaps, emailBody }, actor, at, principal) {
+export function saveWeeklyUpdate(db, { items, gaps, emailBody, community }, actor, at, principal) {
   const runId = principal.origin?.runId;
   const run = runId && db.prepare('SELECT * FROM runs WHERE runId=?').get(runId);
   requireValue(run?.job === 'weekly_updates' && run.actor === actor && run.outcome === 'running', 'forbidden');
@@ -70,6 +83,13 @@ export function saveWeeklyUpdate(db, { items, gaps, emailBody }, actor, at, prin
   db.prepare('INSERT INTO weekly_updates VALUES (?,?,?,?,?)')
     .run(runId, period.start, JSON.stringify(entries), gaps.trim(), at);
   db.prepare('INSERT INTO weekly_copy VALUES (?,?)').run(runId, body);
+  if (entries.length && community !== undefined) {
+    const posts = communityCopy(community);
+    db.exec(`CREATE TABLE IF NOT EXISTS weekly_community_copy (
+      runId TEXT PRIMARY KEY REFERENCES weekly_updates(runId), posts TEXT NOT NULL
+    ) STRICT`);
+    db.prepare('INSERT INTO weekly_community_copy VALUES (?,?)').run(runId, JSON.stringify(posts));
+  }
   audit(db, 'save_weekly_update', actor, at, 'Recorded weekly email evidence', runId);
   return { week: period.start, status: entries.length ? 'draft' : 'no_evidence', count: entries.length };
 }
@@ -83,5 +103,7 @@ export function latestUpdate(db, week) {
   // Keep already issued approvals byte-for-byte stable through an upgrade.
   const copy = db.prepare("SELECT 1 FROM sqlite_master WHERE name='weekly_copy'").get()
     ? db.prepare('SELECT body FROM weekly_copy WHERE runId=?').get(row.runId) : undefined;
-  return { ...row, ...copy, items: JSON.parse(row.items), claim };
+  const social = db.prepare("SELECT 1 FROM sqlite_master WHERE name='weekly_community_copy'").get()
+    ? db.prepare('SELECT posts FROM weekly_community_copy WHERE runId=?').get(row.runId) : undefined;
+  return { ...row, ...copy, ...(social && { community: JSON.parse(social.posts) }), items: JSON.parse(row.items), claim };
 }
