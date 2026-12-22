@@ -1,3 +1,4 @@
+import { createCredentialSafety } from '@rein-protocol/slack-trust/credential-safety';
 import { slackFileTransport, definiteSlackRefusal } from './artifact-handoff.mjs';
 import { normalizeReplyMarkdown } from '@rein-protocol/reply-presentation/markdown';
 import { convertMarkdownTables, findCodeRegions, isInsideCode, stripMarkdown } from 'openclaw/plugin-sdk/text-chunking';
@@ -27,7 +28,8 @@ function slackReportContent(text) {
   };
 }
 
-export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch) {
+export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch, warn) {
+  const safety = createCredentialSafety({ warn });
   async function api(method, fields) {
     const token = process.env[channel.botTokenEnvVar];
     if (!token) throw unsent('slack_credentials_unavailable');
@@ -50,11 +52,12 @@ export function createSlackReportTransport(channel, fetchImpl = globalThis.fetch
     return response.json();
   }
   return {
-    ...slackFileTransport(api, fetchImpl, channel.workspaceId),
+    ...slackFileTransport(api, fetchImpl, channel.workspaceId, safety),
     // Returns { ts } on a receipt, { threadRejected }, { retryAfter } when nothing was
     // sent, or { rejected } for a definite refusal. Throws only when Slack may have
     // accepted the message, so the caller must reconcile from history.
     async post({ channelId, thread, text, id }) {
+      if (safety.detected(text, 'outbound')) return { rejected: 'credential_withheld' };
       let data;
       try {
         data = await api('chat.postMessage', { channel: channelId, ...(thread ? { thread_ts: thread } : {}),

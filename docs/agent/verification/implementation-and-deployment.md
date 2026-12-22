@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+Development credential access · December 21, 2026 (PST) · Codex. Scaffold, 158 Node and 13 monitor tests passed. Native loader, direct Slack transport and dependency checks pending in CI. Back up and install the separate monitor, verify timer and production hooks, then check Slack. No live token test or external test message.
+
 R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Bound Discord, Slack and Lark destinations and four drafts to one approval. Shortened the workspace index and ran Node from a path without spaces after fixture failures. Scaffold and 176 tests passed, one Linux UID skip. Pending CI and authorized rollout. Follow the [runbook](../reference/cmo-weekly-updates.md) to sync the skill and host, verify channels, then check receipts and the private manual WeChat reminder. No live sends.
 
 Development host access · December 21, 2026 (PST) · Codex. Corrected jq selector and checkout walk classification. Linked local workspace packages after a missing dependency. Scaffold and 137 tests passed. Slack trust suite needs the OpenClaw SDK in CI. Host gh 2.45 supports plain pr checks but rejected its JSON flag. Pending CI, merge, deployment and Slack verification. Revert the guard change to roll back. Reproduced and fixed both review findings on clustered search flags and wildcard reuse across commands. Both original queries still passed replay.

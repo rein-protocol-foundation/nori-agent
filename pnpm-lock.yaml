@@ -231,6 +231,10 @@ importers:
   plugins/rein-cron-alert-format: {}
 
   plugins/rein-host-guard:
+    dependencies:
+      '@rein-protocol/slack-trust':
+        specifier: workspace:*
+        version: link:../../packages/slack-trust
     devDependencies:
       openclaw:
         specifier: link:../../vendor/openclaw

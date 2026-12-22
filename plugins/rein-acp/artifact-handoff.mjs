@@ -112,9 +112,10 @@ export function definiteSlackRefusal(response) {
     !uncertain.has(response.error);
 }
 
-export function slackFileTransport(api, fetchImpl, workspaceId) {
+export function slackFileTransport(api, fetchImpl, workspaceId, safety) {
   return {
     async stageFile({ name, buffer }) {
+      if (safety?.detected([name, buffer.toString('utf8')], 'outbound')) throw Error('credential_withheld');
       const auth = await api('auth.test', {});
       if (!auth.ok || auth.team_id !== workspaceId || !auth.user_id) throw Error('slack_identity_unconfirmed');
       const slot = await api('files.getUploadURLExternal', { filename: name, length: buffer.length });

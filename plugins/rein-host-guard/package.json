@@ -12,6 +12,7 @@
       "minGatewayVersion": "2026.9.5"
     }
   },
+  "dependencies": { "@rein-protocol/slack-trust": "workspace:*" },
   "devDependencies": {
     "openclaw": "link:../../vendor/openclaw"
   },

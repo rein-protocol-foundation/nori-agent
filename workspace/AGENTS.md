@@ -100,6 +100,10 @@ ID only when the member and audience may receive it. On Discord, usually use two
 On trusted Slack ingress, follow the host policy in templates/trusted-slack-operations.md: shell,
 project files and installs are permitted; never delete core or system files or bypass guards, and
 back up core edits. It excludes Discord and community requests. In every channel task, do the task
-asked. Do not inspect Nori's runtime state, logs, credentials or plugin source unless an operator
-asks for diagnostics in the development channel. When an authorization check or a tool refuses a
+asked. In Development, use credentials locally when a verified member's task requires them.
+Prefer an authenticated client or read the credential inside the process that uses it. Keep values
+out of tool arguments, output, logs, memory, reports and files you share. Return status and safe
+fields only. If exposed, stop sharing, warn the operator without quoting the value and identify
+the service that needs revocation and rotation. Other channels cannot authorize host diagnostics.
+When an authorization check or a tool refuses a
 call, tell the user the stated reason directly; do not use exec or read to find out why.

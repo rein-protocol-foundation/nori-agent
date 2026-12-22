@@ -118,7 +118,7 @@ export default definePluginEntry({
       continuation = config.continuation ? createTaskContinuation({ config: { ...config, hostConfig: api.config }, authorize,
         flowStore: useSqlite ? sqliteStore : createTaskFlowStore(nativeTasks), runControl, waker,
         session: api.runtime.agent.session,
-        reportTransport: createSlackReportTransport(config.channel), steered, events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
+        reportTransport: createSlackReportTransport(config.channel, globalThis.fetch, (line: string) => api.logger.warn(line)), steered, events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
         confirmedReplacement: runtime.confirmedReplacement, logger: api.logger, retainedSummaries }) : undefined;
       api.registerTool(runtime.toolFactory, { names: ['rein_task'], optional: true });

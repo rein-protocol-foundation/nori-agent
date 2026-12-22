@@ -14,6 +14,20 @@ class MonitorTests(unittest.TestCase):
     def state(self):
         return {'cursors': {'slack': [100, '']}, 'incidents': {}, 'outbox': []}
 
+    def test_credential_notices_are_stage_only_and_delivery_has_its_own_cooldown(self):
+        state = {**self.state(), 'journal': {}}
+        def event(i, stage):
+            return {'__CURSOR': str(i), '__REALTIME_TIMESTAMP': str(1797872400008000 + i * 1000),
+                    'MESSAGE': '[plugin] rein_credential_event ' + stage + ' synthetic-private-text'}
+        monitor.advance_blocks(state, 'slack', [event(1, 'transcript'), event(2, 'outbound'),
+            event(3, 'outbound'), event(4, 'delivered'), event(5, 'unknown')], {})
+        self.assertEqual(len(state['outbox']), 3)
+        self.assertIn('轮换', state['outbox'][-1]['text'])
+        self.assertNotIn('synthetic-private-text', json.dumps(state))
+        self.assertEqual(state['journal']['cursor'], '5')
+        monitor.advance_blocks(state, 'slack', [event(61001, 'outbound')], {})
+        self.assertEqual(len(state['outbox']), 4)
+
     def test_first_failure_dedup_and_recovery(self):
         state = self.state()
         rows = [('a', 'job', 'error', 101, 'test'), ('b', 'job', 'error', 102, 'test')]

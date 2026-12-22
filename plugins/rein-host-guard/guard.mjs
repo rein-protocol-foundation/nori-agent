@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { existsSync, realpathSync } from 'node:fs';
 
 // An accident guard, NOT a shell parser or a security boundary against arbitrary code.
@@ -98,7 +99,7 @@ export function createHostGuard({ protectedPaths, defaultCwd, readProtection }) 
     'Nori host guard: deletion of system files, Nori runtime or core plugins is prohibited. Edit in place; do not bypass this guard. Ordinary project files remain writable.' });
   const { credentials, ...diagnosticProtection } = readProtection ?? {};
   const readGuard = readProtection ? createReadGuard(diagnosticProtection, defaultCwd) : undefined;
-  // Credentials stay unreadable in every session, the exempt operator/development sessions included.
+  // Baseline for all sessions. The live plugin can grant local use after private Slack verification.
   // Its walkablePaths (logs, media) keep tree walks there possible below a credential glob's fixed directory.
   const credentialGuard = credentials ? createReadGuard({ ...credentials, home: credentials.home ?? readProtection.home,
     walkablePaths: credentials.walkablePaths ?? [], exemptSessionKeys: [] }, defaultCwd, credentialBlockReason, false,
@@ -159,7 +160,7 @@ export const readBlockReason =
 
 export const credentialBlockReason =
   'Nori host guard: credentials (environment files, SSH keys, GitHub, provider and login credentials, the ' +
-  'process environment) are not readable in any session. Use them only through the commands that need ' +
+  'process environment) are protected in this context. Use them only through the commands that need ' +
   'them, such as git push or gh pr create. Do not retry through other paths, scripts or encodings.';
 
 // A scheduled run has no reader for a refusal: the model writes a summary, the run ends `ok` and
@@ -187,7 +188,7 @@ const WILDCARD = /[*?[]/;
 
 // Native host file tools (group:fs plus path-taking media/memory/message tools) and shell tools.
 const pathTools = new Set(['read', 'write', 'edit', 'ls', 'pdf', 'view_image', 'image', 'memory_get', 'message']);
-const PATH_KEY = /^(?:path|paths|file_?path|file_?paths|file|files|dir|directory|image|images|pdf|pdfs|media)$/i;
+const PATH_KEY = /^(?:path|paths|file_?path|file_?paths|file|files|dir|directory|image|images|pdf|pdfs|media|media_?urls?|attachment|attachments)$/i;
 const shellTools = new Set(['exec', 'process', 'terminal', 'bash']);
 
 // Command position: start, after a separator, `$(`, a backtick, `sh -c` or a launcher word.
@@ -416,7 +417,10 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
     };
     const checkPath = value => {
       if (typeof value !== 'string' || !value.trim()) return false;
-      const expanded = expandHome(value.trim());
+      let expanded = expandHome(value.trim());
+      if (/^file:/i.test(expanded)) {
+        try { expanded = fileURLToPath(expanded); } catch { return true; }
+      }
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(expanded)) return false;
       return protectedName(expanded) || dumps(expanded) ||
         resolveAll([cwd], expanded).some(candidate => protectedTarget(candidate, false));
