@@ -34,9 +34,9 @@ function fixture(t) {
     apiKey: 'synthetic', fetchImpl, delay: async () => {}, ...options });
   const act = (action, args, runId = 'one') => runAction(dbPath, action, args,
     { role: 'cmo', id: 'cmo-nori', origin: { runId } }, { now: () => now });
-  const save = (items = [item], runId = 'one') => {
+  const save = (items = [item], runId = 'one', community) => {
     act('start_run', { runId, job: 'weekly_updates' }, runId);
-    act('save_weekly_update', { items, gaps: 'internal notes' }, runId);
+    act('save_weekly_update', { items, gaps: 'internal notes', community }, runId);
     act('finish_run', { runId, outcome: 'success' }, runId);
   };
   return { dbPath, calls, mail, act, save, slack, members };
@@ -92,7 +92,8 @@ test('approval check binds exact Slack card, workspace, and designated Slack adm
       switch (url.pathname.split('/').pop()) {
         case 'auth.test': return respond({ team_id: 'TTEAM', bot_id: 'BBOT', user_id: 'UBOT' });
         case 'chat.postMessage':
-          if (JSON.parse(request.body).thread_ts) return respond({});
+          if (JSON.parse(request.body).thread_ts) return respond({ channel: 'CTEAM', ts: '124.456',
+            message: { thread_ts: '123.456' } });
           blocks = JSON.parse(request.body).blocks;
           assert.match(request.body, /Work & progress/);
           assert.doesNotMatch(request.body, /test@example.org/);
@@ -349,9 +350,9 @@ test('legacy summaries keep the full five-item allowance and fit Slack review bl
   assert.ok(JSON.parse(calls[0].request.body).html.includes(full));
 });
 
-function discussion(t) {
+function discussion(t, community) {
   const { save, mail, slack, calls, members } = fixture(t);
-  save();
+  save([item], 'one', community);
   const thread = '1773071900.000001';
   const messages = [], notices = [];
   let stamp = 1773071900;
@@ -504,4 +505,70 @@ test('a lost provider response and a Slack outage retry only the original status
     rejected: 0, unconfirmed: 1, remaining: 0, deliveryVerified: false }]]);
   assert.equal(requests, 1);
   assert.equal(calls.length, 0);
+});
+
+const community = { discord: 'Tried our sample yet? What would you change?', slack: 'Try the sample and reply in thread.',
+  lark: '本周开放了示例，欢迎试用。', wechat: 'Nori 的新示例上线啦，大家可以试试。' };
+function publisher(sent) {
+  return { targets: { Discord: 'guild/news', Slack: 'team/announcements', Lark: 'app/community' },
+    async Discord(title, text) { sent.push(text); return '123'; },
+    async Slack(title, text) { sent.push(text); throw Error('timeout'); },
+    async Lark(title, text) { sent.push(text); return 'om_1'; } };
+}
+
+test('community approval binds destinations and copy, isolates uncertain sends and retries only the private report', async t => {
+  const { save, mail, calls, slack } = fixture(t);
+  save([item], 'one', community);
+  const sent = [], reports = [];
+  const pub = publisher(sent);
+  const tick = () => mail({ mode: 'tick', publisher: pub });
+  slack.post = async lines => {
+    for (const value of [...Object.values(community), ...Object.values(pub.targets)]) assert.ok(lines.join('\n').includes(value));
+    return '123.456';
+  };
+  slack.report = async (thread, report) => {
+    assert.equal(thread, '123.456');
+    reports.push(report);
+    if (reports.length === 1) throw Error('offline');
+  };
+  await tick();
+  await assert.rejects(mail({ ...check, publisher: { ...pub, targets: { ...pub.targets, Slack: 'other' } } }), /review_required/);
+  assert.deepEqual(sent, []);
+  await assert.rejects(tick(), /offline/);
+  assert.equal((await tick()).status, 'claimed');
+  await tick();
+  assert.deepEqual(sent, [community.discord, community.slack, community.lark]);
+  assert.equal(reports.length, 2);
+  assert.deepEqual(reports[0].community, { Discord: '已发布', Slack: '待核对', Lark: '已发布' });
+  assert.equal(reports[1].wechat, community.wechat);
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(calls[0].request.body, /Tried our sample|本周开放/);
+});
+
+test('a revised letter never reuses stale posts and the admin approves all four revised versions', async t => {
+  const { mail, owner, add, letter, calls } = discussion(t, community);
+  const sent = [], pub = publisher(sent);
+  const tick = () => mail({ mode: 'tick', publisher: pub });
+  await tick();
+  owner('Change the story');
+  letter('New letter');
+  owner('审批通过');
+  await tick();
+  assert.equal((await tick()).status, 'awaiting_community_copy');
+  assert.deepEqual(sent, []);
+  owner('Update all four');
+  add('UBOT', 'Discord: Try this?\nSlack: New task\nLark: 新进展\nWeChat: 微信新稿\n\nSubject: New letter\n\nHi everyone,\n\nLatest story.\n\nNori', { bot_id: 'B1' });
+  await tick();
+  owner('审批通过');
+  assert.equal((await tick()).accepted, 1);
+  assert.deepEqual(sent, ['Try this?', 'New task', '新进展']);
+  assert.doesNotMatch(calls[0].request.body, /新进展|New task/);
+});
+
+test('unsafe, missing and copy-pasted social drafts fail validation', t => {
+  const { act } = fixture(t);
+  act('start_run', { runId: 'one', job: 'weekly_updates' });
+  for (const discord of ['@everyone', 'https://example.org', community.slack, '', 'x'.repeat(321)]) {
+    assert.throws(() => act('save_weekly_update', { items: [item], gaps: '', community: { ...community, discord } }));
+  }
 });

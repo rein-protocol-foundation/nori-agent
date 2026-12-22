@@ -7,6 +7,7 @@ import { latestUpdate, previousWeek } from '../plugins/rein-cmo/weekly-updates.m
 import { communityMembers, resendOptOuts, unsubscribeUrl } from './lib/weekly-members.mjs';
 import { persistEdit, replyDecision, reviewedDraft, reviewRoots } from './lib/weekly-revisions.mjs';
 import { issueDate, weeklyHtml } from './lib/weekly-layout.mjs';
+import { communityPublisher, publicationPlan, publishCommunity, reviewPosts } from './lib/weekly-community.mjs';
 import { slackReview } from './lib/weekly-slack.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -110,10 +111,15 @@ export async function weeklyEmail(options) {
   const excluded = await resendOptOuts(options.unsubscribeKey, options.fetchImpl);
   const recipients = (await members.list()).filter(email => !excluded.has(email));
   requireValue(recipients.length > 0, 'weekly_no_subscribers');
-  const digest = hash(['thread-approval-v1', snapshot, recipients, slack.scope]);
+  const plan = publicationPlan(options.publisher, record);
+  const posts = !plan && record.community
+    ? ['未配置社区频道，仅发送邮件。请管理员手动转发微信稿。', record.community.wechat]
+    : reviewPosts(plan);
+  const digest = hash(['thread-approval-v1', snapshot, recipients, slack.scope, ...(plan ? [plan] : [])]);
   // The initial post establishes who will receive the newsletter and which
   // template will wrap it. Plain text edits can then be approved immediately.
   const scope = hash([record.runId, recipients, slack.scope, from, footer,
+    ...(plan ? [options.publisher.targets, plan.posts.map(p => p.title), Boolean(plan.wechat)] : []),
     weeklyHtml({ edit: { letter: { subject: '', body: '' } } }, null)]);
   const lines = record.edit ? [] : [
     `周报审批 · ${copy.subject}\n日期按实际发送日填写（洛杉矶时间）\n发件人 ${from}\n社区注册且仍订阅的邮箱共 ${recipients.length} 个。指定管理员请在本线程单独回复「审批通过」或「拒绝发送」。未改稿时也可用 ✅ 或 ❌。24 小时内有效。`,
@@ -123,6 +129,7 @@ export async function weeklyEmail(options) {
     ...record.body ? ['仅供审核 · 证据及缺口', ...record.items.map(item =>
       `${item.title} · ${item.date}\n${item.sourceUrl}\n${item.excerpt}`), ...(record.gaps ? [record.gaps] : [])] :
       ['仅供审核 · 证据及缺口\n' + record.items.map(item => item.excerpt).join('\n') + '\n' + record.gaps],
+    ...posts,
     '本期编号 ' + digest.slice(0, 16),
   ];
   const current = db => {
@@ -159,7 +166,7 @@ export async function weeklyEmail(options) {
     if (afterTs) return { thread, afterTs, created };
   });
   if (!review) {
-    const ts = record.edit ? await slack.notice(record.edit.thread, copy.subject, recipients.length) : await slack.post(lines);
+    const ts = record.edit ? await slack.notice(record.edit.thread, copy.subject, recipients.length, posts) : await slack.post(lines);
     store(true, db => {
       current(db);
       // Only top-level Slack messages are roots for conversations.replies.
@@ -169,6 +176,7 @@ export async function weeklyEmail(options) {
     });
     return { status: 'pending', count: recipients.length };
   }
+  if (plan && !plan.wechat) return { status: 'awaiting_community_copy' };
   if (review.rejected) return { status: 'rejected' };
   const valid = () => requireValue(review.thread && review.afterTs && clock().getTime() - review.created < 86400000 &&
     previousWeek(clock()).start === week, 'weekly_review_expired_or_unconfirmed');
@@ -213,11 +221,19 @@ export async function weeklyEmail(options) {
     try { await slack.started(review.thread, recipients.length); }
     catch { console.error('weekly_start_notice_failed'); }
   }
+  const validateClaim = db => {
+    valid();
+    const latest = read(db);
+    requireValue(!latest.paused && latest.record.runId === record.runId &&
+      latest.record.claim?.digest === digest, 'weekly_run_changed');
+  };
+  const community = plan && Object.fromEntries(plan.posts.map(p => [p.platform, '未尝试']));
   const queueReport = error => store(true, db => {
     const { attempted, confirmed } = db.prepare(`SELECT count(*) AS attempted, count(providerId) AS confirmed
       FROM weekly_deliveries WHERE digest=?`).get(digest);
     const rejected = error?.message === 'weekly_send_rejected_422' ? 1 : 0;
     const result = { accepted: confirmed, skipped, deliveryVerified: false,
+      ...(community && { community }),
       ...(error ? { interrupted: true, rejected, unconfirmed: attempted - confirmed - rejected,
         remaining: recipients.length - attempted - skipped } : {}) };
     db.exec(`CREATE TABLE IF NOT EXISTS weekly_reports (
@@ -225,21 +241,19 @@ export async function weeklyEmail(options) {
       posted INTEGER NOT NULL DEFAULT 0
     ) STRICT`);
     db.prepare('INSERT INTO weekly_reports(digest,scope,thread,summary) VALUES (?,?,?,?)')
-      .run(digest, hash(slack.scope), review.thread, JSON.stringify(result));
+      .run(digest, hash(slack.scope), review.thread, JSON.stringify({ ...result, wechat: record.community?.wechat }));
     audit(db, error ? 'interrupt_weekly_broadcast' : 'finish_weekly_broadcast',
       actor, clock().toISOString(), JSON.stringify(result), record.runId);
     return result;
   });
   try {
+    if (plan) await publishCommunity(options.publisher, plan, store, digest, validateClaim, community);
     for (const email of recipients) {
       if (accepted) await delay(600);
       if (!await members.active(email)) { skipped++; continue; }
       const recipient = hash([digest, email]);
       store(true, db => {
-        valid();
-        const latest = read(db);
-        requireValue(!latest.paused && latest.record.runId === record.runId &&
-          latest.record.claim?.digest === digest, 'weekly_run_changed');
+        validateClaim(db);
         db.prepare('INSERT INTO weekly_deliveries VALUES (?,?,NULL)').run(digest, recipient);
       });
       const receipt = await deliver(datedCopy, email, 'weekly/' + recipient, options);
@@ -274,6 +288,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           channel: env.NORI_WEEKLY_CHANNEL, approver: env.NORI_WEEKLY_APPROVER }),
         apiKey: env.NORI_WEEKLY_RESEND_KEY, unsubscribeKey: env.COMMUNITY_UNSUBSCRIBE_KEY,
       };
+      if (services.slack) services.publisher = communityPublisher(env, services.slack);
       console.log(JSON.stringify(await weeklyEmail({ dbPath, mode, ...services }), null, 2));
     } catch (error) {
       console.error(/^weekly_[a-z_]+$/.test(error.message) ? error.message : 'weekly_operation_failed');
