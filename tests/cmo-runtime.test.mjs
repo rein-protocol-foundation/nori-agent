@@ -155,6 +155,33 @@ test('installer preserves native declaration identity, delivery restrictions and
   assert.ok(cron.requests.slice(7).every(request => ['cmo-nori-publishing', 'cmo-nori-discovery'].includes(request.declarationKey) ? request.enabled === false : !Object.hasOwn(request, 'enabled')));
 });
 
+test('video planning and analysis install independently and cannot read the editorial queue', async t => {
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  const cron = cronRegistrar();
+  const original = await installCmoCron(config, cron.add);
+  await assert.rejects(installCmoCron(config, cron.add, undefined, { videoOnly: true }), /configured/);
+  const bindings = await installCmoCron(config, cron.add, memberChannel.channelId, { videoOnly: true });
+  assert.equal(cron.requests.length, Object.keys(original).length + 1);
+  const job = cron.requests.at(-1);
+  assert.equal(job.enabled, false);
+  assert.deepEqual(job.schedule, { kind: 'cron', expr: '15 16 * * 1,5', tz: 'America/Los_Angeles' });
+  assert.equal(job.delivery.to, 'channel:' + memberChannel.channelId);
+  assert.equal(job.payload.toolsAllow.includes(EDITORIAL_TOOL), false);
+  assert.match(job.payload.message, /Thursday and Sunday/);
+  assert.match(job.payload.message, /Monday: propose.*Friday: ask only.*Do not duplicate/);
+  const [jobId] = Object.entries(bindings).find(([, name]) => name === 'video');
+  assert.deepEqual(bindings, { ...original, [jobId]: 'video' });
+  assert.deepEqual(await installCmoCron(config, cron.add), bindings);
+  const { hooks, tools } = register(config);
+  const sessionKey = 'agent:cmo-nori:cron:' + jobId;
+  const ctx = { agentId: CMO_ID, runId: 'video-cron', jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
+    inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+  assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
+  assert.match(hooks.get('before_prompt_build')({}, ctx).prependContext, /Today in Los Angeles/);
+  await assert.rejects(tools.get(EDITORIAL_TOOL).create(ctx).execute('queue', { action: 'status' }), /Video planning/);
+});
+
 test('disabled reply discovery blocks forced cron runs before queue access and requires explicit opt-in', async t => {
   const settings = fixture(t);
   assert.throws(() => hostConfig({ ...settings, replyDiscoveryEnabled: 'true' }), /Invalid CMO/);
@@ -573,6 +600,15 @@ test('member result returns only this run’s saved editions; a timeout wakes th
       child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey, assertInvocationCurrent() {} };
       await harness.hooks.get('before_agent_run')({}, child);
       const tool = harness.tools.get(EDITORIAL_TOOL).create(child);
+      if (request.message.startsWith('Video operations')) {
+        harness.hooks.get('llm_output')({ runId: child.runId, lastAssistant: {
+          stopReason: 'stop', content: [{ type: 'text', text: '视频选题建议' }] } }, child);
+        assert.match(request.message, /视频运营|Suggest video topics for YouTube and Bilibili|Review my YouTube video performance/);
+        assert.doesNotMatch(request.message, /create_draft|wrong task/);
+        await assert.rejects(tool.execute('read', { action: 'status' }), /Video planning/);
+        await assert.rejects(tool.execute('draft', { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/test', body: 'example', audience: 'example', cta: 'example' }), /Video planning/);
+        return { runId: child.runId, sessionKey: child.sessionKey };
+      }
       if (!saveDraft) await tool.execute('review', { action: 'status' });
       else await tool.execute('draft', { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/change',
         body: '完整稿件'.repeat(35), audience: '开发者', cta: '查看修复',
@@ -653,6 +689,28 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   observeSent(sent, sentContext);
   assert.equal(returnState(first.runId), 'slack_confirmed');
 
+  const incidental = { ...context, runId: 'research' };
+  await inbound(incidental.runId, '1000.020', '1000.010', 'Where did this suggestion come from?');
+  await harness.tools.get(SUPERVISOR_TOOL).create(incidental).execute('read', { action: 'status', section: 'drafts' });
+  assert.equal(await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    sessionKey: source.sessionKey, runId: incidental.runId, payload: { text: 'The planning job.' } },
+  { ...sentContext, runId: incidental.runId }), undefined);
+
+  for (const [runId, question, requested] of [
+    ['pending-copy', '现在有哪些稿子等我看？', true],
+    ['copy-origin', '这些稿子来自哪个任务？', false],
+  ]) {
+    const turn = { ...context, runId };
+    await inbound(runId, requested ? '1000.026' : '1000.027', '1000.010', question);
+    const answer = await harness.tools.get(SUPERVISOR_TOOL).create(turn).execute('read', { action: 'status', section: 'drafts' });
+    const final = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+      sessionKey: source.sessionKey, runId, payload: { text: '有一条推文等你看。' } }, { ...sentContext, runId });
+    if (requested) {
+      assert.equal(final?.payload.text, answer.content[0].text);
+      assert.ok(!final.payload.text.includes(first.drafts[0].body));
+    } else assert.equal(final, undefined);
+  }
+
   const lookup = { ...context, runId: 'english-queue' };
   await inbound(lookup.runId, '1000.021', '1000.010', 'Which drafts need my review?');
   const queueText = await harness.tools.get(SUPERVISOR_TOOL).create(lookup).execute('read', { action: 'status' });
@@ -668,6 +726,19 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   assert.match(detail.content[0].text, /Co-author: CMO Nori/);
 
   saveDraft = false;
+  for (const [runId, messageId, body, deliverable] of [
+    ['video', '1000.097', '长期视频运营，帮我选题和提醒我发布，B 站、YouTube、X，不要代写。', 'unsupported_platform'],
+    ['topics', '1000.098', 'Suggest video topics for YouTube and Bilibili', 'other'],
+    ['metrics', '1000.099', 'Review my YouTube video performance', 'other'],
+  ]) {
+    const videoTool = await inbound(runId, messageId, '1000.010', body);
+    const videoCtx = { ...context, runId };
+    assert.match(harness.hooks.get('before_prompt_build')({}, { ...source, runId }).prependContext, /deliverable="other"/);
+    await assert.rejects(harness.tools.get(SUPERVISOR_TOOL).create(videoCtx).execute('queue', { action: 'status' }), /Video planning/);
+    const video = await videoTool.execute('plan', { task: 'wrong task', deliverable });
+    assert.equal(video.details.status, 'completed', JSON.stringify(video.details));
+    assert.deepEqual(video.details.drafts, []);
+  }
   const campaign = await (await inbound('campaign', '1000.019', '1000.010')).execute('strategy', { task: '写领英选题' });
   const campaignRetry = await (await inbound('campaign-retry', '1000.019', '1000.010'))
     .execute('again', { task: '同一条领英内容策划' });
@@ -1010,9 +1081,12 @@ test('sandboxed CMO selects bundled Firecrawl per request and leaves Main on Que
   original.tools = { web: { search: { enabled: true, provider: 'querit' } } };
   delete original.agents.entries[CMO_ID];
   assert.throws(() => configureCmo(original, settings), /Firecrawl/);
+  assert.throws(() => hostConfig({ ...fixture(t), discoverySearch: { primary: 'querit' } }), /sandboxed CMO/);
   original.plugins.allow.push('firecrawl');
   original.plugins.entries.firecrawl = { enabled: true, config: { webSearch: { apiKey: 'fixture-only' } } };
+  settings.discoverySearch = { primary: 'firecrawl', compareUntil: '2027-01-04T00:00:00-08:00' };
   const config = configureCmo(original, settings);
+  assert.deepEqual(config.plugins.entries[PLUGIN_ID].config.discoverySearch, settings.discoverySearch);
   const { tools } = config.agents.entries[CMO_ID];
   assert.deepEqual(config.tools, original.tools);
   assert.deepEqual(config.agents.entries.main, original.agents.entries.main);
@@ -1386,6 +1460,7 @@ test('weekly cron can only save its own email and cannot access the social queue
     const sessionKey = 'agent:cmo-nori:cron:' + jobId;
     const ctx = { agentId: CMO_ID, runId: 'run-' + job, jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
       inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+    const early = tools.get(EDITORIAL_TOOL).create(ctx);
     assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
     const editor = tools.get(EDITORIAL_TOOL).create(ctx);
     const save = () => editor.execute('save', { action: 'save_weekly_update', items: [], gaps: 'No evidence' });
@@ -1393,8 +1468,41 @@ test('weekly cron can only save its own email and cannot access the social queue
       await assert.rejects(save(), /own scheduled run/);
       continue;
     }
-    await assert.rejects(editor.execute('queue', { action: 'status' }), /own scheduled run/);
-    assert.equal((await save()).details.status, 'no_evidence');
+    for (const event of [{ toolName: 'skills_read' }, { toolName: 'dispatch_action', params: { id: 'skills_read' } }]) {
+      assert.equal(hooks.get('before_tool_call')(event, ctx), undefined);
+    }
+    assert.match(hooks.get('before_prompt_build')({}, ctx).prependContext, /gaps.*NO_REPLY/);
+    assert.deepEqual(editor.parameters.required, ['action', 'items', 'gaps']);
+    assert.deepEqual(editor.parameters.properties.action.enum, ['save_weekly_update']);
+    await assert.rejects(editor.execute('missing', { action: 'save_weekly_update', items: [] }), /gaps/);
+    const probe = () => early.execute('verify', { action: 'status', section: 'weekly' });
+    await assert.rejects(probe(), /own scheduled run/);
+    await assert.rejects(early.execute('queue', { action: 'status' }), /own scheduled run/);
+    const saved = await save();
+    assert.equal(saved.details.status, 'no_evidence');
+    assert.deepEqual((await probe()).details, saved.details);
+    await assert.rejects(early.execute('queue', { action: 'status', section: 'drafts' }), /own scheduled run/);
     await assert.rejects(save(), /already_saved/);
   }
+});
+
+test('weekly review thread keeps the subscriber draft through attempted social lookups and delegation', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const { hooks, tools } = register(hostConfig(settings));
+  const { source, context } = memberContexts();
+  source.sessionKey += ':thread:123.456';
+  context.sessionKey = source.sessionKey;
+  withStore(settings.dbPath, false, db => db.exec("CREATE TABLE weekly_reviews(ts TEXT); INSERT INTO weekly_reviews VALUES ('123.456')"));
+  await hooks.get('before_agent_run')({}, source);
+  assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /Subject:.*Hi everyone,.*Nori alone.*fresh admin approval.*审批通过.*No separate card/);
+  assert.match((await hooks.get('before_prompt_build')({}, source)).prependContext, /subscriber email/);
+  const queue = tools.get(SUPERVISOR_TOOL).create(context);
+  for (const section of ['weekly', 'drafts']) {
+    await assert.rejects(queue.execute('read', { action: 'status', section }), /subscriber email/);
+  }
+  await assert.rejects(tools.get(DELEGATE_TOOL).create(context).execute('rewrite',
+    { task: 'revise the community email', deliverable: 'other' }), /subscriber email/);
+  assert.equal(await hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
+    sessionKey: source.sessionKey, runId: source.runId, payload: { text: 'Hi everyone, welcome!' } }, source), undefined);
 });

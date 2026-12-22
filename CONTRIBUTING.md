@@ -26,6 +26,10 @@
 | Plugin or runtime / 插件或运行时 | Follow setup, run `pnpm test` and `pnpm verify:plugin`, then exercise the affected entry point. / 按开发环境指南配置后运行两条命令，并验证受影响入口。 |
 | Business logic or persistence / 业务逻辑或持久化 | Test relevant authorization, deadlines, concurrent requests, idempotency and recovery. Show enable/disable, restart and data compatibility where affected. / 验证相关授权、截止时间、并发、幂等与恢复；涉及开关、重启或已有数据时覆盖相应场景。 |
 
+The required `integration` check reports the suites selected by `scripts/ci-scope.mjs` for the PR. Standalone changes run `pnpm install --frozen-lockfile` and `node scripts/ci-tests.mjs` without the submodule. SDK changes run the full Node suite and matching native probes. When adding a native dependency, update the probe inputs and mark SDK-dependent tests with the `-native.test.mjs` suffix or register them in `scripts/ci-tests.mjs`. Pin and shared CI changes, manual runs and unavailable diffs exercise both paths. Merging to main does not repeat this workflow.
+
+每个 PR 都保留必需的 `integration` 检查。普通改动安装工作区依赖后运行独立测试，无需子模块。涉及 SDK 时运行全部 Node 测试和对应的原生验证。新增原生依赖时，请同步维护 `scripts/ci-scope.mjs` 的路径规则，依赖 SDK 的测试用 `-native.test.mjs` 后缀或在 `scripts/ci-tests.mjs` 登记。更新上游版本、改动共用 CI、手动触发或无法取得差异时，两条路径都跑。合入主分支后不重复运行此工作流。
+
 ## 🔎 Review, merge and handoff / 审查、合并与交接
 
 - **Triage.** A maintainer records scope, acceptance criteria and the person taking the next step in the issue. Anyone may propose a design or review a diff. Keep disagreements on the issue with alternatives, evidence and a recorded maintainer decision.

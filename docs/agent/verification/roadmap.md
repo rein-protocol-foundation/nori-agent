@@ -1,6 +1,28 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 21, 2026 (PST) · Codex. Added an optional paired search trial for actual discovery queries. Pending hosted checks and rollout.
+
+R28 · December 21, 2026 (PST) · Codex. Owner authorized the isolated growth timer only. One self-account GET per Los Angeles date, fail closed on interruption or incomplete response. Model jobs read stored counts. Scaffold and 149 tests passed, one Linux-only skip. Installed CLI with synthetic data and network disabled passed after correcting the test working directory. Pending native CI, operator installation and the first scheduled observation. No live X test.
+
+R28 · December 21, 2026 (PST) · Codex. Folded Shuorenhua editing guidance into the two existing writing skills. Main covers everyday follow-ups and CMO preserves the author's voice in X drafts. Scaffold and 159 local tests passed, one Linux-only skip. Pending native CI, deployment and live tone checks.
+
+R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Scoped Slack queue replacement, verified scheduled report provenance and separated subscriber copy from review evidence. Checked Slack entity handling and unchanged approval gates. Scaffold passed. Reproduced the legacy summary overflow and verified five full summaries through Slack review and simulated delivery. CMO tests passed 132 with one Linux-only skip after moving Node to a path without spaces. Full local run improved from 107 to 97 failures (1,879 passed, 32 skipped), including missing native OpenClaw and sqlite-vec dependencies. Private writing guide backed up and updated. Both requested Slack corrections verified, no subscriber send. Native CI caught a missed colloquial Chinese queue question. Reproduced locally and added a paired origin question to guard against unrelated queue replies. All 132 local CMO checks passed again with one skip. Native checks passed on a6db69a. Integrated the Foundation layout and admin preview from main. Verified subscriber copy and review-only links with 134 local CMO passes and one Linux-only skip. All seven checks passed on 9a81a68. After integrating the writing changes on main, the CMO and workspace index tests passed 139 with one Linux-only skip. Pending refreshed CI, deployment and scheduled report verification.
+
 CMO Weekly Updates · December 20, 2026 (PST) · Codex. Mandatory per-edition Slack approval by the designated Slack admin account replaces the CLI digest. Community consent, historical exclusions, per-recipient recheck and one-click unsubscribe are covered in the [runbook](../reference/cmo-weekly-updates.md). Cloudflare forwarding created and read back. Resend domain verified and send-only credential provisioned. 157 Nori cases passed, one Linux-only skip. Website 513 passed, one pre-existing admin layout assertion failed on both branches. 40 Go render cases passed. Website deployed and opt-out verified with a synthetic address. Resend hosted welcome template opt-out published and verified. Native CI passed before main advanced. Pending refreshed CI, OCI activation, live approval and delivery checks. No email sent.
+
+Cron reliability · December 21, 2026 (PST) · Codex. Weekly drafting, Slack approval matching and alert deduplication implemented. Production verification and the Lark community app upload grant remain pending.
+
+CMO Weekly Updates · December 21, 2026 (PST) · Codex. Pin the Rein gallery layout from website PR #65 and include the resulting HTML in the Slack approval digest. Live inspection found an unedited card with Slack-escaped sender brackets and no delivery. Verify exact encoded text as in the concurrent receipt fixes. After integrating #466, scaffold, 171 Node tests and 12 Python tests passed with one Linux-only skip. The narrative sample matched the admin preview byte for byte. Pending CI, deployment and a fresh owner decision. No community mail sent.
+
+CMO weekly revisions · December 21, 2026 (PST) · Codex. Thread revisions now replace the subscriber subject and body and invalidate stale approvals. CI and production verification remain pending. The designated Slack administrator must review the new card. Scaffold and 177 tests passed, Linux UID case skipped on macOS.
+
+CMO issue date · December 21, 2026 (PST) · Codex. Use the LA batch date and keep last week as the evidence window. Cover confirmed plans and the reviewed program link. After integrating the main branch, 182 tests passed, including delayed approval, and the Linux UID test was skipped on macOS. Verified both unsubscribe paths and removed two synthetic fixtures. Pending deployment and new card verification before admin approval.
+
+CMO same-thread approval · December 21, 2026 (PST) · Codex. Revisions accept a standalone administrator decision in the original Slack thread. Verify the exact draft, audience and decision again before claiming. Scaffold and 187 tests passed, including immediate approval, deletion and audience changes. Linux UID test skipped on macOS. After CI and deployment confirm the inline notice and restore the timer. No administrator decision was made on their behalf.
+
+CMO weekly CI · December 21, 2026 (PST) · Codex. The synthetic partnership cancellation fixture on f4ea217 lacked a second pending draft status. Added stage diagnostics without draft or approval data and retained the assertion. Scaffold and 85 related local tests passed after merging main. Native verification remains with CI.
+
+CMO weekly delivery · December 21, 2026 (PST) · Codex. A reserved address caused a provider rejection before the original completion notice. Reconciled receipts and verified the existing approval, audience and content before continuing only untouched eligible addresses. Reported the outcome in the original thread. Filter reserved domains and queue Slack completion or interruption counts without retrying email. Scaffold and 192 tests passed. Linux UID test skipped on macOS. CI and deployment pending.
 
 R28 · December 20, 2026 (PST). Codex implemented search-only reply discovery and Slack owner mentions. Hosted checks, activation and live acceptance pending.
 
@@ -728,3 +750,7 @@ Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and
 - 2026-12-19 PST · NORI-AI-NEWS · Codex · Daily posters verified on Slack and Discord. Lark awaits upload permission and live media receipts.
 
 NORI-AI-NEWS · 2026-12-20 PST · Codex. Lark pre-dispatch upload recovery implemented. Scheduled acceptance remains open.
+
+NORI-AI-NEWS · 2026-12-21 PST · Codex. Nori now recognizes direct plugin receipts for Lark posters. Four authorized images recovered. Check the next scheduled edition.
+
+2026-12-21 PST · Codex · R28 · Video planning now has an isolated Monday/Friday planning and review option. Slack acceptance pending.

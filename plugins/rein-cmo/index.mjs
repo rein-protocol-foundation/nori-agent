@@ -56,6 +56,7 @@ const editorialActions = {
   update_draft: correction,
   save_weekly_update: {
     properties: {
+      emailBody: { type: 'string', maxLength: 1600, description: 'One concise, connected English subscriber update. Evidence goes in items only.' },
       gaps: { type: 'string', maxLength: 500 },
       items: { type: 'array', maxItems: 5, items: {
         type: 'object', additionalProperties: false, required: ['date', 'title', 'summary', 'sourceUrl', 'excerpt'],
@@ -97,9 +98,9 @@ function toolRegistration({ name, label, description, select }) {
       const { actions, authorize, onAction } = capability;
       const properties = Object.assign({}, ...Object.values(actions).map(action => action.properties));
       return {
-        name, label, description,
+        name, label, description: capability.description ?? description,
         parameters: {
-          type: 'object', additionalProperties: false, required: ['action'],
+          type: 'object', additionalProperties: false, required: ['action', ...(capability.required ?? [])],
           properties: { ...properties, action: { type: 'string', enum: Object.keys(actions) } },
         },
         async execute(_toolCallId, params, signal) {
@@ -110,6 +111,7 @@ function toolRegistration({ name, label, description, select }) {
           if ((['correct_draft', 'update_draft'].includes(action) && !['body', 'title', 'posts'].some(key => Object.hasOwn(args, key))) ||
               Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
               required.some(key => !Object.hasOwn(args, key))) {
+            if (action === 'save_weekly_update') throw new Error('Provide action, items and gaps. Use an empty string for no gaps. Omit week and unsupported fields.');
             throw new Error('Invalid fields for the CMO editorial action.');
           }
           ctx.assertInvocationCurrent();
@@ -123,7 +125,13 @@ function toolRegistration({ name, label, description, select }) {
           const caller = await authorize(ctx, action);
           if (!caller) throw new Error('CMO editorial authority is no longer available.');
           ctx.assertInvocationCurrent();
+          if (caller.video) throw new Error('Video planning cannot access the editorial queue.');
           const member = name === SUPERVISOR_TOOL;
+          // A verification probe can only replay this run's committed receipt. Never query the social queue.
+          if (caller.job === 'weekly_updates' && caller.weeklyReceipt && action === 'status' &&
+              args.section === 'weekly' && Object.keys(args).length === 1) {
+            return { content: [{ type: 'text', text: JSON.stringify(caller.weeklyReceipt) }], details: { ...caller.weeklyReceipt } };
+          }
           if ((caller.job === 'weekly_updates') !== (action === 'save_weekly_update')) {
             throw new Error('Weekly email drafting requires its own scheduled run.');
           }
@@ -169,7 +177,7 @@ function toolRegistration({ name, label, description, select }) {
             raw = await capability.reviewReply(ctx, caller, raw, signal, () => authorize(ctx, action));
           }
           const result = projectToolResult(operation, raw, args);
-          onAction?.(ctx);
+          onAction?.(ctx, operation, result);
           if (member) {
             if (operation === 'status' && (!args.section || args.section === 'drafts')) {
               if (!observed.has(scope) && observed.size >= 128) observed.delete(observed.keys().next().value);
@@ -178,7 +186,9 @@ function toolRegistration({ name, label, description, select }) {
                 .map(({ id, version, body }) => ({ id, version, body })));
             }
             const render = language => supervisionText(action, args, raw, result, language);
-            const queue = action === 'correct_draft' || (action === 'status' && (!args.section || args.section === 'drafts'));
+            // A lookup used as background evidence must not replace the answer to another question.
+            const queue = action === 'correct_draft' || (caller.queueRequested !== false &&
+              action === 'status' && (!args.section || args.section === 'drafts'));
             const text = queue ? capability.rememberMemberReply(ctx, render) : render();
             return { content: [{ type: 'text', text }], details: result };
           }
@@ -265,7 +275,8 @@ export default {
         ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
-    api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params)),
+    api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params),
+      { warn: message => api.logger.warn(message) }),
       { names: [SEARCH_TOOL], optional: true });
     async function illustrate(ctx, caller, draft, signal) {
       const { imageProviderStore: store, codexImageSocket: socket } = currentConfig() ?? {};
@@ -322,7 +333,12 @@ export default {
       label: 'CMO editorial queue',
       description: 'For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
-        ? { actions: editorialActions, illustrate, reviewReply: reviewEdition, authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
+        ? { ...(runtime.weeklyRun(ctx) ? {
+            actions: { save_weekly_update: editorialActions.save_weekly_update },
+            required: editorialActions.save_weekly_update.required,
+            description: 'Save the Foundation email draft once with items and gaps. The receipt is final. Return NO_REPLY immediately.',
+          } : { actions: editorialActions }), illustrate, reviewReply: reviewEdition,
+          authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,
     }), { names: [EDITORIAL_TOOL], optional: true });
     api.registerTool({
@@ -331,7 +347,7 @@ export default {
         if (!runtime.slackSupervisorCandidate(ctx)) return null;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: 'Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: 'For 视频运营, video planning, reminders and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }],
@@ -359,7 +375,7 @@ export default {
               throw new Error('Supply a CMO editorial task.');
             }
             ctx.assertInvocationCurrent();
-            if (params.deliverable === 'unsupported_platform') {
+            if (params.deliverable === 'unsupported_platform' && !runtime.videoTurn(ctx)) {
               const text = runtime.rememberMemberReply(ctx, unsupportedPlatformText);
               return { content: [{ type: 'text', text }], details: { status: 'unsupported_platform', platform: 'x' } };
             }
@@ -373,7 +389,7 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'Queue or progress question: call action=status with no other fields. It returns action items and progress. For show #N use status section=drafts view=copy offset=N-1. Only for explicit notes or alternatives use view=details. Stop after the requested view. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history use prepare_correction and select originalBody from that page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner manually publishes all posts and replies. Return saved copy via Slack.',
+      description: 'X editorial queue only. Never use for subscriber emails, weekly updates or task provenance. Queue or progress question: call action=status with no other fields. It returns action items and progress. For show #N use status section=drafts view=copy offset=N-1. Only for explicit notes or alternatives use view=details. Stop after the requested view. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history use prepare_correction and select originalBody from that page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner manually publishes all posts and replies. Return saved copy via Slack.',
       select: ctx => runtime.supervisorCandidate(ctx)
         ? { actions: supervisionActions, reviewReply: reviewEdition, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
         : undefined,

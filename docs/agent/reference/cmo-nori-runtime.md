@@ -128,6 +128,28 @@ OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agen
 
 回复调研默认关闭。启用前确认已配置 Firecrawl、独立审稿、营销频道和唯一 Slack 负责人。discovery 仅用 rein_cmo_web_search 搜索最近 72 小时的 X 索引，最多三次，优先考虑 Dwarkesh Patel。禁止直接抓取。无完整上下文则跳过。每轮只保存一条 manual_reply，notes 填写给管理员的简短中文推荐理由，宿主将实际搜索证据写入审稿备注。按原帖 ID 去重。审稿通过后卡片在营销频道提醒负责人手动回复并回填链接。关闭额外的 cron 广播。每次安装都将 discovery 设为关闭，包括已有任务。插件配置 `replyDiscoveryEnabled` 缺省为 false，即使强制运行也会在模型启动前被拒绝。仅在负责人明确恢复后，才可在私有设置中将该字段设为 true，生成并验证网关配置，再单独启用原 discovery 任务。不要新增扫描任务或访问 X。重新安装后核对任务 ID、工具、目标和启用状态。
 
+### 用调研任务的实际搜索词对比两家服务
+
+在私有 CMO 设置和网关的 `rein-cmo` 配置中加入以下字段。例中截至洛杉矶时间 2027 年 1 月 4 日 00:00 PST，不包含该时刻。
+
+```json
+{ "discoverySearch": { "primary": "firecrawl", "compareUntil": "2027-01-04T00:00:00-08:00" } }
+```
+
+仅已启用的 discovery 作业使用此设置。保留原有全沙箱、专用搜索工具和每轮三次查询的上限。两家使用同一主题、数量和日期，Firecrawl 使用站点及日期运算符，Querit 使用域名和日期过滤字段。两边都按状态 ID 复核 72 小时时效。对照请求会消耗额外的搜索配额。Querit 凭证由宿主从启用的公开 Querit 提供方解析。自定义服务地址不可用于此对照。搜索工具只接收查询词和结果数量，不接受服务地址、凭证或路由字段。主引擎失败时不会改用对照结果，只有主引擎可以提供可起草的原帖。其他 CMO 任务沿用原搜索路径。
+
+切换前备份网关、私有设置和试验目录。先运行导入并核对条数，再启用对照并核对有效配置。停用旧采样定时器，保留原文件以便恢复。下次正式运行后核对新增的配对记录和审稿队列。进程重启可能打断在途对照，报告仅统计落盘记录。不要补发 Slack 消息。删除 compareUntil 可停止对照，primary 可选 querit 或 firecrawl，删除整个 discoverySearch 可恢复默认 Firecrawl 单引擎。切换时不必改全局搜索设置。
+
+试验目录是 cronBindingsPath 同级的 search-trial，须归网关账号所有，目录权限 0700，文件权限 0600。每条记录包含请求时间、引擎、耗时、返回数量、去重后的合格索引片段和可用费用字段。不保存原始查询字段。摘要可能包含查询词或外部指令，按不可信私有数据处理，不要提交 Git。以下命令使用示例目录。
+
+```sh
+node scripts/cmo-search-report.mjs import /private/cmo/search-trial /private/pilot
+node scripts/cmo-search-report.mjs blind /private/cmo/search-trial
+node scripts/cmo-search-report.mjs summary /private/cmo/search-trial
+```
+
+先用 blind 输出盲评，再看汇总。按样本键把分数写进试验目录的新 `labels-YYYYMMDD.json` 对象。0 为偏题、无用或归属不清，1 为相关但上下文不足，2 为信息完整且有具体回应角度。2 只代表值得审稿。summary 分开统计旧固定主题、旧语法对照和新 discovery。all 用于检查错误率，matched 只比较双方都成功的请求。unrated 为尚未评估的结果数，费用缺失为 null。盲评和统计都不访问 X。
+
 ## 验证与撤回
 
 ```sh
@@ -164,3 +186,9 @@ pnpm run verify:plugin
 Main 最多等 75 秒。超时后，CMO 完成事件触发原线程回报。网关启动时及其后每 5 分钟从本地 SQLite 查找待回报记录，空查不调用模型。有需要送达的结果或进度时，系统才可能唤醒 Main。插件设置 `returnTimeoutMinutes` 默认为 10（可取 1 至 1440）。扫描首次发现超时后，在已启用的 rein-acp task loop 中登记一项排查，检查原子运行的状态、能观察到的编辑工具及待补问题。排查、进度通知和最终回报各有去重记录。宿主确认受阻或遗弃时，CMO 可撤销该次任务的改稿权限。宿主没有提供足够证据时，看板保留“无法确认”；需要核对的送达不会重发。排查依赖同一网关中的 rein-acp 和持久化 FlowStore。
 
 以往 CMO 在最终文本中提出的问题会随普通结果回传。缺少 X 草稿时也可能触发一次催存，问题与原稿之间没有续写入口。开发频道的 Codex ACP continuation 允许在已有任务上有限补充。CMO 采用同样的限制，由 worker 显式调用 `needs_input` 记录问题，Main 查当前对话或获准记录；证据不足就把问题带回原线程。Main 可在原会话提供一次补充。任务绑定原发起人、频道、线程和稿件版本。成员或会话不匹配、编辑已改稿、补充后仍缺资料时，交给成员或编辑核对。
+
+### 视频运营
+
+在已配置的 Slack 频道提及 Nori，明确写「视频运营」「视频选题」或「视频复盘」。CMO 返回策划或分析，作者负责写稿和发布。复盘时在同一条请求提供期次、平台、发布链接及 24 小时或 7 天的后台数据。没有接入平台分析 API，缺失数据保持未知。
+
+视频选题与复盘独立安装。备份原绑定与调度后，用上述安装入口指定 NORI_CMO_SLACK_CHANNEL，并设置 NORI_CMO_VIDEO_ONLY=1。只注册 video，默认关闭。核对原任务和投递频道后，单独启用该任务。洛杉矶周一 16:15 提供两期选题并收集周日数据，周五 16:15 收集周四数据。以实际发布时间计算 24 小时和 7 天窗口。保留现有三组制作与发布提醒，避免重复。回滚先停用并移除 video，再单独删掉对应绑定，保留其他任务。

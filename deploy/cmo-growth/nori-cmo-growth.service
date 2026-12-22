@@ -1,0 +1,29 @@
+[Unit]
+Description=Rein daily account growth observation
+RefuseManualStart=yes
+ConditionPathExists=/etc/nori-cmo-growth.env
+
+[Service]
+Type=oneshot
+User=nori-cmo-editor
+StateDirectory=nori-cmo-growth
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/nori-cmo-growth.env
+Environment=TWITTER_BROWSER=chrome TWITTER_CHROME_PROFILE=Default
+ExecStart=/home/nori-cmo-editor/.local/share/nori-cmo/twitter-0.9.0/bin/python -IB /opt/nori-cmo-growth/collect.py
+TimeoutStartSec=30
+Restart=no
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nori-cmo
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitCORE=0

@@ -5,10 +5,21 @@ description: Use before requesting authenticated social account reads, lead coll
 
 # Protect the account
 
+## Daily account growth exception
+
+Only the owner-enabled, isolated nori-cmo-growth.timer may use twitter-cli for
+@reinfoundation. At 11:20 America/Los_Angeles it may attempt one read of its own
+account per local date. No additional requests, redirects, retries or catch-up runs.
+A failed or interrupted attempt spends the allowance and suspends future reads
+until operator review. Stop on a warning. Retain only dated counts, never responses.
+Agents may read the stored snapshot with status section=metrics. They cannot
+invoke the collector. Publishing, discovery, receipts, post analytics, the 11:30
+review and every other job have no CLI exception.
+
 ## Research without account access
 
-The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Never use twitter-cli, browser automation or authenticated X requests, even for reads or metrics.
-The official X API v2 is a future option only. Until adopted, make zero X requests.
+The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may use twitter-cli. Agents read stored counts only. Never run the CLI, automate a browser or request X directly.
+The official X API v2 is a future option only. Agents must make zero X requests.
 Never enable the publisher timer or CLI, automate unsolicited replies, or follow X,
 Twitter or t.co links, including redirects. Keep Slack link previews disabled on cards.
 Reply-target research is paused until the owner explicitly resumes it. This includes
@@ -22,7 +33,7 @@ is unavailable ask for the text or screenshot, or choose another verified source
 
 ## Account warnings and previous sends
 
-Leave automated reads and writes off, including after recovery. Tell the owner about
+After a warning keep all automated access off until the owner explicitly resumes growth collection. Tell the owner about
 warnings. Preserve pending receipts and never resend uncertain posts. Only the owner
 checks X in its native interface. Keep researching and drafting without X access when
 editorial work is enabled. Respect an explicit editorial pause. An owner-supplied URL

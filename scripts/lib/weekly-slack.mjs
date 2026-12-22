@@ -1,3 +1,9 @@
+import { readProposal } from './weekly-revisions.mjs';
+
+// conversations.history may serialize Slack's three control characters as entities.
+// Compare the whole expected block, never decode arbitrary HTML or trim changes.
+const slackText = line => line.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
 export function slackReview({ token, workspace, channel, approver, fetchImpl = globalThis.fetch }) {
   if (!token || !/^T[A-Z0-9]+$/.test(workspace) || !/^[CG][A-Z0-9]+$/.test(channel) ||
       !/^[UW][A-Z0-9]+$/.test(approver)) throw Error('invalid_weekly_slack_config');
@@ -32,6 +38,12 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
   }
   return {
     scope,
+    async revision(roots, actions) {
+      if (!roots.length) return;
+      const user = await bot();
+      await checkChannel();
+      return readProposal((method, args) => api(method, { channel, ...args }), roots, user, approver, actions);
+    },
     async post(lines) {
       await bot();
       await checkChannel();
@@ -41,9 +53,36 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
       if (card.channel !== channel || !/^\d+\.\d+$/.test(card.ts)) throw Error('weekly_slack_card_missing');
       return card.ts;
     },
-    async report(ts, { accepted, skipped }) {
+    async notice(ts, subject, count) {
+      await bot();
+      await checkChannel();
+      const result = await api('chat.postMessage', { channel, thread_ts: ts, mrkdwn: false,
+        text: '《' + subject + '》最新修订稿已保存，本次收件人为 ' + count + ' 位仍订阅的社区成员。' +
+          '不用等独立审批卡。请在本线程单独回复「审批通过」发送上面的最新完整稿，或回复「拒绝发送」。旧版批准无效。' });
+      if (result.channel !== channel || result.message?.thread_ts !== ts || !/^\d+\.\d+$/.test(result.ts)) {
+        throw Error('weekly_thread_unconfirmed');
+      }
+      return result.ts;
+    },
+    async hold(ts) {
       await api('chat.postMessage', { channel, thread_ts: ts,
-        text: 'Resend 已受理 ' + accepted + ' 封，跳过 ' + skipped + ' 封。尚未核实实际送达。' });
+        text: '收到管理员留言，旧卡已暂停。等 Nori 在这里贴出含主题、称呼和署名的完整英文邮件后，可直接在本线程回复「审批通过」。若只看到讨论，请让 Nori 在本线程贴出完整修订稿。' });
+    },
+    async started(ts, total) {
+      await bot();
+      await checkChannel();
+      await api('chat.postMessage', { channel, thread_ts: ts,
+        text: '已收到审批，开始处理本期 ' + total + ' 封周报。完成或中断后会在这里报告。' });
+    },
+    async report(ts, { accepted, skipped, interrupted, rejected, unconfirmed, remaining }) {
+      await bot();
+      await checkChannel();
+      const counts = 'Resend 已受理 ' + accepted + ' 封，跳过 ' + skipped + ' 封。';
+      const text = interrupted
+        ? '周报发送中断。' + counts + '明确拒绝 ' + rejected + ' 封，回执待核对 ' + unconfirmed +
+          ' 封，尚未尝试 ' + remaining + ' 封。已停止发送，不会自动重发。'
+        : '周报发送处理完成。' + counts + '尚未核实实际送达。';
+      await api('chat.postMessage', { channel, thread_ts: ts, text });
     },
     async decision(ts, lines) {
       const user = await bot();
@@ -53,7 +92,8 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
       if (msg?.ts !== ts || msg.user !== user || msg.edited ||
           msg.blocks?.length !== lines.length || !lines.every((line, i) => {
             const b = msg.blocks[i];
-            return b.type === 'section' && b.text?.type === 'plain_text' && b.text.text === line;
+            return b.type === 'section' && b.text?.type === 'plain_text' &&
+              (b.text.text === line || b.text.text === slackText(line));
           })) throw Error('weekly_slack_card_changed');
       const reacted = name => msg.reactions?.some(r => r.name === name && Array.isArray(r.users) && r.users.includes(approver));
       if (reacted('x')) return 'rejected';

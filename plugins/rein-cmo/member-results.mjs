@@ -250,6 +250,13 @@ export function supervisionText(action, args, raw, details, language = 'zh') {
     return queueText(rows, offset, raw.paused, language);
   }
   const blocks = details.rows.map(row => sectionLine(section, row));
+  if (section === 'metrics' && offset === 0 && details.growth) {
+    const { day, followers, dailyChange, weeklyChange } = details.growth;
+    const delta = n => n == null ? (en ? 'unknown' : '未知') : n > 0 ? '+' + n : String(n);
+    blocks.unshift(en
+      ? `${day} (Los Angeles) · ${followers ?? 'unknown'} followers · day ${delta(dailyChange)} · week ${delta(weeklyChange)}`
+      : `${day}（洛杉矶）粉丝 ${followers ?? '未知'}，较前一天 ${delta(dailyChange)}，较七天前 ${delta(weeklyChange)}。`);
+  }
   if (!blocks.length) return en ? 'No entries on this page.' : '这一页没有记录。';
   if (offset + limit < rows.length) blocks.push(en ? `More entries are available starting at ${offset + limit + 1}.` : `还有记录，可以从第 ${offset + limit + 1} 条继续查看。`);
   return blocks.join('\n\n');

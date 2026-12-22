@@ -1,24 +1,87 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { posix } from 'node:path';
+import { requiresSdk } from './ci-tests.mjs';
 
-// Explicit fast paths; unfamiliar executable paths fall back to all native probes.
+// Changes to the pin, build and selector itself exercise every branch of CI.
+const shared = [
+  'vendor/openclaw', 'vendor/openclaw/**', '.gitmodules', 'package.json', 'pnpm-workspace.yaml',
+  '.github/workflows/openclaw.yml', '.github/actions/{checkout,setup}-openclaw/**',
+  'scripts/{ci-scope,ci-tests,ci-openclaw-source,runtime-env,openclaw,init-local,update-openclaw}.mjs',
+];
+
+// Match every consumer of shared inputs. Both gateway fixtures build a router
+// fragment with Slack scheduling. The settlement fixture uses the Slack model.
+const trust = 'packages/slack-trust/**';
+const gateway = ['plugins/rein-{router,slack-scheduling}/**', 'packages/router-config/**', 'scripts/router-split-config.mjs'];
+const operations = ['plugins/rein-operations/**', 'packages/foundation-backend/**', 'config/operations.*'];
+const probes = {
+  loader: [
+    ...operations, 'plugins/rein-{member-introductions,tool-bridge}/**',
+    'scripts/verify-plugin.mjs', 'tests/fixtures/tool-bridge-mcp.mjs',
+  ],
+  proposals: [...operations, 'scripts/verify-proposal-tools.mjs'],
+  host: ['plugins/rein-host-guard/**', 'scripts/verify-host-guard.mjs'],
+  skills: ['scripts/verify-workspace-skills.mjs'],
+  settlement: ['scripts/verify-acp-yield-settle.mjs', 'tests/fixtures/slack-task-loop.ts'],
+  director: [
+    trust, 'plugins/rein-{acp,operations}/**', 'packages/foundation-backend/**',
+    'scripts/verify-director-acp.mjs', 'tests/fixtures/director-acp-native.ts',
+  ],
+  cmo: [
+    trust, 'plugins/rein-cmo/{index,runtime,slack-authority,search}.mjs',
+    'plugins/rein-cmo/{openclaw.plugin,package}.json', 'plugins/rein-querit-search/**',
+    'packages/querit-client/**', 'scripts/{configure-cmo,install-cmo-cron,verify-cmo-native}.mjs',
+    'tests/fixtures/cmo-native-*',
+  ],
+  slack: [
+    ...gateway, trust, 'plugins/rein-acp/**', 'scripts/verify-slack-task-loop.mjs',
+    'tests/fixtures/slack-task-loop*', 'config/slack-task-loop.*',
+  ],
+  partnership: [
+    ...gateway, trust, 'plugins/rein-partnership/**', 'scripts/verify-partnership-workflow.mjs',
+    'tests/fixtures/partnership-workflow.*', 'config/partnership-workflow.*',
+  ],
+  routing: [
+    ...gateway, trust, 'plugins/rein-slack-participation/**', 'packages/foundation-backend/**',
+    'scripts/{*magpie*,*subscription*,router-*,verify-router-*,verify-scoped-routing,nori-usage-sources,probe-discord-routing}.mjs',
+    'config/{subscription-router,nori-usage-sources}.*', 'evals/subscription-*',
+    'tests/fixtures/{magpie-*,scoped-routing*,bailian-*,quota-*,usage-admission*}',
+    'tests/{bailian-*,magpie-ui,nori-usage}-native.test.mjs',
+  ],
+  isolation: [
+    'packages/isolation-core/**', 'scripts/*community-{workspace,session-memory,gateway,state}*.mjs',
+    'scripts/probe-native-owner-scope.mjs', 'tests/fixtures/{native-owner-scope,community-*}',
+    'templates/community-agents.md',
+  ],
+};
+
 export function classifyChanges(paths, { full = false } = {}) {
-  const scope = { plugins: full, routing: full, isolation: full };
+  const scope = { standalone: full, plugins: full };
+  for (const name of Object.keys(probes)) scope[name] = full;
   for (const path of paths) {
-    // Repository-local coding assistant configuration is not an OpenClaw runtime input.
+    const matches = pattern => posix.matchesGlob(path, pattern);
+    if (shared.some(matches)) return classifyChanges([], { full: true });
     if (/^\.(codex|claude|opencode)\//.test(path) || /^opencode\.jsonc?$/.test(path)) continue;
-    if (/^(docs\/|assets\/|.*\.md$)/.test(path) || ['LICENSE', '.gitignore'].includes(path)) continue;
-    scope.plugins = true;
-    if (/^plugins\/rein-operations\//.test(path)) continue;
-    if (/^(workspace\/|templates\/|evals\/)/.test(path)) continue;
-    if (/^plugins\/rein-router\//.test(path)) { scope.routing = true; continue; }
-    if (/^tests\/.*\.test\.mjs$/.test(path) && !/-native\.test\.mjs$/.test(path)) continue;
-    if (/^scripts\/(check|validate-community-directory|verify-plugin|verify-proposal-tools)\.mjs$/.test(path)) continue;
-    if (/^(scripts\/(agent-browser[^/]*|verify-agent-browser)\.mjs|config\/agent-browser[^/]*|bin\/agent-browser)$/.test(path)) continue;
-    if (path === '.github/workflows/browser.yml') continue;
-    scope.routing = scope.isolation = true;
+    if (/^(docs\/|assets\/)/.test(path) || ['LICENSE', '.gitignore'].includes(path)) continue;
+    if (path.endsWith('.md') && path !== 'templates/community-agents.md') continue;
+    scope.standalone = true;
+    for (const [name, patterns] of Object.entries(probes)) {
+      if (patterns.some(matches)) scope[name] = true;
+    }
+    // New packages get SDK tests by default. CMO business logic uses injected
+    // host methods, with the native boundary covered by the cmo patterns above.
+    if (requiresSdk(path) || path === 'tests/agent-creation.test.mjs' || path === 'pnpm-lock.yaml' ||
+        matches('tests/fixtures/{*.ts,*native*,sqlite-flow-binding.mjs}') ||
+        matches('scripts/*{openclaw,gateway}*') ||
+        (matches('{plugins,packages}/**') && !matches('plugins/rein-cmo/**'))) {
+      scope.plugins = true;
+    }
   }
+  scope.plugins ||= Object.keys(probes).some(name => scope[name]);
+  // Full runs also exercise the no-submodule job in an independent checkout.
+  if (scope.plugins) scope.standalone = full;
   return scope;
 }
 
@@ -59,10 +122,12 @@ export function pluginReviewSummary(paths) {
 }
 
 export function requiredChecksPass(scope, results) {
-  if (results.changes !== 'success') return false;
+  if (results.changes !== 'success' || !scope) return false;
+  if (Object.keys(classifyChanges([])).some(name => typeof scope[name] !== 'boolean')) return false;
+  if (!scope.plugins && Object.keys(probes).some(name => scope[name])) return false;
   const sharedPreparation = scope.routing || scope.isolation;
   if (results.prepare !== (sharedPreparation ? 'success' : 'skipped')) return false;
-  return ['plugins', 'routing', 'isolation'].every(name =>
+  return ['standalone', 'plugins', 'routing', 'isolation'].every(name =>
     scope[name] ? results[name] === 'success' : results[name] === 'skipped');
 }
 
@@ -82,9 +147,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.warn(`Change detection unavailable; running all checks: ${error.message}`);
     scope = classifyChanges([], { full: true });
   }
-  for (const [name, selected] of Object.entries(scope)) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${selected}\n`);
-  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `scope=${JSON.stringify(scope)}\n`);
   console.log(scope);
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,

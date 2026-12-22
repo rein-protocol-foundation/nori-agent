@@ -209,7 +209,40 @@ def collect(profile, since):
         db.close()
 
 
-def advance(state, profile, rows):
+def native_notice(config, job, started, finished):
+    """Check only this bot's Slack receipt around completion. Never persist history."""
+    token = json.loads(Path(config['credentialsFile']).read_text())['slackBotToken']
+
+    def get(method, **params):
+        request = urllib.request.Request('https://slack.com/api/' + method + '?' + urllib.parse.urlencode(params),
+                                         headers={'Authorization': 'Bearer ' + token})
+        with urllib.request.urlopen(request, timeout=4) as response:
+            result = json.load(response)
+        if not result.get('ok'):
+            raise RuntimeError('Slack lookup unavailable')
+        return result
+
+    user = get('auth.test')['user_id']
+    history = get('conversations.history', channel=config['channelId'], limit=30,
+                  oldest=str((finished - 1000) / 1000), latest=str((finished + 15000) / 1000))
+    return any(matches_native(message, user, job, started) for message in history['messages'])
+
+
+def matches_native(message, user, job, started):
+    text = message.get('text', '')
+    if not user or message.get('user') != user or message.get('edited') or not JOB_ID.fullmatch(job):
+        return False
+    if '定时任务失败' not in text or '来源：Cron 调度器' not in text:
+        return False
+    if '<' + automation_url(job, started).replace('&', '&amp;') + '|' in text or '<' + automation_url(job, started) + '|' in text:
+        return True
+    # Older messages link only the job. Require its Los Angeles start minute too.
+    local = datetime.datetime.fromtimestamp(started / 1000, ZoneInfo('America/Los_Angeles'))
+    stamp = local.strftime('%m/%d') + ' GMT' + str(int(local.utcoffset().total_seconds() / 3600)) + local.strftime(' %H:%M')
+    return '<' + automation_url(job) + '|' in text and '开始时间：' + stamp in text.splitlines()
+
+
+def advance(state, profile, rows, *, now=None, confirmed=None):
     cursor = state['cursors'][profile]
     for receipt, job, status, finished, name, *rest in rows:
         started = rest[0] if rest else None
@@ -220,8 +253,18 @@ def advance(state, profile, rows):
         incident = state['incidents'].get(key)
         kind = None
         if status in ('error', 'interrupted') and not incident:
+            delivered = False
+            if status == 'error' and started and confirmed and JOB_ID.fullmatch(job):
+                # Leave the cursor before asynchronous native delivery until the next scan.
+                if now is not None and 0 <= now - finished < 15000:
+                    break
+                try:
+                    delivered = confirmed(job, started, finished)
+                except Exception as error:
+                    print('native alert lookup failed:', type(error).__name__, flush=True)
             state['incidents'][key] = {'receipt': receipt, 'since': finished}
-            kind = 'FAILED'
+            if not delivered:
+                kind = 'FAILED'
         elif status == 'ok' and incident:
             del state['incidents'][key]
             kind = 'RECOVERED'
@@ -275,11 +318,18 @@ def run(config):
             state = {'version': 1, 'cursors': {}, 'incidents': {}, 'outbox': []}
         # Initial baseline intentionally does not re-alert old resolved history.
         now = int(time.time() * 1000)
+        # Leave time for journal collection and outbox delivery under the systemd timeout.
+        deadline = time.monotonic() + 10
+
+        def confirmed(*args):
+            return time.monotonic() < deadline and native_notice(config, *args)
+
         for profile in config['profiles']:
             name = profile['name']
             if name not in state['cursors']:
                 state['cursors'][name] = [now, '']
-            advance(state, name, collect(profile, state['cursors'][name][0]))
+            advance(state, name, collect(profile, state['cursors'][name][0]), now=now,
+                    confirmed=confirmed if name == 'slack' else None)
         journal = config.get('blockJournal')
         if journal:
             # A journal failure must not stop receipt alerts; it is reported by type only.

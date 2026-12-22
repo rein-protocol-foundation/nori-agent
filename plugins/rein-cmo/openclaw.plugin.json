@@ -26,6 +26,14 @@
         "type": "string",
         "minLength": 1
       },
+      "discoverySearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "primary": { "type": "string", "enum": ["firecrawl", "querit"] },
+          "compareUntil": { "type": "string", "minLength": 17 }
+        }
+      },
       "replyDiscoveryEnabled": { "type": "boolean", "default": false },
       "manualPostChannelId": { "type": "string", "pattern": "^C[A-Z0-9]{5,31}$" },
       "codexImageSocket": { "type": "string", "minLength": 1 },
