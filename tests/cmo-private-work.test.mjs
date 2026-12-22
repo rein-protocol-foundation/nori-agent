@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { privateWork, sensitive } from '../plugins/rein-cmo/private-work.mjs';
@@ -30,10 +31,24 @@ test('private scratch only accepts validated files and never commits after revoc
 });
 
 test('sandbox has no home mount or inherited environment and model relay rejects hosted tools', () => {
-  const args = sandboxArgs(false);
-  for (const flag of ['--unshare-all', '--disable-userns', '--clearenv', '--die-with-parent']) assert.ok(args.includes(flag));
-  assert.ok(!args.includes('/acp/node_modules'));
-  assert.ok(sandboxArgs(true).every(a => !/auth.json|sudo|\/home\//.test(a)));
+  // The checkout may live under /home/runner. Only the precise runner file
+  // may cross that boundary, never the checkout or a parent directory.
+  const runner = fileURLToPath(new URL('../plugins/rein-cmo/sandbox-runner.mjs', import.meta.url));
+  for (const acp of [false, true]) {
+    const args = sandboxArgs(acp);
+    for (const flag of ['--unshare-all', '--disable-userns', '--clearenv', '--die-with-parent']) assert.ok(args.includes(flag));
+    const mounts = args.flatMap((arg, i) => /^--.*bind/.test(arg) ? [args.slice(i, i + 3)] : []);
+    assert.deepEqual(mounts, [
+      ...['/usr/bin', '/usr/lib', '/usr/lib64'].map(path => ['--ro-bind', path, path]),
+      ['--ro-bind', '/opt/nori-acp-pilot/node', '/acp/node'],
+      ['--ro-bind', runner, '/runner.mjs'],
+      ...(acp ? [
+        ['--ro-bind', '/opt/nori-acp-pilot/node_modules', '/acp/node_modules'],
+        ['--ro-bind', '/opt/nori-codex-candidate-0.170.0/node_modules', '/codex/node_modules'],
+      ] : []),
+    ]);
+    assert.ok(args.every(arg => arg === runner || !/auth\.json|sudo|\/home\//.test(arg)));
+  }
   const request = { model: 'gpt-6.2-astra', stream: true, input: [{ type: 'additional_tools',
     tools: [{ type: 'namespace', tools: [{ type: 'function' }] }] }], previous_response_id: 'unrelated' };
   assert.equal(modelRequest(request).previous_response_id, undefined);
