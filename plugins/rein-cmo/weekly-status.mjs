@@ -35,7 +35,7 @@ function pending(db, week, at) {
 
 // The sender can attest to acceptance only. An operator may separately audit
 // delivery against the exact set of provider receipts without exposing addresses.
-function verifiedDelivery(db, row, ids, attempted) {
+function verifiedDelivery(db, row, ids, attempted, english) {
   const audit = db.prepare(`SELECT reason,at FROM audit WHERE target=? AND action='verify_weekly_delivery'
     ORDER BY sequence DESC LIMIT 1`).get(row.runId);
   if (!audit) return;
@@ -44,38 +44,65 @@ function verifiedDelivery(db, row, ids, attempted) {
   if (data.digest !== row.digest || data.receipts !== createHash('sha256').update(JSON.stringify(ids.sort())).digest('hex') ||
       ![delivered, bounced, suppressed, rejected, skipped].every(count) ||
       delivered + bounced + suppressed !== ids.length || attempted !== ids.length + rejected) return;
+  if (english) return `As of ${date.format(new Date(audit.at))} (Los Angeles), ${delivered} delivered, ${bounced} bounced, ${suppressed} suppressed, ${rejected} rejected and ${skipped} skipped.`;
   return `截至洛杉矶时间 ${date.format(new Date(audit.at))} 核对，${delivered} 封已送达，${bounced} 封退信，${suppressed} 封被抑制。另有 ${rejected} 个地址被拒绝，${skipped} 个跳过。`;
 }
 
-function broadcast(db, row) {
+function broadcast(db, row, english = false) {
   const title = editFor(db, row.runId)?.letter?.subject || 'Rein Protocol Foundation | Weekly updates';
   const heading = `${date.format(new Date(row.claimedAt))}《${title}》`;
   const attempts = has(db, 'weekly_deliveries') ? db.prepare('SELECT providerId FROM weekly_deliveries WHERE digest=?').all(row.digest) : [];
   const ids = attempts.map(x => x.providerId).filter(Boolean);
   const saved = has(db, 'weekly_reports') && db.prepare('SELECT summary FROM weekly_reports WHERE digest=?').get(row.digest);
   const report = saved && JSON.parse(saved.summary);
-  const verified = verifiedDelivery(db, row, ids, attempts.length);
+  const verified = verifiedDelivery(db, row, ids, attempts.length, english);
+  const label = `The newsletter covering the week of ${row.week}`;
+  const receipt = `The provider accepted ${ids.length} message${ids.length === 1 ? '' : 's'}. ` +
+    (verified || 'Actual delivery has not been verified.');
   const accepted = ids.length ? `Resend 已受理 ${ids.length} 封。` : '尚无 Resend 受理回执。';
   if (report) {
     requireValue(report.accepted === ids.length && count(report.skipped), 'inconsistent_report');
     if (report.interrupted) {
       const { rejected, unconfirmed, remaining } = report;
       requireValue([rejected, unconfirmed, remaining].every(count), 'inconsistent_report');
+      if (english) return label + ' was interrupted. ' + receipt;
       return heading + '发送中断。' + accepted + `拒绝 ${rejected}，结果待核对 ${unconfirmed}，未尝试 ${remaining}，跳过 ${report.skipped}。`;
     }
     requireValue(attempts.length === ids.length, 'inconsistent_report');
+    if (english) return label + (ids.length ? ' was sent. ' : ' was not sent. ') + receipt;
     return heading + (ids.length ? '已发送。' : '未发出。') + accepted +
       (verified || (report.skipped ? `跳过 ${report.skipped} 个地址。` : '') + (ids.length ? '实际送达数尚未核实。' : ''));
   }
+  if (english) return label + (verified && ids.length ? ' was sent. ' : ' has no confirmed completion. ') + receipt;
   if (verified && ids.length) return heading + '已发送。' + accepted + verified;
   return heading + '已批准，尚未确认发送完成。' + accepted;
 }
 
-export function weeklyStatus(db, at, history) {
-  const week = previousWeek(at).start;
+function threadWeek(db, thread) {
+  if (!thread || !has(db, 'weekly_reviews')) return;
+  if (has(db, 'weekly_review_context')) {
+    const row = db.prepare(`SELECT u.week FROM weekly_review_context r JOIN weekly_updates u USING(runId)
+      WHERE r.thread=? ORDER BY r.rowid DESC LIMIT 1`).get(thread);
+    if (row) return row.week;
+  }
+  // Old cards only have their creation timestamp.
+  const review = db.prepare('SELECT created FROM weekly_reviews WHERE ts=?').get(thread);
+  if (review) return previousWeek(review.created).start;
+}
+
+export function weeklyStatus(db, at, history, query, thread) {
+  if (query?.historical) return query.zh ? '我暂时不能按这个日期或编号核实，请在对应审批串里问「这期周报发了吗？」。' :
+    'I can’t verify that edition here. Please check its original email approval thread.';
+  const currentWeek = previousWeek(at).start;
+  let week = currentWeek;
+  if (query?.previous) week = previousWeek(currentWeek + 'T12:00:00Z').start;
+  else if (!history && query && !query.current) week = threadWeek(db, thread) ?? currentWeek;
   const rows = has(db, 'weekly_broadcasts') ? db.prepare(`SELECT week,runId,digest,claimedAt FROM weekly_broadcasts
     WHERE week=? OR ? ORDER BY claimedAt DESC LIMIT 5`).all(week, Number(history)) : [];
   const current = rows.find(row => row.week === week);
+  if (!history && query?.zh === false) return current ? broadcast(db, current, true) :
+    `The newsletter covering the week of ${week} has no verified send record available. I can’t confirm it was sent.`;
+  if (week !== currentWeek) return current ? broadcast(db, current) : `我暂时无法确认 ${week} 这一期周报是否已发出。`;
   const lines = ['本周周报邮件（洛杉矶时间）', current ? broadcast(db, current) : pending(db, week, at)];
   if (history) {
     const older = rows.filter(row => row !== current);

@@ -219,6 +219,8 @@ try {
   assert.match(draftThread[0].text, /我把草稿存好了.*暂时不用你看/);
   assert.ok(draftThread[0].text.includes(cmoFixtureDraft) && draftThread[0].text.includes(cmoFixtureSource));
   assert.doesNotMatch(draftThread[0].text, /发起人|编辑说明|其他候选/);
+  assert.deepEqual(evidence.replies.filter(reply => reply.threadId === '1000.011').map(reply => reply.text),
+    ['周报邮件的发送记录仅供授权人员在私有营销频道核对。我在这里不能确认是否已发送。']);
   assert.deepEqual(evidence.queueReads, [{
     sessionKey: 'agent:main:slack:channel:cfixture1:thread:1000.007', section: 'drafts',
   }]);

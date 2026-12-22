@@ -263,6 +263,8 @@ test('marketing owner gets one scoped answer based on this message, never the pr
   assert.match(planning.text, /Case discussion.*\n衡量目标\nThree questions/);
   assert.doesNotMatch(planning.text, /<!channel>|投稿|Friday recap|Private|private URL/);
   const email = '<@UBOT123> 这周的Weekly update 发出去了吗';
+  assert.match((await inbound('Was the November 30 weekly update sent?')).text, /can’t verify that edition/);
+  assert.match((await inbound('Did you send the weekly update?')).text, /no verified send record/);
   const answer = await inbound(email);
   assert.equal(answer.handled, true);
   assert.match(answer.text, /周报邮件/);
@@ -285,6 +287,7 @@ test('marketing owner gets one scoped answer based on this message, never the pr
 test('status lookups leave approvals, weekly edits, social actions and video assignments to their handlers', async t => {
   const { inbound } = fixture(t);
   for (const input of ['审批通过', '拒绝发送', '把周报改写一下，可以吗？', '请帮我写一条 weekly update 的推文',
+    '这周有哪些开发进展可以写进周报？', 'Has the weekly newsletter post on X gone out?', '周报邮件的 X 宣传推文发出去了吗？',
     'X 上的 weekly update 发出去了吗', '视频运营，周四周日发布，选题、提醒、视频复盘，B 站 YouTube X', 'Show marketing planning for videos analytics', '请安排视频选题提醒，哪些投稿需要审核？', '请修改营销计划', '查看第 2 篇',
     '请列出需要审核的投稿，然后再写一篇', 'Please draft a weekly update', 'weekly review']) {
     assert.equal(await inbound(input), undefined, input);

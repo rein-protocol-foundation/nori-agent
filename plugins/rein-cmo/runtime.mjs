@@ -1,3 +1,4 @@
+import { weeklyQuestion } from './marketing-status.mjs';
 import { videoBrief, videoPlanning, videoRoute, videoSchedule } from './video-planning.mjs';
 import { asksForOrigin, recordReport, weeklyThread } from './report-threads.mjs';
 import { REVIEW_MODELS } from './reply-review.mjs';
@@ -691,15 +692,19 @@ export function createEditorialRuntime({
   }
 
   function isWeeklyReply(config, source) {
+    const request = trustedIngress(source)?.memberText ?? '';
+    const question = weeklyQuestion(request);
+    if (question) return !question.social;
     const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
     if (!thread || config.manualPostChannelId !== source.chatId) return false;
-    const request = trustedIngress(source)?.memberText ?? '';
     // An explicit switch to a separate X task still uses normal supervision.
     if (/^(?:请|帮我|please )?(?:查看|列出|暂停|show |list |pause )(?:一下)?(?:X |X的|the X )?(?:稿件队列|推文草稿|draft queue|X drafts)/i.test(request)) return false;
     return weeklyThread(config.dbPath, thread);
   }
 
-  const emailGuidance = 'This thread reviews a weekly subscriber email. Answer questions directly. ' +
+  const emailGuidance = 'This request concerns a weekly subscriber email. Answer questions directly. ' +
+    'If asked about delivery without a verified email receipt, say that you cannot confirm it. ' +
+    'Never infer email status from X account, draft, weekly experiment or metrics data. ' +
     'For edits, if the review includes community posts, rewrite all four from the revised email, even if only one changed. ' +
     'Start with exactly four plain lines labeled Discord: Slack: Lark: WeChat: in that order, each label followed by a space and distinct copy up to 320 characters. ' +
     'Use conversational English for Discord, actionable English for Slack, concise Chinese for Lark and natural Chinese for manual WeChat forwarding. No links, @, asterisks or backticks. ' +
