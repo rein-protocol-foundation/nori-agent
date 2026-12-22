@@ -181,6 +181,8 @@ The baseline at `4042294` passed all 27 focused CMO tests and the dashboard HTTP
 
 The native probe ran from an isolated copy of the repository code with the npm release of OpenClaw 2026.11.13. Its build metadata matched the complete repository gitlink, `4325eea797d92cc7782964e0c4a6f1c48a9b0ab0`. The probe used temporary state and made no production configuration changes. The earlier native probe on `29bbb50` failed to obtain a delegation receipt. A separate native cron replay exposed the ordinary edit being audited as a correction, fixed in `82e0e9a`. The Slack trust package passed all 11 regression tests, including resolution from consumer plugins. [Native probe](../../../scripts/verify-cmo-native.mjs)
 
+PR #415 was squash-merged as `eb2dd7050c5d` and deployed on OCI on December 11, 2026 (PST). The gateway became ready at 11:34 PST and reconnected to Slack. Both private channels are configured for current-member delegation and supervision. At 11:37 PST the native measurement job completed in 14,795 ms. SQLite recorded 29,741 input tokens, including 22,528 cached, and 1,530 output tokens. The production dashboard renderer showed the recorded usage. Discovery, planning, measurement and weekly review are enabled with channel delivery disabled. The publication window remains disabled pending the first approved original. Acceptance still needs a real member action in each channel, an authenticated dashboard visit and readback of a new Foundation post.
+
 ## Slack development-channel status replies · December 7, 2026 (PST)
 
 Owner Codex · #380, #394, #395. The 09:19 PST classifier recorded uncertain helpfulness and chose silence for the usage question. At 09:21 and 09:27 PST, first answers contained usage and the schedule inventory. The native plan-completion follow-up replaced both. During the receipt request, the first assistant output contained a local media directive for an existing PNG. The subsequent completion check produced an unrelated final status with diagnostic receipts. The available text history does not establish attachment delivery. The retained Slack gateway profile omitted the reply formatter entry, allowlist entry and load path.
@@ -1401,3 +1403,7 @@ NORI-AI-NEWS · 2026-12-21 PST · Codex. All 72 synthetic tests passed with Pill
 CI scope · December 21, 2026 (PST) · Codex. Replayed PR diffs against the selector. #467 and #472 select standalone tests. #470 and #471 select SDK tests and the CMO gateway. #469 also selects its edited partnership verifier. Local scope tests cover moves, missing diffs, manual dispatch and skipped or cancelled required jobs. Hosted verification of both paths pending. No runtime acceptance claimed.
 
 2026-12-21 PST · Codex · R28 · Synthetic authenticated video requests blocked the X queue, returned without drafts and preserved subsequent X calls. Installing video separately preserved existing bindings. Live reminders and Slack delegation pending.
+
+## HERMES-FEASIBILITY · December 14, 2026 (PST)
+
+Codex verified scripted local edits with two external clients on each harness. Nori 186 passed, Hermes process and Slack 146 passed and 19 skipped, importer 35 passed. Linux chaos 23 skipped. Ingress exception and detached terminal evidence remain gaps. [Results and limits](../../hermes-study/poc-results.md)
