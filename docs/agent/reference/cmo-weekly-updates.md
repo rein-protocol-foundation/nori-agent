@@ -24,15 +24,15 @@
 
 ## 社区发布和微信提醒
 
-写完邮件后，Nori 用同一组公开事实另写四份短稿。Discord 英文稿邀请成员交流，Slack 英文稿突出变化和下一步，Lark 中文稿说明对社区的影响，微信中文稿可单独转发。每份限一行、320 字符以内，互不相同，不含链接、提及、审核材料或订阅信息。管理员在私有审批卡核对三处目标和四份文案，一次批准整期。主机领取任务后依次发 Discord、Slack、Lark，再处理邮件。无需等待邮件送达。原线程的结果通知会提及指定管理员，附微信稿并提醒手动发送。Nori 不接入微信。
+写完邮件后，Nori 起草一份共用英文稿和一份同内容的微信中文稿。Discord #announcements 用加粗标题，Slack #announcements 用标题和正文区块，Lark 社区 general 群用英文富文本。每份限一行、800 字符以内，不含链接、提及、审核材料或订阅信息。管理员在私有审批卡核对三处目标和两份文案，一次批准整期。主机领取任务后依次发 Discord、Slack、Lark，再处理邮件。无需等待邮件送达。原线程的结果通知会提及指定管理员，附微信稿并提醒手动发送。Nori 不接入微信。
 
 在受限的主机环境文件中配置以下三组信息。选基金会指定的社区公告频道，核对受众和机器人身份。不要选管理、开发、审批或外部共享频道，禁止从模型回复推断目标。
 
 - Discord 用 NORI_WEEKLY_DISCORD_GUILD、NORI_WEEKLY_DISCORD_CHANNEL 和 NORI_WEEKLY_DISCORD_TOKEN。仅限指定服务器的文字或公告频道，机器人需能查看并发送。禁用提及。
 - Slack 用 NORI_WEEKLY_SLACK_COMMUNITY 和原工作区机器人。机器人需加入该公开频道，并具备 channels:read 和 chat:write。消息用标题和正文区块，单独发帖。
-- Lark 用 NORI_WEEKLY_LARK_APP_ID、NORI_WEEKLY_LARK_APP_SECRET 和 NORI_WEEKLY_LARK_CHAT。使用已加入指定社区群且可发消息的社区应用和该应用下的 oc_ 群 ID，发送中文富文本。
+- Lark 用 NORI_WEEKLY_LARK_APP_ID、NORI_WEEKLY_LARK_APP_SECRET 和 NORI_WEEKLY_LARK_CHAT。使用已加入指定社区群且可发消息的社区应用和该应用下的 oc_ 群 ID，发送英文富文本。
 
-全部留空时保留邮件流程及微信提醒，不自动发社区帖。只配置部分会报 weekly_invalid_community_config。启用前同步私有工作区的技能、插件和主机脚本。用合成周报核对审批卡，切换目标须重新审批。启用后若缺少社区文案，主机会等待补稿。改稿时在 Subject 行之前依次写 Discord、Slack、Lark、WeChat 四行，每行用英文冒号和空格分隔平台名与新正文。邮件单独改动也要重写四行，不复用原稿。
+全部留空时保留邮件流程及微信提醒，不自动发社区帖。只配置部分会报 weekly_invalid_community_config。启用前同步私有工作区的技能、插件和主机脚本。用合成周报核对审批卡，切换目标须重新审批。启用后若缺少社区文案，主机会等待补稿。改稿时在 Subject 行之前依次写 English、WeChat 两行，每行用英文冒号和空格分隔平台名与新正文。邮件单独改动也要重写两行，不复用原稿。
 
 每个平台的目标和消息回执保存在 weekly_community_deliveries。未确认的平台标为待核对，其他平台和邮件继续处理。先在对应频道核对消息，再决定是否人工处理。重复运行只补发私有结果通知，不能重发整期。保留 weekly_community_copy 和投递记录。回退前停止服务和定时器，保留数据库，撤下三组社区配置，确认未发送的审批范围后再恢复。
 

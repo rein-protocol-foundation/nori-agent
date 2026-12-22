@@ -1,4 +1,4 @@
-import { communityCopy, deliveryQuestion } from '../../plugins/rein-cmo/weekly-updates.mjs';
+import { communityCopy, deliveryQuestion, legacyCommunityCopy } from '../../plugins/rein-cmo/weekly-updates.mjs';
 import { audit, requireValue } from '../../plugins/rein-cmo/state.mjs';
 
 // Accept a complete English letter, never the bot's surrounding chat or a quoted proposal.
@@ -22,11 +22,18 @@ export function parseLetter(text) {
   if (!subject || subject.length > 150 || !body || body.length > 2500 || !/[a-zA-Z]/.test(body) ||
       /[{}<>@*\p{Cc}\p{Cf}\p{Script=Han}]|https?:|www\./iu.test(plain.replaceAll('\n', ' '))) return;
   const prefix = parts[0].trim().replaceAll('\r\n', '\n').replaceAll('&amp;', '&');
-  if (/^(Discord|Slack|Lark|WeChat)[:：]/im.test(prefix)) {
-    const fields = /^Discord: (.+)\n+Slack: (.+)\n+Lark: (.+)\n+WeChat: (.+)$/i.exec(prefix);
-    if (!fields) return;
-    const [, discord, slack, lark, wechat] = fields;
-    try { return { subject, body, community: communityCopy({ discord, slack, lark, wechat }) }; }
+  if (/^(English|Discord|Slack|Lark|WeChat)[:：]/im.test(prefix)) {
+    const fields = /^English: (.+)\n+WeChat: (.+)$/i.exec(prefix);
+    if (fields) {
+      const [, english, wechat] = fields;
+      try { return { subject, body, community: communityCopy({ english, wechat }) }; }
+      catch { return; }
+    }
+    // Keep persisted legacy revisions readable. They need a new shared draft before publication.
+    const old = /^Discord: (.+)\n+Slack: (.+)\n+Lark: (.+)\n+WeChat: (.+)$/i.exec(prefix);
+    if (!old) return;
+    const [, discord, slack, lark, wechat] = old;
+    try { return { subject, body, community: legacyCommunityCopy({ discord, slack, lark, wechat }) }; }
     catch { return; }
   }
   return { subject, body };

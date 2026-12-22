@@ -41,7 +41,7 @@ export function communityPublisher(env, slack, fetchImpl = globalThis.fetch) {
       const result = await request(larkApi + '/im/v1/messages?receive_id_type=chat_id',
         'Bearer ' + login.tenant_access_token, {
           receive_id: lark, msg_type: 'post',
-          content: JSON.stringify({ zh_cn: { title, content: [[{ tag: 'text', text }]] } }),
+          content: JSON.stringify({ en_us: { title, content: [[{ tag: 'text', text }]] } }),
         });
       requireValue(result.code === 0 && result.data?.chat_id === lark && /^om_[\w-]+$/.test(result.data.message_id),
         'weekly_community_unconfirmed');
@@ -53,18 +53,19 @@ export function communityPublisher(env, slack, fetchImpl = globalThis.fetch) {
 export function publicationPlan(publisher, record) {
   if (!publisher) return;
   const title = 'Rein Weekly · ' + record.week;
+  const { english, wechat } = record.community ?? {};
   const posts = Object.entries(publisher.targets).map(([platform, target]) => ({
-    platform, target, title: platform === 'Lark' ? 'Rein 社区周报 · ' + record.week : title,
-    text: record.community?.[platform.toLowerCase()],
+    platform, target, title, text: english,
   }));
-  return { posts, wechat: record.community?.wechat };
+  return { posts, wechat: english ? wechat : undefined };
 }
 
 export function reviewPosts(plan) {
   if (!plan) return [];
-  if (!plan.wechat) return ['缺少社区稿，暂不能发送。请让 Nori 在本线程补齐 Discord、Slack、Lark、WeChat 四份社区稿和完整邮件。'];
+  if (!plan.wechat) return ['缺少社区稿，暂不能发送。请让 Nori 在本线程补齐三端共用英文稿、微信中文稿和完整邮件。'];
   return ['审批通过后同时授权邮件和以下三个频道。微信由管理员手动转发。',
-    ...plan.posts.map(p => p.platform + ' · ' + p.target + '\n' + p.title + '\n' + p.text),
+    plan.posts.map(p => p.platform + ' · ' + p.target).join('\n'),
+    '三端共用英文稿 · Discord 加粗标题、Slack 标题区块、Lark 富文本\n' + plan.posts[0].title + '\n' + plan.posts[0].text,
     'WeChat · 手动转发\n' + plan.wechat];
 }
 
