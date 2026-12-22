@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { existsSync, realpathSync } from 'node:fs';
 
 // An accident guard, NOT a shell parser or a security boundary against arbitrary code.
@@ -98,10 +99,11 @@ export function createHostGuard({ protectedPaths, defaultCwd, readProtection }) 
     'Nori host guard: deletion of system files, Nori runtime or core plugins is prohibited. Edit in place; do not bypass this guard. Ordinary project files remain writable.' });
   const { credentials, ...diagnosticProtection } = readProtection ?? {};
   const readGuard = readProtection ? createReadGuard(diagnosticProtection, defaultCwd) : undefined;
-  // Credentials stay unreadable in every session, the exempt operator/development sessions included.
+  // Baseline for all sessions. The live plugin can grant local use after private Slack verification.
   // Its walkablePaths (logs, media) keep tree walks there possible below a credential glob's fixed directory.
   const credentialGuard = credentials ? createReadGuard({ ...credentials, home: credentials.home ?? readProtection.home,
-    walkablePaths: credentials.walkablePaths ?? [], exemptSessionKeys: [] }, defaultCwd, credentialBlockReason, false) : undefined;
+    walkablePaths: credentials.walkablePaths ?? [], exemptSessionKeys: [] }, defaultCwd, credentialBlockReason, false,
+    diagnosticProtection.exemptSessionKeys) : undefined;
   const deletionGuard = (event, cwd, resolver) => {
     const overlaps = overlapsWith(resolver.canon);
     const args = event.params ?? {};
@@ -158,7 +160,7 @@ export const readBlockReason =
 
 export const credentialBlockReason =
   'Nori host guard: credentials (environment files, SSH keys, GitHub, provider and login credentials, the ' +
-  'process environment) are not readable in any session. Use them only through the commands that need ' +
+  'process environment) are protected in this context. Use them only through the commands that need ' +
   'them, such as git push or gh pr create. Do not retry through other paths, scripts or encodings.';
 
 // A scheduled run has no reader for a refusal: the model writes a summary, the run ends `ok` and
@@ -186,14 +188,23 @@ const WILDCARD = /[*?[]/;
 
 // Native host file tools (group:fs plus path-taking media/memory/message tools) and shell tools.
 const pathTools = new Set(['read', 'write', 'edit', 'ls', 'pdf', 'view_image', 'image', 'memory_get', 'message']);
-const PATH_KEY = /^(?:path|paths|file_?path|file_?paths|file|files|dir|directory|image|images|pdf|pdfs|media)$/i;
+const PATH_KEY = /^(?:path|paths|file_?path|file_?paths|file|files|dir|directory|image|images|pdf|pdfs|media|media_?urls?|attachment|attachments)$/i;
 const shellTools = new Set(['exec', 'process', 'terminal', 'bash']);
 
 // Command position: start, after a separator, `$(`, a backtick, `sh -c` or a launcher word.
 const CMD = String.raw`(?:^|[;&|(\x60\n]|\$\(|\b(?:xargs|nohup|time|exec|command)(?=\s)|\bsudo(?:\s+(?:-[ugCDhpRTU]\s+[^\s-]\S*|-[A-Za-z]+)){0,8}(?=\s)|\b(?:ba|z|da)?sh\s+-[a-z]*c(?=\s)|(?:^|\s)(?:if|then|else|do|while|until|!)(?=\s))[ \t]*(?:/(?:[\w.+-]+/)*)?`;
 // Commands that walk directory trees; an ancestor of protected data is refused for these.
+const DISCOVERY = new RegExp(String.raw`${CMD}(?:rg|fd|fdfind|find|tree)(?=[\s;&|)]|$)`);
+// -maxdepth is a find predicate. In a short option cluster the unsafe letter can occur anywhere.
+const UNSAFE_DISCOVERY = /\s(?:-(?:exec|execdir|ok|okdir|delete|fprint\w*|fprintf)|--(?:no-ignore[\w-]*|hidden|unrestricted|pre|follow|exec|exec-batch))(?:[=\s;&|)]|$)|\s-(?!maxdepth\b)[a-zA-Z]*[uHLxX]/;
+// Normalize only the quoted pattern operand within each find invocation, before spellings
+// strips quotes and merges fragments. Keep path prefixes for the ordinary credential checks.
+const FIND_CALL = new RegExp(String.raw`${CMD}find(?=\s)[^;&|()\x60\n]*`, 'g');
+const findPatterns = text => text.replace(FIND_CALL, call =>
+  call.replace(/(\s-i?(?:name|path)\s+)(['"])([^'"\s$\\]+)\2(?=\s|$)/g,
+    (_, flag, quote, pattern) => flag + quote + pattern.replace(/[*?]/g, '') + quote));
 const RECURSIVE = new RegExp([
-  String.raw`${CMD}(?:rg|ag|ack|fd|fdfind|find|tree|du|tar|zip|7z|locate|rsync)(?=[\s;&|)]|$)`,
+  String.raw`${CMD}(?:ag|ack|du|tar|zip|7z|locate|rsync)(?=[\s;&|)]|$)`,
   String.raw`\b[ef]?grep\b[^;&|\n]{0,200}\s-(?:[a-zA-Z]*[rR]|-recursive|-dereference-recursive)`,
   String.raw`\b(?:cp|scp)\b[^;&|\n]{0,200}\s-(?:[a-zA-Z]*[rRa]|-recursive|-archive)`,
   String.raw`\b(?:ls|chmod|chown)\b[^;&|\n]{0,200}\s-(?:[a-zA-Z]*R|-recursive)`,
@@ -291,7 +302,7 @@ const spellings = text => {
 const strings = value => typeof value === 'string' ? [value]
   : Array.isArray(value) ? value.flatMap(strings) : [];
 
-export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], globExceptPaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true) {
+export function createReadGuard({ paths = [], globs = [], names = [], walkablePaths = [], globExceptPaths = [], exemptSessionKeys = [], home }, defaultCwd, blockReason = readBlockReason, journal = true, developmentKeys = []) {
   // The credential guard (journal=false) also refuses commands that print a stored credential.
   const dumps = text => dumpsEnvironment(text, journal) || (!journal && printsCredential(text));
   for (const value of [...paths, ...globs, ...walkablePaths, ...globExceptPaths])
@@ -322,6 +333,10 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
   const globExcept = globExceptPaths.map(canonical);
   const exceptedJson = target => /\.json$/i.test(target) && globExcept.some(root => inside(target, root));
   const exempt = exemptSessionKeys.map(key => String(key).trim().toLowerCase()).filter(Boolean);
+  // Only main's explicitly exempt Slack channels and their threads get checkout access.
+  const development = new Set(developmentKeys.map(key => key.trim().toLowerCase())
+    .filter(key => /^agent:main:slack:channel:[a-z0-9]+$/.test(key)));
+  const checkout = development.size && path.basename(defaultCwd) === 'workspace' ? canonical(path.dirname(defaultCwd)) : undefined;
   const homeDir = home ?? process.env.HOME ?? '';
   const isExempt = sessionKey => {
     const key = String(sessionKey ?? '').trim().toLowerCase();
@@ -348,12 +363,15 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
       const real = canon(dir);
       if ([...roots, ...globRoots].some(root => inside(root, real) || inside(root, dir))) ancestors.push(dir);
     }
-    const protectedTarget = (absolute, walk) => {
+    const session = String(ctx?.sessionKey ?? '').trim().toLowerCase();
+    const developer = (!ctx?.agentId || ctx.agentId === 'main') && development.has(session.replace(/:thread:[0-9]+(?:\.[0-9]+)?$/, ''));
+    const protectedTarget = (absolute, walk, inspectCheckout = false) => {
       if (pathTooLarge(absolute)) return false;
       const target = canon(absolute);
       if (roots.some(root => inside(target, root)) ||
           (pathGlobs.test(target) && !exceptedJson(target))) return true;
-      if (!walk) return false;
+      // Relax only the inferred ancestor walk. Literal protected targets above still win.
+      if (!walk || (developer && inspectCheckout && target === checkout)) return false;
       if (roots.some(root => inside(root, target)) || globRoots.some(root => inside(root, target))) return true;
       return globRoots.some(root => inside(target, root)) && !walkable.some(root => inside(target, root));
     };
@@ -399,15 +417,26 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
     };
     const checkPath = value => {
       if (typeof value !== 'string' || !value.trim()) return false;
-      const expanded = expandHome(value.trim());
+      let expanded = expandHome(value.trim());
+      if (/^file:/i.test(expanded)) {
+        try { expanded = fileURLToPath(expanded); } catch { return true; }
+      }
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(expanded)) return false;
       return protectedName(expanded) || dumps(expanded) ||
         resolveAll([cwd], expanded).some(candidate => protectedTarget(candidate, false));
     };
     const checkCommand = text => {
-      const variants = spellings(expandHome(String(text)));
+      // A jq selector such as .[] or .[0] becomes .? during shell character class
+      // expansion. Keep scanning the filter and the rest of the pipeline for literal secrets.
+      const expanded = expandHome(String(text));
+      const query = developer ? expanded.replace(/(?:^|[\s|])(?:--jq|-q|jq(?:[ \t]+-[a-zA-Z]+){0,4})(?:[ \t]+|=)(?:'[^']*'|"[^"]*"|[^\s;&|]+)/g,
+        arg => arg.replace(/(\.\w*)\[\d*\]\??/g, '$1')) : expanded;
+      const variants = spellings(query);
       if (variants.some(dumps)) return true;
-      const recursive = variants.some(variant => RECURSIVE.test(variant));
+      const strictWalk = variants.some(variant => RECURSIVE.test(variant));
+      const recursive = strictWalk || variants.some(variant => DISCOVERY.test(variant));
+      const discovery = developer && recursive && !strictWalk && !variants.some(variant => UNSAFE_DISCOVERY.test(variant));
+      const commands = discovery && query.includes('find') ? spellings(findPatterns(query)) : variants;
       // Bounded: a long script with many cd lines must not multiply the work.
       const bases = new Set([cwd]);
       const addBases = dirs => { for (const dir of dirs) if (bases.size < 32) bases.add(dir); };
@@ -415,7 +444,7 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
       const fragments = new Set();
       let gitInRunDir = false;
       let runDirs = [cwd];
-      for (const variant of variants) {
+      for (const variant of commands) {
         // Each cd target resolves from the directory before it, as in the shell.
         let current = [cwd];
         let changes = 0;
@@ -432,7 +461,7 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
           addBases(dirs);
           if (!call.content) continue;
           if (!dirs.length) gitInRunDir = true;
-          else for (const dir of dirs) if (protectedTarget(gitTop(dir) ?? dir, true)) return true;
+          else for (const dir of dirs) if (protectedTarget(gitTop(dir) ?? dir, true, true)) return true;
         }
         // Shell special parameters (`$?`, `$#`, `$*`, `$@`, `$$`, `$!`, `$-`) expand to values, not
         // paths; without this, `echo "EXIT=$?"` reads as a wildcard walk of the working directory.
@@ -442,13 +471,13 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
         }
       }
       // Git commands that print contents read the whole repository they run in.
-      if (gitInRunDir) for (const dir of runDirs) if (protectedTarget(gitTop(dir) ?? dir, true)) return true;
+      if (gitInRunDir) for (const dir of runDirs) if (protectedTarget(gitTop(dir) ?? dir, true, true)) return true;
       // A tree walk with no explicit path operand searches the directory it runs in: the last
       // cd/git -C target, else the working directory. Explicit operands are checked below.
       if (recursive) {
         const operands = [...fragments].filter(fragment => !changeTargets.has(fragment) &&
           (fragment.includes('/') || fragment === '.' || fragment === '..' || WILDCARD.test(fragment)));
-        if (!operands.length && runDirs.some(dir => protectedTarget(dir, true))) return true;
+        if (!operands.length && runDirs.some(dir => protectedTarget(dir, true, discovery))) return true;
       }
       const baseList = [...bases];
       for (const fragment of fragments) {
@@ -459,7 +488,8 @@ export function createReadGuard({ paths = [], globs = [], names = [], walkablePa
         const wildcard = WILDCARD.test(fragment);
         const fixed = wildcard ? fragment.split(WILDCARD)[0] : fragment;
         const literal = (wildcard && !fixed.endsWith('/') ? path.dirname(fixed || '.') : fixed) || '.';
-        if (resolveAll(baseList, literal).some(candidate => protectedTarget(candidate, walk || wildcard)))
+        const inspectCheckout = discovery && !wildcard;
+        if (resolveAll(baseList, literal).some(candidate => protectedTarget(candidate, walk || wildcard, inspectCheckout)))
           return true;
       }
       return false;

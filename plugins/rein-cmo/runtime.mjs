@@ -1,3 +1,4 @@
+import { weeklyQuestion } from './marketing-status.mjs';
 import { videoBrief, videoPlanning, videoRoute, videoSchedule } from './video-planning.mjs';
 import { asksForOrigin, recordReport, weeklyThread } from './report-threads.mjs';
 import { REVIEW_MODELS } from './reply-review.mjs';
@@ -44,7 +45,7 @@ export const SCHEDULES = Object.freeze({
   }),
   planning: Object.freeze({
     expression: '30 9 * * 1',
-    task: 'Use Web Search and primary sources for a Rein AI safety cold-start marketing plan. Pair one online experiment with one in-person event proposal this week. Include the audience, partner candidates, value to participants, schedule, cost, owner decisions, conversion to followers or contributors and success measures. No reply-target research, outreach or commitments.',
+    task: 'Use Web Search and primary sources for a Rein AI safety cold-start marketing plan. Pair one online experiment with one in-person event proposal this week. Include the audience, partner candidates, value to participants, schedule, cost, owner decisions, conversion to followers or contributors and success measures. Save this week’s plan with weekly_review before replying. Keep the online and in-person proposals in experiment and goals in successMeasure. No reply-target research, outreach or commitments.',
   }),
   publishing: Object.freeze({
     expression: '15 10 * * 2,4,6',
@@ -56,7 +57,7 @@ export const SCHEDULES = Object.freeze({
   }),
   weekly_updates: Object.freeze({
     expression: '0 9 * * 1',
-    task: 'Editorial job: weekly_updates. Read skills/cmo-weekly-updates/SKILL.md. Draft a public Foundation email about the previous Los Angeles calendar week using dated primary sources. Use rein_cmo_editorial save_weekly_update. No X access, outreach or sending. Return NO_REPLY.',
+    task: 'Editorial job: weekly_updates. Read skills/cmo-weekly-updates/SKILL.md. Draft a public Foundation email about the previous Los Angeles calendar week using dated primary sources, then adapt it for Discord, Slack, Lark and manual WeChat sharing. Use rein_cmo_editorial save_weekly_update. No X access, outreach or sending. Return NO_REPLY.',
   }),
   weekly_review: Object.freeze({
     expression: '0 14 * * 5',
@@ -691,16 +692,23 @@ export function createEditorialRuntime({
   }
 
   function isWeeklyReply(config, source) {
+    const request = trustedIngress(source)?.memberText ?? '';
+    const question = weeklyQuestion(request);
+    if (question) return !question.social;
     const thread = /:thread:(\d+\.\d+)$/.exec(source.sessionKey)?.[1];
     if (!thread || config.manualPostChannelId !== source.chatId) return false;
-    const request = trustedIngress(source)?.memberText ?? '';
     // An explicit switch to a separate X task still uses normal supervision.
     if (/^(?:请|帮我|please )?(?:查看|列出|暂停|show |list |pause )(?:一下)?(?:X |X的|the X )?(?:稿件队列|推文草稿|draft queue|X drafts)/i.test(request)) return false;
     return weeklyThread(config.dbPath, thread);
   }
 
-  const emailGuidance = 'This thread reviews a weekly subscriber email. Answer questions directly. ' +
-    'For edits, reply with one full English letter, first line Subject: followed by the subject, ' +
+  const emailGuidance = 'This request concerns a weekly subscriber email. Answer questions directly. ' +
+    'If asked about delivery without a verified email receipt, say that you cannot confirm it. ' +
+    'Never infer email status from X account, draft, weekly experiment or metrics data. ' +
+    'For edits, if the card mentions community copy, refresh both versions from the revised email. ' +
+    'Begin with exactly two plain lines labeled English: and WeChat: in order. Follow each label with a space and up to 800 characters. ' +
+    'Write one shared English update for Discord, Slack and Lark, then the same facts in natural Chinese for manual WeChat forwarding. No links, @, asterisks or backticks. ' +
+    'Then include one full English letter, first line Subject: followed by the subject, ' +
     'then Hi everyone, on its own line, a blank line, the revised paragraphs and Nori alone on the last line. ' +
     'Use at most 2500 characters of plain English prose. No postscript, PR list, formatting, new links or contact details. Preserve previously approved program and repository links in the draft when relevant. ' +
     'Describe last week in the past tense. Close with this week’s concrete plans if the owner provided them. ' +
@@ -723,7 +731,7 @@ export function createEditorialRuntime({
     if (weeklyRun(ctx)) return { prependContext:
       'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +
       'items (date, title, summary, sourceUrl, excerpt) and gaps (a required string, empty if none). ' +
-      'Include emailBody when supported and requested by the skill. No week field. Do not include @ or URLs in titles or summaries. The returned draft or no_evidence ' +
+      'For nonempty editions include emailBody and community (english shared by Discord, Slack and Lark, wechat in Chinese) per skill. No week field. Do not include @ or URLs in titles or summaries. The returned draft or no_evidence ' +
       'receipt is final. Immediately return NO_REPLY without calling status or any other tool.' };
     const config = currentConfig();
     if (!config?.slackMemberChannels?.length || ctx.channel !== 'slack' || !nonempty(ctx.sessionId)) return;

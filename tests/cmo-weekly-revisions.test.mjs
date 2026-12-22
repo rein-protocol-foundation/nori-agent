@@ -74,3 +74,16 @@ test('only a standalone human decision in the matching thread is actionable', as
     assert.deepEqual(actions, []);
   }
 });
+
+test('a standalone delivery question neither edits nor approves a pending letter', async () => {
+  for (const text of ['发了吗？', '<@UBOT> 这周的Weekly update 发出去了吗', '周报发送状态是什么？']) {
+    const actions = [];
+    const question = { ...owner, ts: '13.000001', text };
+    const proposal = await readProposal(async () => ({ messages: [root, owner, reply, question] }), roots, 'UBOT', 'UADMIN', actions);
+    assert.equal(proposal.letter.subject, 'Our news #7');
+    assert.deepEqual(actions, []);
+    for (const extra of [{ text: text + ' 先别发' }, { text: text + ' 审批通过' }, { files: [{}] }, { edited: { ts: '14.000001' } }]) {
+      assert.equal((await read([root, owner, reply, { ...question, ...extra }])).letter, undefined);
+    }
+  }
+});

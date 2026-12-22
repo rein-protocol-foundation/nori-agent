@@ -22,7 +22,7 @@ const probes = {
     'scripts/verify-plugin.mjs', 'tests/fixtures/tool-bridge-mcp.mjs',
   ],
   proposals: [...operations, 'scripts/verify-proposal-tools.mjs'],
-  host: ['plugins/rein-host-guard/**', 'scripts/verify-host-guard.mjs'],
+  host: [trust, 'plugins/rein-host-guard/**', 'scripts/verify-host-guard.mjs'],
   skills: ['scripts/verify-workspace-skills.mjs'],
   settlement: ['scripts/verify-acp-yield-settle.mjs', 'tests/fixtures/slack-task-loop.ts'],
   director: [
@@ -30,7 +30,7 @@ const probes = {
     'scripts/verify-director-acp.mjs', 'tests/fixtures/director-acp-native.ts',
   ],
   cmo: [
-    trust, 'plugins/rein-cmo/{index,runtime,slack-authority,search}.mjs',
+    trust, 'plugins/rein-cmo/{index,runtime,slack-authority,search,weekly-status,marketing-status,manual-post}.mjs',
     'plugins/rein-cmo/{openclaw.plugin,package}.json', 'plugins/rein-querit-search/**',
     'packages/querit-client/**', 'scripts/{configure-cmo,install-cmo-cron,verify-cmo-native}.mjs',
     'tests/fixtures/cmo-native-*',

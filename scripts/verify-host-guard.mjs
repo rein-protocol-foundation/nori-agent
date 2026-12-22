@@ -44,8 +44,11 @@ try {
   assert.notEqual(report.plugin.status, 'error', report.plugin.error);
   assert.equal(report.diagnostics.filter(item => item.level === 'error').length, 0);
   // Operating guidance is native Slack channel configuration, not a prompt hook.
-  assert.deepEqual(report.typedHooks.map(hook => [hook.name, hook.priority]), [['before_tool_call', 1000]]);
-  console.log('Verified real OpenClaw loader: rein-host-guard imported without plugin errors; only before_tool_call is registered.');
+  assert.deepEqual(report.typedHooks.map(hook => hook.name).sort(), [
+    'before_message_write', 'before_tool_call', 'message_sending', 'message_sent', 'reply_payload_sending', 'tool_result_persist',
+  ]);
+  assert.equal(report.typedHooks.find(hook => hook.name === 'before_tool_call').priority, 1000);
+  console.log('Verified real OpenClaw loader: rein-host-guard imported without plugin errors; access and credential hooks registered.');
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

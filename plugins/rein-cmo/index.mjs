@@ -6,6 +6,7 @@ import { delegateText, supervisionText } from './member-results.mjs';
 import { renderCodexImage, renderImage } from './images.mjs';
 import { REPLY_REVIEW_MODEL, reviewerId, reviewReply } from './reply-review.mjs';
 import { cmoSearch } from './search.mjs';
+import { communityKeys, communityLimit } from './weekly-updates.mjs';
 import { CmoError } from './state.mjs';
 import { runAction } from './store.mjs';
 import { DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
@@ -33,7 +34,7 @@ const correction = {
 };
 const status = {
   properties: {
-    section: { type: 'string', enum: ['drafts', 'leads', 'scans', 'runs', 'metrics', 'weekly', 'dueMetrics'] },
+    section: { type: 'string', description: 'weekly means X experiments only. Never use these sections for newsletter delivery.', enum: ['drafts', 'leads', 'scans', 'runs', 'metrics', 'weekly', 'dueMetrics'] },
     offset: { type: 'integer', minimum: 0, maximum: 200 },
     postId: string,
     accountId: string,
@@ -56,6 +57,8 @@ const editorialActions = {
   update_draft: correction,
   save_weekly_update: {
     properties: {
+      community: { type: 'object', additionalProperties: false, required: communityKeys,
+        properties: Object.fromEntries(communityKeys.map(key => [key, { type: 'string', maxLength: communityLimit }])) },
       emailBody: { type: 'string', maxLength: 1600, description: 'One concise, connected English subscriber update. Evidence goes in items only.' },
       gaps: { type: 'string', maxLength: 500 },
       items: { type: 'array', maxItems: 5, items: {
@@ -258,7 +261,11 @@ export default {
     api.on('after_tool_call', runtime.afterToolCall);
     api.on('subagent_spawned', runtime.subagentSpawned);
     api.on('before_agent_run', runtime.beforeAgentRun, { priority: 950, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
-    api.on('reply_dispatch', runtime.replyDispatch, { eligibleDispatchKinds: ['agent'] });
+    api.on('reply_dispatch', async (event, context) => {
+      // Record ordinary ingress synchronously when no diagnostic lookup is needed.
+      if (context?.dispatchKind !== 'acp') await runtime.replyDispatch(event);
+      if (currentConfig()) return cards.weeklyDispatch(event, context);
+    }, { eligibleDispatchKinds: ['agent', 'acp'], timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
     api.on('reply_payload_sending', runtime.finalPayload);
     api.on('message_sending', runtime.messageSending);
     api.on('message_sent', runtime.messageSent);
@@ -336,7 +343,7 @@ export default {
         ? { ...(runtime.weeklyRun(ctx) ? {
             actions: { save_weekly_update: editorialActions.save_weekly_update },
             required: editorialActions.save_weekly_update.required,
-            description: 'Save the Foundation email draft once with items and gaps. The receipt is final. Return NO_REPLY immediately.',
+            description: 'Save the Foundation email and community drafts once with items and gaps. The receipt is final. Return NO_REPLY immediately.',
           } : { actions: editorialActions }), illustrate, reviewReply: reviewEdition,
           authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
         : undefined,

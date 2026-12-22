@@ -128,3 +128,14 @@ test('artifact lookup requires the actual file ID, bot identity and exact parent
   assert.deepEqual(await transport.lookup({ ...query, fileId: 'F1' }), { ts: '12.02' });
   assert.deepEqual(await transport.lookup({ ...query, fileId: 'F2' }), {});
 });
+
+test('managed reports and raw file uploads reject synthetic credentials before the first Slack request', async () => {
+  const logs = [];
+  let requests = 0;
+  const transport = createSlackReportTransport({}, async () => { requests++; }, line => logs.push(line));
+  const text = 'ghp_' + 'x'.repeat(36);
+  assert.deepEqual(await transport.post({ text }), { rejected: 'credential_withheld' });
+  await assert.rejects(transport.stageFile({ name: 'notes.txt', buffer: Buffer.from(text) }), /credential_withheld/);
+  assert.equal(requests, 0);
+  assert.deepEqual(logs, ['rein_credential_event outbound', 'rein_credential_event outbound']);
+});

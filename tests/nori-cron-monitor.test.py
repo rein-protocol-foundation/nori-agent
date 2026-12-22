@@ -10,9 +10,113 @@ monitor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(monitor)
 
 
+class GrowthMonitorTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.config = {'growthFirstDay': '2026-12-22'}
+        self.sent = []
+        for key in ('GROWTH_LEDGER', 'GROWTH_DATABASE'):
+            self.addCleanup(setattr, monitor, key, getattr(monitor, key))
+            setattr(monitor, key, self.folder / key)
+
+    def scan(self, stamp, sender=None):
+        now = monitor.datetime.datetime.fromisoformat(stamp).timestamp() * 1000
+        def deliver(config, item):
+            self.sent.append(item['text'])
+            return '123.456'
+        monitor.monitor_growth(self.config, self.folder, now, sender or deliver)
+
+    def insert(self, day, status, followers=None, account='private-id'):
+        with sqlite3.connect(monitor.GROWTH_LEDGER) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS attempts(day, state)')
+            db.execute('INSERT INTO attempts VALUES(?,?)', (day, status))
+        with sqlite3.connect(monitor.GROWTH_DATABASE) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS account_growth(day, accountId, followers)')
+            db.execute('CREATE TABLE IF NOT EXISTS settings(singleton PRIMARY KEY, accountId)')
+            db.execute("INSERT OR IGNORE INTO settings VALUES(1,'private-id')")
+            db.execute('INSERT INTO account_growth VALUES(?,?,?)', (day, account, followers))
+
+    def test_first_day_grace_missed_timer_and_recovery(self):
+        self.scan('2026-12-21T23:55-08:00')
+        self.scan('2026-12-22T11:21:59-08:00')
+        self.assertEqual(self.sent, [])
+        self.scan('2026-12-22T11:22-08:00')
+        self.assertFalse(monitor.GROWTH_LEDGER.exists())
+        self.assertIn('没有采集记录', self.sent[0])
+        self.assertIn('11:20 PST', self.sent[0])
+        self.scan('2026-12-22T15:00-08:00')
+        self.scan('2026-12-23T08:00-08:00')
+        self.assertEqual(len(self.sent), 1)
+        self.insert('2026-12-23', 'ok', 0)
+        self.scan('2026-12-23T11:22-08:00')
+        self.assertIn('已恢复', self.sent[-1])
+        self.assertEqual(len(self.sent), 2)
+
+    def test_blocked_and_skipped_days_are_one_incident_with_delivery_retry(self):
+        self.insert('2026-12-22', 'blocked')
+        def offline(*args):
+            raise OSError('secret')
+        with self.assertRaises(OSError):
+            self.scan('2026-12-22T11:22-08:00', offline)
+        saved = (self.folder / 'growth.json').read_text()
+        self.assertNotIn('private-id', saved)
+        self.assertNotIn('secret', saved)
+        self.assertEqual(len(json.loads(saved)['outbox']), 1)
+        self.scan('2026-12-22T11:23-08:00')
+        self.scan('2026-12-23T11:23-08:00')
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('已暂停', self.sent[0])
+        self.assertEqual(json.loads((self.folder / 'growth.json').read_text())['outbox'], [])
+
+    def test_account_and_day_must_match_and_missing_is_not_zero(self):
+        self.insert('2026-12-22', 'ok', 1)
+        self.scan('2026-12-22T11:23-08:00')
+        self.assertEqual(self.sent, [])
+        self.insert('2026-12-23', 'ok', 2, 'unrelated')
+        self.assertIn('粉丝数', monitor.growth_problem('2026-12-23'))
+        self.insert('2026-12-24', 'ok', None)
+        self.assertIn('粉丝数', monitor.growth_problem('2026-12-24'))
+        self.config['growthFirstDay'] = '2027-03-14'
+        self.scan('2027-03-14T18:22:00+00:00')
+        self.assertIn('11:20 PDT', self.sent[0])
+
+    def test_downtime_cannot_hide_a_missed_day(self):
+        self.insert('2026-12-23', 'ok', 3)
+        self.scan('2026-12-23T12:00-08:00')
+        self.assertIn('2026-12-22', self.sent[0])
+        self.scan('2026-12-23T12:01-08:00')
+        self.assertIn('已恢复', self.sent[1])
+
+    def test_unreadable_db_rechecked_without_disclosing_errors(self):
+        monitor.GROWTH_LEDGER.write_text('private text')
+        self.scan('2026-12-22T11:22-08:00')
+        self.assertIn('无法核实', self.sent[0])
+        self.assertNotIn('private', self.sent[0])
+        monitor.GROWTH_LEDGER.unlink()
+        self.insert('2026-12-22', 'ok', 1)
+        self.scan('2026-12-22T11:23-08:00')
+        self.assertIn('已恢复', self.sent[-1])
+
+
 class MonitorTests(unittest.TestCase):
     def state(self):
         return {'cursors': {'slack': [100, '']}, 'incidents': {}, 'outbox': []}
+
+    def test_credential_notices_are_stage_only_and_delivery_has_its_own_cooldown(self):
+        state = {**self.state(), 'journal': {}}
+        def event(i, stage):
+            return {'__CURSOR': str(i), '__REALTIME_TIMESTAMP': str(1797872400008000 + i * 1000),
+                    'MESSAGE': '[plugin] rein_credential_event ' + stage + ' synthetic-private-text'}
+        monitor.advance_blocks(state, 'slack', [event(1, 'transcript'), event(2, 'outbound'),
+            event(3, 'outbound'), event(4, 'delivered'), event(5, 'unknown')], {})
+        self.assertEqual(len(state['outbox']), 3)
+        self.assertIn('轮换', state['outbox'][-1]['text'])
+        self.assertNotIn('synthetic-private-text', json.dumps(state))
+        self.assertEqual(state['journal']['cursor'], '5')
+        monitor.advance_blocks(state, 'slack', [event(61001, 'outbound')], {})
+        self.assertEqual(len(state['outbox']), 4)
 
     def test_first_failure_dedup_and_recovery(self):
         state = self.state()

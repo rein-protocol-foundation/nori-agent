@@ -128,7 +128,10 @@ test('private Task links resolve real acceptance rounds and current signed revie
   assert.match(String(unrecorded.stderr), /report_round_unrecorded/);
 
   f.parse(f.accept('record', '--report', reportId, '--round', '1'));
-  const duplicate = await Promise.all([f.background(attach('1')), f.background(attach('1'))]);
+  // attach writes the shared operator config. Finish that write before either
+  // process reads it so the test races only the two link-report operations.
+  const args = attach('1');
+  const duplicate = await Promise.all([f.background(args), f.background(args)]);
   assert.deepEqual(duplicate, [0, 0]);
   const statuses = () => f.parse(f.session('show')).acceptance.map(row => [row.round, row.executionStatus, row.reviewStatus]);
   assert.deepEqual(statuses(), [[1, 'pending_acceptance', 'awaiting_review']]);

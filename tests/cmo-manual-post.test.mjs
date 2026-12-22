@@ -241,3 +241,76 @@ test('owner can trace a scheduled report only to a matching bot parent and succe
   parent.text += ' Another request';
   assert.equal(await ask(), undefined);
 });
+
+test('marketing owner gets one scoped answer based on this message, never the previous topic', async t => {
+  const { act, inbound, cards, deps, config, calls, direct } = fixture(t);
+  const actor = { role: 'cmo', id: 'cmo-nori', origin: { runId: 'plan' } };
+  const plan = { week: '2026-12-07', experiment: 'Case discussion <!channel>', hypothesis: 'Private',
+    successMeasure: 'Three questions', evidence: ['private URL'] };
+  act('start_run', { job: 'planning', runId: 'plan' }, actor);
+  act('weekly_review', plan, actor);
+  act('finish_run', { runId: 'plan', outcome: 'success' }, actor);
+  act('weekly_review', { ...plan, experiment: 'Friday recap' });
+  const draft = direct(act('create_draft', post, worker));
+  await cards().deliver();
+  act('create_draft', { ...post, body: 'Review this submission' }, worker);
+  const review = await inbound('目前有哪些投稿需要审核？');
+  assert.equal(review.handled, true);
+  assert.match(review.text, /1 篇\n• #1 Review this submission/);
+  assert.match(review.text, /已通过初审.*1 篇\n• #2 A & B/);
+  assert.doesNotMatch(review.text, /New advisory|Case discussion|周报/);
+  const planning = await inbound('目前的 marketing planning 是什么？');
+  assert.match(planning.text, /Case discussion.*\n衡量目标\nThree questions/);
+  assert.doesNotMatch(planning.text, /<!channel>|投稿|Friday recap|Private|private URL/);
+  const email = '<@UBOT123> 这周的Weekly update 发出去了吗';
+  assert.match((await inbound('Was the November 30 weekly update sent?')).text, /can’t verify that edition/);
+  assert.match((await inbound('Did you send the weekly update?')).text, /no verified send record/);
+  const answer = await inbound(email);
+  assert.equal(answer.handled, true);
+  assert.match(answer.text, /周报邮件/);
+  assert.doesNotMatch(answer.text, /投稿|X|Case discussion/);
+  assert.equal(act('get_draft', { draftId: draft.id }).approvedVersion, null);
+  assert.equal(calls.length, 1);
+  assert.equal(await inbound(email, 'UOTHER'), undefined);
+  const root = { channelId: 'slack', accountId: 'default', sessionKey: 'agent:main:slack:channel:cmarketing', senderId: 'UOWNER1' };
+  const event = { isGroup: true, content: email };
+  assert.deepEqual(await cards().beforeDispatch(event, root), answer);
+  for (const change of [{ channelId: 'discord' }, { sessionKey: root.sessionKey + 'x' }, { accountId: 'other' }]) {
+    assert.equal(await cards().beforeDispatch(event, { ...root, ...change }), undefined);
+  }
+  deps.authorize = async () => false;
+  assert.match((await inbound(email)).text, /无法核实/);
+  deps.authorize = async () => { config.dbPath += '.other'; return true; };
+  assert.match((await inbound('本周营销计划是什么？')).text, /无法核实/);
+});
+
+test('status lookups leave approvals, weekly edits, social actions and video assignments to their handlers', async t => {
+  const { inbound } = fixture(t);
+  for (const input of ['审批通过', '拒绝发送', '把周报改写一下，可以吗？', '请帮我写一条 weekly update 的推文',
+    '这周有哪些开发进展可以写进周报？', 'Has the weekly newsletter post on X gone out?', '周报邮件的 X 宣传推文发出去了吗？',
+    'X 上的 weekly update 发出去了吗', '视频运营，周四周日发布，选题、提醒、视频复盘，B 站 YouTube X', 'Show marketing planning for videos analytics', '请安排视频选题提醒，哪些投稿需要审核？', '请修改营销计划', '查看第 2 篇',
+    '请列出需要审核的投稿，然后再写一篇', 'Please draft a weekly update', 'weekly review']) {
+    assert.equal(await inbound(input), undefined, input);
+  }
+  for (const input of ['Weekly updates email 的状态是什么，以及已发送的 weekly email 记录等。', 'Show weekly email history']) {
+    assert.match((await inbound(input)).text, /历史发送记录/);
+  }
+  for (const input of ['有哪些需要审阅的帖子内容', 'Which submissions need review?', '有哪些推文待审？']) {
+    assert.match((await inbound(input)).text, /投稿/);
+  }
+  assert.match((await inbound('本周营销计划是什么？')).text, /没有查到/);
+});
+
+test('control instructions mixed with status requests reach the normal action handler intact', async t => {
+  const { inbound, cards, deps } = fixture(t);
+  let lookups = 0;
+  deps.authorize = async () => { lookups++; return true; };
+  const root = { channelId: 'slack', accountId: 'default', sessionKey: 'agent:main:slack:channel:cmarketing', senderId: 'UOWNER1' };
+  for (const content of ['Stop CMO and show pending posts', '停止发送周报，查看发送状态', '请停一下，哪些投稿需要审核？',
+    '目前的 marketing planning 是什么？取消这个计划', 'Show weekly email history and cancel the newsletter',
+    'Weekly updates email 状态是什么？先暂缓发送', '列出待审稿，然后恢复发布', 'Show pending posts and publish them']) {
+    assert.equal(await inbound(content), undefined, content);
+    assert.equal(await cards().beforeDispatch({ isGroup: true, content }, root), undefined, content);
+  }
+  assert.equal(lookups, 0);
+});

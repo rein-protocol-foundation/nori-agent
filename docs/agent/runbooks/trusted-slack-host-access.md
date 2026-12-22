@@ -123,12 +123,32 @@ Write `R` out in full; the guard requires absolute paths. The production checkou
 `.env*` and `SECRETs.md` match by name, and so does `runtime/magpie/config` (`providers.json`,
 `logins.json`), which is also covered by its directory.
 
-- **Credentials are never exempt.** Since #396 the development channel runs host tools directly, so
-  an optional `credentials` block inside `readProtection` is checked in every session, exempt ones
-  included. It takes `paths`, `globs` and `names` like the outer block, and its refusals also cover
-  process-environment dumps (`env`, `printenv`, `/proc/*/environ`, `systemctl show-environment`) and
-  commands that print a stored credential (`gh auth token`, `gh auth status --show-token`,
-  `git credential fill`).
+- **Development checkout inspection.** Main's exempt Slack channels and their threads may use
+  GitHub CLI with jq selectors, inspect Git history and diffs, and search the deployment checkout
+  root (the parent of the configured `workspace`) with ordinary `rg`, `find`, `fd` and `tree`.
+  This permits filename discovery under the checkout. Explicit credential paths, environment
+  dumps, token output and deletion checks still apply. Use plain `gh pr checks NUMBER` on gh 2.45.
+- **Verified local use.** The baseline `credentials` rules apply first, including checks for
+  process dumps and credential-printing commands. For a local host tool refused only by these
+  rules, main can proceed in an interactive Slack user run if the exact channel or numeric
+  thread belongs to both an enabled development route and an exempt main Slack channel. The
+  plugin checks the requester, account, workspace, private channel and current membership via
+  Slack on each such call. No wildcard grants, cron, child or operator fallback. File permissions,
+  protected deletions, business permissions and message attachments keep their own checks.
+- **Exposure response.** Prefer credential use inside the process. The host plugin filters
+  recognized token formats, credential assignments and known secret environment values on
+  transcript writes and native outbound hooks. ACP scans direct Slack report text and raw uploads.
+  Detection is best effort. Persistence filters do not isolate the live model, arbitrary network
+  clients, encoded content, compressed files or other logs. Native attachment checks cover paths,
+  not arbitrary file contents. Never echo tokens or use shell sends to bypass a refusal.
+  Install the reviewed `deploy/nori-cron-monitor.py` under `/opt/nori-updater` after backing up
+  the installed copy. Its existing minute timer reads `rein_credential_event` from the gateway
+  journal. Check #nori-alerts for transcript redaction, outbound refusal or possible delivered
+  exposure. Each stage has a separate one-minute cooldown. For a delivery alert, contain the
+  message, verify the affected service privately, revoke and rotate exposed credentials and
+  review recent access. No values are included in alerts. Roll back the plugin and restore the
+  prior monitor to undo both changes. Remove the channel exemption to withdraw the grant.
+- **Baseline.** The credential block takes `paths`, `globs` and `names` like the outer block.
   The gateway journal and unit properties stay diagnostics, readable in the exempt sessions.
   Production value:
 

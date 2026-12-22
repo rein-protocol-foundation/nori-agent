@@ -126,8 +126,21 @@ Nori 的运行状态、凭据或插件源码；只有开发频道和运维主会
   其他会话一律检查，没有会话键的调用也检查：其他 Slack 频道、Lark、cron 模型回合、OpenClaw 后台
   curator，以及 subagent（即使由开发频道派生，其键 `agent:main:subagent:<id>` 无法证明来源）。
   cron 的 `command` 负载不经模型工具，不受影响。
-- **凭据不豁免**：#396 起开发频道直接使用宿主工具，因此 `readProtection` 中可选的 `credentials` 配置块
-  在所有会话中检查，豁免会话也不例外。它与外层一样接受 `paths`、`globs`、`names`，并拦截打印进程环境变量的
+- **开发频道检查仓库**。main 在已豁免的 Slack 频道及其线程中可直接用 GitHub CLI 和 jq 查询，
+  查看 Git 历史及差异，并在部署仓库根目录（配置的 `workspace` 的上级）使用普通的 `rg`、`find`、
+  `fd` 和 `tree` 搜索。这允许发现仓库下的文件名。明确指定凭据路径、导出环境、打印令牌和删除操作仍受检查。
+  gh 2.45 上直接运行 `gh pr checks NUMBER`。
+- **开发频道本地用凭据**。当本地工具仅因凭据检查被拒时，main 可在用户发起的 Slack 请求中继续。
+  频道必须同时在已启用的开发路由与 main 豁免名单内，按精确频道或数字线程匹配。每次提权都验证
+  发起人、账号、工作区、私有频道和实时成员资格。定时任务、子代理、运维主会话不继承。
+  系统文件权限、受保护删除、业务授权和消息附件检查仍生效。
+- **防泄露与处置**。凭据应留在使用它的进程内。会话写入、原生消息外发、ACP 直发报告和原始上传检查
+  常见令牌、凭据赋值和已知环境密钥。不能覆盖模型当轮输入、脚本直连、编码压缩内容或全部日志。
+  原生附件检查路径，不扫描任意附件内容。先备份再将仓库的 `deploy/nori-cron-monitor.py` 安装到
+  `/opt/nori-updater`。每分钟从网关日志读取 `rein_credential_event`，分阶段去重并通过 #nori-alerts
+  提醒脱敏、发送前拦截或疑似已发送，不带原文。疑似已发时限制可见性，私下核验、撤销并轮换密钥，
+  检查使用记录。移除频道豁免可撤回提权。回滚需恢复插件和监控脚本。
+- **基础规则**。可选的 `credentials` 配置块仍在所有会话执行。它与外层一样接受 `paths`、`globs`、`names`，并拦截打印进程环境变量的
   命令（`env`、`printenv`、`/proc/*/environ`、`systemctl show-environment`），以及打印已存凭据的命令（`gh auth token`、
   `gh auth status --show-token`、`git credential fill`）。网关日志与 unit 属性仍属诊断信息，
   豁免会话可读。线上值：目录 `~/.ssh`、`~/.config/gh`、`~/.codex`、`R/secrets`、`R/private`、`R/runtime/magpie`、

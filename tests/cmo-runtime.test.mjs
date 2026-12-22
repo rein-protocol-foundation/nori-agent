@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { previousWeek } from '../plugins/rein-cmo/weekly-updates.mjs';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import plugin from '../plugins/rein-cmo/index.mjs';
 import { recordModelCall, recordOutput } from '../plugins/rein-cmo/attribution.mjs';
@@ -1472,6 +1473,7 @@ test('weekly cron can only save its own email and cannot access the social queue
       assert.equal(hooks.get('before_tool_call')(event, ctx), undefined);
     }
     assert.match(hooks.get('before_prompt_build')({}, ctx).prependContext, /gaps.*NO_REPLY/);
+    assert.deepEqual(editor.parameters.properties.community.required, ['english', 'wechat']);
     assert.deepEqual(editor.parameters.required, ['action', 'items', 'gaps']);
     assert.deepEqual(editor.parameters.properties.action.enum, ['save_weekly_update']);
     await assert.rejects(editor.execute('missing', { action: 'save_weekly_update', items: [] }), /gaps/);
@@ -1505,4 +1507,111 @@ test('weekly review thread keeps the subscriber draft through attempted social l
     { task: 'revise the community email', deliverable: 'other' }), /subscriber email/);
   assert.equal(await hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack',
     sessionKey: source.sessionKey, runId: source.runId, payload: { text: 'Hi everyone, welcome!' } }, source), undefined);
+});
+
+test('a promotional post question in a weekly approval thread can still inspect social drafts', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const { hooks, tools } = register(hostConfig(settings));
+  const { source, context } = memberContexts();
+  source.sessionKey += ':thread:123.456';
+  context.sessionKey = source.sessionKey;
+  withStore(settings.dbPath, false, db => db.exec("CREATE TABLE weekly_reviews(ts TEXT); INSERT INTO weekly_reviews VALUES ('123.456')"));
+  await hooks.get('reply_dispatch')({ runId: source.runId, sessionKey: source.sessionKey,
+    ctx: { Provider: 'slack', Surface: 'slack', GroupSpace: memberChannel.workspaceId, InboundEventKind: 'user_request',
+      AccountId: source.accountId, NativeChannelId: source.chatId, SenderId: source.senderId, MessageSid: '123.789',
+      MessageThreadId: '123.456', CommandBody: 'Has the weekly newsletter post on X gone out?' } });
+  await hooks.get('before_agent_run')({}, source);
+  const queue = tools.get(SUPERVISOR_TOOL).create(context);
+  assert.ok((await queue.execute('read', { action: 'status', section: 'drafts' })).details);
+});
+
+test('Slack newsletter status dispatch precedes X in new topics, threads and non-CMO channels', async t => {
+  const slack = slackFixtures(t);
+  const settings = { ...fixture(t), manualPostChannelId: memberChannel.channelId, slackMemberChannels: [memberChannel] };
+  const config = hostConfig(settings);
+  config.commands = { ownerAllowFrom: ['slack:' + member.senderId] };
+  const { hooks } = register(config);
+  const answers = [];
+  const context = { dispatcher: { sendFinalReply({ text }) { answers.push(text); return true; },
+    getQueuedCounts() { return { final: 1 }; } }, recordProcessed() {}, markIdle() {} };
+  const channel = memberChannel.channelId;
+  const sessionKey = 'agent:main:slack:channel:' + channel.toLowerCase();
+  const ctx = { Provider: 'slack', Surface: 'slack', InboundEventKind: 'user_request', SenderId: member.senderId,
+    GroupSpace: memberChannel.workspaceId, NativeChannelId: channel, AccountId: memberChannel.accountId,
+    MessageSid: '2000.123', CommandBody: '<@UFAKEBOT> 这周的Weekly update 发出去了吗' };
+  const dispatch = (changes = {}, event = {}) => hooks.get('reply_dispatch')({
+    sessionKey, sendPolicy: 'allow', ctx: { ...ctx, ...changes }, ...event }, context);
+  for (const suffix of ['', ':thread:2000.123', ':thread:1000.123']) {
+    const reply = await dispatch({}, { sessionKey: sessionKey + suffix });
+    assert.ok(reply.handled && reply.queuedFinal);
+    assert.match(answers.at(-1), /暂时无法核实周报发送记录/);
+  }
+  const week = previousWeek(new Date()).start;
+  withStore(settings.dbPath, false, db => {
+    db.exec(`CREATE TABLE weekly_broadcasts (week TEXT, runId TEXT, digest TEXT, claimedAt TEXT);
+      CREATE TABLE weekly_deliveries (digest TEXT, providerId TEXT);
+      INSERT INTO weekly_deliveries VALUES ('batch','receipt'), ('unrelated','receipt2');
+      CREATE TABLE weekly_reports (digest TEXT, summary TEXT);
+      INSERT INTO weekly_reports VALUES ('batch','{"accepted":1,"skipped":0}');
+      INSERT INTO audit(action,actor,target,reason,at) VALUES ('finish_weekly_broadcast','fixture','run','done','now')`);
+    db.prepare("INSERT INTO weekly_broadcasts VALUES (?, 'run', 'batch', '2026-03-09T16:01:00Z')").run(week);
+  });
+  await dispatch({ MessageThreadId: '2000.123' }, { sessionKey: sessionKey + ':thread:2000.123',
+    originatingThreadId: '2000.123', originatingTo: 'channel:' + channel, originatingChannel: 'slack' });
+  assert.match(answers.at(-1), /已发送.*受理 1 封/);
+  assert.doesNotMatch(answers.at(-1), /receipt|队列|推文|X 账号/);
+  const threadAnswer = answers.at(-1);
+  await dispatch();
+  assert.equal(answers.at(-1), threadAnswer);
+  const early = await hooks.get('before_dispatch')({ isGroup: true, content: ctx.CommandBody },
+    { channelId: 'slack', sessionKey, accountId: ctx.AccountId, senderId: ctx.SenderId });
+  assert.equal(early.text, answers.at(-1));
+  await dispatch({ CommandBody: 'Was the weekly email approved here in Slack sent to subscribers?' });
+  assert.match(answers.at(-1), /was sent.*accepted 1/);
+  const count = slack.calls.length;
+  assert.ok(count > 0);
+  for (const CommandBody of ['周报发到飞书了吗？', 'Has the Weekly Update post on Slack gone out?',
+    'Was the Weekly Update sent to Discord?', '周报发到微信了吗？']) {
+    const result = await dispatch({ CommandBody });
+    assert.ok(result.handled && result.queuedFinal);
+    assert.match(answers.at(-1), /社区帖|community post/);
+    assert.doesNotMatch(answers.at(-1), /已发送|accepted|受理|\d/);
+  }
+  assert.equal(slack.calls.length, count);
+  // No CMO tool binding is needed to recognize a newsletter question.
+  for (const other of [...Array.from({ length: 16 }, (_, i) => 'COTHER' + i), 'GPRIVATE1', 'CWILDCARD']) {
+    for (const suffix of ['', ':thread:123.456']) {
+      const reply = await dispatch({ NativeChannelId: other, CommandBody: suffix ? 'Was the Weekly Update sent?' : ctx.CommandBody },
+        { sessionKey: 'agent:main:slack:channel:' + other.toLowerCase() + suffix });
+      assert.ok(reply.handled && reply.queuedFinal);
+      assert.match(answers.at(-1), suffix ? /private marketing channel/ : /私有营销频道.*不能确认是否已发送/);
+      assert.doesNotMatch(answers.at(-1), /受理|送达|accepted|receipt|X account|draft|\d/);
+    }
+  }
+  for (const changes of [{ NativeChannelId: 'COTHER123' }, { SenderId: 'UOTHER123' },
+    { GroupSpace: 'TOTHER123' }, { AccountId: 'other' }]) {
+    assert.ok((await dispatch(changes)).handled);
+    assert.match(answers.at(-1), /私有营销频道/);
+  }
+  await dispatch({}, { originatingTo: 'channel:COTHER123' });
+  assert.match(answers.at(-1), /私有营销频道/);
+  assert.equal(slack.calls.length, count);
+  slack.apiFailure = true;
+  await dispatch();
+  assert.match(answers.at(-1), /私有营销频道/);
+  const sent = answers.length;
+  for (const CommandBody of ['Weekly update 的 X 帖子发出去了吗？', '发一条 Weekly update 推文', '现在有哪些稿子等我看？',
+    'Has the weekly newsletter post on X gone out?', '周报邮件的 X 宣传推文发出去了吗？',
+    '停止发送周报，查看发送状态', 'Weekly updates email 状态是什么？先暂缓发送', '周报发了吗？取消发送',
+    '重写这周的周报', '审批通过', 'Did the weekly update tweet go out?', 'please send the weekly update']) {
+    assert.equal(await dispatch({ CommandBody }), undefined);
+  }
+  for (const changes of [{ SenderIsBot: true }, { SenderIsSelf: true }, { Surface: 'discord' }, { NativeChannelId: 'DPRIVATE' }]) {
+    assert.equal(await dispatch(changes), undefined);
+  }
+  for (const flags of [{ sendPolicy: 'deny' }, { suppressUserDelivery: true }, { isTailDispatch: true }]) {
+    assert.equal(await dispatch({}, flags), undefined);
+  }
+  assert.equal(answers.length, sent);
 });

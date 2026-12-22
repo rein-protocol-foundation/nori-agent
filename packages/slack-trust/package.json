@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Trusted Slack development and scheduling authority shared by Nori plugins: channel selection and validation, live membership checks, cron creation ingress and the read-only resolver for the host's trusted Slack channel configuration.",
   "exports": {
+    "./credential-safety": "./credential-safety.mjs",
     "./status-question": "./status-question.mjs",
     "./slack-development": "./slack-development.mjs",
     "./cron-ingress": "./cron-ingress.mjs",
@@ -14,7 +15,7 @@
     "./channel-scope": "./channel-scope.mjs",
     "./trusted-channels": "./trusted-channels.mjs"
   },
-  "files": ["status-question.mjs", "slack-development.mjs", "cron-ingress.mjs", "scheduled-development.mjs", "slack-queued-turn.mjs", "host-config.mjs", "trusted-channels.mjs", "channel-scope.mjs", "tool-search-dispatch.mjs"],
+  "files": ["credential-safety.mjs", "status-question.mjs", "slack-development.mjs", "cron-ingress.mjs", "scheduled-development.mjs", "slack-queued-turn.mjs", "host-config.mjs", "trusted-channels.mjs", "channel-scope.mjs", "tool-search-dispatch.mjs"],
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" }
 }

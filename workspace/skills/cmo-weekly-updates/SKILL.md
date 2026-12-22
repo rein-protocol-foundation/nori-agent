@@ -1,6 +1,6 @@
 ---
 name: cmo-weekly-updates
-description: Use for the weekly_updates cron job to prepare the Foundation's email for subscribers.
+description: Use for the weekly_updates cron job to prepare the Foundation's subscriber email and community posts, or revise them in the weekly review thread.
 ---
 
 # Weekly updates
@@ -26,10 +26,21 @@ This assignment has no authority to send, contact people or manage subscriptions
    signature and unsubscribe link. No headings, bullets, PR numbers, inline sources,
    links or technical changelog. Use plain language, no HTML, addresses or placeholders.
    On the inaugural issue introduce the weekly email and CMO Nori as its editor.
-4. Call rein_cmo_editorial action save_weekly_update once. Supply emailBody and up
+4. From the finished email write two community fields, each a single plain line
+   up to 800 characters. Omit greetings, signatures, subscriber details, review notes,
+   links, mentions, asterisks and backticks. The host chooses destinations and
+   renders the same English copy with native headings on each platform.
+   - english — one English update shared by Discord and Slack announcements and
+     Lark general. Say what changed, why readers care and what comes next. Avoid
+     platform-specific directions, especially requests to reply in read-only channels.
+   - wechat — the same facts and qualifications in natural Chinese. Make it easy
+     for an admin to forward by hand, with Rein or Nori named in the message.
+   In a review thread, use the host's revision format and refresh both versions
+   from the latest letter. Do not call the scheduled tool.
+5. Call rein_cmo_editorial action save_weekly_update once. Supply emailBody, community and up
    to five dated items for the editor only. Each needs date (YYYY-MM-DD), title,
    summary, sourceUrl (direct public HTTPS link without tracking) and excerpt.
-   Record missing coverage in gaps. If nothing qualifies, omit emailBody, use empty
+   Record missing coverage in gaps. If nothing qualifies, omit emailBody and community, use empty
    items and explain why in gaps. If the tool schema lacks emailBody, put the
    consecutive sentences of the same story in item summaries instead. Check the
    receipt. Return NO_REPLY. Never describe a saved draft as sent.

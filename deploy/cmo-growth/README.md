@@ -37,3 +37,17 @@ automatically expand scope. No post analytics, search or writes to X.
    single ledger row reviewed. Preserve the day key, never delete rows or
    retry the same day. Restoring the editorial queue must never reset the
    independent allowance. Revalidate transport behavior before any upgrade.
+
+## Independent Slack alerts
+
+Install the matching deploy/nori-cron-monitor.py on the monitor host after
+backing up its script and config. Set the optional growthFirstDay in the
+private monitor config to the first scheduled Los Angeles date (YYYY-MM-DD).
+Verify the existing nori-cron-monitor.timer and its Slack destination.
+The monitor reads the local allowance and editorial databases read-only.
+It never invokes the collector. At the first scan from 11:22 local time,
+a blocked, missing or unconfirmed sample opens one incident. Zero followers
+is valid. The first confirmed sample closes it. A monitor outage is replayed
+one date per scan. Slack delivery retries use the separate growth.json
+outbox in the monitor state directory. Preserve that file across upgrades.
+When intentionally retiring collection, remove growthFirstDay as well.
