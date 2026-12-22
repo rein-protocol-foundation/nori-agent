@@ -72,7 +72,8 @@ function register(order: string[], config: Record<string, any> = host,
 
 // 1. The registration table: the pre-split rein-router's 13 hooks (recorded from origin/main e5117b8
 //    with the same configuration), plus rein-router's three fail-closed fallbacks one step below the
-//    moved gates (cron creation, wildcard admission, participation silence).
+//    moved gates (cron creation, wildcard admission, participation silence) and
+//    the later scheduling prompt hook, which grants no creation authority.
 const describe = (hooks: Registration[]) => hooks.map(({ pluginId, hookName, priority, timeoutMs, eligibleDispatchKinds }) =>
   [hookName, priority ?? 0, timeoutMs ?? '-', eligibleDispatchKinds?.join(',') ?? '-', pluginId].join(' ')).sort();
 const preSplit = [
@@ -91,8 +92,10 @@ const preSplit = [
   'reply_payload_sending 0 - - rein-slack-participation',
 ];
 const fallbacks = ['before_agent_run 109 9000 - rein-router', 'before_tool_call 109 9000 - rein-router', 'reply_dispatch 199 - agent,acp rein-router'];
-assert.deepEqual(describe(register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]).hooks), [...preSplit, ...fallbacks].sort());
-console.log('PASS: three plugins register the pre-split hook table (names, priorities, timeouts, dispatch kinds) plus the three router fallbacks.');
+const reminderPrompt = 'before_prompt_build 0 - - rein-slack-scheduling';
+assert.deepEqual(describe(register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]).hooks),
+  [...preSplit, ...fallbacks, reminderPrompt].sort());
+console.log('PASS: three plugins register the pre-split hook table plus the three router fallbacks and the reminder prompt.');
 
 // 2. Execution through OpenClaw's hook runner is the same in every load order.
 const restart = { agentId: 'main', sessionKey: 'agent:main:slack:channel:cfixture1:thread:1.001', runId: 'resume-1',
@@ -112,6 +115,16 @@ const outcomes = [];
 for (const order of orders) {
   createRestartResumeHolds({ stateDir }).hold(restart.sessionKey, 'operator');
   const generation = register(order);
+  const prompt = generation.hooks.find(hook => hook.hookName === 'before_prompt_build' && hook.pluginId === SCHEDULING_PLUGIN_ID);
+  assert.ok(prompt);
+  const queued = { ...wildcardTurn(), messageProvider: 'slack', chatId: 'cnew00001:thread:1.001',
+    sessionKey: 'agent:main:slack:channel:cnew00001:thread:1.001', runId: 'queued-1' };
+  assert.match((await prompt.handler({}, queued)).prependContext, /sessionTarget="isolated".*original thread/);
+  assert.equal(await prompt.handler({}, wildcardTurn()), undefined);
+  assert.equal(await prompt.handler({}, { ...queued, messageProvider: 'discord' }), undefined);
+  const denied = await generation.runner.runBeforeAgentRun({}, queued as never);
+  assert.deepEqual([denied?.pluginId, denied?.decision.reason], [SCHEDULING_PLUGIN_ID, 'rein_scheduler_membership_required']);
+  generation.calls.splice(0);
   const held = await generation.runner.runBeforeAgentRun({}, { ...restart } as never);
   const heldCalls = generation.calls.splice(0);
   const gated = await generation.runner.runBeforeAgentRun({}, wildcardTurn() as never);
