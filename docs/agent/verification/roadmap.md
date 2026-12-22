@@ -752,3 +752,5 @@ Nori communication · December 19, 2026 (PST) · Codex. Shared clear writing and
 NORI-AI-NEWS · 2026-12-20 PST · Codex. Lark pre-dispatch upload recovery implemented. Scheduled acceptance remains open.
 
 NORI-AI-NEWS · 2026-12-21 PST · Codex. Nori now recognizes direct plugin receipts for Lark posters. Four authorized images recovered. Check the next scheduled edition.
+
+2026-12-21 PST · Codex · R28 · Video planning now has an isolated Monday/Friday planning and review option. Slack acceptance pending.

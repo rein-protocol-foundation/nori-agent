@@ -7,7 +7,7 @@ import {
   CMO_ID, CMO_TOOLS, FIRECRAWL_TOOLS, SEARCH_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SCHEDULES, readCronBindings, validatePluginConfig,
 } from '../plugins/rein-cmo/runtime.mjs';
 
-const reports = new Set(['planning', 'weekly_review']);
+const reports = new Set(['planning', 'weekly_review', 'video']);
 const reportGuidance = [
   'Use the CMO editorial tool.',
   'For Slack, write in natural first-person prose without fixed status headings.',
@@ -34,10 +34,11 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
       wakeMode: 'now',
       payload: {
         kind: 'agentTurn',
-        message: job === 'weekly_updates' ? task : ['originals', 'discovery'].includes(job)
+        message: ['weekly_updates', 'video'].includes(job) ? task : ['originals', 'discovery'].includes(job)
           ? `Editorial job: ${job}. ${task} Use the CMO editorial tool. Only the owner posts manually. Never access X or contact anyone. Return NO_REPLY.`
           : `Editorial job: ${job}. ${task} ${reportGuidance}`,
-        toolsAllow: job === 'discovery' ? [EDITORIAL_TOOL, 'read', SEARCH_TOOL] :
+        toolsAllow: job === 'video' ? tools.filter(name => name !== EDITORIAL_TOOL) :
+          job === 'discovery' ? [EDITORIAL_TOOL, 'read', SEARCH_TOOL] :
           ['planning', 'originals', 'weekly_updates'].includes(job) ? [...tools] : [EDITORIAL_TOOL, 'read'],
         timeoutSeconds: ['originals', 'discovery'].includes(job) ? 480 : 300,
       },
@@ -48,19 +49,21 @@ export function scheduledCmoJobs(previous = {}, tools = CMO_TOOLS, destination) 
   }));
 }
 
-export async function installCmoCron(config, addJob, channelId) {
+export async function installCmoCron(config, addJob, channelId, { videoOnly = false } = {}) {
   const plugin = config.plugins?.entries?.[PLUGIN_ID];
   if (!plugin?.enabled || !config.agents?.entries?.[CMO_ID] || config.cron?.enabled === false) {
     throw new Error('Enable and validate the CMO profile and native cron first.');
   }
   const { cronBindingsPath, slackMemberChannels = [] } = validatePluginConfig(plugin.config);
   const matches = slackMemberChannels.filter(scope => scope.channelId === channelId);
-  if (channelId && matches.length !== 1) throw new Error('Select one configured CMO Slack channel.');
+  if ((channelId || videoOnly) && matches.length !== 1) throw new Error('Select one configured CMO Slack channel.');
   const previous = readCronBindings(cronBindingsPath);
   await mkdir(dirname(cronBindingsPath), { recursive: true, mode: 0o700 });
-  const jobs = {};
+  // Video is opt-in. Installing it must never upsert, reschedule or disable X/email jobs.
+  const jobs = Object.fromEntries(Object.entries(previous).filter(([, name]) => (name === 'video') !== videoOnly));
   for (const { job, spec } of scheduledCmoJobs(previous,
     config.agents.entries[CMO_ID].tools?.allow?.includes(SEARCH_TOOL) ? FIRECRAWL_TOOLS : CMO_TOOLS, matches[0])) {
+    if ((job === 'video') !== videoOnly) continue;
     const result = await addJob(spec);
     const registered = result.job ?? result;
     if (typeof registered.id !== 'string' || !/^[\w-]{1,128}$/.test(registered.id) ||
@@ -97,7 +100,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         });
         if (result.error || result.status !== 0) throw new Error('Native cron registration failed.');
         return JSON.parse(result.stdout);
-      }, process.env.NORI_CMO_SLACK_CHANNEL);
+      }, process.env.NORI_CMO_SLACK_CHANNEL, { videoOnly: process.env.NORI_CMO_VIDEO_ONLY === '1' });
       console.log(JSON.stringify(jobs, null, 2));
     } catch {
       console.error('Could not register CMO cron jobs. Check native gateway access and the active profile, then rerun to reconcile.');
