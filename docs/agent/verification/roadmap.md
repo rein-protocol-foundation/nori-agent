@@ -1,8 +1,12 @@
 # Nori-Agent implementation roadmap
 
+R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Added per-platform community posts and manual WeChat forwarding to the existing weekly approval. Local checks passed. Pending CI and host configuration.
+
+Development host access · December 21, 2026 (PST) · Codex. Fixed GitHub query and checkout inspection refusals for main in trusted Slack development sessions. Pending native CI, deployment and Slack acceptance.
+
 R28 · December 21, 2026 (PST) · Codex. Added an optional paired search trial for actual discovery queries. Pending hosted checks and rollout.
 
-R28 / Slack weekly email status · December 21, 2026 (PST) · Codex. Routed delivery questions before social supervision and restricted aggregate receipts to the verified private marketing owner. Scaffold passed. After integrating video planning from main, 191 local tests passed with one Linux-only skip. Reproduced both review findings and verified routing for newsletter promotions on X and unsupported dates, including in approval threads. All 38 synthetic channel and thread replays passed. Local Slack participation tests require the OpenClaw SDK, unavailable in this checkout. Pending native CI and production verification with captured replies. No live test posts or mail.
+R28 / Slack weekly email status · December 21, 2026 (PST) · Codex. Routed delivery questions before social supervision and restricted aggregate receipts to the verified private marketing owner. Scaffold passed. After integrating video planning and community publishing, 282 local tests passed with one Linux-only skip. Verified community posts cannot use email receipts and subscriber emails reviewed in Slack retain email lookup. Reproduced both review findings and verified routing for newsletter promotions on X and unsupported dates, including in approval threads. All 38 synthetic channel and thread replays passed. Local Slack participation tests require the OpenClaw SDK, unavailable in this checkout. Pending native CI and production verification with captured replies. No live test posts or mail.
 
 R28 · December 21, 2026 (PST) · Codex. Owner authorized the isolated growth timer only. One self-account GET per Los Angeles date, fail closed on interruption or incomplete response. Model jobs read stored counts. Scaffold and 149 tests passed, one Linux-only skip. Installed CLI with synthetic data and network disabled passed after correcting the test working directory. Pending native CI, operator installation and the first scheduled observation. No live X test.
 

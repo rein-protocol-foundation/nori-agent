@@ -38,6 +38,19 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
   }
   return {
     scope,
+    async community(target, title, text) {
+      await bot();
+      const info = (await api('conversations.info', { channel: target })).channel;
+      if (target === channel || info?.id !== target || !info.is_channel || !info.is_member ||
+          info.is_private || info.is_archived || info.is_ext_shared) throw Error('weekly_wrong_channel');
+      const result = await api('chat.postMessage', { channel: target, text: title + '\n' + text,
+        mrkdwn: false, unfurl_links: false, unfurl_media: false, blocks: [
+          { type: 'header', text: { type: 'plain_text', text: title } },
+          { type: 'section', text: { type: 'plain_text', text, emoji: false } },
+        ] });
+      if (result.channel !== target || !/^\d+\.\d+$/.test(result.ts)) throw Error('weekly_community_unconfirmed');
+      return result.ts;
+    },
     async revision(roots, actions) {
       if (!roots.length) return;
       const user = await bot();
@@ -53,12 +66,13 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
       if (card.channel !== channel || !/^\d+\.\d+$/.test(card.ts)) throw Error('weekly_slack_card_missing');
       return card.ts;
     },
-    async notice(ts, subject, count) {
+    async notice(ts, subject, count, posts = []) {
       await bot();
       await checkChannel();
       const result = await api('chat.postMessage', { channel, thread_ts: ts, mrkdwn: false,
         text: '《' + subject + '》最新修订稿已保存，本次收件人为 ' + count + ' 位仍订阅的社区成员。' +
-          '不用等独立审批卡。请在本线程单独回复「审批通过」发送上面的最新完整稿，或回复「拒绝发送」。旧版批准无效。' });
+          '旧版批准无效。' + (posts.length ? '\n' + posts.join('\n') : '') +
+          '\n稿件齐全后，请在本线程单独回复「审批通过」发送最新完整稿，或回复「拒绝发送」。' });
       if (result.channel !== channel || result.message?.thread_ts !== ts || !/^\d+\.\d+$/.test(result.ts)) {
         throw Error('weekly_thread_unconfirmed');
       }
@@ -74,7 +88,7 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
       await api('chat.postMessage', { channel, thread_ts: ts,
         text: '已收到审批，开始处理本期 ' + total + ' 封周报。完成或中断后会在这里报告。' });
     },
-    async report(ts, { accepted, skipped, interrupted, rejected, unconfirmed, remaining }) {
+    async report(ts, { accepted, skipped, interrupted, rejected, unconfirmed, remaining, community, wechat }) {
       await bot();
       await checkChannel();
       const counts = 'Resend 已受理 ' + accepted + ' 封，跳过 ' + skipped + ' 封。';
@@ -82,7 +96,14 @@ export function slackReview({ token, workspace, channel, approver, fetchImpl = g
         ? '周报发送中断。' + counts + '明确拒绝 ' + rejected + ' 封，回执待核对 ' + unconfirmed +
           ' 封，尚未尝试 ' + remaining + ' 封。已停止发送，不会自动重发。'
         : '周报发送处理完成。' + counts + '尚未核实实际送达。';
-      await api('chat.postMessage', { channel, thread_ts: ts, text });
+      const status = community ? '\n' + Object.entries(community).map(([name, state]) => name + ' ' + state).join(' · ') : '';
+      const attempted = Object.values(community ?? {}).some(state => state !== '未尝试');
+      const reminder = interrupted && !attempted ? '' : '\n<@' + approver + '> 请手动在微信发布本期周报。Nori 不会自动发送到微信。';
+      const result = await api('chat.postMessage', { channel, thread_ts: ts, unfurl_links: false, unfurl_media: false,
+        text: text + status + reminder + (reminder && wechat ? '\n\n' + slackText(wechat) : '') });
+      if (result.channel !== channel || result.message?.thread_ts !== ts || !/^\d+\.\d+$/.test(result.ts)) {
+        throw Error('weekly_thread_unconfirmed');
+      }
     },
     async decision(ts, lines) {
       const user = await bot();

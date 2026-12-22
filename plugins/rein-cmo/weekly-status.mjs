@@ -14,6 +14,11 @@ export function weeklyQuestion(input) {
   const text = input.normalize('NFKC').replace(/^\s*<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '').trim();
   if (!newsletter.test(text) || !delivery.test(text) || !question.test(text) ||
       /^(?:[!/]|>|\x60)|\n|帮我写|改写|重写|起草|翻译|请发送|帮我发|能否发|可以发|\b(?:rewrite|translate|draft a|(?:can|could|would) you send)\b/i.test(text)) return;
+  const platform = /\b(?:discord|slack|lark|wechat)\b|微信|飞书|社区帖|社区群/i;
+  const communityTarget = /(?:\b(?:on|to|via)\s+|发到\s*|发至\s*|发布到\s*)(?:discord|slack|lark|wechat|微信|飞书)|社区帖|社区群/i;
+  if (platform.test(text) && (!email.test(text) || communityTarget.test(text) || socialPost.test(text))) {
+    return { community: true, zh: /\p{Script=Han}/u.test(text) };
+  }
   if (socialPost.test(text)) return { social: true };
   if (social.test(text) && !email.test(text)) return;
   return { current: /这周|本周|这星期|this week/i.test(text), zh: /\p{Script=Han}/u.test(text), previous: /上周|上星期|last week/i.test(text),
@@ -82,10 +87,14 @@ export async function answerWeeklyStatus(event, context, { destination, allowed,
       context?.abortSignal?.aborted || !context?.dispatcher) return;
   const query = weeklyQuestion(ctx.CommandBody || ctx.BodyForCommands || ctx.RawBody);
   if (!query || query.social) return;
-  const dest = destination();
+  const dest = query.community ? undefined : destination();
   const scope = dest?.scope;
   let text = query.zh ? '周报邮件的发送记录仅供授权人员在私有营销频道核对。我在这里不能确认是否已发送。' :
     'I can’t confirm newsletter delivery here. An authorized reviewer can check in the private marketing channel.';
+  if (query.community) {
+    text = query.zh ? '我无法从邮件回执确认社区帖是否已发布，请核对对应平台的发布记录。' :
+      'Email receipts cannot confirm a community post. Please check the publication record on that platform.';
+  }
   if (scope && ctx.GroupSpace === scope.workspaceId && ctx.NativeChannelId === scope.channelId &&
       ctx.AccountId === scope.accountId && ctx.SenderId === dest.owner && (!ctx.AgentId || ctx.AgentId === scope.agentId)) {
     const base = 'agent:' + scope.agentId + ':slack:channel:' + scope.channelId.toLowerCase();

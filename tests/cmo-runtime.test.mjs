@@ -1473,6 +1473,7 @@ test('weekly cron can only save its own email and cannot access the social queue
       assert.equal(hooks.get('before_tool_call')(event, ctx), undefined);
     }
     assert.match(hooks.get('before_prompt_build')({}, ctx).prependContext, /gaps.*NO_REPLY/);
+    assert.deepEqual(editor.parameters.properties.community.required, ['discord', 'slack', 'lark', 'wechat']);
     assert.deepEqual(editor.parameters.required, ['action', 'items', 'gaps']);
     assert.deepEqual(editor.parameters.properties.action.enum, ['save_weekly_update']);
     await assert.rejects(editor.execute('missing', { action: 'save_weekly_update', items: [] }), /gaps/);
@@ -1558,8 +1559,18 @@ test('Slack newsletter status dispatch precedes X in new topics, threads and non
     originatingThreadId: '2000.123', originatingTo: 'channel:' + channel, originatingChannel: 'slack' });
   assert.match(answers.at(-1), /已经发出.*受理 1 封/);
   assert.doesNotMatch(answers.at(-1), /receipt|队列|推文|X 账号/);
+  await dispatch({ CommandBody: 'Was the weekly email approved here in Slack sent to subscribers?' });
+  assert.match(answers.at(-1), /was sent.*accepted 1/);
   const count = slack.calls.length;
   assert.ok(count > 0);
+  for (const CommandBody of ['周报发到飞书了吗？', 'Has the Weekly Update post on Slack gone out?',
+    'Was the Weekly Update sent to Discord?', '周报发到微信了吗？']) {
+    const result = await dispatch({ CommandBody });
+    assert.ok(result.handled && result.queuedFinal);
+    assert.match(answers.at(-1), /社区帖|community post/);
+    assert.doesNotMatch(answers.at(-1), /已经发出|accepted|受理|\d/);
+  }
+  assert.equal(slack.calls.length, count);
   // No CMO tool binding is needed to recognize a newsletter question.
   for (const other of ['COTHER123', 'GPRIVATE1', 'CWILDCARD']) {
     for (const suffix of ['', ':thread:123.456']) {
