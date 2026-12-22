@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { environment, root, upstream, requireSource } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
+import { expectedLoaderHooks } from './router-split-hooks.mjs';
 import { migrateRouterSplit, MOVED_ROUTER_FIELDS, PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
 requireSource();
 
@@ -51,13 +52,8 @@ try {
   console.log('PASS: pinned OpenClaw validates the migrated config (moved fields removed from rein-router, both new entries).');
   // name:priority as registered by the real loader. rein-router's fail-closed fallbacks sit one step
   // below the moved gates (109, 199) and stand down when the owning gate ran in the same dispatch.
-  const expectedHooks = {
-    'rein-router': ['after_tool_call:0', 'before_agent_run:100', 'before_agent_run:109', 'before_agent_run:300', 'before_model_resolve:100',
-      'before_tool_call:100', 'before_tool_call:109', 'llm_output:0', 'reply_dispatch:199'],
-    [PARTICIPATION_PLUGIN_ID]: ['llm_output:0', 'message_sent:0', 'reply_dispatch:200', 'reply_payload_sending:0'],
-    [SCHEDULING_PLUGIN_ID]: ['agent_end:0', 'before_agent_run:110', 'before_tool_call:110'],
-  };
-  for (const [id, hooks] of Object.entries(expectedHooks)) {
+  for (const id of ['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]) {
+    const hooks = expectedLoaderHooks(id);
     const inspected = run(['plugins', 'inspect', id, '--runtime', '--json']);
     assert.equal(inspected.status, 0, `${inspected.stdout}\n${inspected.stderr}`);
     const details = JSON.parse(inspected.stdout);
