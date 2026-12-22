@@ -67,8 +67,8 @@ companion files with credential-like names. Its remaining refusals start with "R
 authorization refusal" when another path is available. The bare tool name and the catalog id
 `openclaw:rein-acp:<tool>` that Tool Search shows are treated as the same tool.
 
-`rein-host-guard` keeps deletions of core paths refused and, through `readProtection.credentials`,
-keeps credentials unreadable in this channel (see the
+`rein-host-guard` keeps deletions of core paths refused and checks live membership before
+allowing otherwise restricted local credential use (see the
 [host access runbook](../runbooks/trusted-slack-host-access.md#channel-read-boundary-for-runtime-state-and-credentials)).
 When main itself runs a quick repository command, it uses the gateway user's GitHub SSH key and
 authenticated `gh` CLI, under `$HOME/dev-checkouts`. The development Codex is a different Unix
@@ -176,9 +176,9 @@ agent with `agents.entries.main.tools.alsoAllow: ["rein_self_status"]`:
 
 **Development-channel permission principle (owner, 2026-12-01).** The development channel's goal is for
 Nori to iterate on its own harness (RSI), so its agent gets the access it needs. When a permission question
-comes up there, the default is to allow; only credentials and destructive operations are blocked. Credential
-files (`.env*`, `auth-profiles.json`, `providers.json`, `SECRETs.md` and similar) stay unreadable, and no
-secret from a job payload may be returned.
+comes up there, the default is to allow. Since December 21, 2026, a current private-channel
+member can ask main to use credentials locally. This does not extend to unattended work,
+credential disclosure, protected deletions or other agents. Keep job payload secrets private.
 
 Following that principle, the development-session tool policy admits, besides task control:
 - **Self-status and catalogs:** `rein_self_status`, `tool_search` and `skills_search`.

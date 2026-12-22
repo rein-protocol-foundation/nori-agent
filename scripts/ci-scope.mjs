@@ -22,7 +22,7 @@ const probes = {
     'scripts/verify-plugin.mjs', 'tests/fixtures/tool-bridge-mcp.mjs',
   ],
   proposals: [...operations, 'scripts/verify-proposal-tools.mjs'],
-  host: ['plugins/rein-host-guard/**', 'scripts/verify-host-guard.mjs'],
+  host: [trust, 'plugins/rein-host-guard/**', 'scripts/verify-host-guard.mjs'],
   skills: ['scripts/verify-workspace-skills.mjs'],
   settlement: ['scripts/verify-acp-yield-settle.mjs', 'tests/fixtures/slack-task-loop.ts'],
   director: [

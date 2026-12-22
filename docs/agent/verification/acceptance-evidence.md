@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+Development credential access · December 21, 2026 (PST) · Codex. Verified arbitrary local commands, file reads and dispatch with synthetic private-channel membership. Rejected missing or revoked identity, non-user runs, attachments and protected deletions. Checked synthetic secret redaction, refusal, delivery detection and independent alert cooldowns. Live output may reach the model. Direct network clients, encoded secrets and binary attachments remain outside full coverage.
+
 R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Synthetic checks cover all three transports, private WeChat reminder, channel changes, revisions, incomplete drafts and retry after an uncertain post. Scaffold and 176 tests passed, one Linux-only skip. Live channel delivery pending.
 
 Development host access · December 21, 2026 (PST) · Codex. Reproduced both refusals with the deployed guard. In-memory candidate replay with production configuration passed both commands for Development and refused them in an ordinary channel. Direct credential reads, token output and recursive archives remained blocked. The host CLI returned 20 merged PRs and read PR checks. Slack acceptance pending. Reproduced and fixed both review findings on clustered search flags and wildcard reuse across commands. Both original queries still passed replay.

@@ -109,19 +109,47 @@ def read_journal(unit, position, runner=subprocess.run):
     return entries
 
 
+# Only a fixed stage crosses the journal boundary. No excerpt, session, command or match.
+CREDENTIAL_EVENT = re.compile(r'\brein_credential_event (transcript|outbound|delivered)\b')
+CREDENTIAL_ACTIONS = {
+    'transcript': '会话写入前发现疑似凭据并脱敏。检查工具输出，避免回显凭据。',
+    'outbound': '外发前拦截疑似凭据。检查原任务并改用脱敏摘要。',
+    'delivered': '已发送的消息疑似包含凭据。立即限制消息可见性，核实后撤销并轮换相关凭据，检查使用记录。',
+}
+
+
+def credential_notice(state, entry, at):
+    message = entry.get('MESSAGE')
+    if isinstance(message, list):
+        message = bytes(message).decode('utf-8', 'replace')
+    hit = CREDENTIAL_EVENT.search(message) if isinstance(message, str) else None
+    if not hit:
+        return
+    stage = hit.group(1)
+    notified = state.setdefault('credentialNotices', {})
+    # Separate cooldowns so a prevention notice never suppresses a possible actual leak.
+    if stage in notified and at - notified[stage] < 60000:
+        return
+    notified[stage] = at
+    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'nori-credential:' + stage + ':' + str(at)))
+    stamp = datetime.datetime.fromtimestamp(at / 1000, ZoneInfo('America/Los_Angeles')).strftime('%m/%d %H:%M:%S %Z')
+    state['outbox'].append({'id': event_id, 'text': f'Nori 凭据安全提醒 · {stamp}\n{CREDENTIAL_ACTIONS[stage]}'})
+
+
 def advance_blocks(state, profile, entries, names):
     position = state['journal']
     found = {}
     for entry in entries:
         if entry.get('__CURSOR'):
             position['cursor'] = entry['__CURSOR']
-        block = parse_block(entry.get('MESSAGE'))
-        if not block:
-            continue
         try:
             at = int(entry.get('__REALTIME_TIMESTAMP')) // 1000
         except (TypeError, ValueError):
             at = int(time.time() * 1000)
+        credential_notice(state, entry, at)
+        block = parse_block(entry.get('MESSAGE'))
+        if not block:
+            continue
         item = found.setdefault(block['job'], {'count': 0, 'rules': [], 'tools': [], 'at': at,
                                                'cursor': entry.get('__CURSOR', '')})
         item['count'] += 1

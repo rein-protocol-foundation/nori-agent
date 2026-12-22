@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Development credential access · December 21, 2026 (PST) · Codex. General local credential use for verified interactive main development turns. Added transcript and delivery screening plus stage-specific alerts. Pending native CI, monitor installation and deployment.
+
 R28 / CMO Weekly Updates · December 21, 2026 (PST) · Codex. Added per-platform community posts and manual WeChat forwarding to the existing weekly approval. Local checks passed. Pending CI and host configuration.
 
 Development host access · December 21, 2026 (PST) · Codex. Fixed GitHub query and checkout inspection refusals for main in trusted Slack development sessions. Pending native CI, deployment and Slack acceptance.
