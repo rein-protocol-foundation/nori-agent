@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "shuorenhua": {
+      "commit": "dede75a3e4fbfa48e541b2e8b0b13e3d3ea30d0a",
+      "computedHash": "b7c707df18cfaf4ed8b49205fc92de7190576ab8ede6d9ae136dd1bf242156e5",
+      "skillPath": "skills/shuorenhua/SKILL.md",
+      "source": "MrGeDiao/shuorenhua",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
