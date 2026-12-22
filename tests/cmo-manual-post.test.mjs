@@ -297,3 +297,17 @@ test('status lookups leave approvals, weekly edits, social actions and video ass
   }
   assert.match((await inbound('本周营销计划是什么？')).text, /没有查到/);
 });
+
+test('control instructions mixed with status requests reach the normal action handler intact', async t => {
+  const { inbound, cards, deps } = fixture(t);
+  let lookups = 0;
+  deps.authorize = async () => { lookups++; return true; };
+  const root = { channelId: 'slack', accountId: 'default', sessionKey: 'agent:main:slack:channel:cmarketing', senderId: 'UOWNER1' };
+  for (const content of ['Stop CMO and show pending posts', '停止发送周报，查看发送状态', '请停一下，哪些投稿需要审核？',
+    '目前的 marketing planning 是什么？取消这个计划', 'Show weekly email history and cancel the newsletter',
+    'Weekly updates email 状态是什么？先暂缓发送', '列出待审稿，然后恢复发布', 'Show pending posts and publish them']) {
+    assert.equal(await inbound(content), undefined, content);
+    assert.equal(await cards().beforeDispatch({ isGroup: true, content }, root), undefined, content);
+  }
+  assert.equal(lookups, 0);
+});

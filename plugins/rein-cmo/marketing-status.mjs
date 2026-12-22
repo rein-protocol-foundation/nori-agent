@@ -7,7 +7,12 @@ import { weeklyStatus } from './weekly-status.mjs';
 export function statusTopics(input) {
   if (!input || input.length > 400) return [];
   const text = input.normalize('NFKC').toLowerCase().trim();
-  const action = /视频|提醒|委派|转交|审批通过|拒绝发送|批准发送|暂停|取消|不要发|别发|先不发|加上|加入|补充|删掉|删除|改成|改为|重发|补发|退订|改写|重写|修改|更新一下|帮我发|请发|起草|写一|做一|创建|生成|设计|制定|安排|帮我写|请写|你写|改一下|改稿|润色/;
+  // Preserve the entire turn for the normal command handler even if another
+  // clause asks a valid status question. Never acknowledge a stop by lookup.
+  const control = /停|取消|撤销|撤回|终止|中止|中断|阻止|关闭|禁用|推迟|延后|暂缓|不要|别再|不准|恢复|继续|重启|启动|开启|启用|作废|驳回/;
+  const operation = /\b(?:stop|cancel|abort|halt|hold|suspend|disable|enable|resume|unpause|restart|start|withdraw|revoke|block|delay|postpone|skip|discard|delete|remove|update the|publish|send|retry|rewrite|change)\b/;
+  if (control.test(text.replace(/\s/g, '')) || operation.test(text)) return [];
+  const action = /视频|提醒|委派|转交|审批通过|拒绝发送|批准发送|别发|先不发|加上|加入|补充|删掉|删除|改成|改为|重发|补发|退订|改写|重写|修改|更新一下|帮我发|请发|起草|写一|做一|创建|生成|设计|制定|安排|帮我写|请写|你写|改一下|改稿|润色/;
   const command = /\b(?:video|remind|delegate|draft a|write|create|revise|edit|approve|reject|resend the|schedule|pause)\b/;
   if (action.test(text) || command.test(text) || /[<>\x60“”「」]|https?:|文案|怎么写|为什么|收件人|打开率|点击率/.test(text)) return [];
   const asks = /[?]|吗|了没|没有|是否|哪几|什么|多少|如何|怎样|怎么样|怎么了|状态|情况|进展|进度|记录|历史|查一下|查看|列出|看看|待审|发了没|发过|发出去|送达|哪条|哪些|发没发|发完|发出|发了吗|\b(?:status|which|what|show|list|how|did|sent|history|pending|any|has|have|was|were)\b/.test(text);
