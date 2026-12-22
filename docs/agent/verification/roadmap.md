@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Development host access · December 21, 2026 (PST) · Codex. Fixed GitHub query and checkout inspection refusals for main in trusted Slack development sessions. Pending native CI, deployment and Slack acceptance.
+
 R28 · December 21, 2026 (PST) · Codex. Added an optional paired search trial for actual discovery queries. Pending hosted checks and rollout.
 
 R28 · December 21, 2026 (PST) · Codex. Owner authorized the isolated growth timer only. One self-account GET per Los Angeles date, fail closed on interruption or incomplete response. Model jobs read stored counts. Scaffold and 149 tests passed, one Linux-only skip. Installed CLI with synthetic data and network disabled passed after correcting the test working directory. Pending native CI, operator installation and the first scheduled observation. No live X test.

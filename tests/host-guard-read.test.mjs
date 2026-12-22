@@ -502,3 +502,29 @@ test('development can trace receipt configuration through imports and logs while
       assert.ok(check({ toolName: 'read', params: { path } }, { sessionKey })?.block, path);
   }
 });
+
+test('trusted main Slack development can query GitHub and inspect the checkout root', () => {
+  const check = createHostGuard({ defaultCwd: app + '/workspace', protectedPaths: [app + '/runtime'],
+    readProtection: { ...readProtection, credentials: { paths: [app + '/secrets', '/srv/nori/.config/gh'],
+      globs: [app + '/runtime/**/*.json'], names: ['.env'] } } });
+  const base = readProtection.exemptSessionKeys[0];
+  const run = (command, sessionKey) => check({ toolName: 'dispatch_action', params: {
+    id: 'openclaw:core:exec', args: { command: 'cd ' + app + ' && ' + command } } }, { sessionKey });
+  for (const command of [
+    String.raw`gh pr list --state merged --limit 20 --json number,title,mergedAt,url,labels --jq '.[] | "\(.number)\t\(.mergedAt)\t\(.title)\t\(.url)"'`,
+    `git rev-parse --is-shallow-repository && git log --oneline --all | wc -l && ls docs/agent 2>/dev/null && ls | head -30 && find . -maxdepth 3 -iname 'CHANGELOG*' -not -path './node_modules/*' -not -path './vendor/*' 2>/dev/null`,
+    "gh pr checks 12 --json name,state --jq '.[] | .state'",
+    "gh api repos/{owner}/{repo}/pulls --jq '.[0].title'",
+    "gh run list --json name | jq -r '.[]? | .name'",
+    'git show HEAD', 'git diff', 'git grep TODO', 'rg TODO .', 'find . -name README.md',
+  ]) {
+    for (const key of [base, base + ':thread:1.2']) assert.equal(run(command, key), undefined, command);
+    for (const key of [base + 'x', base + ':other', channel.sessionKey, 'agent:main:main', undefined])
+      assert.ok(run(command, key)?.block, command + ' ' + key);
+  }
+  for (const command of ['gh pr list; gh auth token', "gh pr list --jq '.[]' && cat .env", 'printenv',
+    'git show HEAD && cat ~/.config/gh/hosts.yml', 'rg TODO ./runtime', 'find ./secrets', 'rg --no-ignore TOKEN .',
+    'find . -exec cat {} +', 'tar cf /tmp/a.tar .', 'find . && tar cf /tmp/a.tar .', 'find . && cat .*',
+    "gh pr list --jq '.[]' && cat .[0]", 'cat .*', `rm -rf ${app}/runtime`])
+    assert.ok(run(command, base)?.block, command);
+});
