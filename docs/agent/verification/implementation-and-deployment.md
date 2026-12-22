@@ -44,6 +44,8 @@ R28 · December 20, 2026 (PST) · Codex. Slack updates use conversational prose.
 
 ## Discord ingress · December 20, 2026 (PST) · Codex
 
+SA-OBS · December 21, 2026 (PST) · Codex. Added eight copyable Axiom queries for production gateway traces and linked them from both observability guides. Verified the APL tokens against the recovered query set, both links and the scaffold. No live Axiom queries were run for this documentation change.
+
 The native mention gate admitted a broadcast outside the community model allowlist. Refuse
 guild-wide everyone broadcasts before durable intake and keep Discord route blocks internal.
 Scaffold and four synthetic cases passed. Local router suites could not load the unbuilt SDK.
