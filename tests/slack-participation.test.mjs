@@ -298,6 +298,7 @@ test('the participation plugin ships its modules and owns the policy schema; the
   assert.ok(!routerPkg.files.some(file => file.startsWith('slack-participation')));
   const routerIndex = await readFile(new URL('index.ts', router), 'utf8');
   assert.doesNotMatch(routerIndex, /from '[^']*slack-participation/);
-  // The router's only reply_dispatch is its fail-closed fallback for participation channels (read from the participation entry).
-  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]), ['createParticipationFallback']);
+  // Only the Lark broadcast guard and the fail-closed Slack participation fallback belong here.
+  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]),
+    ['larkBroadcast', 'createParticipationFallback']);
 });

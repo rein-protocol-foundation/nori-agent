@@ -1,3 +1,4 @@
+import { slackBroadcast, larkBroadcast } from './group-broadcasts.mjs';
 import { communityDiscordIngress, filterDiscordRouterBlock } from './discord-policy.mjs';
 import { createRestartResumeHolds, RESTART_HOLD_MESSAGE } from './restart-resume-holds.mjs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
@@ -59,6 +60,10 @@ export default definePluginEntry({
         if (cron) api.logger.warn(`rein_cron_blocked ${JSON.stringify({ source: 'run-budget', ...cron, rule: reason })}`);
       } });
     if (!router.config.enabled) return;
+    if (api.config.channels?.slack)
+      api.on('before_dispatch', slackBroadcast, { priority: 1100 });
+    if (api.config.channels?.feishu)
+      api.on('reply_dispatch', larkBroadcast, { priority: 1100, eligibleDispatchKinds: ['agent', 'acp'] });
     const origins = config.scopedPolicies?.['nori-community']?.origins ?? [];
     if (origins.some(origin => origin.platform === 'discord')) {
       if (!api.runtime.capabilities?.includes('channel-ingress-transform-v1'))

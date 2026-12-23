@@ -11,6 +11,7 @@ import { withFullRuntimeReplyConfig } from '../../vendor/openclaw/src/auto-reply
 import { createReplyDispatcher } from '../../vendor/openclaw/src/auto-reply/reply/reply-dispatcher.js';
 import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command-primitives-runtime.js';
 import { abortAgentHarnessRun, resolveActiveEmbeddedRunSessionId } from '../../vendor/openclaw/src/plugin-sdk/agent-harness-runtime.js';
+import { slackBroadcast } from '../../plugins/rein-router/group-broadcasts.mjs';
 import { createRunStop } from '../../plugins/rein-run-stop/run-stop.mjs';
 import { existsSync } from 'node:fs';
 
@@ -55,6 +56,7 @@ try {
       : [],
     cancelTask: async (_key, taskId) => { cancelled.push(taskId); return { cancelled: true }; },
     log: observation => observations.push(observation) });
+  api.on('before_dispatch', slackBroadcast, { priority: 1100 });
   api.on('before_dispatch', async (event, ctx) => { hookCalls++; return enabled ? stop.beforeDispatch(event, ctx) : undefined; },
     { priority: 1000 });
   setActivePluginRegistry(registry.registry);
@@ -176,6 +178,15 @@ try {
   dm.release();
   await dm.dispatch.catch(() => undefined);
   console.log('PASS: a participant DM stop is declined by the plugin.');
+  // Even a direct bot mention in the thread must not turn a broadcast into a stop or a model request.
+  const beforeBroadcasts = hookCalls;
+  for (const text of ['<!everyone> notice', '<!channel> stop']) {
+    const notice = await stopDuringActiveRun({ sender: MEMBER, text, active: false, waitMs: 15000 });
+    assert.equal(notice.settled, true);
+    assert.equal(notice.workers, 0);
+    assert.deepEqual(notice.finals, []);
+    assert.equal(hookCalls, beforeBroadcasts);
+  }
   passed = true;
 } finally {
   for (const release of pending) release();
