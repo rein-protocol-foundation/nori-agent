@@ -613,3 +613,12 @@ test('2026.9.5: a second change in one turn is still refused when the first had 
   }
   assert.deepEqual(statuses, ['cancellation_failed', 'change_already_requested']);
 });
+
+test('terminal evidence stays intact across the former summary and error limits', () => {
+  const text = 'Partial draft. '.repeat(920) + 'Last paragraph.';
+  const error = 'Correction. '.repeat(125) + 'Last reason.';
+  const snapshot = terminalFromWait({ status: 'error', endedAt: 5, runId: 'one', error, terminalReply: { disposition: 'visible', text } }, 'one');
+  assert.equal(snapshot.status, 'failed');
+  assert.equal(snapshot.terminalSummary, text);
+  assert.equal(snapshot.error, error);
+});

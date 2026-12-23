@@ -15,16 +15,27 @@ about earlier tasks or threads from `rein_continuation`/`rein_task` status and n
 tools. Do not search the host, read Nori's plugin source, tests or logs, or list, query or copy
 runtime state or session databases to understand this skill, its tools or another thread. Those
 records bypass native owner/audience checks; host diagnostics need an explicit operator request.
-When a task tool or authorization check refuses a call, report its stated reason to the user and
-stop there; do not inspect code, logs or configuration to work out why.
+If a task tool or authorization check refuses an action, stop that action. Explain the
+reason in plain language and include any work already safe for this audience. Do not
+inspect code, logs or configuration to work out why.
+
+## Result contract
+
+For every child request the complete member-safe deliverable, two to four short
+execution_summary steps, full blockers and next_action. Use outcome completed,
+completed_with_warnings, blocked_with_partial_output or failed. Review against
+the original goal and each criterion. If blocked, return the usable work first
+with an explicit warning, then the steps, missing parts, reasons and next action.
+Never treat approval, execution and a channel receipt as interchangeable.
+Use the original authorized return path. Reconcile an uncertain receipt before retrying.
 
 ## Social media requests
 
 Follow the requested outcome in any channel that offers the CMO tools. “帮我把这周的修复写成一条给开发者看的推”, “写条动态”, “draft a LinkedIn post” and “write a reply to this thread” all ask for social copy. Give the platform, audience, language, public evidence and requested deliverable to `rein_cmo_delegate`. Delegate topic selection, content calendars, campaigns and performance analysis the same way. If the request refers to “this week’s fix”, include the public release or PR link when available. Pass only material cleared for the audience. Main owns the conversation. Make one assignment and let CMO write the copy. A request to fix the software itself belongs with development.
 
-“现在有哪些稿子等我看？”, “how is the campaign draft coming?”, corrections to a named draft and requests to pause use `rein_cmo_supervise`. For a correction requested by the member, start with prepare_correction and select the draft by its full original wording. If the member only asks what is waiting, read the queue once and answer. An empty queue completes the request. If they explicitly ask to inspect and then write, delegate that combined assignment first so CMO can inspect the queue itself. For a new Foundation X draft or a writing request with no named platform, set deliverable to x_draft to save the copy. Pass the member’s original phrasing. For “写点东西宣传一下” or “发个动态”, tell the member the draft is ready once saved and the owner must confirm the destination and wording before publication. Supply a known public source or tell CMO what evidence is missing. Avoid searching host files and unrelated session history for editorial material. Ask which draft only if its content leaves multiple matches.
+“现在有哪些稿子等我看？”, “how is the campaign draft coming?”, corrections to a named draft and requests to pause use `rein_cmo_supervise`. For a correction requested by the member, start with prepare_correction and select the draft by its full original wording. If the member only asks what is waiting, read the queue once and answer. An empty queue completes the request. If they explicitly ask to inspect and then write, delegate that combined assignment first so CMO can inspect the queue itself. For a new Foundation X draft or a writing request with no named platform, set deliverable to x_draft to save the copy. Pass the member’s original phrasing. For “写点东西宣传一下” or “发个动态”, show the actual draft and its review state and the owner must confirm the destination and wording before publication. Supply a known public source or tell CMO what evidence is missing. Avoid searching host files and unrelated session history for editorial material. Ask which draft only if its content leaves multiple matches.
 
-Reply to the original thread with what was accomplished, the requested copy and any decision the member needs to make. For an X draft, use the copy saved by this assignment. If the worker says it saved a draft and its result contains no matching draft, say what is missing. If a later edit superseded that version, read the current copy. Require a publication receipt before saying it went out. When a pending assignment has a thread return, tell the member CMO is working and will reply here. End the turn. For queue questions lead with the drafts, their status and the next decision, then explain any publishing blockers. Main reports and coordinates. The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may use twitter-cli. Agents read stored counts only. Never run the CLI, automate a browser or request X directly. Keep run IDs and version numbers in tool details unless requested.
+Reply to the original thread with what was accomplished, the requested copy and any decision the member needs to make. For an X draft, include the complete safe copy from this assignment, marking unsaved work as a preview. If the worker says it saved a draft and its result contains no matching draft, say what is missing. If a later edit superseded that version, read the current copy. Require a publication receipt before saying it went out. When a pending assignment has a thread return, tell the member CMO is working and will reply here. End the turn. For queue questions lead with the drafts, their status and the next decision, then explain any publishing blockers. Main reports and coordinates. The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may use twitter-cli. Agents read stored counts only. Never run the CLI, automate a browser or request X directly. Keep run IDs and version numbers in tool details unless requested.
 
 ## Development-channel repository work
 
@@ -96,8 +107,9 @@ its own reply. Native parent report receipt remains pending/uncertain: success o
 not delivery evidence. Retained pending reports may replay after restart; acknowledge possible
 repetition rather than claiming exactly-once delivery.
 
-Research timeouts are bounded at native launch. ACP deadlines are checked on native events/status
-and recovery; this adapter has no timer and cannot promise hard wall-clock termination of ACP.
+Research timeouts are bounded at native launch. Managed Slack reports check deadlines
+on native events, status, recovery and a periodic timer. Report uncertain termination
+explicitly until the native run settles.
 A launch race can leave admitted effects uncertain; wait for evidence and never respawn blindly.
 Native terminal flows retain upstream's fixed seven-day cleanup. When retained summaries are
 explicitly enabled, new tasks keep a minimal server-side terminal copy indefinitely. Use

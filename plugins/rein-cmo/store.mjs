@@ -76,17 +76,19 @@ const reads = {
       // Return the independent rewrite only when it directly follows this assignment's save.
       const current = viewDraft(db, id, at);
       const { kind, version: currentVersion } = current;
+      const revisedAfterReview = version > 1 && replyReview(db, id, version - 1)?.verdict === 'REJECT';
       if (currentVersion === version + 1 && isReviewer(current.actor)) version = currentVersion;
       const { body, title, posts, topicReason, notes, alternatives, imageBrief, image, sourceUrl } =
         version === currentVersion ? current : JSON.parse(db.prepare(
           'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
       return { id, kind, version, currentVersion, body, title, posts, topicReason, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
-        ...(version === currentVersion ? { aiReview: current.aiReview, manualCard: current.manualCard, approvedVersion: current.approvedVersion,
+        ...(version === currentVersion ? { ...(revisedAfterReview ? { revisedAfterReview } : {}),
+          ...(current.sensitive ? { sensitive: true } : {}), aiReview: current.aiReview, manualCard: current.manualCard, approvedVersion: current.approvedVersion,
           scheduledAt: current.scheduledAt, status: current.status, publishedUrl: current.publishedUrl,
           ...(current.publication?.verification ? { publication: { verification: current.publication.verification } } : {}) } : {}),
         platform: current.platform };
     });
-    return { run, correctionRunId, input, threadReturn: readThreadReturn(db, args.runId), drafts };
+    return { run, correctionRunId, input, expectedDrafts: request?.draftCount, threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
   status: { roles: editorial, fn: (db, args, id, at) => status(db, at, args) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {
@@ -152,7 +154,9 @@ function recordReviewedReply(db, args, id, at, actor) {
   requireValue(['trend_reply', 'manual_reply', 'original'].includes(draft.kind) && draft.approvedVersion == null, 'invalid_input');
   let review = actor.replyReview;
   const state = publicationEligibility(db, draft, at, { requireApproval: false });
-  if (review.verdict === 'PASS' && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
+  // Pasted parent text can be reviewed, but cannot authorize a posting card.
+  const preview = draft.kind === 'manual_reply' && state === 'needs_context';
+  if (review.verdict === 'PASS' && !preview && !APPROVABLE.includes(state)) review = { ...review, verdict: 'REJECT', reasons: [state] };
   if (review.verdict === 'PASS') {
     requireValue(reviewerId(review.model) === id && typeof review.finalText === 'string', 'invalid_review');
     if (draft.parentPostId) requireValue(review.parentDigest === parentDigest(findLead(db, draft.accountId, draft.parentPostId)), 'lead_changed');
@@ -161,7 +165,7 @@ function recordReviewedReply(db, args, id, at, actor) {
   }
   const { reason } = recordReplyReview(db, draft, review, at);
   if (review.verdict === 'PASS' && draft.kind === 'original') queueHandoff(db, draft, actor.manualRoute);
-  if (review.verdict === 'PASS' && ['trend_reply', 'manual_reply'].includes(draft.kind)) {
+  if (review.verdict === 'PASS' && !preview && ['trend_reply', 'manual_reply'].includes(draft.kind)) {
     return approveDraft(db, { draftId: draft.id, expectedVersion: draft.version, reason }, id, at);
   }
   return viewDraft(db, draft.id, at);

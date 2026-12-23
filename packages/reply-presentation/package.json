@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./task-result": "./task-result.mjs",
     "./markdown": "./markdown.mjs",
     "./serialized-reply": "./serialized-reply.mjs"
   },
   "dependencies": {
+    "@rein-protocol/slack-trust": "workspace:*",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",
     "micromark-extension-gfm": "3.0.0"

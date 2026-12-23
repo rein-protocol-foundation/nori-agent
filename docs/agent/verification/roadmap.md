@@ -1,5 +1,9 @@
 # Nori-Agent implementation roadmap
 
+Delegated results · December 23, 2026 (PST) · Codex. Local implementation and synthetic contract checks passed for shared synthesis, CMO, ACP and native return hooks. See the [audit and acceptance plan](../reference/delegated-results.md). Pending pinned-source CI, authorized channel acceptance and assessment of restart recovery for ordinary native jobs.
+
+CMO partner replies · December 23, 2026 (PST) · Codex. Local fix and synthetic verification complete. Pending native Slack acceptance of a partner reply, companion post and recommendations.
+
 NORI-AI-NEWS · December 22, 2026 (PST) · Codex. Scheduled daily and weekly skill implemented locally. Native CI, private installation and clock-triggered acceptance pending.
 
 R28 / Lark quotes · December 23, 2026 (PST) · Codex. Restore sender-scoped roots in ordinary groups without provider thread history. Local checks passed. Native CI and live quote acceptance pending.

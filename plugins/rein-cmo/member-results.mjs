@@ -1,3 +1,5 @@
+import { answerText, readWorkerResult, synthesize, taskResult } from '@rein-protocol/reply-presentation/task-result';
+import { sensitive } from './private-work.mjs';
 import { creditText } from './attribution.mjs';
 import { postingContext } from './posting-context.mjs';
 
@@ -65,6 +67,9 @@ function decision(row, language, paused = false) {
   if (row.status === 'editorial_review' && ['bio', 'thread', 'article'].includes(row.kind)) {
     return { state: en ? 'Draft saved' : '我存好了草稿', review: true, action: en ? 'Does this wording work for you?' : '你看这样写合适吗？' };
   }
+  if (row.kind === 'manual_reply' && row.status === 'needs_context') {
+    return { state: en ? 'Preview only. Confirm the parent URL before posting' : '这是根据原文写的预览稿，发布前还需核对原帖链接' };
+  }
   if (row.kind?.endsWith('_reply') && row.aiReview?.verdict === 'PASS') {
     return { state: en ? 'Approval no longer valid' : '这条回复之前审过了，现在还不能发' };
   }
@@ -73,21 +78,25 @@ function decision(row, language, paused = false) {
   return { state: status ?? (en ? 'Status unknown' : '状态待核对') };
 }
 
+// Never treat a review failure as a publication invitation. Only return the
+// assignment's current working text, without private evidence or reviewer metadata.
 function handoff(row, language, { paused = false, details = false, revised = false, requested = false } = {}) {
   const en = language === 'en';
   const { state, action, review, publish } = decision(row, language, paused);
   const pending = !paused && !action && !row.manualCard && !row.aiReview?.verdict &&
     (!row.status || row.status === 'editorial_review');
   const saved = revised ? (en ? 'I saved the revision' : '我改好稿子了') : (en ? 'I saved the draft' : '我把草稿存好了');
-  const reason = row.aiReview?.verdict === 'REJECT' && shortLine(row.aiReview.reasons?.[0], 80);
+  if (!requested && row.aiReview?.verdict === 'REJECT' && !['published', 'reconcile_pending'].includes(row.status)) {
+    return delegateText({ status: 'failed', drafts: [{ ...row, currentVersion: row.currentVersion ?? row.version }] }, language);
+  }
   const update = pending
     ? saved + (en ? '. It’s still under review, so there’s nothing for you to check yet.' : '。稿子还没审完，暂时不用你看。')
-    : state + (en ? '.' : '。') + (reason ? ' ' + reason : '');
+    : state + (en ? '.' : '。');
   const summary = [update, action].filter(Boolean).join(en ? ' ' : '');
-  if (!requested && (row.manualCard || row.aiReview?.verdict === 'REJECT' || row.status === 'reconcile_pending' || row.status === 'published')) {
+  if (!requested && (row.manualCard || row.status === 'reconcile_pending' || row.status === 'published')) {
     return [summary, row.publishedUrl].filter(Boolean).join('\n');
   }
-  const copy = details ? savedCopy(row, language, undefined, true) : [row.title, row.body].filter(Boolean).join('\n');
+  const copy = details ? savedCopy(row, language) : [row.title, row.body].filter(Boolean).join('\n');
   const source = linkMissingFrom(copy, row.sourceUrl) && row.sourceUrl;
   const receipt = linkMissingFrom(copy, row.publishedUrl) && row.publishedUrl !== source && row.publishedUrl;
   const credits = details && row.credits && creditText(row.credits, true, language);
@@ -95,7 +104,7 @@ function handoff(row, language, { paused = false, details = false, revised = fal
     const opening = review ? (en ? 'Here’s my draft.' : '我写了这一版。') : update;
     return [opening, copy, ...postingContext(row, language, Date.now()), source, action, credits].filter(Boolean).join('\n\n');
   }
-  return [summary, copy, source, receipt, credits].filter(Boolean).join('\n\n');
+  return [summary, copy, row.status === 'needs_context' && row.topicReason, source, receipt, credits].filter(Boolean).join('\n\n');
 }
 
 function queueText(rows, offset, paused, language) {
@@ -118,24 +127,14 @@ function queueText(rows, offset, paused, language) {
   return lines.join('\n');
 }
 
-function savedCopy(row, language, number, details = false) {
+function savedCopy(row, language) {
   const en = language === 'en';
   const labels = en ? { manual_reply: 'X reply', bio: 'X bio', article: 'X Article', thread: 'X thread' }
     : { manual_reply: 'X 回复', bio: 'X 简介', article: 'X 文章', thread: 'X 串推' };
-  const label = labels[row.kind];
-  const lines = [number ? `${number}. ${label ?? (en ? 'X post' : 'X 帖子')}` : label, row.title, row.body];
-  if (details && row.alternatives?.length) {
+  const lines = [labels[row.kind], row.title, row.body];
+  if (row.alternatives?.length) {
     lines.push(en ? 'Ranked alternatives' : '其他候选（按推荐顺序）',
       ...row.alternatives.map((text, index) => `${index + 2}. ${text}`));
-  }
-  if (!details) {
-    const { state, action, review, publish } = decision(row, language);
-    if (row.manualCard || row.aiReview?.verdict === 'REJECT' || ['published', 'reconcile_pending'].includes(row.status)) {
-      return [lines[0], state, action, row.publishedUrl].filter(Boolean).join('\n');
-    }
-    if (review || publish) lines.push(...postingContext(row, language, Date.now()));
-    lines.push(action || state);
-    return lines.filter(Boolean).join('\n');
   }
   if (row.notes) lines.push(en ? 'Notes' : '编辑说明', row.notes);
   const image = row.imageBrief;
@@ -162,50 +161,121 @@ function draftStatus(row, language) {
 }
 
 function draft(row, language) {
-  const copy = savedCopy(row, language, undefined, true);
+  const copy = savedCopy(row, language);
   return [draftStatus(row, language), copy, linkMissingFrom(copy, row.sourceUrl) && row.sourceUrl,
     linkMissingFrom(copy, row.publishedUrl) && row.publishedUrl].filter(Boolean).join('\n');
 }
 
+// A failed save can still have a visible draft. Legacy status claims and private
+// execution traces are not evidence of copy. Prefer the worker's public projection.
+export function visibleWork(text) {
+  const worker = readWorkerResult(text);
+  if (worker) return worker;
+  const body = answerText(text);
+  if (!body || /(?:^|\n)\s*(?:runId|draft[ _-]?id|toolCallId|sessionKey|internal summary)\b|\b(?:cmo-run:|rein_cmo_|supplement_already_applied)\b|^(?:推文已存入队列|已写好。?$|(?:draft |post )?(?:saved|published|queued)\b)/i.test(body)) return;
+  return { deliverable: body };
+}
+
+export function delegateEnvelope(result, language = 'zh') {
+  const en = language === 'en';
+  const saved = result.drafts ?? [];
+  const worker = visibleWork(result.summary);
+  const copies = [], blockers = [], next = [], sources = new Set();
+  const steps = [en ? 'I delegated the work to the editorial team.' : '我把任务交给了内容团队。'];
+  let count = 0, pending = false;
+  for (const [index, row] of saved.entries()) {
+    if (row.version !== row.currentVersion) {
+      blockers.push(en ? 'A newer edition exists. Check the current queue.' : '稿件后来有修改，请查看队列里的最新正文。');
+      continue;
+    }
+    const { state, action, publish, review } = decision(row, language);
+    const rejected = row.aiReview?.verdict === 'REJECT';
+    const preview = row.status === 'needs_context';
+    const label = saved.length > 1 ? (index + 1) + '. ' +
+      ({ manual_reply: en ? 'X reply' : 'X 回复', original: en ? 'X post' : 'X 帖子',
+        thread: en ? 'X thread' : 'X 串推', article: en ? 'X Article' : 'X 文章' }[row.kind] ?? row.kind) : '';
+    if (row.sensitive || row.status === 'sensitive_review' || sensitive([row.title, row.body])) {
+      blockers.push(en ? 'Sensitive content withheld for editorial review.' : '这版涉及敏感内容，暂不展示，请勿发布。');
+      continue;
+    }
+    const warning = rejected ? (en ? '[Draft / Review failed. Do not post.]' : '[草稿 / 这版没通过审核，请勿发布]') :
+      preview ? (en ? '[Preview / Do not post]' : '[预览稿 / 请勿直接发布]') :
+      !publish && !review && row.status !== 'published' ? '[' + state + ']' : '';
+    if (rejected) {
+      blockers.push(...(row.aiReview.reasons?.length ? row.aiReview.reasons : [state]));
+      next.push(en ? 'Revise the flagged claims and resubmit for review before posting.' : '请按审核意见核实并修改，再送审。');
+    } else if (preview) {
+      blockers.push(state);
+      next.push(en ? 'Supply the original post URL to verify the target.' : '请补充原帖链接，以便核对发布对象。');
+    } else {
+      if (action) next.push(action);
+      if (['unconfirmed', 'queued'].includes(row.manualCard) ||
+          (row.aiReview?.verdict === 'PASS' && !publish && row.status !== 'published') || ['expired', 'paused', 'reconcile_pending'].includes(row.status)) blockers.push(state);
+      if (row.status === 'editorial_review' && !review && !row.aiReview) pending = true;
+    }
+    if (!row.body) continue;
+    count++;
+    const context = publish || review ? postingContext(row, language, Date.now()) : [row.topicReason];
+    copies.push([[label, warning, row.title, row.body].filter(Boolean).join('\n'), ...context.filter(item => item && !sensitive(item))].filter(Boolean).join('\n\n'));
+    if (row.sourceUrl && !sensitive(row.sourceUrl)) sources.add(row.sourceUrl);
+    if (row.revisedAfterReview) steps.push(en ? 'I revised the draft after the first review.' : '初审退回后，我在原稿上做了修改。');
+    if (!warning && !review) steps.push(state + (en ? '.' : '。'));
+  }
+  const body = copies.join('\n\n');
+  for (const source of sources) if (linkMissingFrom(body, source)) copies.push(source);
+  if (count) steps.push(en ? `I verified ${count} saved draft${count === 1 ? '' : 's'}.` : `我核对了 ${count} 篇已保存的稿件。`);
+  if (result.correctionRunId) steps.push(en ? 'I retried the missing save once.' : '首次未存稿后，我补试了一次。');
+  if (worker && (!saved.length || (worker.outcome && count === saved.length))) {
+    // Workers often repeat the saved copy alongside their advice. Keep the
+    // verified edition once and never echo private editorial notes.
+    const additions = worker.deliverable?.split(/\n{2,}/).filter(part => part.trim() && !body.includes(part.trim()) &&
+      !saved.some(row => row.notes && part.includes(row.notes)) && !sensitive(part)).join('\n\n');
+    if (additions) {
+      const unsaved = !/^\[(?:未存稿|Unsaved draft)/.test(additions) && (result.errorCode === 'draft_not_saved' || result.expectedDrafts && !count);
+      copies.push((unsaved ? (en ? '[Unsaved draft / Do not post]' : '[未存稿 / 请勿直接发布]') + '\n\n' : '') + additions);
+    }
+    steps.push(...(worker.execution_summary ?? []));
+    blockers.push(...(worker.blockers ?? []));
+    if (worker.next_action) next.push(worker.next_action);
+  }
+  const failure = {
+    launch_unconfirmed: en ? 'I could not verify whether the editorial worker started.' : '未能确认编辑任务是否已启动。',
+    followup_unavailable: en ? 'The editor has no confirmed return path. Check progress in this thread before retrying.' : '编辑任务的回传通道尚未确认，请先在本线程核对进度。',
+    model_rate_limited: en ? 'The editorial model hit a usage limit.' : (count ? '编辑模型被限流。' : '编辑模型被限流，没有保存新稿。'),
+    agent_runtime_failed: en ? (count ? 'The editorial worker stopped early.' : 'CMO stopped before saving a new draft.') : '编辑任务意外中断。',
+    correction_unconfirmed: en ? 'I could not confirm the correction started.' : '未能确认补救任务是否已启动。',
+    supplement_unconfirmed: en ? 'The follow-up has no confirmed result.' : '补充资料后的处理结果尚未确认。',
+    draft_not_saved: en ? 'No draft was saved. Please retry the save in this thread.' : '编辑队列里没有这次的草稿，未能确认保存。',
+    draft_batch_incomplete: en ? 'Part of the assignment is unfinished.' : '还有一部分没写完。',
+    stalled_editorial_cutoff: en ? 'Editing stalled. Worker exit is unconfirmed.' : '编辑任务卡住了。我已停止它继续改稿，后台进程是否退出尚未确认。',
+    worker_did_not_settle: en ? 'The worker timed out or stopped without a confirmed result.' : '子任务超时或异常结束，尚未确认最终结果。',
+    supplement_exhausted: en ? 'An editor needs to review the remaining question.' : '补充资料后仍需编辑判断。',
+    supplement_no_draft_change: en ? 'The supplement did not produce a revision.' : '补充资料后仍未完成修改。',
+  }[result.errorCode];
+  if (failure) blockers.push(failure);
+  if (['launch_unconfirmed', 'correction_unconfirmed', 'supplement_unconfirmed', 'followup_unavailable', 'worker_did_not_settle'].includes(result.errorCode))
+    next.push(en ? 'Check progress here before retrying. The worker may still be running.' : '请先在原线程核对进度，后台任务可能还在运行。');
+  if (result.question) {
+    blockers.push(en ? 'More information is needed.' : '仍缺少一项资料。');
+    next.push(result.question);
+  }
+  if (result.status !== 'completed' && !blockers.length) blockers.push(en ? 'Part of the assignment is unfinished.' : '还有一部分没写完。');
+  if (pending) steps.push(en ? 'Review is still pending.' : '稿子还没审完。');
+  if (result.status !== 'completed' && !next.length)
+    next.push(en ? 'Retry the unfinished work in this thread.' : '请在这个线程重试尚未完成的部分。');
+  return taskResult({ deliverable: copies.join('\n\n'), execution_summary: steps, blockers,
+    outcome: result.status !== 'completed' ? 'failed' : worker?.outcome ?? (pending ? 'completed_with_warnings' : 'completed'),
+    next_action: [...new Set(next)].join('\n') }, { language, expected: result.expectedDrafts, fulfilled: count });
+}
+
 export function delegateText(result, language = 'zh') {
   const en = language === 'en';
-  if (result.status === 'needs_input') return result.question;
-  if (result.errorCode === 'supplement_exhausted') return (en ? 'An editor needs to review this question. ' : '补充资料后仍需编辑判断。') + result.question;
-  if (result.errorCode === 'supplement_no_draft_change') return en ? 'The draft still needs an editor after the follow-up.' : '已经补充过一次资料，稿件仍未完成，需要编辑接手。';
-  const saved = result.drafts ?? [];
-  if (saved.length === 1 && saved[0].version === saved[0].currentVersion && result.status === 'completed') {
-    return handoff(saved[0], language);
-  }
-  if (saved.length) {
-    const revised = en ? 'The draft has changed. See the queue for its latest text.' : '稿件后来有修改，请查看队列里的最新正文。';
-    const copies = saved.map((row, index) => row.version === row.currentVersion
-      ? savedCopy(row, language, saved.length > 1 && index + 1) : revised);
-    const outcome = (en ? `I saved ${saved.length} draft${saved.length === 1 ? '' : 's'}.` : `我存好了 ${saved.length} 篇稿子。`) +
-      (result.status === 'completed' ? '' : (en ? ' Part of the assignment is unfinished.' : '还有一部分没写完。'));
-    const combined = copies.join('\n');
-    const sources = new Set(saved.filter(row => !row.manualCard && row.version === row.currentVersion &&
-      linkMissingFrom(combined, row.sourceUrl)).map(row => row.sourceUrl));
-    const extra = saved.some(row => row.notes || row.imageBrief || row.alternatives?.length);
-    return [outcome, ...copies, ...sources, extra && (en ? 'Ask for draft details for notes and alternatives.' : '需要方案、备选或配图说明时，请指定稿件查看详情。')].filter(Boolean).join('\n\n');
-  }
-  if (result.errorCode === 'model_rate_limited') {
-    return en ? 'The CMO model hit a usage limit. No new draft was saved. Please retry after the limit resets.'
-      : 'CMO 使用的模型被限流，本次没有保存新稿。请在额度恢复后重试。';
-  }
-  if (result.errorCode === 'agent_runtime_failed') {
-    return en ? 'CMO stopped before saving a new draft. Please retry in this thread.'
-      : 'CMO 执行失败，本次没有保存新稿。请稍后在这个线程重试。';
-  }
-  if (result.errorCode === 'draft_not_saved') {
-    return en ? 'No draft was saved. To try again, send a writing request in this thread with the topic and intended audience.' : '起草已经结束，编辑队列里没有这次的草稿。需要重写的话，请在这个线程再发一次写稿要求，带上主题和目标读者。';
-  }
-  if (result.errorCode === 'stalled_editorial_cutoff') return '编辑任务卡住了。我已停止它继续改稿。后台进程是否已经退出还没有确认。';
-  if (result.status === 'completed') return result.summary || '编辑工作已结束，本次没有保存新稿。';
-  if (result.status === 'accepted' && result.followup === 'on_settlement') {
+  if (result.status === 'accepted' && result.followup === 'on_settlement')
     return en ? 'I’ve started. I’ll reply here when it’s ready.' : '我已经开始写了，写好就回在这里。';
-  }
-  if (result.status === 'accepted' || result.outcome === 'running') return en ? 'I’ve started working on it.' : '我已经开始写了。';
-  return '本次编辑任务未能确认完成，没有可核实的新稿。';
+  if (result.status === 'accepted' && result.errorCode) return synthesize(delegateEnvelope(result, language), language);
+  if (result.status === 'accepted' || result.outcome === 'running')
+    return en ? 'I’ve started working. A thread follow-up is not confirmed.' : '我已开始处理，尚未确认后续能否回传。';
+  return synthesize(delegateEnvelope(result, language), language);
 }
 
 function sectionLine(section, row) {

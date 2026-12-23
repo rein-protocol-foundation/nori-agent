@@ -73,10 +73,12 @@ function editFields(args, previous, at) {
   const sensitive = args.sensitive ?? previous?.sensitive ?? false;
   requireValue(typeof sensitive === 'boolean', 'invalid_input', 'sensitive must be boolean');
   const copy = draftCopy(args, previous);
-  const sourceUrl = httpsUrl(args.sourceUrl ?? previous?.sourceUrl, 'sourceUrl');
-  if ((previous?.kind ?? args.kind) === 'manual_reply') {
-    requireValue(/^https:\/\/x\.com\/[a-zA-Z0-9_]{1,15}\/status\/[1-9]\d{0,29}\/?$/.test(sourceUrl)
-      && copy.notes?.trim(), 'invalid_input', 'A manual reply needs a canonical X post URL and verified parent context in notes');
+  const manual = (previous?.kind ?? args.kind) === 'manual_reply';
+  const source = args.sourceUrl ?? previous?.sourceUrl;
+  const sourceUrl = manual && source == null ? null : httpsUrl(source, 'sourceUrl');
+  if (manual) {
+    requireValue((!sourceUrl || /^https:\/\/x\.com\/[a-zA-Z0-9_]{1,15}\/status\/[1-9]\d{0,29}\/?$/.test(sourceUrl))
+      && copy.notes?.trim(), 'invalid_input', 'Supply parent author and text in notes. If supplied, sourceUrl must be a canonical X post URL.');
   }
   return {
     ...copy,
@@ -116,6 +118,7 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
   if (lead && (lead.accountId !== settings(db).accountId || lead.authorId === lead.accountId)) return 'lead_not_ready';
   if (draft.kind === 'manual_reply') {
+    if (!draft.sourceUrl) return 'needs_context';
     if (requireApproval && (!reviewed(db, draft, null) || draft.approvedVersion !== draft.version)) return 'editorial_review';
     return settings(db).pauseReason ? 'paused' : 'manual_only';
   }

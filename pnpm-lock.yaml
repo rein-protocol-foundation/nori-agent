@@ -185,6 +185,9 @@ importers:
 
   packages/reply-presentation:
     dependencies:
+      '@rein-protocol/slack-trust':
+        specifier: workspace:*
+        version: link:../slack-trust
       mdast-util-from-markdown:
         specifier: 2.1.0
         version: 2.1.0
@@ -223,6 +226,9 @@ importers:
       '@rein-protocol/querit-client':
         specifier: workspace:*
         version: link:../../packages/querit-client
+      '@rein-protocol/reply-presentation':
+        specifier: workspace:*
+        version: link:../../packages/reply-presentation
       '@rein-protocol/slack-trust':
         specifier: workspace:*
         version: link:../../packages/slack-trust

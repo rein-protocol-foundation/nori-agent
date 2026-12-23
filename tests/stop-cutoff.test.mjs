@@ -748,7 +748,7 @@ test('#330 index.ts wires the stop cutoff ahead of rein-run-stop, in prompt buil
     /api\.on\('before_prompt_build', async \(event, ctx\) => \{\n(\s+\/\/.*\n)+\s+const stopped = ctx\.agentId === config\.channel\.agentId \? await stopCutoff\.beforePromptBuild\(event, ctx\) : undefined;\n\s+if \(stopped\?\.toolsAllow\) return stopped;/,
     /await stopCutoff\.beforeAgentRun\(event, ctx\);\n\s+const admitted = await runtime\.beforeAgentRun\(event, ctx\);/,
     /const stopped = stopCutoff\.beforeToolCall\(ctx\);\n\s+if \(stopped\) return stopped;/,
-    /isAbortRequestText: text => isAbortRequestText\(text\)/, /stopCutoff\.runEnded\(ctx\); \}\);/])
+    /isAbortRequestText: text => isAbortRequestText\(text\)/, /api\.on\('agent_end', async \(event, ctx\) => \{[^}]*stopCutoff\.runEnded\(ctx\);[^}]*await continuation\?\.agentEnd\(event, ctx\);/])
     assert.match(source, pattern);
   assert.equal([...source.matchAll(/api\.on\('reply_payload_sending'/g)].length, 1);
   // The turn's written Slack ID is only noted (sync, never changes or blocks the write).

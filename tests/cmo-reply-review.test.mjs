@@ -77,11 +77,14 @@ test('rejection blocks approval and original rewrites still require owner approv
   const rejected = review(act, draft, undefined, { verdict: 'REJECT', reasons: ['unsourced number'] });
   assert.equal(rejected.approvedVersion, null);
   assert.deepEqual(rejected.aiReview.reasons, ['unsourced number']);
-  assert.match(delegateText({ status: 'completed', drafts: [{ ...rejected, currentVersion: 1 }] }), /这版没通过审核.*unsourced number/);
+  const preview = delegateText({ status: 'completed', drafts: [{ ...rejected, currentVersion: 1 }] });
+  assert.match(preview, /这版没通过审核.*请勿发布[\s\S]*处理经过[\s\S]*unsourced number/);
+  assert.ok(preview.includes(reply.body));
   const sensitive = act('create_draft', { ...reply, body: 'A different take.', sensitive: true }, WORKER);
   const held = review(act, sensitive);
   assert.equal(held.approvedVersion, null);
   assert.equal(held.aiReview.verdict, 'REJECT');
+  assert.ok(!delegateText({ status: 'completed', drafts: [{ ...held, currentVersion: 1 }] }).includes(held.body));
   const original = act('create_draft', { kind: 'original', body: 'An original', sourceUrl: SOURCE, audience: 'a', cta: 'b' }, WORKER);
   const rewritten = review(act, original, 'New original');
   assert.equal(rewritten.approvedVersion, null);
@@ -109,6 +112,14 @@ test('the reviewer rewrites filler and fails closed on changed facts or malforme
   assert.equal(calls, 0);
   const check = () => reviewReply(store, reply, { body: 'parent' }, undefined, deps);
   assert.equal((await check()).finalText, 'Nori kept a token past its task.');
+  const reasons = ['The first claim; needs a source. '.repeat(25) + 'End of evidence.', 'Second', 'Third', 'Fourth'];
+  answer = JSON.stringify({ verdict: 'REJECT', reasons });
+  const result = await check();
+  assert.deepEqual(result.reasons, reasons);
+  const { act } = fixture(t);
+  const draft = act('create_draft', reply, WORKER);
+  review(act, draft, undefined, result);
+  assert.deepEqual(act('delegation_result', { runId: 'fixture' }).drafts[0].aiReview.reasons, reasons);
   for (const finalText of ['Nori failed 3 times.', 'Great point! Nori', '值得注意的是，Nori', 'New name', undefined]) {
     answer = JSON.stringify({ verdict: 'PASS', finalText });
     assert.equal((await check()).verdict, 'REJECT');
@@ -186,4 +197,23 @@ test('isolated plugin can review a post without a repository workspace', async t
   assert.match(prompts[0], /Keep natural copy unchanged/);
   assert.match(prompts[1], /Independently compare/);
   assert.match(prompts[1], /test scope, comparison, conditions or commitments/);
+});
+
+test('pasted partner text supports review and preview, but only a linked, re-reviewed reply is approvable', t => {
+  const { act } = fixture(t);
+  const args = { kind: 'manual_reply', body: 'Thanks for sharing our integration.',
+    notes: 'Example says Rein added its search engine.', audience: 'builders', cta: 'none',
+    topicReason: '先在原帖回复，让对方的读者看到具体用法。' };
+  assert.throws(() => act('create_draft', { ...args, notes: null }, WORKER), { code: 'invalid_input' });
+  assert.throws(() => act('create_draft', { ...args, kind: 'original' }, WORKER), { code: 'invalid_input' });
+  const preview = review(act, act('create_draft', args, WORKER));
+  assert.equal(preview.status, 'needs_context');
+  assert.equal(preview.approvedVersion, null);
+  const ref = { draftId: preview.id, expectedVersion: preview.version, reason: 'Add parent' };
+  assert.throws(() => act('approve_draft', ref), { code: 'needs_context' });
+  const text = delegateText({ status: 'completed', ...act('delegation_result', { runId: 'fixture' }) });
+  for (const line of [args.body, args.topicReason, '原帖链接']) assert.ok(text.includes(line), text);
+  const linked = act('update_draft', { ...ref, sourceUrl: 'https://x.com/example/status/42' }, WORKER);
+  assert.equal(linked.aiReview, null);
+  assert.equal(review(act, linked).status, 'manual_only');
 });

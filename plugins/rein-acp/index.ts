@@ -227,8 +227,15 @@ export default definePluginEntry({
         const extra = await continuation?.beforeToolCall(base?.params ? { ...event, params: base.params } : event, ctx);
         return extra ?? base;
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 6 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-      // runtime.agentEnd may return a thread-notice promise; it handles its own errors.
-      api.on('agent_end', (event, ctx) => { cronReplies?.agentEnd(event, ctx); runtime.agentEnd(event, ctx); continuation?.agentEnd(event, ctx); steered.runEnded(ctx); stopCutoff.runEnded(ctx); });
+      api.on('agent_end', async (event, ctx) => {
+        cronReplies?.agentEnd(event, ctx);
+        steered.runEnded(ctx);
+        stopCutoff.runEnded(ctx);
+        // Give the managed sender first custody of an interrupted review.
+        // A separate development notice would otherwise repeat its PR links.
+        await continuation?.agentEnd(event, ctx);
+        runtime.agentEnd(event, ctx);
+      });
       return;
     }
     assertAcpRuntimeConfig(config, api.config);

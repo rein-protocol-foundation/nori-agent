@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+Delegated results · December 23, 2026 (PST) · Codex. Local targeted tests with the released OpenClaw 2026.11.13 SDK and synthetic data passed 793 checks with zero failures and 27 platform or backend skips. Cases include missing URL, unsaved and rejected copy, long reasons, worker or Main failure, deadlines, exhausted retries, revised scope, account mismatch and multi-page acknowledgement recovery. Two additional Feishu source-policy fixtures need the absent vendor checkout. Native transport rendering and live channel delivery remain unverified. [Scope and limitations](../reference/delegated-results.md).
+
+CMO partner replies · December 23, 2026 (PST) · Codex. Synthetic tests cover pasted parent previews without approval, attaching a URL and re-review, one same-edition correction after a supplement, rejected work, sensitive holds, and a paired handoff including a separate card. 184 passed, one Linux UID test skipped. Model selection of the two-draft workflow and real thread delivery remain unverified.
+
 NORI-AI-NEWS · December 22, 2026 (PST) · Codex. Fixed the date and receipt handling exercised by the morning run. All 80 Python and 25 targeted Node tests passed, including real bilingual rendering, synthetic three-channel receipts, repeated delivery, uncertain intents, stale drafts and a plugin-to-worker status call. Live delivery remains untested.
 
 R28 / Lark quotes · December 23, 2026 (PST) · Codex. A quoted short answer started a new topic without a provider thread ID. The original message ID survived in the native session key. A read-only lookup confirmed a same-room, same-sender root. All 44 focused tests and scaffold checks passed, including interleaved topics, unavailable and deleted messages, tool restrictions and account isolation. Pending CI and live retest.

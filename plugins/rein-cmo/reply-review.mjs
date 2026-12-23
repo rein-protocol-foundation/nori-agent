@@ -99,7 +99,7 @@ async function callReviewer(store, model, instructions, evidence, signal, deps) 
   try { parsed = JSON.parse(output); } catch { parsed = null; }
   requireValue(['PASS', 'REJECT'].includes(parsed?.verdict), 'reply_review_unavailable');
   const reasons = (Array.isArray(parsed.reasons) ? parsed.reasons : [])
-    .filter(reason => typeof reason === 'string' && reason.trim()).slice(0, 3).map(reason => reason.trim().slice(0, 200));
+    .filter(reason => typeof reason === 'string' && reason.trim()).map(reason => reason.trim());
   if (parsed.verdict === 'REJECT') return { verdict: 'REJECT', reasons: reasons.length ? reasons : ['review rejected'], model };
   return { verdict: 'PASS', finalText: parsed.finalText, reasons, model };
 }
@@ -107,7 +107,7 @@ async function callReviewer(store, model, instructions, evidence, signal, deps) 
 export function recordReplyReview(db, draft, review, at) {
   const actor = review.model === 'rules' ? 'rules' : reviewerId(review.model);
   const reason = (review.verdict === 'PASS' ? 'AI review passed' : 'AI review rejected') +
-    (review.reasons.length ? ': ' + review.reasons.join('; ') : '');
+    (review.reasons.length ? ': ' + JSON.stringify(review.reasons) : '');
   audit(db, review.verdict === 'PASS' ? PASS : REJECT, actor, at, reason, draft.id, draft.version);
   return { actor, reason };
 }
@@ -116,6 +116,11 @@ export function replyReview(db, draftId, version) {
   const row = db.prepare(`SELECT action, actor, reason FROM audit WHERE target = ? AND version = ?
     AND action IN (?, ?) ORDER BY sequence DESC LIMIT 1`).get(draftId, version, PASS, REJECT);
   if (!row) return null;
-  const reasons = row.reason.includes(': ') ? row.reason.slice(row.reason.indexOf(': ') + 2).split('; ') : [];
+  const text = row.reason.includes(': ') ? row.reason.slice(row.reason.indexOf(': ') + 2) : '';
+  let reasons = text ? text.split('; ') : [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) reasons = parsed;
+  } catch { /* older records used semicolons */ }
   return { verdict: row.action === PASS ? 'PASS' : 'REJECT', reviewer: row.actor, reasons };
 }

@@ -53,7 +53,7 @@ export function confirmReply(dbPath, runId, messageId) {
 }
 
 export function saveReturnSummary(dbPath, runId, summary) {
-  if (!summary) return;
+  if (summary === undefined) return;
   withStore(dbPath, false, db => db.prepare('UPDATE thread_returns SET summary = ? WHERE runId = ?')
     .run(summary, runId));
 }

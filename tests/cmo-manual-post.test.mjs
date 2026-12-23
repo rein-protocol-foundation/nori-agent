@@ -56,7 +56,8 @@ test('reviewed original skips the command, attaches saved pixels, records only t
   assert.equal(await inbound('approve abcdef123456'), undefined);
   const result = delegateText({ ...act('delegation_result', { runId: 'fixture' }), status: 'completed' });
   assert.match(result, /还没发到频道里/);
-  assert.doesNotMatch(result, /approve|批准|Try a smaller scope/);
+  assert.doesNotMatch(result, /approve|批准/);
+  assert.ok(result.includes(post.body), 'the requesting thread retains copy even while the card is pending');
   await Promise.all([cards().deliver(), cards().deliver()]);
   assert.deepEqual(calls.map(x => x[0]), ['chat.postMessage', 'files.getUploadURLExternal', 'upload', 'files.completeUploadExternal', 'chat.update']);
   assert.equal(calls[3][1].thread_ts, '123.456');

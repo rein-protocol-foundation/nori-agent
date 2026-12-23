@@ -1,3 +1,4 @@
+import { parentContract } from '@rein-protocol/reply-presentation/task-result';
 import { validateDevelopmentTurns } from './development-turns.mjs';
 import { isAbsolute } from 'node:path';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
@@ -173,7 +174,7 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
     beforePromptBuild(_event, ctx) {
       if (!selected(ctx)) return;
       return { toolsAllow: human(ctx) ? ACP_HOST_TOOLS : [], prependContext:
-        `${AUTHORIZATION_REFUSAL_RULE} You coordinate trusted Slack ACP coding tasks. Use sessions_spawn with runtime="acp", agentId="${config.harnessAgentId}", mode="run", thread=false, streamTo="parent". ` +
+        `${AUTHORIZATION_REFUSAL_RULE} ${parentContract} You coordinate trusted Slack ACP coding tasks. Use sessions_spawn with runtime="acp", agentId="${config.harnessAgentId}", mode="run", thread=false, streamTo="parent". ` +
         'After admission report the goal and accepted/queued status in the requester’s language. Keep the task ID for controls and provide it on request; do not call it completed. Report incoming child progress and the terminal result in the originating Slack thread. ' +
         'Use subagents action=list for current status, wait when requested, and cancel only when requested. Distinguish queued, running, succeeded, failed, timed out and cancelled using actual task evidence. ' +
         'A blocked or unavailable harness is a failure, never success. Delegate all file and shell work to ACP: local coding tools are declared for ACP capability inheritance but calls from this controller are blocked. ' +

@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { nativeResult, readWorkerResult, synthesize, taskResult } from '../packages/reply-presentation/task-result.mjs';
+import { createDelegatedReplies } from '../plugins/rein-reply-presentation/delegated-replies.mjs';
+import presentation from '../plugins/rein-reply-presentation/index.mjs';
+
+const copy = 'A useful draft. '.repeat(1000) + 'Last line.';
+const reason = 'Verify the full attribution. '.repeat(45) + 'Final reason.';
+const partial = { outcome: 'blocked_with_partial_output', deliverable: copy, execution_summary: ['I checked the source.', 'The review failed.'],
+  blockers: [reason, 'The source URL is missing.'], next_action: 'Provide the original link.' };
+
+test('worker JSON is projected, never trusted to authorize an action or establish delivery', () => {
+  const raw = JSON.stringify({ ...partial, publish: true, rawTrace: 'private', outcome: 'completed' });
+  assert.deepEqual(Object.keys(readWorkerResult(raw)), Object.keys(partial));
+  const result = nativeResult({ status: 'succeeded', terminalSummary: raw }, 'en');
+  const text = synthesize(result, 'en');
+  assert.equal(result.outcome, partial.outcome);
+  assert.equal(result.deliverable, copy);
+  assert.deepEqual(result.blockers, partial.blockers);
+  assert.ok(text.startsWith(copy) && text.indexOf('Process ·') < text.indexOf(reason) && text.endsWith(partial.next_action));
+  assert.doesNotMatch(text, /private|publish|rawTrace/);
+  for (const outcome of ['success', 'rejected', 'failed']) {
+    assert.equal(taskResult({ outcome, deliverable: copy }).outcome, 'blocked_with_partial_output');
+  }
+  for (const options of [{ expected: 2, fulfilled: 1 }, { missing: ['missing advice'] }, { requireDelivery: true, delivery: 'attempted' }]) {
+    assert.equal(taskResult({ outcome: 'completed', deliverable: copy }, options).outcome, 'blocked_with_partial_output');
+  }
+});
+
+test('empty, malformed, diagnostic, status and credential-only responses cannot pass the gate', () => {
+  for (const raw of ['', 'NO_REPLY', 'REJECT', 'done.', 'Here are the results.', 'Error: private stack',
+    'rein_tool_failed', '{"outcome":"completed","deliverable":', 'password=synthetic_123456']) {
+    const result = nativeResult({ status: 'succeeded', terminalSummary: raw });
+    assert.equal(result.outcome, 'failed', raw);
+    assert.ok(result.next_action && result.blockers.length);
+    assert.doesNotMatch(synthesize(result), /stack|password|rein_tool|NO_REPLY|REJECT|"outcome"/);
+  }
+  for (const status of ['failed', 'timed_out', 'cancelled']) {
+    const result = nativeResult({ status, progressSummary: 'I checked two records.', error: '/private/path',
+      terminalSummary: copy + '\nError: private stack\npassword=synthetic_123456\nRemaining notes.' }, 'en');
+    assert.equal(result.outcome, 'blocked_with_partial_output');
+    assert.equal(result.deliverable, copy + '\nRemaining notes.');
+    assert.match(synthesize(result), /two records/);
+    assert.doesNotMatch(synthesize(result), /stack|private|password|synthetic/);
+  }
+  const trusted = taskResult({ ...partial, execution_summary: ['1', '2', '3', '4', '5', '6'] });
+  assert.deepEqual(trusted.execution_summary, ['1', '2', '3', '6']);
+});
+
+function fixture(channel = 'slack', { early = false, absent = false, noSpawn = false, throws = false } = {}) {
+  const calls = [], timers = [], logs = [];
+  const owner = { agentId: 'main', sessionId: 'one', sessionKey: 'agent:main:' + channel + ':group:room',
+    accountId: 'test', channel, runId: 'parent' };
+  const child = 'agent:research:subagent:child';
+  const route = { channel, to: 'channel:room', threadId: '12.6', accountId: 'test' };
+  const system = { captureSessionEventTarget: async () => 'generation',
+    enqueueSessionEvent(message, opts) {
+      calls.push({ message, opts });
+      return { settled: new Promise(resolve => { calls.at(-1).resolve = resolve; }) };
+    } };
+  const subagent = { async waitForRun() {
+    if (throws) throw Error('private transport error');
+    return { status: 'timeout', runId: 'work', endedAt: 1, terminalReply: { disposition: 'visible', text: JSON.stringify(partial) } };
+  } };
+  const hooks = createDelegatedReplies({ system, subagent, logger: { info: s => logs.push(s) },
+    schedule(fn, ms) { const timer = { fn, ms }; timers.push(timer); return timer; } });
+  const tick = ms => Promise.all(timers.filter(t => t.ms === ms && !t.ran).map(t => { t.ran = true; return t.fn(); }));
+  const end = () => hooks.subagentEnded({ runId: 'work', targetSessionKey: child, outcome: 'timeout' }, { requesterSessionKey: owner.sessionKey });
+  async function start() {
+    if (!noSpawn) hooks.subagentSpawned({ runId: 'work', mode: 'run', childSessionKey: child, requester: route }, { requesterSessionKey: owner.sessionKey });
+    if (early) await end();
+    await hooks.afterToolCall({ toolName: 'sessions_spawn', params: { task: 'Check the sources' },
+      result: { details: { status: 'accepted', runId: 'work', childSessionKey: child } } },
+    { ...owner, trigger: 'user', requester: { ...route, senderId: 'member' } });
+    if (!early && !absent) await end();
+  }
+  const announce = { ...owner, inputProvenance: { kind: 'inter_session', sourceTool: 'subagent_announce', sourceSessionKey: child } };
+  const send = { ...owner, channelId: channel, conversationId: 'room:thread:12.6' };
+  const event = { kind: 'final', payload: { text: 'Error: private transport error', isError: true } };
+  return { hooks, start, owner, announce, send, event, calls, tick, logs, route, system, subagent };
+}
+
+for (const channel of ['slack', 'discord', 'feishu', 'lark']) {
+  test(channel + ' joins out-of-order settlement, requests a single revision, and confirms only a matching receipt', async () => {
+    const { hooks, start, announce, send, event, calls, tick, logs, route } = fixture(channel, { early: true });
+    await start();
+    assert.doesNotMatch(hooks.beforePromptBuild({}, { ...announce, sessionId: 'other' }).prependContext, /Last line/);
+    assert.match(hooks.beforePromptBuild({}, announce).prependContext, /Last line/);
+    assert.equal(hooks.beforeAgentFinalize({ lastAssistantMessage: 'NO_REPLY' }, announce).retry.maxAttempts, 1);
+    assert.equal(hooks.beforeAgentFinalize({ lastAssistantMessage: 'REJECT' }, announce), undefined);
+    assert.equal(hooks.replyPayloadSending(event, { ...send, runId: 'foreign' }), undefined);
+    assert.ok(hooks.replyPayloadSending(event, { ...send, conversationId: 'room:thread:99' }).cancel);
+    const { payload } = hooks.replyPayloadSending(event, send);
+    assert.ok(payload.text.startsWith(copy) && payload.text.includes(reason) && payload.text.includes('timed out'));
+    assert.doesNotMatch(payload.text, /private|Error:/);
+    assert.equal(payload.isError, false);
+    const receipt = { to: route.to, success: true, content: payload.text, messageId: 'sent' };
+    hooks.messageSent({ ...receipt, content: 'different' }, send);
+    hooks.messageSent(receipt, { ...send, accountId: 'other' });
+    assert.match(logs.at(-1), /attempted/);
+    hooks.messageSent(receipt, send);
+    assert.match(logs.at(-1), /=confirmed/);
+    await tick(60000); await tick(1800000);
+    assert.equal(calls.length, 0);
+    hooks.dispose();
+  });
+}
+
+test('watchdog forces one scoped report after timeout, transport failure, or missing terminal event', async () => {
+  for (const options of [{}, { throws: true }, { absent: true }]) {
+    const { hooks, start, route, send, owner, tick, calls, event, logs } = fixture('slack', options);
+    await start();
+    const waiting = tick(options.absent ? 1800000 : 60000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 1);
+    const { opts, message, resolve } = calls[0];
+    assert.deepEqual(opts.deliveryContext, route);
+    assert.equal(opts.expectedTarget, 'generation');
+    assert.doesNotMatch(message, /Last line|private/);
+    const wake = { ...owner, inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } };
+    assert.equal(hooks.beforePromptBuild({ prompt: message }, { ...wake, sessionId: 'new' }), undefined);
+    assert.deepEqual(hooks.beforePromptBuild({ prompt: message }, wake).toolsAllow, []);
+    const { payload } = hooks.replyPayloadSending(event, send);
+    assert.match(payload.text, /Process · [\s\S]*timed out[\s\S]*Next · /);
+    assert.doesNotMatch(payload.text, /private/);
+    if (!options.throws && !options.absent) assert.ok(payload.text.startsWith(copy));
+    resolve({ status: 'completed', delivered: false });
+    await waiting; await tick(1800000);
+    assert.match(logs.at(-1), /=unconfirmed/);
+    assert.equal(calls.length, 1);
+    assert.equal(hooks.replyPayloadSending(event, send).cancel, true);
+    hooks.dispose();
+  }
+});
+
+test('ambiguous send stays unconfirmed and a missing route cannot borrow a destination', async () => {
+  for (const noSpawn of [true, false]) {
+    const { hooks, start, announce, send, tick, calls, event, logs } = fixture('slack', { noSpawn });
+    await start();
+    hooks.beforePromptBuild({}, announce);
+    const output = hooks.replyPayloadSending(event, send);
+    if (noSpawn) assert.equal(output.cancel, true);
+    await tick(60000); await tick(1800000);
+    assert.match(logs.at(-1), noSpawn ? /route_unavailable/ : /unconfirmed/);
+    assert.equal(calls.length, 0);
+    hooks.dispose();
+  }
+});
+
+test('real presentation registration adds the worker contract without enabling transcript access', () => {
+  const registered = new Map();
+  const { system, subagent } = fixture();
+  presentation.register({ config: { channels: { slack: {} } }, runtime: { system, subagent },
+    on(name, fn) { registered.set(name, fn); } });
+  for (const name of ['subagent_spawned', 'subagent_ended', 'before_agent_finalize', 'after_tool_call', 'message_sent'])
+    assert.ok(registered.has(name));
+  const prompt = registered.get('before_prompt_build')({}, { runId: 'child', sessionKey: 'agent:a:subagent:run' });
+  assert.match(prompt.prependContext, /deliverable.*execution_summary.*blockers.*next_action/);
+  registered.get('gateway_stop')();
+});
+
+test('a rejected launch is addressed in the original active turn without exposing raw plugin errors', async () => {
+  const { hooks, owner, send, event, calls, tick } = fixture();
+  const ctx = { ...owner, trigger: 'user', requester: { accountId: 'test', channel: 'slack', senderId: 'member' } };
+  hooks.beforePromptBuild({ currentUserMessage: '请核实合作方并写两篇稿' }, ctx);
+  await hooks.afterToolCall({ toolName: 'sessions_spawn', params: { task: 'Find the company' }, error: 'unexpected private launch error' }, ctx);
+  const result = hooks.replyPayloadSending(event, send);
+  assert.match(result.payload.text, /处理经过[\s\S]*未能确认子任务[\s\S]*下一步/);
+  assert.doesNotMatch(result.payload.text, /private/);
+  await tick(1800000);
+  assert.deepEqual(calls, []);
+  hooks.dispose();
+});
+
+test('an independent review beats successful execution and keeps every safe reason and the preview', () => {
+  const result = nativeResult({ status: 'succeeded', terminalSummary: copy, review: { verdict: 'REJECT', reasons: partial.blockers } });
+  assert.equal(result.outcome, 'blocked_with_partial_output');
+  assert.deepEqual(result.blockers, partial.blockers);
+  assert.match(result.deliverable, /^\[草稿 .*请勿直接发布\]/);
+  assert.ok(result.deliverable.endsWith(copy));
+  const legacy = nativeResult({ status: 'succeeded', terminalSummary: 'REJECT: ' + reason });
+  assert.equal(legacy.outcome, 'failed');
+  assert.ok(legacy.blockers.includes(reason));
+  const invalid = nativeResult({ status: 'succeeded', terminalSummary: JSON.stringify({
+    outcome: 'success', deliverable: copy, blockers: reason, debug: 'untrusted private transcript' }) });
+  assert.equal(invalid.outcome, 'blocked_with_partial_output');
+  assert.equal(invalid.deliverable, copy);
+  assert.deepEqual(invalid.blockers, [reason]);
+});
+
+test('a channel receipt alone cannot confirm a threaded report, while a matched thread attempt can', async () => {
+  for (const verified of [true, false]) {
+    const { hooks, start, announce, send, event, logs, route } = fixture();
+    await start();
+    hooks.beforePromptBuild({}, announce);
+    const ctx = { ...send, conversationId: 'room' };
+    const { payload } = hooks.replyPayloadSending(event, ctx);
+    const receipt = { to: route.to, success: true, content: payload.text, messageId: 'sent' };
+    if (verified) hooks.messageSending({ ...receipt, threadId: route.threadId }, ctx);
+    hooks.messageSent(receipt, ctx);
+    assert.match(logs.at(-1), verified ? /=confirmed/ : /=unconfirmed/);
+    hooks.dispose();
+  }
+});
+
+test('a mixed legacy reply and classified runtime failure preserve the body but hide internal paths', () => {
+  const result = nativeResult({ status: 'succeeded', terminalSummary: 'REJECT: ' + reason + '\n\n' + copy });
+  assert.equal(result.outcome, 'blocked_with_partial_output');
+  assert.ok(result.deliverable.endsWith(copy));
+  assert.deepEqual(result.blockers, [reason]);
+  assert.doesNotMatch(synthesize(result), /REJECT/);
+  const failed = nativeResult({ status: 'failed', terminalSummary: copy, error: 'EACCES /private/file retries exhausted' }, 'en');
+  assert.match(synthesize(failed, 'en'), /permission[\s\S]*retry limit/);
+  assert.doesNotMatch(synthesize(failed, 'en'), /EACCES|private/);
+});

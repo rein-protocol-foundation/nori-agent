@@ -1,3 +1,4 @@
+import { review } from './cmo-review-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,14 +14,14 @@ const question = '修复记录的公开链接是什么？';
 const draft = { kind: 'original', body: 'Draft based on known evidence.', sourceUrl: 'https://public.example.invalid/initial',
   audience: 'Developers', cta: 'Try the example.' };
 const noop = () => {};
-function fixture(t, worker) {
+function fixture(t, worker, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cmo-input-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = { dbPath: join(dir, 'editorial.sqlite'), slackMemberChannels: [scope] };
   const launches = [];
   const access = { sandbox: true };
   const runtime = createEditorialRuntime({ currentConfig: () => config, runAction, warn: noop,
-    authorizeSlack: () => true, memberWorkerSandboxed: () => access.sandbox,
+    ...options, authorizeSlack: () => true, memberWorkerSandboxed: () => access.sandbox,
     subagent: { waitForRun: async () => ({ status: 'ok', endedAt: Date.now() }) } });
   async function member(runId, senderId = 'UTESTCMO', threadId = '1000.101') {
     const ctx = { agentId: 'main', runId, sessionId: 'sdk-session-' + threadId,
@@ -190,4 +191,124 @@ test('a thread and a long Article each count once and reach Main in full', async
   const reply = delegateText(result, 'en');
   assert.ok(reply.includes('1. X thread\n' + posts.join('\n\n')));
   assert.ok(reply.includes('2. X Article\n' + title + '\n' + body));
+});
+
+test('a rejected supplement can revise its own draft once and returns work even when review still fails', async t => {
+  const reasons = ['Check who supplied the component and who implemented the integration before thanking the contributor.', 'Remove unsupported claims.'];
+  const f = fixture(t, (edit, attempt) => {
+    if (attempt === 1) return edit('needs_input', { question });
+    const reject = row => review((...args) => runAction(f.dbPath, ...args), row, undefined, { verdict: 'REJECT', reasons });
+    const saved = reject(edit('create_draft', { ...draft, kind: 'manual_reply', notes: 'Private evidence',
+      sourceUrl: 'https://x.com/example/status/42' }));
+    const change = { draftId: saved.id, expectedVersion: 1, body: 'Thanks for sharing our work.', reason: 'Fix attribution' };
+    const revised = reject(edit('update_draft', change));
+    assert.throws(() => edit('update_draft', { ...change, expectedVersion: revised.version }), { code: 'supplement_already_applied' });
+  });
+  await f.ask(await f.member('first'), 1);
+  const outcome = await f.answer(await f.member('supplement'));
+  assert.equal(outcome.errorCode, 'draft_review_rejected');
+  const text = delegateText(outcome);
+  for (const line of [...reasons, '原稿上做了修改', 'Thanks for sharing our work.', '请勿发布']) assert.ok(text.includes(line), text);
+  assert.doesNotMatch(text, /Private evidence|手动发布/);
+});
+
+test('paired partner handoff includes copy and advice even with a separate original card', () => {
+  const row = { version: 2, currentVersion: 2, aiReview: { verdict: 'PASS' }, notes: 'Private evidence' };
+  const drafts = [{ ...row, kind: 'manual_reply', status: 'needs_context', body: 'A direct reply.', topicReason: 'Reply first.' },
+    { ...row, kind: 'original', status: 'editorial_review', manualCard: 'sent', body: 'An independent post.', topicReason: 'Share a demo.' }];
+  for (const result of [{ status: 'completed' }, { status: 'needs_input', question },
+    { status: 'failed', errorCode: 'supplement_exhausted', question }]) {
+    const text = delegateText({ ...result, drafts });
+    for (const d of drafts) for (const value of [d.body, d.topicReason]) assert.equal(text.split(value).length, 2, text);
+    if (result.question) assert.ok(text.includes(question));
+    assert.doesNotMatch(text, /Private evidence/);
+  }
+});
+
+test('reviewed collaboration returns the corrected pair, advice and review progress in the same assignment', async t => {
+  const f = fixture(t, (edit, attempt, req) => {
+    assert.match(req.message, /manual_reply then original/);
+    const act = (...args) => runAction(f.dbPath, ...args);
+    const reply = edit('create_draft', { ...draft, kind: 'manual_reply', sourceUrl: undefined,
+      body: 'We built it together.', notes: 'Example thanked Rein for adding search.', topicReason: '先回复原帖。' });
+    review(act, reply, undefined, { verdict: 'REJECT', reasons: ['Unsupported joint work.'] });
+    review(act, edit('update_draft', { draftId: reply.id, expectedVersion: 1, reason: 'Correct attribution',
+      body: 'Thanks for sharing how we added search.' }));
+    review(act, edit('create_draft', { ...draft, body: 'We added search to our agent.', topicReason: '附一个使用示例。' }));
+  });
+  const result = await f.ask(await f.member('pair'), 2);
+  assert.equal(result.outcome, 'blocked_with_partial_output');
+  assert.match(result.next_action, /原帖链接/);
+  assert.equal(result.drafts.length, 2);
+  const text = delegateText(result);
+  for (const part of ['原稿上做了修改', 'Thanks for sharing', 'We added search', '先回复原帖', '附一个使用示例']) assert.ok(text.includes(part), text);
+  assert.doesNotMatch(text, /built it together|Example thanked|Unsupported joint work/);
+});
+
+test('lost launch acknowledgement preserves a partial save and does not resubmit the task', async t => {
+  const f = fixture(t, edit => {
+    edit('create_draft', draft);
+    throw Error('private launch diagnostics');
+  });
+  const result = await f.ask(await f.member('partial'), 2);
+  assert.equal(result.outcome, 'blocked_with_partial_output');
+  assert.equal(f.launches.length, 1);
+  assert.ok(result.deliverable.includes(draft.body));
+  assert.match(result.blockers.join(' '), /启动.*2 项/);
+  assert.doesNotMatch(delegateText(result), /private launch/);
+});
+
+test('an interrupted Main turn with no dispatch returns saved work once to the original owner', async t => {
+  const wakes = [];
+  const f = fixture(t, edit => edit('create_draft', draft), { system: {
+    captureSessionEventTarget: async () => 'pinned-target',
+    enqueueSessionEvent(message, options) {
+      const answer = f.runtime.returnPrompt({ currentUserMessage: message }, { ...ctx, runId: 'recovery',
+        inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } });
+      wakes.push({ options, answer });
+      return { settled: Promise.resolve({ status: 'completed', delivered: true }) };
+    },
+  } });
+  const ctx = await f.member('missing-final');
+  ctx.deliveryContext = { channel: 'slack', accountId: 'default', to: 'channel:' + scope.channelId, threadId: '1000.101' };
+  const result = await f.ask(ctx);
+  f.runtime.rememberMemberReply(ctx, lang => delegateText(result, lang), 'en', result.drafts, ctx);
+  const event = { runId: ctx.runId, lastAssistantMessage: 'NO_REPLY' };
+  assert.equal(f.runtime.beforeAgentFinalize(event, ctx).action, 'revise');
+  assert.equal(f.runtime.beforeAgentFinalize(event, ctx), undefined);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const end = { stream: 'lifecycle', runId: ctx.runId, sessionKey: ctx.sessionKey, agentId: ctx.agentId,
+    data: { phase: 'error', executionSettled: true } };
+  f.runtime.executionSettled(end);
+  f.runtime.executionSettled(end);
+  t.mock.timers.tick(60001);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0].options.expectedTarget, 'pinned-target');
+  assert.equal(wakes[0].options.deliveryContext.threadId, '1000.101');
+  assert.ok(wakes[0].answer.prependContext.includes(draft.body));
+});
+
+test('a failed save and a successful sibling save return both drafts, the question and the worker findings', async t => {
+  const preview = 'Unstored reply with a complete ending.';
+  const f = fixture(t, (edit, attempt, req) => {
+    const ctx = { runId: req.idempotencyKey, sessionKey: req.sessionKey, agentId: 'cmo-nori' };
+    f.runtime.rememberPreview(ctx, { kind: 'manual_reply', body: preview });
+    edit('create_draft', draft);
+    f.runtime.rememberPreview(ctx, undefined, 'original');
+    edit('needs_input', { question });
+    const report = { outcome: 'blocked_with_partial_output', deliverable: 'A verified company finding.',
+      execution_summary: ['I checked the company profile.'], blockers: ['The project URL is missing.'], next_action: question };
+    f.runtime.llmOutput({ runId: ctx.runId, lastAssistant: { stopReason: 'stop',
+      content: [{ type: 'text', text: JSON.stringify(report) }] } }, ctx);
+  });
+  const result = await f.ask(await f.member('partial-save'), 2);
+  assert.equal(result.status, 'needs_input');
+  assert.equal(result.outcome, 'blocked_with_partial_output');
+  assert.match(result.deliverable, /未存稿/);
+  for (const item of [preview, draft.body, 'A verified company finding.']) assert.ok(result.deliverable.includes(item));
+  assert.ok(result.blockers.includes('The project URL is missing.'));
+  assert.ok(result.next_action.includes(question));
+  const rendered = delegateText(result);
+  assert.match(rendered, /Unstored reply[\s\S]*处理经过[\s\S]*未完成[\s\S]*下一步/);
 });

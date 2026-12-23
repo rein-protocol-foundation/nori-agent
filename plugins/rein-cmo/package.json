@@ -4,6 +4,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@rein-protocol/reply-presentation": "workspace:*",
     "@rein-protocol/querit-client": "workspace:*",
     "@rein-protocol/slack-trust": "workspace:*",
     "twitter-text": "3.1.0"
