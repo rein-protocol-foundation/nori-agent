@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+R28 · December 23, 2026 (PST) · Codex. Video research uses an independent host ledger, separate from X growth. Native cron evidence is scoped to the video and weekly review jobs. Scaffold, 182 CMO tests and systemd verification passed. One Linux UID skip. After CI, back up and update the video and publishing reminder jobs in place, install timer and verify first digest. No live episode tested.
+
 R28 · December 23, 2026 (PST) · Codex. Switched the isolated growth unit to a systemd credential and one fixed API Direct GET. Added safe diagnostics and updated the independent alert. Scaffold, five collector, 18 monitor and 180 CMO checks passed. One Linux UID test skipped locally. Pending CI, email activation, key installation, host switch and sample verification.
 
 Group broadcasts · December 23, 2026 (PST) · Codex. Suppress Slack everyone/channel and Lark all-member replies before model dispatch. Native Slack acknowledgement can precede the hook. The frozen install succeeded online after an offline metadata miss. Scaffold and 38 local tests passed. Native dispatch requires the missing upstream dependencies and runs in CI. CI passed 2,578 tests, skipped 33 and failed one stale Slack ownership assertion. Reproduced the assertion in isolation without the SDK and verified the exact handler list after adding the Lark guard. Pending CI rerun, merge and OCI checks. No live broadcasts. Revert the change to restore previous dispatch.
