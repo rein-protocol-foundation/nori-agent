@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Delegated results · PR #519 · December 23, 2026 (PST) · Codex. Addressed interrupted development notices and same-kind batch preview loss. Standalone regression checks passed. Next verify the new head in native CI and test provider receipts in an authorized thread.
+
 Delegated results · December 23, 2026 (PST) · Codex. Added bounded native restart recovery and partner deliverable checks. Local contracts passed. Next verify source-based CI and authorized thread delivery. See the [audit](../reference/delegated-results.md).
 
 Delegated results · December 23, 2026 (PST) · Codex. Local implementation and synthetic contract checks passed for shared synthesis, CMO, ACP and native return hooks. See the [audit and acceptance plan](../reference/delegated-results.md). Pending pinned-source CI, authorized channel acceptance and assessment of restart recovery for ordinary native jobs.

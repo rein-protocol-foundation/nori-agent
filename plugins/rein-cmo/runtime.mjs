@@ -579,10 +579,14 @@ export function createEditorialRuntime({
               const live = runs.get(activeId);
               const completed = terminal.status === 'succeeded' && !terminal.terminalOutcome &&
                 (evidence.input?.askingRunId === activeId || evidence.drafts?.length > 0 || live?.editorialActionCompleted === true || live?.videoResult === true);
-              const settled = runAction(config.dbPath, 'finish_run', { runId: activeId, outcome: completed ? 'success' : 'failed',
+              // A terminal answer recovered after restart can add findings to
+              // previews checkpointed before the worker stopped.
+              const preview = live ? live.child?.preview : evidence.threadReturn?.summary;
+              runAction(config.dbPath, 'finish_run', { runId: activeId, outcome: completed ? 'success' : 'failed',
                 ...(completed ? {} : { errorCode: terminal.status === 'succeeded' ? 'editorial_tool_not_used' : 'agent_runtime_failed' }),
-                usage: live ? usageOf(live.usages) : undefined }, RECOVERY_ACTOR);
-              if (visibleWork(terminal.terminalSummary)) saveReturnSummary(config.dbPath, row.runId, terminal.terminalSummary);
+                workerBlocked: Boolean(preview), usage: live ? usageOf(live.usages) : undefined }, RECOVERY_ACTOR);
+              if (visibleWork(terminal.terminalSummary))
+                saveReturnSummary(config.dbPath, row.runId, workerSummary({ preview }, terminal.terminalSummary));
             }
             // A recorded question is sufficient to hand work back to the member. A blocked
             // native run without a question loses only its own remaining editorial authority.
@@ -1069,7 +1073,7 @@ export function createEditorialRuntime({
           // rewind of the worker that already used tools. Keep the same private
           // CMO session and the exact original authority and result destination.
           grant.activeRunId = correctionRunId;
-          const correction = { ...grant, preview: undefined, previews: undefined, summary: undefined, parentGrant: grant, rootRunId: runId, expires: now() + LAUNCH_WINDOW_MS };
+          const correction = { ...grant, summary: undefined, parentGrant: grant, rootRunId: runId, expires: now() + LAUNCH_WINDOW_MS };
           managedChildren.set(correctionRunId, correction);
           try {
             await launchWorker(correctionRunId, 'No new draft was saved in the previous run. ' +
@@ -1083,7 +1087,9 @@ export function createEditorialRuntime({
             wait = undefined;
           }
           await reauthorize();
-          result = resultFor(config, receipt, workerOutput(correction, wait) ?? result.summary);
+          // A successful retry may have cleared the last preview. Never
+          // reintroduce that stale preview from the previous result.
+          result = resultFor(config, receipt, workerOutput(correction, wait) ?? (grant.preview ? grant.summary : result.summary));
         }
         if (result) {
           saveReturnSummary(config.dbPath, runId, result.summary);
@@ -1221,12 +1227,16 @@ export function createEditorialRuntime({
     }
   }
 
-  function rememberPreview(ctx, args, savedKind) {
+  function rememberPreview(ctx, args, { saved = false } = {}) {
     const run = runs.get(ctx.runId);
     if (!run?.child?.source || run.sessionKey !== ctx.sessionKey) return;
+    if (saved && !run.child.previews?.size) return;
+    // Before creation there is no draft ID. Match the assignment's distinct
+    // copy fields, excluding metadata such as a URL supplied on retry.
+    const item = JSON.stringify([args.kind, args.parentPostId, args.title, args.body, args.posts]);
     const previews = run.child.previews ??= new Map();
-    if (!args) {
-      if (!previews.delete(savedKind)) return;
+    if (saved) {
+      if (!previews.delete(item)) return;
       if (!previews.size) {
         delete run.child.preview;
         saveReturnSummary(run.dbPath, run.child.rootRunId ?? ctx.runId, null);
@@ -1235,12 +1245,12 @@ export function createEditorialRuntime({
     } else {
       const text = [args.title, args.body, ...(Array.isArray(args.posts) ? args.posts : [])].filter(v => typeof v === 'string').join('\n\n');
       if (args.sensitive || !visibleWork(text) || sensitive(text)) return;
-      previews.set(args.kind, text);
+      previews.set(item, text);
     }
-    const text = [...previews.values()].join('\n\n');
     const en = run.child.language === 'en';
+    const label = en ? '[Unsaved draft / Do not post]' : '[未存稿 / 请勿直接发布]';
     run.child.preview = JSON.stringify({ outcome: 'blocked_with_partial_output',
-      deliverable: (en ? '[Unsaved draft / Do not post]' : '[未存稿 / 请勿直接发布]') + '\n' + text,
+      deliverable: [...previews.values()].map(text => label + '\n' + text).join('\n\n'),
       execution_summary: [en ? 'I attempted to save the draft.' : '我尝试保存草稿。'],
       blockers: [en ? 'The draft did not pass input validation.' : '稿件资料未通过保存校验。'],
       next_action: en ? 'Check the missing draft fields before saving.' : '请核对缺少的稿件资料后再保存。' });
@@ -1276,7 +1286,7 @@ export function createEditorialRuntime({
       run.job === 'video' || run.child?.video ? (run.videoResult ? undefined : 'video_result_missing') :
       run.editorialActionCompleted ? undefined : 'editorial_tool_not_used';
     const worker = readWorkerResult(run.child?.summary);
-    const blocked = worker && (worker.blockers.length || ['failed', 'blocked_with_partial_output'].includes(worker.outcome));
+    const blocked = run.child?.preview || (worker && (worker.blockers.length || ['failed', 'blocked_with_partial_output'].includes(worker.outcome)));
     const outcome = errorCode ? 'failed' : 'success';
     const usage = usageOf(run.usages);
     // Native event listeners are synchronous. Handle the asynchronous store write explicitly.

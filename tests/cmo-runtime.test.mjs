@@ -874,6 +874,50 @@ test('a failed member assignment cannot be replaced by unrelated queue entries i
   assert.match(queue.content[0].text, /Earlier campaign/);
 });
 
+test('same-kind failed creations survive sibling saves and only a matching retry removes a preview', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const { source, context } = memberContexts();
+  const fields = { action: 'create_draft', kind: 'original', audience: 'Developers', cta: 'Read' };
+  const first = 'First preview with no source.', second = 'Second preview with a complete ending.';
+  const saved = 'A different original with its own source.';
+  const sourceUrl = 'https://example.invalid/source';
+  let child;
+  const { hooks, tools, terminal } = register(hostConfig(settings), {
+    launch: async request => {
+      child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey,
+        sessionId: 'synthetic-worker-session', assertInvocationCurrent() {} };
+      await hooks.get('before_agent_run')({}, child);
+      return { runId: child.runId, sessionKey: child.sessionKey };
+    },
+    waitForRun: async ({ runId }) => {
+      const editor = tools.get(EDITORIAL_TOOL).create(child);
+      const preview = () => JSON.parse(runAction(settings.dbPath, 'delegation_result', { runId }, host).threadReturn.summary).deliverable;
+      for (const [i, body] of [first, second, first].entries()) {
+        await assert.rejects(editor.execute('invalid-' + i, { ...fields, body }), { code: 'invalid_input' });
+      }
+      await editor.execute('sibling', { ...fields, body: saved, sourceUrl });
+      assert.equal(preview().split(first).length, 2);
+      assert.ok(preview().includes(second));
+      await editor.execute('retry', { ...fields, body: first, sourceUrl });
+      assert.ok(preview().includes(second) && !preview().includes(first));
+      terminal({ stream: 'lifecycle', runId, sessionKey: child.sessionKey, data: { phase: 'end', executionSettled: true } });
+      await new Promise(resolve => setImmediate(resolve));
+      return { status: 'ok', endedAt: Date.now() };
+    },
+  });
+  await hooks.get('before_agent_run')({}, source);
+  const delegate = tools.get(DELEGATE_TOOL).create(context);
+  const task = { task: 'Prepare three originals.', deliverable: 'x_draft', draftCount: 3 };
+  for (const call of ['write', 'replay']) {
+    const { details } = await delegate.execute(call, task);
+    assert.equal(details.outcome, 'blocked_with_partial_output');
+    for (const body of [first, second, saved]) assert.equal(details.deliverable.split(body).length, 2, body);
+    assert.ok(details.summary.includes(second) && !details.summary.includes(first));
+    assert.equal(details.drafts.length, 2);
+  }
+});
+
 test('one X assignment can launch one corrective worker after a read-only attempt', async t => {
   const membership = slackFixtures(t);
   const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };

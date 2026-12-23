@@ -10,7 +10,7 @@ import { createReturnInvestigator } from '../plugins/rein-acp/return-investigati
 import { createEditorialRuntime, validatePluginConfig } from '../plugins/rein-cmo/runtime.mjs';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
-import { moveReturn, prepareReturn } from '../plugins/rein-cmo/thread-returns.mjs';
+import { moveReturn, prepareReturn, saveReturnSummary } from '../plugins/rein-cmo/thread-returns.mjs';
 
 const actor = { role: 'operator', id: 'fixture' };
 function fixture(t, runId, minutes = 10) {
@@ -75,6 +75,24 @@ test('overdue native CMO work creates one real owner-scoped investigation, repor
   assert.equal(act('delegation_result', { runId: id }).threadReturn.state, 'host_delivered');
   assert.equal((await store.get(source.sessionKey, flow.flowId)).status, 'succeeded');
   assert.deepEqual(state.warnings, []);
+});
+
+test('recovered native findings cannot overwrite a checkpointed sibling preview', async t => {
+  const id = 'cmo-member-preview';
+  const { act, dbPath, runtime, state } = fixture(t, id);
+  act('create_draft', { kind: 'original', body: 'Saved original.', audience: 'Developers', cta: 'Read',
+    sourceUrl: 'https://example.org/public' }, { role: 'cmo', id: 'cmo-run:' + id });
+  saveReturnSummary(dbPath, id, JSON.stringify({ outcome: 'blocked_with_partial_output',
+    deliverable: '[Unsaved draft / Do not post]\nUnsaved original.', execution_summary: ['Checked the drafts.'],
+    blockers: ['The source is missing.'], next_action: 'Provide the source.' }));
+  state.now += 11 * 60000;
+  state.wait = { runId: id, status: 'ok', endedAt: Date.now(),
+    terminalReply: { disposition: 'visible', text: 'Research finding from the recovered task.' } };
+  await runtime.recoverReturns();
+  assert.equal(state.wakes.length, 1);
+  for (const text of ['Saved original.', 'Unsaved original.', 'Research finding', 'The source is missing.'])
+    assert.ok(state.wakes[0].includes(text), text);
+  assert.equal(act('delegation_result', { runId: id }).run.outcome, 'failed');
 });
 
 test('a scoped blocked run is fenced; lost receipt does not auto-repost; foreign generation cannot inspect', async t => {

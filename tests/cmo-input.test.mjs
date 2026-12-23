@@ -297,7 +297,7 @@ test('a failed save and a successful sibling save return both drafts, the questi
     const ctx = { runId: req.idempotencyKey, sessionKey: req.sessionKey, agentId: 'cmo-nori' };
     f.runtime.rememberPreview(ctx, { kind: 'manual_reply', body: preview });
     edit('create_draft', draft);
-    f.runtime.rememberPreview(ctx, undefined, 'original');
+    f.runtime.rememberPreview(ctx, draft, { saved: true });
     edit('needs_input', { question });
     const report = { outcome: 'blocked_with_partial_output', deliverable: 'A verified company finding.',
       execution_summary: ['I checked the company profile.'], blockers: ['The project URL is missing.'], next_action: question };
@@ -313,6 +313,32 @@ test('a failed save and a successful sibling save return both drafts, the questi
   assert.ok(result.next_action.includes(question));
   const rendered = delegateText(result);
   assert.match(rendered, /Unstored reply[\s\S]*处理经过[\s\S]*未完成[\s\S]*下一步/);
+});
+
+test('a corrective worker retires only the previews whose exact copies it saves', async t => {
+  for (const remaining of [true, false]) {
+    const sibling = { ...draft, body: 'Another unsaved original.' };
+    const f = fixture(t, (edit, attempt, req) => {
+      const ctx = { runId: req.idempotencyKey, sessionKey: req.sessionKey };
+      if (attempt === 1) {
+        for (const item of [draft, sibling]) f.runtime.rememberPreview(ctx, { ...item, sourceUrl: undefined });
+        return;
+      }
+      for (const item of remaining ? [draft] : [draft, sibling]) {
+        edit('create_draft', item);
+        f.runtime.rememberPreview(ctx, item, { saved: true });
+      }
+    });
+    const result = await f.ask(await f.member('correction'), 2);
+    assert.equal(f.launches.length, 2);
+    assert.equal(result.status, remaining ? 'failed' : 'completed');
+    assert.equal(result.drafts.length, remaining ? 1 : 2);
+    for (const item of [draft, sibling]) assert.equal(result.deliverable.split(item.body).length, 2);
+    assert.equal(result.deliverable.includes('未存稿'), remaining);
+    const stored = runAction(f.dbPath, 'delegation_result', { runId: result.runId }, { role: 'operator', id: 'test' });
+    if (remaining) assert.ok(stored.threadReturn.summary.includes(sibling.body));
+    else assert.equal(stored.threadReturn.summary, null);
+  }
 });
 
 test('a partner reply and post cannot be satisfied by two originals without advice', async t => {

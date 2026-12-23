@@ -172,7 +172,7 @@ function toolRegistration({ name, label, description, select }) {
           let raw;
           try {
             raw = runAction(caller.dbPath, operation, args, caller.actor);
-            if (operation === 'create_draft') capability.rememberPreview?.(ctx, undefined, args.kind);
+            if (operation === 'create_draft') capability.rememberPreview?.(ctx, args, { saved: true });
           } catch (error) {
             if (!member && operation === 'create_draft' && error instanceof CmoError && error.code === 'invalid_input') {
               capability.rememberPreview?.(ctx, args);
