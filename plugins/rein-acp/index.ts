@@ -103,8 +103,8 @@ export default definePluginEntry({
         isCurrentContinuation: (task, ctx) => continuation?.isCurrentAttempt(task, ctx) ?? false,
         permitsModelCancel: (ctx, runId) => continuation?.permitsModelCancel(ctx, runId) ?? false, admitsNativeWake: waker.admits,
         isNativeChild: ctx => isSubagentSessionKey(ctx.sessionKey) || isAcpSessionKey(ctx.sessionKey),
-        // A development thread run that pushed, opened a pull request or deployed and then ended silent: the continuation
-        // transport's report counts as the reply; otherwise a fixed notice goes to the thread through the host Slack adapter.
+        // A failed or silent development turn needs a fallback only if the continuation
+        // transport has not taken responsibility for the original thread's report.
         reportedInRun: runId => continuation?.reportedInRun(runId) ?? false,
         unreportedChildLinks: async (runId, sessionKey) => await continuation?.unreportedChildLinks(runId, sessionKey) ?? [],
         notifyThread: async ({ channelId, thread, text }) => {
@@ -227,8 +227,15 @@ export default definePluginEntry({
         const extra = await continuation?.beforeToolCall(base?.params ? { ...event, params: base.params } : event, ctx);
         return extra ?? base;
       }, { priority: 200, timeoutMs: continuation ? DEVELOPMENT_AUTH_TIMEOUT_MS * 6 + 5000 : DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
-      // runtime.agentEnd may return a thread-notice promise; it handles its own errors.
-      api.on('agent_end', (event, ctx) => { cronReplies?.agentEnd(event, ctx); runtime.agentEnd(event, ctx); continuation?.agentEnd(event, ctx); steered.runEnded(ctx); stopCutoff.runEnded(ctx); });
+      api.on('agent_end', async (event, ctx) => {
+        cronReplies?.agentEnd(event, ctx);
+        steered.runEnded(ctx);
+        stopCutoff.runEnded(ctx);
+        // Give the managed sender first custody of an interrupted review.
+        // A separate development notice would otherwise repeat its PR links.
+        await continuation?.agentEnd(event, ctx);
+        await runtime.agentEnd(event, ctx);
+      });
       return;
     }
     assertAcpRuntimeConfig(config, api.config);

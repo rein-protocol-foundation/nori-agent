@@ -27,15 +27,17 @@ test('supervision returns full editorial copy and the reason for review in plain
 
 test('completion and failure text distinguish a saved draft from worker commentary', () => {
   const result = { status: 'completed', runId: 'internal-run', drafts: [row], summary: 'runId: internal-run' };
-  assert.equal(delegateText(result), '我把草稿存好了。稿子还没审完，暂时不用你看。\n\n' + body + '\n\n' + row.sourceUrl);
+  const supplied = delegateText(result);
+  assert.ok(supplied.startsWith('[还没审完]\n' + body + '\n\n' + row.sourceUrl));
+  assert.match(supplied, /处理经过.*稿子还没审完/);
   assert.doesNotMatch(delegateText({ ...result, drafts: [{ ...row, currentVersion: 4 }] }), /详细正文/);
   assert.doesNotMatch(delegateText({ ...result, status: 'failed', drafts: [], errorCode: 'draft_not_saved' }),
     /internal-run|draft_not_saved|稿件已保存/);
   const failure = { ...result, status: 'failed', drafts: [], errorCode: 'agent_runtime_failed' };
   assert.match(delegateText(failure, 'en'), /stopped before saving/);
   assert.match(delegateText({ ...failure, errorCode: 'model_rate_limited' }, 'en'), /usage limit/);
-  assert.match(delegateText({ ...failure, drafts: [row] }), /还有一部分没写完[\s\S]*详细正文/);
-  assert.equal(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), 'A LinkedIn post.');
+  assert.match(delegateText({ ...failure, drafts: [row] }), /详细正文[\s\S]*编辑任务意外中断/);
+  assert.match(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), /^A LinkedIn post\.[\s\S]*处理经过/);
 });
 
 test('X is the only platform: replies never ask for a platform and the queue still asks for review', () => {
@@ -157,11 +159,12 @@ test('review requests keep the copy, timing, rationale and question separate', (
   const draft = { ...row, kind: 'article', body: '正文。', topicReason: '读者可以直接照着做。',
     scheduledAt: '2099-12-22T17:00:00Z', notes: 'internal evidence' };
   const text = delegateText({ status: 'completed', drafts: [draft] });
-  assert.equal(text, ['我写了这一版。', draft.body, '建议在洛杉矶时间 2099年12月22日 09:00（PST）发布。',
-    draft.topicReason, row.sourceUrl, '你看这样写合适吗？'].join('\n\n'));
+  assert.ok(text.startsWith([draft.body, '建议在洛杉矶时间 2099年12月22日 09:00（PST）发布。',
+    draft.topicReason, row.sourceUrl].join('\n\n')));
+  assert.match(text, /处理经过[\s\S]*下一步 · 你看这样写合适吗？$/);
   for (const status of ['expired', 'paused', 'sensitive_review', 'reconcile_pending', 'published']) {
     const reply = supervisionText('status', { view: 'copy' }, { drafts: [{ ...draft, status }] }, {});
     assert.doesNotMatch(reply, /建议在|internal evidence|手动发布|你看这样写/);
   }
-  assert.equal(delegateText({ status: 'needs_input', question: '报名几点截止？' }), '报名几点截止？');
+  assert.match(delegateText({ status: 'needs_input', question: '报名几点截止？' }), /处理经过[\s\S]*下一步 · 报名几点截止？$/);
 });

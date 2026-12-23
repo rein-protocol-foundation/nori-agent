@@ -1,4 +1,4 @@
-import { isReviewer } from './reply-review.mjs';
+import { isReviewer, replyReview } from './reply-review.mjs';
 import { requireValue, text } from './state.mjs';
 import { savedCount, xDraftRequest } from './x-draft-request.mjs';
 
@@ -92,6 +92,13 @@ export function guardInputWrite(db, actor, action, args) {
   requireValue(['create_draft', 'update_draft'].includes(action), 'supplement_scope');
   // saveAssignedDraft enforces the shared batch limit and rejects duplicate copy.
   if (action === 'create_draft' && xDraftRequest(db, row.rootRunId)?.draftCount > 1) return;
+  // One correction per rejected supplement draft, never another member’s edition.
+  if (action === 'update_draft' && Number.isInteger(args.expectedVersion)) {
+    const saved = db.prepare('SELECT version FROM draft_versions WHERE actor=? AND draftId=? ORDER BY version LIMIT 1')
+      .get(actor, args.draftId);
+    if (saved?.version === args.expectedVersion &&
+        replyReview(db, args.draftId, saved.version)?.verdict === 'REJECT') return;
+  }
   requireValue(!db.prepare('SELECT 1 FROM draft_versions WHERE actor=?').get(actor), 'supplement_already_applied');
   if (action === 'create_draft') requireValue(!row.draftId, 'use_original_draft');
   else requireValue(args.draftId === row.draftId && args.expectedVersion === row.draftVersion, 'use_original_draft');

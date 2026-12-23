@@ -63,8 +63,8 @@ export function terminalFromWait(wait, runId) {
   else status = 'failed';
   const reply = wait.terminalReply;
   return { status, endedAt: wait.endedAt, terminalOutcome,
-    terminalSummary: reply?.disposition === 'visible' && typeof reply.text === 'string' ? reply.text.slice(0, 4000) : undefined,
-    error: typeof wait.error === 'string' ? wait.error.slice(0, 1000) : undefined };
+    terminalSummary: reply?.disposition === 'visible' && typeof reply.text === 'string' ? reply.text : undefined,
+    error: typeof wait.error === 'string' ? wait.error : undefined };
 }
 
 /** Terminal status from a settled lifecycle fact as continuation captures it (outcome already validated). */

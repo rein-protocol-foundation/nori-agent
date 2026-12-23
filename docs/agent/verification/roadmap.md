@@ -4,6 +4,16 @@ R28 · December 23, 2026 (PST) · Codex. Add non-X, quota-limited video research
 
 R28 / Search · December 23, 2026 (PST) · Codex. Shared search guidance is ready for native checks. Verify each configured agent after deployment, including the isolated CMO workspace.
 
+CMO native delivery · PR #519 · December 23, 2026 (PST) · Codex. The native CMO fixture now verifies the complete saved draft, source, retry summary and a separate sandbox failure response in the original threads. Both passed locally. Next confirm source-build CI and authorized channel receipts.
+
+Delegated results · PR #519 · December 23, 2026 (PST) · Codex. Addressed interrupted development notices and same-kind batch preview loss. Standalone regression checks passed. Aligned the Slack refusal contract with safe partial delivery. Next verify the new head in native CI and test provider receipts in an authorized thread.
+
+Delegated results · December 23, 2026 (PST) · Codex. Added bounded native restart recovery and partner deliverable checks. Local contracts passed. Next verify source-based CI and authorized thread delivery. See the [audit](../reference/delegated-results.md).
+
+Delegated results · December 23, 2026 (PST) · Codex. Local implementation and synthetic contract checks passed for shared synthesis, CMO, ACP and native return hooks. See the [audit and acceptance plan](../reference/delegated-results.md). Pending pinned-source CI, authorized channel acceptance and assessment of restart recovery for ordinary native jobs.
+
+CMO partner replies · December 23, 2026 (PST) · Codex. Local fix and synthetic verification complete. Pending native Slack acceptance of a partner reply, companion post and recommendations.
+
 R28 · December 23, 2026 (PST) · Codex. Replace the logged-in X growth read with one daily public API Direct profile lookup. Local validation passed. Pending CI, key provisioning and host acceptance.
 
 NORI-AI-NEWS · December 22, 2026 (PST) · Codex. Scheduled daily and weekly skill implemented locally. Native CI, private installation and clock-triggered acceptance pending.

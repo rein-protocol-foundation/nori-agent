@@ -176,3 +176,8 @@ test('the bilingual plugin map links every package directory', () => {
     if (entry.isDirectory()) assert.ok(map.includes(`(../../packages/${entry.name}/`), entry.name);
   }
 });
+
+test('delegated result contract changes exercise the CMO, director and Slack callers', () => {
+  for (const path of ['packages/reply-presentation/task-result.mjs', 'plugins/rein-reply-presentation/delegated-replies.mjs'])
+    assert.deepEqual(classifyChanges([path]), { ...plugins, director: true, slack: true, cmo: true });
+});

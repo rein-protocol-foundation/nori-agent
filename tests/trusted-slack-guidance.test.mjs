@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   applyTrustedSlackGuidance, defaultTemplate, guidanceBlock, guidanceEnd, guidanceStart, missingTrustedSlackGuidance,
 } from '../scripts/configure-trusted-slack-guidance.mjs';
@@ -49,13 +50,16 @@ test('workspace AGENTS.md fits the bootstrap limit, so its trusted Slack section
   assert.ok(agents.length <= 20_000, `${agents.length} characters; OpenClaw injects at most 20,000`);
 });
 
-test('a refused authorization or tool call is reported, not investigated', () => {
+test('a refusal stops the action and preserves safe work, the stated reason and the next step', () => {
   assert.match(template, /When an authorization check or a tool refuses a call, tell the user the stated reason/);
   assert.match(template, /Do not use exec, read or other tools to inspect code, logs or configuration to\nfind out why/);
   const agents = readFileSync(new URL('../workspace/AGENTS.md', import.meta.url), 'utf8');
   assert.match(agents, /refuses a\ncall, tell the user the stated reason directly; do not use exec or read to find out why/);
-  const skill = readFileSync(new URL('../workspace/skills/nori-task-loop/SKILL.md', import.meta.url), 'utf8');
-  assert.match(skill, /refuses a call, report its stated reason to the user and\nstop there/);
+  const skill = readFileSync(new URL('../workspace/skills/nori-task-loop/SKILL.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  assert.match(skill, /task tool or authorization check refuses an action, stop that action/);
+  assert.match(skill, /Do not retry it another way or inspect code, logs or configuration/);
+  assert.match(skill, /deliver any completed work safe for this audience/);
+  assert.match(skill, /explain the stated reason in plain language and tell the user what they can do next/);
 });
 
 test('installs guidance on the wildcard and on channels with their own prompt', () => {
@@ -134,7 +138,7 @@ test('CLI writes a 0600 candidate and never overwrites', async () => {
   const { spawnSync } = await import('node:child_process');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
-  const script = new URL('../scripts/configure-trusted-slack-guidance.mjs', import.meta.url).pathname;
+  const script = fileURLToPath(new URL('../scripts/configure-trusted-slack-guidance.mjs', import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), 'trusted-slack-guidance-'));
   try {
     const input = join(dir, 'in.json'), out = join(dir, 'out.json');

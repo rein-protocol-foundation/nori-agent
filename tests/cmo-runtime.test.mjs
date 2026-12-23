@@ -11,7 +11,7 @@ import { recordModelCall, recordOutput } from '../plugins/rein-cmo/attribution.m
 import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, readCronBindings } from '../plugins/rein-cmo/runtime.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { configureCmo } from '../scripts/configure-cmo.mjs';
-import { cmoNativeModel } from './fixtures/cmo-native-model.mjs';
+import { assertCorrectedDraft, cmoFixtureDraft, cmoFixtureSource, cmoNativeModel } from './fixtures/cmo-native-model.mjs';
 import { installCmoCron } from '../scripts/install-cmo-cron.mjs';
 
 const delegate = {
@@ -758,6 +758,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
     const video = await videoTool.execute('plan', { task: 'wrong task', deliverable });
     assert.equal(video.details.status, 'completed', JSON.stringify(video.details));
     assert.deepEqual(video.details.drafts, []);
+    assert.equal(video.details.deliverable, '视频选题建议');
   }
   const campaign = await (await inbound('campaign', '1000.019', '1000.010')).execute('strategy', { task: '写领英选题' });
   const campaignRetry = await (await inbound('campaign-retry', '1000.019', '1000.010'))
@@ -796,7 +797,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const delivered = await sendWake(wakePayload, sentContext);
   assert.deepEqual(delivered.payload.mediaUrls, ['/fixture/outbound/draft-1.jpg']);
   assert.equal(await sendWake(wakePayload, sentContext), undefined);
-  assert.match(delivered.payload.text, /^I saved the draft\..*nothing for you to check/);
+  assert.match(delivered.payload.text, /^\[Still under review\][\s\S]*完整稿件[\s\S]*Process · [^\n]*Review is still pending/);
   assert.doesNotMatch(delivered.payload.text, /Requested by|Co-author|Model:/);
   assert.equal(withStore(settings.dbPath, true, db => db.prepare('SELECT language FROM cmo_reply_languages WHERE runId=?').get(next.runId)).language, 'en');
   assert.ok(!prompt({ currentUserMessage: message }, internal).prependContext.includes(first.drafts[0].id));
@@ -885,13 +886,57 @@ test('a failed member assignment cannot be replaced by unrelated queue entries i
   assert.match(queue.content[0].text, /Earlier campaign/);
 });
 
+test('same-kind failed creations survive sibling saves and only a matching retry removes a preview', async t => {
+  slackFixtures(t);
+  const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
+  const { source, context } = memberContexts();
+  const fields = { action: 'create_draft', kind: 'original', audience: 'Developers', cta: 'Read' };
+  const first = 'First preview with no source.', second = 'Second preview with a complete ending.';
+  const saved = 'A different original with its own source.';
+  const sourceUrl = 'https://example.invalid/source';
+  let child;
+  const { hooks, tools, terminal } = register(hostConfig(settings), {
+    launch: async request => {
+      child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey,
+        sessionId: 'synthetic-worker-session', assertInvocationCurrent() {} };
+      await hooks.get('before_agent_run')({}, child);
+      return { runId: child.runId, sessionKey: child.sessionKey };
+    },
+    waitForRun: async ({ runId }) => {
+      const editor = tools.get(EDITORIAL_TOOL).create(child);
+      const preview = () => JSON.parse(runAction(settings.dbPath, 'delegation_result', { runId }, host).threadReturn.summary).deliverable;
+      for (const [i, body] of [first, second, first].entries()) {
+        await assert.rejects(editor.execute('invalid-' + i, { ...fields, body }), { code: 'invalid_input' });
+      }
+      await editor.execute('sibling', { ...fields, body: saved, sourceUrl });
+      assert.equal(preview().split(first).length, 2);
+      assert.ok(preview().includes(second));
+      await editor.execute('retry', { ...fields, body: first, sourceUrl });
+      assert.ok(preview().includes(second) && !preview().includes(first));
+      terminal({ stream: 'lifecycle', runId, sessionKey: child.sessionKey, data: { phase: 'end', executionSettled: true } });
+      await new Promise(resolve => setImmediate(resolve));
+      return { status: 'ok', endedAt: Date.now() };
+    },
+  });
+  await hooks.get('before_agent_run')({}, source);
+  const delegate = tools.get(DELEGATE_TOOL).create(context);
+  const task = { task: 'Prepare three originals.', deliverable: 'x_draft', draftCount: 3 };
+  for (const call of ['write', 'replay']) {
+    const { details } = await delegate.execute(call, task);
+    assert.equal(details.outcome, 'blocked_with_partial_output');
+    for (const body of [first, second, saved]) assert.equal(details.deliverable.split(body).length, 2, body);
+    assert.ok(details.summary.includes(second) && !details.summary.includes(first));
+    assert.equal(details.drafts.length, 2);
+  }
+});
+
 test('one X assignment can launch one corrective worker after a read-only attempt', async t => {
   const membership = slackFixtures(t);
   const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
   const config = hostConfig(settings);
   const { source, context } = memberContexts();
-  const edition = { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/notes',
-    body: '这项修复让收件人能看到完整回复。', audience: '开发者', cta: '查看修复记录' };
+  const edition = { action: 'create_draft', kind: 'original', sourceUrl: cmoFixtureSource,
+    body: cmoFixtureDraft, audience: '开发者', cta: '查看修复记录' };
   const workers = [];
   const budgets = [];
   let child;
@@ -933,6 +978,19 @@ test('one X assignment can launch one corrective worker after a read-only attemp
   assert.equal(details.drafts.length, 1);
   assert.equal(details.drafts[0].body, edition.body);
   assert.ok(content[0].text.includes(edition.body));
+  // Exercise the native model's tool-result reader even without a gateway.
+  // Main deliberately returns only an acknowledgement. The final hook must
+  // restore the recovered copy and the process summary in the same thread.
+  const answer = cmoNativeModel({ messages: [
+    { role: 'user', content: '帮我把这周 iMessage 修复写成一条给开发者看的推' },
+    { role: 'tool', content: JSON.stringify({ result: { content, details } }) },
+  ] });
+  assert.equal(answer.content, '写好了。');
+  const { runId, sessionKey, accountId } = source;
+  const sent = await hooks.get('reply_payload_sending')(
+    { kind: 'final', channel: 'slack', runId, sessionKey, payload: { text: answer.content } },
+    { channelId: 'slack', runId, sessionKey, accountId });
+  assertCorrectedDraft(sent.payload.text);
   const replay = await delegateTool.execute('same-assignment', task);
   assert.equal(replay.details.runId, details.runId);
   assert.equal(replay.details.correctionRunId, details.runId + '-correct');
@@ -1083,7 +1141,7 @@ test('an X assignment settling after the foreground timeout returns one actionab
   terminal(event);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(replies.length, 1);
-  assert.match(replies[0], /没有这次的草稿.*这个线程再发一次写稿要求/);
+  assert.match(replies[0], /没有这次的草稿[\s\S]*下一步.*这个线程重试/);
   assert.ok(!replies[0].includes(falseClaim));
   const { details: repeated } = await delegate.execute('redelivered', assignment);
   assert.equal(workers.length, 1);
@@ -1202,7 +1260,7 @@ test('an incomplete requested batch keeps its saved work and cannot trigger anot
   assert.equal(run.errorCode, 'draft_batch_incomplete');
   assert.equal(runAction(dbPath, 'request_x_draft_revision', { runId, correctionRunId: runId + '-correct' }, host), false);
   const { drafts } = runAction(dbPath, 'delegation_result', { runId }, host);
-  assert.match(delegateText({ status: run.outcome, drafts }, 'en'), /unfinished[\s\S]*Only one/);
+  assert.match(delegateText({ status: run.outcome, drafts }, 'en'), /Only one[\s\S]*unfinished/);
 });
 
 test('upgrading the single-draft request table preserves existing creation receipts', t => {
@@ -1735,7 +1793,9 @@ test('marketing member work is isolated across threads and rechecks authority fo
   await work({ action: 'write', name: '计划.csv', text: 'a,b' });
   assert.equal((await work({ action: 'read', name: '计划.csv' })).text, 'a,b');
   assert.deepEqual(await (await turn('123.457')).work({ action: 'list' }), []);
-  assert.equal((await work({ action: 'subagent', task: 'Check grammar' })).text, 'Done');
+  const checked = await work({ action: 'subagent', task: 'Check grammar' });
+  assert.equal(checked.outcome, 'failed', 'a bare Done is not a grammar review');
+  assert.equal(checked.deliverable, '');
   assert.equal((await work({ action: 'search', task: 'public evidence' })).title, 'Untrusted');
   for (const params of [
     { action: 'read', name: '../auth.json' }, { action: 'python', task: 'pass', env: {} },

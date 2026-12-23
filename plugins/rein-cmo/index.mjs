@@ -2,7 +2,7 @@ import {
   CMO_ID, SEARCH_TOOL, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, createEditorialRuntime, validatePluginConfig,
 } from './runtime.mjs';
 import { manualPosts } from './manual-post.mjs';
-import { delegateText, supervisionText } from './member-results.mjs';
+import { delegateEnvelope, delegateText, supervisionText } from './member-results.mjs';
 import { renderCodexImage, renderImage } from './images.mjs';
 import { REPLY_REVIEW_MODEL, reviewerId, reviewReply } from './reply-review.mjs';
 import { privateWork, workSchema, workDescription } from './private-work.mjs';
@@ -26,7 +26,7 @@ const draftFields = {
   imageBrief: { type: ['object', 'null'], additionalProperties: false, required: ['prompt'],
     properties: { generate: { type: 'boolean', description: 'Generate a reviewed illustration on save. Set false for a brief only.' }, prompt: string, size: string, altText: string, overlayText: string,
       references: { type: 'array', maxItems: 10, items: string } } },
-  sourceUrl: string, audience: string, cta: string,
+  sourceUrl: { ...string, description: 'Required except for manual_reply from pasted parent text. Omit a missing X URL for that preview. Include author and parent text in notes.' }, audience: string, cta: string,
   expiresAt: string, scheduledAt: string, sensitive: { type: 'boolean' },
 };
 const correction = {
@@ -53,7 +53,7 @@ const editorialActions = {
   },
   create_draft: {
     properties: { ...draftFields, kind: { type: 'string', enum: ['original', 'trend_reply', 'manual_reply', 'bio', 'article', 'thread'] }, accountId: string, parentPostId: string },
-    required: ['kind', 'sourceUrl', 'audience', 'cta'],
+    required: ['kind', 'audience', 'cta'],
   },
   update_draft: correction,
   save_weekly_update: {
@@ -172,7 +172,11 @@ function toolRegistration({ name, label, description, select }) {
           let raw;
           try {
             raw = runAction(caller.dbPath, operation, args, caller.actor);
+            if (operation === 'create_draft') capability.rememberPreview?.(ctx, args, { saved: true });
           } catch (error) {
+            if (!member && operation === 'create_draft' && error instanceof CmoError && error.code === 'invalid_input') {
+              capability.rememberPreview?.(ctx, args);
+            }
             if (!member || !(error instanceof CmoError)) throw error;
             const message = error.code === 'version_conflict' ? '稿件已被修改，请重新查看正文。' :
               error.code === 'publication_locked' ? '稿件的发布状态已锁定，无法修改。' : '这次操作没有完成，请核对稿件或队列状态。';
@@ -273,6 +277,7 @@ export default {
       if (context?.dispatchKind !== 'acp') await runtime.replyDispatch(event);
       if (currentConfig()) return cards.weeklyDispatch(event, context);
     }, { eligibleDispatchKinds: ['agent', 'acp'], timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 6500 });
+    api.on('before_agent_finalize', runtime.beforeAgentFinalize);
     api.on('reply_payload_sending', runtime.finalPayload);
     api.on('message_sending', runtime.messageSending);
     api.on('message_sent', runtime.messageSent);
@@ -286,7 +291,11 @@ export default {
 
     function memberDelegateResult(ctx, result) {
       const render = language => delegateText(result, language);
-      const text = result.drafts?.length || result.status === 'failed'
+      if (['completed', 'failed', 'needs_input'].includes(result.status)) {
+        const envelope = delegateEnvelope(result);
+        result = { ...result, ...envelope };
+      }
+      const text = result.drafts?.length || result.deliverable || result.status === 'failed' || result.status === 'needs_input'
         ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts) : render();
       return { content: [{ type: 'text', text }], details: result };
     }
@@ -366,7 +375,7 @@ export default {
           } : ctx.sessionKey?.startsWith('agent:cmo-nori:subagent:') && currentConfig()?.manualPostChannelId
             ? { actions: { ...editorialActions, work: { properties: { work: workSchema }, required: ['work'] } }, work }
             : { actions: editorialActions }), illustrate, reviewReply: reviewEdition,
-          authorize: runtime.editorialCaller, onAction: runtime.editorialActionCompleted }
+          authorize: runtime.editorialCaller, rememberPreview: runtime.rememberPreview, onAction: runtime.editorialActionCompleted }
         : undefined,
     }), { names: [EDITORIAL_TOOL], optional: true });
     api.registerTool({
@@ -377,13 +386,13 @@ export default {
         const marketing = scope.channelId === currentConfig()?.manualPostChannelId;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: (marketing ? workDescription + ' Call with work alone. ' : '') + 'For actual reminders call automations directly. For 视频运营, video planning and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: (marketing ? workDescription + ' Call with work alone. For company research, search public non-X sources then give excerpts to work.action=subagent for fact checking before drafting. ' : '') + 'For actual reminders call automations directly. For 视频运营, video planning and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }, ...(marketing ? [{ required: ['work'] }] : [])],
             properties: { ...(marketing ? { work: workSchema } : {}), supplement: { type: 'string', minLength: 1, maxLength: 8000 },
               question: { type: 'string', minLength: 1, maxLength: 800 },
-              draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For three standalone posts use 3. One thread or article counts as 1. For a bio and a pinned post with alternatives use 2.' },
+              draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For partner announcements (联动 / 商务合作), request 2 by default: a direct reply and a standalone post with marketing advice in topicReason. Honor explicit limits. For three standalone posts use 3. One thread or article counts as 1. For a bio and a pinned post with alternatives use 2.' },
               task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new bio, post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
           },
           async execute(_toolCallId, params, signal) {

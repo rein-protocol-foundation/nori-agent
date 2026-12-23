@@ -1078,13 +1078,14 @@ const untilWakes = async (wakes, count) => { for (let i = 0; i < 200 && wakes.le
 
 // #350 (OpenClaw 2026.11.13): the completion turn reviewed and reported the Flow; the settled-run review
 // wake it had already queued ran two minutes later behind ACP relay follow-ups and posted the result again.
-async function lateReviewWake(t, { cancellable, clock }) {
+async function lateReviewWake(t, { cancellable, clock, terminalSummary }) {
   const wakes = [], sends = [];
   const system = { enqueueSessionEvent(text, options) {
     const receipt = { cancelled: 0, cancel() { receipt.cancelled++; return cancellable; }, accepted: Promise.resolve({ ok: true }), settled: new Promise(() => {}) };
     wakes.push({ text, options, receipt }); return receipt;
   } };
   const probe = await acpEventFixture(t, { system, clock, reportTransport: { post: async args => { sends.push(args); return { ts: '20.001' }; } } });
+  if (terminalSummary) probe.task.terminalSummary = terminalSummary;
   probe.settle(); probe.emit();
   for (let i = 0; i < 200 && !wakes.length; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(wakes.length, 1); assert.equal(wakes[0].options.contextKey, 'rein-continuation-review');
@@ -1167,7 +1168,7 @@ test('#350 a wake turn whose prompt carries anything besides our review-wake lin
   assert.doesNotMatch(f.runtime.beforePromptBuild({}, wakeTurn).prependContext, /stale/);
 });
 
-test('#350 a deadline stop after an earlier continue review is not settled: its wake still reports the stop', async t => {
+test('#350 a deadline after an earlier continue sends a partial report before withdrawing its review wake', async t => {
   let now = 1000;
   const probe = await lateReviewWake(t, { cancellable: true, clock: () => now });
   const { f, wakes, begun, wakeTurn } = probe;
@@ -1182,9 +1183,13 @@ test('#350 a deadline stop after an earlier continue review is not settled: its 
   const stopped = await f.call({ action: 'status', flow: begun.flowId });
   assert.ok(f.flows.get(begun.flowId).stateJson.report, 'the earlier continue review is still the Flow report');
   assert.equal(stopped.attempts.at(-1).review, undefined);
-  assert.equal(wakes[1].receipt.cancelled, 0, 'the stop is not a review: the wake is kept');
+  assert.equal(probe.sends.length, 1);
+  assert.match(probe.sends[0].text, /time limit/);
+  assert.equal(stopped.nativeStatus, 'failed');
+  assert.equal(stopped.delivery.ts, '20.001');
+  assert.equal(wakes[1].receipt.cancelled, 1, 'the durable report now owns the answer');
   await f.runtime.beforeAgentRun({ prompt: wakes[1].text }, { ...wakeTurn, runId: 'deadline-wake' });
-  assert.doesNotMatch(f.runtime.beforePromptBuild({}, { ...wakeTurn, runId: 'deadline-wake' }).prependContext, /stale/);
+  assert.equal(f.runtime.beforePromptBuild({}, { ...wakeTurn, runId: 'deadline-wake' }), undefined);
 });
 
 test('#350 without prompt text the wake turn fails open and runs normally', async t => {
@@ -1635,7 +1640,7 @@ async function reviewedSlackFlow(reportTransport) {
   const prepared = await f.prepare();
   await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
   const review = { action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
-    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' };
+    evidence: 'Internal reviewer evidence', finalReply: 'The three verified options are A, B and C.', effects: 'none' };
   return { f, review };
 }
 
@@ -1646,7 +1651,8 @@ test('review finishes with a Slack receipt for the original thread', async () =>
   const done = await f.call(review);
   assert.equal(done.nativeStatus, 'succeeded');
   assert.equal(sends.length, 1);
-  assert.equal(sends[0].text, review.finalReply);
+  assert.ok(sends[0].text.startsWith(review.finalReply + '\n\nProcess · '));
+  assert.equal(done.envelope.outcome, 'completed');
   assert.deepEqual(done.delivery, { channel: src.chatId, thread: origin.threadId, ts: '12.123' });
 });
 
@@ -1675,7 +1681,7 @@ test('#380: a finalReply with only escaped line breaks reaches Slack with real o
   await assert.rejects(f.call({ ...review, finalReply: '\\n\\n' }), /final_reply_required/, 'a reply that is only escaped line breaks is empty');
   const done = await f.call({ ...review, finalReply: incident });
   assert.equal(sends.length, 1);
-  assert.equal(sends[0].text, unescapeFinalReply(incident), 'Slack receives real line breaks');
+  assert.ok(sends[0].text.startsWith(unescapeFinalReply(incident) + '\n\nProcess · '), 'Slack receives real line breaks');
   assert.ok(!sends[0].text.includes('\\n'));
   assert.equal(done.slackReport.text, sends[0].text, 'the stored report matches what was sent, so a retry resends the same text');
 });
@@ -1843,7 +1849,7 @@ test('another authorized member can inspect and close a report after the request
   const prepared = await f.prepare();
   await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
   await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
-    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' });
+    evidence: 'Internal reviewer evidence', finalReply: 'The three verified options are A, B and C.', effects: 'none' });
   aliceAllowed = false;
   Object.assign(f.context, { runId: 'bob-run', senderId: 'UBOB0001', requesterSenderId: 'UBOB0001' });
   await f.runtime.beforeAgentRun({}, f.context);
@@ -1908,7 +1914,7 @@ async function reportedSession(transport = { post: async () => ({ ts: '19.123' }
     inputProvenance: { kind: 'inter_session', sourceTool: 'subagent_announce', sourceSessionKey: 'agent:main:subagent:child' } });
   await f.runtime.beforeAgentRun({}, f.context);
   const review = await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
-    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' }).catch(error => error);
+    evidence: 'Internal reviewer evidence', finalReply: 'The three verified options are A, B and C.', effects: 'none' }).catch(error => error);
   f.runtime.agentEnd({}, f.context);
   const ctx = { channelId: 'slack', accountId: origin.accountId, conversationId: origin.to, sessionKey: src.sessionKey };
   const send = (content = 'First heartbeat alert: ... the results, restated.', over = {}) =>
@@ -2030,7 +2036,7 @@ test('a human follow-up injected into the reviewing run after the report keeps i
   await f.accept(prepared, { status: 'succeeded', terminalSummary: 'Research finished' });
   now = 2000;
   await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
-    evidence: 'Internal reviewer evidence', finalReply: 'Here are the results.', effects: 'none' });
+    evidence: 'Internal reviewer evidence', finalReply: 'The three verified options are A, B and C.', effects: 'none' });
   const ctx = { sessionKey: src.sessionKey, accountId: origin.accountId, conversationId: origin.to, channelId: 'slack' };
   const reply = text => f.runtime.reviewedReplySending({ kind: 'final', runId: f.context.runId, payload: { text } }, ctx);
   assert.equal((await reply('I’m continuing this work and will send the result when it is ready.')).cancel, true);
@@ -2199,4 +2205,147 @@ test('context diagnostics distinguish prior usage from index size without record
   const index = (await f.call({ action: 'active' })).flows;
   assert.deepEqual(JSON.parse(lines.at(-1).slice('Continuation context '.length)),
     { lastPromptTokens: 400, active: 1, indexBytes: Buffer.byteLength(JSON.stringify(index)) });
+});
+
+test('a timed-out review returns every available paragraph, the gap and next step even without finalReply', async () => {
+  const f = fixture(), sends = [];
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '91.001' }; } };
+  await f.restart();
+  const prepared = await f.prepare();
+  const draft = 'Verified sources. '.repeat(470) + 'Last source.';
+  await f.accept(prepared, { status: 'timed_out', terminalSummary: draft, error: 'unsafe internal detail' });
+  const result = await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'blocked',
+    evidence: 'Checked first two tools', effects: 'none', gaps: 'The third tool is unverified.' });
+  assert.equal(result.envelope.outcome, 'blocked_with_partial_output');
+  assert.equal(result.envelope.deliverable, draft);
+  assert.equal(sends.length, 1);
+  assert.ok(sends[0].text.startsWith(draft));
+  assert.match(sends[0].text, /Process · [\s\S]*timed out[\s\S]*third tool[\s\S]*Next ·/);
+  assert.doesNotMatch(sends[0].text, /unsafe internal/);
+});
+
+test('a clean child exit with a rejected draft cannot be reviewed as complete', async () => {
+  const f = fixture(), sends = [];
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '91.002' }; } };
+  await f.restart();
+  const prepared = await f.prepare();
+  const reason = 'The comparison needs source citations. '.repeat(10) + 'Last reason.';
+  const child = { outcome: 'blocked_with_partial_output', deliverable: 'Full comparison preview.',
+    execution_summary: ['I reviewed the data.', 'Two sources were unavailable.'], blockers: [reason], next_action: 'Add URLs.' };
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: JSON.stringify(child) });
+  const review = { action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'I inspected the report', effects: 'none', finalReply: 'I checked the comparison.' };
+  await assert.rejects(f.call(review), /complete_native_outcome_invalid/);
+  assert.equal(sends.length, 0);
+  const result = await f.call({ ...review, outcome: 'blocked', gaps: 'Missing sources.' });
+  assert.equal(result.envelope.outcome, 'blocked_with_partial_output');
+  assert.ok(sends[0].text.includes(child.deliverable) && sends[0].text.includes(reason));
+  assert.doesNotMatch(sends[0].text, /"outcome"/);
+});
+
+test('deadline sweeper returns work without a status request and never bypasses revoked access', async () => {
+  const f = fixture(), sends = [];
+  let now = 1000;
+  f.dependencies.clock = () => now;
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '91.003' }; } };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'failed', terminalSummary: 'Only two sources were verified.' });
+  now += config.continuation.maxRuntimeMs + 1;
+  f.setMember(false);
+  await f.runtime.checkDeadlines();
+  assert.equal(sends.length, 0);
+  f.setMember(true);
+  await f.runtime.checkDeadlines();
+  await f.runtime.checkDeadlines();
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].text, /two sources[\s\S]*time limit[\s\S]*Next ·/);
+});
+
+test('long answers have a distinct receipt for each page including the final process summary', async () => {
+  const sends = [];
+  const { f, review } = await reviewedSlackFlow({ post: async args => {
+    sends.push(args); return { ts: '92.00' + sends.length };
+  } });
+  const long = 'A'.repeat(9999) + '🌐' + 'B'.repeat(12000) + ' Last line.';
+  const done = await f.call({ ...review, finalReply: long });
+  assert.equal(done.envelope.deliverable, long);
+  assert.equal(sends.length, 3);
+  assert.ok(sends.every(s => s.text.isWellFormed() && s.thread === origin.threadId));
+  assert.equal(sends.map(s => s.text).join(''), done.slackReport.text);
+  assert.equal(new Set(sends.map(s => s.id)).size, 3);
+  assert.deepEqual(done.slackReport.sent.map(s => s.id), sends.map(s => s.id));
+  assert.equal(done.delivery.ts, '92.003');
+});
+
+test('uncertain second page is looked up after restart without repeating any acknowledged text', async () => {
+  const sends = [], lookups = [];
+  const { f, review } = await reviewedSlackFlow({
+    post: async args => { sends.push(args); if (sends.length === 2) throw Error('lost ack'); return { ts: '93.00' + sends.length }; },
+    lookup: async args => { lookups.push(args); return { ts: '93.002' }; },
+  });
+  const waiting = await f.call({ ...review, finalReply: 'Long answer. '.repeat(1800) });
+  assert.equal(waiting.envelope.outcome, 'blocked_with_partial_output');
+  assert.equal(waiting.slackReport.sent.length, 1);
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  try {
+    const done = await f.call({ action: 'status', flow: review.flow });
+    assert.equal(done.delivery.ts, '93.003');
+    assert.deepEqual(lookups.map(s => s.id), [sends[1].id]);
+    assert.equal(sends.map(s => s.text).join(''), done.slackReport.text);
+  } finally { await f.runtime.gatewayStop(); }
+});
+
+test('a retry budget exit reports the safe partial answer without waiting for another message', async () => {
+  const f = fixture(), sends = [];
+  f.dependencies.config = { ...config, continuation: { ...config.continuation, maxAttempts: 1 } };
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '94.001' }; } };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'failed', terminalSummary: 'Two verified results.' });
+  const result = await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'continue',
+    evidence: 'Two results', gaps: 'Third source missing.', effects: 'none', progress: false });
+  assert.equal(result.envelope.outcome, 'blocked_with_partial_output');
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].text, /Two verified results[\s\S]*retry limit[\s\S]*Third source missing[\s\S]*Next ·/);
+});
+
+test('three definite Slack retry refusals hand delivery back to the originating owner once', async () => {
+  const f = fixture(), wakes = [], sends = [];
+  let now = 1000;
+  f.dependencies.clock = () => now;
+  f.dependencies.waker = { wake: args => wakes.push(args) };
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { retryAfter: 1 }; } };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: 'The first source was verified.' });
+  let result = await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Checked all three sources', finalReply: 'The three tools are A, B and C.', effects: 'none' });
+  for (let i = 0; i < 3; i++) {
+    now += 1100;
+    result = await f.call({ action: 'status', flow: prepared.flowId });
+  }
+  assert.equal(sends.length, 3);
+  assert.equal(new Set(sends.map(s => s.id)).size, 1);
+  assert.equal(result.envelope.outcome, 'blocked_with_partial_output');
+  assert.equal(result.delivery, 'retry_exhausted');
+  assert.equal(wakes.filter(w => w.contextKey === 'rein-continuation-delivery').length, 1);
+  assert.match(wakes.at(-1).message, /The three tools are A, B and C/);
+  assert.equal(wakes.at(-1).sessionKey, src.sessionKey);
+  assert.deepEqual(wakes.at(-1).deliveryContext, origin);
+});
+
+test('a failed parent review wake reports the settled attempt once without waiting for the deadline', async t => {
+  const { f, wakes, sends, wakeTurn, begun } = await lateReviewWake(t, {
+    cancellable: false, terminalSummary: 'The child completed an intermediate verification.' });
+  await f.runtime.beforeAgentRun({ prompt: wakes[0].text }, wakeTurn);
+  const failure = { success: false, error: 'private review exception', messages: [] };
+  await f.runtime.agentEnd(failure, wakeTurn);
+  await f.runtime.agentEnd(failure, wakeTurn);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].text, /intermediate verification[\s\S]*parent review[\s\S]*Next ·/);
+  assert.doesNotMatch(sends[0].text, /private review exception/);
+  const result = await f.call({ action: 'status', flow: begun.flowId });
+  assert.equal(result.delivery.ts, '20.001');
+  assert.equal(result.envelope.outcome, 'blocked_with_partial_output');
 });

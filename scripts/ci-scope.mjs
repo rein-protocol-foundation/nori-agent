@@ -14,6 +14,7 @@ const shared = [
 // Match every consumer of shared inputs. Both gateway fixtures build a router
 // fragment with Slack scheduling. The settlement fixture uses the Slack model.
 const trust = 'packages/slack-trust/**';
+const delegated = ['packages/reply-presentation/{task-result.mjs,package.json}', 'plugins/rein-reply-presentation/**'];
 const gateway = ['plugins/rein-{router,slack-scheduling}/**', 'packages/router-config/**', 'scripts/router-split-config.mjs'];
 const operations = ['plugins/rein-operations/**', 'packages/foundation-backend/**', 'config/operations.*'];
 const probes = {
@@ -26,17 +27,17 @@ const probes = {
   skills: ['scripts/verify-workspace-skills.mjs'],
   settlement: ['scripts/verify-acp-yield-settle.mjs', 'tests/fixtures/slack-task-loop.ts'],
   director: [
-    trust, 'plugins/rein-{acp,operations}/**', 'packages/foundation-backend/**',
+    ...delegated, trust, 'plugins/rein-{acp,operations}/**', 'packages/foundation-backend/**',
     'scripts/verify-director-acp.mjs', 'tests/fixtures/director-acp-native.ts',
   ],
   cmo: [
-    trust, 'plugins/rein-cmo/{index,runtime,slack-authority,search,weekly-status,marketing-status,manual-post}.mjs',
+    ...delegated, trust, 'plugins/rein-cmo/{index,runtime,slack-authority,search,weekly-status,marketing-status,manual-post}.mjs',
     'plugins/rein-cmo/{openclaw.plugin,package}.json', 'plugins/rein-querit-search/**',
     'packages/querit-client/**', 'scripts/{configure-cmo,install-cmo-cron,verify-cmo-native}.mjs',
     'tests/fixtures/cmo-native-*',
   ],
   slack: [
-    ...gateway, trust, 'plugins/rein-acp/**', 'scripts/verify-slack-task-loop.mjs',
+    ...gateway, ...delegated, trust, 'plugins/rein-acp/**', 'scripts/verify-slack-task-loop.mjs',
     'tests/fixtures/slack-task-loop*', 'config/slack-task-loop.*',
   ],
   partnership: [

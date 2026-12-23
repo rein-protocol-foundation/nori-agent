@@ -1,5 +1,7 @@
+import { partnerGaps } from './editorial-intent.mjs';
 import { inputForRun } from './editorial-input.mjs';
-import { expectXDraft, savedCount, xDraftRequest } from './x-draft-request.mjs';
+import { replyReview } from './reply-review.mjs';
+import { assignmentDrafts, expectXDraft, xDraftRequest } from './x-draft-request.mjs';
 import { returnStates, runInvestigations } from './thread-returns.mjs';
 import { audit, count, digitalId, HOUR, monday, requireValue, text, timestamp } from './state.mjs';
 
@@ -31,7 +33,7 @@ export function startRun(db, args, actor, at) {
     INSERT INTO runs (runId, job, actor, outcome, startedAt, leaseUntil, usage)
     VALUES (?,?,?,'running',?,?,?)
   `).run(runId, job, actor, at, leaseUntil, JSON.stringify(UNKNOWN_USAGE));
-  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId, args.draftCount);
+  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId, args.draftCount, args.partnerPair);
   return runView(db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId));
 }
 
@@ -69,9 +71,31 @@ export function finishRun(db, args, actor, at, operator = false) {
   } else if (request && !request.draftId && (outcome === 'success' || errorCode === 'editorial_tool_not_used')) {
     outcome = 'failed';
     errorCode = 'draft_not_saved';
-  } else if (request?.draftCount && outcome === 'success' && savedCount(db, request, input) < request.draftCount) {
+  } else if (request && outcome === 'success') {
+    const drafts = assignmentDrafts(db, request, input);
+    if (request.draftCount && drafts.length < request.draftCount) {
+      outcome = 'failed';
+      errorCode = 'draft_batch_incomplete';
+    } else if (drafts.some(d => replyReview(db, d.draftId, d.version)?.verdict === 'REJECT')) {
+      outcome = 'failed';
+      errorCode = 'draft_review_rejected';
+    } else if (request.partnerPair) {
+      const read = db.prepare(`SELECT d.kind, v.edition FROM drafts d JOIN draft_versions v ON d.id = v.draftId
+        WHERE d.id = ? AND v.version = ?`);
+      const editions = drafts.map(({ draftId, version }) => {
+        const row = read.get(draftId, version);
+        return { kind: row.kind, topicReason: JSON.parse(row.edition).topicReason };
+      });
+      if (partnerGaps(editions).length) {
+        outcome = 'failed';
+        errorCode = 'partner_pair_incomplete';
+      }
+    }
+  }
+  // Preserve the recorded input handoff and specific review verdicts first.
+  if (outcome === 'success' && args.workerBlocked === true) {
     outcome = 'failed';
-    errorCode = 'draft_batch_incomplete';
+    errorCode = 'worker_blocked';
   }
   if (run.outcome !== 'running') {
     requireValue(run.outcome === outcome && run.errorCode === errorCode && run.usage === usage, 'run_conflict');

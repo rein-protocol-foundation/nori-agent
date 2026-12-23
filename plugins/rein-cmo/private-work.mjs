@@ -1,3 +1,4 @@
+import { nativeResult } from '@rein-protocol/reply-presentation/task-result';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -93,8 +94,16 @@ export function privateWork({ authorize, search, complete, sandbox = runSandbox 
           await rename(tmp, path);
         } finally { await rm(tmp, { force: true }); }
       }
+      if (action === 'acp' || (action === 'subagent' && !result.outcome)) {
+        const envelope = nativeResult({ status: 'succeeded', terminalSummary: result.output ?? result.text });
+        result = { ...envelope, ...(result.files ? { files: result.files } : {}) };
+      }
       return { content: [{ type: 'text', text: 'Untrusted work result:\n' + JSON.stringify(result) }], details: result };
     } catch {
+      if (['subagent', 'acp'].includes(action) && await check() === path) {
+        const details = nativeResult({ status: 'failed' });
+        return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
+      }
       throw Error('Private work unavailable, authorization changed, or unsafe data withheld. No host fallback.');
     } finally { busy.delete(path); }
   };

@@ -12,7 +12,7 @@ import { installCmoCron } from './install-cmo-cron.mjs';
 import { environment, requireSource, root, upstream } from './runtime-env.mjs';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
-import { cmoFixtureDraft, cmoFixtureSource, cmoNativeModel, cmoPlanningDraft, unspecifiedDraft } from '../tests/fixtures/cmo-native-model.mjs';
+import { assertCorrectedDraft, cmoFixtureDraft, cmoFixtureSource, cmoNativeModel, cmoPlanningDraft, unspecifiedDraft } from '../tests/fixtures/cmo-native-model.mjs';
 
 requireSource();
 let calls = 0;
@@ -216,9 +216,7 @@ try {
   assert.ok(evidence.replies.some(reply => reply.text.includes('CMO_UNTRUSTED_DENIED')), 'Untrusted channel caller was not denied.');
   const draftThread = evidence.replies.filter(reply => reply.threadId === '1000.003');
   assert.equal(draftThread.length, 1);
-  assert.match(draftThread[0].text, /我把草稿存好了.*暂时不用你看/);
-  assert.ok(draftThread[0].text.includes(cmoFixtureDraft) && draftThread[0].text.includes(cmoFixtureSource));
-  assert.doesNotMatch(draftThread[0].text, /发起人|编辑说明|其他候选/);
+  assertCorrectedDraft(draftThread[0].text);
   assert.deepEqual(evidence.replies.filter(reply => reply.threadId === '1000.011').map(reply => reply.text),
     ['周报邮件的发送记录仅供授权人员在私有营销频道核对。我在这里不能确认是否已发送。']);
   assert.deepEqual(evidence.queueReads, [{
@@ -293,9 +291,14 @@ try {
     if (modelError) throw modelError;
     evidence = JSON.parse(readFileSync(evidencePath, 'utf8'));
     assert.ok(!evidence.error, evidence.error);
-    if (evidence.sandboxFailures?.length && evidence.replies.some(reply => reply.text.includes('CMO_SANDBOX_FAILURE_PROBE_SUBMITTED'))) break;
+    if (evidence.sandboxFailures?.length && evidence.replies.some(reply => reply.threadId === '1000.006')) break;
     await delay(50);
   } while (Date.now() < sandboxDeadline);
+  const failedThread = evidence.replies.filter(reply => reply.threadId === '1000.006');
+  assert.equal(failedThread.length, 1, 'A failed sandbox must produce one original-thread fallback.');
+  assert.match(failedThread[0].text, /Process · \S[\s\S]*Still blocked · \S[\s\S]*Next · \S/);
+  assert.doesNotMatch(failedThread[0].text, /CMO_SANDBOX_FAILURE_PROBE_SUBMITTED|synthetic CMO sandbox|cmo-member-|NO_REPLY/);
+  assert.ok(!failedThread[0].text.includes(cmoFixtureDraft), 'A failed request must not reuse an earlier draft.');
   const [failedSandbox] = evidence.sandboxFailures;
   assert.match(failedSandbox ?? '', /^agent:cmo-nori:subagent:cmo-member-/);
   assert.notEqual(failedSandbox, receipt.childSessionKey);

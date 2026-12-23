@@ -10,7 +10,7 @@ import { createReturnInvestigator } from '../plugins/rein-acp/return-investigati
 import { createEditorialRuntime, validatePluginConfig } from '../plugins/rein-cmo/runtime.mjs';
 import { withStore } from '../plugins/rein-cmo/state.mjs';
 import { runAction } from '../plugins/rein-cmo/store.mjs';
-import { moveReturn, prepareReturn } from '../plugins/rein-cmo/thread-returns.mjs';
+import { moveReturn, prepareReturn, saveReturnSummary } from '../plugins/rein-cmo/thread-returns.mjs';
 
 const actor = { role: 'operator', id: 'fixture' };
 function fixture(t, runId, minutes = 10) {
@@ -34,7 +34,7 @@ function fixture(t, runId, minutes = 10) {
   const changedAt = withStore(dbPath, true, db => db.prepare('SELECT changedAt FROM thread_returns WHERE runId=?').get(runId)).changedAt;
   state.now = Date.parse(changedAt);
   const runtime = createEditorialRuntime({ currentConfig: () => config, now: () => state.now,
-    getInvestigator: () => investigator, runAction, warn: text => state.warnings.push(text), authorizeSlack: async () => state.member,
+    getInvestigator: () => state.noInvestigator ? undefined : investigator, runAction, warn: text => state.warnings.push(text), authorizeSlack: async () => state.member,
     session: { listSessionEntries: () => [{ sessionKey: source.sessionKey, entry }] },
     system: { captureSessionEventTarget: async () => 'target', enqueueSessionEvent(message, opts) {
       assert.deepEqual(opts.deliveryContext, route);
@@ -75,6 +75,24 @@ test('overdue native CMO work creates one real owner-scoped investigation, repor
   assert.equal(act('delegation_result', { runId: id }).threadReturn.state, 'host_delivered');
   assert.equal((await store.get(source.sessionKey, flow.flowId)).status, 'succeeded');
   assert.deepEqual(state.warnings, []);
+});
+
+test('recovered native findings cannot overwrite a checkpointed sibling preview', async t => {
+  const id = 'cmo-member-preview';
+  const { act, dbPath, runtime, state } = fixture(t, id);
+  act('create_draft', { kind: 'original', body: 'Saved original.', audience: 'Developers', cta: 'Read',
+    sourceUrl: 'https://example.org/public' }, { role: 'cmo', id: 'cmo-run:' + id });
+  saveReturnSummary(dbPath, id, JSON.stringify({ outcome: 'blocked_with_partial_output',
+    deliverable: '[Unsaved draft / Do not post]\nUnsaved original.', execution_summary: ['Checked the drafts.'],
+    blockers: ['The source is missing.'], next_action: 'Provide the source.' }));
+  state.now += 11 * 60000;
+  state.wait = { runId: id, status: 'ok', endedAt: Date.now(),
+    terminalReply: { disposition: 'visible', text: 'Research finding from the recovered task.' } };
+  await runtime.recoverReturns();
+  assert.equal(state.wakes.length, 1);
+  for (const text of ['Saved original.', 'Unsaved original.', 'Research finding', 'The source is missing.'])
+    assert.ok(state.wakes[0].includes(text), text);
+  assert.equal(act('delegation_result', { runId: id }).run.outcome, 'failed');
 });
 
 test('a scoped blocked run is fenced; lost receipt does not auto-repost; foreign generation cannot inspect', async t => {
@@ -126,4 +144,22 @@ test('recorded member question survives a blocked worker and is returned instead
   assert.equal(act('delegation_result', { runId: id }).run.outcome, 'needs_input');
   assert.equal(act('status').runs[0].investigation.condition, 'needs_input');
   assert.match(state.wakes[0], /请提供一个已经公开的项目链接/);
+});
+
+test('a missing investigator cannot silence the timeout preview or consume final settlement', async t => {
+  const id = 'cmo-member-partial';
+  const { act, runtime, state } = fixture(t, id);
+  state.noInvestigator = true;
+  act('create_draft', { kind: 'original', body: 'Preserved before timeout.', audience: 'Developers', cta: 'Read',
+    sourceUrl: 'https://example.org/public' }, { role: 'cmo', id: 'cmo-run:' + id });
+  state.now += 11 * 60000;
+  await runtime.recoverReturns();
+  await runtime.recoverReturns();
+  assert.equal(state.wakes.length, 1);
+  assert.match(state.wakes[0], /Preserved before timeout[\s\S]*处理经过[\s\S]*超时[\s\S]*下一步/);
+  assert.equal(act('delegation_result', { runId: id }).threadReturn.state, 'waiting');
+  act('finish_run', { runId: id, outcome: 'success' });
+  await runtime.recoverReturns();
+  assert.equal(state.wakes.length, 2);
+  assert.match(state.wakes[1], /Preserved before timeout/);
 });

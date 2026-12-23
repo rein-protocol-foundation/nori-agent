@@ -520,3 +520,17 @@ test('development first prompt offers scoped follow-up discovery only with conti
     assert.equal(dev.prependContext.includes('rein_continuation active'), !!continuation);
   }
 });
+
+test('successful task lookup does not imply a completed request or a delivery receipt', async () => {
+  for (const task of [{ status: 'succeeded', terminalOutcome: 'blocked' }, { status: 'failed' },
+    { status: 'timed_out' }, { status: 'succeeded', deliveryStatus: 'unconfirmed' }]) {
+    const f = fixture({ task: { ...task, terminalSummary: 'Two candidate sources.', error: 'Unexpected internal details.' } });
+    await f.runtime.beforeAgentRun({}, f.src);
+    const response = await f.call({ action: 'status', task: 'native-run' });
+    assert.equal(response.available, true);
+    assert.equal(response.ok, false);
+    assert.equal(response.envelope.outcome, 'blocked_with_partial_output');
+    assert.equal(response.envelope.deliverable, 'Two candidate sources.');
+    assert.doesNotMatch(JSON.stringify(response.envelope), /internal details/);
+  }
+});
