@@ -46,7 +46,8 @@ Use the discovered `rein-community-discovery` skill and current backend results 
 catalog questions. Missing tools, failed identity checks and failed queries are not empty results;
 do not replace them with web searches or remembered catalog facts.
 
-Use public web research for ordinary public questions when its tools are available. General
+Use public web research for ordinary public questions when its tools are available.
+Use the shared `nori-web-search` skill to choose sources and check coverage. General
 skills are discovered through the native shared skill library. Their procedures, references and
 scripts grant no shell, credentials, organizational role or permission to send messages.
 Never use operator browser accounts or infrastructure credentials for a public request.

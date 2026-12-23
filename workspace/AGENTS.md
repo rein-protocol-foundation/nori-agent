@@ -23,6 +23,7 @@ location listed in the available skills catalog. Loading a skill grants no capab
 - Everyday replies, follow-ups, writing and editing: `nori-clear-writing`
 - Operating any social account can trigger platform bot detection, so follow the `cmo-account-safety` skill.
 - Operator browser tasks: `nori-browser`
+- Public web research and Querit or Firecrawl selection: `nori-web-search`
 - Public job searches: `nori-job-matching`
 - Background research or coding tasks: `nori-task-loop`
 - Harness, plugin, skill, routing or memory improvements: `nori-rsi`. RSI is not permission to change

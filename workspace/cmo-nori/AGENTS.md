@@ -23,7 +23,8 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Voice, language, emoji, hashtags and visual identity: `cmo-brand-voice`
 - X ranking, account limits, hooks, formats, bio and pinned post, cadence: `cmo-x-playbook`
 - Riding AI agent news, incidents and key people's statements: `cmo-trend-jacking`
-- Whether to attach an image and how to make it: `cmo-visuals`
+- Web research: `nori-web-search`
+- Images: `cmo-visuals`
 - AI-tell removal and the final check, on every draft: `cmo-humanizer`
 - Growth goals, members funnel, partner and sponsor research, events, replies and giving: `cmo-growth-plan`
 - The owner posts by hand. Only the daily growth service may use API Direct. All other access requires the official API once adopted under `cmo-account-safety`.
