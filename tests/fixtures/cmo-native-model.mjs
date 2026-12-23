@@ -104,7 +104,13 @@ export function cmoNativeModel({ messages, tools }, calls) {
       return toolCall('read', { path: '/workspace/skills/cmo-editorial/references/native-probe.md' }, available, calls);
     }
     if (!result[1].includes('CMO_SYNTHETIC_REFERENCE')) throw new Error('CMO nested skill reference read failed.');
-    if (result.length === 2) return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls);
+    if (result.length === 2) {
+      const path = '/workspace/skills/nori-web-search/SKILL.md';
+      if (!JSON.stringify(messages).includes(path)) throw new Error('CMO search guidance missing from prompt.');
+      return toolCall('read', { path }, available, calls);
+    }
+    if (!result[2].includes('name: nori-web-search')) throw new Error('CMO search guidance read failed.');
+    if (result.length === 3) return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls);
     return { content: '我查了队列，还没有保存新稿。' };
   }
   if (latestInput.includes('CMO_FIXTURE_UNTRUSTED') || latestInput.includes('帮我把这周 iMessage 修复')) {
