@@ -216,6 +216,8 @@ importers:
         specifier: link:../../vendor/openclaw
         version: link:../../vendor/openclaw
 
+  plugins/rein-ai-news: {}
+
   plugins/rein-cmo:
     dependencies:
       '@rein-protocol/querit-client':

@@ -17,6 +17,10 @@ sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location("ai_news", MODULE)
 news = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(news)
+WORKFLOW = importlib.util.spec_from_file_location("workflow", MODULE.with_name("workflow.py"))
+workflow = importlib.util.module_from_spec(WORKFLOW)
+WORKFLOW.loader.exec_module(workflow)
+workflow.news = news
 
 SOURCE = {"id": "fixture", "name": "Fixture News", "kind": "official", "url": "https://example.org/feed"}
 NOW = news.parse_date("2026-11-16T09:00:00-08:00")
@@ -1258,6 +1262,157 @@ class VerificationTests(unittest.TestCase):
             with patch("sys.stdout") as stdout:
                 self.assertEqual(news.main(arguments), 0)
             self.assertIn('"status": "delivered"', "".join(call.args[0] for call in stdout.write.call_args_list))
+
+
+class WorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.cfg = config(self.root / "state")
+        news.write_json(self.root / "config.json", self.cfg)
+        self.calls = []
+        self.value = snapshot()
+        self.data = draft(self.value)
+        self.key = self.value["candidates"][0]["id"]
+        self.edition = "daily"
+
+    def call(self, action, **fields):
+        return workflow.run(self.root, self.edition, {"action": action, **fields}, NOW, sender(self.calls))
+
+    def prepare(self):
+        with patch.object(news, "collect", return_value=(None, self.value)) as collect:
+            result = self.call("prepare")
+            self.assertEqual(result, self.call("prepare"))
+            collect.assert_called_once_with(self.root / "state", self.edition, workflow.ZONE, NOW)
+        self.assertEqual(result["editionId"], self.value["editionId"])
+        self.assertIn("evidence", result["instructions"])
+        with patch.object(news, "evidence", return_value={"id": self.key}) as fetch:
+            for _ in range(2):
+                self.assertEqual(self.call("evidence", id=self.key)["id"], self.key)
+            fetch.assert_called_once()
+
+    def test_both_editions_use_fixed_clock_and_reuse_receipts(self):
+        for self.edition in ("daily", "weekly"):
+            self.value = snapshot(edition=self.edition)
+            self.prepare()
+            revision = self.call("preview", draft=self.data)["revision"]
+            first = self.call("publish", revision=revision)
+            self.assertEqual(first["status"], "sent")
+            self.assertEqual(first["text"], {p + ":" + lang: {"sent": 1}
+                             for p in ("slack", "discord") for lang in ("zh", "en")})
+            self.assertEqual(first["text"], self.call("status")["text"])
+            with patch.object(news, "collect", side_effect=AssertionError):
+                resume = self.call("prepare")
+                self.assertEqual(resume["next"], "resume")
+                self.assertEqual(self.call("publish", revision=resume["revision"]), first)
+            with self.assertRaisesRegex(news.NewsError, "frozen"):
+                self.call("preview", draft=self.data)
+        self.assertEqual(len(self.calls), 8)
+
+    def test_only_editorial_data_and_previewed_revision(self):
+        for request in ({"action": "exec"}, {"action": "prepare", "now": None},
+                        {"action": "publish", "config": "/tmp/a"}, {"action": "status", "script": "x"}):
+            with self.assertRaises(news.NewsError):
+                workflow.run(self.root, "daily", request, NOW)
+        self.prepare()
+        with self.assertRaises(news.NewsError):
+            self.call("evidence", id="../../other")
+        old = self.call("preview", draft=self.data)
+        self.data["items"][0]["en"]["title"] += " today"
+        self.call("preview", draft=self.data)
+        with self.assertRaisesRegex(news.NewsError, "changed"):
+            self.call("publish", revision=old["revision"])
+        self.assertFalse(self.calls)
+
+    def test_unavailable_article_and_pagination(self):
+        self.value = snapshot(11)
+        with patch.object(news, "collect", return_value=(None, self.value)):
+            first = self.call("prepare")
+        self.assertEqual(first["nextOffset"], 10)
+        self.assertEqual(self.call("candidates", offset=10)["candidates"], self.value["candidates"][10:])
+        with self.assertRaisesRegex(news.NewsError, "evidence"):
+            self.call("preview", draft=self.data)
+        with patch.object(news, "evidence", side_effect=TimeoutError):
+            self.assertTrue(self.call("evidence", id=self.key)["unavailable"])
+        self.assertEqual(self.call("preview", draft=self.data)["next"], "publish")
+
+    def test_intent_and_uncertain_block_every_destination(self):
+        self.prepare()
+        revision = self.call("preview", draft=self.data)["revision"]
+        path = Path(self.call("status")["ledger"])
+        for status in ("intent", "uncertain"):
+            news.write_json(path, {"chunks": {"discord:zh:0": {"status": status}}})
+            self.assertEqual(self.call("prepare")["next"], "reconcile")
+            self.assertEqual(self.call("publish", revision=revision)["next"], "reconcile")
+        news.write_json(path, {"chunks": {"discord:zh:0": {"status": "sent"}}})
+        news.write_json(self.root / "state/posters" / path.stem / "feishu.json",
+                        {"binding": {"platform": "feishu"}, "languages": {"zh": {"status": "intent"}}})
+        self.assertEqual(self.call("prepare")["next"], "reconcile")
+        self.assertFalse(self.calls)
+
+    def test_frozen_missing_artifacts_stop_before_collection(self):
+        path = Path(self.call("status")["ledger"])
+        news.write_json(path, {"chunks": {"slack:zh:0": {"status": "sent"}}})
+        with patch.object(news, "collect", side_effect=AssertionError):
+            with self.assertRaisesRegex(news.NewsError, "missing original"):
+                self.call("prepare")
+
+    def test_poster_failure_preserves_text_and_allows_only_missing_feature(self):
+        self.cfg["posters"] = {"enabled": True, "platform": "slack", "requireFeature": True,
+                               "mediaDirectory": str(self.root / "media")}
+        news.write_json(self.root / "config.json", self.cfg)
+        self.prepare()
+        text = self.call("preview", draft=self.data)
+        with self.assertRaisesRegex(news.NewsError, "preview the daily poster"):
+            self.call("publish", revision=text["revision"])
+        with patch.object(news, "render_posters", side_effect=news.NewsError("layout")):
+            with self.assertRaisesRegex(news.NewsError, "layout"):
+                self.call("poster", poster=PosterTests.feature(self))
+        result = self.call("publish", revision=text["revision"])
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["posters"]["status"], "incomplete")
+        self.assertEqual(len(self.calls), 4)
+        with patch.object(news, "render_posters", return_value={}):
+            self.call("poster", poster=PosterTests.feature(self))
+            with self.assertRaisesRegex(news.NewsError, "frozen"):
+                self.call("poster", poster=PosterTests.feature(self))
+
+    @unittest.skipUnless(os.environ.get("NORI_TEST_POSTER") == "1", "requires Pillow and Noto CJK")
+    def test_full_scheduled_feature_delivery_and_deduplication(self):
+        self.cfg["posters"] = {"enabled": True, "platform": "slack", "requireFeature": True,
+                               "mediaDirectory": str(self.root / "media")}
+        PosterTests.extra_routes(self)
+        news.write_json(self.root / "config.json", self.cfg)
+        self.prepare()
+        self.call("preview", draft=self.data)
+        result = self.call("poster", poster=PosterTests.feature(self))
+        sent = self.call("publish", revision=result["revision"])
+        self.assertEqual(sent["posters"]["status"], "sent")
+        self.assertEqual(self.call("status")["posters"],
+                         {p: {"zh": "sent", "en": "sent"} for p in ("slack", "discord", "feishu")})
+        self.assertEqual(self.call("publish", revision=self.call("prepare")["revision"]), sent)
+        self.assertEqual(len(self.calls), 10)
+
+    def test_feature_preview_and_replay(self):
+        self.cfg["posters"] = {"enabled": True, "platform": "slack", "requireFeature": True,
+                               "mediaDirectory": str(self.root / "media")}
+        news.write_json(self.root / "config.json", self.cfg)
+        self.prepare()
+        text = self.call("preview", draft=self.data)
+        self.assertEqual(text["next"], "poster")
+        self.assertIn("headline", text["instructions"])
+        with patch.object(news, "render_posters", side_effect=news.NewsError("renderer")):
+            with self.assertRaisesRegex(news.NewsError, "renderer"):
+                self.call("poster", poster=PosterTests.feature(self))
+        with patch.object(news, "render_posters", return_value={}) as render:
+            result = self.call("poster", poster=PosterTests.feature(self))
+            self.assertEqual(result["itemId"], self.key)
+            self.assertNotEqual(result["revision"], text["revision"])
+            render.assert_called_once()
+        with self.assertRaisesRegex(news.NewsError, "changed"):
+            self.call("publish", revision=text["revision"])
+        self.assertFalse(self.calls)
 
 
 if __name__ == "__main__":

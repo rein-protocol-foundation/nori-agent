@@ -41,6 +41,7 @@ test('select the matching gateway and merge the impact of concurrent changes', (
     { ...plugins, cmo: true, partnership: true });
   assert.deepEqual(classifyChanges(['plugins/rein-acp/task-loop.mjs']), { ...plugins, director: true, slack: true });
   assert.deepEqual(classifyChanges(['tests/fixtures/slack-task-loop.ts']), { ...plugins, settlement: true, slack: true });
+  assert.deepEqual(classifyChanges(['plugins/rein-ai-news/index.mjs']), { ...plugins, loader: true });
   assert.deepEqual(classifyChanges(['plugins/rein-operations/index.ts']), { ...plugins, loader: true, proposals: true, director: true });
   assert.deepEqual(classifyChanges(['plugins/rein-host-guard/index.ts']), { ...plugins, host: true });
   assert.deepEqual(classifyChanges(['scripts/verify-workspace-skills.mjs']), { ...plugins, skills: true });

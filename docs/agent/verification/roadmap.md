@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+NORI-AI-NEWS · December 22, 2026 (PST) · Codex. Scheduled daily and weekly skill implemented locally. Native CI, private installation and clock-triggered acceptance pending.
+
 R28 / Conversation context · December 22, 2026 (PST) · Codex. In progress. Preserve the original Slack review and reminder destination on queued turns. Check Slack, Discord and Lark reply routes against the current run. Local fixtures passed. Native SDK CI and deployment verification pending.
 
 R28 · December 22, 2026 (PST) · Codex. Private marketing thread scheduling, files, search, offline Python, analysis children and isolated Codex ACP. Synthetic verification passed. Pending CI and member acceptance.

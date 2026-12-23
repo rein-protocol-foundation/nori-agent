@@ -148,6 +148,35 @@ The earlier 3:4 examples below use TechCrunch reporting.
 | December 13, 2026 | What Claude users asked Anthropic to change | [PNG](../verification/ai-news-posters/2026-12-13/zh.png) | [PNG](../verification/ai-news-posters/2026-12-13/en.png) |
 | December 12, 2026 | Former AI safety staff join Encode | [PNG](../verification/ai-news-posters/2026-12-12/zh.png) | [PNG](../verification/ai-news-posters/2026-12-12/en.png) |
 
+## Scheduled skill workflow
+
+The job template calls only `rein_ai_news`. This opt-in [plugin](../../../plugins/rein-ai-news/index.mjs)
+checks the host agent and exact job session, then runs the installed [workflow](../../../workspace/skills/ai-news/scripts/workflow.py)
+with fixed arguments. The model submits JSON on stdin. It cannot choose an executable, path, edition, date,
+launcher or destination. Editorial instructions come from the installed skill. The independent command
+checks and operator CLI remain available.
+
+1. `prepare` checks text and image ledgers, computes the local date or Monday once and saves one snapshot.
+   `candidates` pages through it. `evidence` retrieves a known article and caches the result or an unavailable marker.
+2. `preview` validates both languages and saves the draft. A nonempty daily issue with active posters
+   requests `poster` to validate and render the bilingual lead. If that fails, publish the validated text
+   and report incomplete images. Never substitute an invented article.
+3. `publish` requires the revision of the latest preview or frozen materials. It reuses the existing
+   publisher and returns counts per language and platform. `status` reads the ledgers without taking
+   the publisher lock. Intent or uncertainty requires reconciliation. Never infer delivery from Cron success.
+
+### Activation and rollback
+
+Back up the private skill, job definitions, manifest, prompts and gateway configuration. Keep current
+channel configuration and state. Install the skill at `runtime/ai-news/skills/ai-news`, including both
+Python files. Run `node scripts/ai-news-cron.mjs runtime/ai-news` to generate a plan without applying it.
+Check both IDs against the isolated main jobs. Load the plugin directory via `plugins.load.paths`, allow
+`rein-ai-news`, use the plan's plugin entry in `plugins.entries`, and include `rein_ai_news` in main's
+tool policy. Verify plugin registration and non-sending status before applying each native `cron.update`
+request from the plan. Read both jobs back and confirm only `rein_ai_news` is allowed. Record file hashes.
+Preserve the existing model, schedules, time limits, independent checks and delivery settings.
+Roll back the job payloads before restoring the old skill and plugin configuration. Keep all ledgers.
+
 ## Schedule, delivery and recovery
 
 Defaults are 09:00 every day and 09:15 on Mondays, `America/Los_Angeles`, exact scheduling
@@ -190,7 +219,7 @@ rendering evidence are distinguished below.
 | Daily | `6c0222c1-192d-4679-8f1b-d29d506f1ccb` | Every day 09:00 |
 | Weekly | `72211479-3d23-4946-b243-0ec6894ab345` | Mondays 09:15 |
 
-Both jobs are enabled, exact, isolated, lightweight native agent jobs with a 900-second
+At initial installation both jobs were exact, isolated, lightweight native agent jobs with a 900-second
 limit and only `exec/read/write/process` tools. They have no fallback announcement;
 the verified publisher alone delivers the cards to both destinations. Their production
 prompts explicitly authorize the configured destinations and prohibit delegation, private

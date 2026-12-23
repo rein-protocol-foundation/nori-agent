@@ -18,7 +18,7 @@ const gateway = ['plugins/rein-{router,slack-scheduling}/**', 'packages/router-c
 const operations = ['plugins/rein-operations/**', 'packages/foundation-backend/**', 'config/operations.*'];
 const probes = {
   loader: [
-    ...operations, 'plugins/rein-{member-introductions,tool-bridge}/**',
+    ...operations, 'plugins/rein-{ai-news,member-introductions,tool-bridge}/**',
     'scripts/verify-plugin.mjs', 'tests/fixtures/tool-bridge-mcp.mjs',
   ],
   proposals: [...operations, 'scripts/verify-proposal-tools.mjs'],
