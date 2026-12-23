@@ -61,6 +61,7 @@ class GrowthMonitorTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.scan('2026-12-22T11:22-08:00', offline)
         saved = (self.folder / 'growth.json').read_text()
+        self.assertIn('API Direct', json.loads(saved)['outbox'][0]['text'])
         self.assertNotIn('private-id', saved)
         self.assertNotIn('secret', saved)
         self.assertEqual(len(json.loads(saved)['outbox']), 1)

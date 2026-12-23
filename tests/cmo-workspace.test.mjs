@@ -25,7 +25,7 @@ test('X is the only platform and owner approval stays in the CMO instructions', 
   assert.match(flat(agents), /only X is supported for now/);
   assert.match(flat(agents), /independent reviewer rewrites and checks every reply and original/);
   for (const file of ['AGENTS.md', 'workspace/cmo-nori/AGENTS.md']) {
-    assert.match(flat(read(file)), /owner posts by hand.*daily growth.*twitter-cli.*official API once adopted.*cmo-account-safety/);
+    assert.match(flat(read(file)), /owner posts by hand.*daily growth.*API Direct.*official API once adopted.*cmo-account-safety/);
   }
   const editorial = flat(read('workspace/skills/cmo-editorial/SKILL.md'));
   assert.doesNotMatch(editorial, /confirm where it will be published|named platform other than X give the copy/);

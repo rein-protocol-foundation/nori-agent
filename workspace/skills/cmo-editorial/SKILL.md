@@ -7,7 +7,7 @@ description: Editorial queue operations for the Foundation's X account. Use for 
 
 Read `cmo-account-safety` before requesting live account work or handling a warning.
 
-Use the host-authorized editorial queue tools to inspect current state. The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may use twitter-cli. Agents read stored counts only. Never run the CLI, automate a browser or request X directly.
+Use the host-authorized editorial queue tools to inspect current state. The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may query API Direct for the Foundation profile. Agents read stored counts only. Never run the CLI, automate a browser or request X directly.
 
 For each assignment deliver the final saved copy in the original Slack thread. Scheduled
 work goes only to the configured marketing channel. Use ordinary first-person prose. When

@@ -5,7 +5,7 @@
 | When | Apply this rule |
 | --- | --- |
 | 🔧 Changing behavior | Read the setup and plugin contracts, preserve native capabilities and test the affected callers. |
-| Social accounts | The owner posts by hand on X, and only the isolated daily growth collector may use twitter-cli for one self-account read. Other X access requires the official API once adopted under [cmo-account-safety](workspace/skills/cmo-account-safety/SKILL.md). |
+| Social accounts | The owner posts by hand on X, and only the isolated daily growth collector may use API Direct for one public Foundation profile read. Other X access requires the official API once adopted under [cmo-account-safety](workspace/skills/cmo-account-safety/SKILL.md). |
 | 🔐 Handling data | Keep secrets, real member records and runtime memory out of Git. Develop against synthetic fixtures. |
 | 🧩 Extending OpenClaw | Use public SDK interfaces. Keep the upstream submodule read-only. |
 | 🌲 Creating worktrees | Don't initialize `vendor/openclaw` in a new worktree unless the task changes OpenClaw module code (a pin bump, an upgrade or an upstream patch). Skip `git submodule update --init`, and leave the submodule out when a tool offers to include nested repositories. Native OpenClaw checks run in CI. When the submodule is needed, clone it from a local mirror rather than GitHub, and remove the worktree once its PR is merged or closed. |

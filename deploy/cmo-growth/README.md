@@ -1,42 +1,46 @@
 # Daily growth observation
 
-Optional host-only service for the single Foundation account. The owner authorizes
-only an account growth observation. The public CLI executable stays mode 000.
-Do not install this as a model tool or grant the gateway access to the editor profile.
-The daily 11:30 metrics review and Friday review use stored status section=metrics.
-No account check runs on status, receipt, discovery or publication paths.
+The isolated service requests the public profile for @reinfoundation from
+[API Direct](https://apidirect.io/docs/twitter-user). The endpoint includes
+50 free requests per UTC month. Use a dedicated account with no payment
+method, credit purchase or auto-recharge. One GET per Los Angeles date
+fits the allowance, even across month boundaries. Do not share the key or
+use the provider's playground on this account.
 
-The isolated timer fires at 11:20 America/Los_Angeles, without backfill.
-One attempt per Los Angeles calendar date, including failures. The pinned
-twitter-cli 0.9.0 entry point starts its signed-in profile command. The pinned
-curl-cffi 0.17.1 transport gate permits only its initial self-account GET, without
-redirects or retries, then terminates the command before initialization or
-fallback. Verify both the bound ID and handle before retaining public counts.
-A missing follower count, warning, failed request, kill or ambiguous result
-leaves collection blocked. This unofficial path still carries lock risk.
-If the initial endpoint does not supply counts, leave it blocked. Do not
-automatically expand scope. No post analytics, search or writes to X.
+The timer fires at 11:20 America/Los_Angeles without backfill. The service
+uses Python's standard library. It has no access to browser profiles and
+never calls X, follows redirects, retries or falls back to twitter-cli.
+Only store counts after both the numeric account ID and handle match.
+The daily 11:30 review and Friday review read stored status section=metrics.
+No agent, receipt, discovery or publication path can run collection.
 
 ## Operator deployment
 
-1. Confirm approval, the bound account and no editorial pause. Keep prior
-   publisher units disabled and the service start block intact. Back up the
-   queue, private instructions, job configuration and existing unit files.
-2. Install collect.py under /opt/nori-cmo-growth and both unit files under
-   /etc/systemd/system, root-owned and read-only to the service. In a root-only
-   /etc/nori-cmo-growth.env pin NORI_GROWTH_ACCOUNT to the confirmed numeric
-   ID. Never copy login data into configuration. Confirm the installed versions
-   offline with a simulated transport. Run systemd-analyze verify on the units.
-3. Reload systemd and enable only nori-cmo-growth.timer. Confirm its next
-   firing and the state of the separate publisher. Do not smoke test live.
-   Check the timer, service exit state and latest account_growth day and counts
-   after the first scheduled run. An empty observation means unknown.
-4. To suspend or roll back, stop and disable the growth timer. Preserve both
-   the private /var/lib/nori-cmo-growth/budget.sqlite and editorial history.
-   A blocked attempt requires owner review before an operator can mark that
-   single ledger row reviewed. Preserve the day key, never delete rows or
-   retry the same day. Restoring the editorial queue must never reset the
-   independent allowance. Revalidate transport behavior before any upgrade.
+1. Confirm authorization, the bound account and no editorial pause. Back up the
+   queue and ledger with SQLite backup, plus the private instructions, job
+   configuration and unit files. Stop the growth timer during installation.
+   Keep the publisher disabled and its start block intact.
+2. Install collect.py under /opt/nori-cmo-growth and the units under
+   /etc/systemd/system, root-owned and read-only to the service. Keep the
+   confirmed numeric NORI_GROWTH_ACCOUNT in /etc/nori-cmo-growth.env. Store
+   the raw API Direct key alone in /etc/nori-cmo-growth.key. Both files must
+   be root-owned mode 0600. Only the service receives the key via systemd
+   LoadCredential. Never put it in arguments, logs or the agent workspace.
+3. Run systemd-analyze verify on both units, reload systemd and enable only
+   nori-cmo-growth.timer. Confirm its next firing and the publisher state.
+   For an explicitly authorized installation check, a temporary copy of the
+   service can set NORI_GROWTH_COMMISSION_DAY to today's Los Angeles date
+   (YYYY-MM-DD) and allow one manual start. Remove the copy immediately.
+   It uses the same ledger, so the regular run skips that date. Never set
+   this variable on the recurring service. Check the service exit state,
+   ledger, account_growth and CMO metrics. An empty sample means unknown.
+4. Failures consume the date and block later attempts. Inspect the service
+   journal for HTTP status, credential, transport, validation or local error
+   codes. After owner review, mark only that failed row reviewed in the
+   separate /var/lib/nori-cmo-growth/budget.sqlite ledger. Never delete
+   rows, retry that day or reset this ledger when restoring the queue.
+   To suspend or roll back, stop and disable the timer, preserve both
+   databases and revoke the key. Never reactivate the legacy CLI.
 
 ## Independent Slack alerts
 
