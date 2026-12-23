@@ -105,19 +105,28 @@ test('a silent final reply after a push or pull request gets a notice in the ori
     await runtime.afterToolCall({ toolName: 'dispatch_action', params: { id: 'openclaw:core:exec', args: { command: 'gh pr create --fill' } },
       result: { content: [{ text: 'https://github.com/o/r/pull/62' }] } }, ctx);
   };
-  {
-    const { runtime, notices } = loop();
+  // A completed command is still useful evidence if Main fails before it can answer.
+  for (const [extra, end] of [
+    [{}, { success: true, messages: said('NO_REPLY') }],
+    [{}, { success: false, messages: said('NO_REPLY'), error: 'private transport error' }],
+    [{ unreportedChildLinks: async () => { throw Error('private lookup error'); } }, { success: false }],
+  ]) {
+    const { runtime, notices } = loop(base, extra);
     const ctx = wake();
     await runtime.beforeAgentRun({}, ctx);
     await pushed(runtime, ctx);
-    await runtime.agentEnd({ success: true, messages: said('NO_REPLY') }, ctx);
+    await runtime.agentEnd(end, ctx);
     assert.equal(notices.length, 1);
     assert.equal(notices[0].channelId, channel); assert.equal(notices[0].thread, thread);
-    assert.match(notices[0].text, /git push、gh pr.*https:\/\/github\.com\/o\/r\/pull\/62/s);
+    const { text } = notices[0];
+    assert.match(text, /git push、gh pr.*https:\/\/github\.com\/o\/r\/pull\/62.*处理经过.*未完成.*下一步.*避免重复执行/s);
+    assert.match(text, end.success ? /没有返回完整的工作报告/ : /主流程中断/);
+    assert.doesNotMatch(text, /NO_REPLY|private|子任务未完成/);
   }
-  // A terminal report owned by the continuation transport, a visible reply or a failed run sends nothing.
+  // A terminal report owned by the continuation transport or a visible answer needs no duplicate.
   for (const [extra, end] of [[{ reportedInRun: () => true }, { success: true, messages: said('NO_REPLY') }],
-    [{}, { success: true, messages: said('PR: https://github.com/o/r/pull/62') }], [{}, { success: false, messages: said('NO_REPLY') }]]) {
+    [{ reportedInRun: () => true }, { success: false, messages: said('NO_REPLY') }],
+    [{}, { success: true, messages: said('PR: https://github.com/o/r/pull/62') }]]) {
     const { runtime, notices } = loop(base, extra);
     const ctx = wake();
     await runtime.beforeAgentRun({}, ctx);
@@ -147,6 +156,22 @@ test('a silent final reply after a push or pull request gets a notice in the ori
     assert.equal(notices.length, 1);
     assert.match(notices[0].text, /Codex pull request.*pull\/9/s);
   }
+});
+
+test('a managed report claimed during child lookup suppresses the interrupted turn fallback', async () => {
+  let claimed = false;
+  const { runtime, notices } = loop(base, {
+    reportedInRun: () => claimed,
+    unreportedChildLinks: async () => {
+      claimed = true;
+      return ['https://github.com/o/r/pull/9'];
+    },
+  });
+  const ctx = wake();
+  await runtime.beforeAgentRun({}, ctx);
+  await runtime.agentEnd({ success: false }, ctx);
+  assert.equal(claimed, true);
+  assert.deepEqual(notices, []);
 });
 
 test('the development prompt routes the dedicated Codex to its writable checkout and requires failure analysis', async () => {

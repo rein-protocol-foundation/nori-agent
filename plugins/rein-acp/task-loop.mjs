@@ -1,4 +1,4 @@
-import { nativeResult, parentContract, synthesize } from '@rein-protocol/reply-presentation/task-result';
+import { nativeResult, parentContract, synthesize, taskResult } from '@rein-protocol/reply-presentation/task-result';
 import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
 import { normalizeQueuedSlackTurn, promptHooksDenied, taskChannels, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
@@ -510,19 +510,28 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       wakeHostCalls.delete(ctx.runId); runActions.delete(ctx.runId);
       for (const [id, call] of calls) if (call.ctx.runId === ctx.runId) calls.delete(id);
       // Requirement: the original thread always learns about a push, pull request or deployment. A run that
-      // performed one (or woke for a child that opened a pull request) and then ended silent, with no terminal
-      // report owned by the continuation transport, gets a fixed notice in its thread.
+      // performed one (or woke for a child that opened a pull request) and then failed or ended silent
+      // gets a notice unless the continuation transport already owns its report.
       const thread = selected(ctx) && ctx.runId && developmentThread(config, ctx.sessionKey);
       if (!thread || !notifyThread || (_event?.success !== false && !silentFinal(_event?.messages)) || reportedInRun(ctx.runId)) return;
       return (async () => {
         const actions = own ? [...own.actions] : [], links = own ? [...own.links] : [];
         if (kind !== 'interactive') {
-          const child = await unreportedChildLinks(ctx.runId, ctx.sessionKey);
-          if (child.length) { actions.push('Codex pull request'); links.push(...child); }
+          try {
+            const child = await unreportedChildLinks(ctx.runId, ctx.sessionKey);
+            if (child.length) { actions.push('Codex pull request'); links.push(...child); }
+          } catch {
+            logger?.warn?.('Development child links unavailable. Keeping recorded host actions.');
+          }
         }
-        if (!actions.length) return;
-        const notice = silentActionNotice({ actions, links: [...new Set(links)] });
-        const envelope = nativeResult({ status: 'failed', terminalSummary: notice });
+        if (!actions.length || reportedInRun(ctx.runId)) return;
+        const envelope = taskResult({
+          outcome: 'blocked_with_partial_output',
+          deliverable: silentActionNotice({ actions, links: [...new Set(links)] }),
+          execution_summary: ['我核对了本轮的操作记录。', links.length ? '已列出记录中的相关链接。' : '操作记录没有提供可核对的链接。'],
+          blockers: [_event?.success === false ? '主流程中断，未能确认全部要求是否完成。' : '本轮没有返回完整的工作报告。'],
+          next_action: '请先核对外部操作的实际结果，再在本线程继续未完成的工作，避免重复执行。',
+        });
         await notifyThread({ ...thread, text: synthesize(envelope) });
       })().catch(error => logger?.warn?.(`Development thread notice for run ${ctx.runId} failed: ${error.message}`));
     },

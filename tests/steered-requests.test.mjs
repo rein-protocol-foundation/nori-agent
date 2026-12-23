@@ -280,7 +280,7 @@ test('#329 index.ts wires the steered-request hooks and sends through the host S
     // The observer: lowest-priority reply_dispatch for agent dispatch; it returns nothing, so it never claims.
     /api\.on\('reply_dispatch', event => \{ steered\.reachedDispatch\(event\); stopCutoff\.reachedDispatch\(event\); \}, \{ priority: -1001, eligibleDispatchKinds: \['agent'\] \}\)/,
     /createSteeredRequests\(\{ config, logger: api\.logger, hasControlCommand,/, /steered\.runEnded\(ctx\);\s+stopCutoff\.runEnded\(ctx\);/,
-    /await continuation\?\.agentEnd\(event, ctx\);\s+runtime\.agentEnd\(event, ctx\);/,
+    /await continuation\?\.agentEnd\(event, ctx\);\s+await runtime\.agentEnd\(event, ctx\);/,
     /api\.on\('gateway_stop', async \(event, ctx\) => \{ steered\.stop\(\); await continuation\?\.gatewayStop\(event, ctx\); \}\)/, /outbound\.loadAdapter\('slack'\)/, /adapter\.sendPayload\(/])
     assert.match(source, pattern);
   // The notice never goes through the managed-report transport.

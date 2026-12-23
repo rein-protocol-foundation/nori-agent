@@ -135,9 +135,8 @@ export function silentFinal(messages) {
   return !text.trim() || SILENT.test(text);
 }
 
-/** The notice posted when a run performed external actions and ended without telling the thread. */
+/** Keep the recorded actions and links separate from the interrupted parent's status. */
 export const silentActionNotice = ({ actions, links }) =>
-  `这一轮已执行外部操作（${actions.join('、')}），但 Nori 没有在本线程回复结果。` +
-  (links.length ? `相关链接：${links.join(' ')}。` : '没有记录到相关链接。') +
-  '如需完整说明，请在本线程询问进展。\n' +
-  `External actions (${actions.join(', ')}) ran in this turn without a reply here.` + (links.length ? ` Links: ${links.join(' ')}` : '');
+  `本轮记录到的外部操作包括 ${actions.join('、')}。\n` +
+  `Recorded external actions include ${actions.join(', ')}. The full result is unconfirmed. Check before retrying.\n` +
+  (links.length ? links.join('\n') : '没有记录到相关链接。');
