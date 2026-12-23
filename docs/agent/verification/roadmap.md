@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 · December 23, 2026 (PST) · Codex. Add non-X, quota-limited video research to the existing Monday and Friday briefs and review owner-registered YouTube results. Pending CI and host activation.
+
 R28 / Search · December 23, 2026 (PST) · Codex. Shared search guidance is ready for native checks. Verify each configured agent after deployment, including the isolated CMO workspace.
 
 R28 · December 23, 2026 (PST) · Codex. Replace the logged-in X growth read with one daily public API Direct profile lookup. Local validation passed. Pending CI, key provisioning and host acceptance.

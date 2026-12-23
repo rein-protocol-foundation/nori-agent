@@ -27,7 +27,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Image choices and creation: `cmo-visuals`
 - AI-tell removal and the final check, on every draft: `cmo-humanizer`
 - Growth goals, members funnel, partner and sponsor research, events, replies and giving: `cmo-growth-plan`
-- The owner posts by hand. Only the daily growth service may use API Direct. All other access requires the official API once adopted under `cmo-account-safety`.
+- The owner posts by hand. Only daily growth may use API Direct for X. Other X access requires the official API once adopted under `cmo-account-safety`.
 - Queue, leads, corrections, status reports, metrics and weekly reviews: `cmo-editorial`
 - Clear prose and accurate handoffs: `nori-clear-writing`
 

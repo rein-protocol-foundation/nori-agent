@@ -1,3 +1,4 @@
+import { videoEvidence } from './video-research.mjs';
 import { sensitive } from './private-work.mjs';
 import { weeklyQuestion } from './marketing-status.mjs';
 import { videoBrief, videoPlanning, videoRoute, videoSchedule } from './video-planning.mjs';
@@ -797,9 +798,14 @@ export function createEditorialRuntime({
 
   function inputPrompt(_event, ctx) {
     const run = runs.get(ctx.runId);
-    if (ctx.agentId === CMO_ID && run?.job === 'video' && run.sessionKey === ctx.sessionKey) {
-      const day = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long' }).format(now());
-      return { prependContext: 'Today in Los Angeles is ' + day + '. Use only the video planning or analytics task for that weekday.' };
+    if (ctx.agentId === CMO_ID && ctx.trigger === 'cron') {
+      const active = currentConfig();
+      const job = active && jobForCron(ctx, loadBindings(active.cronBindingsPath));
+      // Some embedded turns build the prompt before run admission.
+      if (['video', 'weekly_review'].includes(job) && (!run || (run.job === job && run.sessionKey === ctx.sessionKey))) {
+        const day = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long' }).format(now());
+        return { prependContext: 'Today in Los Angeles is ' + day + '.\n' + videoEvidence(active.dbPath, now(), job === 'weekly_review') };
+      }
     }
     if (weeklyRun(ctx)) return { prependContext:
       'Read the cmo-weekly-updates skill. Call rein_cmo_editorial with action="save_weekly_update", ' +

@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+R28 · December 23, 2026 (PST) · Codex. Scaffold and 182 CMO tests passed, including owner-only release registration, stale evidence, provider failures, isolation, daily idempotency and monthly limits. One Linux UID test skipped on macOS. Host unit verification passed. Pending CI, first source digest and scheduled Slack delivery.
+
 R28 / Search · December 23, 2026 (PST) · Codex. Validated skill metadata and the Querit example against the adapter. CMO seed and upgrade tests retain the search guide. Community native read passed. After the CMO synthetic reader rejected the guide, the corrected local fixture read all three expected files and reached queue inspection. Native CMO rerun and live access are pending.
 
 R28 · December 23, 2026 (PST) · Codex. Five collector and 18 monitor tests passed with synthetic fixtures, including account mismatch, HTTP errors, daily races and early commissioning. Scaffold passed. CMO tests passed 180 with one Linux UID skip. Pending CI and a confirmed live sample in stored metrics.

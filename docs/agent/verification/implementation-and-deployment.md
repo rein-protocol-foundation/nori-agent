@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+R28 · December 23, 2026 (PST) · Codex. Video research uses an independent host ledger, separate from X growth. Native cron evidence is scoped to the video and weekly review jobs. Scaffold, 182 CMO tests and systemd verification passed. One Linux UID skip. After CI, back up and update the video and publishing reminder jobs in place, install timer and verify first digest. No live episode tested.
+
 R28 / Search · December 23, 2026 (PST) · Codex. Added nori-web-search to shared discovery, the Main and Community instructions, and the CMO seed and skill list. Local checks passed (460 tests, one Linux-only skip). Hosted tests and Community reads passed. The CMO fixture denied the new file. Reproduced the failure locally, admitted only the guide in the synthetic reader and verified that three unrelated or escaping reads still fail. Native rerun pending. After deployment, sync the private indexes and CMO skill list without replacing local edits, verify native discovery per agent and keep Discovery on Firecrawl.
 
 R28 · December 23, 2026 (PST) · Codex. Switched the isolated growth unit to a systemd credential and one fixed API Direct GET. Added safe diagnostics and updated the independent alert. Scaffold, five collector, 18 monitor and 180 CMO checks passed. One Linux UID test skipped locally. Pending CI, email activation, key installation, host switch and sample verification.

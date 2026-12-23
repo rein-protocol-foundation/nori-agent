@@ -34,3 +34,7 @@ test('CMO metrics report only the bound account and compare exact LA days', t =>
   db.exec("UPDATE account_growth SET followers=NULL WHERE day='2026-12-20'");
   assert.equal(reportingStatus(db).growth.weeklyChange, null);
 });
+
+test('offline video research respects free quotas and owner release windows', () => {
+  execFileSync('python3', ['-B', 'tests/cmo-video.test.py'], { timeout: 15000 });
+});
