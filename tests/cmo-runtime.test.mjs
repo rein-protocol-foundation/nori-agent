@@ -11,7 +11,7 @@ import { recordModelCall, recordOutput } from '../plugins/rein-cmo/attribution.m
 import { CMO_ID, DELEGATE_TOOL, EDITORIAL_TOOL, PLUGIN_ID, SUPERVISOR_TOOL, readCronBindings } from '../plugins/rein-cmo/runtime.mjs';
 import { readStatus, runAction } from '../plugins/rein-cmo/store.mjs';
 import { configureCmo } from '../scripts/configure-cmo.mjs';
-import { cmoNativeModel } from './fixtures/cmo-native-model.mjs';
+import { assertCorrectedDraft, cmoFixtureDraft, cmoFixtureSource, cmoNativeModel } from './fixtures/cmo-native-model.mjs';
 import { installCmoCron } from '../scripts/install-cmo-cron.mjs';
 
 const delegate = {
@@ -935,8 +935,8 @@ test('one X assignment can launch one corrective worker after a read-only attemp
   const settings = { ...fixture(t), delegates: [], supervisors: [], slackMemberChannels: [memberChannel] };
   const config = hostConfig(settings);
   const { source, context } = memberContexts();
-  const edition = { action: 'create_draft', kind: 'original', sourceUrl: 'https://example.invalid/notes',
-    body: '这项修复让收件人能看到完整回复。', audience: '开发者', cta: '查看修复记录' };
+  const edition = { action: 'create_draft', kind: 'original', sourceUrl: cmoFixtureSource,
+    body: cmoFixtureDraft, audience: '开发者', cta: '查看修复记录' };
   const workers = [];
   const budgets = [];
   let child;
@@ -978,6 +978,19 @@ test('one X assignment can launch one corrective worker after a read-only attemp
   assert.equal(details.drafts.length, 1);
   assert.equal(details.drafts[0].body, edition.body);
   assert.ok(content[0].text.includes(edition.body));
+  // Exercise the native model's tool-result reader even without a gateway.
+  // Main deliberately returns only an acknowledgement. The final hook must
+  // restore the recovered copy and the process summary in the same thread.
+  const answer = cmoNativeModel({ messages: [
+    { role: 'user', content: '帮我把这周 iMessage 修复写成一条给开发者看的推' },
+    { role: 'tool', content: JSON.stringify({ result: { content, details } }) },
+  ] });
+  assert.equal(answer.content, '写好了。');
+  const { runId, sessionKey, accountId } = source;
+  const sent = await hooks.get('reply_payload_sending')(
+    { kind: 'final', channel: 'slack', runId, sessionKey, payload: { text: answer.content } },
+    { channelId: 'slack', runId, sessionKey, accountId });
+  assertCorrectedDraft(sent.payload.text);
   const replay = await delegateTool.execute('same-assignment', task);
   assert.equal(replay.details.runId, details.runId);
   assert.equal(replay.details.correctionRunId, details.runId + '-correct');

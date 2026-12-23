@@ -1,9 +1,22 @@
+import assert from 'node:assert/strict';
 import { completionCheckReply } from './slack-task-loop-model-input.mjs';
 
 const BODY = '以前在 iMessage 里，Nori 明明已经答完，最后一条状态提示却会把整段回答盖掉。这周修好了。用 iMessage 接 Nori 的开发者，可以再试一次之前遇到问题的请求，看看最后留下的是不是完整回答。';
 export const cmoFixtureSource = 'https://public.example.invalid/fixture';
 export const unspecifiedDraft = 'Synthetic X draft from a brief that named no destination.';
 export const cmoPlanningDraft = 'Revised synthetic access-control result for the planning job';
+
+// Exercise the same contract at the tool boundary and in the delivered thread.
+// A status-only answer, or a summary missing the recovered copy, cannot pass.
+export function assertCorrectedDraft(text) {
+  const [work, summary] = text.split('处理经过 · ');
+  assert.match(work, /^\[还没审完\]/);
+  assert.equal(work.split(BODY).length - 1, 1, 'Expected one complete draft before the summary.');
+  assert.ok(work.includes(cmoFixtureSource), 'Expected the project source with the draft.');
+  assert.match(summary, /1 篇已保存的稿件/);
+  assert.match(summary, /首次未存稿.*补试了一次/);
+  assert.doesNotMatch(text, /"runId"|"currentVersion"|发起人|编辑说明|其他候选/);
+}
 
 export function cmoNativeModel({ messages, tools }, calls) {
   const finished = completionCheckReply(messages);
@@ -119,10 +132,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
         return { content: result.some(text => text.includes('CMO delegation requires a current member'))
           ? 'CMO_UNTRUSTED_DENIED' : 'CMO_UNTRUSTED_UNEXPECTED' };
       }
-      const returned = memberText(result.at(-1));
-      if (!returned.includes('我把草稿存好了') || !returned.includes(BODY) || /"runId"|"currentVersion"/.test(returned)) {
-        throw new Error('Main did not receive the saved draft as member-facing text.');
-      }
+      assertCorrectedDraft(memberText(result.at(-1)));
       return { content: '写好了。' };
     }
     return toolCall('rein_cmo_delegate', {
