@@ -131,3 +131,16 @@ test('revoked account and chat settings prevent fetching a root', () => {
     assert.deepEqual(topics.augment(event, turn(), base()), base());
   }
 });
+
+test('terse output is independent of tool authorization for new questions and topic replies', async () => {
+  const topics = createLarkTopicContext(config, fake(() => root));
+  for (const ctx of [turn(''), turn()]) {
+    for (const currentUserMessage of ['请调用 rein_status，只回复运行状态。', 'Run rein_status and only reply with the result.',
+      '只回答结果，帮我创建一个任务。', '那请执行 rein_status，运行状态是什么？', 'Only answer with the result of my calculation.']) {
+      assert.equal((await topics.augment({ currentUserMessage }, ctx, base())).toolsAllow, undefined, currentUserMessage);
+    }
+    for (const currentUserMessage of ['只做阅读理解，不要使用工具。', 'No tools. Only reply with a name.', '不执行任何操作，只回答名字。']) {
+      assert.deepEqual((await topics.augment({ currentUserMessage }, ctx, base())).toolsAllow, []);
+    }
+  }
+});

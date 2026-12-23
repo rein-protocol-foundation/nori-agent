@@ -65,12 +65,12 @@ function readingOnly(event, topic) {
   // Do not use quoted text, former turns or the recovered root to grant tools.
   const current = (event.currentUserMessage ?? event.prompt ?? '').split('[System:')[0]
     .replace(/\[Replying to: "[\s\S]*?"\]/gu, '');
-  if (/不(?:要)?(?:调用工具|执行任何操作)|\b(?:no tools|do not use tools)\b/iu.test(current)) return true;
-  // An output-format constraint alone must not disable an explicit lookup.
-  if (/搜索|查(?:一下|询|看)|日历|云盘|知识库|文档|\b(?:look up|search|find|check)\b/iu.test(current)) return false;
-  if (/只(?:需|要)?(?:回答|回复|解释|做阅读理解|回代号)|\b(?:answer only|only (?:answer|reply))\b/iu.test(current)) return true;
+  if (/不(?:要)?(?:(?:调用|使用)工具|执行任何操作)|只做阅读理解|\b(?:no tools|do not use tools)\b/iu.test(current)) return true;
+  // Brevity is an output preference, never evidence of a tool-free turn.
+  // Only infer local recall for a short follow-up without an action request.
+  if (!topic || /调用|执行|运行|搜索|查(?:一下|询|看)|日历|云盘|知识库|文档|创建|提醒|发送|\b(?:run|call|invoke|execute|use|look up|search|find|check|create|send|schedule)\b/iu.test(current)) return false;
   const question = current.replace(/^.*?<\/at>\s*/su, '').trim();
-  return topic && /^(?:那|所以|刚才|上面|前面|这里|这(?:个|条|份)|what about|and |then )[^。！？!?\n]{0,80}(?:谁|哪|几|什么|何时|who|when|which|what)[^。！？!?\n]{0,40}[?？]?$/iu.test(question);
+  return /^(?:那|所以|刚才|上面|前面|这里|这(?:个|条|份)|what about|and |then )[^。！？!?\n]{0,80}(?:谁|哪|几|什么|何时|who|when|which|what)[^。！？!?\n]{0,40}[?？]?$/iu.test(question);
 }
 
 export function createLarkTopicContext(config, request = fetch, clock = Date.now) {
