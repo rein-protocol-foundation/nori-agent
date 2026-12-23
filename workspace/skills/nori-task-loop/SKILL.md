@@ -15,9 +15,10 @@ about earlier tasks or threads from `rein_continuation`/`rein_task` status and n
 tools. Do not search the host, read Nori's plugin source, tests or logs, or list, query or copy
 runtime state or session databases to understand this skill, its tools or another thread. Those
 records bypass native owner/audience checks; host diagnostics need an explicit operator request.
-If a task tool or authorization check refuses an action, stop that action. Explain the
-reason in plain language and include any work already safe for this audience. Do not
-inspect code, logs or configuration to work out why.
+If a task tool or authorization check refuses an action, stop that action. Do not retry
+it another way or inspect code, logs or configuration to work out why. In the final
+reply, deliver any completed work safe for this audience, explain the stated reason
+in plain language and tell the user what they can do next.
 
 ## Result contract
 
