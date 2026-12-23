@@ -1,6 +1,6 @@
 # Nori-Agent 开发、验证与部署记录
 
-R28 / 搜索 · 2026 年 12 月 23 日（PST）· Codex。新增共享技能 nori-web-search，更新 Main、Community 指引及 CMO 工作区和技能清单。技能格式和本地 460 项测试通过，跳过一项 Linux 专用测试。独立工作树不含 OpenClaw 和 sqlite-vec，两套依赖 SDK 的 Community 测试交由 CI。部署后保留本地定制，同步独立工作区索引和 CMO 技能清单，逐个核验可见性，Discovery 继续只用 Firecrawl。
+R28 / 搜索 · 2026 年 12 月 23 日（PST）· Codex。新增共享技能 nori-web-search，更新 Main、Community 指引及 CMO 工作区和技能清单。技能格式和本地 460 项测试通过，跳过一项 Linux 专用测试。CI 全套单测及 Community 读取通过。CMO 模拟沙箱拒读新文件，已在本地复现并仅补上指南路径。验证其余三次无关或越界读取仍被拒绝，待原生 CI 复验。部署后保留本地定制，同步独立工作区索引和 CMO 技能清单，逐个核验可见性，Discovery 继续只用 Firecrawl。
 
 R28 · 2026-12-23（PST）· Codex。增长服务改用 systemd 凭据，每天仅向 API Direct 请求一次固定账号的公开数据。新增脱敏错误日志并更新独立告警。脚手架、5 项采集测试、18 项监控测试和 180 项 CMO 测试通过。本机跳过 1 项 Linux 用户权限测试。待 CI、邮箱激活、密钥安装、主机切换和真实入库验证。
 

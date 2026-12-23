@@ -32,7 +32,11 @@ export default {
       };
       const readFileWithSource = async request => {
         const { containerPath, relativePath } = resolvePath(request);
-        if (!['skills/cmo-editorial/SKILL.md', 'skills/cmo-editorial/references/native-probe.md'].includes(relativePath)) {
+        if (![
+          'skills/cmo-editorial/SKILL.md',
+          'skills/cmo-editorial/references/native-probe.md',
+          'skills/nori-web-search/SKILL.md',
+        ].includes(relativePath)) {
           throw new Error('Unexpected synthetic read.');
         }
         return { data: readFileSync(join(workspaceDir, relativePath)), canonicalPath: containerPath,

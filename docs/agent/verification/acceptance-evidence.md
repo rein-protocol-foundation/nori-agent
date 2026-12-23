@@ -1,6 +1,6 @@
 # Acceptance evidence
 
-R28 / Search · December 23, 2026 (PST) · Codex. Validated skill metadata and the Querit example against the adapter. CMO seed and upgrade tests retain the search guide. Native fixtures now read it from the Community shared directory and CMO sandbox. Live access is pending.
+R28 / Search · December 23, 2026 (PST) · Codex. Validated skill metadata and the Querit example against the adapter. CMO seed and upgrade tests retain the search guide. Community native read passed. After the CMO synthetic reader rejected the guide, the corrected local fixture read all three expected files and reached queue inspection. Native CMO rerun and live access are pending.
 
 R28 · December 23, 2026 (PST) · Codex. Five collector and 18 monitor tests passed with synthetic fixtures, including account mismatch, HTTP errors, daily races and early commissioning. Scaffold passed. CMO tests passed 180 with one Linux UID skip. Pending CI and a confirmed live sample in stored metrics.
 
