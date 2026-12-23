@@ -7,9 +7,10 @@ description: Use before requesting authenticated social account reads, lead coll
 
 ## Daily account growth exception
 
-Only the owner-enabled, isolated nori-cmo-growth.timer may use twitter-cli for
-@reinfoundation. At 11:20 America/Los_Angeles it may attempt one read of its own
-account per local date. No additional requests, redirects, retries or catch-up runs.
+Only the owner-enabled, isolated nori-cmo-growth.timer may use API Direct for
+the public @reinfoundation profile. No X login, cookies or twitter-cli. At 11:20
+America/Los_Angeles it may attempt one read per local date. An owner-authorized
+installation check can spend that day's allowance early. No additional requests, redirects, retries or catch-up runs.
 A failed or interrupted attempt spends the allowance and suspends future reads
 until operator review. Stop on a warning. Retain only dated counts, never responses.
 Agents may read the stored snapshot with status section=metrics. They cannot
@@ -18,7 +19,7 @@ review and every other job have no CLI exception.
 
 ## Research without account access
 
-The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may use twitter-cli. Agents read stored counts only. Never run the CLI, automate a browser or request X directly.
+The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may query API Direct for the Foundation profile. Agents read stored counts only. Never run the CLI, automate a browser or request X directly.
 The official X API v2 is a future option only. Agents must make zero X requests.
 Never enable the publisher timer or CLI, automate unsolicited replies, or follow X,
 Twitter or t.co links, including redirects. Keep Slack link previews disabled on cards.
