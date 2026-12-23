@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   QUERIT_CREDENTIAL_PATH,
+  QUERIT_SEARCH_SCHEMA,
   publicQueritKey,
   QUERIT_MAX_COUNT,
   QUERIT_SNIPPET_MAX_CHARS,
@@ -24,6 +25,13 @@ test('manifest, package and credential path agree on the plugin and provider ids
   assert.deepEqual(pkg.openclaw.extensions, ['./index.ts']);
   assert.equal(QUERIT_CREDENTIAL_PATH, 'plugins.entries.rein-querit-search.config.webSearch.apiKey');
   assert.deepEqual(Object.keys(manifest.configSchema.properties.webSearch.properties).sort(), ['apiKey', 'baseUrl']);
+});
+
+test('the shared search guide uses native Querit arguments and scopes the example to official docs', () => {
+  const guide = readFileSync(new URL('../workspace/skills/nori-web-search/SKILL.md', import.meta.url), 'utf8');
+  const args = JSON.parse(guide.match(/```json\s+([\s\S]*?)```/)[1]);
+  for (const key of Object.keys(args)) assert.ok(Object.hasOwn(QUERIT_SEARCH_SCHEMA.properties, key), key);
+  assert.deepEqual(build(args).body.filters.sites.include, ['docs.python.org']);
 });
 
 test('builds a minimal request with the default count', () => {

@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 / Search · December 23, 2026 (PST) · Codex. Shared search guidance is ready for native checks. Verify each configured agent after deployment, including the isolated CMO workspace.
+
 R28 · December 23, 2026 (PST) · Codex. Replace the logged-in X growth read with one daily public API Direct profile lookup. Local validation passed. Pending CI, key provisioning and host acceptance.
 
 NORI-AI-NEWS · December 22, 2026 (PST) · Codex. Scheduled daily and weekly skill implemented locally. Native CI, private installation and clock-triggered acceptance pending.
