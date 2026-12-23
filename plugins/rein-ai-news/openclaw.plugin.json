@@ -1,0 +1,18 @@
+{
+  "id": "rein-ai-news",
+  "name": "Nori scheduled AI news",
+  "description": "Bounded editorial workflow for two authorized isolated cron jobs.",
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["rein_ai_news"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["runtimeDirectory", "daily", "weekly"],
+    "properties": {
+      "runtimeDirectory": { "type": "string", "pattern": "^/" },
+      "daily": { "type": "string", "pattern": "^[a-f0-9-]{36}$" },
+      "weekly": { "type": "string", "pattern": "^[a-f0-9-]{36}$" }
+    }
+  }
+}

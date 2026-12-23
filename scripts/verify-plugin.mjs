@@ -216,3 +216,24 @@ try {
   assert.equal(JSON.parse(probe.stdout).servers.catalog.tools, 1);
   console.log('Verified native REST bridge registration and local MCP catalog discovery.');
 } finally { rmSync(bridgeTemp, { recursive: true, force: true }); }
+
+// This registration must be discoverable without exposing a sender to a regular session.
+const newsTemp = mkdtempSync(join(tmpdir(), 'rein-ai-news-loader-'));
+try {
+  const configPath = join(newsTemp, 'openclaw.json');
+  writeFileSync(configPath, JSON.stringify({ plugins: {
+    allow: ['rein-ai-news'], load: { paths: [resolve(root, 'plugins/rein-ai-news')] },
+    entries: { 'rein-ai-news': { enabled: true, config: {
+      runtimeDirectory: newsTemp, daily: '11111111-1111-4111-8111-111111111111',
+      weekly: '22222222-2222-4222-8222-222222222222',
+    } } },
+  } }));
+  const { report } = inspectPlugin({ ...environment(), OPENCLAW_STATE_DIR: newsTemp,
+    OPENCLAW_CONFIG_PATH: configPath }, 'rein-ai-news');
+  assert.equal(report.plugin.imported, true);
+  assert.notEqual(report.plugin.status, 'error', report.plugin.error);
+  assert.deepEqual(report.tools.flatMap(tool => tool.names), ['rein_ai_news']);
+  assert.equal(report.diagnostics.filter(item => item.level === 'error').length, 0);
+} finally {
+  rmSync(newsTemp, { recursive: true, force: true });
+}
