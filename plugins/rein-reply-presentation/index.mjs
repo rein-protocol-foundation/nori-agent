@@ -1,3 +1,4 @@
+import { createLarkTopicContext } from './lark-topic.mjs';
 import { createTurnContext } from './turn-context.mjs';
 import { normalizeReplyMarkdown } from '@rein-protocol/reply-presentation/markdown';
 import { createCompletionCheckAnswers } from './completion-check-answer.mjs';
@@ -16,7 +17,12 @@ export default {
     const active = Array.from(surfaces).some(id => channels[id] && channels[id].enabled !== false);
     const turns = active && api.config.plugins?.entries?.['rein-reply-presentation']?.hooks?.allowConversationAccess === true
       ? createTurnContext(api.logger) : undefined;
-    if (turns) api.on('before_prompt_build', turns.beforePromptBuild);
+    if (turns && channels.feishu?.enabled) {
+      const topics = createLarkTopicContext(api.config);
+      api.on('before_dispatch', topics.beforeDispatch);
+      api.on('before_prompt_build', (event, ctx) =>
+        topics.augment(event, ctx, turns.beforePromptBuild(event, ctx)));
+    } else if (turns) api.on('before_prompt_build', turns.beforePromptBuild);
     if (turns || answers) api.on('reply_payload_sending', (event, ctx) =>
       turns?.replyPayloadSending(event, ctx) ?? answers?.replyPayloadSending(event, ctx), { priority: 1000 });
     if (!active) return;
