@@ -96,6 +96,7 @@ test('config merges native entries and refuses an existing unrelated agent or wo
   assert.deepEqual(config.agents.entries.main.subagents.allowAgents, ['editor', CMO_ID]);
   assert.deepEqual(config.agents.entries[CMO_ID].tools.allow, [EDITORIAL_TOOL, 'read', 'web_search', 'web_fetch']);
   assert.ok(config.agents.entries[CMO_ID].skills.includes('nori-clear-writing'));
+  assert.ok(config.agents.entries[CMO_ID].skills.includes('nori-web-search'));
   assert.deepEqual(config.agents.entries.editor.tools.alsoAllow, [SUPERVISOR_TOOL]);
   assert.deepEqual(config.plugins.allow, ['slack', PLUGIN_ID]);
   assert.equal(config.plugins.entries.slack.enabled, true);
@@ -460,7 +461,7 @@ test('Slack members use only the CMO delegation and supervision scopes and can c
     ['automations', DELEGATE_TOOL, SUPERVISOR_TOOL]);
   const priorConfig = structuredClone(config);
   const priorAgent = priorConfig.agents.entries[CMO_ID];
-  priorAgent.skills = priorAgent.skills.filter(name => name !== 'nori-clear-writing');
+  priorAgent.skills = priorAgent.skills.filter(name => !['nori-clear-writing', 'nori-web-search'].includes(name));
   const priorRule = priorConfig.channels.slack.accounts.operations.channels[memberChannel.channelId];
   priorRule.systemPrompt = 'Keep this channel guidance.\n\nFor CMO Nori editorial requests in this channel, call rein_cmo_delegate with the specific task. An accepted receipt confirms submission. Use rein_cmo_supervise to inspect results, correct a draft by version, or pause editorial work.';
   const upgraded = configureCmo(priorConfig, settings);
