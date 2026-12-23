@@ -8,6 +8,8 @@ Delegated results · December 23, 2026 (PST) · Codex. Local targeted tests with
 
 CMO partner replies · December 23, 2026 (PST) · Codex. Synthetic tests cover pasted parent previews without approval, attaching a URL and re-review, one same-edition correction after a supplement, rejected work, sensitive holds, and a paired handoff including a separate card. 184 passed, one Linux UID test skipped. Model selection of the two-draft workflow and real thread delivery remain unverified.
 
+R28 · December 23, 2026 (PST) · Codex. Five collector and 18 monitor tests passed with synthetic fixtures, including account mismatch, HTTP errors, daily races and early commissioning. Scaffold passed. CMO tests passed 180 with one Linux UID skip. Pending CI and a confirmed live sample in stored metrics.
+
 NORI-AI-NEWS · December 22, 2026 (PST) · Codex. Fixed the date and receipt handling exercised by the morning run. All 80 Python and 25 targeted Node tests passed, including real bilingual rendering, synthetic three-channel receipts, repeated delivery, uncertain intents, stale drafts and a plugin-to-worker status call. Live delivery remains untested.
 
 R28 / Lark quotes · December 23, 2026 (PST) · Codex. A quoted short answer started a new topic without a provider thread ID. The original message ID survived in the native session key. A read-only lookup confirmed a same-room, same-sender root. All 44 focused tests and scaffold checks passed, including interleaved topics, unavailable and deleted messages, tool restrictions and account isolation. Pending CI and live retest.

@@ -8,6 +8,8 @@ Delegated results · December 23, 2026 (PST) · Codex. Local implementation and 
 
 CMO partner replies · December 23, 2026 (PST) · Codex. Local fix and synthetic verification complete. Pending native Slack acceptance of a partner reply, companion post and recommendations.
 
+R28 · December 23, 2026 (PST) · Codex. Replace the logged-in X growth read with one daily public API Direct profile lookup. Local validation passed. Pending CI, key provisioning and host acceptance.
+
 NORI-AI-NEWS · December 22, 2026 (PST) · Codex. Scheduled daily and weekly skill implemented locally. Native CI, private installation and clock-triggered acceptance pending.
 
 R28 / Lark quotes · December 23, 2026 (PST) · Codex. Restore sender-scoped roots in ordinary groups without provider thread history. Local checks passed. Native CI and live quote acceptance pending.

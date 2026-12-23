@@ -6,7 +6,7 @@ import { reportingStatus } from '../plugins/rein-cmo/reporting.mjs';
 import { projectToolResult } from '../plugins/rein-cmo/tool-results.mjs';
 import { supervisionText } from '../plugins/rein-cmo/member-results.mjs';
 
-test('offline collector enforces one self read, including races, redirects and failures', () => {
+test('offline collector enforces one public profile read, including races, redirects and failures', () => {
   execFileSync('python3', ['-B', 'tests/cmo-growth.test.py'], { timeout: 15000 });
 });
 

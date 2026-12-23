@@ -1,7 +1,8 @@
 """One scheduled, read-only observation. No agent arguments or general CLI access."""
 import contextlib
 import datetime as dt
-import importlib.metadata
+import http.client
+import json
 import os
 from pathlib import Path
 import re
@@ -13,63 +14,54 @@ LA = ZoneInfo("America/Los_Angeles")
 STATE = Path("/var/lib/nori-cmo-growth")
 DATABASE = Path("/var/lib/nori-cmo/editorial.sqlite")
 ACCOUNT = "reinfoundation"
-SELF_READ = "https://api.x.com/1.1/account/verify_credentials.json"
+PROFILE = f"/v1/twitter/user?username={ACCOUNT}"
+MAX_BODY = 128 * 1024
+
+
+class SampleError(ValueError):
+    """Only fixed diagnostic codes may reach the journal."""
 
 
 def counts(data, account):
-    if (not isinstance(data, dict) or data.get("errors") or data.get("error")
-            or data.get("id_str") != account or str(data.get("screen_name")).lower() != ACCOUNT):
-        raise ValueError("unconfirmed account")
-    result = tuple(data.get(field) for field in ("followers_count", "friends_count", "statuses_count"))
-    if result[0] is None or any(n is not None and (type(n) is not int or not 0 <= n <= 2**53 - 1)
-                                for n in result):
-        raise ValueError("invalid counts")
+    if (not isinstance(data, dict) or data.get("error") or data.get("errors")
+            or data.get("success", True) is not True or not isinstance(data.get("user"), dict)):
+        raise SampleError("provider_error")
+    user = data["user"]
+    if (user.get("user_id") != account or not isinstance(user.get("username"), str)
+            or user["username"].lower() != ACCOUNT):
+        raise SampleError("account_mismatch")
+    result = tuple(user.get(field) for field in ("followers_count", "following_count", "tweet_count"))
+    if any(type(n) is not int or not 0 <= n <= 2**53 - 1 for n in result):
+        raise SampleError("invalid_counts")
     return result
 
 
-class EndRead(BaseException):
-    """Stop even when the pinned client would catch an Exception to retry."""
-
-
-def read_once(session, command, account):
-    # The pinned CLI's first read can already return the signed-in account counts.
-    # Finish there. Do not let it proceed to initialization, fallback or another API.
-    original = session.request
-    used = False
-    result = None
-
-    def limited(client, method, url, **kwargs):
-        nonlocal used, result
-        if (used or method != "GET" or url != SELF_READ or client.retry.count != 0
-                or set(kwargs) - {"headers", "timeout"}):
-            raise EndRead
-        used = True
-        try:
-            response = original(client, method, url, **kwargs, allow_redirects=False)
-            if response.status_code == 200:
-                result = counts(response.json(), account)
-        except Exception:
-            pass
-        raise EndRead
-
-    session.request = limited
-    try:
-        command.main(args=["whoami", "--json"], standalone_mode=False)
-    except EndRead:
-        if result is not None:
-            return result
-    finally:
-        session.request = original
-    raise RuntimeError("no verified sample")
-
-
 def sample(account):
-    if (importlib.metadata.version("twitter-cli") != "0.9.0"
-            or importlib.metadata.version("curl-cffi") != "0.17.1"):
-        raise RuntimeError("unsupported CLI")
-    from curl_cffi.requests import Session
-    from twitter_cli.cli import cli
-    return read_once(Session, cli, account)
+    try:
+        key = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "api-direct-key").read_text("ascii").strip()
+    except (KeyError, OSError, UnicodeError):
+        raise SampleError("credential_unavailable") from None
+    if not key or not key.isprintable() or " " in key:
+        raise SampleError("invalid_credential")
+    # http.client does not follow redirects, retry or consult browser/proxy settings.
+    try:
+        with contextlib.closing(http.client.HTTPSConnection("apidirect.io", timeout=12)) as conn:
+            conn.request("GET", PROFILE, headers={"X-API-Key": key, "Accept": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise SampleError(f"http_{response.status:d}")
+            body = response.read(MAX_BODY + 1)
+    except TimeoutError:
+        raise SampleError("timeout") from None
+    except (OSError, http.client.HTTPException):
+        raise SampleError("transport_error") from None
+    if len(body) > MAX_BODY:
+        raise SampleError("oversized_response")
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        raise SampleError("invalid_json") from None
+    return counts(data, account)
 
 
 def eligible(db, account):
@@ -77,13 +69,15 @@ def eligible(db, account):
                       (account,)).fetchone() is not None
 
 
-def collect(db, ledger, account, now, reader):
+def collect(db, ledger, account, now, reader, *, commissioning_day=None):
     local = now.astimezone(LA)
-    if (local.hour, local.minute) != (11, 20) or not re.fullmatch(r"[1-9][0-9]{0,19}", account):
+    day = local.date().isoformat()
+    if (local.hour, local.minute) != (11, 20) and commissioning_day != day:
+        return "skipped"
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", account):
         return "skipped"
     if not eligible(db, account):
         return "skipped"
-    day = local.date().isoformat()
     stamp = now.astimezone(dt.timezone.utc).isoformat(timespec="seconds")
     # Separate from the editorial DB so queue restores cannot restore a spent allowance.
     with ledger:
@@ -119,12 +113,19 @@ def main():
         return 2
     with contextlib.closing(sqlite3.connect(f"file:{DATABASE}?mode=rw", uri=True)) as db, \
             contextlib.closing(sqlite3.connect(STATE / "budget.sqlite")) as ledger:
-        state = collect(db, ledger, os.environ["NORI_GROWTH_ACCOUNT"], dt.datetime.now(dt.timezone.utc), sample)
+        state = collect(db, ledger, os.environ["NORI_GROWTH_ACCOUNT"], dt.datetime.now(dt.timezone.utc), sample,
+                        commissioning_day=os.environ.get("NORI_GROWTH_COMMISSION_DAY"))
+    if state == "blocked":
+        print("growth: binding_or_record_changed", file=sys.stderr)
     return 1 if state == "blocked" else 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except SampleError as error:
+        print(f"growth: {error}", file=sys.stderr)
+        sys.exit(1)
     except Exception:
+        print("growth: local_error", file=sys.stderr)
         sys.exit(1)

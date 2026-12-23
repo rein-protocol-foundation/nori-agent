@@ -346,7 +346,7 @@ def growth_problem(day):
         return '没有采集记录。请检查增长定时器和服务。'
     with closing(sqlite3.connect(GROWTH_LEDGER.as_uri() + '?mode=ro', uri=True, timeout=2)) as ledger:
         if ledger.execute("SELECT 1 FROM attempts WHERE state='blocked' AND day<=? LIMIT 1", (day,)).fetchone():
-            return '采集已暂停。请在 X 官方应用中检查账号安全提示，确认后再决定是否恢复。'
+            return '采集已暂停。请检查增长服务日志、API Direct 免费额度和账号绑定，核实原因后再恢复。'
         if not ledger.execute("SELECT 1 FROM attempts WHERE day=? AND state='ok'", (day,)).fetchone():
             return '没有成功记录。请检查增长定时器和服务。'
     with closing(sqlite3.connect(GROWTH_DATABASE.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
