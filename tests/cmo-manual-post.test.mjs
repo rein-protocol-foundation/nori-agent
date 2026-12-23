@@ -315,3 +315,18 @@ test('control instructions mixed with status requests reach the normal action ha
   }
   assert.equal(lookups, 0);
 });
+
+test('only the verified owner can register one public YouTube release, without unrelated links or retries', async t => {
+  const { inbound, deps, calls } = fixture(t);
+  const message = '<@UBOT> 视频已发布 <https://www.youtube.com/watch?v=abcdefghijk&tracking=ignored|video> https://x.com/example/status/123';
+  assert.equal(await inbound(message, 'UOTHER'), undefined);
+  assert.equal(await inbound('视频复盘 https://youtu.be/abcdefghijk'), undefined);
+  assert.match((await inbound('视频已发布 https://youtube.com.evil.example/watch?v=abcdefghijk')).text, /唯一/);
+  assert.match((await inbound(message + ' https://youtu.be/abcdefghijl')).text, /唯一/);
+  deps.authorize = async () => false;
+  assert.match((await inbound(message)).text, /无法登记/);
+  deps.authorize = async () => true;
+  assert.match((await inbound(message)).text, /已登记/);
+  assert.match((await inbound('视频已发布：https://youtu.be/abcdefghijk?si=ignore')).text, /首次/);
+  assert.equal(calls.length, 0);
+});

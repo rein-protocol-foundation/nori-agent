@@ -1,3 +1,4 @@
+import { registerVideo } from './video-research.mjs';
 import { marketingStatus, statusTopics, weeklyQuestion } from './marketing-status.mjs';
 import { deliveryQuestion } from './weekly-updates.mjs';
 import { asksForOrigin, reportAnswers, reportOrigin, readReviewParent, weeklyThread } from './report-threads.mjs';
@@ -187,6 +188,14 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
     const thread = ctx.sessionKey?.startsWith(prefix) && ctx.sessionKey.slice(prefix.length);
     if (!root && !/^\d+\.\d+$/.test(thread)) return;
     const input = event.content.trim().replace(/^<@U[A-Z0-9]+(?:\|[^>]+)?>\s*/, '');
+    if (/^视频已发布(?:[：:\s]|$)/.test(input)) {
+      try {
+        requireValue(await allowed(dest, ctx.sessionKey), 'forbidden');
+        return { handled: true, text: registerVideo(path, input, now()) };
+      } catch {
+        return { handled: true, text: '暂时无法登记视频，请核对频道权限和服务状态。' };
+      }
+    }
     if (thread && /^审核通过[。！!]?$/.test(input)) {
       // Do not reinterpret a near miss as authorization, including on cards
       // produced outside the weekly mail ledger.

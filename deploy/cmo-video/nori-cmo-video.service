@@ -1,0 +1,26 @@
+[Unit]
+Description=CMO public video research and owner-reported YouTube snapshots
+ConditionPathExists=/etc/nori-cmo-growth.key
+
+[Service]
+Type=oneshot
+User=nori-cmo-editor
+StateDirectory=nori-cmo-video
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=api-direct-key:/etc/nori-cmo-growth.key
+ExecStart=/usr/bin/python3 -IB /opt/nori-cmo-video/collect.py
+TimeoutStartSec=180
+Restart=no
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nori-cmo
+InaccessiblePaths=-/var/lib/nori-cmo-growth
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitCORE=0

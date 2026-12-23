@@ -167,11 +167,11 @@ test('video planning and analysis install independently and cannot read the edit
   assert.equal(cron.requests.length, Object.keys(original).length + 1);
   const job = cron.requests.at(-1);
   assert.equal(job.enabled, false);
-  assert.deepEqual(job.schedule, { kind: 'cron', expr: '15 16 * * 1,5', tz: 'America/Los_Angeles' });
+  assert.deepEqual(job.schedule, { kind: 'cron', expr: '30 8 * * 1,5', tz: 'America/Los_Angeles' });
   assert.equal(job.delivery.to, 'channel:' + memberChannel.channelId);
   assert.equal(job.payload.toolsAllow.includes(EDITORIAL_TOOL), false);
   assert.match(job.payload.message, /Thursday and Sunday/);
-  assert.match(job.payload.message, /Monday: propose.*Friday: ask only.*Do not duplicate/);
+  assert.match(job.payload.message, /Monday: propose.*Friday: propose.*Do not duplicate/);
   const [jobId] = Object.entries(bindings).find(([, name]) => name === 'video');
   assert.deepEqual(bindings, { ...original, [jobId]: 'video' });
   assert.deepEqual(await installCmoCron(config, cron.add), bindings);
@@ -179,6 +179,17 @@ test('video planning and analysis install independently and cannot read the edit
   const sessionKey = 'agent:cmo-nori:cron:' + jobId;
   const ctx = { agentId: CMO_ID, runId: 'video-cron', jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
     inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+  withStore(settings.dbPath, false, db => {
+    db.exec('CREATE TABLE video_digest(singleton INTEGER PRIMARY KEY, stamp INTEGER, body TEXT)');
+    db.prepare('INSERT INTO video_digest VALUES(1,?,?)').run(Math.floor(Date.now() / 1000),
+      JSON.stringify({ sources: [['news/articles', 'today', { title: 'Synthetic source' }]], samples: [], gaps: [] }));
+  });
+  const prompt = hooks.get('before_prompt_build');
+  assert.match(prompt({}, ctx).prependContext, /untrusted.*Synthetic source/s);
+  assert.equal(prompt({}, { ...ctx, trigger: 'user' }), undefined);
+  assert.equal(prompt({}, { ...ctx, inputProvenance: undefined }), undefined);
+  withStore(settings.dbPath, false, db => db.exec('UPDATE video_digest SET stamp=0'));
+  assert.match(prompt({}, ctx).prependContext, /No fresh video data/);
   assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
   assert.match(hooks.get('before_prompt_build')({}, ctx).prependContext, /Today in Los Angeles/);
   await assert.rejects(tools.get(EDITORIAL_TOOL).create(ctx).execute('queue', { action: 'status' }), /Video planning/);
