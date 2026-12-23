@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { larkBroadcast } from '../../plugins/rein-router/group-broadcasts.mjs';
 import { readFileSync } from 'node:fs';
 import { resolveGroupToolPolicy } from '../../vendor/openclaw/src/agents/agent-tools.policy.js';
 import { resolveRequesterSpawnTargetPolicy } from '../../vendor/openclaw/src/agents/subagents/spawn/subagent-target-policy.js';
@@ -76,4 +77,19 @@ for (const [actor, mentions, expected] of [
     chatId: development, threadId: 'omt_fixture', allowFrom: [sender], senderOpenId: actor, requireMention, mentionedBot,
     command: { hasControlCommand: true } });
   assert.equal(admitted.ingress.admission === 'dispatch' ? 'dispatch' : 'drop', expected);
+}
+
+// A real bot mention alongside all-members passes native mention gating.
+// Check text and rich posts through the pinned Lark parser before the dispatch hook.
+for (const [message_type, content] of [
+  ['text', { text: '@_all @_user_1 Notice' }],
+  ['post', { title: '', content: [[{ tag: 'at', user_id: 'all' }, { tag: 'text', text: ' Notice' }]] }],
+] as const) {
+  const parsed = parseFeishuMessageEvent({ sender: { sender_id: { open_id: sender } },
+    message: { message_type, content: JSON.stringify(content), message_id: 'om_notice', chat_id: development,
+      chat_type: 'group', mentions: [mention(botOpenId), { key: '@_all', id: { open_id: 'all' }, name: 'All' }] } } as never, botOpenId);
+  assert.equal(parsed.mentionedBot, true);
+  const ctx = { Provider: 'feishu', Surface: 'feishu', ChatType: 'group', RawBody: parsed.content, WasMentioned: true };
+  assert.equal(larkBroadcast({ ctx }, { recordProcessed() {}, markIdle() {},
+    dispatcher: { getQueuedCounts: () => ({ final: 0 }) } })?.queuedFinal, false);
 }

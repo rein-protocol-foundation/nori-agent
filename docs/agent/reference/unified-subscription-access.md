@@ -337,6 +337,19 @@ combine `reasoning_effort` with `thinking_budget` or add contradictory `enable_t
 overrides. Actual plan-specific tool and effort behavior still needs live verification.
 [Alibaba Chat API reasoning controls](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/).
 
+### Slack and Lark group broadcasts
+
+With Slack configured, the router claims `<!everyone>` and `<!channel>` in the current group
+message at `before_dispatch` priority 1100. This precedes participant stops and Slack participation.
+`<!here>`, subteams, plain text and direct messages retain native behavior. The Slack adapter
+may already have acknowledged an explicit bot mention before dispatch.
+
+With Feishu configured, the router checks group `RawBody` at `reply_dispatch` priority 1100
+for both Lark accounts, including topics. Command text loses the mention ID and the agent body
+can contain a quoted announcement. Rich posts can flatten all-member mentions to a label, so
+standalone all-member labels may also suppress literal text. Both hooks end the turn without
+queuing a reply or invoking a model. These adapters do not expose Discord's pre-storage hook.
+
 ### Discord community broadcasts
 
 For each Discord account and guild in the `nori-community` origins, `before_channel_ingress`

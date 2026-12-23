@@ -75,7 +75,7 @@ function register(order: string[], config: Record<string, any> = host,
 const describe = (hooks: Registration[]) => hooks.map(({ pluginId, hookName, priority, timeoutMs, eligibleDispatchKinds }) =>
   [hookName, priority ?? 0, timeoutMs ?? '-', eligibleDispatchKinds?.join(',') ?? '-', pluginId].join(' ')).sort();
 assert.deepEqual(describe(register(['rein-router', PARTICIPATION_PLUGIN_ID, SCHEDULING_PLUGIN_ID]).hooks),
-  expectedSplitHooks);
+  [...expectedSplitHooks, 'before_dispatch 1100 - - rein-router'].sort());
 console.log('PASS: three plugins register the pre-split hook table plus the three router fallbacks and the reminder prompt.');
 
 // 2. Execution through OpenClaw's hook runner is the same in every load order.
@@ -457,7 +457,7 @@ console.log('PASS: the dispatch guard refuses after participation and never pre-
   const claimed = await generation.runner.runBeforeDispatch(stopEvent as never, stopCtx as never);
   assert.equal(claimed?.handled, true);
   assert.match(String(claimed?.text), /Stopping the current run/);
-  assert.deepEqual(generation.calls, [`before_dispatch:rein-acp:${STOP_CUTOFF_PRIORITY}`, 'before_dispatch:rein-run-stop:1000']);
+  assert.deepEqual(generation.calls, ['before_dispatch:rein-router:1100', `before_dispatch:rein-acp:${STOP_CUTOFF_PRIORITY}`, 'before_dispatch:rein-run-stop:1000']);
   assert.equal(cutoff.cutoffFor(sessionKey)?.messageId, '4000.002');
   // Without rein-run-stop nobody claims the stop: it reaches reply_dispatch and the cutoff is discarded first.
   const unclaimed = make();
@@ -472,6 +472,23 @@ console.log('PASS: the dispatch guard refuses after participation and never pre-
   assert.equal(unclaimed.cutoffFor(sessionKey), undefined);
 }
 console.log('PASS: the stop cutoff observes a stop ahead of rein-run-stop and is discarded when nobody claims it.');
+// A broadcast wins over the stop hook and participation, including an explicit bot mention.
+{
+  const both = variant(config => { config.channels.feishu = { enabled: true }; });
+  const { runner, calls, failed } = register(['rein-router', PARTICIPATION_PLUGIN_ID], both);
+  assert.deepEqual(failed, []);
+  assert.deepEqual(await runner.runBeforeDispatch({ channel: 'slack', isGroup: true, content: '<!everyone> stop' },
+    { channelId: 'slack' }), { handled: true });
+  const ctx = { Provider: 'feishu', Surface: 'feishu', ChatType: 'group', WasMentioned: true,
+    RawBody: '<at user_id="all">All</at> <at user_id="ou_bot">Nori</at> Notice', CommandBody: 'Notice' };
+  for (const dispatchKind of ['agent', 'acp']) {
+    const result = await runner.runReplyDispatch({ ctx } as never, { dispatchKind, cfg: {},
+      dispatcher: { getQueuedCounts: () => ({ final: 0 }) }, recordProcessed() {}, markIdle() {} } as never);
+    assert.deepEqual(result, { handled: true, queuedFinal: false, counts: { final: 0 } });
+  }
+  assert.deepEqual(calls, ['before_dispatch:rein-router:1100', 'reply_dispatch:rein-router:1100', 'reply_dispatch:rein-router:1100']);
+}
+
 // The Discord-only hooks must be registered by the real entry, leaving the Slack table above unchanged.
 {
   const discord = variant(config => {
