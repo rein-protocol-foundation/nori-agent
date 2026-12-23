@@ -18,8 +18,11 @@ export default {
     const turns = active && api.config.plugins?.entries?.['rein-reply-presentation']?.hooks?.allowConversationAccess === true
       ? createTurnContext(api.logger) : undefined;
     const returns = active && api.runtime?.system && api.runtime?.subagent ?
-      createDelegatedReplies({ system: api.runtime.system, subagent: api.runtime.subagent, logger: api.logger }) : undefined;
+      createDelegatedReplies({ system: api.runtime.system, subagent: api.runtime.subagent, logger: api.logger,
+        state: api.runtime.state, session: api.runtime.agent?.session,
+        enabled: id => channels[id] && channels[id].enabled !== false }) : undefined;
     if (returns) {
+      api.on('gateway_start', returns.recover);
       api.on('subagent_spawned', returns.subagentSpawned);
       api.on('subagent_ended', returns.subagentEnded);
       api.on('after_tool_call', returns.afterToolCall);

@@ -48,7 +48,7 @@ function fixture(t, worker, options = {}) {
     await new Promise(resolve => setImmediate(resolve));
     return { runId: ctx.runId, sessionKey: req.sessionKey };
   }
-  const ask = (ctx, count) => runtime.delegateSlack(ctx, 'Prepare drafts.', launch, 'x_draft', undefined, count);
+  const ask = (ctx, count, task = 'Prepare drafts.') => runtime.delegateSlack(ctx, task, launch, 'x_draft', undefined, count);
   const answer = ctx => runtime.delegateSlack(ctx, 'The verified PR: https://public.example.invalid/pull/42',
     launch, 'other', { question });
   return { runtime, member, ask, answer, launches, access, dbPath: config.dbPath };
@@ -236,7 +236,9 @@ test('reviewed collaboration returns the corrected pair, advice and review progr
       body: 'Thanks for sharing how we added search.' }));
     review(act, edit('create_draft', { ...draft, body: 'We added search to our agent.', topicReason: '附一个使用示例。' }));
   });
-  const result = await f.ask(await f.member('pair'), 2);
+  const result = await f.ask(await f.member('pair'), 2, '给出完整的 X 商务合作的回复和帖子，并给一些营销建议。');
+  assert.equal(result.partnerPair, true);
+  assert.doesNotMatch(result.blockers.join(' '), /还缺少/);
   assert.equal(result.outcome, 'blocked_with_partial_output');
   assert.match(result.next_action, /原帖链接/);
   assert.equal(result.drafts.length, 2);
@@ -311,4 +313,16 @@ test('a failed save and a successful sibling save return both drafts, the questi
   assert.ok(result.next_action.includes(question));
   const rendered = delegateText(result);
   assert.match(rendered, /Unstored reply[\s\S]*处理经过[\s\S]*未完成[\s\S]*下一步/);
+});
+
+test('a partner reply and post cannot be satisfied by two originals without advice', async t => {
+  const f = fixture(t, edit => {
+    edit('create_draft', draft);
+    edit('create_draft', { ...draft, body: 'A second original post.' });
+  });
+  const result = await f.ask(await f.member('partner'), 2, 'Write a partner reply and a separate X post with marketing advice.');
+  assert.equal(result.errorCode, 'partner_pair_incomplete');
+  assert.equal(result.outcome, 'blocked_with_partial_output');
+  assert.ok(result.deliverable.includes(draft.body) && result.deliverable.includes('A second original post.'));
+  assert.match(delegateText(result, 'en'), /X reply is missing[\s\S]*Marketing advice is missing/);
 });

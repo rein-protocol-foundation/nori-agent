@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createReturnLedger, retention } from './return-ledger.mjs';
 import { normalizeReplyMarkdown } from '@rein-protocol/reply-presentation/markdown';
 import { answerText, publicText, reviseMissingAnswer, taskResult, nativeResult, parentContract, readWorkerResult, synthesize, workerContract } from '@rein-protocol/reply-presentation/task-result';
 
@@ -17,7 +18,10 @@ const key = (owner, child) => JSON.stringify([owner, child]);
 // Only public SDK events are used. Join a user invocation's accepted receipt to
 // its native requester route. A child cannot supply its audience or a new target.
 // CMO's private runtime.run and managed Flows have their own durable senders.
-export function createDelegatedReplies({ system, subagent, logger, schedule = setTimeout }) {
+export function createDelegatedReplies({ system, subagent, logger, state, session, enabled = () => true,
+  schedule = setTimeout, clock = Date.now }) {
+  const ledger = createReturnLedger({ state, session, logger, clock });
+  let disposed = false;
   const spawns = new Map(), parents = new Map(), children = new Map(), turns = new Map(), wakes = new Map();
   const timers = new Set(), early = new Map(), requests = new Map();
   function later(handler, ms) {
@@ -31,15 +35,33 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
   };
   function bind(job) {
     const spawn = spawns.get(job.runId);
-    if (!spawn || spawn.owner !== job.owner || spawn.child !== job.child ||
+    if (job.route || !spawn || spawn.owner !== job.owner || spawn.child !== job.child ||
         spawn.route.channel !== job.channel || spawn.route.accountId !== job.accountId) return;
     job.route = spawn.route;
     spawns.delete(job.runId);
+    if (ledger) job.ready = ledger.register(job);
+  }
+  function track(job) {
+    const id = key(job.owner, job.child);
+    // Ambiguous sessions cannot borrow another invocation's terminal reply.
+    if (parents.has(id)) parents.set(id, null);
+    else parents.set(id, job);
+    children.set(job.runId, job);
+    if (job.delivery === 'pending') later(() => fallback(job), Math.max(0, job.deadlineAt - clock()));
+    later(() => forget(job), Math.max(0, job.expiresAt - clock()));
+  }
+  async function settleEarly(job) {
+    const completed = early.get(job.runId);
+    early.delete(job.runId);
+    if (completed) await subagentEnded(completed.event, completed.ctx);
   }
   async function fallback(job) {
     if (children.get(job.runId) !== job || job.delivery !== 'pending') return;
-    if (!job.route || !job.target) { transition(job, 'route_unavailable'); return; }
-    if (!job.result) await observe(job, 'timeout');
+    if (!job.route || !job.target || (ledger && !await job.ready)) { transition(job, 'route_unavailable'); return; }
+    if (!job.result) {
+      await observe(job, 'timeout');
+      if (ledger) await ledger.update(job, 'pending');
+    }
     if (job.delivery !== 'pending' || children.get(job.runId) !== job) return;
     const token = 'delegated-return-' + randomUUID();
     wakes.set(token, job);
@@ -65,7 +87,8 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
   function forget(job) {
     children.delete(job.runId);
     const id = key(job.owner, job.child);
-    if (parents.get(id) === job) parents.delete(id);
+    if (parents.get(id) === job || (parents.get(id) === null &&
+        !Array.from(children.values()).some(other => key(other.owner, other.child) === id))) parents.delete(id);
     for (const [k, v] of turns) if (v === job) turns.delete(k);
     for (const [k, v] of wakes) if (v === job) wakes.delete(k);
   }
@@ -80,13 +103,17 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
       return;
     }
     if (job.child !== event.targetSessionKey || (ctx.requesterSessionKey && ctx.requesterSessionKey !== job.owner) ||
-        (ctx.runId && ctx.runId !== job.runId) || job.ended) return;
+        (ctx.runId && ctx.runId !== job.runId) || job.ended || job.delivery !== 'pending') return;
     job.ended = true;
     if (['killed', 'deleted', 'reset'].includes(event.outcome)) {
-      transition(job, 'cancelled'); forget(job); return;
+      transition(job, 'cancelled');
+      if (ledger && job.ready) await ledger.update(job, 'cancelled');
+      forget(job); return;
     }
+    job.deadlineAt = clock() + 60000;
     later(() => fallback(job), 60000);
     await observe(job, event.outcome);
+    if (ledger && job.ready) await ledger.update(job, 'pending');
   }
   async function observe(job, outcome) {
     let wait;
@@ -100,15 +127,25 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
   }
   return {
     subagentEnded,
-    subagentSpawned(event, ctx) {
+    recover() {
+      return ledger?.recover(async job => {
+        if (disposed || children.has(job.runId)) return;
+        track(job);
+        if (job.delivery === 'pending') await settleEarly(job);
+      }, channel => channels.has(channel) && enabled(channel), system);
+    },
+    async subagentSpawned(event, ctx) {
       const r = event.requester;
       if (!event.runId || event.mode !== 'run' || !ctx.requesterSessionKey || !event.childSessionKey ||
           !channels.has(r?.channel) || !r.accountId || !r.to) return;
       const route = { channel: r.channel, accountId: r.accountId, to: r.to, ...(r.threadId != null && { threadId: r.threadId }) };
       spawns.set(event.runId, { owner: ctx.requesterSessionKey, child: event.childSessionKey, route });
       const job = children.get(event.runId);
-      if (job) bind(job);
       later(() => spawns.delete(event.runId), 60000);
+      if (job) {
+        bind(job);
+        await job.ready;
+      }
     },
     async afterToolCall(event, ctx) {
       const receipt = event.result?.details, r = ctx.requester;
@@ -138,20 +175,15 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
       }
       if (turns.get(ctx.runId)?.foreground) turns.delete(ctx.runId);
       if (children.has(job.runId)) return;
-      const id = key(job.owner, job.child);
-      // Ambiguous sessions cannot borrow another invocation's terminal reply.
-      if (parents.has(id)) parents.delete(id);
-      else parents.set(id, job);
-      children.set(job.runId, job);
       transition(job, 'pending');
+      job.deadlineAt = clock() + 30 * 60000;
+      job.expiresAt = clock() + retention;
+      track(job);
       bind(job);
-      later(() => fallback(job), 30 * 60000);
-      later(() => forget(job), 2 * 3600000);
       try { job.target = await system.captureSessionEventTarget(job.agentId, job.owner); }
       catch { logger?.warn?.('delegated_reply target capture unavailable'); }
-      const completed = early.get(job.runId);
-      early.delete(job.runId);
-      if (completed) await subagentEnded(completed.event, completed.ctx);
+      await job.ready;
+      await settleEarly(job);
     },
     beforePromptBuild(event, ctx) {
       if (!ctx.runId || !ctx.sessionKey) return;
@@ -180,7 +212,8 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
     beforeAgentFinalize(event, ctx) {
       const job = turns.get(event.runId ?? ctx.runId);
       if (!job || !parent(job, ctx)) return;
-      return reviseMissingAnswer(event, job, job.result?.deliverable);
+      if (job.delivery === 'pending' || job.delivery === 'fallback_pending')
+        return reviseMissingAnswer(event, job, job.result?.deliverable);
     },
     replyPayloadSending(event, ctx) {
       const id = event.runId ?? ctx.runId, job = turns.get(id);
@@ -198,7 +231,7 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
       const result = job.result ?? nativeResult({ status: 'failed', terminalSummary: event.payload?.isError ? undefined : proposed }, job.language);
       const addition = typed?.deliverable ?? answer;
       const body = [result.deliverable];
-      if (addition && !job.consumed && !body[0].includes(addition)) {
+      if (addition && !body[0].includes(addition) && !/delegated-return-[\da-f-]{36}/.test(addition)) {
         if (addition.includes(body[0])) body[0] = addition;
         else body.push(addition);
       }
@@ -211,7 +244,13 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
       job.sentRun = id;
       transition(job, 'attempted');
       later(() => { if (job.delivery === 'attempted') transition(job, 'unconfirmed'); }, 60000);
-      return { payload: { ...(event.payload?.isError ? {} : event.payload), text, isError: false } };
+      const output = { payload: { ...(event.payload?.isError ? {} : event.payload), text, isError: false } };
+      if (!ledger || job.foreground) return output;
+      return ledger.update(job, 'attempted').then(claimed => {
+        if (claimed && !disposed) return output;
+        transition(job, 'unconfirmed');
+        return { cancel: true, reason: 'delegated_reply_unclaimed' };
+      });
     },
     messageSending(event, ctx) {
       const job = turns.get(ctx.runId);
@@ -238,6 +277,7 @@ export function createDelegatedReplies({ system, subagent, logger, schedule = se
       transition(job, matched && event.success && event.messageId ? 'confirmed' : 'unconfirmed');
     },
     dispose() {
+      disposed = true;
       for (const timer of timers) clearTimeout(timer);
       timers.clear(); requests.clear(); early.clear(); spawns.clear(); parents.clear(); children.clear(); turns.clear(); wakes.clear();
     },

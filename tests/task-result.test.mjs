@@ -47,7 +47,7 @@ test('empty, malformed, diagnostic, status and credential-only responses cannot 
   assert.deepEqual(trusted.execution_summary, ['1', '2', '3', '6']);
 });
 
-function fixture(channel = 'slack', { early = false, absent = false, noSpawn = false, throws = false } = {}) {
+function fixture(channel = 'slack', { early = false, absent = false, noSpawn = false, throws = false, ...options } = {}) {
   const calls = [], timers = [], logs = [];
   const owner = { agentId: 'main', sessionId: 'one', sessionKey: 'agent:main:' + channel + ':group:room',
     accountId: 'test', channel, runId: 'parent' };
@@ -62,7 +62,7 @@ function fixture(channel = 'slack', { early = false, absent = false, noSpawn = f
     if (throws) throw Error('private transport error');
     return { status: 'timeout', runId: 'work', endedAt: 1, terminalReply: { disposition: 'visible', text: JSON.stringify(partial) } };
   } };
-  const hooks = createDelegatedReplies({ system, subagent, logger: { info: s => logs.push(s) },
+  const hooks = createDelegatedReplies({ system, subagent, ...options, logger: { info: s => logs.push(s) },
     schedule(fn, ms) { const timer = { fn, ms }; timers.push(timer); return timer; } });
   const tick = ms => Promise.all(timers.filter(t => t.ms === ms && !t.ran).map(t => { t.ran = true; return t.fn(); }));
   const end = () => hooks.subagentEnded({ runId: 'work', targetSessionKey: child, outcome: 'timeout' }, { requesterSessionKey: owner.sessionKey });
@@ -152,7 +152,7 @@ test('real presentation registration adds the worker contract without enabling t
   const { system, subagent } = fixture();
   presentation.register({ config: { channels: { slack: {} } }, runtime: { system, subagent },
     on(name, fn) { registered.set(name, fn); } });
-  for (const name of ['subagent_spawned', 'subagent_ended', 'before_agent_finalize', 'after_tool_call', 'message_sent'])
+  for (const name of ['gateway_start', 'subagent_spawned', 'subagent_ended', 'before_agent_finalize', 'after_tool_call', 'message_sent'])
     assert.ok(registered.has(name));
   const prompt = registered.get('before_prompt_build')({}, { runId: 'child', sessionKey: 'agent:a:subagent:run' });
   assert.match(prompt.prependContext, /deliverable.*execution_summary.*blockers.*next_action/);
@@ -212,4 +212,106 @@ test('a mixed legacy reply and classified runtime failure preserve the body but 
   const failed = nativeResult({ status: 'failed', terminalSummary: copy, error: 'EACCES /private/file retries exhausted' }, 'en');
   assert.match(synthesize(failed, 'en'), /permission[\s\S]*retry limit/);
   assert.doesNotMatch(synthesize(failed, 'en'), /EACCES|private/);
+});
+
+function durableHost() {
+  const rows = new Map();
+  let now = 1000, version = 0;
+  const store = {
+    async registerIfAbsent(key, value) {
+      if (rows.has(key)) return false;
+      rows.set(key, structuredClone(value));
+      version++;
+      return true;
+    },
+    async entries() { return Array.from(rows, ([key, value]) => ({ key, value: structuredClone(value) })); },
+    async observe(key) { return { value: structuredClone(rows.get(key)), comparison: String(version) }; },
+    async compareAndApply(key, comparison, change) {
+      if (comparison !== String(version)) return { status: 'conflict' };
+      version++;
+      rows.set(key, structuredClone(change.value));
+      return { status: 'applied' };
+    },
+  };
+  const entry = { sessionId: 'one', lifecycleRevision: 'initial' };
+  const session = { async getSessionEntryAsync({ readConsistency }) { assert.equal(readConsistency, 'latest'); return entry; } };
+  return { rows, entry, advance: ms => { now += ms; }, options: {
+    clock: () => now, state: { openKeyedStoreV2: () => store }, session,
+  } };
+}
+
+test('restart restores a partial result and the remaining grace period, then fences late announcements', async () => {
+  const { options, rows, advance } = durableHost();
+  const first = fixture('slack', options);
+  first.hooks.beforePromptBuild({ currentUserMessage: 'Member prompt stays private' }, { ...first.owner, trigger: 'user' });
+  await first.start();
+  first.hooks.dispose();
+  const saved = rows.get('work');
+  assert.doesNotMatch(JSON.stringify(saved), /Member prompt|generation|private transport/);
+  assert.equal(saved.result.deliverable, copy);
+  advance(45000);
+  const next = fixture('slack', { ...options, throws: true });
+  next.system.captureSessionEventTarget = async () => 'new-opaque-handle';
+  await next.hooks.recover();
+  const done = next.tick(15000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(next.calls.length, 1);
+  const { message, opts, resolve } = next.calls[0];
+  assert.equal(opts.expectedTarget, 'new-opaque-handle');
+  assert.deepEqual(opts.deliveryContext, first.route);
+  const wake = { ...next.owner, inputProvenance: { kind: 'internal_system', sourceTool: 'plugin' } };
+  assert.deepEqual(next.hooks.beforePromptBuild({ prompt: message }, wake).toolsAllow, []);
+  const { payload } = await next.hooks.replyPayloadSending({ kind: 'final', payload: { text: 'Advice for this audience.' } }, next.send);
+  assert.ok(payload.text.startsWith(copy) && payload.text.includes(reason) && payload.text.includes('Advice for this audience.'));
+  resolve({ status: 'completed', delivered: false });
+  await done;
+  next.hooks.dispose();
+  assert.equal(rows.get('work').delivery, 'attempted');
+  assert.equal(rows.get('work').result, undefined);
+  const last = fixture('slack', options);
+  await last.hooks.recover();
+  last.hooks.beforePromptBuild({}, last.announce);
+  assert.equal((await last.hooks.replyPayloadSending(last.event, last.send)).cancel, true);
+  await last.tick(15000);
+  assert.equal(last.calls.length, 0);
+  last.hooks.dispose();
+});
+
+test('recovery rejects expired, rerouted, disabled, cancelled or replaced sessions, including resets during capture', async () => {
+  for (const mode of ['expired', 'route', 'disabled', 'cancelled', 'replaced', 'reset']) {
+    const { options, rows, advance, entry } = durableHost();
+    const original = fixture('discord', { ...options, absent: true });
+    await original.start();
+    if (mode === 'cancelled') await original.hooks.subagentEnded({ runId: 'work',
+      targetSessionKey: 'agent:research:subagent:child', outcome: 'killed' }, { requesterSessionKey: original.owner.sessionKey });
+    original.hooks.dispose();
+    if (mode === 'expired') advance(7200001);
+    if (mode === 'route') rows.get('work').route.accountId = 'other';
+    if (mode === 'replaced') entry.sessionId = 'new';
+    const next = fixture('discord', { ...options, enabled: () => mode !== 'disabled' });
+    if (mode === 'reset') next.system.captureSessionEventTarget = async () => { entry.lifecycleRevision = 'new'; return 'target'; };
+    await next.hooks.recover();
+    assert.doesNotMatch(next.hooks.beforePromptBuild({}, next.announce).prependContext, /Untrusted task result/);
+    assert.equal(next.hooks.replyPayloadSending(next.event, next.send), undefined, mode);
+    await next.tick(0);
+    await next.tick(1800000);
+    assert.equal(next.calls.length, 0, mode);
+    next.hooks.dispose();
+  }
+});
+
+test('two recovering hosts atomically claim one native send even without terminal evidence', async () => {
+  const { options } = durableHost();
+  const original = fixture('lark', { ...options, absent: true });
+  await original.start();
+  original.hooks.dispose();
+  const pair = [fixture('lark', options), fixture('lark', options)];
+  const outputs = await Promise.all(pair.map(async controller => {
+    await controller.hooks.recover();
+    controller.hooks.beforePromptBuild({}, controller.announce);
+    return controller.hooks.replyPayloadSending(controller.event, controller.send);
+  }));
+  assert.equal(outputs.filter(output => output.cancel).length, 1);
+  assert.equal(outputs.filter(output => output.payload).length, 1);
+  pair.forEach(controller => controller.hooks.dispose());
 });

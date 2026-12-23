@@ -1,3 +1,4 @@
+import { partnerGaps } from './editorial-intent.mjs';
 import { inputForRun } from './editorial-input.mjs';
 import { replyReview } from './reply-review.mjs';
 import { assignmentDrafts, expectXDraft, xDraftRequest } from './x-draft-request.mjs';
@@ -32,7 +33,7 @@ export function startRun(db, args, actor, at) {
     INSERT INTO runs (runId, job, actor, outcome, startedAt, leaseUntil, usage)
     VALUES (?,?,?,'running',?,?,?)
   `).run(runId, job, actor, at, leaseUntil, JSON.stringify(UNKNOWN_USAGE));
-  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId, args.draftCount);
+  if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId, args.draftCount, args.partnerPair);
   return runView(db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId));
 }
 
@@ -78,6 +79,17 @@ export function finishRun(db, args, actor, at, operator = false) {
     } else if (drafts.some(d => replyReview(db, d.draftId, d.version)?.verdict === 'REJECT')) {
       outcome = 'failed';
       errorCode = 'draft_review_rejected';
+    } else if (request.partnerPair) {
+      const read = db.prepare(`SELECT d.kind, v.edition FROM drafts d JOIN draft_versions v ON d.id = v.draftId
+        WHERE d.id = ? AND v.version = ?`);
+      const editions = drafts.map(({ draftId, version }) => {
+        const row = read.get(draftId, version);
+        return { kind: row.kind, topicReason: JSON.parse(row.edition).topicReason };
+      });
+      if (partnerGaps(editions).length) {
+        outcome = 'failed';
+        errorCode = 'partner_pair_incomplete';
+      }
     }
   }
   // Preserve the recorded input handoff and specific review verdicts first.

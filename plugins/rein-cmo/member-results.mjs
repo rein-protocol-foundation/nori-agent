@@ -1,3 +1,4 @@
+import { partnerGaps } from './editorial-intent.mjs';
 import { answerText, readWorkerResult, synthesize, taskResult } from '@rein-protocol/reply-presentation/task-result';
 import { sensitive } from './private-work.mjs';
 import { creditText } from './attribution.mjs';
@@ -180,7 +181,7 @@ export function delegateEnvelope(result, language = 'zh') {
   const en = language === 'en';
   const saved = result.drafts ?? [];
   const worker = visibleWork(result.summary);
-  const copies = [], blockers = [], next = [], sources = new Set();
+  const copies = [], blockers = [], next = [], sources = new Set(), visible = [];
   const steps = [en ? 'I delegated the work to the editorial team.' : '我把任务交给了内容团队。'];
   let count = 0, pending = false;
   for (const [index, row] of saved.entries()) {
@@ -215,11 +216,17 @@ export function delegateEnvelope(result, language = 'zh') {
     }
     if (!row.body) continue;
     count++;
+    if (result.partnerPair) visible.push({ kind: row.kind, topicReason: row.topicReason && !sensitive(row.topicReason) ? row.topicReason : '' });
     const context = publish || review ? postingContext(row, language, Date.now()) : [row.topicReason];
     copies.push([[label, warning, row.title, row.body].filter(Boolean).join('\n'), ...context.filter(item => item && !sensitive(item))].filter(Boolean).join('\n\n'));
     if (row.sourceUrl && !sensitive(row.sourceUrl)) sources.add(row.sourceUrl);
     if (row.revisedAfterReview) steps.push(en ? 'I revised the draft after the first review.' : '初审退回后，我在原稿上做了修改。');
     if (!warning && !review) steps.push(state + (en ? '.' : '。'));
+  }
+  if (result.partnerPair) {
+    const gaps = partnerGaps(visible, language);
+    blockers.push(...gaps);
+    if (gaps.length) next.push(en ? 'Complete the missing parts here before posting.' : '请先在本线程补齐缺少的部分，再考虑发布。');
   }
   const body = copies.join('\n\n');
   for (const source of sources) if (linkMissingFrom(body, source)) copies.push(source);

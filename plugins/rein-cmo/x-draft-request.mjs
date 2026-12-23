@@ -1,18 +1,21 @@
 // This table records only member requests that explicitly request X drafts.
 // Older databases and ordinary editorial runs have no assignment to backfill.
-export function expectXDraft(db, runId, draftCount) {
+export function expectXDraft(db, runId, draftCount, partnerPair) {
   db.exec(`CREATE TABLE IF NOT EXISTS x_draft_requests (
     runId TEXT PRIMARY KEY REFERENCES runs(runId),
     revisionRequested INTEGER NOT NULL DEFAULT 0,
     correctionRunId TEXT UNIQUE, launchUnconfirmed INTEGER NOT NULL DEFAULT 0,
-    draftId TEXT REFERENCES drafts(id), draftCount INTEGER
+    draftId TEXT REFERENCES drafts(id), draftCount INTEGER, partnerPair INTEGER NOT NULL DEFAULT 0
   ) STRICT`);
-  if (!db.prepare('PRAGMA table_info(x_draft_requests)').all().some(row => row.name === 'draftCount')) {
+  const columns = db.prepare('PRAGMA table_info(x_draft_requests)').all().map(row => row.name);
+  if (!columns.includes('partnerPair')) db.exec('ALTER TABLE x_draft_requests ADD COLUMN partnerPair INTEGER NOT NULL DEFAULT 0');
+  if (!columns.includes('draftCount')) {
     db.exec('ALTER TABLE x_draft_requests ADD COLUMN draftCount INTEGER');
   }
   // draftId marks the first save for retry safety. Version authors identify every item in the batch.
   if (!xDraftRequest(db, runId)) {
-    db.prepare('INSERT INTO x_draft_requests (runId, draftCount) VALUES (?, ?)').run(runId, draftCount ?? null);
+    db.prepare('INSERT INTO x_draft_requests (runId, draftCount, partnerPair) VALUES (?, ?, ?)')
+      .run(runId, draftCount ?? null, partnerPair ? 1 : 0);
   }
 }
 

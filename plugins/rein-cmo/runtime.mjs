@@ -8,7 +8,7 @@ import { stageImages } from './images.mjs';
 import { recordModelCall, recordOutput } from './attribution.mjs';
 import { withStore } from './state.mjs';
 import { delegateText, delegateEnvelope, visibleWork, replyLanguage } from './member-results.mjs';
-import { editorialAssignment, selectEditorialAction } from './editorial-intent.mjs';
+import { editorialAssignment, requestsPartnerPair, selectEditorialAction } from './editorial-intent.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -468,14 +468,14 @@ export function createEditorialRuntime({
   }
 
   function resultFor(config, receipt, summary) {
-    const { run, drafts, correctionRunId, threadReturn, input, expectedDrafts } = runAction(config.dbPath, 'delegation_result', { runId: receipt.runId }, RECOVERY_ACTOR);
+    const { run, drafts, correctionRunId, threadReturn, input, expectedDrafts, partnerPair } = runAction(config.dbPath, 'delegation_result', { runId: receipt.runId }, RECOVERY_ACTOR);
     if (!run || run.outcome === 'running') return;
     const text = summary ?? threadReturn?.summary;
     const result = { ...receipt, ...(correctionRunId ? { correctionRunId } : {}),
       status: run.outcome === 'needs_input' ? 'needs_input' : run.outcome === 'success' ? 'completed' : 'failed',
       ...(run.outcome === 'needs_input' ? { question: input.question } : {}),
       ...(run.errorCode === 'supplement_exhausted' ? { question: input.lastQuestion } : {}),
-      errorCode: run.errorCode, expectedDrafts, drafts,
+      errorCode: run.errorCode, expectedDrafts, ...(partnerPair && { partnerPair }), drafts,
       summary: run.errorCode === 'draft_not_saved' && !visibleWork(text) ? null : text ?? null };
     const envelope = delegateEnvelope(result);
     if (result.status === 'completed' && ['failed', 'blocked_with_partial_output'].includes(envelope.outcome)) result.status = 'failed';
@@ -556,7 +556,7 @@ export function createEditorialRuntime({
     if (overdue && !ambiguous && !row.closeInspection && !result) {
       const partial = runAction(config.dbPath, 'delegation_result', { runId: row.runId }, RECOVERY_ACTOR);
       notice = delegateText({ status: 'failed', errorCode: 'worker_did_not_settle',
-        drafts: partial.drafts, summary: row.summary, expectedDrafts: partial.expectedDrafts }, row.replyLanguage);
+        drafts: partial.drafts, summary: row.summary, expectedDrafts: partial.expectedDrafts, partnerPair: partial.partnerPair }, row.replyLanguage);
     }
     if (overdue || row.closeInspection) {
       const investigator = getInvestigator();
@@ -977,7 +977,8 @@ export function createEditorialRuntime({
       deliverable = 'other';
       draftCount = undefined;
     }
-    const grant = { actorId, source, video, deliverable, draftCount, language: inbound?.language,
+    const partnerPair = deliverable === 'x_draft' && requestsPartnerPair(inbound?.memberText || task);
+    const grant = { actorId, source, video, deliverable, draftCount, partnerPair, language: inbound?.language,
       activeRunId: runId, workspaceId: scope.workspaceId, childSessionKey: sessionKey, dbPath: config.dbPath,
       route: replyRoute(ctx, source), expires: now() + LAUNCH_WINDOW_MS };
     managedChildren.set(runId, grant);
@@ -999,7 +1000,7 @@ export function createEditorialRuntime({
         const fallbackFor = (errorCode, summary) => {
           const partial = runAction(config.dbPath, 'delegation_result', { runId }, RECOVERY_ACTOR);
           const result = { ...receipt, status: 'failed', summary: summary ?? partial.threadReturn?.summary,
-            drafts: partial.drafts, expectedDrafts: partial.expectedDrafts ?? draftCount, errorCode };
+            drafts: partial.drafts, expectedDrafts: partial.expectedDrafts ?? draftCount, partnerPair: partial.partnerPair ?? partnerPair, errorCode };
           return { ...result, ...delegateEnvelope(result, grant.language) };
         };
         const launchWorker = async (id, message) => {
@@ -1174,7 +1175,7 @@ export function createEditorialRuntime({
 
       await runAction(config.dbPath, 'recover_runs', {}, RECOVERY_ACTOR);
       const actor = child?.actorId ? { ...HOST_ACTOR, id: child.actorId } : HOST_ACTOR;
-      const started = await runAction(config.dbPath, 'start_run', { runId: ctx.runId, job, deliverable: child?.deliverable, draftCount: child?.draftCount }, actor);
+      const started = await runAction(config.dbPath, 'start_run', { runId: ctx.runId, job, deliverable: child?.deliverable, draftCount: child?.draftCount, partnerPair: child?.partnerPair }, actor);
       if (started.outcome !== 'running') {
         return blockRun('cmo_run_already_settled', 'This CMO run has already been recorded.');
       }

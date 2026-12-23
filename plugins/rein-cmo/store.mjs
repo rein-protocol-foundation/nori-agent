@@ -88,7 +88,7 @@ const reads = {
           ...(current.publication?.verification ? { publication: { verification: current.publication.verification } } : {}) } : {}),
         platform: current.platform };
     });
-    return { run, correctionRunId, input, expectedDrafts: request?.draftCount, threadReturn: readThreadReturn(db, args.runId), drafts };
+    return { run, correctionRunId, input, expectedDrafts: request?.draftCount, ...(request?.partnerPair && { partnerPair: true }), threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
   status: { roles: editorial, fn: (db, args, id, at) => status(db, at, args) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {

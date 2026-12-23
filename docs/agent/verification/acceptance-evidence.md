@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+Delegated results follow-up · December 23, 2026 (PST) · Codex. 798 targeted checks passed, zero failed, 27 platform or backend skips. Two Feishu source-policy tests excluded locally pending pinned-source CI. The released OpenClaw 2026.11.13 state store restored a 72 KB draft and admitted one competing claim. Fixtures rejected changed sessions, cancellation, stale addresses and two original posts without a partner reply or advice. Actual provider receipts remain untested.
+
 Delegated results · December 23, 2026 (PST) · Codex. Local targeted tests with the released OpenClaw 2026.11.13 SDK and synthetic data passed 793 checks with zero failures and 27 platform or backend skips. Cases include missing URL, unsaved and rejected copy, long reasons, worker or Main failure, deadlines, exhausted retries, revised scope, account mismatch and multi-page acknowledgement recovery. Two additional Feishu source-policy fixtures need the absent vendor checkout. Native transport rendering and live channel delivery remain unverified. [Scope and limitations](../reference/delegated-results.md).
 
 CMO partner replies · December 23, 2026 (PST) · Codex. Synthetic tests cover pasted parent previews without approval, attaching a URL and re-review, one same-edition correction after a supplement, rejected work, sensitive holds, and a paired handoff including a separate card. 184 passed, one Linux UID test skipped. Model selection of the two-draft workflow and real thread delivery remain unverified.
