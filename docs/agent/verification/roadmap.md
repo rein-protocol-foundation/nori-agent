@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2.1 / #212 · December 25, 2026 (PST) · Codex. Opt-in [Slack assignment registration](../reference/assignment-intake.md) passed synthetic checks. Live scenario 2 pending. / 可选 Slack 交办登记通过合成验证，场景 2 待真实验收。
+
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. [Project-owned notices](../reference/nori-branding.md) updated. Native Slack refusal and direct task failure copy remain upstream. Real-channel acceptance pending. / 项目自有通知文案已更新，上游直发及真实频道验收仍未完成。
 
 SA2 / #200 · December 25, 2026 (PST) · Codex. [Rollout verification](../reference/slack-participation.md#verify-each-rollout-phase) passed with synthetic inputs. Authorized Slack acceptance remains open. / 三阶段策略核验通过合成测试，仍待授权 Slack 真实验收。
