@@ -1,5 +1,6 @@
 // Additional workspace operations for the admitted internal Lark account.
 import { verifiedWrite, prepareSheetWrite, writableSheet, matchesReceipt, differences } from "./verified-sheet-write.mjs";
+import { summaryAction, taskPages, boundedJson, localCursor } from "./task-summaries.mjs";
 
 const internal = "lark-internal";
 const nativeNames = [
@@ -137,13 +138,13 @@ export const toolNames = [
 ];
 
 // A missing or failing live reader must never revive a registration snapshot.
-function admittedAccount(readConfig, agent, channel, account, sender, sessionKey, requireVerifiedWrite = false) {
+function admittedAccount(readConfig, agent, channel, account, sender, sessionKey, feature) {
   try {
     const group = typeof sessionKey === "string" &&
       /^agent:main:feishu:group:(oc_[a-f0-9]{32})(?::|$)/i.exec(sessionKey)?.[1];
     const config = readConfig();
-    if (requireVerifiedWrite &&
-        config?.plugins?.entries?.["rein-lark-workspace"]?.config?.verifiedSheetWrites !== true) return null;
+    if (feature &&
+        config?.plugins?.entries?.["rein-lark-workspace"]?.config?.[feature] !== true) return null;
     const feishu = config?.channels?.feishu;
     const entry = feishu?.accounts?.[internal];
     if (
@@ -177,7 +178,7 @@ function appSecret(account) {
 const inactive = "Internal route no longer active";
 const uncertain = "Lark write outcome unknown. Verify before retrying.";
 const root = "https://open.larksuite.com/open-apis";
-async function fetchJson(path, method, body, token, signal) {
+async function fetchJson(path, method, body, token, signal, byteLimit) {
   const response = await fetch(root + path, {
     method,
     redirect: "error",
@@ -188,7 +189,7 @@ async function fetchJson(path, method, body, token, signal) {
     },
     body,
   });
-  const json = await response.json();
+  const json = byteLimit ? await boundedJson(response, byteLimit) : await response.json();
   if (response.ok && json?.code === 0) return json;
   // Keep explicit API refusals distinct from ambiguous transport/server failures.
   if (Number.isSafeInteger(json?.code) && json.code !== 0 &&
@@ -199,14 +200,14 @@ async function fetchJson(path, method, body, token, signal) {
 
 // Keep abort reasons, network exceptions and Lark messages out of tool errors.
 // Bound the wait even if a transport ignores the signal while reading the body.
-async function apiRequest(path, method, body, token, signal) {
+async function apiRequest(path, method, body, token, signal, byteLimit) {
   if (signal.aborted) return null;
   const cancelled = Promise.withResolvers();
   const onAbort = () => cancelled.resolve(null);
   signal.addEventListener("abort", onAbort, { once: true });
   try {
     return await Promise.race([
-      fetchJson(path, method, body, token, signal),
+      fetchJson(path, method, body, token, signal, byteLimit),
       cancelled.promise,
     ]);
   } catch {
@@ -368,6 +369,7 @@ export default {
   id: "rein-lark-workspace",
   name: "Internal Lark workspace tools",
   register(api) {
+    const beginPage = taskPages(validGuid);
     const current = () => api.runtime.config.current();
     api.on(
       "before_tool_call",
@@ -402,21 +404,24 @@ export default {
           const readConfig = ctx.getRuntimeConfig === undefined
             ? current
             : () => ctx.getRuntimeConfig();
-          const account = (requireVerifiedWrite) => admittedAccount(
+          const account = (feature) => admittedAccount(
             readConfig,
             ctx.agentId,
             ctx.messageChannel,
             ctx.agentAccountId,
             ctx.requesterSenderId,
             ctx.sessionKey,
-            requireVerifiedWrite,
+            feature,
           );
           const { sessionKey, sessionId, runId, requesterSenderId } = ctx;
           const appId = account()?.appId;
           if (typeof appId !== "string" || !appId) return null;
-          const actions = family === "sheets" && account(true)
-            ? { ...standardActions, write_verified: verifiedWrite }
-            : standardActions;
+          const summaries = family === "tasks" && !!account("taskSummaries");
+          const actions = summaries
+            ? { ...standardActions, list_task_summaries: summaryAction }
+            : family === "sheets" && account("verifiedSheetWrites")
+              ? { ...standardActions, write_verified: verifiedWrite }
+              : standardActions;
           return {
             name,
             label: "Lark " + family,
@@ -434,6 +439,7 @@ export default {
               additionalProperties: false,
               properties: {
                 action: { type: "string", enum: Object.keys(actions) },
+                ...(summaries && { cursor: { type: "string" } }),
                 params: {
                   type: "object",
                   additionalProperties: { type: "string" },
@@ -452,13 +458,16 @@ export default {
               const operation = actions[action];
               const { method, path: pattern } = operation;
               const verifying = operation === verifiedWrite;
+              const summarizing = operation === summaryAction;
+              const feature = verifying ? "verifiedSheetWrites" : summarizing ? "taskSummaries" : undefined;
+              if (!summarizing && args.cursor !== undefined) throw Error("Invalid Lark cursor");
               const path = verifying ? undefined : route(pattern, args.params);
               const timeout = AbortSignal.timeout(25000);
               const abort = signal ? AbortSignal.any([timeout, signal]) : timeout;
               // Bind primitive identities, even if the host mutates the context
               // or account in place to a different, also admitted principal.
               function activeAccount() {
-                const live = account(verifying);
+                const live = account(feature);
                 if (
                   abort.aborted ||
                   live?.appId !== appId ||
@@ -476,6 +485,8 @@ export default {
               const query = new URLSearchParams(
                 requestFields("query", args.query, operation.query ?? []),
               );
+              if (localCursor(query.get("page_token")))
+                throw Error("Use list_task_summaries with cursor or restart without cursor.");
               if (verifying && Object.keys(args).some(key =>
                 !["accountId", "action", "params", "query", "body"].includes(key)))
                 throw Error("Invalid Lark sheet arguments");
@@ -492,18 +503,22 @@ export default {
                 const live = activeAccount();
                 return live && appSecret(live) === secret;
               };
-              if (edit && !stillAllowed()) throw Error(inactive);
+              const finishPage = summarizing ? beginPage(
+                [internal, appId, requesterSenderId, sessionKey, sessionId, path], query, args.cursor, runId,
+              ) : null;
+              if ((edit || finishPage) && !stillAllowed()) throw Error(inactive);
               const auth = await apiRequest(
                 "/auth/v3/tenant_access_token/internal",
                 "POST",
                 JSON.stringify({ app_id: appId, app_secret: secret }),
                 undefined,
                 abort,
+                summarizing ? 64 * 1024 : undefined,
               );
               if (!stillAllowed()) throw Error(inactive);
               const token = auth?.tenant_access_token;
               if (typeof token !== "string" || !token)
-                throw Error("Lark authentication failed");
+                throw Error(summarizing ? "Lark authentication failed. Restart without cursor." : "Lark authentication failed");
 
               if (edit) return writeVerifiedSheet(edit, token, abort, stillAllowed);
 
@@ -513,10 +528,12 @@ export default {
                 body,
                 token,
                 abort,
+                summarizing ? 1024 * 1024 : undefined,
               );
               // Recheck even when the request failed. Never inspect or
               // serialize result data after losing the original authority.
               const active = stillAllowed();
+              if (active && finishPage) return finishPage(result?.code === 0 ? result.data : null);
               if (active && creatingTask) return taskCreationResult(result);
               if (!active || result?.code !== 0) {
                 // Calendar free/busy uses POST for a read.

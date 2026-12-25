@@ -8,6 +8,11 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+      "taskSummaries": {
+        "type": "boolean",
+        "default": false,
+        "description": "Enable list_task_summaries with short titles and single-use cursors."
+      },
       "verifiedSheetWrites": {
         "type": "boolean",
         "default": false,
