@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+A07 / #529 · December 24, 2026 (PST) · Codex. Run `node --test tests/tool-bridge.test.mjs` on Node 24.16.0. In “same payload”, legacy selection returned both sibling-sentinel and nested-sentinel inside items. The projected example returned only Kit and 包 as item names in wrapped JSON with empty details. A separate dotted root stayed literal. All 11 passed without skips, including malformed paths, type drift, the 16 KiB limit, credential reflection, final revocation and #527 diagnostics.
+
+A07 / #529 · 2026-12-24（PST）· Codex。按上述命令复现。相同合成响应在旧配置下返回同级和嵌套标记，新示例的包装文本仅含两件商品的名称，详情为空。带点根键仍按字面匹配。11 项全过，无跳过，涵盖非法路径、类型变化、16 KiB 上限、凭据回显、返回前撤权和 #527 错误分类。
+
 A04 / #526 · December 24, 2026 (PST) · Codex. With Node 24.16.0 run `node --test tests/lark-workspace.test.mjs`. The multilingual traversal test sends the same 100 synthetic tasks through unchanged list_tasks and the opt-in summary path. Full JSON-serialized tool results measured 412,724 UTF-8 bytes before and 8,086 / 8,096 / 4,206 / 705 / 8,096 / 8,096 / 3,593 bytes after. Three provider pages (50, 1, 49) required seven bounded GETs including partial rereads. All 100 IDs appeared once in order. No invented totals, provider tokens or member data. Tests include changed suffixes, duplicate and missing IDs, concurrent reuse, token loops, expiry, restart, changed audience/app/list/filters, hint suppression, oversized streams, revocation and rollback.
 
 A04 / #526 · 2026-12-24（PST）· Codex。按上述命令复现。相同 100 条合成多语任务，含转义字符和表情，原列表完整返回 412,724 字节。摘要最大 8,096 字节，三个飞书页分七次读取，ID 顺序一致、无重无漏。不返回总数、原始分页标记或成员信息。覆盖页内变化、重复或缺失 ID、并发复用、循环、过期、重启、越权、提示去重、超限、撤权与回滚。

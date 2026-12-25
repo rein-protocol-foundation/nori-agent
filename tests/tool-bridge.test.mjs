@@ -223,7 +223,7 @@ test('denied, cancelled and revoked calls reveal no diagnostics', async () => {
       fixedError('forbidden'));
   }
   assert.equal(fixture.requests.length, 0);
-  for (const response of [Response.json({ available: true }), jsonBody(marker), new Response(marker, { status: 503 })]) {
+  for (const response of [Response.json({ items: [{ name: 'Kit' }] }), jsonBody(marker), new Response(marker, { status: 503 })]) {
     const ctx = { ...context };
     const revoked = mount({ response, onRelease() { ctx.requesterSenderId = 'other'; } });
     await assert.rejects(revoked.tool(ctx).execute('fixture', lookup), fixedError('unavailable'));
@@ -239,4 +239,86 @@ test('denied, cancelled and revoked calls reveal no diagnostics', async () => {
   const cancelled = mount({ response: new Response(marker), onRelease() { controller.abort(Error(marker)); } });
   await assert.rejects(cancelled.tool().execute('fixture', lookup, controller.signal), fixedError('unavailable'));
   assert.equal(cancelled.released, 1);
+});
+
+function withProjection(responseKeys, responseProjection) {
+  return { operations: { catalog_lookup: { ...catalog, responseKeys, responseProjection } } };
+}
+
+test('same payload keeps literal legacy roots but projects only authorized item names', async () => {
+  const payload = {
+    items: [
+      { name: 'Kit', contact: 'sibling-sentinel', extra: { name: 'nested-sentinel' } },
+      { name: '包', draft: true },
+    ],
+    'items.name': 'literal', other: 'hidden',
+  };
+  const config = withProjection(['items', 'items.name'], [
+    { path: ['items', '[]', 'name'], type: 'string' },
+    { path: ['items.name'], type: 'string' },
+  ]);
+  const legacy = structuredClone(config);
+  delete legacy.operations.catalog_lookup.responseProjection;
+  const before = await mount({ config: legacy, payload }).tool().execute('fixture', lookup);
+  assert.equal(before.content[0].text, '[external] ' + JSON.stringify({ items: payload.items, 'items.name': 'literal' }));
+  const after = await mount({ config, payload }).tool().execute('fixture', lookup);
+  assert.deepEqual(after, {
+    content: [{ type: 'text', text: '[external] {"items":[{"name":"Kit"},{"name":"包"}],"items.name":"literal"}' }],
+    details: {},
+  });
+  const fixture = mount({ payload });
+  const tool = fixture.tool();
+  assert.deepEqual(await tool.execute('fixture', lookup), {
+    content: [{ type: 'text', text: '[external] {"items":[{"name":"Kit"},{"name":"包"}]}' }], details: {},
+  });
+  await assert.rejects(tool.execute('fixture', { ...lookup, responseProjection: [] }), fixedError('invalid_arguments'));
+  assert.equal(fixture.requests.length, 1);
+});
+
+test('shared object paths preserve empty containers, missing fields and nullable scalars at depth eight', async () => {
+  const config = withProjection(['data'], [
+    { path: ['data', 'groups', '[]', 'items', '[]', 'info', 'tags', '[]'], type: 'string' },
+    { path: ['data', 'groups', '[]', 'enabled'], type: 'boolean' },
+    { path: ['data', 'groups', '[]', 'count'], type: 'number' },
+  ]);
+  const data = { groups: [
+    { items: [{ info: { tags: ['a', null], private: marker } }, { info: { tags: [] } }, { extra: marker }],
+      enabled: false, count: 0 },
+    { enabled: null, items: [] }, { extra: marker },
+  ] };
+  const result = await mount({ config, payload: { data } }).tool().execute('fixture', lookup);
+  assert.deepEqual(JSON.parse(result.content[0].text.slice('[external] '.length)), { data: { groups: [
+    { items: [{ info: { tags: ['a', null] } }, { info: { tags: [] } }, {}], enabled: false, count: 0 },
+    { enabled: null, items: [] }, {},
+  ] } });
+});
+
+test('rejects unsafe, ambiguous, uncovered and over-budget projections before registration', () => {
+  const rule = (...path) => ({ path, type: 'string' });
+  const leaf = rule('items', '[]', 'name');
+  for (const rules of [
+    null, {}, [], [null], [rule()], [rule('other')], [rule('[]')], [{ path: 'items.name', type: 'string' }],
+    [rule('items', '')], [rule('items', 0)], [rule('items', '*')], [rule('items', 'a'.repeat(65))],
+    [rule('items', '__proto__')], [rule('items', 'constructor')], [rule('items', 'prototype')],
+    [rule('items', ...Array(8).fill('a'))], Array.from({ length: 33 }, (_, i) => rule('items', 'a' + i)),
+    [leaf, leaf], [leaf, { ...leaf, type: 'number' }], [leaf, rule('items')], [rule('items'), leaf],
+    [leaf, rule('items', 'name')], [rule('items', 'name'), leaf],
+    [{ ...leaf, type: 'object' }], [{ ...leaf, expression: '*' }], [{ path: leaf.path }],
+  ]) assert.throws(() => mount({ config: withProjection(['items'], rules) }), /rein_tool_bridge_config_invalid/);
+  for (const root of ['prototype', 'constructor', '__proto__']) {
+    assert.throws(() => mount({ config: withProjection([root], [rule(root)]) }), /rein_tool_bridge_config_invalid/);
+  }
+  assert.throws(() => mount({ config: withProjection(['items', 'uncovered'], [leaf]) }), /rein_tool_bridge_config_invalid/);
+});
+
+test('one bad container or leaf suppresses the entire response without diagnostics', async () => {
+  for (const payload of [
+    null, [], 'text', { items: null }, { items: {} }, { items: [null] }, { items: [[]] },
+    { items: [{ name: 'ok' }, marker] }, { items: [{ name: 'ok' }, { name: { private: marker } }] },
+    { items: [{ name: [marker] }] }, { items: [{ name: 1 }] }, { available: true },
+  ]) {
+    const fixture = mount({ payload });
+    await assert.rejects(fixture.tool().execute('fixture', lookup), fixedError('unavailable'));
+    assert.equal(fixture.released, 1);
+  }
 });
