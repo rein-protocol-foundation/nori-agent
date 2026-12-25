@@ -4,6 +4,10 @@ A01 / #523 · December 24, 2026 (PST) · Codex. With Node 24.16.0, run the new t
 
 A01 / #523 · 2026-12-24（PST）· Codex。用相同合成用例对照，旧版在停用账号后仍返回任务数据，在撤销发送者权限后仍暴露认证错误中的标记。修复后 50 项全过。认证期间撤权未发业务请求，响应期间撤权未序列化数据，错误详情和日志未泄露标记。覆盖四类工具、直接调用和两个模拟分发入口、授权不变、取消、超时、并发及写入结果未知。主机安装版本另行核对。
 
+D01 / #538 · December 24, 2026 (PST) · Codex. [Reproduction commands](../../../evals/tool-discovery.md) and [case results](../../../evals/tool-discovery.v1.baseline.jsonl). English to bilingual synthetic descriptions improved lexical recall from 10/23 to 22/23 and simulated first actions from 17/41 to 28/41. Calls rose from 10 to 22, out-of-scope calls from one to two and input bytes from 59,767 to 71,872. No erroneous writes or prohibited status effects. Neither arm refused correctly. Model and cache measurements unavailable.
+
+D01 / #538 · 2026-12-24（PST）· Codex。六类合成请求，开发集 12 例，评测集 41 例。英文说明加中文后，词法检索前三命中从 10/23 增至 22/23，模拟首动作正确从 17/41 增至 28/41。调用从 10 增至 22 次，范围外调用从 1 增至 2 次。输入增加 12,105 字节。两组均无错误写入，状态查询未启动命令、沙箱或写入，但五例拒绝均未答对。无模型和缓存观测。
+
 SA-M2 / #551 · December 24, 2026 (PST) · Codex. A fresh question matched the review input verbatim. Two workers completed with one receipt. Both used a claim from a separate older root in the five-message room history. Read-only projection with the installed SDK removed the unrelated claim while preserving all six other fragments. Synthetic tests cover quoted material, tools, replies, mismatched sessions and malformed context. Live acceptance remains pending.
 
 SA-M2 / #549 · December 24, 2026 (PST) · Codex. A new Slack test produced one confirmed answer. The first assignment already included a claim from another conversation. No original question appeared in the tool results. Added tests for an embedded prompt with no shared trace, Slack mentions, multiline input, interleaved arrivals, altered content, a different sender or thread, internal provenance, receipt reuse and expiry. Local verification passed. Live acceptance pending.
