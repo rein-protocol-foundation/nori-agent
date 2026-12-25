@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+SA-M2 / #549 · December 24, 2026 (PST) · Codex. A new Slack test produced one confirmed answer. The first assignment already included a claim from another conversation. No original question appeared in the tool results. Added tests for an embedded prompt with no shared trace, Slack mentions, multiline input, interleaved arrivals, altered content, a different sender or thread, internal provenance, receipt reuse and expiry. Local verification passed. Live acceptance pending.
+
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. In a fresh Slack thread two single-attempt workers shared one confirmed answer, with no progress messages. The answer imported an unrelated premise already present in the assignments. Synthetic checks cover pre-admission prompt assembly, missing native question metadata, mixed traces, senders, sessions and internal provenance. Pending a new deployed probe.
 
 SA-M2 / #545 · December 24, 2026 (PST) · Codex. A fresh challenge received an explanation without a rewrite. In the two-assistant test an initial child could not delegate further. A continue request without gaps turned that attempt into a public failure report. The subsequent independent reviews shared one Slack timestamp. Added regression cases for the invalid request, direct sibling assignments, reference admission and private execution summaries.

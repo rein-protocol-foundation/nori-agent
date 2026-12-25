@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA-M2 / #549 · December 24, 2026 (PST) · Codex. Verify the embedded runner can supply the member question to Main without a shared dispatch span. Check assignments and one combined reply in a fresh Slack thread after rollout.
+
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. Keep the initiating Slack message available to Main when independent workers return. Verify that nearby unrelated threads cannot supply assumptions. Local checks passed. Live follow-up pending.
 
 SA-M2 / #545 follow-up · December 24, 2026 (PST) · Codex. Assign each independent perspective directly and correct incomplete review requests before delivery. Local verification passed. Repeat the two-assistant Slack case after deployment.
