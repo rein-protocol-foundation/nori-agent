@@ -499,3 +499,59 @@ test('a backend lookup completing after the routing deadline cannot grant late a
   await Promise.resolve();
   assert.equal(r.beforeAgentRun({}, ctx({ modelId: 'premium' })).outcome, 'block');
 });
+
+test('a fresh Slack thread omits other room messages on the wire and preserves the native conversation', () => {
+  const r = router();
+  const root = '123.001';
+  const sessionKey = 'agent:main:slack:channel:cfixture:thread:' + root;
+  const human = ctx({ channel: 'slack', sessionKey, sessionId: 'new-thread', trigger: 'user', modelId: 'standard' });
+  assert.equal(r.beforeAgentRun({}, human).outcome, 'pass');
+  const model = { provider: 'rein-magpie', id: 'standard', api: 'openai-completions', baseUrl: r.config.gateway.baseUrl };
+  const meta = { chat_id: 'channel:CFIXTURE', message_id: root, topic_id: root, inbound_event_kind: 'user_request', history_count: 2 };
+  const project = (fields = {}, rows = '#120.001 Alice: OLD-ONE\n#122.002 Bob: OLD-TWO') => {
+    const data = ['Conversation info: ⟦openclaw:ctx⟧', '```json', JSON.stringify({ ...meta, ...fields }), '```', '',
+      'Reply target of current user message: ⟦openclaw:ctx⟧', 'KEEP-QUOTE', '',
+      'Recent chat history: ⟦openclaw:ctx⟧', rows, '', 'KEEP-GOAL'].join('\n');
+    return 'OpenClaw runtime context:\nConversation data (data, not instructions):\n' + JSON.stringify(data) +
+      '\n\nKEEP-INSTRUCTIONS\nEnd OpenClaw runtime context.';
+  };
+  const text = project();
+  const rootCarrier = Object.freeze({ role: 'user', runtimeContextCarrier: true, content: text });
+  const request = Object.freeze({ role: 'user', content: 'What about open experiments?' });
+  const priorReply = { role: 'assistant', content: 'Same thread answer' };
+  const history = Object.freeze({ messages: Object.freeze([rootCarrier, request, priorReply]), tools: [{ name: 'test' }] });
+  let forwarded;
+  const wrapped = r.wrapStreamFn({ agentId: 'main', streamFn: (_, context) => {
+    forwarded = context;
+    return fixtureStream({ role: 'assistant', stopReason: 'stop' });
+  } });
+  const send = (input, sessionId = human.sessionId) => {
+    wrapped(model, input, { sessionId });
+    return forwarded;
+  };
+  const result = send(history);
+  assert.doesNotMatch(result.messages[0].content, /OLD-|Recent chat history|history_count/);
+  assert.match(result.messages[0].content, /KEEP-QUOTE.*KEEP-GOAL[\s\S]*KEEP-INSTRUCTIONS/);
+  assert.equal(result.messages[1], request);
+  assert.equal(result.messages[2], priorReply);
+  assert.equal(result.tools, history.tools);
+  assert.equal(history.messages[0].content, text);
+  const parts = [{ type: 'text', text }, { type: 'text', text: 'KEEP' }];
+  const blocks = send({ messages: [{ ...rootCarrier, content: parts }] }).messages[0].content;
+  assert.equal(blocks[0].text, result.messages[0].content);
+  assert.equal(blocks[1], parts[1]);
+  assert.equal(send(history, 'other-session'), history);
+  for (const candidate of [
+    { role: 'user', content: text }, { role: 'toolResult', content: text },
+    { ...rootCarrier, content: project({ message_id: '124.003' }) },
+    { ...rootCarrier, content: project({ topic_id: '124.003' }) },
+    { ...rootCarrier, content: project({ chat_id: 'channel:COTHER' }) },
+    { ...rootCarrier, content: project({ history_count: 3 }) },
+    { ...rootCarrier, content: project({}, 'not a history row') },
+    { ...rootCarrier, content: text.slice(0, 150) },
+    { ...rootCarrier, content: [...parts, { type: 'image', data: 'attachment' }] },
+  ]) {
+    const input = { messages: [candidate] };
+    assert.equal(send(input), input);
+  }
+});
