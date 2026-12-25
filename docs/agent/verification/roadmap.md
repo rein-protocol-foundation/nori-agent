@@ -2,6 +2,8 @@
 
 A06 / #528 · December 24, 2026 (PST) · Codex. Partnership status now reflects the approval deadline on both read paths. Synthetic boundary and restart tests passed. Native CI pending. Live Slack clicks remain under #237.
 
+A05 / #527 · December 24, 2026 (PST) · Codex. Authorized REST bridge failures now carry optional, local recovery guidance. Synthetic checks passed. Native integration pending in CI. / 只读桥接工具仅为已授权调用附加本地纠错建议。合成验证通过，原生集成待 CI 核验。
+
 E01 / #536 · December 24, 2026 (PST) · Codex. Recover pending ACP reviews within the original scope and deadline. Local synthetic recovery and compatibility tests passed. Pinned source CI pending.
 
 A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.

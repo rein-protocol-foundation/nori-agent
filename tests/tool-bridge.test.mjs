@@ -21,7 +21,7 @@ const context = {
   assertInvocationCurrent() {},
 };
 
-function mount({ config = exampleConfig, payload = {}, response, beforeFetch, failure, env } = {}) {
+function mount({ config = exampleConfig, payload = {}, response, beforeFetch, onRelease, failure, env } = {}) {
   const registrations = [];
   const requests = [];
   let released = 0;
@@ -33,11 +33,17 @@ function mount({ config = exampleConfig, payload = {}, response, beforeFetch, fa
       request.beforeRequest();
       requests.push(request);
       if (failure) throw failure;
-      return { response: response ?? Response.json(payload), release: async () => { released++; } };
+      return { response: response ?? Response.json(payload), release: async () => { released++; onRelease?.(); } };
     },
     async readJson(res, _label, options) {
       readOpts = options;
-      return res.json();
+      const bytes = await res.bytes();
+      if (bytes.length > options.maxBytes) throw options.onOverflow?.({ size: bytes.length }) ?? Error('overflow');
+      try {
+        return JSON.parse(new TextDecoder().decode(bytes));
+      } catch (cause) {
+        throw Error('provider JSON error', { cause });
+      }
     },
     wrapResult: value => `[external] ${value}`,
   });
@@ -73,7 +79,7 @@ test('registers only an optional contracted tool and successfully runs the docum
   assert.equal(request.maxRedirects, 0);
   assert.equal(request.timeoutMs, 5000);
   assert.equal(request.capture, false);
-  assert.deepEqual(fixture.readOpts, { maxBytes: 16 * 1024 });
+  assert.equal(fixture.readOpts.maxBytes, 16 * 1024);
   assert.equal(fixture.released, 1);
 });
 
@@ -100,7 +106,7 @@ test('limits discovery and execution to exact runtime scopes and current direct 
   let active = true;
   const revocation = mount({ beforeFetch: () => { active = false; } });
   const retained = revocation.tool({ ...context, assertInvocationCurrent() { assert.equal(active, true); } });
-  await assert.rejects(retained.execute('fixture', lookup), /^Error: rein_tool_bridge_unavailable$/);
+  await assert.rejects(retained.execute('fixture', lookup), fixedError('unavailable'));
   assert.equal(revocation.requests.length, 0);
   assert.equal(fixture.requests.length, 0);
 });
@@ -142,11 +148,11 @@ test('keeps credentials out of results and fails with fixed errors on provider f
   const tokenEnv = 'REIN_TEST_TOOL_BRIDGE_AUTH';
   const config = { operations: { catalog_lookup: { ...catalog, bearerTokenEnv: tokenEnv } } };
   const missing = mount({ config });
-  await assert.rejects(missing.tool().execute('fixture', lookup), /^Error: rein_tool_bridge_credential_unavailable$/);
+  await assert.rejects(missing.tool().execute('fixture', lookup), fixedError('credential_unavailable'));
   assert.equal(missing.requests.length, 0);
 
   const reflected = mount({ config, env: { [tokenEnv]: credential }, payload: { displayName: credential } });
-  await assert.rejects(reflected.tool().execute('fixture', lookup), /^Error: rein_tool_bridge_unavailable$/);
+  await assert.rejects(reflected.tool().execute('fixture', lookup), fixedError('unavailable'));
   assert.equal(reflected.requests[0].init.headers.Authorization, `Bearer ${credential}`);
   assert.equal(reflected.released, 1);
 
@@ -162,4 +168,75 @@ test('keeps credentials out of results and fails with fixed errors on provider f
     await assert.rejects(bad.tool().execute('fixture', lookup), /^Error: rein_tool_bridge_unavailable$/);
     assert.equal(bad.released, 1);
   }
+});
+
+const retry = 'Try again later.';
+const correct = 'Check the allowed query keys and values.';
+const narrow = 'Narrow the query to request less data.';
+const marker = `${catalog.origin} ${credential} upstream timeout 413`;
+const jsonBody = text => new Response(text, { headers: { 'Content-Type': 'application/json' } });
+
+function fixedError(id, details) {
+  return error => {
+    assert.equal(String(error), `Error: rein_tool_bridge_${id}`);
+    assert.equal(error.cause, undefined);
+    assert.deepEqual(error.details, details);
+    assert.deepEqual(JSON.parse(JSON.stringify(error)), details ? { details } : {});
+    return true;
+  };
+}
+
+test('authorized diagnostics use local query, transport and bounded reader signals', async () => {
+  const fixture = mount();
+  await assert.rejects(fixture.tool().execute('fixture', { ...lookup, query: { other: marker } }),
+    fixedError('invalid_arguments', { category: 'invalid_query', suggestion: correct }));
+  assert.equal(fixture.requests.length, 0);
+
+  for (const [options, category, suggestion = retry] of [
+    [{ failure: Object.assign(Error(marker), { name: 'TimeoutError' }) }, 'timeout'],
+    [{ response: new Response(marker, { status: 503, statusText: marker }) }, 'http_error'],
+    [{ response: new Response(marker, { status: 429 }) }, 'http_error'],
+    [{ response: new Response(marker, { status: 413 }) }, 'too_large', narrow],
+    [{ response: new Response(marker) }, 'invalid_mime'],
+    [{ response: jsonBody(marker) }, 'invalid_json'],
+    [{ response: Response.json({ ignored: 'é'.repeat(8192) }) }, 'too_large', narrow],
+    [{ failure: Object.assign(Error(marker), { status: 413, details: marker }) }, undefined],
+    [{ failure: new SyntaxError(marker) }, undefined],
+    [{ response: Response.error() }, undefined],
+    [{ response: jsonBody(marker), onRelease() { throw Error(marker); } }, undefined],
+  ]) {
+    const failed = mount(options);
+    await assert.rejects(failed.tool().execute('fixture', lookup),
+      fixedError('unavailable', category ? { category, suggestion } : undefined));
+    assert.equal(failed.requests.length, 1);
+    assert.equal(failed.released, options.response ? 1 : 0);
+  }
+});
+
+test('denied, cancelled and revoked calls reveal no diagnostics', async () => {
+  const fixture = mount({ config: { operations: {
+    catalog_lookup: catalog,
+    hidden: { ...catalog, scopes: [{ ...scope, senderIds: ['other'] }] },
+  } } });
+  for (const operation of ['hidden', 'unknown']) {
+    await assert.rejects(fixture.tool().execute('fixture', { operation, query: { other: marker } }),
+      fixedError('forbidden'));
+  }
+  assert.equal(fixture.requests.length, 0);
+  for (const response of [Response.json({ available: true }), jsonBody(marker), new Response(marker, { status: 503 })]) {
+    const ctx = { ...context };
+    const revoked = mount({ response, onRelease() { ctx.requesterSenderId = 'other'; } });
+    await assert.rejects(revoked.tool(ctx).execute('fixture', lookup), fixedError('unavailable'));
+    assert.equal(revoked.released, 1);
+  }
+  let current = true;
+  const stale = mount({ response: new Response(marker), onRelease() { current = false; } });
+  const tool = stale.tool({ ...context, assertInvocationCurrent() { if (!current) throw Error(marker); } });
+  await assert.rejects(tool.execute('fixture', lookup), fixedError('unavailable'));
+  assert.equal(stale.released, 1);
+
+  const controller = new AbortController();
+  const cancelled = mount({ response: new Response(marker), onRelease() { controller.abort(Error(marker)); } });
+  await assert.rejects(cancelled.tool().execute('fixture', lookup, controller.signal), fixedError('unavailable'));
+  assert.equal(cancelled.released, 1);
 });
