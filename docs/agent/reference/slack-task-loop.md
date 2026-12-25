@@ -109,6 +109,13 @@ model requests. rein-acp now makes the same membership check earlier, in a `repl
     Director.
   - The owner was informed of this tradeoff. `dispatchMembershipCache: false` in the plugin config
     switches the cache off.
+- Main's Magpie model calls omit the automatic room window on a new Slack thread root. OpenClaw
+  still receives the configured history. The provider wrapper recognizes a v4 runtime carrier with
+  matching channel, message and topic IDs. Only its marked recent-history rows and count are omitted.
+  Quoted material, same-thread replies, thread seeds, attachments, ordinary user messages and stored
+  transcripts are unchanged. Unknown formats pass through. This is a conversation aid and cannot
+  enforce access control. For a question about a different conversation, use the supplied quote or
+  link, or ask which message the member means if the reference is unclear.
 - **Accepted known risk: native room history.** #368 closes only the transcript path. The guard
   declines `room_event` and bot messages, and participation keeps passive chatter silent. Even so, with
   11.13's defaults (`channels.slack.historyLimit` 50, `contextVisibility: "all"`), two kinds of text can

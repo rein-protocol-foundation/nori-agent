@@ -1,3 +1,4 @@
+import { slackThreadContext } from './slack-thread-context.mjs';
 import { DISCORD_RETRY_NOTICE } from './discord-policy.mjs';
 import { photonDirectPeer, resolveLarkGroupTurn, resolveScopedPolicy, describeScopedPolicies } from './scoped-policy.mjs';
 import { createScopedFallbackStream, createLocalReplyStream } from './scoped-stream.mjs';
@@ -622,7 +623,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           gatewayObservations.set(key, snapshot);
           if (gatewayObservations.size > 256) gatewayObservations.delete(gatewayObservations.keys().next().value);
         }
-        return aliasToolCallStream(wrapQuotaErrors(streamFn(forwarded, context, { ...options, apiKey: gatewayKey, headers: requestHeaders.headers,
+        return aliasToolCallStream(wrapQuotaErrors(streamFn(forwarded, slackThreadContext(context, run?.sessionKey), { ...options, apiKey: gatewayKey, headers: requestHeaders.headers,
           onResponse: async (response, suppliedModel) => {
             snapshot.headers = readGatewayHeaderEvidence(response);
             snapshot.ready = Number.isInteger(response?.status) && response.status >= 200 && response.status < 300;
