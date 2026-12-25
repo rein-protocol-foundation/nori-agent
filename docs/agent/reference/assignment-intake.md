@@ -55,3 +55,21 @@ Share the persistent private `assignment-intake/intents.sqlite` across workers. 
 A committed claim precedes the single Linear write. For `write_unknown`, use an authorized fresh request to reconcile the original intent. Do not delete claims, replay Slack messages or create GitHub copies. The native adapter returns the Linear link to the original thread. Without a delivery receipt, report the link in the ordinary reply. At most three checks look for the one canonical attachment and the corresponding bot-created issue in the target repository. Only `paired` verifies synchronization. For `sync_pending` or `conflict`, keep the source and inspect official sync. Disable by removing `assignmentIntake`. This does not delete existing issues.
 
 持久化建单意图后只向 Linear 写一次。遇到 `write_unknown`，仅凭新授权请求核对原意图。不得删除占位、重放 Slack 消息或手工补建 GitHub 工单。原生适配器在原线程回传 Linear 链接，无送达回执时通过正常回复给出链接。最多三次核对唯一官方附件和目标仓库中的机器人镜像。仅 `paired` 表示已验证同步。遇到 `sync_pending` 或 `conflict`，保留源单，核查官方同步。移除 `assignmentIntake` 即可关闭，不删除已有工单。
+
+## Record a blocker across sessions / 跨会话记录阻塞
+
+Leave `assignmentIntake.progressComments` off unless the operator approves public progress comments, the enrolled Foundation backend covers this Slack workspace and both senders have project access. The flag adds two `rein_task` actions. Each takes only `action`, `detail` and `nextStep`. The same public vocabulary and Jev review apply. Never include private evidence.
+
+仅在操作方批准公开进展评论、Foundation 后端已绑定此 Slack 工作区且两名发送者均有项目权限时开启 `assignmentIntake.progressComments`。默认关闭。两个新增动作仅接收 `action`、`detail` 和 `nextStep`，沿用公开词表和 Jev 审核，禁止填入私有证据。
+
+1. On a newly created, verified pair, the original interactive run can call `record_blocker` when it discovers a missing input. State what the administrator must supply and what to do next. Wait for a new request.
+2. In a different session, resolve the original ticket from the new message. Check the current goal, acceptance, available result, blocker and previous next step. If the sender explicitly supplies the missing input and requests continuation, use `record_unblock`. This checks current backend administrator status and the official mirror. Only a confirmed `unblocked` result supports proceeding with separately authorized work in the current turn.
+3. Both comments carry opaque run references. In the private SQLite ledger, match each reference to `progress.comment` and check `source`, `run` and `phase` against the Linear UUID and native parent runs. A row proves an attempted write. Verify the actual comments too. No child task, old run, issue field or GitHub write is controlled by these actions.
+
+1. 新建且已核对双端关联后，首次交互运行发现缺失信息时调用 `record_blocker`，说明需要管理员补充什么、下一步做什么，等待新请求。
+2. 在另一会话用新消息定位原单。核对最新目标、验收条件、可见成果、阻塞与上次下一步。发送者明确补充所缺信息并要求继续时，调用 `record_unblock`，重新校验后端管理员角色和官方镜像。仅在确认 `unblocked` 后，按本轮另有的授权继续工作。
+3. 用评论中的随机引用对照私有 SQLite 库的 `progress.comment`，按 `source`、`run`、`phase` 核实 Linear UUID 和两次原生主运行。占位仅证明尝试写入，还须核对实际评论。动作不控制子任务、旧运行、工单字段或 GitHub 写入。
+
+One blocker and one response per new source are supported. Incomplete comment history (more than 100), edits to the blocker, changed task identity, conflicting snapshots or uncertain writes require manual reconciliation. Appends preserve human edits even if they race the final check. Stop on conflict and inspect both facts. Disable the flag without deleting the ledger or comments.
+
+每张新源单支持一次阻塞及一次补充。评论超过一百条、原阻塞被编辑、任务身份变化、快照冲突或写入不确定时须人工核对。只追加评论，即使最后一次检查与人工修改并发也会保留人工内容。发生冲突时停止并核对双方事实。停用开关时保留私有库和评论。

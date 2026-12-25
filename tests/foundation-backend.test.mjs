@@ -14,7 +14,7 @@ const host = entry => ({ plugins: { entries: { [FOUNDATION_BACKEND_CONFIG_PLUGIN
 
 test('every export and shipped file exists, and the exports are explicit subpaths', () => {
   assert.equal(pkg.name, '@rein-protocol/foundation-backend');
-  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./backend-config', './backend-db-adapter', './backend-runtime',
+  assert.deepEqual(Object.keys(pkg.exports).sort(), ['./authority', './backend-config', './backend-db-adapter', './backend-runtime',
     './backend-transport', './foundation-db-reader', './foundation-db-writer', './host-config']);
   for (const [subpath, target] of Object.entries(pkg.exports)) {
     assert.ok(!subpath.includes('*') && !target.includes('*'), `${subpath} must be explicit`);
@@ -25,7 +25,7 @@ test('every export and shipped file exists, and the exports are explicit subpath
 });
 
 test('each consumer plugin declares and resolves the package to the shared source', { skip: !existsSync(new URL('../plugins/rein-operations/node_modules', import.meta.url)) && 'workspace dependencies are not installed' }, () => {
-  for (const plugin of ['rein-operations', 'rein-router', 'rein-member-introductions']) {
+  for (const plugin of ['rein-acp', 'rein-operations', 'rein-router', 'rein-member-introductions']) {
     const manifest = JSON.parse(readFileSync(new URL(`../plugins/${plugin}/package.json`, import.meta.url), 'utf8'));
     assert.equal(manifest.dependencies['@rein-protocol/foundation-backend'], 'workspace:*', plugin);
     const require = createRequire(new URL(`../plugins/${plugin}/package.json`, import.meta.url));

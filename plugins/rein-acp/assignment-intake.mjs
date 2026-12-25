@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
 import { createCredentialSafety } from '@rein-protocol/slack-trust/credential-safety';
 import { assignmentReference, boundSources, closed, resolveAssignment } from './assignment-resolution.mjs';
+import { prepareProgress, recordProgress } from './assignment-progress.mjs';
 import { assignmentProvider } from './assignment-provider.mjs';
 
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -30,7 +31,7 @@ const valid = (value, pattern) => typeof value === 'string' && pattern.test(valu
 
 export function validateAssignmentPolicy(p, config) {
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-  if (config.taskLoop !== true || p?.publicSyncApproved !== true ||
+  if ((p?.progressComments !== undefined && typeof p.progressComments !== 'boolean') || config.taskLoop !== true || p?.publicSyncApproved !== true ||
       ![config.channel.channelId, ...(config.additionalChannelIds ?? [])].includes(p.channelId) ||
       !Array.isArray(p.senders) || !p.senders.length || !p.senders.every(id => valid(id, /^[UW][A-Z0-9]{5,31}$/)) ||
       !Array.isArray(p.publicTerms) || !p.publicTerms.length ||
@@ -175,14 +176,14 @@ async function register(context) {
       const peer = provider.repositoryId + '/' + number;
       if (number === 'conflict' || !db.prepare('UPDATE OR IGNORE intents SET peer=? WHERE task=? AND (peer IS NULL OR peer=?)')
         .run(peer, task, peer).changes) { status = 'conflict'; break; }
-      return { ...link, delivered, status: 'paired', githubIssue: number };
+      return { ...link, delivered, status: 'paired', githubIssue: number, ...(owner ? await context.progress?.(unique, 'paired') : {}) };
     } catch { if (signal.aborted) break; }
   }
   return { ...link, delivered, status };
 }
 
 export function createAssignmentIntake({ config, stateDir, liveConfig, decisions, env = process.env,
-  clock = Date.now, fetchImpl = globalThis.fetch }) {
+  transportForProfile, clock = Date.now, fetchImpl = globalThis.fetch }) {
   const p = config.assignmentIntake, channel = config.channel;
   const scope = digest(p.teamId, p.projectId);
   const prefix = 'agent:' + channel.agentId + ':slack:channel:' + p.channelId.toLowerCase();
@@ -233,7 +234,8 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
     prompt(ctx) {
       const record = events.get(writes.get(ctx.sessionKey));
       if (!eligible(ctx) || !record || record.sender !== ctx.senderId) return;
-      const lookup = 'For ticket links, Linear IDs, choices, continuations, rephrased requests or follow-ups on closed work, first call rein_task action=resolve_assignment with no other arguments. Use the current message only. Ask for one listed ID if ambiguous. Never create or reopen on a follow-up.';
+      const progress = p.progressComments ? ' After paired with progress, if execution finds a concrete missing input, call record_blocker with detail (what the administrator must provide) and nextStep. After resolve_assignment returns a blocker, if this new message supplies it and requests continuation, call record_unblock with detail (the supplied fact) and nextStep. Both are rein_task actions. Use only approved public terms: ' + p.publicTerms.join(' ') + '. Never restart an old run. Continue in this turn only within separate current authority.' : '';
+      const lookup = 'For ticket links, Linear IDs, choices, continuations, rephrased requests or follow-ups on closed work, first call rein_task action=resolve_assignment with no other arguments. Use the current message only. Ask for one listed ID if ambiguous. Never create or reopen on a follow-up.' + progress;
       if (record.lookupOnly) return lookup;
       return lookup + ' For a clear new publicly shareable assignment needing follow-up, even without a ticket request, first call rein_task action=register_assignment. Draft a concise goal, observable criteria, nextStep and any constraints from this message only. Use plain text, each field 2-120 characters. Use only these approved public words: ' +
         p.publicTerms.join(' ') + '. Never register private material, discussions, questions or follow-ups. If unclear ask. Report the returned Linear URL in this thread if delivery is unconfirmed. Only paired proves sync. Never create a fallback issue. Registration does not authorize execution.';
@@ -255,14 +257,19 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
         const lookup = args.action === 'resolve_assignment';
         const { goal, criteria, nextStep, constraints } = args;
         const draft = { goal, criteria, nextStep, ...(constraints !== undefined ? { constraints } : {}) };
-        if (lookup) {
+        const writingProgress = p.progressComments && ['record_blocker', 'record_unblock'].includes(args.action);
+        if (!writingProgress) delete record.progress;
+        if (writingProgress) {
+          if (Object.keys(args).some(k => !['action', 'detail', 'nextStep'].includes(k)) || !approved(args.detail) || !approved(nextStep) ||
+              safety.detected(args, 'assignment')) denied();
+        } else if (lookup) {
           if (Object.keys(args).length !== 1) denied();
         } else if (args.action !== 'register_assignment' || record.lookupOnly ||
             Object.keys(args).some(k => k !== 'action' && !Object.hasOwn(draft, k)) ||
             !Object.values(draft).every(approved) || safety.detected(draft, 'assignment')) denied();
         await current();
         check();
-        if (!lookup && !await review(decisions, source.agentId, record.message, draft, signal, check)) denied();
+        if (!lookup && !writingProgress && !await review(decisions, source.agentId, record.message, draft, signal, check)) denied();
         check();
         db = ledger(stateDir);
         const provider = assignmentProvider(p, { env, fetchImpl, signal, check });
@@ -273,7 +280,12 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
         await provider.authorize();
         await current();
         check();
-        const result = lookup ? await resolveAssignment(context, { reference: record.reference }) :
+        if (p.progressComments) {
+          Object.assign(context, { source, record, policy: p, channel, liveConfig, env, digest, transportForProfile });
+          context.progress = (issue, kind) => prepareProgress(context, issue, kind);
+        }
+        const result = writingProgress ? await recordProgress(context, args)
+          : lookup ? await resolveAssignment(context, { reference: record.reference }) :
           await register({ ...context, request: digest('request', scope, canonical(record.message)), draft,
             notify: text => notify({ channelId: p.channelId, thread: record.thread, text,
               beforeSend: async () => { await current(); check(); } }) });

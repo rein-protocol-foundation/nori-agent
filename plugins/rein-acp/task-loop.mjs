@@ -121,6 +121,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
   const wakeHostCalls = new Map(), runActions = new Map();
   // Native RunControl only: runs that rein_task stop/change left for the model to cancel, by owner session.
   const modelCancels = new Map();
+  const assignmentActions = intake ? ['register_assignment', 'resolve_assignment',
+    ...(config.assignmentIntake?.progressComments ? ['record_blocker', 'record_unblock'] : [])] : [];
   const modelCancelKey = (sessionKey, runId) => JSON.stringify([sessionKey, runId]);
   // Exactly `subagents action=cancel runId=<pending run>`; any other selector is refused.
   const modelCancelAllowed = async (tool, ctx) => {
@@ -392,7 +394,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         // Compact dispatch also invokes the canonical hook. Reserve only at that inner boundary.
         if (!isDispatchEnvelope(event)) turn.change.spawned = true;
       }
-      if (tool.name === 'rein_task' && ['register_assignment', 'resolve_assignment'].includes(tool.params?.action)) {
+      if (tool.name === 'rein_task' && assignmentActions.includes(tool.params?.action)) {
         if (!intake || !turn.assignment || !ctx.toolCallId || calls.has(ctx.toolCallId))
           return deny('A new authorized Slack assignment is required. Do not create a fallback issue.');
         if (!isDispatchEnvelope(event)) calls.set(ctx.toolCallId, { turn, ctx, assignment: JSON.stringify(tool.params) });
@@ -444,7 +446,8 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (ctx.agentId !== config.channel.agentId) return null;
       return { name: 'rein_task', label: 'Native task control', description: 'Inspect native task IDs/status; stop native work; explicitly change a goal by cancelling, confirming settlement, then returning instructions for a fresh native spawn. When configured, use cron_inspect with exact job names for implementation and recent runs, cron_diagnosis for failure summaries. Shared private-session audience collaborates; no outreach.',
         parameters: { type: 'object', additionalProperties: false, required: intake || config.developmentCodex || config.cronDiagnosticsChannelId || config.agentCreationChannelId ? ['action'] : ['action', 'task'], properties: {
-          action: { type: 'string', enum: ['status', 'stop', 'change', ...(intake ? ['register_assignment', 'resolve_assignment'] : []), ...(config.agentCreationChannelId ? ['create_agent'] : []), ...(config.cronDiagnosticsChannelId ? ['cron_diagnosis', 'cron_inspect'] : []), ...(config.developmentCodex ? ['bind_credential'] : [])] }, task: { type: 'string', minLength: 1, maxLength: 512 },
+          action: { type: 'string', enum: ['status', 'stop', 'change', ...assignmentActions, ...(config.agentCreationChannelId ? ['create_agent'] : []), ...(config.cronDiagnosticsChannelId ? ['cron_diagnosis', 'cron_inspect'] : []), ...(config.developmentCodex ? ['bind_credential'] : [])] }, task: { type: 'string', minLength: 1, maxLength: 512 },
+          ...(config.assignmentIntake?.progressComments ? { detail: { type: 'string', maxLength: 120 } } : {}),
           ...(intake ? { nextStep: { type: 'string', maxLength: 120 }, constraints: { type: 'string', maxLength: 120 } } : {}),
           ...(config.agentCreationChannelId ? { agentId: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' } } : {}),
           ...(config.cronDiagnosticsChannelId ? { jobs: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 160 } } } : {}),
@@ -462,7 +465,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
                 !await membership(call.turn.source)) throw Error('rein_task_authority_unavailable');
             ctx.assertInvocationCurrent();
           };
-          if (args.action === 'register_assignment' || args.action === 'resolve_assignment') {
+          if (assignmentActions.includes(args.action)) {
             if (!intake || call?.assignment !== JSON.stringify(args)) return result({ status: 'unavailable' });
             const outcome = await intake.execute({ record: call.turn.assignment, source: call.turn.source, args, current,
               assertCurrent() {

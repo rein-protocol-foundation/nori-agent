@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA2.1 / #215 · December 25, 2026 (PST) · Codex. Scenario 5 open. Six [synthetic tests](../../../tests/assignment-progress.test.mjs) cover two host run IDs on one Linear pair across restart, admin and workspace checks, revocation, concurrent edits, competing updates, stale inputs and uncertain writes. Trackers, authority, Slack and Jev were simulated. With separate authorization use a fresh public test case in the approved channel. Privately verify both Slack events, roles, actual task execution and blocker, Linear and official GitHub IDs, both run references, human edits and the executed next step.
+
+SA2.1 / #215 · 2026-12-25（PST）· Codex。场景 5 仍开放。六项合成测试覆盖重启后同一工单双端关联与两次主运行、管理员和工作区校验、撤权、并发编辑与竞争写入、旧消息及写后不确定。工单、权限、Slack 和 Jev 均为模拟。另获授权后在指定频道用全新公开测试案例，私下核实两条 Slack 事件、角色、真实执行与阻塞、Linear 和官方 GitHub 镜像编号、两次运行引用、人工修改和实际执行的下一步。
+
 SA2.1 / #214 · December 25, 2026 (PST) · Codex. Scenario 4 remains open. Run `node --test tests/assignment-*.test.mjs` (32 passed). A second SQLite connection saw the intent before the simulated Linear write. Concurrent retries after a dropped request made no further writes. The writer process exited after the simulated commit and before returning the response. With delayed visibility, redelivery went from `write_unknown` to `sync_pending` to `paired` on the original UUID. One Linear issue, one simulated bot mirror, one thread receipt and no GitHub write. After separate authorization, run a new Slack case in an isolated instance. Privately verify actual event, source and mirror IDs, counts, sync replies and restart evidence.
 
 SA2.1 / #214 · 2026-12-25（PST）· Codex。场景 4 保持开放。32 项合成测试通过。独立 SQLite 连接在模拟 Linear 写入前读到持久意图，断连后并发重投没有重复写入。模拟提交成功后、返回响应前退出写进程。延迟展示源单和镜像，重投依次得到写入待核对、待同步、已配对，始终对应原 UUID。源单、模拟官方镜像、线程回执各一条，GitHub 写入为零。另获授权后在隔离实例用全新 Slack 交办实测，私下核对事件、两端编号和数量、同步回复及重启证据。

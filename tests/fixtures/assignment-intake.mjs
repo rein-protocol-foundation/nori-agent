@@ -44,6 +44,7 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
         return [key, { type: 'choice', choice, probabilities: { [choice]: f.confidence ?? 0.99 } }];
       })) } };
     }
+    if (state.task) f.onReview?.();
     f.reviews++;
     return { status: 'ok', result: { answers: Object.fromEntries(Object.keys(questions).map(k =>
       [k, { type: 'boolean', probabilityTrue: state.message === (f.expectedMessage ?? message) && f.trusted ? 0.99 : 0.01 }])) } };
@@ -67,12 +68,22 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
         const issue = { ...variables.input, team, project, creator: { id: policy.linearActorId }, identifier: 'DEM-7', state: { type: 'started' }, archivedAt: null,
           url: 'https://linear.app/demo/issue/DEM-7/sample', createdAt: '2026-05-28T10:00:00.123Z',
           attachments: { nodes: [{ url: peerUrl }], pageInfo } };
+        if (f.progress) Object.assign(issue, { updatedAt: issue.createdAt, comments: { nodes: [], pageInfo } });
         f.posts.push(variables.input);
         await f.onCreate?.();
         if (!f.noEffect) f.issues.push(issue);
         f.afterCreate?.();
         if (f.lost || f.noEffect) throw Error('dropped');
         return response({ issueCreate: { success: true, issue } });
+      }
+      if (op === 'AssignmentProgress') {
+        const { issueId, id, body } = variables.input;
+        const issue = f.issues.find(i => i.id === issueId);
+        f.comments.push(variables.input);
+        if (!f.dropComment) issue.comments.nodes.unshift({ id, body, user: { id: policy.linearActorId }, updatedAt: issue.updatedAt });
+        f.onComment?.(issue);
+        if (f.commentLost) throw Error('lost response');
+        return response({ commentCreate: { success: true, comment: { id } } });
       }
       if (op === 'AssignmentIssue') {
         f.onRead?.();
@@ -94,11 +105,17 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     if (url.startsWith(repo + '/issues?')) return response(f.duplicate ? [peer, { ...peer, number: 43 }] : [peer]);
     throw Error('unexpected request');
   }
-  f.run = async ({ dispatch = {}, args = draft, eventId = id, written = eventId, thread = eventId, delivery = thread } = {}) => {
+  f.enableProgress = () => {
+    f.progress = true;
+    f.comments = [];
+    settings.assignmentIntake = { ...settings.assignmentIntake, senders: [actor, 'UDEMO002'], progressComments: true };
+    host.plugins.entries['rein-acp'].config = structuredClone(settings);
+  };
+  f.run = async ({ sender = actor, runId = 'run', dispatch = {}, args = draft, eventId = id, written = eventId, thread = eventId, delivery = thread } = {}) => {
     const config = validateAcpConfig(settings);
     const clock = () => Number(id) * 1000 + 5000;
     const intake = createAssignmentIntake({ config, stateDir, liveConfig: () => host, decisions, clock,
-      env: { NORI_LINEAR_KEY: 'synthetic', NORI_GITHUB_READ: 'synthetic' }, fetchImpl });
+      transportForProfile: f.transportForProfile, env: { ...f.env, NORI_LINEAR_KEY: 'synthetic', NORI_GITHUB_READ: 'synthetic' }, fetchImpl });
     const runtime = createTaskLoop({ config, intake, clock, authorize: async () => f.member,
       notifyThread: async receipt => {
         await receipt.beforeSend();
@@ -107,11 +124,11 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
         return { messageId: 'sent' };
       } });
     const sessionKey = 'agent:main:slack:channel:cdemo001:thread:' + thread;
-    const src = { runId: 'run', agentId: 'main', sessionKey, trigger: 'user', channel: 'slack',
-      accountId: 'default', chatId: channel.channelId, senderId: actor };
+    const src = { runId, agentId: 'main', sessionKey, trigger: 'user', channel: 'slack',
+      accountId: 'default', chatId: channel.channelId, senderId: sender };
     intake.dispatched({ sessionKey, ctx: { Provider: 'slack', Surface: 'slack', NativeChannelId: channel.channelId,
       ChatId: channel.channelId, GroupSpace: channel.workspaceId, ChatType: 'channel', InboundAccessAuthorized: true,
-      SenderId: actor, AgentId: 'main', AccountId: 'default', MessageSid: eventId, MessageThreadId: thread, CommandBody: message, ...dispatch } });
+      SenderId: sender, AgentId: 'main', AccountId: 'default', MessageSid: eventId, MessageThreadId: thread, CommandBody: message, ...dispatch } });
     intake.written({ message: { role: 'user', __openclaw: { transport: { messageId: written } } } }, src);
     const prompt = (await runtime.beforePromptBuild({}, src)).prependContext;
     if (!Object.keys(dispatch).length && written === id && eventId === id) assert.match(prompt, /register_assignment/);
@@ -119,12 +136,15 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     f.prompt = prompt;
     const admitted = await runtime.beforeAgentRun({}, src);
     if (admitted) return admitted;
-    const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey, requesterSenderId: actor, assertInvocationCurrent() {},
+    const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey, requesterSenderId: sender, assertInvocationCurrent() {},
       deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:' + channel.channelId, threadId: delivery } });
-    const gate = await runtime.beforeToolCall({ toolName: 'rein_task', params: args }, {
-      runId: 'run', sessionKey, agentId: 'main', toolCallId: 'call', requester: { senderId: actor, channel: 'slack', accountId: 'default' } });
-    if (gate?.block) return gate;
-    return (await tool.execute('call', args, f.signal)).details;
+    f.call = async params => {
+      const gate = await runtime.beforeToolCall({ toolName: 'rein_task', params }, {
+        runId, sessionKey, agentId: 'main', toolCallId: 'call', requester: { senderId: sender, channel: 'slack', accountId: 'default' } });
+      if (gate?.block) return gate;
+      return (await tool.execute('call', params, f.signal)).details;
+    };
+    return f.call(args);
   };
   f.lookup = (CommandBody, eventId = '1780000001.000001', thread = eventId, options = {}) =>
     f.run({ args: { action: 'resolve_assignment' }, dispatch: { CommandBody }, eventId, thread, ...options });

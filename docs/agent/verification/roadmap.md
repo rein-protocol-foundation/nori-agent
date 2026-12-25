@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2.1 / #215 · December 25, 2026 (PST) · Codex. [Cross-session blocker comments](../reference/assignment-intake.md) passed synthetic checks. Scenario 5 awaits authorized live acceptance. / 跨会话阻塞评论通过合成验证，场景 5 待授权实测。
+
 SA2.1 / #214 · December 25, 2026 (PST) · Codex. Scenario 4 passed [synthetic recovery checks](../../../tests/assignment-recovery.test.mjs). Authorized live acceptance remains open. / 场景 4 通过合成恢复测试，仍待授权实测。
 
 SA2.1 / #213 · December 25, 2026 (PST) · Codex. [Original ticket lookup](../reference/assignment-intake.md) passed synthetic checks. Scenario 3 awaits authorized live acceptance. / 原单查找通过合成验证，场景 3 仍待授权实测。
