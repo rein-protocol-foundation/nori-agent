@@ -289,3 +289,84 @@ test('trace bounds history to ten prior links and suppresses a run if its packet
   assert.deepEqual(result.history.map(row => row.round), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
   assert.ok(result.history.every(row => row.evidenceValid && row.run.nativeRunId === 'run-fixture'));
 });
+
+function gatewayFixture(t) {
+  const f = fixture(t);
+  const task = { ...f.native('sample'), prompt: 'stdout-secret-哨兵' };
+  // Replace only the gateway process inside a fresh CLI. Keep both streams as bytes.
+  const preload = new URL('./fixtures/task-link-gateway.mjs', import.meta.url).href;
+  f.env.GATEWAY_TASK = JSON.stringify({ task });
+  const link = scenario => {
+    f.env.SCENARIO = JSON.stringify(scenario);
+    const result = f.run('--import', preload, ...f.argumentsFor('link-run', '--native-task', 'sample'));
+    assert.ifError(result.error);
+    const registry = f.config.taskLinks.stateDir;
+    assert.deepEqual(fs.readdirSync(registry), ['task-links.sqlite']);
+    for (const bytes of [result.stdout, result.stderr, readFileSync(join(registry, 'task-links.sqlite'))]) {
+      assert.doesNotMatch(String(bytes), /stdout-secret|stderr-secret|error-secret|agent:fixture|private result|openclaw\.mjs/);
+      assert.equal(bytes.includes(f.dir), false);
+    }
+    return result;
+  };
+  return { ...f, link };
+}
+
+for (const [name, scenario, reason] of [
+  ['invalid UTF-8 inside a JSON string', { data: 'invalid' }, 'response_invalid'],
+  ['overflow with a complete JSON prefix', { code: 'ENOBUFS' }, 'task_unavailable'],
+  ['nonzero exit with valid JSON', { status: 2 }, 'task_unavailable'],
+  ['truncated JSON', { data: 'partial' }, 'response_invalid'],
+]) {
+  test('gateway rejects ' + name + ' with diagnostics off by default', t => {
+    const f = gatewayFixture(t);
+    const result = f.link(scenario);
+    assert.equal(result.status, 1);
+    assert.equal(String(result.stdout), '');
+    assert.equal(String(result.stderr), 'task_links_native_' + reason + '\n');
+    assert.equal(f.associate('show').bound, false);
+  });
+}
+
+test('gateway diagnostics prioritize process failures and never store or echo either stream', t => {
+  const f = gatewayFixture(t);
+  f.config.taskLinks.diagnostics = true;
+  const ids = new Set();
+  for (const [scenario, category] of [
+    [{ code: 'ETIMEDOUT', signal: 'SIGTERM', status: 1, data: 'invalid' }, 'timeout'],
+    [{ code: 'ENOBUFS', signal: 'SIGTERM', data: 'partial' }, 'overflow'],
+    [{ code: 'ENOBUFS' }, 'overflow'],
+    [{ code: 'ENOENT', signal: 'SIGTERM' }, 'spawn_error'],
+    [{ code: 'EINVAL', throws: true }, 'spawn_error'],
+    [{ signal: 'SIGTERM', status: 1 }, 'signal'],
+    [{ status: 1, data: 'invalid' }, 'nonzero_exit'],
+    [{ status: 2 }, 'nonzero_exit'],
+    [{ data: 'invalid' }, 'binary'],
+    [{ data: 'nul' }, 'binary'],
+    [{ data: 'partial' }, 'invalid_json'],
+  ]) {
+    const result = f.link(scenario);
+    assert.equal(result.status, 1, category);
+    assert.equal(String(result.stdout), '');
+    const [message, diagnostic, ...rest] = String(result.stderr).split('\n');
+    assert.deepEqual(rest, ['']);
+    if (scenario.throws) assert.equal(message, 'task_links_unavailable');
+    else assert.equal(message, ['binary', 'invalid_json'].includes(category)
+      ? 'task_links_native_response_invalid' : 'task_links_native_task_unavailable');
+    const record = JSON.parse(diagnostic);
+    const { id } = record;
+    assert.deepEqual(record, { category, id, elapsedMs: 37 });
+    assert.match(id, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    assert.ok(!ids.has(id));
+    assert.equal(readFileSync(join(f.config.taskLinks.stateDir, 'task-links.sqlite')).includes(id), false);
+    ids.add(id);
+    assert.equal(f.associate('show').bound, false);
+  }
+  const success = f.link({});
+  assert.deepEqual(f.parse(success), { nativeTaskId: 'sample', nativeRunId: 'run-sample' });
+  assert.equal(String(success.stderr), '');
+  const before = f.associate('show');
+  delete f.config.taskLinks.diagnostics;
+  assert.deepEqual(f.link({}).stdout, success.stdout);
+  assert.equal(String(f.link({ status: 1 }).stderr), 'task_links_native_task_unavailable\n');
+  assert.deepEqual(f.associate('show'), before);
+});

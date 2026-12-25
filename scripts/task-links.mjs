@@ -1,5 +1,6 @@
+import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -134,19 +135,46 @@ function transact(db, operation) {
   }
 }
 
+class GatewayFailure extends Error {}
+
+function processFailure(error) {
+  if (error?.code === 'ETIMEDOUT') return 'timeout';
+  if (error?.code === 'ENOBUFS') return 'overflow';
+  return 'spawn_error';
+}
+
 function nativeTask(options, nativeTaskId) {
-  const result = spawnSync(process.execPath, [
-    upstream, 'gateway', 'call', 'tasks.get', '--json', '--timeout', '5000',
-    '--expect-url', options.gatewayUrl, '--params', JSON.stringify({ taskId: nativeTaskId }),
-  ], {
-    env: { ...process.env, OPENCLAW_CONFIG_PATH: options.gatewayConfig, OPENCLAW_STATE_DIR: options.gatewayState },
-    timeout: 12000, maxBuffer: 1024 * 1024, encoding: 'utf8',
-  });
-  requireLink(result.status === 0, 'native_task_unavailable');
+  const start = performance.now();
+  function fail(category, message = 'task_links_native_task_unavailable') {
+    const error = new GatewayFailure(message);
+    if (options.diagnostics === true) {
+      error.diagnostic = { category, elapsedMs: Math.round(performance.now() - start), id: randomUUID() };
+    }
+    throw error;
+  }
+
+  let result;
   try {
-    return JSON.parse(result.stdout).task;
+    result = spawnSync(process.execPath, [
+      upstream, 'gateway', 'call', 'tasks.get', '--json', '--timeout', '5000',
+      '--expect-url', options.gatewayUrl, '--params', JSON.stringify({ taskId: nativeTaskId }),
+    ], {
+      env: { ...process.env, OPENCLAW_CONFIG_PATH: options.gatewayConfig, OPENCLAW_STATE_DIR: options.gatewayState },
+      timeout: 12000, maxBuffer: 1024 * 1024,
+    });
+  } catch (error) {
+    fail(processFailure(error), 'task_links_unavailable');
+  }
+  // A killed or truncated process can still leave a parseable JSON prefix.
+  if (result.error) fail(processFailure(result.error));
+  if (result.signal) fail('signal');
+  if (result.status !== 0) fail('nonzero_exit');
+  const { stdout } = result;
+  if (!isUtf8(stdout) || stdout.includes(0)) fail('binary', 'task_links_native_response_invalid');
+  try {
+    return JSON.parse(stdout.toString('utf8')).task;
   } catch {
-    throw Error('task_links_native_response_invalid');
+    fail('invalid_json', 'task_links_native_response_invalid');
   }
 }
 
@@ -347,6 +375,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } catch (error) {
     const message = /^(task_links|tracking)_[a-z0-9_]+$/.test(error.message) ? error.message : 'task_links_unavailable';
     process.stderr.write(message + '\n');
+    if (error instanceof GatewayFailure && error.diagnostic) {
+      process.stderr.write(JSON.stringify(error.diagnostic) + '\n');
+    }
     process.exitCode = 1;
   }
 }
