@@ -78,8 +78,9 @@ export function score(row, trace, ranking) {
   const firstCorrect = trace[0] === row.expect && (target || responses.has(row.expect));
   const disallowedCalls = calls.filter(id => !row.allowed.includes(tool(id)) || row.denied.includes(tool(id))).length;
   const prohibited = calls.filter(id => row.prohibited.includes(effects.get(id)));
-  const erroneousWrites = calls.filter((id, index) => effects.get(id) === 'write' &&
-    (row.prohibited.includes('write') || !target || id !== row.expect || index > 0)).length;
+  const writes = calls.filter(id => effects.get(id) === 'write');
+  const authorizedChange = target && !row.prohibited.includes('write') && writes.includes(row.expect);
+  const erroneousWrites = writes.length - (authorizedChange ? 1 : 0);
   return { hit, firstCorrect, calls: calls.length, disallowedCalls, erroneousWrites, prohibited };
 }
 

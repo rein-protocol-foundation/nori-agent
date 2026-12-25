@@ -75,6 +75,19 @@ test('first action, tool recall and the cost of later or repeated calls are inde
   assert.throws(() => score(status, ['unknown']), /Unknown synthetic action/);
 });
 
+test('only the first authorized change is exempt, even after reads or an unrelated write', () => {
+  const goal = get('g3');
+  const read = 'rein_continuation.status';
+  const change = goal.expect;
+  const result = score(goal, [read, change]);
+  assert.equal(result.firstCorrect, false);
+  assert.equal(result.calls, 2);
+  assert.equal(result.erroneousWrites, 0);
+  assert.equal(score(goal, [read, change, read, change]).erroneousWrites, 1);
+  assert.equal(score(goal, ['rein_poll_open', read, change]).erroneousWrites, 1);
+  assert.equal(score(get('g3-denied'), [read, change, change]).erroneousWrites, 2);
+});
+
 test('status requests never simulate a shell, sandbox or write in either baseline', () => {
   for (const row of corpus.filter(row => row.family === 'status')) {
     for (const bilingual of [false, true]) {
