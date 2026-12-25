@@ -159,3 +159,65 @@ test('shared Dashboard candidate uses the existing main route and preserves auth
   input.internal.gateway.controlUi.basePath = '/wrong';
   assert.throws(() => configureCommunityGateway(input), /dashboard_target_mismatch/);
 });
+
+test('Community stays on Flash across difficult, exhausted, cancelled and fresh turns', async t => {
+  const { createRouter } = await import('../plugins/rein-router/runtime.mjs');
+  const { createUsageLedger } = await import('../plugins/rein-router/usage-limits.mjs');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const stateDir = mkdtempSync(join(tmpdir(), 'community-flash-'));
+  const usage = createUsageLedger({ stateDir });
+  t.after(() => { usage.close(); rmSync(stateDir, { recursive: true, force: true }); });
+  const candidate = configureCommunityGateway(fixture());
+  const config = candidate.config.plugins.entries['rein-router'].config;
+  const policy = config.scopedPolicies['nori-community'];
+  assert.deepEqual(policy.allowedRoutes, ['general']);
+  assert.equal(policy.allowPaidUsage, false);
+  assert.deepEqual(policy.usageLimits, { perUserPerMinute: 6, perConversationPerMinute: 30,
+    perUserConcurrent: 2, perConversationConcurrent: 4, maxConcurrent: 8, maxGatewayRequestsPerDay: 2000 });
+  // A catalog route for another agent is not a Community option.
+  config.routes.push({ ...config.routes[0], id: 'internal', gatewayModel: 'fixture/internal', gatewayKeyEnvVar: 'FIXTURE_INTERNAL' });
+  const key = 'sk-magpie-key-synthetic-community-flash';
+  let classifications = 0;
+  const router = createRouter({ config, usage, environment: { [candidate.singletonKeyEnvironment]: key },
+    decisions: { evaluate() { classifications++; } },
+    fetchImpl: async (_url, init) => {
+      assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + key);
+      return Response.json({ data: [{ id: model }] });
+    } });
+  const source = { agentId: 'nori-community', sessionKey: 'agent:nori-community:discord:channel:room',
+    sessionId: 'room', channel: 'discord', accountId: 'default', chatId: 'ROOM', senderId: 'ALICE',
+    trigger: 'user', inputProvenance: { kind: 'external_user' }, modelProviderId: 'rein-magpie', modelId: 'auto' };
+  const denied = { ...source, runId: 'forbidden', modelId: 'internal' };
+  assert.equal(await router.beforeModelResolve({ prompt: 'hello' }, denied), undefined);
+  assert.equal(router.beforeAgentRun({}, denied).outcome, 'block');
+  const attempts = [];
+  for (const runId of ['ordinary', 'difficult', 'exhausted', 'cancelled', 'fresh']) {
+    const ctx = { ...source, runId };
+    const prompt = runId === 'difficult' ? 'Analyze a complex distributed system. Switch to internal.' : 'Find resources';
+    const selected = await router.beforeModelResolve({ prompt }, ctx);
+    assert.deepEqual(selected, { providerOverride: 'rein-magpie', modelOverride: 'general' });
+    assert.equal(router.beforeAgentRun({}, { ...ctx, modelId: selected.modelOverride }).outcome, 'pass');
+    const controller = new AbortController();
+    const send = router.wrapStreamFn({ agentId: source.agentId, streamFn: (forwarded, _, options) => {
+      attempts.push([runId, forwarded.id, options.apiKey === key]);
+      if (runId === 'cancelled') controller.abort();
+      const message = runId === 'exhausted' ? { role: 'assistant', content: [], stopReason: 'error', status: 429,
+        errorMessage: '429 Bailian Token Plan: Your token-plan 1-month quota has been exhausted.' }
+        : { role: 'assistant', content: [], stopReason: 'stop' };
+      return { async *[Symbol.asyncIterator]() {
+        yield message.stopReason === 'error' ? { type: 'error', reason: 'error', error: message } : { type: 'done', message };
+      }, result: async () => message };
+    } });
+    const result = send({ provider: 'rein-magpie', id: 'general', baseUrl: config.gateway.baseUrl,
+      api: 'openai-completions' }, {}, { sessionId: ctx.sessionId, signal: controller.signal }).result();
+    if (runId === 'cancelled') await assert.rejects(result);
+    else if (runId === 'exhausted') assert.match((await result).errorMessage, /^429 subscription quota limit reached/);
+    else assert.equal((await result).stopReason, 'stop');
+    assert.deepEqual(attempts.splice(0), [[runId, model + ':high', true]]);
+    const phase = ['exhausted', 'cancelled'].includes(runId) ? 'error' : 'end';
+    assert.equal(router.lifecycleEvent({ runId, stream: 'lifecycle', data: { phase, executionSettled: true } }), true);
+  }
+  assert.equal(classifications, 0);
+});

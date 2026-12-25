@@ -376,6 +376,7 @@ test('scoped console publishes singleton model keys, displays inherited policy a
   assert.equal(f.keys.length, 3);
   assert.ok(f.keys.slice(1).every(key => key.models.length === 1 && !key.off));
   const view = await f.sync.view();
+  assert.deepEqual(view.effectiveScopedPolicies[0].platforms[0], { platform: 'discord', primary: 'quick', fallbacks: [] });
   assert.equal(view.effectiveScopedPolicies[0].channels[0].primary, 'quick');
   assert.deepEqual(view.effectiveScopedPolicies[0].usageLimits, scoped.scopedPolicies['nori-community'].usageLimits);
   assert.deepEqual(view.effectiveScopedPolicies[0].channels[0].fallbacks, []);
