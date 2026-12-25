@@ -144,6 +144,7 @@ test('governance mode registers the database-backed read tools instead of the si
           boardChannelIds: ['C_BOARD'],
           proposalConfirmationKeyEnvVar: 'REIN_TEST_GOVERNANCE_CONFIRMATION_KEY',
         },
+        activityRehearsal: true,
         // Configured but superseded: governance mode exposes the real read slice, not local rehearsals.
         proposalTools: { enabled: true, platform: 'slack', allowedNativeChannelIds: ['C_PROPOSAL'], statePath: join(dir, 'state.json') },
       },

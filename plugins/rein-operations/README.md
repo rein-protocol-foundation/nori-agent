@@ -2,6 +2,24 @@
 
 The native plugin is separate from `vendor/openclaw` and imports only the public `openclaw/plugin-sdk/plugin-entry` seam. `rein_status` reports the development state. `rein_simulate_proposal` checks synthetic fields without granting approval; `rein_simulate_vote` runs a synthetic round with explicitly supplied rules and ballots. An explicitly configured, single-platform proposal bridge can additionally register `rein_proposal_create`, `rein_proposal_revise`, `rein_proposal_confirm` and `rein_proposal_submit`. It takes the account from OpenClaw's trusted v2 tool context and writes to a local proposal ledger. No registrar, payment, Board-vote or external publication tool is enabled. Real platform and registry adapters remain pending.
 
+### Local activity rehearsal
+
+Set `activityRehearsal: true` in the development plugin config to register
+`rein_simulate_activity`. Omit it to disable the tool. Governance and agent profiles never
+expose it. Run `node --test tests/activity-rehearsal.test.mjs` for executable examples.
+Each call starts with a fresh synthetic provider. Pass invented identifiers, UTC timestamps
+(`YYYY-MM-DDTHH:mm:ssZ`), an explicit time zone, local quiet hours (equal endpoints disable
+them), preparation tasks with offsets in hours before the event, and chronological steps.
+
+Within one call, `approve` permits `provision`. A retry looks up the same activity key before
+creating. Only `tick` evaluates reminders. Outstanding tasks are grouped once per schedule
+and lead unless explicitly snoozed. A pending handoff pauses reminders until the nominated
+active Contributor accepts. Cancellation stops preparation and flags settlement for review.
+The result shows projected changes and outstanding work. All identities, approvals and provider
+outcomes are hypothetical. No state persists between calls and no scheduler or delivery runs.
+
+### Governance tools
+
 An explicit `foundationDb` config block registers twelve database-backed tools instead of the
 simulators and the proposal bridge: the reads `rein_member_status`, `rein_funds`,
 `rein_poll_candidates` and `rein_vote_type_resolve`, the writes `rein_governance_proposal_submit`,

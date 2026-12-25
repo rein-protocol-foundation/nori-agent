@@ -73,6 +73,7 @@ assert.deepEqual(manifest.contracts.tools, [
   'rein_proposal_comment_suggest', 'rein_revision_approve', 'rein_revision_apply',
   'rein_identity_bind_start', 'rein_identity_bind_status', 'rein_identity_bind_complete',
   'rein_resources_search', 'rein_resource_get', 'rein_events_search', 'rein_event_get',
+  'rein_simulate_activity',
 ]);
 // Every backend-backed tool registers only from explicit configuration, and that block names an
 // authenticated backend service by environment variable: the Agent holds no database credential and

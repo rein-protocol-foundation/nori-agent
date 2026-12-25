@@ -52,7 +52,8 @@ const PROPOSAL_TOOL_NAMES = [
 ];
 const expectedImplemented = governanceToolsEnabled
   ? ['rein_status', ...GOVERNANCE_READ_TOOL_NAMES, ...GOVERNANCE_WRITE_TOOL_NAMES, ...GOVERNANCE_COLLECT_TOOL_NAMES, ...GOVERNANCE_FEEDBACK_TOOL_NAMES, ...GOVERNANCE_BIND_TOOL_NAMES]
-  : ['rein_status', 'rein_simulate_vote', 'rein_simulate_proposal', ...(proposalEnabled ? PROPOSAL_TOOL_NAMES : [])];
+  : ['rein_status', 'rein_simulate_vote', 'rein_simulate_proposal', ...(proposalEnabled ? PROPOSAL_TOOL_NAMES : []),
+    ...(pluginConfig.activityRehearsal === true ? ['rein_simulate_activity'] : [])];
 
 const response = await fetch(`http://127.0.0.1:${config.gateway.port}/tools/invoke`, {
   method: 'POST',

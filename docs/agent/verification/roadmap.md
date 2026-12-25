@@ -782,7 +782,7 @@ The product targets NGO/NPO and public-benefit operations across routine decisio
 
 Further product directions for discussion are fundraising and donor relations, program/service delivery, mission and impact evaluation, governance/compliance coordination, participation and protection of people served, and communications/partnerships. These are not scheduled milestones. Select an initial organization segment and an end-to-end workflow before expanding the delivery plan; define evidence of success and action authority for each. See the [PRD discussion](../requirements/PRD-agent-community-operations.md#proposed-product-extensions-for-discussion).
 
-The local deterministic cores for proposals, governance and a rehearsal ledger are implemented and tested. The activity, change, oversight and outbox cores are unreachable from the plugin entry and their implementation moved to a follow-up PR. The milestones below remain open as **production acceptance**: trusted identity, chat and website adapters, approved policy, provider receipts and end-to-end pilot evidence are still required. See [implementation and deployment](implementation-and-deployment-zh.md).
+The local deterministic cores for proposals, governance and a rehearsal ledger are implemented and tested. PR #2 closed without registering its experimental cores. #156 adds a separate opt-in activity rehearsal to the development entry. The milestones below remain open as **production acceptance**: trusted identity, chat and website adapters, approved policy, provider receipts and end-to-end pilot evidence are still required. See [implementation and deployment](implementation-and-deployment-zh.md).
 
 Final acceptance state: cases 2-10 of the ten synthetic Slack rehearsals are accepted on
 synthetic development evidence, and case 1 was skipped by the owner and is not passed. The current
@@ -818,7 +818,7 @@ allocation, competing proposals and the weighted round model; they do not block 
 
 - [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board. #155 covers local AC03 checks. Real proposal evidence remains pending. / #155 已验证本地 AC03 规则，仍待真实提案证据。
 - [ ] AC05–AC08: frozen inputs; no proxy/late/ambiguous votes; configured abstention/recusal/quorum/ties; no overspend under concurrency. #157 verified simultaneous decisions locally. Cross-round reservation remains unverified. / #157 已在本地验证并发结票，跨轮资金预留仍待验收。
-- [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects.
+- [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects. [#156](acceptance-evidence.md#activity-rehearsal) covers synthetic timelines only. / #156 已通过插件合成演练，真实工作区、提醒投递与跨系统更新仍待验收。
 - [ ] AC12–AC15: incremental evidence; alternatives to photos; final-version and rights confirmation; unique publication; finance statuses independent.
 - [ ] AC16–AC19: private information isolation; outage recovery; accountable exception summaries; scoped pause and controlled recovery.
 - [ ] AC20: end-to-end zero-budget and funded event rehearsals, including outcomes and settlement records.
