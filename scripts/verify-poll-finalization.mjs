@@ -1,4 +1,4 @@
-// Optional local integration check. See the AC08 entry in acceptance-evidence.md.
+// Optional local integration checks. See Slack identity and AC08 in acceptance-evidence.md.
 // Never accept a database URL or attach to a running cluster.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -8,6 +8,8 @@ import { resolve } from 'node:path';
 
 const backend = process.argv[2];
 assert.ok(backend, 'Pass a local ReinProtocolFoundation checkout');
+const identityOnly = process.argv[3] === '--identity-only';
+assert.ok(process.argv.length === 3 || (identityOnly && process.argv.length === 4), 'Unexpected arguments');
 const ref = '07615046aeef3bc49d04345df33ecf95477700f0';
 const git = (...args) =>
   execFileSync('git', ['--no-replace-objects', '-C', backend, ...args], { encoding: 'utf8', timeout: 5000 });
@@ -21,7 +23,9 @@ const migrations = [
   '20260930120000',
   '20260930120500',
   '20260930140000',
+  ...(identityOnly ? ['20261004013230'] : []),
   '20261005222536',
+  ...(identityOnly ? ['20261105031221'] : []),
 ].map((prefix) => {
   const matches = files.filter((file) => file.includes('/' + prefix + '_'));
   assert.equal(matches.length, 1, prefix);
@@ -46,6 +50,49 @@ async function connect() {
   return client;
 }
 
+async function verifyIdentity(db) {
+  const contact = crypto.randomUUID();
+  const one = async (sql, args = []) => {
+    const { rows } = await db.query(sql, args);
+    assert.equal(rows.length, 1);
+    return rows[0];
+  };
+  async function check(status, workspace = 'W') {
+    const linked = status === 'resolved';
+    assert.deepEqual(await one("select * from dev_rein_resolve_platform_contact('slack',$1,'U')", [workspace]), {
+      status, contact_id: linked ? contact : null, is_active_contributor: linked, is_director: false,
+    });
+  }
+  await check('identity_not_linked');
+  await db.query(`
+    insert into dev_community_contacts(id) values ('${contact}');
+    insert into dev_contributors(contact_id,status) values ('${contact}','active');
+    insert into dev_contact_identities values ('${contact}','email','demo@example.invalid');
+    insert into dev_rein_link_sessions(platform,platform_workspace_id,platform_user_id,
+      platform_channel_id,session_token_hash,expires_at)
+      values ('slack','W','U','C','session',now()+interval '1 hour');
+  `);
+  // Run the code issuance RPC only. No mail provider, website or network.
+  const issued = await one(`select * from dev_rein_issue_link_email_binding_code(
+    'session','demo@example.invalid',encode(digest('demo@example.invalid','sha256'),'hex'),
+    'd***','receipt','code',now()+interval '5 minutes','ip',5,5)`);
+  assert.equal(issued.ok, true);
+  const complete = workspace => one(`select * from dev_rein_complete_platform_link(
+    'session','code',interval '1 day','slack',$1,'U','agent')`, [workspace]);
+  assert.equal((await complete('OTHER')).reason, 'binding_tuple_mismatch');
+  await check('identity_not_linked');
+  assert.equal((await complete('W')).reason, 'linked');
+  await check('resolved');
+  await check('identity_not_linked', 'OTHER');
+  await db.query(`update dev_rein_platform_links set verified_at=now()-interval '2 hours',
+    validity_expires_at=now()-interval '1 hour' where contact_id=$1`, [contact]);
+  await check('identity_expired');
+  await db.query(`update dev_rein_platform_links set status='revoked',revoked_at=now(),
+    revoked_by='fixture',validity_expires_at=now()+interval '1 hour' where contact_id=$1`, [contact]);
+  await check('identity_revoked');
+  console.log('Unlinked, workspace mismatch, completion, expiry and revocation verified locally.');
+}
+
 async function verify() {
   const db = await connect();
   await db.query(
@@ -58,7 +105,16 @@ async function verify() {
       create table ${p}contributors(id uuid primary key default gen_random_uuid(),contact_id uuid,status text);
       create table ${p}people(id uuid primary key default gen_random_uuid(),contact_id uuid,contributor_id uuid,person_type text);
       `);
+  if (identityOnly) {
+    for (const p of ['dev_', 'prod_']) {
+      await db.query(`
+        create table ${p}contact_identities(contact_id uuid,identity_kind text,normalized_value text);
+        create table ${p}admin_audit_log(actor_type text,actor_id text,action text,entity_type text,entity_id uuid,details jsonb);
+      `);
+    }
+  }
   for (const sql of migrations) await db.query(sql);
+  if (identityOnly) return verifyIdentity(db);
   const proposer = crypto.randomUUID();
   await db.query(`
       insert into dev_community_contacts(id) values ('${proposer}');

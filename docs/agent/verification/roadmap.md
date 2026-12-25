@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+#153 · AC01–07 · 2026-12-25 PST · Codex. [Isolated identity checks passed](acceptance-evidence.md#slack-identity-and-proposal-decisions). Missing budget fields and failed poll lookups block release. / 身份隔离验证通过，金额和币种缺失、轮次读取失败，暂不放行。
+
 SA2.1 / #217 · December 25, 2026 (PST) · Codex. Scenario 7 passed [synthetic publication checks](../../../tests/assignment-privacy.test.mjs). Live Slack and tracker evidence pending. / 场景 7 通过合成公开范围测试，待真实 Slack 和双端工单验收。
 
 SA-M0-04/07 · #224 · 2026-12-25 PST · Codex. Added a synthetic [deletion probe](../../../scripts/probe-community-session-memory.mjs). Native explicit forget passed on 3a7d24af. Passive replacement indexing remains open. Two independent people still required for linked identity and private task acceptance. / 新增合成删除探针，3a7d24af 原生显式遗忘验证通过，新会话自动索引待验。跨平台身份和私人任务仍待两人独立验收。

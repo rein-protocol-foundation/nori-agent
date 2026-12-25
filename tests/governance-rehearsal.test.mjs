@@ -30,6 +30,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createBackendRuntime } from '../packages/foundation-backend/backend-runtime.ts';
+import { createBackendTransport } from '../packages/foundation-backend/backend-transport.ts';
+import { createIdentityToolsRegistration } from '../plugins/rein-operations/identity-tools.ts';
 import { createGovernanceReadToolRegistration } from '../plugins/rein-operations/governance-read-tools.ts';
 import { createGovernanceWriteToolRegistration } from '../plugins/rein-operations/governance-write-tools.ts';
 
@@ -1290,4 +1293,134 @@ test('no rehearsal turn writes when the foundationDb block is absent, the channe
   // Nothing in this rehearsal ever wrote a message or moved money: every write this store accepts is
   // a proposal row, a poll row or a ballot row.
   assert.equal(world.proposals.size, 0);
+});
+
+// Exercise the host wrapper and wire format too. Only the remote endpoints are simulated.
+// A second enrolled workspace has the same sender string but no link to the first contact.
+test('Slack binding and proposal confirmation recheck the current workspace and link on every turn', async () => {
+  const other = 'C_OTHER';
+  const config = {
+    ...baseConfig,
+    workspaces: [...baseConfig.workspaces, { platform: 'slack', workspaceId: 'TOTHER', nativeChannelIds: [other] }],
+    proposalChannelIds: [PROPOSAL_CHANNEL, other],
+  };
+  const world = createWorld();
+  const writes = [];
+  const relays = [];
+  let status = 'identity_not_linked';
+  const session = 'fixture-session';
+  const code = 'fixture-code';
+  const transport = createBackendTransport({
+    baseUrl: backendEnv[BASE_URL_ENV],
+    callerId: backendEnv[CALLER_ENV],
+    credential: backendEnv[CREDENTIAL_ENV],
+    async fetch(url, init) {
+      const path = new URL(url).pathname;
+      const body = JSON.parse(init.body);
+      if (path === '/api/ingress/relay') {
+        relays.push(body);
+        return Response.json({ ok: true, assertion: 'fixture-proof-' + relays.length });
+      }
+      const local = relays.at(-1).workspace_id === TEAM;
+      const denied = () => Response.json({ ok: false, reason: 'binding_not_verified' }, { status: 403 });
+      if (body.proof?.assertion !== 'fixture-proof-' + relays.length) return denied();
+      if (path === '/api/identity/resolve') {
+        const linked = local && status === 'resolved';
+        return Response.json({
+          ok: true, status: local ? status : 'identity_not_linked',
+          contact_id: linked ? CONTRIBUTOR.contactId : null, is_active_contributor: linked, is_director: false,
+        });
+      }
+      if (path === '/api/agent/operations' && body.operation !== 'list_vote_types') writes.push(body);
+      if (!local) return denied();
+      if (path === '/api/identity/link/start') {
+        return Response.json({ ok: true, session_id: session, verification_url: 'https://fixture.example/link/' + session });
+      }
+      if (path === '/api/identity/link/status' && body.session_id === session) {
+        const linked = status === 'resolved';
+        return Response.json({ ok: true, state: linked ? 'completed' : 'awaiting_email', linked });
+      }
+      if (path === '/api/identity/link/complete' && body.binding_code === code) {
+        status = 'resolved';
+        return Response.json({ ok: true, link_id: 'fixture-link', contact_id: CONTRIBUTOR.contactId });
+      }
+      if (path === '/api/agent/operations') {
+        if (body.operation === 'list_vote_types') {
+          return Response.json({ ok: true, operation: body.operation, result: await world.listVoteTypes(body.input) });
+        }
+        if (body.operation === 'submit_proposal' && status === 'resolved') {
+          const result = await world.submitProposal({ ...body.input, proposerContactId: CONTRIBUTOR.contactId });
+          return Response.json({ ok: true, operation: body.operation, result });
+        }
+      }
+      return denied();
+    },
+  });
+  const runtime = createBackendRuntime({ config, env: backendEnv, transport });
+  const options = { config, env: backendEnv, transport, proofProvider: runtime.proofProvider };
+  const registrations = [
+    createIdentityToolsRegistration({ runtime }),
+    createGovernanceReadToolRegistration(options),
+    createGovernanceWriteToolRegistration({ ...options, confirmationSigningKey: CONFIRMATION_KEY }),
+  ].map(registration => runtime.wrapRegistration(registration));
+
+  async function call(name, args = {}, channel = PROPOSAL_CHANNEL) {
+    const ctx = {
+      messageChannel: 'slack', nativeChannelId: channel, requesterSenderId: CONTRIBUTOR.slackUserId,
+      sessionId: 'fixture-' + channel, assertInvocationCurrent() {},
+    };
+    const tool = registrations.flatMap(registration => registration.create(ctx)).find(item => item.name === name);
+    const before = relays.length;
+    const result = await tool.execute('call-' + before, args);
+    assert.equal(relays.length, before + 1);
+    assert.equal(relays.at(-1).workspace_id, channel === other ? 'TOTHER' : TEAM);
+    assert.equal(relays.at(-1).platform_user_id, CONTRIBUTOR.slackUserId);
+    assert.equal(runtime.proofProvider(ctx).ok, false);
+    for (const hidden of [CONTRIBUTOR.contactId, code, 'fixture-proof-', backendEnv[CREDENTIAL_ENV]]) {
+      assert.equal(JSON.stringify(result).includes(hidden), false);
+    }
+    return result.details;
+  }
+
+  const submit = 'rein_governance_proposal_submit';
+  const draft = { title: 'Reading circle', voteType: VOTE_TYPE };
+  const checkDenied = async (expected, args, channel) => {
+    const member = await call('rein_member_status', {}, channel);
+    assert.equal(member.status, expected);
+    assert.equal(member.linked, false);
+    assert.deepEqual(member.roles, []);
+    assert.equal((await call(submit, args, channel)).error, 'identity_link_required');
+    assert.equal(writes.length, 0);
+    assert.equal(world.proposals.size, 0);
+  };
+  await checkDenied('identity_not_linked', draft);
+  const { sessionId } = await call('rein_identity_bind_start');
+  assert.equal(sessionId, session);
+  assert.equal((await call('rein_identity_bind_status', { sessionId })).status, 'awaiting_email');
+  const mismatch = await call('rein_identity_bind_complete', { bindingCode: code }, other);
+  assert.equal(mismatch.httpStatus, 403);
+  assert.equal(mismatch.recorded, false);
+  await checkDenied('identity_not_linked', draft);
+  assert.equal((await call('rein_identity_bind_complete', { bindingCode: code })).recorded, true);
+  assert.equal((await call('rein_identity_bind_status', { sessionId })).linked, true);
+  assert.equal((await call('rein_member_status')).isActiveContributor, true);
+  const prepared = await call(submit, draft);
+  assert.equal(prepared.status, 'prepared', prepared.error);
+  const confirm = { ...draft, confirmationToken: prepared.confirmationToken, confirmPronouncedByAuthor: true };
+  await checkDenied('identity_not_linked', confirm, other);
+  for (const state of ['identity_revoked', 'identity_expired']) {
+    status = state;
+    await checkDenied(state, confirm);
+  }
+
+  // Fresh fixture link and fresh confirmation after the negative cases.
+  status = 'resolved';
+  const fresh = await call(submit, draft);
+  assert.equal(fresh.status, 'prepared');
+  const submitted = await call(submit, { ...confirm, confirmationToken: fresh.confirmationToken });
+  assert.equal(submitted.recorded, true);
+  assert.equal(submitted.authorizesSpending, false);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].input.proposerContactId, undefined);
+  assert.equal(world.proposals.get(submitted.proposalId).proposerContactId, CONTRIBUTOR.contactId);
 });
