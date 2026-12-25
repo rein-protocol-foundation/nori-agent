@@ -46,6 +46,10 @@ function shortLine(value, limit = 46) {
 // Approval, manual publication and an owner-reported URL are separate decisions.
 function decision(row, language, paused = false) {
   const en = language === 'en';
+  if (row.status === 'marketing_revision_required') return {
+    state: en ? 'Marketing standards changed' : '营销规范已更新',
+    action: en ? 'Revise before posting.' : '这版请先修改，暂时别发。',
+  };
   const status = draftStatus(row, language);
   if (row.status === 'published') return { state: status };
   if (row.status === 'reconcile_pending') return { state: status,
@@ -186,6 +190,10 @@ function singlePost(result) {
     row.version === row.currentVersion && row.body && !row.sensitive && !sensitive([row.title, row.body]);
 }
 
+function workerHasGap(worker) {
+  return Boolean(worker?.blockers?.length || ['failed', 'blocked_with_partial_output'].includes(worker?.outcome));
+}
+
 function imageProblem(row, en) {
   if (!row.imageBrief || row.imageBrief.generate === false || row.image) return;
   switch (row.imageFailure) {
@@ -199,6 +207,18 @@ function imageProblem(row, en) {
 
 export function delegateEnvelope(result, language = 'zh') {
   const en = language === 'en';
+  if (result.standardsUpdate !== undefined) {
+    const rules = result.standardsUpdate;
+    if (!rules) return taskResult({ outcome: 'failed', deliverable: '',
+      blockers: [en ? 'No marketing standards update was saved.' : '本次营销规则未保存。'],
+      next_action: en ? 'Check the current rules and try again.' : '请核对当前规则后重试。' }, { language });
+    const heading = en ? 'CMO saved marketing standards' : 'CMO 已保存营销规则';
+    const terms = en ? 'Terms to avoid' : '对外文案禁用词';
+    return taskResult({ outcome: 'completed', deliverable: [
+      heading + ' (v' + rules.revision + ')', rules.naming, rules.voice, rules.style,
+      rules.avoid.length && terms + ' · ' + rules.avoid.join(', '),
+    ].filter(Boolean).join('\n') }, { language });
+  }
   const saved = result.drafts ?? [];
   const single = singlePost(result);
   const worker = visibleWork(result.summary);
@@ -262,6 +282,11 @@ export function delegateEnvelope(result, language = 'zh') {
   for (const source of sources) if (linkMissingFrom(body, source)) copies.push(source);
   if (count) steps.push(en ? `I verified ${count} saved draft${count === 1 ? '' : 's'}.` : `我核对了 ${count} 篇已保存的稿件。`);
   if (result.correctionRunId) steps.push(en ? 'I retried the missing save once.' : '首次未存稿后，我补试了一次。');
+  // A reviewed post proves the copy exists, but other requested work can still be blocked.
+  if (single && workerHasGap(worker)) {
+    blockers.push(...(worker.blockers ?? []));
+    if (worker.next_action) next.push(worker.next_action);
+  }
   if (!single && worker && (!saved.length || (worker.outcome && count === saved.length))) {
     // Workers often repeat the saved copy alongside their advice. Keep the
     // verified edition once and never echo private editorial notes.
@@ -298,10 +323,10 @@ export function delegateEnvelope(result, language = 'zh') {
   }
   if (result.status !== 'completed' && !blockers.length) blockers.push(en ? 'Part of the assignment is unfinished.' : '还有一部分没写完。');
   if (pending) steps.push(en ? 'Review is still pending.' : '稿子还没审完。');
-  if (result.status !== 'completed' && !next.length)
+  if (!single && result.status !== 'completed' && !next.length)
     next.push(en ? 'Retry the unfinished work in this thread.' : '请在这个线程重试尚未完成的部分。');
   return taskResult({ deliverable: copies.join('\n\n'), execution_summary: steps, blockers,
-    outcome: result.status !== 'completed' ? 'failed' : single ? 'completed' : worker?.outcome ?? (pending ? 'completed_with_warnings' : 'completed'),
+    outcome: result.status !== 'completed' ? 'failed' : worker?.outcome ?? (pending ? 'completed_with_warnings' : 'completed'),
     next_action: [...new Set(next)].join('\n') }, { language, expected: result.expectedDrafts, fulfilled: count });
 }
 
@@ -313,7 +338,11 @@ export function delegateText(result, language = 'zh') {
   if (result.status === 'accepted' || result.outcome === 'running')
     return en ? 'I’ve started working. A thread follow-up is not confirmed.' : '我已开始处理，尚未确认后续能否回传。';
   const envelope = delegateEnvelope(result, language);
-  if (singlePost(result)) return [envelope.deliverable, ...envelope.blockers, result.question && envelope.next_action].filter(Boolean).join('\n\n');
+  if (singlePost(result)) {
+    const worker = readWorkerResult(result.summary);
+    const needsAction = result.question || (workerHasGap(worker) && worker.next_action);
+    return [...new Set([envelope.deliverable, ...envelope.blockers, needsAction && envelope.next_action].filter(Boolean))].join('\n\n');
+  }
   if (envelope.outcome === 'completed' && result.drafts?.some(row => decision(row, language).review))
     return [envelope.deliverable, envelope.next_action].filter(Boolean).join('\n\n');
   return synthesize(envelope, language);

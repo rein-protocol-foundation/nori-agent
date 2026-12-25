@@ -1,6 +1,12 @@
 # Nori-Agent development, verification and deployment record
 
+SA-M2 / CMO · PR #543 · December 24, 2026 (PST) · Codex. Integrated the marketing standards change from #542. A reviewed post retains unresolved requirements and the specific input needed. Questions followed by an explicit revision command admit the edit and keep the explanation alongside the verified text. Scaffold and 542 targeted tests passed, 27 skipped. Awaiting hosted checks and a fresh post-deployment Slack test.
+
 SA-M2 / CMO · December 24, 2026 (PST) · Codex. Separated internal reports from successful member replies and retained failure recovery. Scaffold passed. Standalone tests passed 1,711 with two skips. The combined checkout passed 338 focused checks with one skip using a temporary offline SQLite SDK. The full local run had 54 failures without the pinned upstream build. A synthetic Slack test account delivered the isolated response. Its temporary adapter misread the nested receipt and thread readback confirmed one copy. Do not resend. Next verify source-build CI, deployment and a fresh live conversation.
+
+PR #542 · December 24, 2026 (PST) · Codex. Checked the rendered subject and planned post titles at review, claim and delivery. Both regression cases failed before the fix and passed afterward. Scaffold and whitespace checks passed. Native CI and live acceptance pending.
+
+CMO marketing standards · December 24, 2026 (PST) · Codex. Added owner-scoped editorial revisions without filesystem grants. Scaffold and 198 CMO checks passed, one Linux UID check skipped. Ten synthetic CLI cases initially failed with spaces in the interpreter path and passed using the same pinned Node at a space-free path. Native checks run in CI. No live writes. Verify owner delegation, receipts and fresh drafts after rollout. Retain the editorial database on rollback.
 
 R28 · December 23, 2026 (PST) · Codex. Video research uses an independent host ledger, separate from X growth. Native cron evidence is scoped to the video and weekly review jobs. Scaffold, 182 CMO tests and systemd verification passed. One Linux UID skip. After CI, back up and update the video and publishing reminder jobs in place, install timer and verify first digest. No live episode tested.
 

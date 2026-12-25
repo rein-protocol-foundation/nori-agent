@@ -119,14 +119,23 @@ test('video operations rely on current member text and cannot reuse a past video
 
 test('a question about a draft stays read-only and a new explicit rewrite remains available', async t => {
   const { runtime, turn } = fixture(t, () => true);
-  for (const [i, request] of ['为什么说这份草稿没有研究价值？请解释一下。', 'Why does the draft call this routine work?', '为什么这么说？“改写这条”是引用。'].entries()) {
+  for (const [i, request] of ['为什么说这份草稿没有研究价值？请解释一下。', 'Why does the draft call this routine work?', '为什么这么说？“改写这条”是引用。',
+    '为什么这样写？不要重写这条。', 'Why is this necessary? Do not rewrite the post.'].entries()) {
     const ctx = turn('question-' + i, '1000.40' + i, request);
     await runtime.beforeAgentRun({}, ctx);
     for (const op of ['prepare_correction', 'correct_draft']) await assert.rejects(runtime.supervisorCaller(ctx, op), /No draft change/);
     await assert.rejects(runtime.delegateSlack(ctx, 'Rewrite it', () => assert.fail('unexpected child'), 'x_draft'), /No draft change/);
     assert.equal((await runtime.supervisorCaller(ctx, 'status')).queueRequested, false);
   }
-  const ctx = turn('mixed', '1000.501', '为什么这样写？请改写这条。');
-  await runtime.beforeAgentRun({}, ctx);
-  assert.ok(await runtime.supervisorCaller(ctx, 'prepare_correction'));
+  for (const [i, request] of ['为什么这样写？请改写这条。', '为什么这样写？重写这条推文。',
+    'Why is this necessary? Rewrite the post.', 'Why is this necessary?\nRevise the draft.'].entries()) {
+    const ctx = turn('mixed-' + i, '1000.50' + i, request);
+    await runtime.beforeAgentRun({}, ctx);
+    assert.ok(await runtime.supervisorCaller(ctx, 'prepare_correction'));
+    assert.ok(await runtime.supervisorCaller(ctx, 'correct_draft'));
+    const verified = runtime.rememberMemberReply(ctx, () => 'Verified copy.');
+    const text = 'Because the evidence is public.\n\n' + verified;
+    const sent = await runtime.finalPayload({ kind: 'final', channel: 'slack', payload: { text } }, { ...ctx, channelId: 'slack' });
+    assert.equal(sent.payload.text, text);
+  }
 });

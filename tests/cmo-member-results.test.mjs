@@ -195,3 +195,14 @@ test('missing artwork has a short localized explanation without the brief or a g
   assert.equal(render({ imageBrief: { prompt: 'Brief only', generate: false } }), post.body);
   assert.equal(render({ imageBrief: null }), post.body);
 });
+
+test('one reviewed post preserves an unfinished requirement and the specific input needed', () => {
+  const post = { ...row, body: 'Join us on Friday.', aiReview: { verdict: 'PASS' }, manualCard: 'sent' };
+  const worker = { outcome: 'blocked_with_partial_output', deliverable: post.body + '\n\nAlternate post',
+    execution_summary: ['Internal routing'], blockers: ['Registration URL is missing.'], next_action: 'Please share the signup link.' };
+  for (const status of ['completed', 'failed']) {
+    const result = { status, errorCode: 'worker_blocked', drafts: [post], summary: JSON.stringify(worker) };
+    assert.equal(delegateEnvelope(result, 'en').outcome, 'blocked_with_partial_output');
+    assert.equal(delegateText(result, 'en'), [post.body, ...worker.blockers, worker.next_action].join('\n\n'));
+  }
+});

@@ -11,12 +11,15 @@ export function selectEditorialAction(turn, action) {
 
 // A challenge to the reasoning is not an instruction to alter the queue.
 // Inspect only the current member message. Quoted examples cannot request an edit.
-export function explanationOnly(text) {
+export function explanationIntent(text) {
   if (!text) return false;
   const request = text.replace(/^\s*>.*$/gm, '').replace(/“[^”]*”|「[^」]*」|"[^"]*"|`[^`]*`/gu, '');
   if (!/为什么|为啥|怎么理解|什么意思|解释一下|没看懂|什么关系|凭什么|依据是什么|\b(?:why|explain|what do you mean|how is .+ related)\b/iu.test(request)) return false;
   const positive = request.replace(/(?:不要?|无需|不用|先别|别)(?:再|去)?(?:修改|改写|改稿|改|重写|写|发布)|\b(?:do not|don't|no need to)\s+(?:rewrite|revise|edit|write)\b/giu, '');
-  return !/(?:请|帮我|给我|顺便|同时|然后|再|并|能不能|能否|可以|麻烦|^)[，、\s]*(?:把.{0,28})?(?:改|写|重写|修订|修改|起草|换|拟|调整|润色)|(?:改成|改为|写一|重写一|换一版|来一版)|\b(?:and|then|please|also|can you|could you)\s+(?:rewrite|revise|edit|write|draft|change)\b/iu.test(positive);
+  const boundary = /(?:^|[。！？.!?;；\n])\s*(?:改写|重写|改成|改为|修改|调整|润色|起草|改一下|把.{0,28}改|(?:rewrite|revise|edit|write|draft|change)\b)/iu;
+  const chinese = /(?:请|帮我|给我|顺便|同时|然后|再|并|能不能|能否|可以|麻烦|^)[，、\s]*(?:把.{0,28})?(?:改|写|重写|修订|修改|起草|换|拟|调整|润色)|(?:改成|改为|写一|重写一|换一版|来一版)/u;
+  const english = /\b(?:and|then|please|also|can you|could you)\s+(?:rewrite|revise|edit|write|draft|change)\b/iu;
+  return [boundary, chinese, english].some(pattern => pattern.test(positive)) ? 'with_edit' : 'only';
 }
 
 export function editorialAssignment(memberText, task) {

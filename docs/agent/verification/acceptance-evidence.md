@@ -2,6 +2,10 @@
 
 SA-M2 / CMO · December 24, 2026 (PST) · Codex. Reproduced duplicate worker reports in a fresh Slack test thread. Verified one concise message by Slack readback using the local managed return path and simulated model inputs. Synthetic tests cover native sibling aggregation, parent paraphrases, question-only follow-ups, saved copy, queued cards, versioned images and failure reasons. Production model and media delivery remain to be checked after deployment.
 
+PR #542 · December 24, 2026 (PST) · Codex. Reproduced both title bypasses on reviewed editions. New restrictions on the default email subject and community title now block all synthetic sends. 200 CMO checks passed and one Linux UID test skipped. Native CI pending.
+
+CMO marketing standards · December 24, 2026 (PST) · Codex. Synthetic Slack and SQLite checks cover authenticated delegation, owner and membership revocation, duplicate requests, stale revisions, false success, draft history, withheld cards and weekly delivery. Native CI and live acceptance pending.
+
 R28 · December 23, 2026 (PST) · Codex. Scaffold and 182 CMO tests passed, including owner-only release registration, stale evidence, provider failures, isolation, daily idempotency and monthly limits. One Linux UID test skipped on macOS. Host unit verification passed. Pending CI, first source digest and scheduled Slack delivery.
 
 R28 / Search · December 23, 2026 (PST) · Codex. Validated skill metadata and the Querit example against the adapter. CMO seed and upgrade tests retain the search guide. Community native read passed. After the CMO synthetic reader rejected the guide, the corrected local fixture read all three expected files and reached queue inspection. Native CMO rerun and live access are pending.
