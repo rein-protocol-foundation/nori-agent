@@ -61,8 +61,7 @@ function fixture() {
   const f = { flows, native, tasks, dependencies, context, setMember(value) { member = value; }, cancellations: () => cancellations,
     get runtime() { return runtime; },
     async restart() { runtime = nativeRuns?.wrap(createTaskContinuation(dependencies)) ?? createTaskContinuation(dependencies); await runtime.beforeAgentRun({}, context); },
-    async call(args) {
-      const toolCallId = `call-${++number}`;
+    async call(args, toolCallId = `call-${++number}`) {
       await runtime.beforeToolCall({ toolName: 'rein_continuation', params: args }, { ...context, toolCallId });
       return (await runtime.toolFactory.create(context).execute(toolCallId, args)).details;
     },
@@ -454,6 +453,126 @@ test('changed scope rejects old late success, retains budgets, and permits only 
   assert.equal(next.attempts.length, 2); assert.equal(next.deadlineAt, p.deadlineAt);
   assert.match(next.task, /scope revision 2/); assert.match(next.task, /Compare local grants/);
   assert.equal((await f.spawn(next)).gate.block, undefined);
+});
+
+test('change history survives restart, replay and late settlement only in authorized detail', async t => {
+  const f = fixture(); f.dependencies.retainedSummaries = await actualSummaryStore(t);
+  let cancels = 0, now = 1000;
+  f.dependencies.clock = () => now;
+  f.tasks.runs.bindSession = () => ({ cancel: async () => { cancels++; return { cancelled: false }; } });
+  await f.restart(); const p = await f.prepare(), flow = p.flowId;
+  const task = await f.accept(p, { status: 'running', endedAt: undefined });
+  const request = { action: 'change', flow, goal: 'New goal', criteria: 'New criteria', scopeRevision: 1, reason: '  private rationale  ' };
+  const detail = () => f.call({ action: 'status', flow });
+  const hidden = value => assert.doesNotMatch(JSON.stringify(value), /private rationale|changeHistory/);
+  const changed = await f.call(request, 'trusted-call');
+  hidden(changed); assert.equal(changed.phase, 'cancellation_pending');
+  now = 1100; await f.restart();
+  hidden(f.runtime.beforePromptBuild({}, f.context) ?? {});
+  const before = [cancels, f.flows.get(flow).revision];
+  assert.equal((await f.call(request, 'trusted-call')).operation, 'change_replay');
+  await assert.rejects(f.call({ ...request, reason: 'different' }, 'trusted-call'), /request_conflict/);
+  assert.deepEqual([cancels, f.flows.get(flow).revision], before);
+  const pending = await detail();
+  assert.equal(pending.goal, p.goal);
+  const [record] = pending.changeHistory;
+  assert.match(record.requestRef, /^[a-f0-9]{64}$/);
+  assert.deepEqual(record, { fromRevision: 1, toRevision: 2, requestedAt: 1000, status: 'requested',
+    requestRef: record.requestRef, reason: 'private rationale' });
+  await assert.rejects(f.call({ action: 'delegate', flow, instruction: 'too early' }), /not_ready/);
+  hidden(await f.call({ action: 'active' })); hidden(await f.call({ action: 'status' }));
+  now = 1600; Object.assign(task, { status: 'succeeded', endedAt: 1500, terminalSummary: 'OLD' });
+  const effective = await detail();
+  assert.equal(effective.goal, request.goal);
+  assert.deepEqual(effective.changeHistory, [{ ...record, status: 'effective', resolvedAt: now }]);
+  hidden(await f.call({ action: 'change', flow, goal: 'Final goal', criteria: 'Final criteria' }));
+  await f.restart(); hidden(await f.call(request, 'trusted-call'));
+  const final = await detail();
+  assert.equal(final.scopeRevision, 3); assert.equal(final.goal, 'Final goal');
+  assert.equal(final.changeHistory.length, 2); assert.equal(final.changeHistory[1].status, 'effective');
+  assert.equal(final.changeHistory[1].reason, undefined); assert.equal(final.attempts.length, 1);
+  assert.equal(final.attempts[0].nativeStatus, 'succeeded'); assert.equal(final.deadlineAt, p.deadlineAt);
+  const human = { ...f.context };
+  Object.assign(f.context, { runId: 'background', trigger: 'heartbeat', senderId: undefined, requesterSenderId: undefined,
+    inputProvenance: { kind: 'internal_system', sourceTool: 'background-task' } });
+  await f.runtime.beforeAgentRun({}, f.context);
+  hidden(await detail());
+  await assert.rejects(f.call(request), /human_control_required/);
+  Object.assign(f.context, human, { inputProvenance: undefined });
+  hidden(await f.call({ action: 'delegate', flow, instruction: 'Do final work' }));
+  hidden(await f.call({ action: 'stop', flow }));
+  f.flows.clear(); await f.restart();
+  await assert.rejects(detail(), /unavailable/);
+  const saved = await f.call({ action: 'read_summary', flow });
+  assert.equal(saved.summary.goal, 'Final goal'); hidden(saved);
+});
+
+test('change history distinguishes superseded and stopped requests after late success', async () => {
+  const f = fixture(); f.tasks.runs.bindSession = () => ({ cancel: async () => ({ cancelled: false }) });
+  await f.restart(); const p = await f.prepare(), flow = p.flowId;
+  const task = await f.accept(p, { status: 'running', endedAt: undefined });
+  for (const goal of ['First', 'Second']) await f.call({ action: 'change', flow, goal, criteria: goal, reason: goal });
+  await f.call({ action: 'stop', flow }); await f.restart();
+  Object.assign(task, { status: 'succeeded', endedAt: 1200, terminalSummary: 'Old work' });
+  const detail = await f.call({ action: 'status', flow });
+  assert.deepEqual(detail.changeHistory.map(r => [r.fromRevision, r.toRevision, r.status, r.reason]),
+    [[1, 2, 'superseded', 'First'], [2, 3, 'stopped', 'Second']]);
+  assert.equal(detail.phase, 'stopped'); assert.equal(detail.goal, p.goal); assert.equal(detail.pendingChange, null);
+  assert.equal(detail.attempts.length, 1); assert.equal(f.native.size, 1); assert.equal((await f.spawn(p)).gate.block, true);
+});
+
+test('change history records withdrawal when stop first observes the old run has settled', async () => {
+  const f = fixture(); f.tasks.runs.bindSession = () => ({ cancel: async () => ({ cancelled: false }) });
+  await f.restart(); const p = await f.prepare(), flow = p.flowId;
+  const task = await f.accept(p, { status: 'running', endedAt: undefined });
+  await f.call({ action: 'change', flow, goal: 'Withdrawn', criteria: 'Unused' });
+  Object.assign(task, { status: 'succeeded', endedAt: 1200 });
+  await f.call({ action: 'stop', flow });
+  const detail = await f.call({ action: 'status', flow });
+  assert.equal(detail.changeHistory[0].status, 'stopped');
+  assert.equal(detail.goal, p.goal); assert.equal(detail.phase, 'stopped');
+  assert.equal(detail.attempts[0].nativeStatus, 'succeeded');
+});
+
+test('change history and intent share one revision fence, including denial, failed writes and races', async () => {
+  const f = fixture(); await f.restart(); const { flowId: flow } = await f.prepare();
+  const binding = f.tasks.async.managedFlows.bindSession(), save = binding.setWaiting;
+  const request = { action: 'change', flow, goal: 'Grant', criteria: 'Eligible', reason: 'Grant', scopeRevision: 1 };
+  const before = structuredClone(f.flows.get(flow));
+  for (const reason of [' ', 1, 'x'.repeat(513)]) await assert.rejects(f.call({ ...request, reason }), /invalid_reason/);
+  await f.call({ action: 'status', flow, reason: 'ignored' });
+  f.setMember(false); await assert.rejects(f.call(request), /authority_unavailable/); f.setMember(true);
+  binding.setWaiting = async () => { throw Error('failed write'); };
+  await assert.rejects(f.call(request), /failed write/);
+  assert.deepEqual(f.flows.get(flow), before);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  binding.setWaiting = async args => {
+    if (args.stateJson.pendingChange?.goal === 'Grant') { entered.resolve(); await release.promise; }
+    return save(args);
+  };
+  const loser = f.call(request); await entered.promise;
+  try { await f.call({ ...request, goal: 'Won', reason: 'Winner' }); } finally { release.resolve(); }
+  await assert.rejects(loser, /revision_conflict/);
+  await assert.rejects(f.call(request), /revision_conflict/);
+  const detail = await f.call({ action: 'status', flow });
+  assert.deepEqual(detail.changeHistory.map(r => r.reason), ['Winner']);
+  assert.equal(detail.scopeRevision, 2); assert.equal(detail.goal, 'Won'); assert.equal(f.native.size, 0);
+  f.setMember(false); await assert.rejects(f.call({ action: 'status', flow }), /authority_unavailable/);
+});
+
+test('change history trims oldest entries and never fabricates reasons for legacy pending changes', async () => {
+  const f = fixture(); await f.restart();
+  const { flowId: flow } = await f.call({ action: 'begin', goal: 'Original', criteria: 'Initial', runtime: 'subagent' });
+  const state = f.flows.get(flow).stateJson;
+  Object.assign(state, { scopeRevision: 2, pendingChange: { goal: 'Legacy', criteria: 'Legacy' },
+    stopRequested: { at: 900, reason: 'change' }, phase: 'cancellation_pending' });
+  const legacy = await f.call({ action: 'status', flow });
+  assert.equal(legacy.goal, 'Legacy'); assert.equal(legacy.changeHistory, undefined);
+  for (let i = 0; i < 18; i++) await f.call({ action: 'change', flow, goal: 'Goal ' + i, criteria: 'Current', reason: 'x'.repeat(512) });
+  const detail = await f.call({ action: 'status', flow });
+  assert.equal(detail.changeHistoryTrimmed, 2); assert.equal(detail.changeHistory.length, 16);
+  assert.equal(detail.changeHistory[0].fromRevision, 4); assert.equal(detail.changeHistory.at(-1).toRevision, 20);
+  assert.equal(detail.attempts.length, 0);
 });
 
 test('stop between native admission and receipt retains intent and cancels the accepted work', async () => {

@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R05 / #534 · December 24, 2026 (PST) · Codex. Scoped goal change history passed synthetic restart, cancellation, replay and access checks. Native CI pending. / 目标变更原因仅在授权详情展示。合成重启、取消、重放和访问检查通过，待原生 CI。
+
 R06 / #535 · December 24, 2026 (PST) · Codex. Read-only acceptance round tracing passed signed synthetic checks. CI pending. / 按验收轮次只读反查执行已通过合成签名测试，待 CI。
 
 A07 / #529 · December 24, 2026 (PST) · Codex. Optional REST object and array leaf selection passed synthetic and legacy checks. Native CI pending. / REST 对象和数组可按配置选择叶子字段，合成与旧版兼容验证通过，待原生 CI。
