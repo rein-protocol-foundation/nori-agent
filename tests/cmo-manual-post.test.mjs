@@ -358,3 +358,90 @@ test('a newly restricted name blocks an old reviewed card without changing its h
   assert.equal(act('get_draft', { draftId: edition.id }).version, edition.version);
   assert.match(delegateText({ ...act('delegation_result', { runId: 'fixture' }), status: 'completed' }), /营销规范已更新/);
 });
+
+function revise(act, draft, changes) {
+  return act('update_draft', { draftId: draft.id, expectedVersion: draft.version, reason: 'edit', ...changes }, worker);
+}
+
+const reply = { ...post, kind: 'manual_reply', sourceUrl: 'https://x.com/example/status/123' };
+
+test('a notes-only re-review keeps one reply card and records the current edition on its original thread', async t => {
+  const { act, cards, calls, inbound } = fixture(t);
+  const first = review(act, act('create_draft', reply, worker));
+  await cards().deliver();
+  const edit = revise(act, first, { notes: 'Additional internal context' });
+  assert.match((await inbound(url)).text, /未能登记/);
+  const current = review(act, edit);
+  await Promise.all([cards().deliver(), cards().deliver()]);
+  assert.equal(calls.length, 1);
+  for (let i = 0; i < 2; i++) assert.match((await inbound(url)).text, /已发布/);
+  const events = act('status').audit.filter(a => a.action === 'manual_publish');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].version, current.version);
+});
+
+test('unconfirmed cards survive identical re-review without blocking fresh work', async t => {
+  const { act, cards, calls, deps } = fixture(t);
+  const first = review(act, act('create_draft', reply, worker));
+  const send = deps.fetchImpl;
+  deps.fetchImpl = async () => { throw Error('lost receipt'); };
+  await assert.rejects(cards().deliver(), /lost receipt/);
+  deps.fetchImpl = send;
+  review(act, revise(act, first, { notes: 'Updated context' }));
+  review(act, act('create_draft', { ...reply, body: 'Fresh work' }, worker));
+  await cards().deliver();
+  assert.deepEqual(calls.map(([, card]) => card.blocks[1].text.text), ['Fresh work']);
+});
+
+test('originals reuse confirmed cards but changes to visible instructions require a new thread', async t => {
+  const { act, cards, direct, calls, inbound, deps } = fixture(t);
+  const first = direct(act('create_draft', post, worker));
+  await cards().deliver();
+  const same = direct(revise(act, first, { notes: 'Additional internal context' }));
+  assert.equal(same.manualCard, 'sent');
+  await cards().deliver();
+  assert.equal(calls.length, 1);
+  const changed = direct(revise(act, same, { scheduledAt: '2026-12-08T17:00:00.000Z' }));
+  assert.equal(changed.manualCard, 'queued');
+  assert.match((await inbound(url)).text, /未能登记/);
+  deps.fetchImpl = async () => Response.json({ ok: true, channel: scope.channelId, ts: '123.789' });
+  await cards().deliver();
+  assert.match((await inbound(url, undefined, '123.789')).text, /已发布/);
+});
+
+test('re-review during a pending Slack call reuses its eventual receipt', async t => {
+  const { act, cards, inbound, deps } = fixture(t);
+  const first = review(act, act('create_draft', reply, worker));
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  let attempts = 0;
+  deps.fetchImpl = async () => {
+    assert.equal(++attempts, 1);
+    started.resolve();
+    return response.promise;
+  };
+  const delivery = cards().deliver();
+  await started.promise;
+  review(act, revise(act, first, { notes: 'New evidence' }));
+  await cards().deliver();
+  response.resolve(Response.json({ ok: true, channel: scope.channelId, ts: '123.456' }));
+  await delivery;
+  await cards().deliver();
+  assert.match((await inbound(url)).text, /已发布/);
+  assert.equal(attempts, 1);
+});
+
+test('new target, restored target and changed copy each need their own reviewed reply card', async t => {
+  const { act, cards, inbound, deps } = fixture(t);
+  let sent = 0;
+  deps.fetchImpl = async () => Response.json({ ok: true, channel: scope.channelId, ts: '123.' + ++sent });
+  let draft = review(act, act('create_draft', reply, worker));
+  await cards().deliver();
+  for (const changes of [{ sourceUrl: 'https://x.com/example/status/456' }, { sourceUrl: reply.sourceUrl }, { body: 'Revised copy' }]) {
+    draft = review(act, revise(act, draft, changes));
+    assert.match((await inbound(url, undefined, '123.' + sent)).text, /未能登记/);
+    await cards().deliver();
+  }
+  assert.equal(sent, 4);
+  assert.match((await inbound(url, undefined, '123.4')).text, /已发布/);
+});
