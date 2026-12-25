@@ -16,79 +16,117 @@ const nativeNames = [
     "create_field",
   ].map((s) => "feishu_bitable_" + s),
 ];
+// Only expose fields for the advertised operation. Keep nested application data
+// (record fields, cell values, task patches, etc.) under the caller's control.
+const page = ["page_size", "page_token"];
+const userId = ["user_id_type"];
+const recordWrite = [...userId, "client_token"];
+const eventFields = [
+  "summary", "description", "need_notification", "start_time", "end_time",
+  "vchat", "visibility", "attendee_ability", "free_busy_status", "location",
+  "color", "reminders", "recurrence", "schemas", "attachments", "event_check_in",
+  "source", "description_rich",
+];
 const operations = {
   base: {
-    create: ["POST", "/bitable/v1/apps", "{name,folder_token?}"],
-    tables: ["GET", "/bitable/v1/apps/:base/tables"],
-    create_table: [
-      "POST",
-      "/bitable/v1/apps/:base/tables",
-      "{table:{name,fields?}}",
-    ],
-    fields: ["GET", "/bitable/v1/apps/:base/tables/:table/fields"],
-    create_field: [
-      "POST",
-      "/bitable/v1/apps/:base/tables/:table/fields",
-      "{field_name,type,property?}",
-    ],
-    records: ["GET", "/bitable/v1/apps/:base/tables/:table/records"],
-    get: ["GET", "/bitable/v1/apps/:base/tables/:table/records/:record"],
-    insert: [
-      "POST",
-      "/bitable/v1/apps/:base/tables/:table/records",
-      "{fields}",
-    ],
-    update: [
-      "PUT",
-      "/bitable/v1/apps/:base/tables/:table/records/:record",
-      "{fields}",
-    ],
+    create: {
+      method: "POST", path: "/bitable/v1/apps",
+      body: ["name", "folder_token", "time_zone"], example: "{name,folder_token?}",
+    },
+    tables: { method: "GET", path: "/bitable/v1/apps/:base/tables", query: page },
+    create_table: {
+      method: "POST", path: "/bitable/v1/apps/:base/tables",
+      body: ["table"], example: "{table:{name,fields?}}",
+    },
+    fields: {
+      method: "GET", path: "/bitable/v1/apps/:base/tables/:table/fields",
+      query: [...page, "view_id", "text_field_as_array"],
+    },
+    create_field: {
+      method: "POST", path: "/bitable/v1/apps/:base/tables/:table/fields",
+      query: ["client_token"],
+      body: ["field_name", "type", "property", "description", "ui_type", "is_hidden"],
+      example: "{field_name,type,property?}",
+    },
+    records: {
+      method: "GET", path: "/bitable/v1/apps/:base/tables/:table/records",
+      query: [...page, ...userId, "view_id", "filter", "sort", "field_names",
+        "text_field_as_array", "display_formula_ref", "automatic_fields"],
+    },
+    get: {
+      method: "GET", path: "/bitable/v1/apps/:base/tables/:table/records/:record",
+      query: [...userId, "text_field_as_array", "display_formula_ref", "with_shared_url", "automatic_fields"],
+    },
+    insert: {
+      method: "POST", path: "/bitable/v1/apps/:base/tables/:table/records",
+      query: recordWrite, body: ["fields"],
+    },
+    update: {
+      method: "PUT", path: "/bitable/v1/apps/:base/tables/:table/records/:record",
+      query: recordWrite, body: ["fields"],
+    },
   },
   sheets: {
-    create: ["POST", "/sheets/v3/spreadsheets", "{title,folder_token?}"],
-    tabs: ["GET", "/sheets/v3/spreadsheets/:spreadsheet/sheets/query"],
-    read: ["GET", "/sheets/v2/spreadsheets/:spreadsheet/values/:range"],
-    write: [
-      "PUT",
-      "/sheets/v2/spreadsheets/:spreadsheet/values",
-      "{valueRange:{range,values}}",
-    ],
+    create: {
+      method: "POST", path: "/sheets/v3/spreadsheets",
+      body: ["title", "folder_token", "without_mount"], example: "{title,folder_token?}",
+    },
+    tabs: { method: "GET", path: "/sheets/v3/spreadsheets/:spreadsheet/sheets/query" },
+    read: {
+      method: "GET", path: "/sheets/v2/spreadsheets/:spreadsheet/values/:range",
+      query: ["valueRenderOption", "dateTimeRenderOption", ...userId],
+    },
+    write: {
+      method: "PUT", path: "/sheets/v2/spreadsheets/:spreadsheet/values",
+      body: ["valueRange"], example: "{valueRange:{range,values}}",
+    },
   },
   calendar: {
-    calendars: ["GET", "/calendar/v4/calendars"],
-    events: ["GET", "/calendar/v4/calendars/:calendar/events"],
-    create: [
-      "POST",
-      "/calendar/v4/calendars/:calendar/events",
-      "{summary,start_time:{timestamp},end_time:{timestamp}}",
-    ],
-    update: [
-      "PATCH",
-      "/calendar/v4/calendars/:calendar/events/:event",
-      "event fields",
-    ],
-    availability: [
-      "POST",
-      "/calendar/v4/freebusy/list",
-      "{time_min,time_max,user_id}",
-    ],
+    calendars: { method: "GET", path: "/calendar/v4/calendars", query: [...page, "sync_token"] },
+    events: {
+      method: "GET", path: "/calendar/v4/calendars/:calendar/events",
+      query: [...page, ...userId, "anchor_time", "sync_token", "start_time", "end_time"],
+    },
+    create: {
+      method: "POST", path: "/calendar/v4/calendars/:calendar/events",
+      query: [...userId, "idempotency_key"], body: eventFields,
+      example: "{summary,start_time:{timestamp},end_time:{timestamp}}",
+    },
+    update: {
+      method: "PATCH", path: "/calendar/v4/calendars/:calendar/events/:event",
+      query: userId, body: eventFields,
+    },
+    availability: {
+      method: "POST", path: "/calendar/v4/freebusy/list", query: userId,
+      body: ["time_min", "time_max", "user_id", "room_id", "include_external_calendar", "only_busy", "need_rsvp_status"],
+    },
   },
   tasks: {
-    lists: ["GET", "/task/v2/tasklists"],
-    list_tasks: ["GET", "/task/v2/tasklists/:list/tasks"],
-    get: ["GET", "/task/v2/tasks/:task"],
-    create_list: ["POST", "/task/v2/tasklists", "{name}"],
-    update_list: [
-      "PATCH",
-      "/task/v2/tasklists/:list",
-      "{tasklist,update_fields}",
-    ],
-    create: [
-      "POST",
-      "/task/v2/tasks",
-      "{summary,description?,tasklists?:[{tasklist_guid}]}",
-    ],
-    update: ["PATCH", "/task/v2/tasks/:task", "{task,update_fields}"],
+    lists: { method: "GET", path: "/task/v2/tasklists", query: [...page, ...userId] },
+    list_tasks: {
+      method: "GET", path: "/task/v2/tasklists/:list/tasks",
+      query: [...page, ...userId, "completed", "created_from", "created_to"],
+    },
+    get: { method: "GET", path: "/task/v2/tasks/:task", query: userId },
+    create_list: {
+      method: "POST", path: "/task/v2/tasklists", query: userId,
+      body: ["name", "members", "archive_tasklist"],
+    },
+    update_list: {
+      method: "PATCH", path: "/task/v2/tasklists/:list", query: userId,
+      body: ["tasklist", "update_fields", "origin_owner_to_role"],
+    },
+    create: {
+      method: "POST", path: "/task/v2/tasks", query: userId,
+      body: ["summary", "description", "due", "origin", "extra", "completed_at", "members",
+        "repeat_rule", "custom_complete", "tasklists", "client_token", "start", "reminders",
+        "mode", "is_milestone", "custom_fields", "docx_source", "positive_reminders"],
+      example: "{summary,description?,tasklists?:[{tasklist_guid}]}",
+    },
+    update: {
+      method: "PATCH", path: "/task/v2/tasks/:task", query: userId,
+      body: ["task", "update_fields"],
+    },
   },
 };
 export const toolNames = [
@@ -143,7 +181,7 @@ async function fetchJson(path, method, body, token, signal) {
       "Content-Type": "application/json",
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+    body,
   });
   const json = await response.json();
   return response.ok && json?.code === 0 ? json : null;
@@ -183,6 +221,66 @@ export function route(spec, params = {}) {
     return encodeURIComponent(val);
   });
 }
+
+function plainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function requestFields(kind, value, allowed) {
+  if (value === undefined) return undefined;
+  if (!allowed || !plainObject(value)) throw Error("Invalid Lark " + kind);
+  const entries = Object.entries(value);
+  for (const [key, field] of entries) {
+    if (!allowed.includes(key) || (kind === "query" && typeof field !== "string"))
+      throw Error("Invalid Lark " + kind);
+  }
+  return Object.fromEntries(entries);
+}
+
+function requestBody(value, allowed) {
+  try {
+    return JSON.stringify(requestFields("body", value, allowed));
+  } catch {
+    // A serialization failure can include arbitrary field names or values.
+    throw Error("Invalid Lark body");
+  }
+}
+
+function describeAction([action, { method, path, query, body, example }]) {
+  return [
+    action, method, path,
+    query && "query keys " + query.join(","),
+    body && "body keys " + body.join(","),
+    example,
+  ].filter(Boolean).join(" ");
+}
+
+const isLark = name => typeof name === "string" &&
+  (name.startsWith("feishu_") || name.startsWith("nori_lark_"));
+
+// Check every possible selector before trusting one. Tool Search also merges
+// flattened and dotted arguments, so reject ambiguous envelopes for Lark only.
+function larkCall({ toolName, params }) {
+  if (toolName !== "tool_call" && toolName !== "dispatch_action")
+    return isLark(toolName) ? { args: params } : null;
+  if (!params) return null;
+  const selectors = ["id", "toolId", "name"].filter(key => Object.hasOwn(params, key));
+  if (!selectors.some(key => typeof params[key] === "string" &&
+    isLark(params[key].trim().split(":").pop()))) return null;
+  const slots = ["args", "input"].filter(key => Object.hasOwn(params, key));
+  const args = slots.length ? params[slots[0]] : {};
+  if (
+    !plainObject(params) ||
+    selectors.length !== 1 ||
+    slots.length > 1 ||
+    Object.keys(params).length !== 1 + slots.length ||
+    !plainObject(args)
+  ) return { invalid: true };
+  return { args };
+}
+
 export default {
   id: "rein-lark-workspace",
   name: "Internal Lark workspace tools",
@@ -191,16 +289,11 @@ export default {
     api.on(
       "before_tool_call",
       (event, ctx) => {
-        const compact = event.toolName === "tool_call" || event.toolName === "dispatch_action";
-        const name = compact
-          ? String(event.params?.id ?? "")
-              .split(":")
-              .pop()
-          : event.toolName;
-        if (!name?.startsWith("feishu_") && !toolNames.includes(name)) return;
+        const call = larkCall(event);
+        if (!call) return;
         const req = ctx.requester;
-        const args = compact ? event.params?.args : event.params;
         if (
+          call.invalid ||
           !admittedAccount(
             current,
             ctx.agentId,
@@ -209,7 +302,7 @@ export default {
             req?.senderId,
             ctx.sessionKey,
           ) ||
-          (args?.accountId && args.accountId !== internal)
+          (call.args?.accountId !== undefined && call.args.accountId !== internal)
         )
           return {
             block: true,
@@ -246,9 +339,7 @@ export default {
               family +
               ". Path variables go in params. Query string values go in query. JSON request fields go in body. " +
               Object.entries(actions)
-                .map(
-                  ([k, [m, p, b]]) => k + " " + m + " " + p + " " + (b ?? ""),
-                )
+                .map(describeAction)
                 .join("; "),
             parameters: {
               type: "object",
@@ -269,10 +360,11 @@ export default {
             },
             async execute(_id, args, signal) {
               const action = args.action;
-              if (!Object.hasOwn(actions, action)) throw Error("Unauthorized action");
-              const [method, pattern] = actions[action];
+              if (typeof action !== "string" || !Object.hasOwn(actions, action))
+                throw Error("Unauthorized action");
+              const operation = actions[action];
+              const { method, path: pattern } = operation;
               const path = route(pattern, args.params);
-              const query = new URLSearchParams(args.query);
               const timeout = AbortSignal.timeout(25000);
               const abort = signal ? AbortSignal.any([timeout, signal]) : timeout;
               // Bind primitive identities, even if the host mutates the context
@@ -292,6 +384,11 @@ export default {
               }
               const initial = activeAccount();
               if (!initial) throw Error(inactive);
+              // Snapshot both inputs before yielding to authentication.
+              const query = new URLSearchParams(
+                requestFields("query", args.query, operation.query ?? []),
+              );
+              const body = requestBody(args.body, operation.body);
               const secret = appSecret(initial);
               if (!secret) throw Error("Internal account secret unavailable");
               const stillAllowed = () => {
@@ -301,7 +398,7 @@ export default {
               const auth = await apiRequest(
                 "/auth/v3/tenant_access_token/internal",
                 "POST",
-                { app_id: appId, app_secret: secret },
+                JSON.stringify({ app_id: appId, app_secret: secret }),
                 undefined,
                 abort,
               );
@@ -313,7 +410,7 @@ export default {
               const result = await apiRequest(
                 path + (query.size ? "?" + query : ""),
                 method,
-                method === "GET" ? undefined : args.body,
+                body,
                 token,
                 abort,
               );
