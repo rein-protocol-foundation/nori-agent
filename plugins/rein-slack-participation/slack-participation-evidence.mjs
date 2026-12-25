@@ -28,7 +28,7 @@ function requirePrivate(path, directory = false) {
 }
 
 /** Optional private evidence ledger. No bodies, attachment metadata or profiles are stored. */
-export function openParticipationEvidence({ stateDir, readOnly = false } = {}) {
+export function openParticipationEvidence({ stateDir, readOnly = false, evidenceUnavailable } = {}) {
   if (!isAbsolute(stateDir ?? '')) fail();
   const directory = join(stateDir, 'rein-router-participation');
   if (!readOnly) mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -48,6 +48,11 @@ export function openParticipationEvidence({ stateDir, readOnly = false } = {}) {
     CREATE INDEX IF NOT EXISTS decisions_run ON decisions(json_extract(evidence, '$.workerRunId'))
       WHERE json_extract(evidence, '$.workerRunId') IS NOT NULL`);
   } catch (error) { db.close(); throw error; }
+  // The native Slack send hook lacks the run ID. Keep a weak reference to the source
+  // dispatcher only for newly inserted decisions. Never keep a turn alive for telemetry.
+  const pending = new Map();
+  const sourceKey = (hash, scope, message) => JSON.stringify([hash, scope, message]);
+  let closed = false;
   // The session is an additional scope check. A shared thread alone cannot identify a turn.
   function updateRun(policyHash, runId, sessionKey, accept) {
     if (!validRun(runId) || typeof sessionKey !== 'string') return;
@@ -79,15 +84,39 @@ export function openParticipationEvidence({ stateDir, readOnly = false } = {}) {
       const scopes = policy.channels.filter(scope => scope.accountId === ctx.accountId &&
         scope.agentId === event.usageState.agentId && targetsChannel(ctx.conversationId, scope.channelId));
       if (scopes.length !== 1) return;
+      const scopeKey = participationScopeKey(scopes[0]);
+      const key = sourceKey(policyHash, scopeKey, ctx.messageId);
+      const source = pending.get(key);
       requirePrivate(directory, true);
       requirePrivate(path);
-      db.prepare(`UPDATE decisions SET evidence=json_set(evidence, '$.actualModel', ?, '$.workerRunId', ?)
+      const result = db.prepare(`UPDATE decisions SET evidence=json_set(evidence,
+          '$.actualModel', ?, '$.workerRunId', ?, '$.workerAgentId', ?)
         WHERE policy_hash=? AND scope=? AND message_id=? AND json_extract(evidence, '$.senderId')=?
           AND json_extract(evidence, '$.route')='existing-router'
           AND json_extract(evidence, '$.workerSessionDigest')=?
-          AND (json_extract(evidence, '$.workerRunId') IS NULL OR json_extract(evidence, '$.workerRunId')=?)`)
-        .run(model, event.runId, policyHash, participationScopeKey(scopes[0]), ctx.messageId,
-          ctx.senderId, sessionDigest(event.sessionKey), event.runId);
+          AND ((id=? AND json_extract(evidence, '$.workerRunId') IS NULL) OR json_extract(evidence, '$.workerRunId')=?)
+          AND (json_extract(evidence, '$.actualModel') IS NULL OR json_extract(evidence, '$.actualModel')=?)`)
+        .run(model, event.runId, scopes[0].agentId, policyHash, scopeKey, ctx.messageId,
+          ctx.senderId, sessionDigest(event.sessionKey), source?.id ?? null, event.runId, model);
+      if (!result.changes || !source) return;
+      pending.delete(key);
+      const dispatcher = source.dispatcher?.deref();
+      if (!dispatcher || event.payload?.isError) return;
+      // This hook runs inside delivery. Awaiting idle here would deadlock the dispatcher.
+      // Counts cover the whole dispatcher. Only a single, clean visible final is conclusive.
+      const { runId, sessionKey } = event;
+      void dispatcher.waitForIdle().then(receipt => {
+        const final = receipt?.counts?.final;
+        if (closed || receipt?.anyVisibleDelivered !== true || receipt.hasPendingDelivery ||
+            final?.delivered !== 1 || final.deliveredNotVisible !== 0 || final.cancelled !== 0 ||
+            final.failedBeforeSend !== 0 || final.failedAfterSend !== 0) return;
+        updateRun(policyHash, runId, sessionKey, record => {
+          if (record.id !== source.id || record.actualModel !== model) return false;
+          record.finalDelivery = 'slack-visible';
+          if (record.delivery === 'unobserved') record.delivery = 'slack-visible';
+          return true;
+        });
+      }).catch(() => { if (!closed) evidenceUnavailable?.(); });
     },
     observeWorker(event, ctx, policyHash) {
       if (ctx?.channel !== 'slack' || (ctx.runId && ctx.runId !== event.runId)) return;
@@ -127,7 +156,7 @@ export function openParticipationEvidence({ stateDir, readOnly = false } = {}) {
         return true;
       });
     },
-    record({ scope, messageId, senderId, at, observation, dutyProbability, helpfulnessProbability, delivery, runId, sessionKey }, policy) {
+    record({ scope, messageId, senderId, at, observation, dutyProbability, helpfulnessProbability, delivery, runId, sessionKey, threadId }, policy, dispatcher) {
       const normalized = validateParticipationPolicy(policy);
       const scopeKey = participationScopeKey(scope);
       if (!normalized.enabled || !normalized.recordEvidence ||
@@ -144,6 +173,7 @@ export function openParticipationEvidence({ stateDir, readOnly = false } = {}) {
       // A matching event after a restart cannot replace the original recorded decision.
       const record = {
         id: randomUUID(), observedAt: at, messageId, senderId, version: normalized.version, rubricVersion: PARTICIPATION_RUBRIC_VERSION,
+        ...(isSlackMessageId(threadId) ? { threadId } : {}),
         trigger: 'passive', duty: observation.duty, helpfulness: observation.helpfulness,
         route: observation.route, reason: observation.reason, failure: observation.failure,
         classifierCalls: observation.classifierCalls, elapsedMs: observation.elapsedMs,
@@ -156,12 +186,18 @@ export function openParticipationEvidence({ stateDir, readOnly = false } = {}) {
       };
       requirePrivate(directory, true);
       requirePrivate(path);
+      const hash = participationPolicyDigest(normalized);
       const result = db.prepare(`INSERT INTO decisions
         SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM decisions) < 10000
         ON CONFLICT (policy_hash, scope, message_id) DO NOTHING`)
-        .run(record.id, participationPolicyDigest(normalized), scopeKey, messageId, at, JSON.stringify(record));
+        .run(record.id, hash, scopeKey, messageId, at, JSON.stringify(record));
       if (!result.changes && !db.prepare('SELECT 1 FROM decisions WHERE policy_hash=? AND scope=? AND message_id=?')
-        .get(participationPolicyDigest(normalized), scopeKey, messageId)) fail();
+        .get(hash, scopeKey, messageId)) fail();
+      if (result.changes && record.workerSessionDigest) {
+        if (pending.size >= 1024) pending.delete(pending.keys().next().value);
+        pending.set(sourceKey(hash, scopeKey, messageId), { id: record.id,
+          dispatcher: dispatcher?.supportsSettledReceipt === true ? new WeakRef(dispatcher) : undefined });
+      }
     },
     readDecision({ policy, scope, decisionId }) {
       const scopeKey = participationScopeKey(scope);
@@ -181,6 +217,6 @@ export function openParticipationEvidence({ stateDir, readOnly = false } = {}) {
       return db.prepare('SELECT evidence FROM decisions WHERE policy_hash=? AND scope=? ORDER BY observed_at, id')
         .all(participationPolicyDigest(normalized), scopeKey).map(row => JSON.parse(row.evidence));
     },
-    close: () => db.close(),
+    close() { closed = true; pending.clear(); db.close(); },
   };
 }
