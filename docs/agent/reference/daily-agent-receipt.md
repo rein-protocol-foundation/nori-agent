@@ -25,6 +25,11 @@ capture began and a partial first day are identified on the receipt.
 Each rewrite, second review, Gemini visual check and sandbox Responses
 request is observed separately. The host reads the upstream stream before
 forwarding it. Matching provider response IDs join gateway and ACP evidence.
+The collector checks the preceding 120 seconds of sandbox dispatches against
+the current ACP export before selecting the day. This covers the sandbox
+deadline across midnight. A matching immutable native record keeps its original
+timestamp when its counters agree. Otherwise new sandbox rows use dispatch time.
+Conflicting accounting blocks refresh.
 Independent attempts without IDs retain their dispatch UUID. Complete rows
 use existing Magpie pricing. HTTP responses missing counters still count as
 attempts. A known inclusive input without a cache split contributes to tokens

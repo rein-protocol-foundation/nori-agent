@@ -1,8 +1,8 @@
 # Acceptance evidence
 
-SA-OBS-02 / #68 · December 24, 2026 PST · Codex. Seven synthetic cases in [CMO direct usage](../../../tests/cmo-direct-usage.test.mjs) passed. Two independent Qwen calls contributed 28 tokens including 12 cached. The repeated refresh skipped both. A 429 and timeout stayed distinguishable. Checked fragmented sandbox responses, gateway and both ACP identities, conflicts, Codex generation and rejected visual review, an older bridge, Gemini, a 25-hour day and authorization boundaries. A full live day remains pending.
+SA-OBS-02 / #68 · December 24, 2026 PST · Codex. Ten synthetic cases in [CMO direct usage](../../../tests/cmo-direct-usage.test.mjs) passed. Two independent Qwen calls contributed 28 tokens including 12 cached. The repeated refresh skipped both. A 429 and timeout stayed distinguishable. Checked fragmented sandbox responses, gateway and both ACP identities, conflicts, Codex generation and rejected visual review, an older bridge, Gemini, a 25-hour day and authorization boundaries. Reproduced both #552 findings before the fix. One dispatch and completion two seconds apart across midnight now contribute 14 tokens once across two days. Either import order preserves the original ledger day. A full live day remains pending.
 
-SA-OBS-02 / #68 · 2026-12-24 PST · Codex。七项合成测试通过。两次独立 Qwen 请求共 28 tokens，其中缓存 12，重复刷新跳过两条。验证了限流与超时、沙箱流、网关及两套 ACP 去重、冲突保护、制图及拒审、旧版图片桥、Gemini、25 小时自然日及授权边界。仍待完整自然日真实核对。
+SA-OBS-02 / #68 · 2026-12-24 PST · Codex。十项合成测试通过。修复前复现 #552 两处问题。跨午夜相隔两秒的发起和完成记录在两天中合计只计 14 tokens。两种入账顺序均保留原账本日期。两次独立 Qwen 请求共 28 tokens，其中缓存 12，重复刷新跳过两条。验证了限流与超时、沙箱流、网关及两套 ACP 去重、冲突保护、制图及拒审、旧版图片桥、Gemini、25 小时自然日及授权边界。仍待完整自然日真实核对。
 
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. In a fresh Slack thread two single-attempt workers shared one confirmed answer, with no progress messages. The answer imported an unrelated premise already present in the assignments. Synthetic checks cover pre-admission prompt assembly, missing native question metadata, mixed traces, senders, sessions and internal provenance. Pending a new deployed probe.
 

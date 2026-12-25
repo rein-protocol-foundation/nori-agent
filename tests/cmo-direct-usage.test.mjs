@@ -209,3 +209,59 @@ test('sandbox failure preserves the native failure result without passing the us
   assert.deepEqual(payload, { action: 'acp', task: 'test', files: [] });
   assert.match(JSON.stringify(result.details), /failed/);
 });
+
+function addAcpExport(root, config, row, interval) {
+  const path = join(root, 'acp.json');
+  writeFileSync(path, JSON.stringify({ schemaVersion: 1, sourceId: 'acp', exportedAt: bounds.start,
+    interval, coverage: { complete: true }, rows: [{ ...row, agent: 'acp' }] }), { mode: 0o600 });
+  config.imports = [{ id: 'acp', path, expectedUid: process.getuid(), maxAgeHours: 1 }];
+}
+
+test('dispatch and ACP completion one second either side of midnight count once across separate daily exports', async t => {
+  const { dbPath, collect, root, config, fetchImpl, receipt } = fixture(t);
+  const next = calendarDayBounds({ date: '2026-11-02' });
+  const midnight = Date.parse(bounds.end);
+  beginUsage(dbPath, 'sandbox', 'openai', 'gpt-6.2-astra', midnight - 1000)(200, { id: 'across', usage });
+  const [row] = (await collect()).rows;
+  assert.equal((await receipt()).totals.totalTokens, 14);
+  addAcpExport(root, config, { ...row, t: new Date(midnight + 1000).toISOString() }, next);
+  assert.deepEqual((await collect({ bounds: next })).rows, []);
+  const second = await collectMagpieUsage({ date: next.date, sourcesConfig: config, fetchImpl });
+  assert.equal(second.totals.requests, 0);
+  assert.equal(second.totals.totalTokens, 0);
+  assert.equal((await refreshNoriUsage({ bounds: next, config, fetchImpl })).refresh.accepted, 0);
+});
+
+test('a late ACP export cannot move an immutable CMO dispatch timestamp or hide conflicting counters', async t => {
+  const { dbPath, root, config, fetchImpl, receipt } = fixture(t);
+  beginUsage(dbPath, 'sandbox', 'openai', 'gpt-6.2-astra', start)(200, { id: 'late', usage });
+  const refresh = () => refreshNoriUsage({ bounds, config, fetchImpl });
+  const [row] = (await refresh()).rows;
+  const acp = { ...row, t: new Date(start + 30000).toISOString() };
+  addAcpExport(root, config, acp, bounds);
+  const again = await refresh();
+  assert.equal(again.rows[0].t, bounds.start);
+  assert.equal(again.refresh.skipped, 1);
+  assert.equal((await receipt()).totals.totalTokens, 14);
+  addAcpExport(root, config, { ...acp, out: 9 }, bounds);
+  await assert.rejects(refresh(), /Incomplete owned usage coverage/);
+});
+
+test('an ACP completion already recorded after midnight keeps its original day when CMO is enabled', async t => {
+  const { dbPath, collect, root, config, fetchImpl } = fixture(t);
+  const next = calendarDayBounds({ date: '2026-11-02' });
+  const midnight = Date.parse(bounds.end);
+  beginUsage(dbPath, 'sandbox', 'openai', 'gpt-6.2-astra', midnight - 1000)(200, { id: 'existing', usage });
+  const [row] = (await collect()).rows;
+  const completion = new Date(midnight + 1000).toISOString();
+  addAcpExport(root, config, { ...row, t: completion }, next);
+  const first = await refreshNoriUsage({ bounds: next, config: { imports: config.imports }, fetchImpl });
+  assert.equal(first.refresh.accepted, 1);
+  const prior = await refreshNoriUsage({ bounds, config: { cmoUsage: config.cmoUsage }, fetchImpl });
+  assert.deepEqual(prior.rows, []);
+  assert.deepEqual(prior.coverage.native, { matched: 0, pending: 0 });
+  const again = await refreshNoriUsage({ bounds: next, config, fetchImpl });
+  assert.equal(again.rows[0].t, completion);
+  assert.equal(again.refresh.skipped, 1);
+  assert.equal((await collectMagpieUsage({ date: next.date, sourcesConfig: config, fetchImpl })).totals.totalTokens, 14);
+});

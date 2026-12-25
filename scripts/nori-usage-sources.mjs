@@ -10,6 +10,9 @@ import { open, readFile, readdir, realpath, stat, writeFile } from 'node:fs/prom
 import { resolve, join, relative, isAbsolute, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+// The sandbox relay has a 120 s deadline. An ACP completion can land in
+// the next day's export while the host dispatch belongs to the previous day.
+const SANDBOX_WINDOW = 120_000;
 const MAX_EVENT = 4 * 1024 * 1024, MAX_ROWS = 100_000, MAX_FILE = 64 * 1024 * 1024;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -123,19 +126,30 @@ function sameAccounting(expected, actual) {
   return Date.parse(expected.t) === Date.parse(actual.t) && expected.provider === actual.provider && expected.model === actual.model &&
     ['in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status'].every(key => whole(expected[key]) === whole(actual[key]));
 }
-async function applyNativeReported(rows, options) {
+async function applyNativeReported(rows, options, dispatches = new Map()) {
   if (!rows.length) return { matched: 0, pending: 0 };
   const owned = new Map(rows.map(row => [row.rid, row]));
+  const interval = validateBounds(options.bounds);
+  const bounds = dispatches.size ? {
+    start: new Date(interval.start - SANDBOX_WINDOW).toISOString(),
+    end: new Date(interval.end + SANDBOX_WINDOW).toISOString(),
+  } : options.bounds;
   let matched = 0; const seen = new Set();
-  for (const actual of await readNativeUsageRows({ ...options, via: 'reported' })) {
+  for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported' })) {
     const row = owned.get(actual.rid); if (!row) continue;
     if (seen.has(actual.rid)) throw new Error('Duplicate native reported usage identity');
     seen.add(actual.rid);
+    // Only a host-confirmed response ID may reconcile the dispatch and
+    // completion clocks. All counters, dimensions and status must still match.
+    const started = dispatches.get(row.rid);
+    const at = Date.parse(actual.t);
+    if (started !== undefined && at >= started && at <= started + SANDBOX_WINDOW) row.t = actual.t;
     if (!sameAccounting(row, actual)) throw new Error('Conflicting native reported usage identity');
     if (typeof actual.priced !== 'boolean' || typeof actual.cost !== 'number' || !Number.isFinite(actual.cost) || actual.cost < 0) throw new Error('Invalid native reported pricing');
-    row.priced = actual.priced; row.cost = actual.cost; matched++;
+    row.priced = actual.priced; row.cost = actual.cost;
+    if (at >= interval.start && at < interval.end) matched++;
   }
-  return { matched, pending: rows.length - matched };
+  return { matched, pending: rows.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end).length - matched };
 }
 
 function metadata(json, compressed, size, createdAt, sessionId, seq) {
@@ -436,7 +450,7 @@ async function collectImport(source, bounds, now, accept) {
 
 // A private, metadata-only sidecar. Never scan editorial history or infer usage
 // from drafts. The isolated ACP exporter runs this file standalone over stdin.
-async function collectCmo(source, bounds, accept, identities, gatewayIds, partialRequests) {
+async function collectCmo(source, bounds, { accept, identities, gatewayIds, partialRequests, dispatches }) {
   const entry = sourceEntry({ id: 'cmo-direct' }, 'cmo-direct');
   entry.gaps = [];
   const routes = {
@@ -456,7 +470,9 @@ async function collectCmo(source, bounds, accept, identities, gatewayIds, partia
     const first = db.prepare('SELECT MIN(started) AS t FROM direct_usage').get().t;
     entry.partialDay = first === null || first > bounds.start;
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
-      FROM direct_usage WHERE started >= ? AND started < ? ORDER BY started LIMIT ?`).all(bounds.start, bounds.end, MAX_ROWS + 1);
+      FROM direct_usage WHERE started >= ? AND started < ?
+      AND (started >= ? OR (operation='sandbox' AND responseHash IS NOT NULL))
+      ORDER BY started LIMIT ?`).all(bounds.start - SANDBOX_WINDOW, bounds.end, bounds.start, MAX_ROWS + 1);
     if (records.length > MAX_ROWS) throw Error();
     // Prefer complete evidence to an earlier fragment of the same response.
     const pending = new Map();
@@ -469,12 +485,14 @@ async function collectCmo(source, bounds, accept, identities, gatewayIds, partia
           [input, output, cached, reasoning, total].some(n => n !== null && (!Number.isSafeInteger(n) || n < 0)) ||
           (input !== null && (output === null || input + output !== total || cached > input || reasoning > output))) throw Error();
       const rid = 'nori-usage:' + (responseHash ?? hash('cmo:' + attempt));
+      if (started < bounds.start && !identities.has(rid)) continue;
       if (gatewayIds.has(rid)) { entry.excludedGateway++; continue; }
+      if (operation === 'sandbox' && responseHash && !dispatches.has(rid)) dispatches.set(rid, started);
 
       // CLI turn aggregates and SDK image operations have no reliable HTTP count or image price.
       if (operation.startsWith('codex-') || operation === 'gemini-image' ||
           input === null || cached === null || status === null) {
-        pending.set(rid, item);
+        if (started >= bounds.start) pending.set(rid, item);
         continue;
       }
       const usage = normalizeUsage({ input_tokens: input, output_tokens: output,
@@ -505,7 +523,7 @@ async function collectCmo(source, bounds, accept, identities, gatewayIds, partia
 }
 
 /** Collect sanitized inference rows; identity hashes stay local and never become report dimensions. */
-export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds = [], readNativePrices = true, now = new Date() } = {}) {
+export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds = [], readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Explicit Nori usage source configuration required');
   for (const key of ['profiles', 'codexRoots', 'imports']) if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].length > 32)) throw new Error('Invalid usage source configuration');
@@ -524,7 +542,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const fingerprint = JSON.stringify([row.provider, row.model, row.in, row.out, row.cache_read, row.cache_write, row.cache_write_1h, row.reasoning, row.status]);
     if (previous) {
       // The host records dispatch time. An ACP export can timestamp the same
-      // provider response at completion. Keep the original ledger timestamp.
+      // provider response at completion. Resolve the day after joining both.
       if (previous.fingerprint !== fingerprint || (entry.type !== 'cmo-direct' && previous.t !== row.t)) {
         conflicts++; issue(entry, 'Conflicting stable usage identity');
       } else entry.duplicates++;
@@ -535,24 +553,34 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
-  const partialRequests = [];
-  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, accept, identities, gatewayIds, partialRequests));
+  const partialRequests = [], dispatches = new Map();
+  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, { accept, identities, gatewayIds, partialRequests, dispatches }));
+  // An adjacent day's ACP file need not be available. Reconcile its current
+  // rows against the host's bounded lookback before assigning a reporting day.
+  for (const row of rows) {
+    const started = dispatches.get(row.rid);
+    if (started !== undefined) row.t = new Date(started).toISOString();
+  }
   for (const [identity, entries] of unmetered) {
     if (identities.has(identity) || gatewayIds.has(identity)) continue;
     for (const entry of entries) { entry.unmetered = (entry.unmetered ?? 0) + 1; issue(entry, 'Direct inference has no usage evidence'); }
   }
-  let pricing = 'not-refreshed', native = { matched: 0, pending: rows.length };
-  if (readNativePrices) {
-    try { native = await applyNativeReported(rows, { bounds, magpieUrl, fetchImpl }); pricing = 'native-reported'; }
+  const readable = sources.length > 0 && sources.every(entry => entry.status === 'complete') && conflicts === 0;
+  if (requireNativePrices && !readable) throw Object.assign(new Error('Incomplete owned usage coverage; refresh refused'),
+    { safeSummary: coverageSummary({ sources }) });
+  let pricing = 'not-refreshed', native;
+  if (requireNativePrices || readNativePrices) {
+    try { native = await applyNativeReported(rows, { bounds, magpieUrl, fetchImpl }, dispatches); pricing = 'native-reported'; }
     catch (error) {
       // Conflicting identities must fail rather than silently displaying one payload.
-      if (/^(?:Conflicting|Duplicate) native reported usage identity$/.test(error.message)) throw error;
+      if (requireNativePrices || /^(?:Conflicting|Duplicate) native reported usage identity$/.test(error.message)) throw error;
       pricing = 'unavailable';
     }
   }
-  const readable = sources.length > 0 && sources.every(entry => entry.status === 'complete') && conflicts === 0;
+  const selected = rows.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
+  native ??= { matched: 0, pending: selected.length };
   const complete = readable && !sources.some(entry => entry.partialDay || entry.gaps?.length);
-  return { rows: rows.map(exportedRow), ...(partialRequests.length && { partialRequests }), coverage: { complete, readable,
+  return { rows: selected.map(exportedRow), ...(partialRequests.length && { partialRequests }), coverage: { complete, readable,
     sources, pricing, native, identityConflicts: conflicts, ownership: 'Explicit configured Nori profiles, CMO usage and isolated ACP roots only; standalone CLI excluded' } };
 }
 
@@ -568,13 +596,8 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
 export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = globalThis.fetch, now = new Date() }) {
   const gateway = await readNativeUsageRows({ bounds, magpieUrl, fetchImpl, via: 'through' });
   const gatewayResponseIds = gateway.filter(row => row.response_id && !row.source).map(row => ({ provider: row.provider, responseId: row.response_id }));
-  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, readNativePrices: false, now });
-  // Known omissions are displayed separately. Unsafe/unreadable inputs and
-  // conflicting identities still stop refresh before any accounting writes.
-  if (!result.coverage.readable) throw Object.assign(new Error('Incomplete owned usage coverage; refresh refused'), { safeSummary: coverageSummary(result.coverage) });
-  // Check immutable accounting payload BEFORE POST: the native API correctly skips an existing RID,
-  // but intentionally does not overwrite a conflicting record under that same RID.
-  await applyNativeReported(result.rows, { bounds, magpieUrl, fetchImpl });
+  // Resolve immutable ledger timestamps and reject conflicts before any POST.
+  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, requireNativePrices: true, now });
   const origin = nativeOrigin(magpieUrl);
   let accepted = 0, skipped = 0;
   for (let offset = 0; offset < result.rows.length; offset += 500) {
