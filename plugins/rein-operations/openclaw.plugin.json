@@ -32,7 +32,8 @@
       "rein_resources_search",
       "rein_resource_get",
       "rein_events_search",
-      "rein_event_get"
+      "rein_event_get",
+      "rein_simulate_activity"
     ]
   },
   "activation": {
@@ -41,6 +42,10 @@
   "configSchema": {
     "type": "object",
     "properties": {
+      "activityRehearsal": {
+        "type": "boolean",
+        "description": "Enable the isolated synthetic activity simulator in development mode only."
+      },
       "proposalTools": {
         "type": "object",
         "properties": {
