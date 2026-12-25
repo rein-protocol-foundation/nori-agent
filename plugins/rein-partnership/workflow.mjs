@@ -19,7 +19,8 @@ const finalStates = new Set(['cancelled', 'accepted', 'unknown', 'blocked', 'res
 
 export function formatPartnershipReport(details) {
   const lines = [`Partnership test draft — ${details.status}`, `Task: ${details.taskId} · version ${details.version}`];
-  if (details.material) lines.push('Proposed action: send this exact plain-text draft once to the designated test recipient.',
+  if (details.material) lines.push(details.status === 'expired' ? 'Saved draft (approval expired):'
+    : 'Proposed action: send this exact plain-text draft once to the designated test recipient.',
     `From: ${details.material.from}`, `Test recipient: ${details.material.to}`, `Subject: ${details.material.subject}`,
     '', details.material.text, '', `Selected entry: ${details.material.entry}`, `Source task: ${details.material.sourceTaskId}`);
   if (details.approverId) lines.push(`Designated approver: ${details.approverId}`);
@@ -85,6 +86,12 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
     return value;
   };
   const read = async (taskId, source) => { const record = await store.read(taskId); requireScope(record, source); return record; };
+  const statusRecord = record => {
+    // A status read must leave the saved decision and native checkpoint untouched.
+    if (record.status === 'awaiting_approval' && clock() >= record.expiresAt)
+      return publicRecord({ ...record, status: 'expired', blocker: 'Approval expired; no send attempted.' });
+    return publicRecord(record);
+  };
   async function prepare(args, source, current, preview, controlsContext) {
     if (!text(args.sourceTaskId, 512) || !text(args.entry, 4000) || !config.testRecipients.includes(args.to) ||
         !text(args.subject, 500) || /[\r\n]/.test(args.subject) || !text(args.text, 32_000) ||
@@ -306,7 +313,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
               { assertInvocationCurrent: () => ctx.assertInvocationCurrent(), signal: call.ctx.abortSignal });
             return result(details);
           }
-          if (args.action === 'status' && taskIdValid(args.taskId)) return result(publicRecord(await read(args.taskId, source)));
+          if (args.action === 'status' && taskIdValid(args.taskId)) return result(statusRecord(await read(args.taskId, source)));
           throw Error('partnership_action_invalid');
         },
       };
@@ -321,7 +328,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
         if (['approve', 'cancel'].includes(parts[0])) details = await decide(parts, source);
         else if (['status', 'reconcile'].includes(parts[0]) && parts.length === 2 && taskIdValid(parts[1])) {
           if (parts[0] === 'status') {
-            const record = await read(parts[1], source); details = publicRecord(record);
+            const record = await read(parts[1], source); details = statusRecord(record);
             if (['preparing', 'pending_preview', 'resuming', 'dispatching'].includes(record.status)) details.blocker = 'Interrupted or in-flight operation; inspect durable evidence and resolve explicitly. No automatic retry.';
           } else details = await reconcile(parts[1], source);
         } else throw Error('partnership_command_invalid');

@@ -1,10 +1,12 @@
 # Nori-Agent implementation roadmap
 
+A06 / #528 · December 24, 2026 (PST) · Codex. Partnership status now reflects the approval deadline on both read paths. Synthetic boundary and restart tests passed. Native CI pending. Live Slack clicks remain under #237.
+
 E01 / #536 · December 24, 2026 (PST) · Codex. Recover pending ACP reviews within the original scope and deadline. Local synthetic recovery and compatibility tests passed. Pinned source CI pending.
 
 A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.
 
-#343 · December 24, 2026 (PST) · Codex. Restrict the 25 internal Lark actions to their own query and body keys and enforce the same access checks across dispatcher aliases. Synthetic checks passed. Native CI pending. / 25 个 Lark 操作按各自约定校验查询参数和请求体，分发别名执行相同准入检查。合成验证通过，待原生 CI。
+#343 · December 24, 2026 (PST) · Codex. Restrict the 25 internal Lark actions to their own query and body keys and enforce the same access checks across dispatcher aliases. Synthetic checks passed. Native CI passed on 4553666d, rerun after main sync pending. / 25 个 Lark 操作按各自约定校验查询参数和请求体，分发别名执行相同准入检查。合成验证通过，原生 CI 已通过，待同步主线后重验。
 
 D01 / #538 · December 24, 2026 (PST) · Codex. Added a [synthetic discovery benchmark](../../../evals/tool-discovery.md) with separate development and evaluation cases. Reuse the paired prompts for future comparisons. No change to production tools. / 工具发现离线评测已通过本地验证，开发集与评测集分开。后续可复用同文异权用例，生产工具不变。
 
