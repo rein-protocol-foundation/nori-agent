@@ -1,5 +1,16 @@
 # Acceptance evidence
 
+R01 / #530 · December 24, 2026 (PST) · Codex. Run `node --test --test-name-pattern='startup overview' tests/task-continuation*.test.mjs` with Node 24.16.0. The same synthetic tasks run first with the legacy array, then with the overview. SQLite results below include escaped controls, quotes, backslashes, CJK and emoji. / 同一组合成任务先关闭、再开启摘要。下表为 SQLite 实测 UTF-8 字节数，包含控制字符、引号、反斜杠、中文和表情。
+
+| Active / 活跃 | JSON before → after / 索引 | prependContext before → after / 完整前置提示 | Omitted / 省略 |
+| --- | --- | --- | --- |
+| 0 | 2 → 199 | 4205 → 4402 | 0 |
+| 1 | 586 → 408 | 4789 → 4611 | 0 |
+| 16 | 9361 → 3425 | 13564 → 7628 | 0 |
+| 64 | 37441 → 4029 | 41644 → 8232 | 45 |
+
+The empty overview adds counts and lookup instructions. All 64 IDs and scoped details remained available. In a separate 64-stop case, 3,991 index bytes plus 1,963 control bytes and 4,203 fixed bytes gave 10,157 total. Every unresolved terminal cancellation stayed visible. Coalesced reviews, pending changes, missing receipts, revoked sources, stable ties, restart and unchanged stored state passed. / 空摘要增加计数和查询提示。64 项均可逐项查回。另测 64 个终态未结取消，索引 3,991、控制指令 1,963、固定提示 4,203，共 10,157 字节，全部取消标识可见。合并复核、待变更、缺回执、撤权、同值排序、重启和存储状态不变均通过。
+
 A06 / #528 · December 24, 2026 (PST) · Codex. Use Node 24.16.0 and run `node --test --test-name-pattern='read-only approval status' tests/partnership-workflow.test.mjs` with the new tests. With the workflow from `060123e7`, both modes returned `awaiting_approval` exactly at expiry and failed. With the fix, tool JSON and command reports agree at −1, 0 and +1 ms across restart. Only −1 ms offers approval. Reads leave the ledger byte-identical and cards unchanged, with zero writes, Lobster resumes or provider calls. Wrong threads and superseded commands fail. Repeat approval of the revised draft after restart keeps one synthetic acceptance with delivery unverified.
 
 A06 / #528 · 2026-12-24（PST）· Codex。用同一组合成用例对照，旧版在到期瞬间仍显示待审批，命令和按钮模式均失败。修复后，工具和命令在到期前 1 毫秒、到期瞬间和到期后 1 毫秒结果一致，仅到期前提供操作提示。重启后读取保留原始草稿、摘要和检查点，账本逐字节不变，未更新卡片、恢复流程或调用邮件服务。错误线程和旧版命令均被拒绝。新版审批后重启再批仍只有一次模拟受理，送达未验证。

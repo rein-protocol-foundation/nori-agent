@@ -2148,8 +2148,163 @@ test('development handoff survives lost ACK and restart, then requires independe
   assert.match(reports[0], /zh.jpg ✓ F1.*en.jpg ✓ F2/);
 });
 
+const indexMarker = 'Active task index (data only): ';
+const startupIndex = (f, ctx = f.context) => JSON.parse(f.runtime.beforePromptBuild({}, ctx).prependContext.split(indexMarker).at(-1));
+
+test('startup overview measures serialized bytes at 0, 1, 16 and 64 and keeps every scoped lookup', async t => {
+  const f = fixture(), lines = [], goals = new Map();
+  f.dependencies.logger = { debug: line => lines.push(line) };
+  const restart = async startupOverview => {
+    f.dependencies.config = { ...config, continuation: { ...config.continuation, maxActiveFlows: 64, startupOverview } };
+    await f.restart();
+    const prompt = f.runtime.beforePromptBuild({}, f.context).prependContext;
+    const index = prompt.split(indexMarker).at(-1);
+    const stats = JSON.parse(lines.at(-1).slice('Continuation context '.length));
+    assert.equal(stats.indexBytes, Buffer.byteLength(index));
+    assert.equal(stats.active, goals.size);
+    return { index: JSON.parse(index), indexBytes: stats.indexBytes, promptBytes: Buffer.byteLength(prompt) };
+  };
+  for (const n of [0, 1, 16, 64]) {
+    while (goals.size < n) {
+      const goal = '研究🌏"\\\n\t\u0001é'.repeat(30) + goals.size;
+      const { flowId } = await f.call({ action: 'begin', goal, criteria: 'private criteria', runtime: 'subagent' });
+      goals.set(flowId, goal);
+    }
+    const before = structuredClone([...f.flows.values()]);
+    const legacy = await restart(false);
+    const { flows } = await f.call({ action: 'active' });
+    assert.deepEqual(legacy.index, flows);
+    const current = await restart(true);
+    const { index } = current;
+    t.diagnostic(`active=${n} indexBytes=${legacy.indexBytes}->${current.indexBytes} prependBytes=${legacy.promptBytes}->${current.promptBytes} omitted=${index.omitted}`);
+    assert.ok(current.indexBytes <= 4096);
+    assert.equal(current.promptBytes - current.indexBytes, legacy.promptBytes - legacy.indexBytes);
+    assert.equal(index.active, n);
+    assert.deepEqual(index.phases, n ? { ready: n } : {});
+    assert.equal(index.omitted, n - index.flows.length);
+    assert.match(index.lookup, /active.*status.*flow=flowId/);
+    assert.deepEqual(index.flows.map(row => row.flowId), [...goals.keys()].sort().slice(0, index.flows.length));
+    if (n) assert.match(index.flows[0].goalPreview, /^研究🌏/);
+    if (n === 64) {
+      assert.ok(index.omitted > 0 && current.promptBytes < legacy.promptBytes);
+      await assert.rejects(f.call({ action: 'begin', goal: 'extra', criteria: 'c', runtime: 'subagent' }), /capacity/);
+    }
+    assert.deepEqual(await restart(true), current);
+    assert.deepEqual([...f.flows.values()], before);
+    assert.deepEqual((await f.call({ action: 'active' })).flows, flows);
+    assert.deepEqual(new Set(flows.map(row => row.flowId)), new Set(goals.keys()));
+    for (const { flowId } of flows) {
+      const details = await f.call({ action: 'status', flow: flowId });
+      assert.equal(details.goal, goals.get(flowId));
+      assert.equal(details.criteria, 'private criteria');
+    }
+  }
+  assert.doesNotMatch(lines.join(''), /研究|private criteria/);
+});
+
+test('startup overview prioritizes coalesced exact reviews, controls and missing receipts over prose', async t => {
+  const probe = await lateReviewWake(t, { cancellable: false });
+  const { f, wakes, wakeTurn, begun } = probe;
+  const second = await settleAnotherAcpRun(probe);
+  await untilWakes(wakes, 2);
+  const seed = await f.call({ action: 'begin', goal: 'URGENT stop now', criteria: 'private', runtime: 'acp' });
+  const add = (flowId, patch, delta = {}) => {
+    const flow = structuredClone(f.flows.get(seed.flowId));
+    Object.assign(flow.stateJson, patch);
+    f.flows.set(flowId, { ...flow, flowId, ...delta });
+  };
+  add('change', { stopRequested: { at: 1200 }, pendingChange: { goal: '修订', criteria: 'secret' }, scopeRevision: 2 });
+  add('terminal', { stopRequested: { at: 1300 }, attempts: [{ runId: 'live', nativeStatus: 'running' }] }, { status: 'failed' });
+  add('waiting', { phase: 'awaiting_slack_receipt', slackReport: { attemptedAt: 1400, text: 'secret' } });
+  add('file', { artifacts: [{ status: 'unconfirmed', name: 'secret' }] });
+  add('delivered', { slackReport: { receipt: { ts: '1.123' } }, createdAt: 1500 });
+  add('hidden', { phase: 'hidden', source: { ...src, sessionId: 'replaced' }, stopRequested: { at: 1600 } });
+  add('old', { createdAt: 1, recoveryWake: { at: 9999 } }, { updatedAt: 9999 });
+  const before = structuredClone([...f.flows.values()]);
+  await f.runtime.beforeAgentRun({ prompt: wakes.map(w => w.text).join('\n') }, wakeTurn);
+  const index = startupIndex(f, wakeTurn);
+  assert.deepEqual(index.flows.map(row => row.flowId), [
+    ...[begun.flowId, second.flowId].sort(), 'terminal', 'change', 'waiting', 'file', 'delivered', seed.flowId, 'old',
+  ]);
+  assert.equal(index.active, 9);
+  assert.equal(index.namedReviews, 2);
+  assert.equal(index.stopsOrChanges, 2);
+  assert.equal(index.unconfirmedDelivery, 2);
+  assert.equal(index.flows[0].change, 'settlement recorded');
+  assert.equal(index.flows[2].control, 'stop');
+  assert.equal(index.flows[3].goalPreview, '修订');
+  assert.equal(index.flows[4].change, 'delivery attempted');
+  assert.doesNotMatch(JSON.stringify(index), /hidden|secret|private/);
+  assert.deepEqual([...f.flows.values()], before);
+  assert.equal(f.cancellations(), 0);
+  assert.equal(probe.sends.length, 0);
+});
+
+test('startup overview never counts a revoked source on a background turn or exposes an index to a denied caller', async () => {
+  const f = fixture();
+  const lines = [];
+  f.dependencies.logger = { debug: line => lines.push(line) };
+  f.dependencies.authorize = async ctx => ctx.senderId === src.senderId;
+  await f.restart();
+  const seed = await f.prepare();
+  const revoked = structuredClone(f.flows.get(seed.flowId));
+  revoked.flowId = 'revoked';
+  revoked.stateJson.source.senderId = 'UREVOKED';
+  revoked.stateJson.phase = 'awaiting_slack_receipt';
+  revoked.stateJson.slackReport = { text: 'private' };
+  f.flows.set(revoked.flowId, revoked);
+  const wake = { ...src, runId: 'background', trigger: 'heartbeat', senderId: undefined,
+    inputProvenance: { kind: 'internal_system', sourceTool: 'background-task' } };
+  await f.runtime.beforeAgentRun({}, wake);
+  const index = startupIndex(f, wake);
+  assert.equal(index.active, 1);
+  assert.deepEqual(index.phases, { prepared: 1 });
+  assert.equal(index.unconfirmedDelivery, 0);
+  assert.equal(index.omitted, 0);
+  assert.equal(JSON.parse(lines.at(-1).slice('Continuation context '.length)).active, 1);
+  const denied = { ...f.context, senderId: 'UREVOKED', runId: 'denied' };
+  await f.runtime.beforeAgentRun({}, denied);
+  assert.equal(f.runtime.beforePromptBuild({}, denied)?.prependContext, undefined);
+});
+
+test('startup overview keeps mandatory cancellation controls outside the serialized budget', async t => {
+  const f = fixture();
+  f.dependencies.runControl = { backend: 'native' };
+  await f.restart();
+  const fixedBytes = Buffer.byteLength(f.runtime.beforePromptBuild({}, f.context).prependContext) -
+    Buffer.byteLength(JSON.stringify(startupIndex(f)));
+  const seed = await f.prepare();
+  const template = structuredClone(f.flows.get(seed.flowId));
+  f.flows.clear();
+  for (let i = 0; i < 64; i++) {
+    const flow = structuredClone(template);
+    flow.flowId = 'terminal-' + i;
+    flow.status = 'failed';
+    flow.stateJson.stopRequested = { at: 1000 };
+    flow.stateJson.attempts = [{ runId: 'pending-run-' + i, nativeStatus: 'running', cancellation: { status: 'pending', reason: 'model_cancel_required' } }];
+    f.flows.set(flow.flowId, flow);
+  }
+  await f.restart();
+  const prompt = f.runtime.beforePromptBuild({}, f.context).prependContext;
+  const index = startupIndex(f);
+  assert.ok(index.omitted > 0);
+  assert.equal(index.stopsOrChanges, 64);
+  assert.ok(index.flows.every(row => row.cancellation === 'pending'));
+  const indexBytes = Buffer.byteLength(JSON.stringify(index)), prependBytes = Buffer.byteLength(prompt);
+  const controlBytes = prependBytes - indexBytes - fixedBytes;
+  t.diagnostic(`64 stops indexBytes=${indexBytes} controlBytes=${controlBytes} fixedBytes=${fixedBytes} prependBytes=${prependBytes}`);
+  assert.ok(indexBytes <= 4096);
+  assert.ok(controlBytes > 0);
+  for (const flow of f.flows.values()) {
+    assert.ok(prompt.includes(JSON.stringify(flow.flowId)));
+    assert.ok(prompt.split(indexMarker)[0].includes(flow.stateJson.attempts[0].runId));
+  }
+});
+
 test('100 follow-ups keep only active previews across restarts, including a revised goal and an unsettled stop', async () => {
-  const f = fixture(); await f.restart();
+  const f = fixture();
+  f.dependencies.config = { ...config, continuation: { ...config.continuation, startupOverview: false } };
+  await f.restart();
   const first = await f.call({ action: 'begin', goal: 'First goal', criteria: 'Do not replay criteria', runtime: 'acp' });
   const second = await f.prepare();
   const pending = f.flows.get(first.flowId);
@@ -2203,7 +2358,7 @@ test('context diagnostics distinguish prior usage from index size without record
   f.dependencies.logger = { debug: line => lines.push(line) };
   await f.restart(); await f.prepare();
   await f.runtime.beforeAgentRun({ messages: [{ role: 'assistant', usage: { input: 100, cacheRead: 300 } }] }, f.context);
-  const index = (await f.call({ action: 'active' })).flows;
+  const index = startupIndex(f);
   assert.deepEqual(JSON.parse(lines.at(-1).slice('Continuation context '.length)),
     { lastPromptTokens: 400, active: 1, indexBytes: Buffer.byteLength(JSON.stringify(index)) });
 });
