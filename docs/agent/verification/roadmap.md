@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2.1 / #214 · December 25, 2026 (PST) · Codex. Scenario 4 passed [synthetic recovery checks](../../../tests/assignment-recovery.test.mjs). Authorized live acceptance remains open. / 场景 4 通过合成恢复测试，仍待授权实测。
+
 SA2.1 / #213 · December 25, 2026 (PST) · Codex. [Original ticket lookup](../reference/assignment-intake.md) passed synthetic checks. Scenario 3 awaits authorized live acceptance. / 原单查找通过合成验证，场景 3 仍待授权实测。
 
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. Opt-in [Slack assignment registration](../reference/assignment-intake.md) passed synthetic checks. Live scenario 2 pending. / 可选 Slack 交办登记通过合成验证，场景 2 待真实验收。

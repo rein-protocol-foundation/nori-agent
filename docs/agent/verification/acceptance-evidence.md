@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA2.1 / #214 · December 25, 2026 (PST) · Codex. Scenario 4 remains open. Run `node --test tests/assignment-*.test.mjs` (32 passed). A second SQLite connection saw the intent before the simulated Linear write. Concurrent retries after a dropped request made no further writes. The writer process exited after the simulated commit and before returning the response. With delayed visibility, redelivery went from `write_unknown` to `sync_pending` to `paired` on the original UUID. One Linear issue, one simulated bot mirror, one thread receipt and no GitHub write. After separate authorization, run a new Slack case in an isolated instance. Privately verify actual event, source and mirror IDs, counts, sync replies and restart evidence.
+
+SA2.1 / #214 · 2026-12-25（PST）· Codex。场景 4 保持开放。32 项合成测试通过。独立 SQLite 连接在模拟 Linear 写入前读到持久意图，断连后并发重投没有重复写入。模拟提交成功后、返回响应前退出写进程。延迟展示源单和镜像，重投依次得到写入待核对、待同步、已配对，始终对应原 UUID。源单、模拟官方镜像、线程回执各一条，GitHub 写入为零。另获授权后在隔离实例用全新 Slack 交办实测，私下核对事件、两端编号和数量、同步回复及重启证据。
+
 SA2.1 / #213 · December 25, 2026 (PST) · Codex. 27 synthetic intake tests now include short thread replies and a three-character Linear ID. Live scenario 3 pending. / 合成登记测试增至 27 项，覆盖线程短回复和三字符 Linear 编号。场景 3 待真实验收。
 
 SA2.1 / #213 · December 25, 2026 (PST) · Codex. Scenario 3 remains open. 25 synthetic intake tests include Slack redelivery, original threads, both tracker links, paraphrases, conflicting candidates, explicit selection, closed results, audience changes and concurrent drafts. Jev and tracker responses were simulated. With separate authorization use fresh Slack cases and verify actual pair counts, clarification and only the selected issue receiving an authorized update. Keep event and account evidence private.
