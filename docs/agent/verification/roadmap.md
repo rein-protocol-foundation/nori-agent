@@ -6,6 +6,8 @@ A05 / #527 · December 24, 2026 (PST) · Codex. Authorized REST bridge failures 
 
 E01 / #536 · December 24, 2026 (PST) · Codex. Recover pending ACP reviews within the original scope and deadline. Local synthetic recovery and compatibility tests passed. Pinned source CI pending.
 
+A02 / #524 · December 24, 2026 (PST) · Codex. Lark task creation validates the title and list references before authentication and requires a provider task GUID for success. Synthetic checks passed. Native caller checks await CI. Verify the installed copy separately during authorized rollout.
+
 A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.
 
 #343 · December 24, 2026 (PST) · Codex. Restrict the 25 internal Lark actions to their own query and body keys and enforce the same access checks across dispatcher aliases. Synthetic checks passed. Native CI passed on 4553666d, rerun after main sync pending. / 25 个 Lark 操作按各自约定校验查询参数和请求体，分发别名执行相同准入检查。合成验证通过，原生 CI 已通过，待同步主线后重验。

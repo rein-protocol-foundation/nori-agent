@@ -71,6 +71,9 @@ const uncertain = 'Lark write outcome unknown. Verify before retrying.';
 const auth = { code: 0, tenant_access_token: 'synthetic-token' };
 const success = { code: 0, data: { value: sentinel } };
 const failure = { code: 42, msg: sentinel, data: success.data };
+const created = { code: 0, data: { task: { guid: 'provider-123', summary: sentinel }, id: 'other' } };
+const rejected = 'Lark rejected task creation. Check the task fields and list permissions.';
+
 const response = json => ({ ok: true, json: async () => json });
 const account = cfg => cfg.channels.feishu.accounts['lark-internal'];
 
@@ -100,6 +103,7 @@ function pause(t, stage = 'business') {
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     requests.push({ url, init });
     if (stage === 'business' && requests.length === 1) return response(auth);
+    if (stage === 'auth' && requests.length === 2) return response(created);
     return { ok: true, json() { started.resolve(); return body.promise; } };
   });
   return { started: started.promise, finish: body.resolve, fail: body.reject, requests };
@@ -247,7 +251,10 @@ test('writes report uncertainty after dispatch without retries', async t => {
     const run = invocation();
     const pending = pause(t);
     const controller = new AbortController();
-    const result = run.call('direct', { action: 'create', body: { summary: 'fixture' } }, controller.signal);
+    const args = reason === 'api'
+      ? { action: 'update', params: { task: 'fixture' }, body: { task: { summary: 'fixture' }, update_fields: ['summary'] } }
+      : { action: 'create', body: { summary: 'fixture' } };
+    const result = run.call('direct', args, controller.signal);
     await pending.started;
     if (reason === 'revoked') run.live.cfg = config(false);
     if (reason === 'abort') controller.abort(Error(sentinel));
@@ -401,7 +408,7 @@ test('documented optional fields and application-defined nested values survive u
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url.includes('/auth/')) return response(auth);
     requests.push({ url, init });
-    return response(success);
+    return response(url.includes('/task/v2/tasks?') ? created : success);
   });
   const user = { user_id_type: 'open_id' };
   const page = { page_size: '10', page_token: 'token+&=' };
@@ -448,4 +455,101 @@ test('a body serialization error is sanitized before authentication', async t =>
   await rejectsSafely(invocation('base').tool.execute('fixture',
     { action: 'insert', params: pathParams, body: { fields } }), 'Invalid Lark body');
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('task creation reports all invalid paths before authentication', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async url => response(url.includes('/auth/') ? auth : created));
+  const { call, tool, live } = invocation();
+  const title = 'body.summary';
+  for (const [body, paths] of [
+    [undefined, [title]], [{}, [title]], [{ summary: 12 }, [title]],
+    [{ summary: '🌱'.repeat(3001) }, [title]],
+    [{ summary: 'task', tasklists: null }, ['body.tasklists']],
+    [{ summary: ' \t\n', tasklists: [null, {}, { tasklist_guid: ' ' }, { tasklist_guid: 5 },
+      { tasklist_guid: 'valid' }, { tasklist_guid: '../bad', section_guid: false }, sentinel] },
+      [title, 'body.tasklists[0]', 'body.tasklists[1].tasklist_guid', 'body.tasklists[2].tasklist_guid',
+        'body.tasklists[3].tasklist_guid', 'body.tasklists[5].tasklist_guid',
+        'body.tasklists[5].section_guid', 'body.tasklists[6]']],
+  ]) {
+    await assert.rejects(call('direct', { action: 'create', body }), error => {
+      for (const path of paths) assert.ok(error.message.includes(path), error.message);
+      assert.match(error.message, /provide|use/i);
+      assert.doesNotMatch(error.message, /SYNTHETIC_PRIVATE_VALUE|tasklists\[4\]/);
+      return true;
+    });
+  }
+  await rejectsSafely(tool.execute('fixture', { action: 'create', accountId: 'other' }));
+  await rejectsSafely(tool.execute('fixture', { action: 'create', accountId: 'other', body: { summary: 'valid' } }));
+  live.cfg = config(false);
+  await rejectsSafely(tool.execute('fixture', { action: 'create' }));
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('task creation confirms only the provider GUID and preserves optional fields', async t => {
+  for (const [dispatch, body] of [
+    ['direct', { summary: '🌱'.repeat(3000) }],
+    ['tool_call', { summary: 'task', tasklists: [] }],
+    ['dispatch_action', { summary: '  任务  ', description: 'fixture', client_token: 'not-a-task-id',
+      tasklists: [{ tasklist_guid: 'list-a', section_guid: 'section-a' }, { tasklist_guid: 'list-b' }],
+      due: { timestamp: '1700000000' }, members: [{ id: 'fixture', role: 'assignee' }] }],
+  ]) await t.test(dispatch, async t => {
+    const pending = pause(t);
+    const result = invocation().call(dispatch, { action: 'create', body, params: { task: 'caller-id' } });
+    await pending.started;
+    pending.finish(created);
+    const { content, details } = await result;
+    assert.deepEqual(JSON.parse(content[0].text), { task: { guid: 'provider-123' } });
+    assert.deepEqual(details, { code: 0, taskId: 'provider-123' });
+    assert.equal(pending.requests.length, 2);
+    const { url, init } = pending.requests[1];
+    assert.equal(url, 'https://open.larksuite.com/open-apis/task/v2/tasks');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.body, JSON.stringify(body));
+  });
+});
+
+test('task creation distinguishes rejection from missing confirmation without replay', async t => {
+  for (const [name, reply, expected] of [
+    ['provider rejection', response(failure), rejected],
+    ['bad request', { ...response(failure), ok: false, status: 400 }, rejected],
+    ['request timeout', { ...response(failure), ok: false, status: 408 }, uncertain],
+    ['server error', { ...response(failure), ok: false, status: 503 }, uncertain],
+    ['missing task', response({ code: 0, data: { guid: 'other' } }), uncertain],
+    ['display ID only', response({ code: 0, data: { task: { task_id: 'other' } } }), uncertain],
+    ['blank GUID', response({ code: 0, data: { task: { guid: ' ' } } }), uncertain],
+    ['invalid GUID', response({ code: 0, data: { task: { guid: 123 } } }), uncertain],
+    ['invalid response', response({ code: '0', data: created.data }), uncertain],
+  ]) await t.test(name, async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async url => url.includes('/auth/') ? response(auth) : reply);
+    await rejectsSafely(invocation().call('direct', { action: 'create',
+      body: { summary: 'fixture', client_token: 'not-a-guid' } }), expected);
+    assert.equal(fetch.mock.callCount(), 2);
+  });
+});
+
+test('task creation stops before writing if admission changes during authentication', async t => {
+  const { live, call } = invocation();
+  const pending = pause(t, 'auth');
+  const result = call('tool_call', { action: 'create', body: { summary: 'fixture' } });
+  await pending.started;
+  account(live.cfg).groupSenderAllowFrom = [];
+  pending.finish(auth);
+  await rejectsSafely(result);
+  assert.equal(pending.requests.length, 1);
+});
+
+test('task creation timeout or revocation withholds confirmation and rejection', async t => {
+  for (const reason of ['timeout', 'revoked']) await t.test(reason, { timeout: 2000 }, async t => {
+    const controller = new AbortController();
+    t.mock.method(AbortSignal, 'timeout', () => controller.signal);
+    const { live, call } = invocation();
+    const pending = pause(t);
+    const result = call('direct', { action: 'create', body: { summary: 'fixture' } });
+    await pending.started;
+    if (reason === 'timeout') controller.abort(Error(sentinel));
+    else live.cfg = config(false);
+    pending.finish(reason === 'timeout' ? created : failure);
+    await rejectsSafely(result, uncertain);
+    assert.equal(pending.requests.length, 2);
+  });
 });
