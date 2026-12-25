@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+A01 / #523 · December 24, 2026 (PST) · Codex. With Node 24.16.0, run the new test file against the plugin from `29a69cfb` in a scratch directory preserving relative paths. Use `node --test --test-name-pattern='list_tasks withholds|revocation while authenticating' tests/lark-workspace.test.mjs`. The paused GET returned data after account disablement and the failed authentication echoed the synthetic marker after sender removal. With the fix, `node --test tests/lark-workspace.test.mjs` passed 50/50. Authentication revocation sent zero business requests. Revoked responses never reached serialization, error details or console logs. Direct calls and simulated tool_call and dispatch_action hooks covered all four families, unchanged access, cancellation, timeout, concurrent calls and uncertain writes. Plugin fixtures only. Host version verification is separate.
+
+A01 / #523 · 2026-12-24（PST）· Codex。用相同合成用例对照，旧版在停用账号后仍返回任务数据，在撤销发送者权限后仍暴露认证错误中的标记。修复后 50 项全过。认证期间撤权未发业务请求，响应期间撤权未序列化数据，错误详情和日志未泄露标记。覆盖四类工具、直接调用和两个模拟分发入口、授权不变、取消、超时、并发及写入结果未知。主机安装版本另行核对。
+
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. In a fresh Slack thread two single-attempt workers shared one confirmed answer, with no progress messages. The answer imported an unrelated premise already present in the assignments. Synthetic checks cover pre-admission prompt assembly, missing native question metadata, mixed traces, senders, sessions and internal provenance. Pending a new deployed probe.
 
 SA-M2 / #545 · December 24, 2026 (PST) · Codex. A fresh challenge received an explanation without a rewrite. In the two-assistant test an initial child could not delegate further. A continue request without gaps turned that attempt into a public failure report. The subsequent independent reviews shared one Slack timestamp. Added regression cases for the invalid request, direct sibling assignments, reference admission and private execution summaries.
