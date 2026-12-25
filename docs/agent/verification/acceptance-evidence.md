@@ -1512,7 +1512,7 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 | AC05 | `p0-rehearsal.test.mjs` and `governance.test.mjs` freeze versions, roster, weights and rules; `foundation-db-writer.test.mjs` and `governance-rehearsal.test.mjs` assemble a round's candidate pool from stored proposals of the named vote type, re-offering recently unselected ones, bounded by that type's own cap. The round-persistence test moved to a follow-up PR with `governance-store.ts`. The concrete cap values are still unapproved configuration. | Local modules and governance tools tested; plus a synthetic dev run against the linked `dev_*` schema in the rehearsal workspace (type-scoped `rein_poll_candidates` read and candidate-pool opening). No production provider acceptance | Approved per-type cap values, authoritative finance availability and delivered Board briefing. |
 | AC06 | `governance.test.mjs` rejects invalid, ineligible and late ballots; `foundation-db-reader.test.mjs` resolves the member and director role from the database; `governance-write-tools.test.mjs` refuses a late ballot and a choice outside a stored poll's options. The refused-ballot audit, authoritative-registry eligibility and host-bound vote-tool checks moved to a follow-up PR with `governance-store.ts`, `registry-snapshot.ts` and `governance-tool-bridge.ts`. | Local modules tested; database tools registered only under explicit `foundationDb` config | Trusted sender-to-member identity, explicit vote confirmation in Slack, private ballot access, and a real round audit. |
 | AC07 | `governance.test.mjs` covers replacement, recusal, abstention, quorum, ties and thresholds; `vote-tally.test.mjs` covers one equal weight per eligible member, an empty approval list casting no approval and a tie or empty poll producing `no_winner`; `governance-write-tools.test.mjs` and `governance-rehearsal.test.mjs` exercise the registered tools' approve-only enforcement, the per-poll `maxApprovalsPerVoter` bound, the frozen candidate list and the deadline that decides a round. `proposal-feedback-tools.test.mjs` covers the post-result rule in both directions: an ordinary title or summary revision is applied by the Agent with no separate approval, a material revision is refused with `revision_not_approved` until a current director's approval is recorded, a comment applies nothing, and every feedback call is Board-scoped. The Board-scoped recusal and retry checks in the host-bound vote bridge moved to a follow-up PR with `governance-tool-bridge.ts`. The per-type maximum approvals and candidate cap are confirmed rules (C08, C14, D08, D09) with concrete values still unapproved configuration. | Local modules and database tools tested, including the post-result feedback tools; database tools registered only under explicit `foundationDb` config | Confirmation of the highest-count tie rule, the approved per-type values, an approved voter list, the feedback author scope and a real round audit. Weighted, quorum and recusal rules are deferred from v0.1. |
-| AC08 | `governance.test.mjs` reports shortfall and holds allocation when funds are unknown or insufficient. | Core tested; deferred from v0.1 | Atomic reservation against an authoritative finance source under concurrent rounds. v0.1 does not allocate one budget across competing proposals. |
+| AC08 | [#157 local concurrency check](#concurrent-poll-decisions) and `governance.test.mjs` cover separate decisions, exact fit and shortfall. / 本地验证了独立结票、预算刚好用完及不足。 | Core tested; deferred from v0.1 | Atomic reservation against an authoritative finance source under concurrent rounds. v0.1 does not allocate one budget across competing proposals. |
 | AC09 | Local implementation moved to a follow-up PR with `activities.ts` and `outbox-runner.ts`: a unique space intent plus provider receipt lookup and same-key retry against a fake provider. | Moved to follow-up PR | Provider receipt/lookup proving one real event space across timeout and retry. |
 | AC10 | Local implementation moved to a follow-up PR with `activities.ts`: task completion cancelling chasing reminders, snooze, quiet hours, reminder suppression and the explicit timezone requirement for dispatch. | Moved to follow-up PR | Scheduled runner and delivered notification evidence under the chosen platform. |
 | AC11 | Local implementation moved to a follow-up PR with `changes.ts` and `change-coordinator.ts`: change planning and guards plus a narrow durable handoff into guarded activity actions while retaining unsupported work. | Moved to follow-up PR | Transactional application to activity, registration, reminder and finance owners; actual recipient notifications for time, location, lead or cancellation changes. |
@@ -1527,6 +1527,46 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 | AC20 | `p0-rehearsal.test.mjs` chains a synthetic zero-budget proposal and a synthetic funded proposal from identity link through the proposal core (US02, US04, US05, US15) and a frozen weighted governance round with deterministic allocation (US06, US07), using the ledger-backed proposal store across a restart. Activity execution, outcome and publication segments moved to a follow-up PR with `activities.ts` and are no longer asserted here. | Synthetic rehearsal passed for the proposal and governance chain | Two sandbox runs with real selected-platform and website adapters plus finance reconciliation. |
 
 The integration requirements are in [provider contracts](../requirements/integration-contracts.md), and the deployment/test instructions are in [the Chinese delivery record](implementation-and-deployment-zh.md). None of the rows is marked as a production pass until its provider evidence exists.
+
+## Concurrent poll decisions
+
+M2 AC05–08 · #157 · 2026-12-25 PST · Codex · Partial / 部分通过
+
+- **Review inputs.** The simulator freezes proposal versions, leads, requests, recusals, roster,
+  weights, rules, currency, availability and window. The database poll fixes candidate IDs, type,
+  candidate and approval limits, title, creator and window at insert. Changing type limits afterward
+  did not change either poll. The guard checks current director standing. The poll does not establish
+  a frozen voter list, versioned finance balance or delivered briefing.
+- **Voting.** The registered path counts one immutable approval list per director. Empty lists add
+  no approvals. A unique leader wins. A tie currently yields no winner. The tool tests cover proxy,
+  invalid, over-limit and late votes. See #154 for pending decisions. A vote limit counts choices.
+- **Allocation.** In the separate simulator only passing requests compete. Under the explicit
+  `no_auto_allocation` fixture, 600 + 400 fits 1,000. Another 200 passing leaves all three waiting
+  in either arrival order. Unknown funds also hold positive requests. A pre-set ranking is an
+  optional simulator input. None of these fixtures adopts an allocation policy.
+- **Concurrency.** Two synthetic directors finalized distinct polls through `dev_rein_guarded_write`
+  in separate PostgreSQL transactions. Both returned winners before either committed. A third
+  connection still saw both open. Both requests became `selected` (600 + 600 against 1,000 USD
+  minor units). Retries returned the same winners and the entire snapshot stayed unchanged.
+  Under [D05](../requirements/decisions.md) neither selection reserves or authorizes spending.
+
+模拟器冻结提案版本、负责人、金额、回避、名单、权重、规则、币种、余额和时段。数据库开票时固定候选 ID、票种、两项上限、标题、发起人和时段，写入时核验现任董事。每位董事一份不可改的赞成名单，空票不加分，唯一最高票获选，当前平票无赢家。#154 仍待决定。模拟器在明确不自动分配的测试配置下，600 + 400 刚好用完 1,000，再通过 200 则三项都待分配，倒序结果相同。独立两轮并发结票时，600 + 600 都获选，重试结果一致，1,000 的快照未变。D05 下获选不预留资金，也不授权支出。
+
+To reproduce, use a local [Foundation checkout at 0761504](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/tree/07615046aeef3bc49d04345df33ecf95477700f0/supabase/migrations),
+PostgreSQL 17 with pgcrypto and `initdb` and `pg_ctl` on PATH. Run as a non-root user from a short
+writable path. The [probe](../../../scripts/verify-poll-finalization.mjs) reads nine migrations
+from Git, supplies minimal contact, contributor and director tables and starts a fresh private
+Unix-socket cluster. It accepts no service URL. The optional client stays outside runtime dependencies.
+
+```sh
+npm install --prefix node_modules/.poll-check --ignore-scripts --no-audit --no-fund pg@8.23.1
+NODE_PATH="$PWD/node_modules/.poll-check/node_modules" node scripts/verify-poll-finalization.mjs /path/to/ReinProtocolFoundation
+```
+
+Still needed are the approved rules, a real review audit and an authoritative finance operation
+that can be tested for atomic, idempotent reservation under contention. No HTTP, deployed service,
+live Board or real funds were exercised. / 以上命令仅在临时本地库运行后端迁移，使用合成身份和数据。
+仍需获批规则、真实评审审计及权威财务接口的并发原子预留与幂等证据，未接触线上服务、真人或真实资金。
 
 ## Naming and the rename migration
 

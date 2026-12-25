@@ -408,6 +408,45 @@ test('competing budget demands are never allocated by processing order', () => {
   assert.ok(result.outstanding.includes('budget_shortfall_requires_prioritization_decision'));
 });
 
+test('only supported requests compete against the frozen budget, regardless of arrival order', () => {
+  const input = roundInput({
+    budgetAvailableMinor: 1000,
+    proposals: [
+      { proposalId: 'p1', version: 'v1', leadMemberId: 'lead-1', requestedAmountMinor: 600 },
+      { proposalId: 'p2', version: 'v1', leadMemberId: 'lead-2', requestedAmountMinor: 400 },
+      { proposalId: 'p3', version: 'v1', leadMemberId: 'lead-3', requestedAmountMinor: 200 },
+    ],
+  });
+  const opened = createRound(input);
+  input.proposals[0].version = 'v2';
+  input.proposals[0].requestedAmountMinor = 1;
+  input.budgetAvailableMinor = 1200;
+  input.rules.approval.strictMajorityFraction.numerator = 2;
+
+  function decide(order, thirdChoice) {
+    let state = opened;
+    for (const id of order) {
+      for (const voter of ['m1', 'm2']) {
+        const vote = cast(state, id, voter, id === 'p3' ? thirdChoice : 'approve');
+        assert.equal(vote.accepted, true);
+        state = vote.state;
+      }
+    }
+    return tallyRound(state);
+  }
+  const ids = ['p1', 'p2', 'p3'];
+  const exact = decide(ids, 'reject');
+  assert.equal(exact.proposals[0].proposalVersion, 'v1');
+  assert.equal(exact.budget.requestedByPassedMinor, 1000);
+  assert.deepEqual(exact.allocations.map(a => [a.proposalId, a.allocatedMinor]), [['p1', 600], ['p2', 400]]);
+
+  const over = decide(ids, 'approve');
+  assert.deepEqual(decide(ids.toReversed(), 'approve'), over);
+  assert.equal(over.budget.shortfallMinor, 200);
+  assert.deepEqual(over.awaitingFundingAllocation, ids);
+  assert.ok(over.allocations.every(a => a.allocatedMinor === 0));
+});
+
 test('an explicit ranking resolves competition deterministically, and proposal order does not matter', () => {
   const proposals = [
     { proposalId: 'p1', version: 'v1', leadMemberId: 'lead-1', requestedAmountMinor: 600 },
