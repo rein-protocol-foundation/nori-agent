@@ -1,3 +1,4 @@
+import { expectStandards, standardsReceipt } from './marketing-standards.mjs';
 import { partnerGaps } from './editorial-intent.mjs';
 import { inputForRun } from './editorial-input.mjs';
 import { replyReview } from './reply-review.mjs';
@@ -33,6 +34,7 @@ export function startRun(db, args, actor, at) {
     INSERT INTO runs (runId, job, actor, outcome, startedAt, leaseUntil, usage)
     VALUES (?,?,?,'running',?,?,?)
   `).run(runId, job, actor, at, leaseUntil, JSON.stringify(UNKNOWN_USAGE));
+  if (job === 'delegation' && args.deliverable === 'marketing_standards') expectStandards(db, runId);
   if (job === 'delegation' && args.deliverable === 'x_draft') expectXDraft(db, runId, args.draftCount, args.partnerPair);
   return runView(db.prepare('SELECT * FROM runs WHERE runId = ?').get(runId));
 }
@@ -91,6 +93,10 @@ export function finishRun(db, args, actor, at, operator = false) {
         errorCode = 'partner_pair_incomplete';
       }
     }
+  }
+  if (standardsReceipt(db, runId) === null && (outcome === 'success' || errorCode === 'editorial_tool_not_used')) {
+    outcome = 'failed';
+    errorCode = 'standards_not_saved';
   }
   // Preserve the recorded input handoff and specific review verdicts first.
   if (outcome === 'success' && args.workerBlocked === true) {

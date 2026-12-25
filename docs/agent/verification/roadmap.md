@@ -2,6 +2,8 @@
 
 R28 / Discovery · December 24, 2026 (PST) · Codex. Guide enabled Discovery runs through keyword search and one complete manual reply submission. Local verification passed. Check first attempts after rollout.
 
+CMO marketing standards · December 24, 2026 (PST) · Codex. Owner delegation, versioned edits and restricted-term checks are ready for CI. Verify the saved revision and subsequent copy in an authorized Slack thread.
+
 R28 · December 23, 2026 (PST) · Codex. Add non-X, quota-limited video research to the existing Monday and Friday briefs and review owner-registered YouTube results. Pending CI and host activation.
 
 R28 / Search · December 23, 2026 (PST) · Codex. Shared search guidance is ready for native checks. Verify each configured agent after deployment, including the isolated CMO workspace.

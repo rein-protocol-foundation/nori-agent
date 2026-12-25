@@ -1,3 +1,4 @@
+import { checkCopy } from '../plugins/rein-cmo/marketing-standards.mjs';
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -132,7 +133,13 @@ export async function weeklyEmail(options) {
     ...posts,
     '本期编号 ' + digest.slice(0, 16),
   ];
+  const checkEdition = db => checkCopy(db, [
+    copy.subject, record.body,
+    ...(record.body ? [] : record.items.flatMap(item => [item.title, item.summary])),
+    ...(plan?.posts.map(post => post.title) ?? []), ...Object.values(record.community ?? {}),
+  ]);
   const current = db => {
+    checkEdition(db);
     requireValue(previousWeek(clock()).start === week && hash(read(db)) === hash(snapshot), 'weekly_edition_changed');
   };
   const review = store(true, db => {
@@ -222,6 +229,7 @@ export async function weeklyEmail(options) {
     catch { console.error('weekly_start_notice_failed'); }
   }
   const validateClaim = db => {
+    checkEdition(db);
     valid();
     const latest = read(db);
     requireValue(!latest.paused && latest.record.runId === record.runId &&

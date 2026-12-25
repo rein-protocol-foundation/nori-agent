@@ -1,5 +1,19 @@
 # CMO Nori 技术设计
 
+### 营销规则
+
+营销频道中，配置为唯一 Slack 负责人的用户可以直接要求修改长期文案规则。Main 通过
+`rein_cmo_delegate` 的 `marketing_standards` 类型转交本次入站原文。CMO 使用
+`rein_cmo_editorial` 读取 `marketing_standards`，再用 `save_marketing_standards` 提交当前
+`revision` 和需要替换的字段。名称、语气、风格分别使用 `naming`、`voice`、`style`，禁用词
+`avoid` 按完整列表替换。每次委派只能保存一次。写入时重新核验负责人、频道成员、沙箱和暂停状态。
+SQLite 保留版本和审计记录。回退时把原内容作为新版本提交。只读沙箱、工作区文件和发布权限保持原样。
+
+没有自定义版本时，技术介绍使用 Nori 或 our agent，公开文案禁用 OpenClaw。写作和独立审核读取当前偏好。
+禁用词按规范化后不区分大小写的子串检查，适用于社交正文、标题、备选文案、图片说明、周报和社区文案。
+来源及内部笔记保留原文。命中禁用词的旧稿需修改后再交付，已发出的卡片和历史记录不会被改写。
+更新后用新委派验证回执版本和用词，回滚插件保留编辑库。
+
 ### 身份与入口
 由宿主配置程序增量注册 OpenClaw 命名 agent `cmo-nori`，工作区只包含公开资料与编辑说明。两个获授权的 Slack 频道通过 `rein_cmo_delegate` 委派 CMO。插件从原生入站消息识别频道和操作者，向 Slack 核实工作区与当前成员关系，再通过 OpenClaw 的 `runtime.subagent.run` 启动固定的 `cmo-nori` 目标。会话使用独立的只读工作区沙箱。Slack 收到提交回执，运行的启动和完成以 SQLite 记录为准。相同入站运行重复提交同一任务会复用已有记录。独立配置的 owner 入口沿用原生 `sessions_spawn`。部署者创建以同一 CMO 身份执行的隔离 cron 作业。验收将宿主返回的 runId 与同一运行的队列变更、耗时和用量对应起来。
 

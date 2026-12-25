@@ -330,3 +330,18 @@ test('only the verified owner can register one public YouTube release, without u
   assert.match((await inbound('视频已发布：https://youtu.be/abcdefghijk?si=ignore')).text, /首次/);
   assert.equal(calls.length, 0);
 });
+
+test('a newly restricted name blocks an old reviewed card without changing its history', async t => {
+  const { act, calls, cards, direct } = fixture(t);
+  const edition = direct(act('create_draft', post, worker));
+  assert.equal(edition.manualCard, 'queued');
+  const runId = 'preferences';
+  const standardsOwner = 'slack:TEXAMPLE:UOWNER1';
+  act('start_run', { runId, job: 'delegation', deliverable: 'marketing_standards' }, { role: 'cmo', id: standardsOwner });
+  act('save_marketing_standards', { revision: 0, avoid: ['OpenClaw', 'smaller scope'] },
+    { role: 'cmo', id: 'cmo-run:' + runId, origin: { runId }, standardsOwner });
+  await cards().deliver();
+  assert.deepEqual(calls, []);
+  assert.equal(act('get_draft', { draftId: edition.id }).version, edition.version);
+  assert.match(delegateText({ ...act('delegation_result', { runId: 'fixture' }), status: 'completed' }), /营销规范已更新/);
+});

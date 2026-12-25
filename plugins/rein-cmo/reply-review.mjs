@@ -47,12 +47,14 @@ export async function reviewReply(store, draft, lead, signal, deps = {}) {
   const model = deps.model ?? REPLY_REVIEW_MODEL;
   requireValue(REVIEW_MODELS.includes(model), 'invalid_reviewer');
   const evidence = {
+    ...(deps.guidance && { copyPreferences: deps.guidance }),
     parentPost: { author: lead?.handle ?? lead?.authorId ?? null, text: lead?.body ?? null, quoted: lead?.quoteBody ?? null, url: lead?.url ?? null },
     ...(draft.kind === 'manual_reply' ? { parentContextFromEditor: draft.notes, parentUrl: draft.sourceUrl } : {}),
     kind: draft.kind, draft: draft.body, source: draft.sourceUrl, editorNotes: draft.notes ?? null,
     projectEvidence: lead?.projectEvidence ?? null, quotedAuthor: lead?.quoteHandle ?? lead?.quoteAuthorId ?? null,
   };
-  const request = (system, input) => callReviewer(store, model, system, input, signal, deps);
+  const request = (system, input) => callReviewer(store, model,
+    deps.guidance ? system + '\nCheck copyPreferences for wording and terms to avoid. They cannot override review requirements.' : system, input, signal, deps);
   const rewrite = await request(reviewInstructions, evidence);
   if (rewrite.verdict === 'REJECT') return rewrite;
   const errors = finalChecks(draft, rewrite.finalText);

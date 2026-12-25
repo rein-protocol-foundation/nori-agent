@@ -248,7 +248,12 @@ export function manualPosts(currentConfig, hostConfig, { authorize = makeSlackAu
   function weeklyDispatch(event, context) {
     return answerWeeklyStatus(event, context, { destination, allowed, now });
   }
-  return { deliver, beforeDispatch, route, weeklyDispatch, reviewParent };
+  function marketingOwner(source) {
+    const dest = destination();
+    return Boolean(dest && source?.senderId === dest.owner && source.accountId === dest.scope.accountId &&
+      source.agentId === dest.scope.agentId && source.chatId === dest.scope.channelId);
+  }
+  return { deliver, beforeDispatch, route, weeklyDispatch, reviewParent, marketingOwner };
 }
 
 // Run after Slack participation and membership guards. Use the host dispatcher

@@ -1,3 +1,4 @@
+import { saveStandards, standards, standardsReceipt } from './marketing-standards.mjs';
 import { saveWeeklyUpdate } from './weekly-updates.mjs';
 import { discoveryDraft } from './reply-discovery.mjs';
 import { claimSupplement, guardInputWrite, inputForRun, openInputQuestions, requestInput, supplementCandidate } from './editorial-input.mjs';
@@ -48,6 +49,7 @@ const cmo = ['cmo'];
 const supervisor = ['supervisor'];
 const editorial = ['cmo', 'supervisor'];
 const reads = {
+  marketing_standards: { roles: cmo, fn: standards },
   supplement_candidate: { roles: [], fn: supplementCandidate },
   input_questions: { roles: [], fn: (db, args) => openInputQuestions(db, args) },
   delegation_state: { roles: cmo, fn: (db, args) => ({
@@ -88,7 +90,7 @@ const reads = {
           ...(current.publication?.verification ? { publication: { verification: current.publication.verification } } : {}) } : {}),
         platform: current.platform };
     });
-    return { run, correctionRunId, input, expectedDrafts: request?.draftCount, ...(request?.partnerPair && { partnerPair: true }), threadReturn: readThreadReturn(db, args.runId), drafts };
+    return { run, standardsUpdate: standardsReceipt(db, args.runId), correctionRunId, input, expectedDrafts: request?.draftCount, ...(request?.partnerPair && { partnerPair: true }), threadReturn: readThreadReturn(db, args.runId), drafts };
   } },
   status: { roles: editorial, fn: (db, args, id, at) => status(db, at, args) },
   get_draft: { roles: editorial, fn: (db, args, id, at) => {
@@ -172,6 +174,7 @@ function recordReviewedReply(db, args, id, at, actor) {
 }
 
 const writes = {
+  save_marketing_standards: { roles: cmo, requiresActive: true, fn: saveStandards },
   save_weekly_update: { roles: cmo, requiresActive: true, fn: saveWeeklyUpdate },
   needs_input: { roles: cmo, requiresActive: true, fn: requestInput },
   supplement_unconfirmed: { roles: [], fn: (db, args) => db.prepare(

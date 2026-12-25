@@ -46,6 +46,16 @@ const status = {
 };
 const draftHistory = { properties: { draftId: string, expectedVersion: version }, required: ['draftId'] };
 const editorialActions = {
+  marketing_standards: { properties: {}, required: [] },
+  save_marketing_standards: {
+    properties: {
+      revision: { type: 'integer', minimum: 0 },
+      naming: { type: 'string', maxLength: 600 }, voice: { type: 'string', maxLength: 600 },
+      style: { type: 'string', maxLength: 600 },
+      avoid: { type: 'array', maxItems: 24, items: { type: 'string', maxLength: 60 } },
+    },
+    required: ['revision'],
+  },
   needs_input: { properties: { question: { type: 'string', minLength: 1, maxLength: 800 } }, required: ['question'] },
   status,
   draft_history: draftHistory,
@@ -246,7 +256,7 @@ export default {
     };
     const getInvestigator = () => process[Symbol.for('rein.task.return-investigations')]?.get(api.runtime.state?.resolveStateDir());
     const cards = manualPosts(currentConfig, currentHostConfig);
-    const runtime = createEditorialRuntime({ reviewParent: cards.reviewParent, currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
+    const runtime = createEditorialRuntime({ marketingOwner: cards.marketingOwner, reviewParent: cards.reviewParent, currentHostTools: () => currentHostConfig().agents?.entries?.[CMO_ID]?.tools?.allow ?? [],
       getInvestigator, dispatchTrace, currentConfig, memberWorkerSandboxed, media: api.runtime.channel?.media, subagent: api.runtime.subagent, system: api.runtime.system, session: api.runtime.agent?.session, runAction, warn: message => api.logger.warn(message) });
     api.on('before_dispatch', cards.beforeDispatch, { priority: 940, timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 4000 });
     let cardTimer;
@@ -341,7 +351,8 @@ export default {
       try {
         const lead = draft.parentPostId && runAction(caller.dbPath, 'status',
           { section: 'leads', accountId: draft.accountId, postId: draft.parentPostId }, caller.actor).leads[0];
-        const review = await reviewReply(store, draft, lead, signal ? AbortSignal.any([signal, timeout]) : timeout, { model });
+        const guidance = runAction(caller.dbPath, 'marketing_standards', {}, { role: 'operator', id: 'review' });
+        const review = await reviewReply(store, draft, lead, signal ? AbortSignal.any([signal, timeout]) : timeout, { model, guidance });
         const current = await reauthorize();
         ctx.assertInvocationCurrent();
         signal?.throwIfAborted();
@@ -370,7 +381,7 @@ export default {
     api.registerTool(toolRegistration({
       name: EDITORIAL_TOOL,
       label: 'CMO editorial queue',
-      description: 'For private member assignments only, use action=work if listed. ' + workDescription + ' For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
+      description: 'Read marketing_standards for copy preferences. Only on a marketing_standards assignment, save_marketing_standards with revision and changed fields (naming, voice, style, avoid). For private member assignments only, use action=work if listed. ' + workDescription + ' For a member assignment blocked on a missing fact, call needs_input with one concrete question and end the turn. Inspect the offline editorial queue (status; choose section and offset or find a lead by accountId and postId) and read one exact draft version (draft_history). Associate or skip a source post (review_lead), save one create_draft per requested post, bio, article or whole thread in order (kind=bio for profile copy, original for a pinned post), revise it by expected version and reason (update_draft), or record a weekly experiment (weekly_review).',
       select: ctx => ctx.agentId === CMO_ID
         ? { ...(runtime.weeklyRun(ctx) ? {
             actions: { save_weekly_update: editorialActions.save_weekly_update },
@@ -388,16 +399,17 @@ export default {
         const scope = runtime.slackSupervisorCandidate(ctx);
         if (!scope) return null;
         const marketing = scope.channelId === currentConfig()?.manualPostChannelId;
+        const deliverables = ['x_draft', 'other', 'unsupported_platform', ...(marketing ? ['marketing_standards'] : [])];
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: (marketing ? workDescription + ' Call with work alone. For company research, search public non-X sources then give excerpts to work.action=subagent for fact checking before drafting. ' : '') + 'For actual reminders call automations directly. For 视频运营, video planning and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: (marketing ? 'For explicit ongoing marketing rules or standards changes (更新营销规范、品牌命名、以后文案), use deliverable=marketing_standards. Confirm only with a saved revision. ' + workDescription + ' Call with work alone. For company research, search public non-X sources then give excerpts to work.action=subagent for fact checking before drafting. ' : '') + 'For actual reminders call automations directly. For 视频运营, video planning and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }, ...(marketing ? [{ required: ['work'] }] : [])],
             properties: { ...(marketing ? { work: workSchema } : {}), supplement: { type: 'string', minLength: 1, maxLength: 8000 },
               question: { type: 'string', minLength: 1, maxLength: 800 },
               draftCount: { type: 'integer', minimum: 1, description: 'Number of distinct requested drafts. For partner announcements (联动 / 商务合作), request 2 by default: a direct reply and a standalone post with marketing advice in topicReason. Honor explicit limits. For three standalone posts use 3. One thread or article counts as 1. For a bio and a pinned post with alternatives use 2.' },
-              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: ['x_draft', 'other', 'unsupported_platform'], description: 'Choose x_draft for any new bio, post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
+              task: { type: 'string', minLength: 1, maxLength: 8000 }, deliverable: { type: 'string', enum: deliverables, description: 'Choose x_draft for any new bio, post, thread or reply, including a brief that names no platform. Choose other for a non-drafting task such as planning or a performance review. Choose unsupported_platform only when the member asks for copy to publish on a platform other than X; the member is told only X is supported for now.' } },
           },
           async execute(_toolCallId, params, signal) {
             if (marketing && params?.work && Object.keys(params).length === 1) return work(ctx, params.work, signal);
@@ -415,7 +427,7 @@ export default {
             if (Object.keys(params ?? {}).some(key => !['task', 'deliverable', 'draftCount'].includes(key)) || typeof params?.task !== 'string' ||
                 (params.draftCount !== undefined && (params.deliverable !== 'x_draft' ||
                   !Number.isSafeInteger(params.draftCount) || params.draftCount < 1)) ||
-                ![undefined, 'x_draft', 'other', 'unsupported_platform'].includes(params.deliverable)) {
+                ![undefined, ...deliverables].includes(params.deliverable)) {
               throw new Error('Supply a CMO editorial task.');
             }
             ctx.assertInvocationCurrent();

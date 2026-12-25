@@ -621,6 +621,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
       child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey, assertInvocationCurrent() {} };
       await harness.hooks.get('before_agent_run')({}, child);
       const tool = harness.tools.get(EDITORIAL_TOOL).create(child);
+      await assert.rejects(tool.execute('rules', { action: 'save_marketing_standards', revision: 0, avoid: [] }), /authority/);
       if (request.message.startsWith('Video operations')) {
         harness.hooks.get('llm_output')({ runId: child.runId, lastAssistant: {
           stopReason: 'stop', content: [{ type: 'text', text: '视频选题建议' }] } }, child);
@@ -1460,8 +1461,11 @@ test('discovery accepts only recent Firecrawl results and keeps the target and r
     assert.equal(prompt({}, { ...ctx, inputProvenance: undefined }), undefined);
     const [originalId] = Object.entries(bindings).find(([, job]) => job === 'originals');
     const originalKey = 'agent:cmo-nori:cron:' + originalId;
-    assert.equal(prompt({}, { ...ctx, jobId: originalId, sessionKey: originalKey,
-      inputProvenance: { ...ctx.inputProvenance, jobId: originalId, sourceSessionKey: originalKey } }), undefined);
+    const original = prompt({}, { ...ctx, jobId: originalId, sessionKey: originalKey,
+      inputProvenance: { ...ctx.inputProvenance, jobId: originalId, sourceSessionKey: originalKey } }).prependContext;
+    assert.match(original, /Current public marketing copy standards/);
+    assert.doesNotMatch(original, /Discovery tool inputs|rein_cmo_web_search/);
+    assert.ok(prependContext.startsWith(original + '\n'));
     assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
     assert.equal(prompt({}, ctx).prependContext, prependContext);
     const query = JSON.parse(prependContext.match(/rein_cmo_web_search example: (.+)/)[1]);
@@ -1559,6 +1563,7 @@ test('weekly cron can only save its own email and cannot access the social queue
     const early = tools.get(EDITORIAL_TOOL).create(ctx);
     assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
     const editor = tools.get(EDITORIAL_TOOL).create(ctx);
+    await assert.rejects(early.execute('rules', { action: 'save_marketing_standards', revision: 0, avoid: [] }), /authority/);
     const save = () => editor.execute('save', { action: 'save_weekly_update', items: [], gaps: 'No evidence' });
     if (job === 'weekly_review') {
       await assert.rejects(save(), /own scheduled run/);
@@ -1868,4 +1873,86 @@ test('marketing setup adds scheduling to existing exact tool caps without granti
     [DELEGATE_TOOL, SUPERVISOR_TOOL, 'automations']);
   assert.deepEqual(updated.agents.entries[CMO_ID].subagents.allowAgents, []);
   assert.deepEqual(configureCmo(updated, settings), updated);
+});
+
+test('marketing owner delegates a versioned preference in a thread, with a durable receipt and fresh authority', async t => {
+  const state = slackFixtures(t);
+  const settings = { ...fixture(t), slackMemberChannels: [memberChannel], manualPostChannelId: memberChannel.channelId };
+  const config = hostConfig(settings);
+  const owner = 'slack:' + member.senderId;
+  config.commands = { ownerAllowFrom: [owner] };
+  const { source, context } = memberContexts();
+  source.sessionKey += ':thread:1000.100';
+  context.sessionKey = source.sessionKey;
+  context.deliveryContext = { channel: 'slack', accountId: source.accountId, to: source.chatId, threadId: '1000.100' };
+  assert.throws(() => runAction(settings.dbPath, 'create_draft', { kind: 'thread',
+    posts: ['Nori added search.', 'Built with OpenClaw.'], sourceUrl: 'https://example.org',
+    audience: 'developers', cta: 'Read' }, host), /restricted terms/);
+  const prior = runAction(settings.dbPath, 'create_draft', { kind: 'original', body: 'OldBrand', sourceUrl: 'https://example.org',
+    audience: 'developers', cta: 'Read' }, host);
+  const patch = { action: 'save_marketing_standards', revision: 0, voice: 'Use plain words.', avoid: ['OpenClaw', 'OldBrand'] };
+  let child, calls = 0;
+  const harness = register(config, {
+    async launch(request) {
+      calls++;
+      child = { agentId: CMO_ID, runId: request.idempotencyKey, sessionKey: request.sessionKey, assertInvocationCurrent() {} };
+      assert.match(request.message, /更新营销规则/);
+      assert.doesNotMatch(request.message, /invented/);
+      assert.equal(await harness.hooks.get('before_agent_run')({}, child), undefined);
+      const tool = harness.tools.get(EDITORIAL_TOOL).create(child);
+      const rules = (await tool.execute('read', { action: 'marketing_standards' })).details;
+      assert.equal(rules.revision, calls === 1 ? 0 : 1);
+      assert.match(rules.naming, /Nori/);
+      if (calls === 1) {
+        config.commands.ownerAllowFrom = [];
+        await assert.rejects(tool.execute('revoked', patch), /authority/);
+        config.commands.ownerAllowFrom = [owner];
+        state.members = [];
+        await assert.rejects(tool.execute('left', patch), /authority/);
+        state.members = [member.senderId];
+        await assert.rejects(tool.execute('bad', { ...patch, voice: 'line\nline' }), /invalid_input/);
+        const result = await tool.execute('save', patch);
+        assert.equal(result.details.revision, 1);
+        await assert.rejects(tool.execute('again', patch), /forbidden/);
+      } else {
+        assert.match(harness.hooks.get('before_prompt_build')({}, child).prependContext, /Use plain words/);
+        await assert.rejects(tool.execute('stale', patch), /Read marketing_standards/);
+      }
+      return { runId: child.runId, sessionKey: child.sessionKey };
+    },
+    async waitForRun() {
+      harness.terminal({ stream: 'lifecycle', runId: child.runId, agentId: CMO_ID,
+        sessionKey: child.sessionKey, data: { phase: 'end', executionSettled: true } });
+      await new Promise(resolve => setImmediate(resolve));
+      return { status: 'ok', endedAt: Date.now(), terminalReply: { disposition: 'visible', text: 'Saved fictitious version 99.' } };
+    },
+  });
+  async function submit(runId, messageId) {
+    await harness.hooks.get('reply_dispatch')({ runId, sessionKey: source.sessionKey,
+      ctx: { Provider: 'slack', Surface: 'slack', GroupSpace: memberChannel.workspaceId, InboundEventKind: 'user_request',
+        AccountId: source.accountId, NativeChannelId: source.chatId, SenderId: source.senderId, MessageSid: messageId,
+        MessageThreadId: '1000.100', CommandBody: '更新营销规则，以后用简明措辞，不要提 OldBrand' } });
+    await harness.hooks.get('before_agent_run')({}, { ...source, runId });
+    const tool = harness.tools.get(DELEGATE_TOOL).create({ ...context, runId });
+    return tool.execute('delegate', { deliverable: 'marketing_standards', task: 'invented notes' });
+  }
+  config.commands.ownerAllowFrom = ['slack:UOTHER'];
+  await assert.rejects(submit('unauthorized', '1000.101'), /configured Slack owner/);
+  config.commands.ownerAllowFrom = [owner];
+  const result = await submit('authorized', '1000.102');
+  assert.equal(result.details.status, 'completed');
+  assert.match(result.content[0].text, /v1/);
+  assert.match(result.content[0].text, /Use plain words/);
+  const old = runAction(settings.dbPath, 'get_draft', { draftId: prior.id }, host);
+  assert.equal(old.status, 'marketing_revision_required');
+  assert.equal(old.body, 'OldBrand');
+  assert.doesNotMatch(result.content[0].text, /fictitious/);
+  assert.equal((await submit('retry', '1000.102')).details.standardsUpdate.revision, 1);
+  const stale = await submit('concurrent', '1000.103');
+  assert.equal(stale.details.status, 'failed');
+  assert.match(stale.content[0].text, /未保存/);
+  assert.doesNotMatch(stale.content[0].text, /fictitious/);
+  assert.equal(calls, 2);
+  const draft = { kind: 'original', body: 'OldBrand', sourceUrl: 'https://example.org', audience: 'developers', cta: 'Read' };
+  assert.throws(() => runAction(settings.dbPath, 'create_draft', draft, host), /restricted terms/);
 });
