@@ -43,7 +43,34 @@ Decided after the 2026.9.5 → 2026.11.13 upgrade. That bump closed 32,081 upstr
   - `src/plugins/compat/plugin-sdk-subpath-records.ts`, `removed-surfaces.md`, `src/cron/service/failure-alerts.ts`, `openclaw-schema-versions.ts` and `extensions/{slack,discord,feishu,acpx}`;
   - the keywords `BREAKING`, `deprecat`, `plugin-sdk`, `heartbeat`, `tool_call`.
 
-  Automating this, together with `--extended-stable` and `--report` for `scripts/update-openclaw.mjs`, is tracked in #357.
+### Read-only preview and weekly watch
+
+With an existing OpenClaw checkout, run `pnpm upstream:update --extended-stable --report`
+**before** switching revisions. This compares the checkout's HEAD (ignoring local edits)
+with the newest numeric `[v]YYYY.M.33` through `.39` tag on its origin. Check that HEAD
+matches the intended pin first. Use `pnpm upstream:update <ref> --report` for a specific
+release. The helper fetches history in a temporary bare repo, so a shallow pin stays
+shallow. Both commits must be available from origin. The digest takes the first 20
+nonempty added CHANGELOG lines. Review the full changelog before accepting a bump.
+**Omitting `--report` performs the normal detached checkout**, including with
+`--extended-stable`.
+
+The weekly Action is off unless an authorized maintainer sets the repository Actions
+variable `OPENCLAW_WATCH_ISSUE` to an open local tracking issue number. Clear it to
+disable future runs. It runs Mondays at 09:17 PST / 10:17 PDT, serializes runs and
+checks all comment pages for the Actions bot's Monday marker in Los Angeles time.
+Keep those comments intact. The first scan covers seven days. Later scans use the
+last successful comment's upstream main SHA, including across missed weeks. If
+history diverges or an API read fails, investigate before retrying. The script
+does not post partial results or backfill separate comments for missed weeks.
+
+Maintain the dependency numbers in `scripts/watch-openclaw.mjs` alongside the
+upstream references in the handbook. The watch reads public issue/PR state, lists
+up to 80 distinct file status/path pairs and 80 matching commit links with counts
+and a range link. It searches commit subjects and bodies case-insensitively. Only
+the designated local issue receives a comment. No upstream write or model is used.
+For offline verification run `GIT_ALLOW_PROTOCOL=file node --test tests/update-openclaw.test.mjs tests/watch-openclaw.test.mjs`.
+Live acceptance still needs authorized scheduled runs and comment links (#357).
 
 **Cost** (estimated from the 2026-12-01 upgrade and its CI runs):
 
