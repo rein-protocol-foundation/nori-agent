@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R01 / #530 · December 24, 2026 (PST) · Codex. Authorized startup overview and full lookup compatibility verified on synthetic fixtures. Native checks pending in CI. / 启动摘要只统计已授权任务，合成测试验证完整查询兼容性。原生检查待 CI。
+
 A06 / #528 · December 24, 2026 (PST) · Codex. Partnership status now reflects the approval deadline on both read paths. Synthetic boundary and restart tests passed. Native CI pending. Live Slack clicks remain under #237.
 
 A05 / #527 · December 24, 2026 (PST) · Codex. Authorized REST bridge failures now carry optional, local recovery guidance. Synthetic checks passed. Native integration pending in CI. / 只读桥接工具仅为已授权调用附加本地纠错建议。合成验证通过，原生集成待 CI 核验。

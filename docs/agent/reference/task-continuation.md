@@ -341,7 +341,7 @@ remain represented with its identity, scope, result and gaps; thread is a prefer
 not a separate owner boundary. The adapter does not claim each original thread received the
 combined answer. It never marks a report delivered from `agent_end`. Completed, stopped and limited
 reports remain `pending_or_uncertain`. Since #282 they are not replayed by restart recovery (see
-below); status and the prompt inventory keep listing them while native retention keeps the Flow.
+below). Authorized status reads remain available while native retention keeps the Flow.
 Exactly-once parent delivery is not established by the public evidence available here.
 
 Restart recovery is bounded (#282, owner decision 2026-12-01).
@@ -353,9 +353,8 @@ Restart recovery is bounded (#282, owner decision 2026-12-01).
 - A never-recovered waiting Flow whose deadline is more than 24 hours old is not woken.
 - If the marker cannot be saved, the failure is logged and the wake still happens. The window
   bounds any repeats.
-- `status` and the prompt inventory still list every visible Flow, so the owner's next turn
-  reconciles deadlines, late results and terminal reports. Terminal reports are no longer
-  replayed after a restart.
+- Use `active` for the full active inventory and scoped `status` to reconcile deadlines,
+  late results and terminal reports. Restart does not replay terminal reports.
 - The marker refreshes the Flow's `updatedAt`, so native `tasks audit` reports `stale_waiting`
   later for that Flow.
 - Startup no longer retries opt-in summary retention for terminal Flows. A failed retention is
@@ -364,6 +363,22 @@ Restart recovery is bounded (#282, owner decision 2026-12-01).
 Before this change, every waiting Flow and every terminal Flow that still carried a report woke
 its owner on every gateway start. On 2026-12-01, five stale owner sessions cost about 4.9M tokens
 on a single restart.
+
+### Startup overview
+
+With continuation enabled, `continuation.startupOverview` defaults to true. Only tasks that pass
+source and session checks contribute to counts, phases or previews. Current ACP reviews named
+by a review wake come first, followed by stops or changes, missing report or file receipts,
+then other active work. Within a group, the latest recorded transition comes first, with Flow
+ID in ascending code-unit order for ties. Recovery bookkeeping and goal text never set priority.
+A recorded attempt to deliver proves no receipt.
+
+`indexBytes` measures the serialized JSON in UTF-8, up to 4,096 bytes including the lookup
+hint and omitted count. Native cancellation instructions and IDs of omitted stops or changes
+remain outside that budget, including unresolved cancellations on terminal Flows. Run
+`rein_continuation active` for all active IDs and `status` with the selected `flow` before acting.
+Set `continuation.startupOverview` to false to restore the full preview array. This switch
+does not change capacity, queueing, execution, storage, authorization or either lookup.
 
 ### Outstanding ACP reviews
 
