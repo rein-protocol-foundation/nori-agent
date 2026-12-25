@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+R06 / #535 · December 24, 2026 (PST) · Codex. On Node 24.16.0 run `node --test tests/task-links.test.mjs`. At 57644c12 both baseline tests passed and `node scripts/task-links.mjs trace --help` returned `task_links_invalid_command`. The expanded five tests pass. The signed fixture attaches rounds 3, 1, 2 after two returns. Round 3 resolves run-last (accepted), with run-middle and run-first (returned) in descending round order. Removing the secondary requester hides round 2 before any file read. An unlinked packet has valid evidence and no run. Appending whitespace invalidates the digest and suppresses the run. The registry bytes stay unchanged across queries.
+
+R06 / #535 · 2026-12-24（PST）· Codex。用上述命令复现。基线两项通过，尚无反查命令。新增后五项全过。签名样例两次退回，按 3、1、2 轮乱序绑定，第 3 轮准确返回已接受的 run-last，历史依次为退回的 run-middle 和 run-first。移除第二个请求会话后不再读取第 2 轮。未关联执行的有效报告与摘要失效可区分，查询前后数据库内容一致。
+
 A07 / #529 · December 24, 2026 (PST) · Codex. Run `node --test tests/tool-bridge.test.mjs` on Node 24.16.0. In “same payload”, legacy selection returned both sibling-sentinel and nested-sentinel inside items. The projected example returned only Kit and 包 as item names in wrapped JSON with empty details. A separate dotted root stayed literal. All 11 passed without skips, including malformed paths, type drift, the 16 KiB limit, credential reflection, final revocation and #527 diagnostics.
 
 A07 / #529 · 2026-12-24（PST）· Codex。按上述命令复现。相同合成响应在旧配置下返回同级和嵌套标记，新示例的包装文本仅含两件商品的名称，详情为空。带点根键仍按字面匹配。11 项全过，无跳过，涵盖非法路径、类型变化、16 KiB 上限、凭据回显、返回前撤权和 #527 错误分类。
