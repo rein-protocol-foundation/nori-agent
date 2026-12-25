@@ -14,6 +14,8 @@ SA2.1 / #213 · December 25, 2026 (PST) · Codex. [Original ticket lookup](../re
 
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. Opt-in [Slack assignment registration](../reference/assignment-intake.md) passed synthetic checks. Live scenario 2 pending. / 可选 Slack 交办登记通过合成验证，场景 2 待真实验收。
 
+SA-M0-05/06/07 · SA-OPS-01 / #56 · December 25, 2026 (PST) · Codex. Added [native cancellation checks](acceptance-evidence.md#auxiliary-inference-and-run-ownership) for #229. Community activation remains open. / 新增原生取消顺序检查，供 #229 核对。社区开放验收尚未完成。
+
 SA-M0-05/06/07 · SA-OPS-01 / #56 · December 25, 2026 (PST) · Codex. Partial. Auxiliary route restrictions and foreground receipts passed offline checks. A late first dispatch without cancellation still needs trusted run attribution. See [evidence](acceptance-evidence.md#auxiliary-inference-and-run-ownership). / 部分通过。辅助路由限制及前台请求归属已离线验证。未取消的迟到首次调用仍缺可信运行标识。
 
 SA-S07 / #221 · December 25, 2026 (PST) · Codex. Scoped media admission, late Cron results and model budgets passed [offline regression tests](../../../tests/scoped-router.test.mjs). Keep open for native memory maintenance, permitted media and provider evidence alongside #55, #56 and #67.
