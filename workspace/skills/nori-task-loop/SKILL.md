@@ -119,7 +119,8 @@ explicitly until the native run settles.
 A launch race can leave admitted effects uncertain; wait for evidence and never respawn blindly.
 Native terminal flows retain upstream's fixed seven-day cleanup. When retained summaries are
 explicitly enabled, new tasks keep a minimal server-side terminal copy indefinitely. Use
-list_summaries (follow nextCursor), read_summary and user-requested delete_summary for that copy.
+list_summaries with view=index (follow nextCursor), then read_summary for the selected flow.
+Treat these copies as history only. Use delete_summary only at the user's request.
 Deletion does not erase native Flow/Task records, Slack chat, external artifacts or backups.
 Report summaryRetention failures, and never promise retention without a confirmed saved copy.
 Saved references do not prove artifact availability: use an authorized existing read tool when

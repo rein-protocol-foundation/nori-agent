@@ -752,6 +752,72 @@ test('opt-in terminal summary survives worker/controller restart and simulated n
   assert.equal(summary.attempts, undefined); assert.equal(summary.source.runId, undefined);
 });
 
+test('retained summary index preserves pagination across 51 long reports and reads only the selected flow', async t => {
+  const f = fixture(), store = await actualSummaryStore(t);
+  const reads = [];
+  f.dependencies.retainedSummaries = { ...store, read(source, id) { reads.push(id); return store.read(source, id); } };
+  await f.restart();
+  const records = Array.from({ length: 51 }, (_, i) => ({
+    version: 1, flowId: `summary-${i}`, ownerKey: src.sessionKey, source: src, origin, nativeRevision: 2,
+    nativeStatus: 'succeeded', scopeRevision: i + 1, outcome: 'complete', createdAt: 100 + i, endedAt: 200 + i,
+    goal: i ? '案'.repeat(159) + '👩‍💻' : '短目标', criteria: 'private criteria',
+    report: { evidence: 'x'.repeat(8000) }, runs: [{ runId: 'run', taskId: 'task', childSessionKey: 'child' }],
+  }));
+  for (const record of records) await store.put(record);
+  assert.equal((await f.call({ action: 'list_summaries', view: 'index' })).summaries.length, 20);
+  await assert.rejects(f.call({ action: 'list_summaries', view: 'index', limit: 51 }), /limit_invalid/);
+  const ids = [];
+  let cursor, fullBytes = 0, indexBytes = 0;
+  do {
+    const args = { action: 'list_summaries', limit: 50, cursor };
+    const full = await f.call(args), index = await f.call({ ...args, view: 'index' });
+    assert.deepEqual(await f.call({ ...args, view: 'full' }), full);
+    assert.equal(index.nextCursor, full.nextCursor);
+    assert.match(index.notice, /history.*unverified/);
+    assert.equal(full.summaries.length, cursor ? 1 : 50);
+    assert.deepEqual(index.summaries, full.summaries.map(({ flowId, scopeRevision, outcome, createdAt, endedAt }) => ({
+      flowId, goalPreview: flowId === 'summary-0' ? '短目标' : '案'.repeat(159) + '…',
+      goalTruncated: flowId !== 'summary-0', scopeRevision, outcome, createdAt, endedAt,
+    })));
+    ids.push(...index.summaries.map(row => row.flowId));
+    fullBytes += Buffer.byteLength(JSON.stringify(full));
+    indexBytes += Buffer.byteLength(JSON.stringify(index));
+    cursor = index.nextCursor;
+  } while (cursor);
+  assert.equal(cursor, null);
+  assert.deepEqual(new Set(ids), new Set(records.map(row => row.flowId)));
+  t.diagnostic(`51 summaries, UTF-8 JSON bytes: full ${fullBytes}, index ${indexBytes}`);
+  assert.ok(indexBytes < fullBytes / 10);
+  assert.deepEqual(reads, []);
+  const selected = ids[50];
+  assert.deepEqual((await f.call({ action: 'read_summary', flow: selected })).summary,
+    records.find(row => row.flowId === selected));
+  assert.deepEqual(reads, [selected]);
+  await assert.rejects(f.call({ action: 'list_summaries', view: 'unknown' }), /view_invalid/);
+});
+
+test('retained summary index authorizes the whole page before projection and rejects cross-account calls', async t => {
+  const { f, finished } = await finishedSummaryFixture(t), store = f.dependencies.retainedSummaries;
+  const args = { action: 'list_summaries', view: 'index' };
+  const saved = await store.read(src, finished.flowId);
+  for (const mismatch of [{ ownerKey: 'foreign' }, { source: { ...src, accountId: 'other' } },
+    { origin: { ...origin, to: 'channel:COTHER01' } }]) {
+    store.list = async () => ({ summaries: [
+      { ...saved, get goal() { assert.fail('projected before checking the second record'); } },
+      { ...saved, ...mismatch },
+    ], nextCursor: null });
+    await assert.rejects(f.call(args), /continuation_unavailable/);
+  }
+  store.list = async () => { f.setMember(false); return { summaries: [saved], nextCursor: null }; };
+  await assert.rejects(f.call(args), /authority_unavailable/);
+  f.setMember(true);
+  store.list = async () => assert.fail('foreign account reached storage');
+  f.context.accountId = 'other';
+  await assert.rejects(f.call(args), /continuation_unavailable/);
+  await f.restart();
+  await assert.rejects(f.call(args), /current_invocation_required/);
+});
+
 test('retained-copy deletion preserves native records and its tombstone blocks status/restart resurrection', async t => {
   const { f, finished } = await finishedSummaryFixture(t);
   const nativeBefore = structuredClone([...f.native]);
@@ -764,21 +830,25 @@ test('retained-copy deletion preserves native records and its tombstone blocks s
   f.dependencies.system = { enqueueSystemEvent() {}, requestHeartbeat() {} }; await f.restart();
   await f.runtime.gatewayStart({}, {});
   assert.equal((await f.call({ action: 'list_summaries' })).summaries.length, 0);
+  assert.equal((await f.call({ action: 'list_summaries', view: 'index' })).summaries.length, 0);
   assert.equal((await f.call({ action: 'read_summary', flow: finished.flowId })).summary, null);
 });
 
 test('retained summary reads/deletes reject revoked, changed-session and background callers', async t => {
   const { f, finished } = await finishedSummaryFixture(t);
   f.setMember(false);
+  await assert.rejects(f.call({ action: 'list_summaries', view: 'index' }), /authority_unavailable/);
   for (const action of ['list_summaries', 'read_summary', 'delete_summary'])
     await assert.rejects(f.call({ action, flow: finished.flowId }), /authority_unavailable/);
   f.setMember(true);
   f.dependencies.session.listSessionEntries = () => [{ sessionKey: src.sessionKey, entry: { sessionId: 'replaced-session' } }];
   await assert.rejects(f.call({ action: 'delete_summary', flow: finished.flowId }), /session_changed/);
+  await assert.rejects(f.call({ action: 'list_summaries', view: 'index' }), /session_changed/);
   f.dependencies.session.listSessionEntries = () => [{ sessionKey: src.sessionKey, entry: { sessionId: src.sessionId } }];
   f.context.trigger = 'heartbeat'; delete f.context.senderId; delete f.context.requesterSenderId;
   f.context.inputProvenance = { kind: 'internal_system', sourceTool: 'background-task' }; await f.restart();
   await assert.rejects(f.call({ action: 'delete_summary', flow: finished.flowId }), /human_control_required/);
+  await assert.rejects(f.call({ action: 'list_summaries', view: 'index' }), /human_control_required/);
   assert.ok(await f.dependencies.retainedSummaries.read(src, finished.flowId));
 });
 
@@ -814,6 +884,7 @@ test('disabling retained summaries preserves existing copies and ordinary contin
   delete f.dependencies.retainedSummaries; await f.restart();
   assert.equal((await f.call({ action: 'status', flow: finished.flowId })).nativeStatus, 'succeeded');
   await assert.rejects(f.call({ action: 'list_summaries' }), /retention_disabled/);
+  await assert.rejects(f.call({ action: 'list_summaries', view: 'index' }), /retention_disabled/);
   assert.ok(await store.read(src, finished.flowId));
   const next = await f.call({ action: 'begin', goal: 'Another task', criteria: 'Evidence', runtime: 'subagent' });
   assert.equal(next.retainedSummaryOptIn, undefined);
@@ -840,6 +911,8 @@ test('current authorized human can recall the same owner/audience summary after 
   const { summary } = await f.call({ action: 'read_summary', flow: finished.flowId });
   assert.equal(summary.source.sessionId, src.sessionId); assert.equal(summary.ownerKey, src.sessionKey);
   assert.equal((await f.call({ action: 'list_summaries', limit: 1 })).summaries.length, 1);
+  const index = await f.call({ action: 'list_summaries', view: 'index' });
+  assert.equal(index.summaries[0].flowId, finished.flowId);
   assert.equal((await f.call({ action: 'delete_summary', flow: finished.flowId })).retainedCopy, 'deleted');
 });
 
