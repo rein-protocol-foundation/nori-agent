@@ -12,7 +12,12 @@
               "origin": "https://catalog.example.test",
               "path": "/v1/items/lookup",
               "queryKeys": ["item"],
-              "responseKeys": ["displayName", "available"],
+              "responseKeys": ["displayName", "available", "items"],
+              "responseProjection": [
+                { "path": ["displayName"], "type": "string" },
+                { "path": ["available"], "type": "number" },
+                { "path": ["items", "[]", "name"], "type": "string" }
+              ],
               "scopes": [{
                 "agentId": "main",
                 "channel": "slack",
