@@ -6,6 +6,8 @@ SA2.1 / #212 · 2026-12-25（PST）· Codex。为 rein_task 增加可选[交办�
 
 NORI-BRANDING / #174 · 2026-12-25（PST）· Codex。更新固定任务与操作提示。回退文案和测试即可，无需迁移。使用离线冻结锁文件安装、缓存的 npm openclaw@2026.11.13 与 Node 24.16.0。基线 160 项、扩大后 186 项、脚手架及差异检查通过。两次本地 npm 网关探针均加载了 rein-acp，但未加载合成 Slack 频道，已在分发前停止。原生源码检查留给 CI。未手动部署或实测，见[待验收项](../reference/nori-branding.md)。
 
+SA-M1/M2 / #235 · 2026-12-25（PST）· Codex。增加 4 项[恢复测试](../../../tests/acp-recovery.test.mjs)及夹具，回滚可撤销测试和记录。未改运行时，未重放历史任务、使用真人账号或手动部署。通过本地链接和离线 npm 依赖（含 OpenClaw 2026.11.13）补齐工作区和 Markdown 导入。修正子进程初始化，在工具入口断言撤权拒绝。Node 24.16.0，REIN_TEST_SQLITE_SDK 指向发布包 dist/plugin-sdk/sqlite-runtime.js，Bash 执行 `node --test tests/{acp-recovery,task-continuation,task-continuation-sqlite,task-continuation-native,run-control-native,flow-store-sqlite,dispatch-guard}.test.mjs`，506 项通过，26 项既有后端条件跳过，零失败。待原生 CI 及另行授权的第二个真实账号验收。
+
 SA-M1 / #236 · 2026-12-25（PST）· Codex。在现有任务续接测试中增加隔离工具验收，撤回测试即可回退。无运行时或部署改动。初次缺工作区依赖，npm exec 未命中缓存，改用已有 pnpm 12.15.0 离线按锁文件安装并使用缓存的 openclaw@2026.11.13。Node 26.13.1 按英文记录命令回归，589 项通过、26 项按原配置跳过、0 项失败。脚手架和差异检查通过。固定版本源码检查交给 CI。
 
 SA2 / #200 · 2026-12-25（PST）· Codex。选择策略库时记录注册标识和代次，新增只读 `verify-policy` 命令。回退代码即可，无需迁移私有 JSON。初次 SDK 导入失败，链接工作区依赖并禁用脚本离线安装缓存的 openclaw@2026.11.13 后，Node 24.16.0 按英文记录命令运行 118 项全过，脚手架和差异检查通过。原生夹具待 CI。未初始化子模块，未用真人账号、发送消息或手动部署。仍待授权的线上启用和恢复验收。
