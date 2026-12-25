@@ -1,3 +1,4 @@
+import { activityRehearsalTool } from './activity-rehearsal.ts';
 import { registerChatNotices } from './chat-notices.ts';
 import { registerAgentProfiles } from './agent-profiles.mjs';
 import { Type } from "typebox";
@@ -54,6 +55,7 @@ function registerOperations(api: OpenClawPluginApi, { communityOnly = false, com
         } });
       return;
     }
+    const rehearsalEnabled = api.pluginConfig?.activityRehearsal === true;
     const proposalConfig = api.pluginConfig?.proposalTools;
     const proposalEnabled = Boolean(proposalConfig && typeof proposalConfig === 'object' && (proposalConfig as Record<string, unknown>).enabled === true);
     const foundationDbConfig = api.pluginConfig?.foundationDb;
@@ -209,7 +211,7 @@ function registerOperations(api: OpenClawPluginApi, { communityOnly = false, com
           stage: "development",
           implemented: governanceToolsEnabled
             ? ["rein_status", ...GOVERNANCE_READ_TOOL_NAMES, ...GOVERNANCE_WRITE_TOOL_NAMES, ...GOVERNANCE_COLLECT_TOOL_NAMES, ...GOVERNANCE_FEEDBACK_TOOL_NAMES, ...IDENTITY_BIND_TOOL_NAMES, ...COMMUNITY_TOOL_NAMES]
-            : ["rein_status", "rein_simulate_vote", "rein_simulate_proposal", ...(proposalEnabled ? [...PROPOSAL_TOOL_NAMES] : [])],
+            : ["rein_status", "rein_simulate_vote", "rein_simulate_proposal", ...(proposalEnabled ? [...PROPOSAL_TOOL_NAMES] : []), ...(rehearsalEnabled ? [activityRehearsalTool.name] : [])],
           automationEnabled: false,
           foundationDbReadToolsEnabled: governanceToolsEnabled,
           foundationDbWriteToolsEnabled: governanceToolsEnabled,
@@ -240,6 +242,7 @@ function registerOperations(api: OpenClawPluginApi, { communityOnly = false, com
     // The synthetic simulators stay in the default development entry only. governance mode hides them
     // because a rehearsal of invented rules is not part of the real identity/funds slice.
     if (governanceToolsEnabled) return;
+    if (rehearsalEnabled) api.registerTool(activityRehearsalTool);
     api.registerTool({
       name: "rein_simulate_vote",
       description: "Simulate a synthetic governance round with explicitly supplied rules and ballots. Advisory rehearsal only; does not verify identities, record votes, reserve money or announce an official result.",
