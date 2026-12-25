@@ -553,3 +553,158 @@ test('task creation timeout or revocation withholds confirmation and rejection',
     assert.equal(pending.requests.length, 2);
   });
 });
+
+function sheetEdit() {
+  return { action: 'write_verified', params: { spreadsheet: 'book', range: 'Tab!z9:aa10' },
+    body: { expected: [[sentinel, 2], [3, 4]], values: [['new', 0], [5, 6]] } };
+}
+function enabledSheets() {
+  const fixture = invocation('sheets');
+  fixture.live.cfg.plugins = { entries: { 'rein-lark-workspace': { config: { verifiedSheetWrites: true } } } };
+  return { ...fixture, tool: fixture.factory(fixture.ctx) };
+}
+const sheetRange = 'Tab!Z9:AA10';
+const cells = values => ({ code: 0, data: { spreadsheetToken: 'book',
+  valueRange: { range: sheetRange, majorDimension: 'ROWS', values } } });
+const metadata = { code: 0, data: { sheet: { sheet_id: 'Tab', resource_type: 'sheet',
+  grid_properties: { row_count: 20, column_count: 30 } } } };
+const written = { code: 0, data: { spreadsheetToken: 'book', updatedRange: sheetRange,
+  updatedRows: 2, updatedColumns: 2, updatedCells: 4 } };
+function sheetRequests(t, overrides = {}) {
+  const { expected, values } = sheetEdit().body;
+  const replies = [auth, cells(expected), metadata, written, cells(values)];
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const i = requests.length;
+    requests.push({ url, init });
+    return response(Object.hasOwn(overrides, i) ? overrides[i]() : replies[i]);
+  });
+  return requests;
+}
+function checkSheetResult(result, status, differences) {
+  const expected = { status, differences };
+  assert.deepEqual(result, { content: [{ type: 'text', text: JSON.stringify(expected) }], details: expected });
+}
+
+test('verified Sheets matches one snapshot, checks merges and verifies the same cells once', async t => {
+  const { tool } = enabledSheets();
+  const args = sheetEdit();
+  const requests = sheetRequests(t);
+  const result = tool.execute('edit', args);
+  args.params.range = 'Other!A1';
+  args.body.expected[0][0] = 'changed';
+  args.body.values[0][0] = '=changed';
+  checkSheetResult(await result, 'verified', []);
+  const read = 'GET /open-apis/sheets/v2/spreadsheets/book/values/Tab!Z9%3AAA10?valueRenderOption=Formula';
+  assert.deepEqual(requests.map(({ url, init }) => init.method + ' ' + url.replace('https://open.larksuite.com', '')), [
+    'POST /open-apis/auth/v3/tenant_access_token/internal', read,
+    'GET /open-apis/sheets/v3/spreadsheets/book/sheets/Tab',
+    'PUT /open-apis/sheets/v2/spreadsheets/book/values', read,
+  ]);
+  assert.deepEqual(JSON.parse(requests[3].init.body), { valueRange: { range: sheetRange, values: sheetEdit().body.values } });
+});
+
+test('verified Sheets is opt-in and leaves ordinary reads and writes available', async t => {
+  const { tool } = invocation('sheets');
+  assert.deepEqual(tool.parameters.properties.action.enum, ['create', 'tabs', 'read', 'write']);
+  await assert.rejects(tool.execute('disabled', sheetEdit()), /Unauthorized action/);
+  const enabled = enabledSheets().tool;
+  assert.match(enabled.description, /write_verified/);
+  const requests = sheetRequests(t, { 2: () => auth });
+  const params = { spreadsheet: 'book', range: 'Tab!A1' };
+  await enabled.execute('read', { action: 'read', params });
+  await enabled.execute('write', { action: 'write', params, body: { valueRange: { range: params.range, values: [[1]] } } });
+  assert.deepEqual(requests.map(r => r.init.method), ['POST', 'GET', 'POST', 'PUT']);
+});
+
+test('verified Sheets rejects ambiguous targets, formulas and unsupported matrices before auth', async t => {
+  const requests = sheetRequests(t);
+  const { tool } = enabledSheets();
+  const { params, body } = sheetEdit();
+  for (const patch of [
+    ...['A1:B2', 'Tab!A:B', 'Tab!A1:Other!B2', 'Tab!A1:B2,C3', 'Tab!A0:B1', 'Tab!B2:A1',
+      'Tab!A1:ZZZ2', 'Tab!A1:A101', 'Tab!A1:B', 'Tab!A1:B2\n'].map(range => ({ params: { ...params, range } })),
+    { params: { ...params, spreadsheet: '../book' } }, { params: { ...params, sheet: 'Other' } }, { range: 'Other!A1' },
+    { query: { valueRenderOption: 'ToString' } }, { body: { ...body, range: 'Other!A1' } },
+    { body: { ...body, expected: [[1]] } }, { body: { ...body, values: [[1, 2], [3]] } },
+    ...[null, true, {}, [], Infinity, NaN, '', ' =NOW()', { type: 'formula' }, 'a'.repeat(1001)]
+      .flatMap(cell => ['expected', 'values'].map(key => ({ body: { ...body, [key]: [[cell, 2], [3, 4]] } }))),
+  ]) await assert.rejects(tool.execute('invalid', { ...sheetEdit(), ...patch }), /Invalid Lark/);
+  assert.equal(requests.length, 0);
+});
+
+test('verified Sheets discloses only differing coordinates for stale and concurrent edits', async t => {
+  for (const [stage, status] of [[1, 'stale'], [4, 'mismatch']]) await t.test(status, async t => {
+    const { expected, values } = sheetEdit().body;
+    const changed = stage === 1 ? expected : values;
+    changed[0][1] = String(changed[0][1]);
+    changed[1][0] = sentinel;
+    const requests = sheetRequests(t, { [stage]: () => cells(changed) });
+    checkSheetResult(await enabledSheets().tool.execute('edit', sheetEdit()), status, ['AA9', 'Z10']);
+    assert.equal(requests.length, stage + 1);
+  });
+});
+
+test('verified Sheets rejects unsupported reads, cross-sheet results and merged anchors', async t => {
+  const before = cells(sheetEdit().body.expected).data;
+  const merge = { start_row_index: 9, end_row_index: 9, start_column_index: 26, end_column_index: 27 };
+  for (const [name, stage, data] of [
+    ['wrong book', 1, { ...before, spreadsheetToken: 'other' }],
+    ['wrong sheet', 1, { ...before, valueRange: { ...before.valueRange, range: 'Other!Z9:AA10' } }],
+    ['columns', 1, { ...before, valueRange: { ...before.valueRange, majorDimension: 'COLUMNS' } }],
+    ['truncated', 1, cells([[1]]).data], ['formula', 1, cells([['=1', 2], [3, 4]]).data],
+    ['rich', 1, cells([[[{ text: sentinel }], 2], [3, 4]]).data],
+    ['wrong tab', 2, { sheet: { ...metadata.data.sheet, sheet_id: 'Other' } }],
+    ['merged', 2, { sheet: { ...metadata.data.sheet, merges: [merge] } }],
+    ['invalid merges', 2, { sheet: { ...metadata.data.sheet, merges: [{}] } }],
+  ]) await t.test(name, async t => {
+    const requests = sheetRequests(t, { [stage]: () => ({ code: 0, data }) });
+    await rejectsSafely(enabledSheets().tool.execute('edit', sheetEdit()), 'Lark sheet range cannot be verified');
+    assert.equal(requests.length, stage + 1);
+  });
+});
+
+test('verified Sheets never retries or reverses an unconfirmed write', async t => {
+  for (const [name, stage, reply] of [
+    ['transport failure', 3, () => { throw Error(sentinel); }], ['rejected', 3, () => failure],
+    ['partial write', 3, () => ({ code: 0, data: { ...written.data, updatedCells: 3 } })],
+    ['wrong receipt', 3, () => ({ code: 0, data: { ...written.data, updatedRange: 'Other!Z9:AA10' } })],
+    ['readback failed', 4, () => failure], ['readback truncated', 4, () => cells([])],
+    ['readback formula', 4, () => cells([['=1', 0], [5, 6]])],
+  ]) await t.test(name, async t => {
+    const requests = sheetRequests(t, { [stage]: reply });
+    await rejectsSafely(enabledSheets().tool.execute('edit', sheetEdit()), uncertain);
+    assert.equal(requests.length, stage + 1);
+    assert.equal(requests.filter(r => r.init.method === 'PUT').length, 1);
+  });
+});
+
+test('verified Sheets rechecks live authority at every boundary including delivery', async t => {
+  for (let stage = 0; stage <= 4; stage++) await t.test(String(stage), async t => {
+    const { live, tool } = enabledSheets();
+    const replies = [auth, cells(sheetEdit().body.expected), metadata, written, cells(sheetEdit().body.values)];
+    const requests = sheetRequests(t, { [stage]: () => {
+      if (stage === 2) live.cfg.plugins = {};
+      else account(live.cfg).groupSenderAllowFrom = [];
+      return replies[stage];
+    } });
+    await rejectsSafely(tool.execute('edit', sheetEdit()), stage < 3 ? denied : uncertain);
+    assert.equal(requests.length, stage + 1);
+  });
+});
+
+test('verified Sheets timeout while the PUT body is pending never retries', { timeout: 2000 }, async t => {
+  const clock = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => clock.signal);
+  const started = Promise.withResolvers(), pending = Promise.withResolvers();
+  const requests = sheetRequests(t, { 3: () => {
+    started.resolve();
+    return pending.promise;
+  } });
+  const result = enabledSheets().tool.execute('edit', sheetEdit());
+  await started.promise;
+  clock.abort(Error(sentinel));
+  await rejectsSafely(result, uncertain);
+  pending.resolve(written);
+  assert.deepEqual(requests.map(r => r.init.method), ['POST', 'GET', 'GET', 'PUT']);
+});

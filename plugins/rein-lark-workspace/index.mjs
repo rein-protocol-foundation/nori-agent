@@ -1,4 +1,6 @@
 // Additional workspace operations for the admitted internal Lark account.
+import { verifiedWrite, prepareSheetWrite, writableSheet, matchesReceipt, differences } from "./verified-sheet-write.mjs";
+
 const internal = "lark-internal";
 const nativeNames = [
   "feishu_doc",
@@ -135,11 +137,14 @@ export const toolNames = [
 ];
 
 // A missing or failing live reader must never revive a registration snapshot.
-function admittedAccount(readConfig, agent, channel, account, sender, sessionKey) {
+function admittedAccount(readConfig, agent, channel, account, sender, sessionKey, requireVerifiedWrite = false) {
   try {
     const group = typeof sessionKey === "string" &&
       /^agent:main:feishu:group:(oc_[a-f0-9]{32})(?::|$)/i.exec(sessionKey)?.[1];
-    const feishu = readConfig()?.channels?.feishu;
+    const config = readConfig();
+    if (requireVerifiedWrite &&
+        config?.plugins?.entries?.["rein-lark-workspace"]?.config?.verifiedSheetWrites !== true) return null;
+    const feishu = config?.channels?.feishu;
     const entry = feishu?.accounts?.[internal];
     if (
       agent === "main" &&
@@ -294,6 +299,38 @@ function taskCreationResult(result) {
   };
 }
 
+function sheetResult(status, differences) {
+  const details = { status, differences };
+  return { content: [{ type: "text", text: JSON.stringify(details) }], details };
+}
+
+async function writeVerifiedSheet(edit, token, abort, stillAllowed) {
+  const read = route(operations.sheets.read.path, edit) + "?valueRenderOption=Formula";
+  const metadata = route("/sheets/v3/spreadsheets/:spreadsheet/sheets/:sheet", edit);
+  const write = route(operations.sheets.write.path, edit);
+  const payload = JSON.stringify({ valueRange: { range: edit.range, values: edit.values } });
+  const invalid = "Lark sheet range cannot be verified";
+
+  const before = await apiRequest(read, "GET", undefined, token, abort);
+  if (!stillAllowed()) throw Error(inactive);
+  const stale = differences(edit, before?.data, edit.expected);
+  if (!stale) throw Error(invalid);
+  if (stale.length) return sheetResult("stale", stale);
+
+  const info = await apiRequest(metadata, "GET", undefined, token, abort);
+  if (!stillAllowed()) throw Error(inactive);
+  if (!writableSheet(edit, info?.data)) throw Error(invalid);
+
+  const receipt = await apiRequest(write, "PUT", payload, token, abort);
+  if (!stillAllowed() || !matchesReceipt(edit, receipt?.data)) throw Error(uncertain);
+
+  const after = await apiRequest(read, "GET", undefined, token, abort);
+  if (!stillAllowed()) throw Error(uncertain);
+  const changed = differences(edit, after?.data, edit.values);
+  if (!changed) throw Error(uncertain);
+  return sheetResult(changed.length ? "mismatch" : "verified", changed);
+}
+
 function describeAction([action, { method, path, query, body, example }]) {
   return [
     action, method, path,
@@ -358,24 +395,28 @@ export default {
       },
       { priority: 900 },
     );
-    for (const [family, actions] of Object.entries(operations)) {
+    for (const [family, standardActions] of Object.entries(operations)) {
       const name = "nori_lark_" + family;
       api.registerTool(
         (ctx) => {
           const readConfig = ctx.getRuntimeConfig === undefined
             ? current
             : () => ctx.getRuntimeConfig();
-          const account = () => admittedAccount(
+          const account = (requireVerifiedWrite) => admittedAccount(
             readConfig,
             ctx.agentId,
             ctx.messageChannel,
             ctx.agentAccountId,
             ctx.requesterSenderId,
             ctx.sessionKey,
+            requireVerifiedWrite,
           );
           const { sessionKey, sessionId, runId, requesterSenderId } = ctx;
           const appId = account()?.appId;
           if (typeof appId !== "string" || !appId) return null;
+          const actions = family === "sheets" && account(true)
+            ? { ...standardActions, write_verified: verifiedWrite }
+            : standardActions;
           return {
             name,
             label: "Lark " + family,
@@ -410,13 +451,14 @@ export default {
                 throw Error("Unauthorized action");
               const operation = actions[action];
               const { method, path: pattern } = operation;
-              const path = route(pattern, args.params);
+              const verifying = operation === verifiedWrite;
+              const path = verifying ? undefined : route(pattern, args.params);
               const timeout = AbortSignal.timeout(25000);
               const abort = signal ? AbortSignal.any([timeout, signal]) : timeout;
               // Bind primitive identities, even if the host mutates the context
               // or account in place to a different, also admitted principal.
               function activeAccount() {
-                const live = account();
+                const live = account(verifying);
                 if (
                   abort.aborted ||
                   live?.appId !== appId ||
@@ -434,7 +476,14 @@ export default {
               const query = new URLSearchParams(
                 requestFields("query", args.query, operation.query ?? []),
               );
-              const body = requestBody(args.body, operation.body);
+              if (verifying && Object.keys(args).some(key =>
+                !["accountId", "action", "params", "query", "body"].includes(key)))
+                throw Error("Invalid Lark sheet arguments");
+              const edit = verifying ? prepareSheetWrite(
+                requestFields("params", args.params, ["spreadsheet", "range"]) ?? {},
+                requestFields("body", args.body, operation.body),
+              ) : null;
+              const body = edit ? undefined : requestBody(args.body, operation.body);
               const creatingTask = operation === operations.tasks.create;
               if (creatingTask) validateTaskCreate(body);
               const secret = appSecret(initial);
@@ -443,6 +492,7 @@ export default {
                 const live = activeAccount();
                 return live && appSecret(live) === secret;
               };
+              if (edit && !stillAllowed()) throw Error(inactive);
               const auth = await apiRequest(
                 "/auth/v3/tenant_access_token/internal",
                 "POST",
@@ -454,6 +504,8 @@ export default {
               const token = auth?.tenant_access_token;
               if (typeof token !== "string" || !token)
                 throw Error("Lark authentication failed");
+
+              if (edit) return writeVerifiedSheet(edit, token, abort, stillAllowed);
 
               const result = await apiRequest(
                 path + (query.size ? "?" + query : ""),
