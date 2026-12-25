@@ -8,7 +8,7 @@ import { APPROVABLE, approveDraft, queueHandoff, createDraft, expectedDraft, pub
 import { findLead, importPosts, reviewLead, viewLead } from './leads.mjs';
 import { checkPublication, getPublication, reconcilePublication } from './publication.mjs';
 import { dueMetrics, findRun, finishRun, recordMetric, recoverRuns, reportingStatus, startRun, weeklyReview } from './reporting.mjs';
-import { requireValue, text, transaction, withStore } from './state.mjs';
+import { audit, requireValue, text, transaction, withStore } from './state.mjs';
 import { parentDigest, replyReview, recordReplyReview, isReviewer, reviewerId } from './reply-review.mjs';
 
 export { createPublicationCoordinator } from './publication.mjs';
@@ -77,11 +77,17 @@ const reads = {
       const current = viewDraft(db, id, at);
       const { kind, version: currentVersion } = current;
       const revisedAfterReview = version > 1 && replyReview(db, id, version - 1)?.verdict === 'REJECT';
+      const savedVersion = version;
       if (currentVersion === version + 1 && isReviewer(current.actor)) version = currentVersion;
       const { body, title, posts, topicReason, notes, alternatives, imageBrief, image, sourceUrl } =
         version === currentVersion ? current : JSON.parse(db.prepare(
           'SELECT edition FROM draft_versions WHERE draftId=? AND version=?').get(id, version).edition);
-      return { id, kind, version, currentVersion, body, title, posts, topicReason, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), credits: draftCredits(db, id),
+      // A review rewrite preserves the image brief. Look up only the worker
+      // edition it reviewed, never a failure from an earlier illustration.
+      const imageFailure = imageBrief && !image && db.prepare(
+        "SELECT reason FROM audit WHERE action='image_failed' AND target=? AND version=? ORDER BY sequence DESC LIMIT 1"
+      ).get(id, savedVersion)?.reason;
+      return { id, kind, version, currentVersion, body, title, posts, topicReason, notes, alternatives, imageBrief, sourceUrl, ...(image ? { image } : {}), ...(imageFailure ? { imageFailure } : {}), credits: draftCredits(db, id),
         ...(version === currentVersion ? { ...(revisedAfterReview ? { revisedAfterReview } : {}),
           ...(current.sensitive ? { sensitive: true } : {}), aiReview: current.aiReview, manualCard: current.manualCard, approvedVersion: current.approvedVersion,
           scheduledAt: current.scheduledAt, status: current.status, publishedUrl: current.publishedUrl,
@@ -188,6 +194,12 @@ const writes = {
   create_draft:     { roles: cmo, requiresActive: true, fn: saveAssignedDraft },
   request_x_draft_revision: { roles: [], fn: requestXDraftRevision },
   correction_unconfirmed: { roles: [], fn: markCorrectionUnconfirmed },
+  record_image_failure: { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => {
+    const draft = expectedDraft(db, args);
+    requireValue(id.startsWith('cmo-run:') && draft.actor === id && draft.imageBrief && !draft.image &&
+      ['limit', 'timeout', 'review', 'disabled', 'unavailable'].includes(actor.imageFailure), 'forbidden');
+    audit(db, 'image_failed', id, at, actor.imageFailure, draft.id, draft.version);
+  } },
   attach_reviewed_image: { roles: cmo, requiresActive: true, fn: (db, args, id, at, actor) => {
     requireValue(id.startsWith('cmo-run:') && actor.reviewedImage, 'forbidden');
     return editDraft(db, { draftId: args.draftId, expectedVersion: args.expectedVersion, reason: 'Attach reviewed image' },

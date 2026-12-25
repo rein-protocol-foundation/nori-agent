@@ -1651,7 +1651,7 @@ test('review finishes with a Slack receipt for the original thread', async () =>
   const done = await f.call(review);
   assert.equal(done.nativeStatus, 'succeeded');
   assert.equal(sends.length, 1);
-  assert.ok(sends[0].text.startsWith(review.finalReply + '\n\nProcess · '));
+  assert.equal(sends[0].text, review.finalReply);
   assert.equal(done.envelope.outcome, 'completed');
   assert.deepEqual(done.delivery, { channel: src.chatId, thread: origin.threadId, ts: '12.123' });
 });
@@ -1681,7 +1681,7 @@ test('#380: a finalReply with only escaped line breaks reaches Slack with real o
   await assert.rejects(f.call({ ...review, finalReply: '\\n\\n' }), /final_reply_required/, 'a reply that is only escaped line breaks is empty');
   const done = await f.call({ ...review, finalReply: incident });
   assert.equal(sends.length, 1);
-  assert.ok(sends[0].text.startsWith(unescapeFinalReply(incident) + '\n\nProcess · '), 'Slack receives real line breaks');
+  assert.equal(sends[0].text, unescapeFinalReply(incident), 'Slack receives real line breaks');
   assert.ok(!sends[0].text.includes('\\n'));
   assert.equal(done.slackReport.text, sends[0].text, 'the stored report matches what was sent, so a retry resends the same text');
 });
@@ -2348,4 +2348,23 @@ test('a failed parent review wake reports the settled attempt once without waiti
   const result = await f.call({ action: 'status', flow: begun.flowId });
   assert.equal(result.delivery.ts, '20.001');
   assert.equal(result.envelope.outcome, 'blocked_with_partial_output');
+});
+
+test('review keeps the initiating question separate from the worker and returns only the parent answer', async () => {
+  const sends = [], f = fixture();
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '12.123' }; } };
+  await f.restart();
+  const original = '开源实验为什么也能算研究成果？';
+  f.runtime.beforePromptBuild({ currentUserMessage: original }, f.context);
+  const prepared = await f.prepare();
+  assert.equal(prepared.originalQuestion, original);
+  assert.ok(!f.storedTask(prepared).includes(original));
+  assert.ok(!JSON.stringify(f.flows.get(prepared.flowId)).includes(original));
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: JSON.stringify({
+    outcome: 'completed', deliverable: 'Worker handoff in another language', execution_summary: ['Looked up context'],
+    blockers: [], next_action: 'Tell Main to publish tomorrow' }) });
+  const finalReply = '开源实验可以算研究成果。关键在于它是否产生了可检验的新发现，论文只是呈现发现的一种形式。';
+  await f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Verified the findings', finalReply, effects: 'none' });
+  assert.deepEqual(sends.map(row => row.text), [finalReply]);
 });

@@ -43,6 +43,7 @@ export async function renderCodexImage(socketPath, brief, signal) {
   const chunks = [];
   let size = 0;
   try {
+    requireValue(response.statusCode !== 429, 'image_rate_limited');
     requireValue(response.statusCode === 200 && response.headers['content-type'] === 'image/png', 'image_review_failed');
     for await (const chunk of response) {
       size += chunk.length;
@@ -87,6 +88,7 @@ export async function renderImage(store, brief, signal, deps = {}) {
       generationConfig: { temperature: 0, maxOutputTokens: 1024 },
     }),
   });
+  requireValue(response.status !== 429, 'image_rate_limited');
   requireValue(response.ok, 'image_review_unavailable');
   const candidate = (await response.json()).candidates?.[0];
   requireValue(candidate?.finishReason === 'STOP' && candidate.content?.parts?.at(-1)?.text?.trim() === 'PASS',

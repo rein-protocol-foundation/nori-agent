@@ -87,6 +87,8 @@ bash scripts/cmo-codex-bridge.sh nori-host /srv/nori/cmo/art.sock
 和 CMO 技能列表中的 `creative-project` 同步到线上配置，同时同步 cmo-editorial 和 cmo-visuals。
 不向工作区复制密钥，不给 CMO 增加工具。移除配置项可关闭新图生成，旧图保留在编辑库中。
 
+单条原创通过审核后，原线程只交付一版正文、简短选题理由和仍有效的洛杉矶建议时间。配图通过审核后随原线程回复发送，即使单独的发布卡也附带该图。发布卡的队列状态不代表原线程的送达状态。配图失败只显示可核实的原因，内部方案和备选文案留在详情里。成员追问措辞或依据时先解释，只有明确要求修改才改稿。
+
 Slack 成员委派时，保存含 imageBrief 的稿件会调用宿主的 OpenClaw 图片接口。仅需方案时传
 `generate: false`。宿主在独立配置中使用 Google 凭证调用 Gemini 3.1 Flash Image，并用
 Gemini 3.8 Flash 审图。这两步直接使用 Google API，不计入 Magpie 文本路由用量。

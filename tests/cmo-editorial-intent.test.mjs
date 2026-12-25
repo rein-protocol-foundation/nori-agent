@@ -116,3 +116,17 @@ test('video operations rely on current member text and cannot reuse a past video
   assert.equal(runtime.videoTurn(next), false);
   assert.ok(await runtime.supervisorCaller(next, 'status'));
 });
+
+test('a question about a draft stays read-only and a new explicit rewrite remains available', async t => {
+  const { runtime, turn } = fixture(t, () => true);
+  for (const [i, request] of ['为什么说这份草稿没有研究价值？请解释一下。', 'Why does the draft call this routine work?', '为什么这么说？“改写这条”是引用。'].entries()) {
+    const ctx = turn('question-' + i, '1000.40' + i, request);
+    await runtime.beforeAgentRun({}, ctx);
+    for (const op of ['prepare_correction', 'correct_draft']) await assert.rejects(runtime.supervisorCaller(ctx, op), /No draft change/);
+    await assert.rejects(runtime.delegateSlack(ctx, 'Rewrite it', () => assert.fail('unexpected child'), 'x_draft'), /No draft change/);
+    assert.equal((await runtime.supervisorCaller(ctx, 'status')).queueRequested, false);
+  }
+  const ctx = turn('mixed', '1000.501', '为什么这样写？请改写这条。');
+  await runtime.beforeAgentRun({}, ctx);
+  assert.ok(await runtime.supervisorCaller(ctx, 'prepare_correction'));
+});

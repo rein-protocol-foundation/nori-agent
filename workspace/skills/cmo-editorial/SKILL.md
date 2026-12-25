@@ -5,12 +5,18 @@ description: Editorial queue operations for the Foundation's X account. Use for 
 
 # CMO editorial operations
 
+For a single original, deliver one post. Give one short reason in the member's language
+in `topicReason` and one future Los Angeles time with offset in `scheduledAt`.
+If an illustration fits or was requested, use `imageBrief.generate: true` and check
+for a saved image. Never substitute a description. Omit progress, channel status,
+alternatives and next steps. Mention only actual exceptions in the member's language.
+
 Read `cmo-account-safety` before requesting live account work or handling a warning.
 
 Use the host-authorized editorial queue tools to inspect current state. The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may query API Direct for the Foundation profile. Agents read stored counts only. Never run the CLI, automate a browser or request X directly.
 
 For each assignment deliver the final saved copy in the original Slack thread. Scheduled
-work goes only to the configured marketing channel. Use ordinary first-person prose. When
+work goes only to the configured marketing channel. For other assignments use first-person prose. When
 no one needs to act, state the verified result and say no review is needed in one sentence.
 When the owner has a decision, give the precise next step and the saved copy once. Include
 the source, recorded topic reason and suggested Los Angeles date and time (PST or PDT)

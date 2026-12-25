@@ -296,7 +296,7 @@ export default {
         result = { ...result, ...envelope };
       }
       const text = result.drafts?.length || result.deliverable || result.status === 'failed' || result.status === 'needs_input'
-        ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts) : render();
+        ? runtime.rememberMemberReply(ctx, render, undefined, result.drafts, undefined, result.outcome === 'completed') : render();
       return { content: [{ type: 'text', text }], details: result };
     }
     api.registerTool(cmoSearch(currentHostConfig, runtime.editorialCaller, params => api.runtime.webSearch.search(params),
@@ -304,7 +304,17 @@ export default {
       { names: [SEARCH_TOOL], optional: true });
     async function illustrate(ctx, caller, draft, signal) {
       const { imageProviderStore: store, codexImageSocket: socket } = currentConfig() ?? {};
-      if ((!store && !socket) || !runtime.reserveImage(ctx)) return draft;
+      const failed = imageFailure => {
+        try {
+          runAction(caller.dbPath, 'record_image_failure', { draftId: draft.id, expectedVersion: draft.version },
+            { ...caller.actor, imageFailure });
+        } catch {
+          api.logger.warn('CMO could not record the image failure for this edition.');
+        }
+        return draft;
+      };
+      if (!store && !socket) return failed('disabled');
+      if (!runtime.reserveImage(ctx)) return failed('limit');
       const timeout = AbortSignal.timeout(socket ? 195000 : 120000);
       const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
       try {
@@ -320,12 +330,13 @@ export default {
         return runAction(current.dbPath, 'attach_reviewed_image', { draftId: draft.id, expectedVersion: draft.version },
           { ...current.actor, reviewedImage });
       } catch (error) {
-        const reason = ['image_review_failed', 'image_review_unavailable', 'version_conflict'].includes(error?.code)
-          ? error.code : 'image_unavailable';
-        api.logger.warn('CMO kept the saved copy without a new illustration: ' + reason);
         signal?.throwIfAborted();
         ctx.assertInvocationCurrent();
-        return draft;
+        const current = await runtime.editorialCaller(ctx);
+        if (current?.dbPath !== caller.dbPath || current.actor.id !== caller.actor.id) return draft;
+        if (timeout.aborted || error?.name === 'TimeoutError') return failed('timeout');
+        if (error?.status === 429 || ['rate_limit_exceeded', 'insufficient_quota', 'image_rate_limited'].includes(error?.code)) return failed('limit');
+        return failed(error?.code === 'image_review_failed' && !socket ? 'review' : 'unavailable');
       }
     }
     async function reviewEdition(ctx, caller, draft, signal, reauthorize) {
@@ -386,7 +397,7 @@ export default {
         const marketing = scope.channelId === currentConfig()?.manualPostChannelId;
         return {
           name: DELEGATE_TOOL, label: 'Delegate editorial work to CMO Nori',
-          description: (marketing ? workDescription + ' Call with work alone. For company research, search public non-X sources then give excerpts to work.action=subagent for fact checking before drafting. ' : '') + 'For actual reminders call automations directly. For 视频运营, video planning and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. For queue, progress, corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
+          description: (marketing ? workDescription + ' Call with work alone. For company research, search public non-X sources then give excerpts to work.action=subagent for fact checking before drafting. ' : '') + 'For actual reminders call automations directly. For 视频运营, video planning and performance reviews use other even across platforms. Social media writing for the Foundation. X is its only platform, so every post, thread, Article or reply is an X draft; never ask the member which platform. Call once with task and deliverable; CMO checks the queue itself. Covers 写条推、发个动态、写评论、选题、内容日历、活动策划、社媒复盘, posts, threads, replies, campaigns and performance reviews. Delegate once even when the member does not mention CMO. Leave the writing to CMO. Explain questions and objections directly without drafting. For queue, progress, explicit corrections and pause use rein_cmo_supervise. For needs_input, send a verified answer as supplement with the original question, or ask the member in the original thread. Relay verified results and requested copy in the original thread. Keep internal tracking fields out of member replies.',
           parameters: {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['task', 'deliverable'] }, { required: ['supplement'] }, ...(marketing ? [{ required: ['work'] }] : [])],
@@ -429,7 +440,7 @@ export default {
     api.registerTool(toolRegistration({
       name: SUPERVISOR_TOOL,
       label: 'CMO supervision',
-      description: 'X editorial queue only. Never use for subscriber emails, weekly updates or task provenance. Queue or progress question: call action=status with no other fields. It returns action items and progress. For show #N use status section=drafts view=copy offset=N-1. Only for explicit notes or alternatives use view=details. Stop after the requested view. When a delegate receipt schedules a return, end that turn after acknowledging it. Use correct_draft for a requested correction and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history use prepare_correction and select originalBody from that page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner manually publishes all posts and replies. Return saved copy via Slack.',
+      description: 'X editorial queue only. Never use for subscriber emails, weekly updates or task provenance. Queue or progress question: call action=status with no other fields. It returns action items and progress. For show #N use status section=drafts view=copy offset=N-1. Only for explicit notes or alternatives use view=details. Stop after the requested view. When a delegate receipt schedules a return, end that turn after acknowledging it. Questions about reasoning or challenges to a claim are read-only. Answer directly. Only use correct_draft for an explicit edit request and pause for a requested stop. For a requested correction start with prepare_correction, then pass the selected full originalBody to correct_draft. For history use prepare_correction and select originalBody from that page and pass expectedVersion for a particular edition. For account binding or last collection use status with section=account. Every draft is for X, the only platform; the owner manually publishes all posts and replies. Return saved copy via Slack.',
       select: ctx => runtime.supervisorCandidate(ctx)
         ? { actions: supervisionActions, reviewReply: reviewEdition, rememberMemberReply: runtime.rememberMemberReply, authorize: runtime.supervisorCaller }
         : undefined,

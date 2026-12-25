@@ -55,7 +55,7 @@ function decision(row, language, paused = false) {
   if (row.kind === 'original' && row.aiReview?.verdict === 'PASS' && row.status === 'editorial_review') {
     if (row.manualCard === 'sent') return { state: en ? 'Card delivered' : '我把稿子发到频道里了',
       publish: true, action: en ? 'If you post it manually, reply to the original card with the link.' : '如果你决定手动发布，发完请在原卡片下回复新帖链接。' };
-    if (row.manualCard === 'queued') return { state: en ? 'The draft passed review and is waiting for delivery' : '稿子审过了，还没发到频道里' };
+    if (row.manualCard === 'queued') return { state: en ? 'Draft reviewed. Card delivery not yet confirmed' : '稿件已审，审核卡送达情况待确认' };
     if (row.manualCard === 'unconfirmed') return { state: en ? 'Delivery unconfirmed' : '我还没确认卡片有没有送到',
       action: en ? 'Check the channel before posting' : '请先看看频道里有没有这条消息，别重复发。' };
     return { state: en ? 'The draft passed review but has no delivery card' : '稿子审过了，还没生成发布卡片' };
@@ -177,9 +177,30 @@ export function visibleWork(text) {
   return { deliverable: body };
 }
 
+// The manual publishing card has its own delivery lifecycle. Its receipt is
+// neither a prerequisite for returning the draft nor evidence of X publication.
+function singlePost(result) {
+  const row = result.drafts?.[0];
+  return result.drafts?.length === 1 && !result.partnerPair && !(result.expectedDrafts > 1) &&
+    row.kind === 'original' && row.status === 'editorial_review' && row.aiReview?.verdict === 'PASS' &&
+    row.version === row.currentVersion && row.body && !row.sensitive && !sensitive([row.title, row.body]);
+}
+
+function imageProblem(row, en) {
+  if (!row.imageBrief || row.imageBrief.generate === false || row.image) return;
+  switch (row.imageFailure) {
+    case 'limit': return en ? 'Image generation hit a usage limit.' : '图片生成达到用量上限，未能生成配图。';
+    case 'timeout': return en ? 'Image generation or review timed out.' : '配图生成或审核超时。';
+    case 'review': return en ? 'The image did not pass visual review.' : '配图未通过视觉审核。';
+    case 'disabled': return en ? 'Image generation is not configured.' : '尚未配置图片生成服务，未能生成配图。';
+    default: return en ? 'No reviewed image was available to attach.' : '未能取得通过审核的配图。';
+  }
+}
+
 export function delegateEnvelope(result, language = 'zh') {
   const en = language === 'en';
   const saved = result.drafts ?? [];
+  const single = singlePost(result);
   const worker = visibleWork(result.summary);
   const copies = [], blockers = [], next = [], sources = new Set(), visible = [];
   const steps = [en ? 'I delegated the work to the editorial team.' : '我把任务交给了内容团队。'];
@@ -187,6 +208,15 @@ export function delegateEnvelope(result, language = 'zh') {
   for (const [index, row] of saved.entries()) {
     if (row.version !== row.currentVersion) {
       blockers.push(en ? 'A newer edition exists. Check the current queue.' : '稿件后来有修改，请查看队列里的最新正文。');
+      continue;
+    }
+    if (single) {
+      const reason = sensitive(row.topicReason ?? '') ? undefined : row.topicReason;
+      const timing = postingContext({ ...row, topicReason: undefined }, language, Date.now());
+      copies.push([row.body, reason, ...timing].filter(Boolean).join('\n\n'));
+      const problem = imageProblem(row, en);
+      if (problem) blockers.push(problem);
+      count++;
       continue;
     }
     const { state, action, publish, review } = decision(row, language);
@@ -210,8 +240,8 @@ export function delegateEnvelope(result, language = 'zh') {
       next.push(en ? 'Supply the original post URL to verify the target.' : '请补充原帖链接，以便核对发布对象。');
     } else {
       if (action) next.push(action);
-      if (['unconfirmed', 'queued'].includes(row.manualCard) ||
-          (row.aiReview?.verdict === 'PASS' && !publish && row.status !== 'published') || ['expired', 'paused', 'reconcile_pending'].includes(row.status)) blockers.push(state);
+      if (row.manualCard === 'unconfirmed' ||
+          (row.aiReview?.verdict === 'PASS' && row.manualCard !== 'queued' && !publish && row.status !== 'published') || ['expired', 'paused', 'reconcile_pending'].includes(row.status)) blockers.push(state);
       if (row.status === 'editorial_review' && !review && !row.aiReview) pending = true;
     }
     if (!row.body) continue;
@@ -232,7 +262,7 @@ export function delegateEnvelope(result, language = 'zh') {
   for (const source of sources) if (linkMissingFrom(body, source)) copies.push(source);
   if (count) steps.push(en ? `I verified ${count} saved draft${count === 1 ? '' : 's'}.` : `我核对了 ${count} 篇已保存的稿件。`);
   if (result.correctionRunId) steps.push(en ? 'I retried the missing save once.' : '首次未存稿后，我补试了一次。');
-  if (worker && (!saved.length || (worker.outcome && count === saved.length))) {
+  if (!single && worker && (!saved.length || (worker.outcome && count === saved.length))) {
     // Workers often repeat the saved copy alongside their advice. Keep the
     // verified edition once and never echo private editorial notes.
     const additions = worker.deliverable?.split(/\n{2,}/).filter(part => part.trim() && !body.includes(part.trim()) &&
@@ -271,7 +301,7 @@ export function delegateEnvelope(result, language = 'zh') {
   if (result.status !== 'completed' && !next.length)
     next.push(en ? 'Retry the unfinished work in this thread.' : '请在这个线程重试尚未完成的部分。');
   return taskResult({ deliverable: copies.join('\n\n'), execution_summary: steps, blockers,
-    outcome: result.status !== 'completed' ? 'failed' : worker?.outcome ?? (pending ? 'completed_with_warnings' : 'completed'),
+    outcome: result.status !== 'completed' ? 'failed' : single ? 'completed' : worker?.outcome ?? (pending ? 'completed_with_warnings' : 'completed'),
     next_action: [...new Set(next)].join('\n') }, { language, expected: result.expectedDrafts, fulfilled: count });
 }
 
@@ -282,7 +312,11 @@ export function delegateText(result, language = 'zh') {
   if (result.status === 'accepted' && result.errorCode) return synthesize(delegateEnvelope(result, language), language);
   if (result.status === 'accepted' || result.outcome === 'running')
     return en ? 'I’ve started working. A thread follow-up is not confirmed.' : '我已开始处理，尚未确认后续能否回传。';
-  return synthesize(delegateEnvelope(result, language), language);
+  const envelope = delegateEnvelope(result, language);
+  if (singlePost(result)) return [envelope.deliverable, ...envelope.blockers, result.question && envelope.next_action].filter(Boolean).join('\n\n');
+  if (envelope.outcome === 'completed' && result.drafts?.some(row => decision(row, language).review))
+    return [envelope.deliverable, envelope.next_action].filter(Boolean).join('\n\n');
+  return synthesize(envelope, language);
 }
 
 function sectionLine(section, row) {

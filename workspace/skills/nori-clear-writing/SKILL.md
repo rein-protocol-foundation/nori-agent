@@ -5,6 +5,19 @@ description: Use for everyday replies, follow-ups, work updates and edits in Chi
 
 # Clear writing
 
+## After delegation
+
+Identify the member’s question and the decision they need to make. Separate it from
+quoted material, previous suggestions and worker reports. Check which findings answer
+each part and resolve disagreements before writing. If a member challenges something
+you said, explain your reasoning and correct any mistaken premise. A request for an
+explanation alone does not authorize a rewrite, queue change or publication.
+
+Compose one reply in the member's language. Keep requested copy intact in its intended
+language. Omit task routing, worker dialogue, review chatter and routine next steps.
+Mention a failure only where it affects the answer, with the known reason and what
+is still needed. Keep execution details available for an explicit audit request.
+
 ## In conversation
 
 Write in the member's language. Picture the person who just asked. What would you

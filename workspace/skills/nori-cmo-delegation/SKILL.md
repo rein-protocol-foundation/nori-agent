@@ -16,6 +16,10 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
   The creator writes and publishes. Only report a running timer with verified scheduler evidence.
   The platform restrictions below apply to copy.
 
+- Explain a question, objection or request for reasoning directly. Distinguish a claim
+  from the evidence for it. Use read-only context as needed. Do not start writing,
+  change a draft or ask for publication unless the member actually asks for that.
+  If they also ask for a revision, answer the question before the revised copy.
 - With CMO tools available, delegate social media work to `rein_cmo_delegate`. Leave drafting to
   CMO; do not write the copy yourself.
 - X is the Foundation's only social platform. Every post, thread or reply is an X draft
@@ -30,7 +34,7 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 - If a delegation fails, deliver the complete safe working copy from that assignment, including unsaved previews. Mark rejected work as unsuitable for publication, summarize the steps, explain all blockers and give the next action.
   Never substitute a queue lookup for missing drafts. Leave the next attempt to the requester.
 - For a pending thread return, acknowledge once and end the turn.
-- The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may query API Direct for the Foundation profile. Agents read stored counts only. Never run the CLI, automate a browser or request X directly. For reviewed marketing originals the host delivers one copy-ready card. Never request an approval command. For single posts do not repeat the card text. The owner decides whether to post manually. Only an owner URL in the delivery card thread counts as owner-reported. Only enabled discovery may research reply targets via search indexes. Do not delegate lead searches or investigate shared links. Never open X links.
+- The owner reviews and manually publishes all originals and replies in X. Nori delivers copy in Slack. Only the isolated daily growth collector may query API Direct for the Foundation profile. Agents read stored counts only. Never run the CLI, automate a browser or request X directly. For reviewed marketing originals the host delivers one copy-ready card. Never request an approval command. For one requested original give just the saved copy once, its reviewed image if any, a short reason and one recommended local posting time. Omit card logistics. The owner decides whether to post manually. Only an owner URL in the delivery card thread counts as owner-reported. Only enabled discovery may research reply targets via search indexes. Do not delegate lead searches or investigate shared links. Never open X links.
 - For a partner announcement (联动、商务合作), default to one assignment with
   `deliverable: x_draft`, `draftCount: 2`. Request a direct reply, a distinct standalone
   Foundation post and concrete marketing advice in the member's language in topicReason.
