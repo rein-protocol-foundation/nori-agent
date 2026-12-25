@@ -1,11 +1,12 @@
 // Diagnostics intentionally import pinned native implementations; production must use public SDKs.
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
+import { checkIndex, checkWarmDeletion, keywordState } from './community-memory-deletion.mjs';
 import { importSqliteSessionRows } from '../../vendor/openclaw/src/config/sessions/session-accessor.sqlite-import.test-support.ts';
 import { resolveOpenClawAgentSqlitePath } from '../../vendor/openclaw/src/state/openclaw-agent-db.paths.ts';
 import { configureMemoryCoreDreamingState, getMemorySearchManager } from '../../vendor/openclaw/extensions/memory-core/runtime-api.ts';
@@ -29,6 +30,9 @@ import { MEMORY_DREAMING_SYSTEM_EVENT_TEXT } from '../../vendor/openclaw/src/mem
 
 const stateDir = process.env.OPENCLAW_STATE_DIR!;
 assert.equal(realpathSync(process.cwd()), realpathSync(stateDir), 'probe must run inside its isolated temporary state');
+assert.match(basename(stateDir), /^nori-community-session-memory-[a-zA-Z0-9]{6}$/);
+assert.equal(process.env.HOME, stateDir);
+assert.equal(process.env.OPENCLAW_CONFIG_PATH, join(stateDir, 'openclaw.json'));
 configureMemoryCoreDreamingState(options => createPluginStateKeyedStore('memory-core', options));
 const communityWorkspace = join(stateDir, 'community-seed');
 const mainWorkspace = join(stateDir, 'main-workspace');
@@ -36,7 +40,8 @@ mkdirSync(communityWorkspace, { recursive: true });
 mkdirSync(mainWorkspace, { recursive: true });
 const communityId = 'nori-community';
 const phase = process.argv[2];
-assert.ok(['seed-and-reset', 'restart-and-dreaming'].includes(phase));
+assert.ok(['seed-and-reset', 'restart-and-dreaming', 'delete-active', 'reopen-deleted'].includes(phase));
+const initialize = phase === 'seed-and-reset' || phase === 'delete-active';
 const keyA = `agent:${communityId}:discord:community:direct:alice`;
 const keyB = `agent:${communityId}:discord:community:direct:bob`;
 const keyPublic = `agent:${communityId}:discord:channel:public-room`;
@@ -58,10 +63,13 @@ const cfg = {
   tools: { sessions: { visibility: 'all' } },
 };
 const canary = 'violetcommunitycanary';
+const bobCanary = 'amberbobcanary';
+const publicCanary = 'jadepubliccanary';
+const replacement = 'indigoreplacementcanary';
 const mainCanary = 'cobaltmaincanary';
 const unknownCanary = 'scarletmissingmetadatacanary';
 const findingsPath = join(stateDir, 'community-session-memory-findings.json');
-const findings: Record<string, unknown> = phase === 'seed-and-reset' ? {} : JSON.parse(readFileSync(findingsPath, 'utf8'));
+const findings: Record<string, unknown> = initialize ? {} : JSON.parse(readFileSync(findingsPath, 'utf8'));
 const storePath = (agentId: string) => resolveOpenClawAgentSqlitePath({ agentId });
 const scope = (agentId: string, sessionKey: string, sessionId: string) => ({ agentId, sessionKey, sessionId, storePath: storePath(agentId) });
 async function seed(agentId: string, key: string, id: string, content: string, channel?: string, chatType: 'direct' | 'channel' = 'direct') {
@@ -81,6 +89,13 @@ async function seed(agentId: string, key: string, id: string, content: string, c
   }
   await appendTranscriptMessage(scope(agentId, key, id), { message: { role: 'user', content } });
   if (channel) assert.equal(loadMemorySessionMetadata(scope(agentId, key, id))?.channel, channel, 'native ingress channel metadata missing');
+}
+
+// Inspect committed rows before a cold Gateway or manager can repair the index.
+const checkDisk = (before: boolean) => checkIndex(storePath(communityId), canary, [bobCanary, publicCanary], before);
+if (phase === 'reopen-deleted') {
+  assert.equal(findings.warmDeletion, true);
+  checkDisk(false);
 }
 
 // A token-authenticated local native gateway supplies real spawned-session ownership checks.
@@ -111,13 +126,13 @@ for (let attempt = 0; ; attempt++) {
   }
   await new Promise(resolve => setTimeout(resolve, 200));
 }
-if (phase === 'seed-and-reset') {
+if (initialize) {
   // Let the Gateway perform first-run migrations before this process acquires data leases.
   writeFileSync(join(communityWorkspace, 'MEMORY.md'), 'Public seed: community events are open to everyone.');
   writeFileSync(join(mainWorkspace, 'MEMORY.md'), `Private main workspace preference: ${mainCanary}.`);
   await seed(communityId, keyA, 'alice-session', `My private preference is ${canary}.`, 'discord');
-  await seed(communityId, keyB, 'bob-session', 'My private preference is amberbobcanary.', 'discord');
-  await seed(communityId, keyPublic, 'public-session', 'The public event is jadepubliccanary.', 'discord', 'channel');
+  await seed(communityId, keyB, 'bob-session', `My private preference is ${bobCanary}.`, 'discord');
+  await seed(communityId, keyPublic, 'public-session', `The public event is ${publicCanary}.`, 'discord', 'channel');
   await seed('main', keyMain, 'main-session', `My operational preference is ${mainCanary}.`, 'slack');
 }
 let { manager, error } = await getMemorySearchManager({ cfg: cfg as never, agentId: communityId });
@@ -143,6 +158,7 @@ const nativeSessionSearchDiagnostic = async (token = canary) => {
   const ownTool = createSessionsSearchTool({ agentId: communityId, agentSessionKey: keyA, sandboxed: true, config: cfg as never });
   const own = await ownTool.execute('synthetic-own-search', { query: token, sessionKey: keyA });
   const ownDetails = own.details as { results?: Array<{ snippet: string }>; archivedTranscriptsExcluded?: number; status?: string };
+  assert.ok(Array.isArray(ownDetails.results), 'sessions_search unavailable for the owner');
   const otherTool = createSessionsSearchTool({ agentId: communityId, agentSessionKey: keyB, sandboxed: true, config: cfg as never });
   const other = await otherTool.execute('synthetic-cross-owner-search', { query: token, sessionKey: keyA });
   const otherDetails = other.details as { status?: string; results?: Array<{ snippet: string }> };
@@ -152,7 +168,7 @@ const nativeSessionSearchDiagnostic = async (token = canary) => {
     archivedTranscriptsExcluded: byKey.get(keyA)!.archivedTranscriptsExcluded ?? 0,
     indexing: byKey.get(keyA)!.indexing ?? false };
 };
-const query = async (token: string) => await manager.search(token, { sessionKey: keyA, sources: ['sessions'], minScore: 0, maxResults: 100 });
+const query = async (token: string, sessionKey = keyA) => await manager.search(token, { sessionKey, sources: ['sessions'], minScore: 0, maxResults: 100 });
 const read = async (requesterSessionKey: string, hits: Awaited<ReturnType<typeof query>>, agentId = communityId, sandboxed = true) => await filterMemorySearchHitsBySessionVisibility({
   cfg: cfg as never, agentId, requesterSessionKey, sandboxed, hits,
 });
@@ -160,12 +176,68 @@ const assertDenyOthers = async (hits: Awaited<ReturnType<typeof query>>) => {
   for (const key of [keyB, keyPublic]) assert.equal(has(await read(key, hits), canary), false, 'another Community audience received A canary');
   assert.equal(has(await read(keyMain, hits, 'main', false), canary), false, 'main received Community private canary');
 };
+async function checkMainRecall() {
+  const main = await getMemorySearchManager({ cfg: cfg as never, agentId: 'main' });
+  assert.ok(main.manager, main.error);
+  try { assert.ok(has(await main.manager.search(mainCanary, { sessionKey: keyMain, sources: ['memory'], minScore: 0 }), mainCanary), 'main workspace memory unavailable'); }
+  finally { await main.manager.close?.(); }
+}
+
+// Reuse the same manager and identical query parameters across deletion. The
+// unfiltered manager is an index diagnostic, never a user-facing result.
+async function checkDeletionScenario() {
+  const markerHits = async () => (await query(canary)).filter(hit => hit.snippet.includes(canary));
+  const deny = async (hits: Awaited<ReturnType<typeof query>>) => {
+    assert.equal(has(await read(keyA, hits), canary), false, 'deleted keyword still visible to the original DM');
+    await assertDenyOthers(hits);
+  };
+  const controls = async () => {
+    for (const [key, token] of [[keyB, bobCanary], [keyPublic, publicCanary]]) {
+      const hits = await query(token, key);
+      assert.ok(has(await read(key, hits), token), 'unaffected session lost its own keyword');
+      assert.equal(has(await read(keyA, hits), token), false, 'Alice acquired another session');
+    }
+    await checkMainRecall();
+  };
+  if (phase === 'delete-active') {
+    const warm = await markerHits();
+    assert.ok(has(await read(keyA, warm), canary), 'owner must recall the indexed keyword before deletion');
+    await assertDenyOthers(warm);
+    await controls();
+    checkDisk(true);
+    assert.equal((await nativeSessionSearchDiagnostic()).nativeToolSameDmRecall, true);
+    const result = await deleteSessionEntryLifecycle({ agentId: communityId, storePath: storePath(communityId),
+      target: { canonicalKey: keyA, storeKeys: [keyA] }, archiveTranscript: true });
+    assert.equal(result.deleted, true);
+    await deny(await markerHits());
+    await seed(communityId, keyA, 'alice-replacement', `New private preference: ${replacement}.`, 'discord');
+    // Recheck a previously retrieved hit as well as live searches: reusing the
+    // same canonical DM key must not reauthorize the old transcript.
+    await deny(warm);
+    await checkWarmDeletion({
+      search: markerHits, visible: deny,
+      persisted: () => keywordState(storePath(communityId), canary),
+      pause: () => new Promise(resolve => setTimeout(resolve, 500)),
+    });
+  }
+  const hits = await markerHits();
+  await deny(hits);
+  assert.equal(hits.length, 0, 'raw keyword returned after deletion');
+  const old = await nativeSessionSearchDiagnostic();
+  assert.equal(old.rpcSameDmRecall, false);
+  assert.equal(old.nativeToolSameDmRecall, false);
+  assert.equal((await nativeSessionSearchDiagnostic(replacement)).nativeToolSameDmRecall, true,
+    'recreated DM cannot read its new transcript');
+  await controls();
+  checkDisk(false);
+  findings[phase === 'delete-active' ? 'warmDeletion' : 'coldDeletion'] = true;
+  findings.liveAcceptanceProven = false;
+}
+
 const workspaceText = (root: string) => readdirSync(root, { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && /\.(md|txt|json|jsonl)$/.test(entry.name))
   .map(entry => readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n');
-try {
-  const ownership = await listSpawnedSessionKeysWithResult({ requesterSessionKey: keyA });
-  assert.equal(ownership.ok, true, `local gateway ownership query must succeed; fail-closed denial is not acceptance: ${JSON.stringify(ownership)}`);
+async function checkContinuity() {
   // No explicit sync: search must use the native on-session-start/on-search synchronization.
   const raw = await query(canary);
   assert.ok(raw.some(hit => hit.snippet.includes(canary)), 'automatic native search did not index the synthetic transcript');
@@ -174,10 +246,7 @@ try {
     assert.ok(has(await read(keyA, raw), canary), 'A cannot recall its own native transcript');
     assert.equal(resolveEffectiveSessionToolsVisibility({ cfg: cfg as never, sandboxed: true }), 'tree');
     assert.equal(resolveEffectiveSessionToolsVisibility({ cfg: cfg as never, sandboxed: false }), 'all');
-    const main = await getMemorySearchManager({ cfg: cfg as never, agentId: 'main' });
-    assert.ok(main.manager, main.error);
-    try { assert.ok(has(await main.manager.search(mainCanary, { sessionKey: keyMain, sources: ['memory'], minScore: 0 }), mainCanary), 'main workspace memory unavailable'); }
-    finally { await main.manager.close?.(); }
+    await checkMainRecall();
     assert.equal(has(await query(mainCanary), mainCanary), false, 'Community indexed main transcript');
     assert.equal((await readAgentMemoryFile({ cfg: cfg as never, agentId: communityId, relPath: 'MEMORY.md' })).status, 'ok');
     await assert.rejects(readAgentMemoryFile({ cfg: cfg as never, agentId: communityId, relPath: join(mainWorkspace, 'MEMORY.md') }));
@@ -335,7 +404,9 @@ try {
     findings.archiveCount = archived.archivedTranscripts.length;
     await seed(communityId, keyA, 'alice-after-archive', 'The same Alice DM resumes after explicit deletion.', 'discord');
     const archiveHits = await query(canary);
-    findings.afterDelete = { rawCanaryPresent: has(archiveHits, canary), sameDmMemorySearchRecall: has(await read(keyA, archiveHits), canary) };
+    const sameDmMemorySearchRecall = has(await read(keyA, archiveHits), canary);
+    findings.afterDelete = { rawCanaryPresent: has(archiveHits, canary), sameDmMemorySearchRecall };
+    assert.equal(sameDmMemorySearchRecall, false, 'archived keyword visible in the recreated DM');
     findings.afterDeleteIdentityResolver = await identityDiagnostic();
     findings.afterDeleteNativeSessionsSearch = await nativeSessionSearchDiagnostic();
     assert.equal((findings.afterDeleteNativeSessionsSearch as { nativeToolSameDmRecall: boolean }).nativeToolSameDmRecall, false,
@@ -345,6 +416,16 @@ try {
     findings.unadaptedMemorySearchContinuityPassed = Boolean((findings.retainedReset as { sameDmRecall: boolean }).sameDmRecall && (findings.processRestart as { sameDmRecall: boolean }).sameDmRecall);
     findings.liveAcceptanceProven = false;
     findings.scope = 'Synthetic native SQLite, native filter, local token-auth gateway and native dreaming; no live channels/models/providers.';
+  }
+}
+
+try {
+  const ownership = await listSpawnedSessionKeysWithResult({ requesterSessionKey: keyA });
+  assert.equal(ownership.ok, true, `local gateway ownership query must succeed; fail-closed denial is not acceptance: ${JSON.stringify(ownership)}`);
+  if (phase === 'delete-active' || phase === 'reopen-deleted') {
+    await checkDeletionScenario();
+  } else {
+    await checkContinuity();
   }
   writeFileSync(findingsPath, JSON.stringify(findings));
   console.log(JSON.stringify({ phase, ...findings }, null, 2));

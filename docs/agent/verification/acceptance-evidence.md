@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA-M0-04/07 · #224 · 2026-12-25 PST · Codex. [Fault tests](../../../tests/community-memory-deletion.test.mjs) passed for an unindexed marker, stale owner access, warm results, separate chunk and FTS residues and lost controls. The [native fixture](../../../tests/fixtures/community-session-memory.ts) starts with a searchable active DM in a fresh directory. It checks a saved hit and repeated queries after archival, reads SQLite independently before restart can repair it, and checks the replacement DM, another DM, the room and main. No forced rebuild. Native CI pending. This checks search visibility and derived indexes. Archive bytes, backups and authorized two-person cross-platform acceptance remain separate.
+
+合成故障测试通过，覆盖未入索引、本人仍可读、热查询残留、索引正文或全文检索残留和对照丢失。原生探针单独创建可检索的活跃私信，归档后检查旧命中、重复查询、重启前独立读取的 SQLite 索引和重启后的检索，并核对新私信、另一用户、公共房间和主助手。原生 CI 待跑。此项不证明归档或备份物理清除，跨平台双人实测仍待授权。
+
 SA2.1 / #216 · December 25, 2026 (PST) · Codex. Scenario 6 remains open. Five new [tests](../../../tests/task-links.test.mjs) use throwaway SSH keys, two linked simulated runs and a local readback. One simulated Linear issue retains the offer, return reason, retest and acceptance. Only the returned item was reevaluated. GitHub remained read-only. Delayed closure and cancellation failed the completion check. Also covered hidden sessions, weak store permissions, changed reviewer, late return, lost replies and competing claims. With separate authorization use a fresh Slack case. Privately verify actual reviewer identity and events, both receipts, report access and denial, fix and run references, original Linear comments and official GitHub closure.
 
 SA2.1 / #216 · 2026-12-25（PST）· Codex。场景 6 保持开放。五项新增测试使用临时 SSH 密钥、两次模拟运行和本地读回。同一模拟 Linear 单保留送审、退回原因、复测与接受，仅重测退回项。GitHub 只读，延迟关闭和取消均未判完成。另覆盖会话不可见、私有库权限放宽、评审人变化、迟到退回、丢响应和并发占位。另获授权后用全新 Slack 案例，私下核验真人身份和事件、双轮回执、报告访问与拒绝、修复和运行引用、原单评论及官方镜像关闭状态。

@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA-M0-04/07 · #224 · 2026-12-25 PST · Codex. Added a synthetic [deletion probe](../../../scripts/probe-community-session-memory.mjs). Native CI pending. Two independent people still required for linked identity and private task acceptance. / 新增合成删除探针，原生验证待 CI。跨平台身份和私人任务仍待两人独立验收。
+
 SA2.1 / #216 · December 25, 2026 (PST) · Codex. [Original-ticket review](../reference/task-links.md) passed synthetic tests. Scenario 6 still needs the assigned human reviewer and live pair. / 原单验收通过合成测试。场景 6 仍待指定真人与真实双端工单验收。
 
 SA2.1 / #215 · December 25, 2026 (PST) · Codex. [Cross-session blocker comments](../reference/assignment-intake.md) passed synthetic checks. Scenario 5 awaits authorized live acceptance. / 跨会话阻塞评论通过合成验证，场景 5 待授权实测。
