@@ -1,4 +1,4 @@
-// Exercise policy selection through the real Router registration and its public dispatch hook.
+// Exercise policy selection through the real participation plugin registration and its public dispatch hook.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -108,8 +108,12 @@ try {
     runParticipationReview([command, '--state-dir', state.stateDir, '--output', output, ...flags]);
     return JSON.parse(readFileSync(output, 'utf8'));
   };
-  const verifyPolicy = (runtime: ReturnType<typeof register>, source: string, generation: number | null, policy: typeof baseline) =>
-    assert.deepEqual(runtime.effective(), { source, generation, version: policy.version, digest: participationPolicyDigest(policy) });
+  const verifyPolicy = (runtime: ReturnType<typeof register>, source: string, generation: number | null, policy: typeof baseline) => {
+    const { registrationId, ...effective } = runtime.effective();
+    assert.deepEqual(effective, { source, generation, version: policy.version, digest: participationPolicyDigest(policy) });
+    if (source === 'review-store') assert.match(registrationId, /^[a-f0-9-]{36}$/);
+    else assert.equal(registrationId, undefined);
+  };
 
   try {
     let active = await restart();
