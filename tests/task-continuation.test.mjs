@@ -2488,6 +2488,54 @@ test('a failed parent review wake reports the settled attempt once without waiti
   assert.equal(result.envelope.outcome, 'blocked_with_partial_output');
 });
 
+const inboundTrace = { traceId: 'a'.repeat(32), parentSpanId: 'b'.repeat(16) };
+const slackRequest = (body, overrides = {}) => ({ sessionKey: src.sessionKey, ctx: {
+  Provider: 'slack', Surface: 'slack', InboundEventKind: 'user_request', SenderId: src.senderId,
+  NativeChannelId: src.chatId, GroupSpace: config.channel.workspaceId, AccountId: src.accountId,
+  MessageSid: '1.001', CommandBody: body, ...overrides } });
+
+test('the exact Slack dispatch anchors delegation before admission and later review without room history', async () => {
+  const f = fixture(), request = '开源实验为什么也能算研究成果？';
+  f.dependencies.dispatchTrace = async () => inboundTrace;
+  await f.restart();
+  Object.assign(f.context, { runId: 'new-request', trace: inboundTrace });
+  await f.runtime.questionDispatched(slackRequest(request));
+  const prompt = f.runtime.beforePromptBuild({ prompt: 'other thread', currentUserMessage: 'unrelated history' }, f.context);
+  assert.ok(prompt.appendContext.includes(request));
+  assert.doesNotMatch(prompt.appendContext, /other thread|unrelated history/);
+  await f.runtime.beforeAgentRun({}, f.context);
+  const prepared = await f.prepare();
+  assert.equal(prepared.originalQuestion, request);
+  assert.ok(!f.storedTask(prepared).includes(request));
+  assert.ok(!JSON.stringify(f.flows.get(prepared.flowId)).includes(request));
+  assert.equal(f.runtime.beforePromptBuild({}, { ...f.context, runId: 'next' })?.appendContext, undefined);
+});
+
+test('no fallback to room history, unrelated dispatches, ambiguous traces or non-human turns', async () => {
+  const f = fixture();
+  f.dependencies.dispatchTrace = async () => inboundTrace;
+  await f.restart();
+  const ctx = { ...f.context, trace: inboundTrace };
+  const focus = overrides => f.runtime.beforePromptBuild({ prompt: 'other thread' }, { ...ctx, ...overrides })?.appendContext;
+  await f.runtime.questionDispatched(slackRequest('wrong workspace', { GroupSpace: 'TANOTHER' }));
+  assert.equal(focus({}), undefined);
+  await f.runtime.questionDispatched(slackRequest('first request'));
+  for (const change of [{ senderId: 'UBOB1234' }, { sessionKey: src.sessionKey + ':thread:2.002' },
+    { trace: { ...inboundTrace, parentSpanId: 'c'.repeat(16) } }, { inputProvenance: { kind: 'inter_session' } },
+    { accountId: 'another' }, { trigger: 'cron' }]) assert.equal(focus(change), undefined);
+  await f.runtime.questionDispatched(slackRequest('second request', { MessageSid: '2.002' }));
+  assert.equal(focus({}), undefined);
+  assert.equal((await f.prepare()).originalQuestion, undefined);
+});
+
+test('admission can capture a Slack question with a host run ID when prompt metadata is missing', async () => {
+  const f = fixture();
+  await f.restart();
+  await f.runtime.questionDispatched({ ...slackRequest('fresh question'), runId: src.runId });
+  await f.runtime.beforeAgentRun({}, f.context);
+  assert.equal((await f.prepare()).originalQuestion, 'fresh question');
+});
+
 test('review keeps the initiating question separate from the worker and returns only the parent answer', async () => {
   const sends = [], f = fixture();
   f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '12.123' }; } };
