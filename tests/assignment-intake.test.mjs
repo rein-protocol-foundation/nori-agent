@@ -34,7 +34,7 @@ function fixture(t) {
   const decisions = { async evaluate({ state, questions }) {
     f.reviews++;
     return { status: 'ok', result: { answers: Object.fromEntries(Object.keys(questions).map(k =>
-      [k, { type: 'boolean', probabilityTrue: state.message === message && f.trusted ? 0.99 : 0.01 }])) } };
+      [k, { type: 'boolean', probabilityTrue: state.message === (f.expectedMessage ?? message) && f.trusted ? 0.99 : 0.01 }])) } };
   } };
   async function fetchImpl(url, options) {
     assert.equal(options.redirect, 'error');
@@ -128,6 +128,21 @@ test('authorized ordinary assignment writes Linear first, replies in the origina
   }
   assert.ok(f.posts[0].description.includes(draft.constraints));
   assert.ok(!JSON.stringify(f.posts).includes(actor));
+});
+
+test('multiline assignments preserve the complete message for review without admitting commands, private or oversized input', async t => {
+  const f = fixture(t);
+  for (const CommandBody of ['\n  /stop\n' + message, message + '\nprivate material',
+    message + '\ndo not\npublish', 'a'.repeat(600) + '\n' + 'b'.repeat(600)]) {
+    assert.equal((await f.run({ dispatch: { CommandBody } })).block, true);
+  }
+  assert.equal(f.reviews, 0);
+  f.expectedMessage = message.replace(' and ', '\r\nand ');
+  const outcome = await f.run({ dispatch: { CommandBody: f.expectedMessage } });
+  assert.equal(outcome.status, 'paired');
+  assert.equal(f.reviews, 1);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies.length, 1);
 });
 
 test('absent policy removes the action and invalid grants cannot enable it', () => {

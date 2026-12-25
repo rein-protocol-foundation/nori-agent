@@ -13,7 +13,7 @@ const canonical = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}
 const denied = () => { throw Error('assignment_unavailable'); };
 const timestamp = id => typeof id === 'string' && /^\d{10}\.\d{6}$/.test(id);
 const fresh = (id, now) => timestamp(id) && now - Number(id) * 1000 < 600000 && Number(id) * 1000 <= now + 30000;
-const privateText = /[<>@#`]|https?:|\b(private|confidential|secret|password|internal|token|DM|do not publish)\b|私密|私聊|机密|保密|内部|密码|密钥|不要公开|[A-Z][A-Z0-9_]+-\d+/iu;
+const privateText = /[<>@#`]|https?:|\b(private|confidential|secret|password|internal|token|DM|do\s+not\s+publish)\b|私密|私聊|机密|保密|内部|密码|密钥|不要公开|[A-Z][A-Z0-9_]+-\d+/iu;
 // Check whole Latin words and segment Han text into approved terms, never arbitrary characters.
 function publicWords(value, allowed) {
   const words = value.toLowerCase().match(/[a-z]+|[\p{Script=Han}]+/gu);
@@ -172,7 +172,7 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
           (ctx.InputProvenance && ctx.InputProvenance.kind !== 'external_user') ||
           (ctx.InboundEventKind && ctx.InboundEventKind !== 'user_request') || ctx.CommandSource === 'native' ||
           (ctx.CommandTurn && ctx.CommandTurn.kind !== 'normal') ||
-          !valid(ctx.CommandBody, /^(?!\s*\/).{4,1200}$/u) || privateText.test(ctx.CommandBody) || safety.detected(ctx.CommandBody, 'assignment')) return;
+          !valid(ctx.CommandBody, /^(?!\s*\/).{4,1200}$/su) || privateText.test(ctx.CommandBody) || safety.detected(ctx.CommandBody, 'assignment')) return;
       for (const [k, value] of events) if (!fresh(value.id, clock())) events.delete(k);
       for (const [session, k] of writes) if (!events.has(k)) writes.delete(session);
       if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody });
