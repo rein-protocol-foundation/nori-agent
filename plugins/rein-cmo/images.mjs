@@ -1,3 +1,4 @@
+import { beginUsage, meteredJson } from './direct-usage.mjs';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -29,17 +30,30 @@ function direction(brief) {
   return { nori, aspectRatio, prompt };
 }
 
-export async function renderCodexImage(socketPath, brief, signal) {
+export async function renderCodexImage(socketPath, brief, signal, dbPath) {
   const parent = lstatSync(dirname(socketPath));
   const socket = lstatSync(socketPath);
   requireValue(parent.isDirectory() && socket.isSocket() &&
     [parent, socket].every(info => !(info.mode & 0o077) && info.uid === process.getuid()), 'private_image_socket_required');
   const { nori, aspectRatio, prompt } = direction(brief);
+  signal?.throwIfAborted();
+  const started = Date.now();
+  const generate = beginUsage(dbPath, 'codex-image', 'openai', 'gpt-6.2-sol', started);
   const response = await new Promise((resolve, reject) => {
     request({ socketPath, method: 'POST', path: '/illustrate', signal, agent: false,
       headers: { 'content-type': 'application/json' } }, resolve)
       .on('error', reject).end(JSON.stringify({ nori, prompt: aspectRatio + ' ' + prompt }));
   });
+  // An older or interrupted bridge leaves one unknown operation, never a guessed review.
+  let turns;
+  try { turns = JSON.parse(Buffer.from(response.headers['x-cmo-turns'], 'base64url')); } catch {}
+  generate(null, { usage: turns?.[0]?.usage });
+  if (Array.isArray(turns) && turns.length === 2) {
+    const at = turns[1]?.started;
+    const review = beginUsage(dbPath, 'codex-visual', 'openai', 'gpt-6.2-sol',
+      Number.isSafeInteger(at) && at >= started && at <= Date.now() ? at : started);
+    review(null, { usage: turns[1]?.usage });
+  }
   const chunks = [];
   let size = 0;
   try {
@@ -75,11 +89,17 @@ export async function renderImage(store, brief, signal, deps = {}) {
   const { nori, aspectRatio, prompt } = direction(brief);
   const inputImages = nori ? [{ buffer: readFileSync(new URL('../../assets/brand/nori/nori.png', import.meta.url)), mimeType: 'image/png' }] : [];
   const { generateImage } = deps;
-  const output = await generateImage({ cfg, modelOverride: model, autoProviderFallback: false,
-    inputImages, aspectRatio, count: 1, prompt, signal, timeoutMs: 90000 });
+  signal?.throwIfAborted();
+  const finish = beginUsage(deps.dbPath, 'gemini-image', 'google', model.split('/')[1]);
+  let output;
+  try {
+    output = await generateImage({ cfg, modelOverride: model, autoProviderFallback: false,
+      inputImages, aspectRatio, count: 1, prompt, signal, timeoutMs: 90000 });
+  } finally { finish(output ? 200 : null, output); }
   const image = output.images[0];
   validate(image);
-  const response = await (deps.fetch ?? fetch)(baseUrl + '/models/gemini-3.8-flash:generateContent', {
+  const url = baseUrl + '/models/gemini-3.8-flash:generateContent';
+  const { response, result } = await meteredJson(deps, 'gemini-visual', 'google', 'gemini-3.8-flash', url, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
@@ -90,7 +110,7 @@ export async function renderImage(store, brief, signal, deps = {}) {
   });
   requireValue(response.status !== 429, 'image_rate_limited');
   requireValue(response.ok, 'image_review_unavailable');
-  const candidate = (await response.json()).candidates?.[0];
+  const candidate = result.candidates?.[0];
   requireValue(candidate?.finishReason === 'STOP' && candidate.content?.parts?.at(-1)?.text?.trim() === 'PASS',
     'image_review_failed');
   return image;

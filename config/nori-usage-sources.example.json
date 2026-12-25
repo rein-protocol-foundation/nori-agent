@@ -6,6 +6,7 @@
   ],
   "gatewayProviderIds": ["rein-magpie"],
   "providerAliases": {},
+  "cmoUsage": { "path": "/srv/nori/cmo/state/editorial.sqlite.usage.sqlite", "expectedUid": 1000 },
   "imports": [
     {
       "id": "nori-acp-pilot",

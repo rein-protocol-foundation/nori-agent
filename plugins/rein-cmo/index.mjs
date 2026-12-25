@@ -332,8 +332,9 @@ export default {
       const timeout = AbortSignal.timeout(socket ? 195000 : 120000);
       const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
       try {
-        const reviewedImage = socket ? await renderCodexImage(socket, draft.imageBrief, deadline) :
+        const reviewedImage = socket ? await renderCodexImage(socket, draft.imageBrief, deadline, caller.dbPath) :
           await renderImage(store, draft.imageBrief, deadline, {
+            dbPath: caller.dbPath,
             generateImage: params => api.runtime.imageGeneration.generate(params),
           });
         const current = await runtime.editorialCaller(ctx);
@@ -363,7 +364,7 @@ export default {
         const lead = draft.parentPostId && runAction(caller.dbPath, 'status',
           { section: 'leads', accountId: draft.accountId, postId: draft.parentPostId }, caller.actor).leads[0];
         const guidance = runAction(caller.dbPath, 'marketing_standards', {}, { role: 'operator', id: 'review' });
-        const review = await reviewReply(store, draft, lead, signal ? AbortSignal.any([signal, timeout]) : timeout, { model, guidance });
+        const review = await reviewReply(store, draft, lead, signal ? AbortSignal.any([signal, timeout]) : timeout, { model, guidance, dbPath: caller.dbPath });
         const current = await reauthorize();
         ctx.assertInvocationCurrent();
         signal?.throwIfAborted();

@@ -86,12 +86,20 @@ function safeRow(row) {
 }
 function emptyTotals() {
   return { requests: 0, errors: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
-    reasoningTokens: 0, totalTokens: 0, knownCostUsd: 0, pricedRequests: 0, unpricedRequests: 0, cacheMetricsMissingRequests: 0 };
+    reasoningTokens: 0, totalTokens: 0, unsplitInputTokens: 0, unknownTokenRequests: 0, knownCostUsd: 0, pricedRequests: 0, unpricedRequests: 0, cacheMetricsMissingRequests: 0 };
 }
 function add(t, r) {
-  t.requests++; t.errors += Number(r.error); t.inputTokens += r.input; t.outputTokens += r.output;
-  t.cacheReadTokens += r.cacheRead; t.cacheWriteTokens += r.cacheWrite; t.reasoningTokens += r.reasoning;
-  t.totalTokens += r.input + r.output + r.cacheRead + r.cacheWrite;
+  t.requests++; t.errors += Number(r.error);
+  if (r.partial) {
+    if (r.total === null) t.unknownTokenRequests++;
+    else t.totalTokens += r.total;
+    if (r.input !== null) t.unsplitInputTokens += r.input;
+    if (r.output !== null) t.outputTokens += r.output;
+  } else {
+    t.inputTokens += r.input; t.outputTokens += r.output;
+    t.cacheReadTokens += r.cacheRead; t.cacheWriteTokens += r.cacheWrite; t.reasoningTokens += r.reasoning;
+    t.totalTokens += r.input + r.output + r.cacheRead + r.cacheWrite;
+  }
   if (r.priced) { t.knownCostUsd += r.cost; t.pricedRequests++; } else t.unpricedRequests++;
   t.cacheMetricsMissingRequests += Number(r.cacheMissing);
   for (const key of Object.keys(emptyTotals())) {
@@ -122,7 +130,7 @@ function summarizeSafe(rows, bounds) {
   return { schemaVersion: 1, title: 'Nori daily usage receipt', date: bounds.date, timeZone: bounds.timeZone,
     interval: { start: bounds.start, end: bounds.end, hours: bounds.hours, endExclusive: true },
     currency: 'USD', costBasis: 'Magpie API estimate; not a bill', requestBasis: 'Gateway ledger attempts, including retry attempts',
-    tokenBasis: 'Input excludes cache read/write; total includes both. Reasoning is a subset of output and is not added again.',
+    tokenBasis: 'Known tokens include cache once. Unsplit input includes any cache hits and is separate from uncached input. Reasoning is included in output.',
     coverage: { source: 'Magpie gateway only', directAcp: 'Outside coverage; unknown',
       attribution: 'Magpie client agent IDs; internal Nori agents and channels are not established',
       cache: 'Cache read share = cache read / (uncached input + cache read + cache write); missing legacy counters remain unknown' },
@@ -208,12 +216,19 @@ async function collectMagpieUsageAttempt({ date, timeZone = DEFAULT_TIMEZONE, no
       if (!sourcesConfig) return summarizeSafe(rows, bounds);
       const config = typeof sourcesConfig === 'string' ? JSON.parse(await readFile(resolve(sourcesConfig), 'utf8')) : sourcesConfig;
       const supplemental = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, now });
-      const summary = summarizeSafe([...rows, ...supplemental.rows.map(safeRow)], bounds);
+      const partial = (supplemental.partialRequests ?? []).map(row => ({
+        ...row, time: row.started, agent: 'nori:cmo:direct', gateway: true, partial: true,
+        cacheMissing: true, priced: false, error: row.status >= 400,
+      }));
+      const summary = summarizeSafe([...rows, ...supplemental.rows.map(safeRow), ...partial], bounds);
       summary.requestBasis = 'Gateway attempts plus observed native direct/owned ACP usage events';
       summary.coverage.source = 'Magpie gateway plus explicitly configured Nori sources';
       summary.coverage.directAcp = 'Configured owned ACP sources included; unavailable/unconfigured sources remain outside coverage';
       summary.coverage.attribution = 'Native owner IDs for supplemental rows; gateway rows retain Magpie client attribution';
       summary.coverage.supplemental = supplemental.coverage;
+      const cmo = supplemental.coverage.sources.find(entry => entry.type === 'cmo-direct');
+      summary.coverage.cmo = cmo ?? { status: 'not configured', usage: 'unknown' };
+      if (cmo && !supplemental.coverage.complete) summary.totals.estimatedCostUsd = null;
       return summary;
     }
     if (page.rows.length === 0) throw new Error('Magpie usage pagination truncated');
@@ -269,14 +284,15 @@ export function renderReceiptSvg(summary) {
   center('DAILY AI STATEMENT', 31, 700);
   center(summary.coverage.supplemental ? 'Nori · priced by Magpie' : 'Nori · routed through Magpie', 13);
   y += 9; pair('DATE', summary.date, 14); pair('TIMEZONE', summary.timeZone, 13);
-  rule(); center('TOTAL ESTIMATED USD', 14); y += 29;
+  const noEstimate = incompleteCoverage && !t.pricedRequests;
+  rule(); center(incompleteCoverage ? 'KNOWN ESTIMATED USD' : 'TOTAL ESTIMATED USD', 14); y += 29;
   // The total is the known subtotal. A raised marker signals an incomplete
   // price mapping without appending an unknown amount to the headline.
-  body.push(`<text data-total-estimate="true" x="${width / 2}" y="${y}" font-size="43" fill="${ink}" text-anchor="middle" font-weight="700"><tspan>${xml(usd(t.knownCostUsd))}</tspan>${t.unpricedRequests || incompleteCoverage ? '<tspan baseline-shift="super" font-size="60%">*</tspan>' : ''}</text>`);
+  body.push(`<text data-total-estimate="true" x="${width / 2}" y="${y}" font-size="43" fill="${ink}" text-anchor="middle" font-weight="700"><tspan>${noEstimate ? 'Unknown' : xml(usd(t.knownCostUsd))}</tspan>${t.unpricedRequests || incompleteCoverage ? '<tspan baseline-shift="super" font-size="60%">*</tspan>' : ''}</text>`);
   y += 57;
   center('Magpie catalog estimate · not a bill', 12);
   center('Subscription charges are not calculated here.', 11, 400, muted);
-  rule(); pair('REQUESTS / ATTEMPTS', count(t.requests)); pair('ERRORS', count(t.errors));
+  rule(); pair(incompleteCoverage ? 'KNOWN REQUESTS / ATTEMPTS' : 'REQUESTS / ATTEMPTS', count(t.requests)); pair('ERRORS', count(t.errors));
   rule(); text('PROVIDER / MODEL', left, y, 14, 400, 'start', muted); text('USD COST', right, y, 14, 400, 'end', muted); y += 34;
   const providers = [...summary.providers].sort((a, b) => b.knownCostUsd - a.knownCostUsd || (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0));
   const modelsByProvider = new Map();
@@ -284,21 +300,33 @@ export function renderReceiptSvg(summary) {
     if (!modelsByProvider.has(model.provider)) modelsByProvider.set(model.provider, []);
     modelsByProvider.get(model.provider).push(model);
   }
-  if (!providers.length) { text(summary.coverage.supplemental ? 'No usage recorded in selected sources' : 'No gateway usage recorded', left, y, 15); y += 28; }
+  if (!providers.length) { text(incompleteCoverage ? 'No fully metered requests' : summary.coverage.supplemental ? 'No usage recorded in selected sources' : 'No gateway usage recorded', left, y, 15); y += 28; }
   for (const provider of providers) {
     costRow(provider.provider, costLabel(provider), providerIconName(provider.provider), false);
     const models = [...(modelsByProvider.get(provider.provider) ?? [])].sort((a, b) => b.knownCostUsd - a.knownCostUsd || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
     for (const model of models) costRow(model.model, costLabel(model), modelIconName(model.model, model.provider), true);
     y += 13;
   }
-  rule(); pair('TOTAL TOKENS (INCL. CACHE)', count(t.totalTokens));
+  rule(); pair(incompleteCoverage ? 'KNOWN TOKENS (INCL. CACHE)' : 'TOTAL TOKENS (INCL. CACHE)', count(t.totalTokens) + (t.unknownTokenRequests ? ' + unknown' : ''));
+  if (t.unsplitInputTokens) pair('INPUT WITHOUT CACHE SPLIT', count(t.unsplitInputTokens));
   pair('UNCACHED INPUT', count(t.inputTokens)); pair('OUTPUT (REASONING INCLUDED)', count(t.outputTokens));
   pair('CACHE HIT RATE', t.cacheReadPercent === null ? 'Unknown / no input' : `${t.cacheReadPercent.toFixed(1)}%`);
   pair('UNPRICED REQUESTS', count(t.unpricedRequests));
   rule();
   if (t.unpricedRequests) center(`* Known subtotal only; excludes ${count(t.unpricedRequests)} unpriced ${t.unpricedRequests === 1 ? 'request' : 'requests'}.`, 11);
+  const cmo = summary.coverage.cmo;
+  if (cmo && cmo.status !== 'complete') center('CMO direct usage unknown · ' + cmo.status, 11);
+  if (cmo?.partialDay) center('CMO history before recording began is unknown.', 11);
+  if (cmo?.gaps?.length) {
+    center('CMO COVERAGE GAPS · cost unknown', 13, 700);
+    center('HTTP attempts included with known tokens only. Other operations excluded.', 11);
+    for (const gap of cmo.gaps) {
+      const tokens = gap.knownTokens === null ? 'unknown' : count(gap.knownTokens) + (gap.unknownTokens ? ' + unknown' : '');
+      pair(gap.model + ' / ' + gap.operation + ' × ' + count(gap.operations) + (gap.http ? ' HTTP' : ' ops'), tokens + ' tokens', 12);
+    }
+  }
   if (incompleteCoverage) center('* Source coverage incomplete; totals omit unavailable usage.', 10);
-  center(summary.coverage.supplemental ? (summary.coverage.supplemental.complete ? 'Gateway + configured Nori direct / owned ACP sources' : 'Source coverage incomplete · see JSON evidence') : 'Gateway only · direct ACP outside coverage', 10);
+  center(summary.coverage.supplemental ? (summary.coverage.supplemental.complete ? 'Gateway + configured Nori direct / owned ACP sources' : 'Source coverage incomplete · see JSON evidence') : 'Gateway only · direct CMO and ACP outside coverage', 10);
   center(`${summary.interval.hours}-hour local day · retries count as attempts`, 11, 400, muted);
   y += 5; center('Day Card-derived · design inspired by nowdex.app', 10, 400, muted);
   const bottom = y + 12, height = bottom + 58;
