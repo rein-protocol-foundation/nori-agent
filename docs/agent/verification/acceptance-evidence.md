@@ -34,6 +34,18 @@ SA2.1 / #212 · 2026-12-25（PST）· Codex。场景 2 未关闭。13 项合成�
 
 ### Auxiliary inference and run ownership
 
+SA-M0-05/06/07 · SA-OPS-01 / #56 · December 25, 2026 (PST) · Codex · Partial, for #229.
+
+The [gateway probe](../../../scripts/verify-scoped-routing.mjs) uses two synthetic Discord senders per room. A [test provider wrapper](../../../tests/fixtures/scoped-routing-order.mjs) holds A immediately before Rein. It leaves the native signal intact and requests cancellation by exact session ID. Normal turns should both reach loopback. After cancellation only B may spend the single daily request. The delayed case requires the host cleanup timeout for A, A's execution settlement, B's admission and entry, and rejection of A's first dispatch before B proceeds. Check both hashed admission rows, the agent counter and the upstream markers together. The counter alone cannot identify a sender.
+
+On [OpenClaw 4325eea7](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/agents/embedded-agent-runner/stream-resolution.ts#L268-L292), the credential wrapper checks current authority before and after lookup. Five in-memory host function cases covered normal flow, cancellation before prompt, before dispatch, during credential lookup and timeout. Closing the host lease also refused entry. Publishing settlement while artificially retaining valid authority did not. These controls do not establish a native unrevoked late call. The CI delay starts inside the provider hook, downstream of those host checks. Router admission retirement is observable in SQLite. The SDK does not expose the host's private lease state to that hook.
+
+The 503 retry uses scoped fallback. [Runtime checks](../../../tests/scoped-router.test.mjs) reject nonempty host fallback lists. The fixture disables memory flush and does not force compaction. A real compaction run, independent capture and media delivery with metering, and current quota windows remain open.
+
+2026-12-25（PST）· 部分验证，供 #229 使用。每组由两名合成发送者共用一个 Discord 会话。测试包装器在进入 Rein 前暂停 A，按宿主会话 ID 取消，不替换信号。正常组两次均应到达本机上游，取消组仅 B 可用最后一次日额度。延迟组要求有 A 的清理超时日志和执行结算事件，B 获准进入后，A 首次调用被拒，再放行 B。需联合核对两条脱敏准入记录、Agent 总数和上游标记。
+
+固定版宿主在凭据读取前后复核授权。五项内存夹具覆盖正常、提示词前取消、发送前取消、读取凭据期间取消和超时。关闭授权会拒绝请求。人为保留有效授权时仅发布结算事件仍可调用，不能据此认定原生可达。CI 暂停点在宿主授权检查之后，只能直接观察路由账本结算与取消信号，插件无法读取宿主私有租约。503 属于受限路由内部回退，配置检查拒绝非空宿主回退。夹具关闭记忆刷写，未强制压缩。原生压缩、独立身份捕获、媒体送达及计量、实际额度窗口仍待验收。
+
 SA-M0-05/06/07 · SA-OPS-01 / #56 · December 25, 2026 (PST) · Codex. Partial.
 
 - [Simple completions](../../../tests/router-tool-call-guard.test.mjs) respect an agent's explicit list, including an empty one. An agent with no entry retains ordinary routes. With any entries configured, an absent agent ID cannot select a route. Coding Plan and privileged routes stay unavailable. An allowed summary neither consumes nor restores the user prompt allowance and cannot replace the [foreground gateway receipt](../../../tests/subscription-provenance.test.mjs). Scoped simple completions still lack an audience grant and are refused.

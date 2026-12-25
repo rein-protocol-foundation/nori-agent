@@ -1,6 +1,7 @@
 // Synthetic authenticated channel ingress into the actual OpenClaw runtime.
 // No Slack/Discord login or network transport is installed by this fixture.
 import { writeFileSync, appendFileSync } from 'node:fs';
+import { orderAgent, orderMarker, orders, orderSender, waitForOrder } from './scoped-routing-order.mjs';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { buildJsonChannelConfigSchema } from 'openclaw/plugin-sdk/channel-config-schema';
 
@@ -25,15 +26,19 @@ export default definePluginEntry({ id: 'rein-scoped-probe', name: 'Synthetic M0 
       const runtime = ctx.channelRuntime, cfg = ctx.cfg;
       const defaultAgentId = platform === 'slack' ? 'main' : 'nori-community';
       const spaceId = platform === 'slack' ? 'T0123456ABC' : '100000000000000001';
-      const senderId = platform === 'slack' ? 'U0123456ABC' : '100000000000000003';
+      const cancellations = [];
       const cases = platform === 'slack' ? [['C0123456ABC', 'CASE_SLACK']] : [
         ['100000000000000002', 'CASE_COMMUNITY_OVERRIDE'], ['100000000000000004', 'CASE_COMMUNITY_PLATFORM'],
         ['100000000000000004', 'CASE_COMMUNITY_FAILURE'], ['100000000000000002', 'CASE_COMMUNITY_EMPTY'],
         ['100000000000000006', 'CASE_BUDGET_FIRST', 'nori-budget-probe'],
         ['100000000000000006', 'CASE_BUDGET_EXHAUSTED', 'nori-budget-probe'],
+        ...orders.flatMap(([mode, channel]) => ['A', 'B'].map(sender =>
+          [channel, orderMarker(mode, sender), orderAgent(mode), mode, sender])),
       ];
       try {
-        for (const [index, [channelId, text, selectedAgent]] of cases.entries()) {
+        for (const [index, [channelId, text, selectedAgent, mode, sender]] of cases.entries()) {
+          const senderId = platform === 'slack' ? 'U0123456ABC' : orderSender(sender ?? 'A');
+          const cancelled = mode && mode !== 'normal' && sender === 'A';
           const { agentId, sessionKey } = runtime.routing.resolveAgentRoute({ cfg, channel: platform, accountId: 'default', peer: { kind: 'channel', id: channelId } });
           if (agentId !== (selectedAgent ?? defaultAgentId)) throw new Error('fixture_agent_binding_mismatch');
           const messageId = platform === 'slack' ? `${1794000000 + index}.000001` : String(100000000000000010n + BigInt(index));
@@ -50,7 +55,7 @@ export default definePluginEntry({ id: 'rein-scoped-probe', name: 'Synthetic M0 
             reply: { to: `channel:${channelId}`, originatingTo: `channel:${channelId}`, nativeChannelId: channelId },
             message: { rawBody: text, bodyForAgent: text, inboundEventKind: 'user_request' },
             command: { kind: 'normal', authorized: false }, access: { commands: { authorized: false }, mentions: { canDetectMention: true, wasMentioned: true } } });
-          await runtime.inbound.dispatch({ cfg, channel: platform, accountId: 'default',
+          const dispatch = runtime.inbound.dispatch({ cfg, channel: platform, accountId: 'default',
             route: { agentId, sessionKey, dmScope: 'per-account-channel-peer' }, ctxPayload, messageId,
             toolsAllow: [], replyOptions: { abortSignal: ctx.abortSignal },
             record: { onRecordError: () => { throw new Error('fixture_record_failed'); } },
@@ -61,6 +66,17 @@ export default definePluginEntry({ id: 'rein-scoped-probe', name: 'Synthetic M0 
               }
               return { visibleReplySent: info.kind === 'final' && Boolean(payload.text) };
             }, onError: () => { throw new Error('fixture_delivery_failed'); } } });
+          if (cancelled) {
+            // Cancellation may reject dispatch or produce no visible reply. Only the
+            // native terminal event permits us to submit B, never a sleep or agent_end.
+            const result = Promise.resolve(dispatch).catch(error => {
+              if (error?.name !== 'AbortError') failures.push({ platform, error: String(error) });
+            });
+            await waitForOrder(agentId, 'settled', sender);
+            cancellations.push(result);
+            continue;
+          }
+          await dispatch;
           if (!sent.some(reply => reply.marker === text)) {
             let timer;
             try { await new Promise((resolve, reject) => {
@@ -68,7 +84,9 @@ export default definePluginEntry({ id: 'rein-scoped-probe', name: 'Synthetic M0 
               timer = setTimeout(() => reject(new Error(`fixture_reply_not_delivered:${text}`)), 45000);
             }); } finally { clearTimeout(timer); pendingReplies.delete(text); }
           }
+          if (mode) await waitForOrder(agentId, 'settled', sender);
         }
+        await Promise.all(cancellations);
       } catch (error) { failures.push({ platform, error: String(error) }); }
       finally { if (++finished === 2) writeFileSync(process.env.REIN_SCOPED_EVIDENCE, JSON.stringify({ sent, failures, runErrors })); }
       await new Promise(resolve => { if (ctx.abortSignal.aborted) resolve(); else ctx.abortSignal.addEventListener('abort', resolve, { once: true }); });
