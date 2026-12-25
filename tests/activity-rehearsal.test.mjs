@@ -139,3 +139,17 @@ test('an accepted handoff rechecks outstanding tasks even after an earlier remin
   assert.equal(result.state.status, 'cancelled');
   assert.equal(result.state.registration.open, false);
 });
+
+test('ending preparation grants no publication or settlement authority', async () => {
+  const finished = [...ready, tick(11)];
+  const { state } = await run(finished);
+  assert.equal(state.status, 'preparation_ended');
+  assert.equal(state.finance, 'unchanged');
+  const status = await register(true).get('rein_status').execute('status', {});
+  assert.ok(status.details.pending.includes('website-publishing-adapter'));
+  assert.equal(status.details.integrations.finance, 'not-connected');
+  for (const action of ['publish_article', 'record_payment', 'settle']) {
+    assert.deepEqual(await run([...finished, { action, at: time(12), actor: scenario.lead }]),
+      { simulationOnly: true, error: 'invalid_scenario' });
+  }
+});

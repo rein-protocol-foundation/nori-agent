@@ -1532,10 +1532,10 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 | AC09 | [#156](#activity-rehearsal) checks final approval, failed creation, a lost receipt and same-key lookup within one timeline. / 同一演练中验证审批、失败重试与回执丢失后的查找。 | Synthetic plugin test | Durable provider lookup proving one real workspace across timeout, retry and restart. |
 | AC10 | [#156](#activity-rehearsal) checks due tasks, completion, quiet hours, snooze and rescheduling. / 验证待办、完成、静默、暂缓和改期。 | Synthetic plugin test | Authorized scheduled runner and actual delivery receipts. |
 | AC11 | [#156](#activity-rehearsal) projects registration and announcements, pauses for explicit acceptance, changes the lead and stops cancelled work. / 模拟报名与公告，交接须明确接受，取消后停止跟进。 | Synthetic plugin test | Transactional changes across owners, verified roles, actual recipient notifications and finance reconciliation. |
-| AC12 | Local implementation moved to a follow-up PR with `activities.ts`: outcome fields and specific missing items. | Moved to follow-up PR | Real event channel intake and permissions for incremental materials. |
-| AC13 | Local implementation moved to a follow-up PR with `activities.ts`: alternative materials and channel-specific consent. | Moved to follow-up PR | Website adapter excluding unauthorized media and handling withdrawal. |
-| AC14 | Local implementation moved to a follow-up PR with `activities.ts` and `outbox-runner.ts`: lead fact confirmation, a single canonical article per activity, the separate `post_article_link` return intent, and consent/content/receipt checks before `published`. | Moved to follow-up PR | One real article with canonical URL; timeout recovery and correction. |
-| AC15 | `foundation-db-reader.test.mjs` and `governance-read-tools.test.mjs` cover the read-only funds snapshot v0.1 exposes. The activity finance rules (`finance.approve_adjust`, the ordered overspend recovery, blocked settlement of unpaid obligations) moved to a follow-up PR with `activities.ts`. | Read-only snapshot reader tested; activity finance moved to follow-up PR; payment paths deferred from v0.1 | Finance-owner reconciliation against actual records, plus real available-funds verification; no payment execution by Agent. v0.1 shows a read-only snapshot only. |
+| AC12 | [#158](#activity-outcomes) reproduced lost fields on a partial update in closed PR #2. / 旧实验补交时丢失已有字段。 | Gap reproduced | Authorized incremental intake retaining prior evidence, missing items and discrepancies. |
+| AC13 | [#158](#activity-outcomes) reproduced delivery after asset consent was revoked in the experiment. / 旧实验撤权后仍模拟投递。 | Gap reproduced | Agreed alternatives, retention rules, exclusion at dispatch and removal after withdrawal. |
+| AC14 | [#158](#activity-outcomes) checked lead confirmation, duplicate requests, timeout lookup and separate link receipts in #2. / 仅在旧实验验证确认、重试和回链。 | No publishing adapter | Authorized final version, one real canonical URL across workers and retries, event-space receipt and correction. |
+| AC15 | [#158](#activity-outcomes) checked the read-only balance and rejected settlement actions in rehearsal. / 余额只读，演练拒绝结算操作。 | Snapshot only | Finance owner reconciles available funds and separate approval, actual expense, payment and settlement records. No Agent payments. |
 | AC16 | `request-context.test.mjs` rejects unapproved channels and missing trusted senders. | Core tested | Platform permission test showing Board and private event data never appear in public or another event scope. |
 | AC17 | `ledger.test.mjs` and `proposal-store.test.mjs` cover local idempotency and stale-process conflicts; `p0-rehearsal.test.mjs` exercises the ledger-backed proposal store across a restart. The refused-ballot audit and fake-provider uncertain receipt lookup moved to a follow-up PR with `governance-store.ts` and `outbox-runner.ts`. | Core tested | Kill/restart drill around live provider calls, uncertain receipt lookup and voting fairness decision. |
 | AC18 | Local implementation moved to a follow-up PR with `oversight.ts`: routine progress separated from outstanding exceptions in a weekly summary. | Moved to follow-up PR | Real-source weekly summary delivered to authorized oversight recipients. |
@@ -1543,6 +1543,60 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 | AC20 | `p0-rehearsal.test.mjs` chains a synthetic zero-budget proposal and a synthetic funded proposal from identity link through the proposal core (US02, US04, US05, US15) and a frozen weighted governance round with deterministic allocation (US06, US07), using the ledger-backed proposal store across a restart. Activity execution, outcome and publication segments moved to a follow-up PR with `activities.ts` and are no longer asserted here. | Synthetic rehearsal passed for the proposal and governance chain | Two sandbox runs with real selected-platform and website adapters plus finance reconciliation. |
 
 The integration requirements are in [provider contracts](../requirements/integration-contracts.md), and the deployment/test instructions are in [the Chinese delivery record](implementation-and-deployment-zh.md). None of the rows is marked as a production pass until its provider evidence exists.
+
+## Activity outcomes
+
+M4 AC12–15 · #158 · 2026-12-25 PST · Codex · Open / 待验收
+
+At `7a324583`, [development rehearsal](../../../tests/activity-rehearsal.test.mjs) leaves finance
+unchanged when an approved event reaches its start time. It rejects publication, payment recording
+and settlement. The website
+publisher remains pending. [Governance](../../../tests/governance-read-tools.test.mjs) exposes a
+Board-scoped balance to verified directors. Injecting spending authority, event amounts, a receipt
+and a settlement flag into the synthetic snapshot gives no authority or event fields in the reply.
+[D05](../requirements/decisions.md) keeps approval separate from reservation and payment.
+See the [money boundary](../requirements/integration-contracts.md#money-boundary).
+
+[PR #2](https://github.com/rein-protocol-foundation/nori-agent/pull/2) closed without merging.
+The following observations apply **only** to its archived head `65d1dfe3`. The 47 original
+[activity](https://github.com/rein-protocol-foundation/nori-agent/blob/65d1dfe3d7e2ebc35def8983fc458388c8695785/tests/activities.test.mjs)
+and [outbox](https://github.com/rein-protocol-foundation/nori-agent/blob/65d1dfe3d7e2ebc35def8983fc458388c8695785/tests/outbox-runner.test.mjs)
+tests passed in isolation. Six additional local probes used the latter's synthetic harness.
+
+- **Evidence.** R23 allows an explanation and agreed alternatives such as handouts, anonymous
+  feedback or venue records when photos cannot be used. With time, venue, summary, attendance,
+  counting basis and expenses supplied, each example, an arbitrary label and even an empty
+  list without photos yielded `materials_complete` and `unverified`. Submitting only a recount via `submitOutcome`
+  then lost time, venue, summary and expenses. The experiment cannot establish admissibility.
+- **Authorization.** R27 recommends explicit lead confirmation of final facts and rights.
+  The experiment denied confirmation to a non-lead with grants. The lead needed verified active Contributor
+  status, `publication.confirm_facts`, and website permission for both activity and asset.
+  Chat permission alone failed. A replacement draft needed fresh confirmation. Enqueue required
+  `publication.publish`. Revoking the asset before enqueue blocked it. Revoking it after enqueue
+  but before `processOnce()` still produced one mock delivery and `published`.
+- **Retries.** A second publish request and a competing draft were refused. Simulated timeout,
+  lookup of an existing receipt and restart from the resulting snapshot gave one delivery call,
+  one lookup. Returning the link to the event space requires its own receipt. Two runners
+  sharing one core called delivery once. Two independent copies of the same pending snapshot called it twice with the
+  same key. Call counts cannot establish how many articles a real provider creates.
+- **Finance.** After mock publication the activity remained completed, 1,000 minor units were
+  still reserved, reported expenses were 600 and paid was zero. The original tests also block
+  settlement of unpaid obligations. These are fixture records only.
+
+主线筹备演练在正常到达活动开始时间时保持财务状态不变，拒绝发布、记账和结算。董事会频道内经核验的董事可读取余额。
+向合成快照注入支出授权、活动金额、付款凭证和结算标记，回复仍显示无支出授权，且不包含活动明细。
+
+以下仅为已关闭的 #2 实验结果。R23 允许说明原因并使用约定的讲义、匿名反馈或场地记录等替代照片。
+旧实验在既无照片也无替代材料时仍判材料齐全，事实仍未核实。单独补交人数会丢失时间、地点、摘要和费用。
+按 R27 试点建议由负责人明确确认终稿事实和使用权。实验还要求有效贡献者身份、确认权限、活动与逐项素材的目标渠道授权。
+聊天授权不能用于网站，换稿须重确认，入队另需发布权限。入队前撤权会拦截，入队后撤权仍模拟投递一次。
+超时查回后重启未重发，回链另需回执。共享状态调用一次，两个独立副本同键调用两次，无法证明外部唯一性。
+模拟发布后活动已结束，预留 1,000、申报实支 600、已付 0（最小货币单位），未结清。
+
+Still needed under the [open decisions](../requirements/decisions.md) and
+[outcome handoff](../../../templates/outcome.md) are approved rights, retention and confirmation
+rules, authorized chat and website adapters with durable deduplication, and finance-owner records.
+仍需明确素材权利、保留和确认规则，接入获授权的聊天及网站服务，验证持久去重、真实回链、撤回更正与财务负责人对账。
 
 ## Activity rehearsal
 
