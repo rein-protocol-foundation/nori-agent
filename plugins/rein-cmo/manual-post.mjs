@@ -3,7 +3,7 @@ import { marketingStatus, statusTopics, weeklyQuestion } from './marketing-statu
 import { deliveryQuestion } from './weekly-updates.mjs';
 import { asksForOrigin, reportAnswers, reportOrigin, readReviewParent, weeklyThread } from './report-threads.mjs';
 import { randomUUID } from 'node:crypto';
-import { hasHandoffs, settings, viewDraft } from './editorial.mjs';
+import { hasHandoffs, matchingCard, settings, viewDraft } from './editorial.mjs';
 import { readImage } from './images.mjs';
 import { audit, requireValue, transaction, withStore } from './state.mjs';
 import { makeSlackAuthorization } from './slack-authority.mjs';
@@ -43,6 +43,7 @@ function nextDraft(db, route, at) {
     ORDER BY updatedAt`).all(...(handoffs ? [accountId, route] : []));
   for (const { id } of rows) {
     const draft = viewDraft(db, id, at);
+    if (hasCards && matchingCard(db, draft, accountId, route)) continue;
     if (eligible(draft) || (draft.manualCard === 'queued' && draft.status === 'editorial_review' &&
         draft.aiReview?.verdict === 'PASS')) return draft;
   }
@@ -60,8 +61,10 @@ function claim(db, route, at) {
 function record(db, row, postId, actor, at) {
   const draft = viewDraft(db, row.draftId, at);
   const found = db.prepare('SELECT draftId,version FROM publications WHERE postId=?').get(postId);
-  if (found?.draftId === row.draftId && found.version === row.version) return;
-  requireValue(!found && row.version === draft.version &&
+  const card = matchingCard(db, draft, row.accountId, row.route);
+  if (found?.draftId === row.draftId && (found.version === row.version ||
+      (found.version === draft.version && card?.thread === row.thread))) return;
+  requireValue(!found && card?.thread === row.thread &&
     (draft.approvedVersion === draft.version || (draft.manualCard === 'sent' && draft.aiReview?.verdict === 'PASS')) &&
     row.accountId === settings(db).accountId && !['published','reconcile_pending'].includes(draft.status) &&
     postId !== draft.parentPostId && !(draft.kind === 'manual_reply' && draft.sourceUrl.replace(/\/$/, '').endsWith('/' + postId)),
@@ -70,8 +73,8 @@ function record(db, row, postId, actor, at) {
   db.prepare(`INSERT INTO publications
     (id,draftId,version,accountId,state,claimedAt,updatedAt,postId,publishedAt,url,verification)
     VALUES (?,?,?,?,'published',?,?,?,?,?,'owner_reported')`)
-    .run(randomUUID(), row.draftId, row.version, row.accountId, row.claimedAt, at, postId, at, url);
-  audit(db, 'manual_publish', actor, at, 'Owner reported URL in the delivery thread', row.draftId, row.version);
+    .run(randomUUID(), row.draftId, draft.version, row.accountId, row.claimedAt, at, postId, at, url);
+  audit(db, 'manual_publish', actor, at, 'Owner reported URL in the delivery thread', row.draftId, draft.version);
 }
 
 const cardAction = draft => '如果你觉得合适，请用 @reinfoundation 手动' +

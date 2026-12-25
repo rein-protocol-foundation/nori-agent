@@ -4,6 +4,8 @@ SA-M2 / #549 · December 24, 2026 (PST) · Codex. A new Slack test produced one 
 
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. In a fresh Slack thread two single-attempt workers shared one confirmed answer, with no progress messages. The answer imported an unrelated premise already present in the assignments. Synthetic checks cover pre-admission prompt assembly, missing native question metadata, mixed traces, senders, sessions and internal provenance. Pending a new deployed probe.
 
+R28 / CMO · December 24, 2026 (PST) · Codex. A notes-only edit and review produced two distinct Slack receipts 30 seconds apart. Synthetic tests cover an in-flight send, lost receipt, concurrent polling, fresh work, changed and restored targets, schedule, copy and one owner report against the current reviewed edition.
+
 SA-M2 / #545 · December 24, 2026 (PST) · Codex. A fresh challenge received an explanation without a rewrite. In the two-assistant test an initial child could not delegate further. A continue request without gaps turned that attempt into a public failure report. The subsequent independent reviews shared one Slack timestamp. Added regression cases for the invalid request, direct sibling assignments, reference admission and private execution summaries.
 
 SA-M2 / #543 · December 24, 2026 (PST) · Codex. A fresh Slack question produced two settled research runs, one waiting acknowledgment and one answer with an unnecessary disclaimer. Both reviews lacked required fields. An isolated CMO save using synthetic copy and editorial approval, live image generation and a test uploader returned one Slack reply with a PNG, reason and future time. Full marketing-channel delivery remains untested.
