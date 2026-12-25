@@ -822,8 +822,8 @@ allocation, competing proposals and the weighted round model; they do not block 
 - [ ] AC05–AC08: frozen inputs; no proxy/late/ambiguous votes; configured abstention/recusal/quorum/ties; no overspend under concurrency. #157 verified simultaneous decisions locally. Cross-round reservation remains unverified. / #157 已在本地验证并发结票，跨轮资金预留仍待验收。
 - [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects. [#156](acceptance-evidence.md#activity-rehearsal) covers synthetic timelines only. / #156 已通过插件合成演练，真实工作区、提醒投递与跨系统更新仍待验收。
 - [ ] AC12–AC15: incremental evidence; alternatives to photos; final-version and rights confirmation; unique publication; finance statuses independent. [#158](acceptance-evidence.md#activity-outcomes) verified the read-only boundary. Closed PR #2 lost prior fields and missed a late revocation. / 主线只读边界已核验，旧实验补交丢字段、入队后撤权未拦截，发布与对账待验收。
-- [ ] AC16–AC19: private information isolation; outage recovery; accountable exception summaries; scoped pause and controlled recovery.
-- [ ] AC20: end-to-end zero-budget and funded event rehearsals, including outcomes and settlement records.
+- [ ] AC16–AC19: [#159 partial evidence](acceptance-evidence.md#governance-recovery-rehearsal) · 2026-12-25 PST · Codex · 本地恢复通过，权限与暂停仍待实测。 Pending private information isolation; outage recovery; accountable exception summaries; scoped pause and controlled recovery.
+- [ ] AC20: [#159](acceptance-evidence.md#pilot-gates) · 两条路径仅分段演练。 Pending end-to-end zero-budget and funded event rehearsals, including outcomes and settlement records.
 
 P1 adds recurring communities, contributor growth, matching, feedback analysis and authorized social image/text publishing. P2 adds the second chat platform, cross-platform identity, multi-region coordination and governance evolution. No video, autonomous payments, signing, token issuance or on-chain voting in P0.
 

@@ -1,30 +1,22 @@
-// P0 cross-module rehearsals (PRD AC20; scenarios US02, US03, US04, US05, US06, US07, US15).
-//
-// These two rehearsals drive the real Rein modules end to end — the proposal core and the governance
-// engine — instead of restating their unit tests. Each step names the module it crosses so the trace
-// stays readable.
-//
-// Scope note: the activity operations core (activity spaces, reminders, outcomes, publication,
-// finance records and outbox intents) is unreachable from this runtime slice and moved to a follow-up
-// PR with its module and unit tests, so the segments that crossed it were deleted here instead of
-// stubbed. This file no longer asserts anything about activity execution, finance records or provider
-// delivery; the remaining steps are honest that no chat platform, website or payment provider is
-// connected.
-//
+// Synthetic proposal recovery and preparation segments. The activity simulator accepts
+// invented inputs only. No live adapter links it to a decision or settles an expense.
 // Run: node --test tests/p0-rehearsal.test.mjs
 
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
+import { createProposalStore, openProposalCore } from '../plugins/rein-operations/proposal-store.ts';
+import { activityRehearsalTool } from '../plugins/rein-operations/activity-rehearsal.ts';
 import { createProposalCore, createState } from '../plugins/rein-operations/proposals.ts';
 import { createRound, castBallot, tallyProposal, tallyRound } from '../plugins/rein-operations/governance.ts';
 import { resolveTrustedRequester } from '../plugins/rein-operations/request-context.ts';
 
-// The P0 chat platform is still undecided (docs/agent/requirements/decisions.md). The rehearsal uses a synthetic label
-// so it cannot be mistaken for an adopted platform choice.
+// Synthetic identity links only. This bypasses the Slack and backend adapters.
 const PLATFORM = 'rehearsal-chat';
 const CHANNEL = 'rehearsal-ops-channel';
 
@@ -84,11 +76,68 @@ const FUNDED_FIELDS = {
   },
 };
 
-test('AC20 rehearsal A: zero-budget paper discussion from identity link to approved proposal', () => {
+// Stop after the commit, before returning its result to the caller. A fresh store
+// must recover the assessment receipt even if the caller still holds revision one.
+function recoverAssessment(directory, core, draft, account) {
+  const path = join(directory, 'ledger.json');
+  const state = core.snapshot();
+  assert.equal(state.proposals[draft.proposalId].confirmedVersion, draft.version);
+  createProposalStore({ path }).save(state, { expectedRevision: 0, at: T.confirm });
+  const request = {
+    actor: account.accountId, action: 'submit_for_assessment', at: T.submit,
+    expectedRevision: 1, idempotencyKey: 'submit-' + draft.proposalId,
+  };
+  const worker = fileURLToPath(new URL('./fixtures/submit-assessment.mjs', import.meta.url));
+  const input = JSON.stringify({ path, request, proposalId: draft.proposalId, account });
+  execFileSync(process.execPath, [worker, input], { timeout: 10000 });
+
+  const store = createProposalStore({ path });
+  const before = store.snapshot();
+  assert.equal(before.revision, 2);
+  const retry = store.transact({ ...request, run: () => assert.fail('duplicate assessment') });
+  assert.equal(retry.replayed, true);
+  assert.equal(retry.revision, 2);
+  assert.deepEqual(store.snapshot(), before);
+  const saved = before.state.proposals[draft.proposalId];
+  assert.deepEqual(saved.confirmations, state.proposals[draft.proposalId].confirmations);
+  assert.deepEqual(saved.fields, draft.proposal.fields);
+  assert.equal(saved.id, retry.result.proposal.id);
+  assert.equal(saved.state, retry.result.proposal.state);
+  assert.equal(before.state.audit.filter(entry =>
+    entry.action === request.action && entry.subject === draft.proposalId).length, 1);
+  return { proposals: openProposalCore(before.state), submitted: retry.result };
+}
+
+// Feed only synthetic identifiers and schedule into a separate preparation timeline.
+// An allocation alone cannot approve provisioning for the funded workshop.
+async function rehearsePreparation(proposal, at, approved) {
+  const activity = proposal.id.toLowerCase();
+  const { startAt, timeZone } = proposal.fields.schedule;
+  const provision = { action: 'provision', at, outcome: 'ok' };
+  const { details } = await activityRehearsalTool.execute(activity, {
+    activity, lead: proposal.leadMemberId.toLowerCase(), startsAt: startAt, timeZone,
+    quiet: { start: 22, end: 8 }, tasks: [{ id: 'venue', hoursBefore: 24 }],
+    steps: [
+      ...(approved ? [{ action: 'approve', at }] : []),
+      { ...provision, outcome: 'timeout_after_create' }, provision, provision,
+      { action: 'tick', at: startAt },
+    ],
+  });
+  assert.equal(details.simulationOnly, true);
+  assert.deepEqual(details.trace.map(step => step.result), approved
+    ? ['approved', 'uncertain', 'recovered', 'already_linked', 'expired']
+    : ['approval_required', 'approval_required', 'approval_required', 'approval_required']);
+  assert.deepEqual(details.createKeys, approved ? ['activity:' + activity] : []);
+  assert.equal(details.state.workspace, approved ? 'synthetic:activity:' + activity : null);
+  assert.equal(details.state.finance, 'unchanged');
+  assert.deepEqual(details.reminders, []);
+}
+
+test('a recovered zero-budget decision permits one simulated space after a timeout', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'rein-p0-zero-budget-'));
   try {
     // ---- proposals core: authoritative records and verified identity links
-    const proposals = createProposalCore(createState());
+    let proposals = createProposalCore(createState());
     proposals.recordMember({
       memberId: 'M-101',
       displayName: 'Maya',
@@ -206,18 +255,17 @@ test('AC20 rehearsal A: zero-budget paper discussion from identity link to appro
     assert.equal(confirmed.ok, true);
     assert.equal(confirmed.leadMemberId, 'M-101');
 
-    const submitted = proposals.submitForAssessment({
-      proposalId: first.proposalId,
-      account: mayaAccount,
-      at: T.submit,
-      idempotencyKey: 'chat-message-2',
-    });
+    const recovered = recoverAssessment(directory, proposals, first, mayaAccount);
+    proposals = recovered.proposals;
+    const { submitted } = recovered;
     assert.equal(submitted.status, 'fast_track_eligible');
     assert.equal(submitted.approved, true);
     assert.equal(submitted.proposal.state, 'approved');
     assert.equal(submitted.approvalBasis.kind, 'zero_budget_fast_track');
     assert.equal(submitted.approvalBasis.policyVersion, 'zbp-2026-09-24');
     assert.equal(submitted.approvalBasis.authorizedBy, 'board-chair');
+
+    await rehearsePreparation(submitted.proposal, T.submit, submitted.approved);
 
     // ---- proposals core: R08 — a zero-budget claim that expects later money is not zero-budget
     const expectsReimbursement = proposals.createDraft({
@@ -285,11 +333,11 @@ test('AC20 rehearsal A: zero-budget paper discussion from identity link to appro
   }
 });
 
-test('AC20 rehearsal B: funded workshop from proposal through frozen round and allocation', () => {
+test('a recovered funded proposal reaches simulated allocation without authorizing a space', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'rein-p0-funded-'));
   try {
     // ---- proposals core: authoritative member records
-    const proposals = createProposalCore(createState());
+    let proposals = createProposalCore(createState());
     const record = (memberId, role) =>
       proposals.recordMember({
         memberId,
@@ -320,11 +368,9 @@ test('AC20 rehearsal B: funded workshop from proposal through frozen round and a
       at: T.confirm,
       statement: 'I confirm the budget as listed',
     });
-    const submitted = proposals.submitForAssessment({
-      proposalId: draft.proposalId,
-      account: chenAccount,
-      at: T.submit,
-    });
+    const recovered = recoverAssessment(directory, proposals, draft, chenAccount);
+    proposals = recovered.proposals;
+    const { submitted } = recovered;
     assert.equal(submitted.status, 'governance');
     assert.equal(submitted.queued, true);
     assert.equal(submitted.proposal.state, 'awaiting_governance');
@@ -337,7 +383,7 @@ test('AC20 rehearsal B: funded workshop from proposal through frozen round and a
     );
 
     // ---- governance engine: the roster comes from authoritative records plus explicit weights
-    // Board weights remain an open decision (docs/agent/requirements/decisions.md); the rehearsal states its input.
+    // These weights exercise the offline engine only. D04 uses equal votes in the actual poll.
     const REHEARSAL_WEIGHTS = { 'B-1': 2, 'B-2': 1, 'B-3': 1 };
     const boardMembers = Object.values(proposals.state.members).filter(
       member =>
@@ -432,7 +478,7 @@ test('AC20 rehearsal B: funded workshop from proposal through frozen round and a
     assert.deepEqual(tally.approvalShareOfNonAbstaining, { numerator: 1, denominator: 1 });
     assert.ok(tally.reasons.includes('support_threshold_met_funding_still_requires_allocation'));
 
-    // ---- governance engine: US07/AC08 — allocation is deterministic and never overcommits
+    // One simulated round only. No shared reservation across concurrent decisions.
     const result = tallyRound(round);
     assert.equal(result.budget.status, 'fully_covered');
     assert.equal(result.budget.requestedByPassedMinor, 18000);
@@ -447,6 +493,8 @@ test('AC20 rehearsal B: funded workshop from proposal through frozen round and a
       },
     ]);
     assert.deepEqual(result.awaitingFundingAllocation, []);
+
+    await rehearsePreparation(submitted.proposal, T.roundCloses, submitted.approved);
 
     let openRound = createRound({ ...roundInput, roundId: 'GR-2026-11', budgetAvailableMinor: null });
     for (const ballot of round.ballots) {

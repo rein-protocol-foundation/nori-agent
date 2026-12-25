@@ -603,6 +603,26 @@ test('a failed candidate read leaks no count and is never an empty pool', async 
   assert.ok(!result.content[0].text.includes('[]'), 'no empty pool is reported');
 });
 
+test('a Board read does not follow the same sender into public or event channels or survive role loss', async () => {
+  const member = memberResult();
+  const { reader } = createFakeReader({ member });
+  const title = 'synthetic-board-marker';
+  const { writer, calls } = createFakeWriter({ candidates: [candidateProposal({ title })] });
+  const { registration } = build({ reader, writer });
+  const read = nativeChannelId => registration.create(ctxFor({ nativeChannelId }))
+    .find(tool => tool.name === 'rein_poll_candidates').execute('read', { voteType: VOTE_TYPE });
+
+  assert.equal((await read(BOARD_CHANNEL)).details.candidates[0].title, title);
+  for (const channel of [PROPOSAL_CHANNEL, 'C_PUBLIC', 'C_EVENT_A', 'C_EVENT_B', BOARD_CHANNEL]) {
+    if (channel === BOARD_CHANNEL) member.isDirector = false;
+    const result = await read(channel);
+    assert.equal(result.details.error, channel === BOARD_CHANNEL ? 'board_membership_required' : 'channel_out_of_scope');
+    assert.ok(!JSON.stringify(result).includes(title));
+    assert.ok(!JSON.stringify(result).includes(PROPOSAL_ID_A));
+  }
+  assert.equal(calls.listCandidateProposals.length, 1);
+});
+
 test('poll candidates is limited to the trusted Board channel and to current directors', async () => {
   // A non-Board channel, a missing sender and another platform are all refused before any read.
   for (const [overrides, code] of [
