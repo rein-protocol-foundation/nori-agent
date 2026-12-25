@@ -6,6 +6,20 @@ SA2.1 / #212 · December 25, 2026 (PST) · Codex. Scenario 2 remains open. Thirt
 
 SA2.1 / #212 · 2026-12-25（PST）· Codex。场景 2 未关闭。13 项合成测试覆盖多行交办、授权拟单、Linear 单次首写、原线程回执、唯一机器人镜像、拒绝、并发、响应丢失和重启查重。已发布 SDK 2026.11.13 加载示例配置，合成派发与消息写入匹配后生成登记提示。未调用真实服务。另获授权后用全新、不提建单的普通交办核对两端创建方向、数量、官方关联和原线程链接、目标、验收条件、下一步。私有证据留在受控位置。
 
+SA-ROUTE-01/02 · SA-COST-01 / #67 · December 25, 2026 (PST) · Codex · Partial
+
+- The [December 11 decision](../reference/unified-subscription-access.md#live-oci-route-layout-and-model-refresh) supersedes Qwen-first. The [Community candidate](../../../tests/community-gateway-config.test.mjs) sent one synthetic Bailian DeepSeek v4.1 Flash high request per turn, including difficult input, a normalized monthly 429, cancellation and a fresh turn. No classifier, advanced route or paid fallback. Positive escalation is outside this approval.
+- [Scoped tests](../../../tests/scoped-router.test.mjs) reject out-of-scope primaries and fallbacks at all three levels. A simulated retry in one session overlapped a failed manual pin in another. Both next auto turns used their own primary. The [Slack SDK test](../../../tests/subscription-router.test.mjs) read a manual choice from a temporary store across router recreation until auto restored classification. Synthetic complex choices ended with their runs. No real slash command or channel tested.
+- [Request admission](../../../tests/usage-limits.test.mjs) counts 6/user and 30/conversation per rolling minute, concurrent 2/4/8 per user/conversation/agent and 2,000 model requests per Community day including retries. Its epoch-day boundary is 16:00 PST (17:00 PDT). #376 limits prompt tokens per run. Neither establishes cost. Catalog estimates do not establish charges.
+- #281 recorded one Bailian monthly exhaustion and a December 11 reset at 08:00 PST. Magpie retry cooldown is separate. [Supported controls](../requirements/m0-native-boundary-proposal.md#reuse-existing-spending-controls-fill-only-missing-admission-scope) do not establish active values. Still needed from redacted records: current provider RPM/concurrency, account allowance amount, unit, sharing and reset, and each independent key’s token and estimated-cost caps and windows. Do not pool keys. Also pending current channel evidence for switching, reset, exhaustion and concurrent isolation. Leave #412 to a natural alert.
+
+SA-ROUTE-01/02 · SA-COST-01 / #67 · 2026-12-25（PST）· Codex · 部分通过
+
+- 以 12 月 11 日决策为准。Community 候选配置下，普通提问、困难提问、月额度耗尽、取消及后续新请求每轮只尝试一次 Bailian DeepSeek v4.1 Flash high。429 返回标准额度错误，无分类、升级或付费回退。未获准验证真实高级路由。
+- Agent、平台、频道三层均拒绝越界首选和回退。合成并发中，一方回退时另一方手选失败，后续自动请求各自恢复首选。Slack 公开 SDK 临时会话库在路由器重建后保留手选，恢复 auto 后重新分类。合成复杂任务的选择不跨轮。未测试真实渠道命令。
+- 每滚动分钟每人 6 次、每会话 30 次，并发按人、会话、Community 分别为 2、4、8。每日 2,000 次模型请求含重试，16:00 PST（夏令时 17:00 PDT）换日。#376 按单次运行限制提示 token。请求数、token 和目录估价均不能证明实际费用。
+- #281 仅证实一次 Bailian 月额度耗尽及 12 月 11 日 08:00 PST 重置。Magpie 冷却另计。仍缺当前供应商每分钟及并发上限、账号额度数值、单位、共享范围和重置时间，以及每把独立 key 的 token、估算费用上限与窗口，不能合并推算。保留开放，待脱敏记录核实上述配置及当前渠道切换、恢复、耗尽和并发隔离。#412 等待自然报警。
+
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. 186 synthetic tests passed on Node 24.16.0 with offline npm OpenClaw 2026.11.13. The registered task and Director dispatch hooks each returned one Nori refusal to an in-memory dispatcher without a token. Tests cover revoked membership, admission limits, wake and resend notices, interrupted reports, bilingual compaction refusals, quotations, recovery details and delivery fields. The local Gateway did not load the synthetic Slack channel. No live sends. Keep open for [native copy and recipient evidence](../reference/nori-branding.md).
 
 NORI-BRANDING / #174 · 2026-12-25（PST）· Codex。离线 SDK 下 186 项合成测试通过。两个已注册的拒绝入口均向内存接收器返回一条带 Nori 的回复。覆盖撤权、容量限制、后台更新、重发、任务中断报告、双语压缩拒绝、引用、错误详情和投递字段。本地网关未加载合成频道。未实际发送，仍缺原生直发文案修复及真实收件端证据。

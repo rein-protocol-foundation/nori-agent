@@ -123,6 +123,13 @@ export function validateScopedPolicies(raw, routes, globalPaid) {
   return result;
 }
 
+// A channel can replace the platform primary and make that route eligible as a fallback again.
+function effectivePreferences(policy, platform, channel) {
+  const merged = { ...policy.default, ...platform, ...channel };
+  merged.fallbacks = merged.fallbacks.filter(route => route !== merged.primary);
+  return merged;
+}
+
 /** Direct turns use origin preferences; host-admitted native turns retain the effective agent/job model. */
 export function resolveScopedPolicy(policies, ctx, { hasAttachments = false, native = false } = {}) {
   const policy = policies?.[ctx?.agentId];
@@ -150,13 +157,13 @@ export function resolveScopedPolicy(policies, ctx, { hasAttachments = false, nat
   const platform = policy.platforms[origin.platform];
   const channel = policy.channels.find(channel => channel.platform === origin.platform && channel.accountId === origin.accountId &&
     channel.workspaceId === origin.workspaceId && channel.channelId === channelId);
-  const inherited = { ...policy.default, ...platform, ...channel };
+  const inherited = effectivePreferences(policy, platform, channel);
   const sources = { primary: channel?.primary !== undefined ? 'channel' : platform?.primary !== undefined ? 'platform' : 'agent',
     fallbacks: channel?.fallbacks !== undefined ? 'channel' : platform?.fallbacks !== undefined ? 'platform' : 'agent' };
   const manual = ctx.modelId !== 'auto';
   const primary = manual ? ctx.modelId : inherited.primary;
   if (!policy.allowedRoutes.includes(primary)) return null;
-  const fallbacks = manual ? [] : inherited.fallbacks.filter(route => route !== primary);
+  const fallbacks = manual ? [] : inherited.fallbacks;
   return Object.freeze({ primary, fallbacks: Object.freeze(fallbacks), manual,
     sources: Object.freeze(sources), workspaceId: origin.workspaceId, maxOutputTokens: policy.maxOutputTokens, requestTimeoutMs: policy.requestTimeoutMs });
 }
@@ -168,7 +175,7 @@ export function describeScopedPolicies(policies) {
     maxOutputTokens: policy.maxOutputTokens, requestTimeoutMs: policy.requestTimeoutMs,
     ...(policy.usageLimits ? { usageLimits: policy.usageLimits } : {}),
     default: policy.default,
-    platforms: Object.entries(policy.platforms).map(([platform, settings]) => ({ platform, ...policy.default, ...settings })),
-    channels: policy.channels.map(channel => ({ ...policy.default, ...policy.platforms[channel.platform], ...channel })),
+    platforms: Object.entries(policy.platforms).map(([platform, settings]) => ({ platform, ...effectivePreferences(policy, settings) })),
+    channels: policy.channels.map(channel => effectivePreferences(policy, policy.platforms[channel.platform], channel)),
   }));
 }

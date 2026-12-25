@@ -2,6 +2,8 @@
 
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. Opt-in [Slack assignment registration](../reference/assignment-intake.md) passed synthetic checks. Live scenario 2 pending. / 可选 Slack 交办登记通过合成验证，场景 2 待真实验收。
 
+SA-ROUTE-01/02 · SA-COST-01 / #67 · December 25, 2026 (PST) · Codex. Flash-only Community and Slack manual selection passed offline checks. Keep open for current channel and independent quota evidence. / Community 仅用 Flash、Slack 手选通过离线验证。仍缺当前渠道及分层额度证据。
+
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. [Project-owned notices](../reference/nori-branding.md) updated. Native Slack refusal and direct task failure copy remain upstream. Real-channel acceptance pending. / 项目自有通知文案已更新，上游直发及真实频道验收仍未完成。
 
 SA-M1/M2 / #235 · December 25, 2026 (PST) · Codex. [ACP recovery](../../../tests/acp-recovery.test.mjs) passed isolated crash and legacy checks. Second-account revocation with a late result remains open. / ACP 强停恢复和旧运行边界通过隔离验证，第二个真实账号撤权后结果迟到仍待验收。

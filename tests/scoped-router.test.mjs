@@ -83,6 +83,19 @@ test('channel > platform > agent preferences inherit each field; empty fallback 
   const view = describeScopedPolicies(c.scopedPolicies)[0];
   assert.deepEqual(view.channels[0].fallbacks, []);
   assert.equal(view.platforms[0].primary, 'b');
+  assert.deepEqual(view.platforms[0].fallbacks, inherited.fallbacks);
+});
+
+test('channel overrides filter the final primary only, without losing an inherited alternative', () => {
+  const raw = config();
+  delete raw.scopedPolicies['nori-community'].channels[0].fallbacks;
+  const r = fixtureRouter(raw);
+  const view = r.status({}).scopedPolicies[0];
+  const plan = resolveScopedPolicy(r.config.scopedPolicies, ctx());
+  assert.equal(plan.primary, 'c');
+  assert.deepEqual(plan.fallbacks, ['b']);
+  assert.deepEqual(view.channels[0].fallbacks, plan.fallbacks);
+  assert.deepEqual(view.default.fallbacks, ['b', 'c']);
 });
 
 test('manual selection stays eligible and pinned; user text or a delegated/unknown origin cannot select a policy', () => {
@@ -92,6 +105,20 @@ test('manual selection stays eligible and pinned; user text or a delegated/unkno
     { channel: 'slack' }, { trigger: 'subagent' }, { inputProvenance: { kind: 'inter_session' } }, { sessionId: undefined },
     { channelContext: { sender: { id: 'IMPERSONATOR' } } }]) assert.equal(resolveScopedPolicy(c.scopedPolicies, ctx(patch)), null);
   assert.equal(resolveScopedPolicy(c.scopedPolicies, ctx(), { hasAttachments: true }), null);
+});
+
+test('a catalog member outside the agent allowlist cannot enter any primary or fallback', () => {
+  const raw = config();
+  raw.routes.push(route('internal'));
+  const validated = validateRouterConfig(raw);
+  assert.equal(resolveScopedPolicy(validated.scopedPolicies, ctx({ modelId: 'internal' })), null);
+  for (const level of [p => p.default, p => p.platforms.discord, p => p.channels[0]]) {
+    for (const patch of [{ primary: 'internal' }, { fallbacks: ['internal'] }]) {
+      const candidate = structuredClone(raw);
+      Object.assign(level(candidate.scopedPolicies['nori-community']), patch);
+      assert.throws(() => validateRouterConfig(candidate), /router_scoped_policy_invalid/);
+    }
+  }
 });
 
 test('eligibility rejects paid, coding-only, restricted, missing singleton credentials and global fallback escape', () => {
@@ -403,4 +430,44 @@ test('unenrolled Discord channel stays blocked without a public diagnosis or gat
   const reason = 'rein_router_scoped_route_disallowed';
   assert.deepEqual(router.beforeAgentRun({}, turn), { outcome: 'block', reason });
   assert.deepEqual(observations.at(-1), { event: 'discord-route-blocked', reason, agentId: turn.agentId });
+});
+
+test('an in-flight fallback cannot change another session’s manual pin or the next automatic primary', async () => {
+  const r = fixtureRouter();
+  const automatic = ctx({ chatId: 'OTHER', sessionKey: 'agent:nori-community:discord:channel:other' });
+  const manual = ctx({ runId: 'manual', sessionId: 'pinned', senderId: 'BOB', modelId: 'a' });
+  const attempts = [];
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const send = r.wrapStreamFn({ agentId: automatic.agentId, streamFn: async (m, _, options) => {
+    attempts.push([options.sessionId, m.id]);
+    if (m.id === 'fixture/b:medium') {
+      started.resolve();
+      await pending.promise;
+      return stream(terminal(429));
+    }
+    return stream(terminal(m.id === 'fixture/a:medium' ? 503 : undefined));
+  } });
+  async function admit(turn, expected) {
+    const selected = await r.beforeModelResolve({ prompt: 'Find resources' }, turn);
+    assert.equal(selected.modelOverride, expected);
+    assert.equal(r.beforeAgentRun({}, { ...turn, modelId: expected }).outcome, 'pass');
+  }
+  await admit(automatic, 'b');
+  const first = send(model('b'), {}, { sessionId: automatic.sessionId }).result();
+  await Promise.race([started.promise, first.then(() => assert.fail('primary did not start'))]);
+  try {
+    await admit(manual, 'a');
+    assert.equal((await send(model('a'), {}, { sessionId: manual.sessionId }).result()).stopReason, 'error');
+    assert.equal(r.beforeAgentRun({}, { ...manual, modelId: 'c' }).outcome, 'block');
+  } finally {
+    pending.resolve();
+  }
+  assert.equal((await first).stopReason, 'stop');
+  assert.deepEqual(attempts, [['session', 'fixture/b:medium'], ['pinned', 'fixture/a:medium'], ['session', 'fixture/c:medium']]);
+  for (const turn of [manual, automatic])
+    assert.equal(r.lifecycleEvent({ runId: turn.runId, stream: 'lifecycle',
+      data: { phase: turn === manual ? 'error' : 'end', executionSettled: true } }), true);
+  await admit({ ...automatic, runId: 'fresh' }, 'b');
+  await admit({ ...manual, runId: 'unpinned', modelId: 'auto' }, 'c');
 });
