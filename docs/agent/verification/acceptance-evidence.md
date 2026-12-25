@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+R02 / #531 · December 24, 2026 (PST) · Codex. Run `node --test tests/self-status.test.mjs` on Node 24.16.0. To reproduce the old overview at `cb57245f`, use the “80 + 40” fixture with the original reader, calling only `self_overview`. Create skill-000 upward in each root in reverse order, first with one x and then 300 x characters per description. The old reader showed 61 without a warning, then 31 with a generic warning. Now it shows 60 and 30 with `skillsTruncated`. With `maxChars: 1024`, 40 pages returned all 120 ordered source/name pairs exactly once, largest JSON 869 characters. All 21 tests passed. Covered unavailable versus empty roots, aliases, hidden entries, escaping links, scope changes, revocation during reads, concurrent reads, expiry, restart, changed sources and rollback.
+
+R02 / #531 · 2026-12-24（PST）· Codex。按上述命令复现。两个合成根目录各逆序创建 80 和 40 项，名称从 skill-000 开始，描述先写 1 个 x 再写 300 个。基线概览先返回 61 项且未告知截断，后返回 31 项且仅有通用提示。新概览分别显示 60 和 30 项，均标明技能列表不完整。每页上限 1,024 字符，40 页完整返回 120 个来源与名称组合，顺序正确且无重漏，最长 869 字符。21 项全过，覆盖空目录与不可用目录、别名、隐藏项、越界链接、会话变化、读取中撤权、并发、过期、重启、来源变化与回滚。
+
 R06 / #535 · December 24, 2026 (PST) · Codex. On Node 24.16.0 run `node --test tests/task-links.test.mjs`. At 57644c12 both baseline tests passed and `node scripts/task-links.mjs trace --help` returned `task_links_invalid_command`. The expanded five tests pass. The signed fixture attaches rounds 3, 1, 2 after two returns. Round 3 resolves run-last (accepted), with run-middle and run-first (returned) in descending round order. Removing the secondary requester hides round 2 before any file read. An unlinked packet has valid evidence and no run. Appending whitespace invalidates the digest and suppresses the run. The registry bytes stay unchanged across queries.
 
 R06 / #535 · 2026-12-24（PST）· Codex。用上述命令复现。基线两项通过，尚无反查命令。新增后五项全过。签名样例两次退回，按 3、1、2 轮乱序绑定，第 3 轮准确返回已接受的 run-last，历史依次为退回的 run-middle 和 run-first。移除第二个请求会话后不再读取第 2 轮。未关联执行的有效报告与摘要失效可区分，查询前后数据库内容一致。
