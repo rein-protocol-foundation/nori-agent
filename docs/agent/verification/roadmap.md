@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA-M2 / #546 · December 24, 2026 (PST) · Codex. Keep the initiating Slack message available to Main when independent workers return. Verify that nearby unrelated threads cannot supply assumptions. Local checks passed. Live follow-up pending.
+
 SA-M2 / #545 follow-up · December 24, 2026 (PST) · Codex. Assign each independent perspective directly and correct incomplete review requests before delivery. Local verification passed. Repeat the two-assistant Slack case after deployment.
 
 SA-M2 / #543 follow-up · December 24, 2026 (PST) · Codex. Verify silent waits and one confirmed answer across read-only reviews. Local checks passed. Repeat the two-perspective Slack case in a new thread after rollout.

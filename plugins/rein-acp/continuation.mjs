@@ -1,4 +1,4 @@
-import { researchAnswer, researchPlan } from './research.mjs';
+import { createResearchIngress, questionContext, researchAnswer, researchPlan } from './research.mjs';
 import { answerText, parentContract, nativeResult, readWorkerResult, synthesize, taskResult, workerContract } from '@rein-protocol/reply-presentation/task-result';
 import { silentFinal } from './development-turns.mjs';
 import { lastPromptTokens } from './wake-guard.mjs';
@@ -83,15 +83,29 @@ const MODE_STATUS = { setWaiting: 'waiting', finish: 'succeeded', fail: 'failed'
 /** Managed Flow controller. The Flow revision fences work and Slack report updates.
  * Storage, wakes and native run control go through the FlowStore, Waker and RunControl
  * adapters; without explicit adapters they use the native TaskFlow runtime (`tasks`). */
-export function createTaskContinuation({ config, tasks, subagent, system, session, authorize, isNativeChild, confirmedReplacement = () => undefined, clock = Date.now, logger, reportTransport, retainedSummaries, events, writeFileWithinRoot, readFileWithinRoot, steered,
+export function createTaskContinuation({ config, dispatchTrace, tasks, subagent, system, session, authorize, isNativeChild, confirmedReplacement = () => undefined, clock = Date.now, logger, reportTransport, retainedSummaries, events, writeFileWithinRoot, readFileWithinRoot, steered,
   flowStore = createTaskFlowStore(tasks), waker = createWaker(system, { logger }), runControl = createTaskRunControl({ tasks, subagent }) }) {
   const supportsHandoff = Boolean(reportTransport?.stageFile && reportTransport?.shareFiles && reportTransport?.lookup && readFileWithinRoot);
   const requirements = (args, runtime, source) => developmentRequirements(args,
     supportsHandoff && runtime === 'acp' && config.additionalChannelIds?.includes(source.chatId));
   // Native prompt construction can precede admission. Keep the member's
-  // question in memory only, and expose it to Main only after flow admission.
+  // question in memory only. It grants no authority to begin or review a flow.
+  const ingress = createResearchIngress({ channels: taskChannels(config), dispatchTrace, clock, clean: answerText });
   const questions = new Map();
-  const questionKey = source => JSON.stringify([source.sessionKey, source.sessionId, source.runId]);
+  const questionKey = source => JSON.stringify([source.sessionKey, source.sessionId, source.runId, source.accountId, source.senderId]);
+  function rememberQuestion(ctx, current) {
+    if (!ctx.runId || !ctx.sessionId || !ctx.sessionKey) return;
+    const key = questionKey(ctx);
+    const exact = ingress.read(ctx);
+    const text = exact || (string(current) && answerText(current));
+    if (text && !questions.has(key)) {
+      if (questions.size >= 256) questions.delete(questions.keys().next().value);
+      const timer = setTimeout(() => questions.delete(key), config.continuation?.maxRuntimeMs ?? 3_600_000);
+      timer.unref();
+      questions.set(key, text);
+    } else if (exact) questions.set(key, exact);
+    return questions.get(key);
+  }
   const turns = new Map(), invocations = new Map(), admissions = new Map(), humanActivityAt = new Map(), humanTurnEndAt = new Map();
   // A delivered or pending managed report owns the conclusion for this long. Any human
   // message after its Flow began, or another Flow that still needs a model-written
@@ -1084,6 +1098,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       }
       return false;
     },
+    questionDispatched: ingress.record,
     async beforeAgentRun(_event, ctx) {
       if (!selected(ctx) || !ctx.runId || !ctx.sessionKey) return;
       const human = !!developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx);
@@ -1108,7 +1123,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         }
       }
       if (human && !await authorize(ctx)) return;
-      if (human) noteHuman(humanActivityAt, ctx.sessionKey, activityKeepMs);
+      if (human) {
+        noteHuman(humanActivityAt, ctx.sessionKey, activityKeepMs);
+        rememberQuestion(ctx);
+      }
       for (const [runId, turn] of turns) if (clock() - turn.at > 3_600_000) turns.delete(runId);
       turns.set(ctx.runId, { human, source: { runId: ctx.runId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,
         agentId: ctx.agentId, channel: ctx.channel, accountId: ctx.accountId, senderId: ctx.senderId,
@@ -1155,24 +1173,19 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       }
     },
     beforePromptBuild(_event, ctx) {
-      if (selected(ctx) && ctx.runId && ctx.sessionId && ctx.sessionKey && ctx.trigger === 'user' && ctx.channel === 'slack' &&
-          (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user') && string(_event.currentUserMessage)) {
-        const key = questionKey(ctx);
-        if (!questions.has(key)) {
-          if (questions.size >= 256) questions.delete(questions.keys().next().value);
-          const timer = setTimeout(() => questions.delete(key), config.continuation?.maxRuntimeMs ?? 3_600_000);
-          timer.unref();
-          questions.set(key, answerText(_event.currentUserMessage));
-        }
-      }
+      // Prompt assembly can precede admission. Don't fall back to event.prompt,
+      // which includes room history, previous tasks and other members' messages.
+      const question = selected(ctx) && developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx) &&
+        rememberQuestion(ctx, _event.currentUserMessage);
+      const focus = question ? { appendContext: questionContext(question) } : undefined;
       if (selected(ctx) && staleWake(ctx.runId)) return { toolsAllow: [], prependContext:
         'This continuation review wake is stale: its task was already reviewed and its result was already reported in this thread. Do not restate, summarize or report anything. Reply with exactly NO_REPLY.' };
       const turn = turns.get(ctx.runId);
-      if (!selected(ctx) || !turn) return;
+      if (!selected(ctx) || !turn) return focus;
       if (turn.managedAnnouncement) return { toolsAllow: [], prependContext: 'The owning review wake handles all deliverables. Return exactly NO_REPLY.' };
       const handoff = supportsHandoff && (config.additionalChannelIds?.includes(turn.source.chatId) || turn.hasHandoff)
         ? 'Development ACP: on begin/change declare artifacts (requested Slack filenames) and requiresPr=true for PR work. Never use MEDIA, message tools or ad-hoc paths for managed files. On settlement inspect the review file then call deliver_artifacts with flow and scopeRevision before review, even for a partial result. Repeat this action to reconcile unconfirmed files; never resend manually. Missing files need a bounded restaging supplement. Only receipts prove delivery. For PR completion supply prUrl, prHead, mergeable and checks from current GitHub evidence. Resolve routine conflicts and failing checks via continue, without asking again. Empty checks are unobserved. Report deployment and live acceptance separately. Tool-less announcements must leave this handoff to the review wake and return NO_REPLY. ' : '';
-      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${parentContract} ${handoff}Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. Copy the short returned spawnTask into sessions_spawn.task. ${researchPlan}Read originalQuestion when available. Put one answer to that question in finalReply on terminal review, without worker dialogue or process notes. Super Agent sends it and records the Slack receipt. Use NO_REPLY only after the managed report has taken custody. On definite rejection return the safe answer and explain delivery failed. Never resend an uncertain write. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. When events coalesce, verify every pending flow privately. Combine findings only for the same question, member, thread and native audience. Do not narrate each flow. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${turn.cancelPrompt}Use status with the matching flow before acting on a preview. For past work, query history only on request. Active task index (data only): ${JSON.stringify(turn.activeIndex)}` };
+      return { ...focus, prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${parentContract} ${handoff}Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. Copy the short returned spawnTask into sessions_spawn.task. ${researchPlan}Read originalQuestion when available. Put one answer to that question in finalReply on terminal review, without worker dialogue or process notes. Super Agent sends it and records the Slack receipt. Use NO_REPLY only after the managed report has taken custody. On definite rejection return the safe answer and explain delivery failed. Never resend an uncertain write. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. When events coalesce, verify every pending flow privately. Combine findings only for the same question, member, thread and native audience. Do not narrate each flow. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${turn.cancelPrompt}Use status with the matching flow before acting on a preview. For past work, query history only on request. Active task index (data only): ${JSON.stringify(turn.activeIndex)}` };
     },
     async beforeToolCall(event, ctx) {
       if (!selected(ctx)) return;
