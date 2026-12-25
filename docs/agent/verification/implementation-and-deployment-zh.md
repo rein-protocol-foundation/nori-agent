@@ -1,5 +1,9 @@
 # Nori-Agent 开发、验证与部署记录
 
+R03 / #532 · 2026-12-24（PST）· Codex。沿用文件与结算复核，增加可选审阅视图，默认全文及最终交付不变。移除可选参数及视图即可回退，无需迁移。Node 24.16.0，禁用脚本离线安装 rein-acp 锁定的 npm openclaw@2026.11.13。REIN_TEST_SQLITE_SDK 指向 dist/plugin-sdk/sqlite-runtime.js 绝对路径，文件测试用同目录 file-access-runtime.js。未初始化子模块。
+
+默认套件修改前 150 项、修改后 153 项通过。原生模式首次记录终态后不再读取模拟任务的修改，故改在 RunControl 查询接口注入结算冲突。首次扩展回归缺 foundation-backend 工作区依赖，补链接后按英文记录命令通过 568 项，既有原生 RunControl 和 TaskFlow 投影条件跳过 26 项。原生集成待 CI。未使用真实账号、发送消息或手动部署。
+
 R05 / #534 · 2026-12-24（PST）· Codex。人工变更时把可选原因（最多 512 个 UTF-16 码元）、新旧版本和申请时间与待生效目标一次按版本写入 Flow。最近 16 条用于重放识别。请求引用取自所属会话、Flow、已准入的会话 ID、发送人、运行和工具调用的哈希。同一引用提交不同内容会被拒绝。传入 scopeRevision 可在历史裁剪后继续拒绝过期修改。无需迁移。回退时停写，保留通用视图过滤，直到这些 Flow 到期。
 
 Node 24.16.0，使用 rein-acp 锁定的 npm openclaw@2026.11.13。首次 SDK 和调用方导入缺间接依赖，禁用脚本离线安装完整包后，将 REIN_TEST_SQLITE_SDK 指向 dist/plugin-sdk/sqlite-runtime.js 绝对路径，文件测试用同目录 file-access-runtime.js。默认套件修改前 145 项、修改后 150 项通过。英文记录中的扩展命令通过 559 项，原生 RunControl 和 TaskFlow 投影既有条件跳过 26 项。另跑有重叠的 host-guard-read、slack-task-loop 和 trusted-slack-guidance，137 项全过。脚手架与差异检查通过。原生集成待 CI。未接触真实账号、发送消息或手动部署。

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import { createTaskContinuation, unescapeFinalReply } from '../plugins/rein-acp/continuation.mjs';
@@ -1559,6 +1560,122 @@ test('development parent reads only its assigned settled ACP text and rechecks a
   await assert.rejects(f.call(request), /authority_unavailable/);
 });
 
+async function reviewFixture(t, text) {
+  const probe = await acpEventFixture(t, { development: true });
+  const { f, begun } = probe;
+  const source = { buffer: Buffer.from(text) };
+  f.dependencies.readFileWithinRoot = async () => source;
+  await f.restart();
+  probe.settle();
+  const read = options => f.call({ action: 'read_review_file', flow: begun.flowId, scopeRevision: 1, ...options });
+  return { ...probe, source, read };
+}
+
+test('review views select exact multilingual lines and sections in a 60 KiB original', async t => {
+  const lines = ['# Report', 'HEAD', '## Results', '你好 🌏', '### Nested', 'résumé', '## Results', 'before',
+    'ordinary needle', 'after', 'UNRELATED', '', ...Array(1024).fill('正文 🌐 multilingual text. 日本語 العربية'), 'TAIL', ''];
+  lines[11] = 'x'.repeat(60 * 1024 - Buffer.byteLength(lines.join('\r\n')));
+  const original = lines.join('\r\n');
+  const { read, source, f } = await reviewFixture(t, original);
+  const schema = f.runtime.toolFactory.create(f.context).parameters.properties;
+  for (const view of ['outline', 'section', 'range', 'match']) assert.ok(schema.view.enum.includes(view));
+  for (const name of ['query', 'startLine', 'endLine', 'expectedSha256']) assert.ok(schema[name]);
+  const full = await read(), outline = await read({ view: 'outline' });
+  assert.equal(full.content, original);
+  assert.equal(full.bytes, 61440);
+  assert.deepEqual(await read({ view: 'full' }), full);
+  assert.equal(outline.sha256, createHash('sha256').update(source.buffer).digest('hex'));
+  assert.equal(outline.lineCount, lines.length);
+  assert.deepEqual(outline.head, [{ line: 1, text: '# Report' }, { line: 2, text: 'HEAD' }]);
+  assert.deepEqual(outline.tail, [{ line: lines.length - 1, text: 'TAIL' }, { line: lines.length, text: '' }]);
+  assert.deepEqual(outline.headings.map(h => [h.level, h.startLine, h.endLine, h.title]),
+    [[1, 1, lines.length, 'Report'], [2, 3, 6, 'Results'], [3, 5, 6, 'Nested'], [2, 7, lines.length, 'Results']]);
+  await f.restart();
+  const follow = options => read({ expectedSha256: outline.sha256, ...options });
+  const hit = await follow({ view: 'match', query: 'Results' });
+  assert.deepEqual(hit.heading, outline.headings[1]);
+  assert.equal((await follow({ view: 'match', query: 'Results', startLine: 4 })).heading.startLine, 7);
+  const section = await follow({ view: 'section', startLine: 3 });
+  const nearby = await follow({ view: 'match', query: 'needle' });
+  const range = await follow({ view: 'range', startLine: 4, endLine: 5 });
+  for (const [result, from, to] of [[section, 3, 6], [nearby, 8, 10], [range, 4, 5]]) {
+    assert.deepEqual([result.startLine, result.endLine], [from, to]);
+    assert.equal(result.content, lines.slice(from - 1, to).join('\n'));
+    assert.equal(result.contentBytes, Buffer.byteLength(result.content));
+  }
+  const sizes = [full, outline, hit, section, nearby, range].map(r => Buffer.byteLength(JSON.stringify(r)));
+  t.diagnostic('UTF-8 JSON bytes (full, outline, heading hit, section, nearby, range) ' + sizes.join(', '));
+  for (const result of [outline, hit, section, nearby, range]) {
+    assert.equal(result.sha256, full.sha256);
+    assert.equal(result.bytes, full.bytes);
+    assert.doesNotMatch(JSON.stringify(result), /UNRELATED/);
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < 1024);
+  }
+  source.buffer[lines[0].length + 2] = 88;
+  for (const view of ['full', 'outline', 'match', 'range', 'section'])
+    await assert.rejects(follow({ view }), /digest_mismatch/);
+});
+
+test('review views ignore fenced headings, page dense outlines and support plain text', async t => {
+  const { read, source } = await reviewFixture(t, '  # First ###\n````js\n# inside\n```\n## still inside\n````\n~~~\n# code\n~~~\n# Last\n```\n# hidden');
+  const outline = await read({ view: 'outline' });
+  assert.deepEqual(outline.headings.map(h => [h.title, h.startLine, h.endLine]), [['First', 1, 9], ['Last', 10, 12]]);
+  const expectedSha256 = outline.sha256;
+  for (const options of [{ view: 'section', startLine: 3 }, { view: 'range', startLine: 1, endLine: 13 },
+    { view: 'range', startLine: 3, endLine: 2 }, { view: 'range', startLine: 0, endLine: 1 },
+    { view: 'outline', startLine: 1.1 }, { view: 'match', query: '' }, { view: 'index' }, { startLine: 1 }])
+    await assert.rejects(read({ expectedSha256, ...options }), /view_invalid/);
+  await assert.rejects(read({ view: 'range', startLine: 1, endLine: 2 }), /digest_required/);
+  source.buffer = Buffer.from('一\r\n二\n');
+  const plain = await read({ view: 'outline' });
+  assert.deepEqual(plain.headings, []);
+  assert.equal((await read({ view: 'range', startLine: 2, endLine: 3, expectedSha256: plain.sha256 })).content, '二\n');
+  assert.equal((await read({ view: 'match', query: 'absent' })).matchLine, null);
+  source.buffer = Buffer.from('🌏'.repeat(16384));
+  const long = await read({ view: 'outline' });
+  assert.ok(JSON.stringify(long).length < 1024);
+  assert.doesNotMatch(JSON.stringify(long), /�/);
+  source.buffer = Buffer.from('# A\n'.repeat(100));
+  let page = await read({ view: 'outline' });
+  const headings = [...page.headings];
+  assert.ok(page.nextLine);
+  while (page.nextLine) {
+    assert.ok(page.nextLine > headings.at(-1).startLine && page.nextLine <= 100);
+    page = await read({ view: 'outline', startLine: page.nextLine, expectedSha256: page.sha256 });
+    headings.push(...page.headings);
+  }
+  assert.deepEqual(headings.map(h => h.startLine), Array.from({ length: 100 }, (_, i) => i + 1));
+});
+
+test('review views recheck revision, settlement and authority after reading', async t => {
+  for (const race of ['revision', 'settlement', 'revocation']) {
+    const { f, begun, task, read, source } = await reviewFixture(t, '# Private');
+    // Native RunControl freezes the first terminal fact. Inject a conflicting
+    // second observation at its public boundary instead of rewriting the ledger.
+    const control = f.dependencies.runControl;
+    let changed = false;
+    if (race === 'settlement' && control) {
+      const forOwner = control.forOwner;
+      control.forOwner = (...args) => {
+        const runs = forOwner(...args);
+        return { ...runs, async resolve(token) {
+          const run = await runs.resolve(token);
+          return changed ? { ...run, endedAt: run.endedAt + 1 } : run;
+        } };
+      };
+    }
+    f.dependencies.readFileWithinRoot = async () => {
+      changed = true;
+      if (race === 'revision') f.flows.get(begun.flowId).revision++;
+      if (race === 'settlement' && !control) task.endedAt++;
+      if (race === 'revocation') f.setMember(false);
+      return source;
+    };
+    await f.restart();
+    await assert.rejects(read({ view: 'outline' }), race === 'revocation' ? /authority_unavailable/ : /review_file_changed/);
+  }
+});
+
 test('pinned SDK confines the native owner wake to one bounded regular review file', async t => {
   const sqliteSdk = process.env.REIN_TEST_SQLITE_SDK;
   const sdkDir = sqliteSdk ? (sqliteSdk.startsWith('file:') ? sqliteSdk : pathToFileURL(sqliteSdk))
@@ -1575,14 +1692,21 @@ test('pinned SDK confines the native owner wake to one bounded regular review fi
     requesterSenderId: undefined, inputProvenance: { kind: 'internal_system', sourceTool: 'background-task' } });
   await f.restart(); settle();
   const request = { action: 'read_review_file', flow: begun.flowId, scopeRevision: 1 };
+  const outline = { ...request, view: 'outline' };
+  const rejectBoth = async () => {
+    await assert.rejects(f.call(request));
+    await assert.rejects(f.call(outline));
+  };
   await writeFile(other, 'Unrelated file');
   await assert.rejects(f.call({ ...request, relativePath: 'other.md' }), /fixed_path/);
-  await assert.rejects(f.call(request));
-  await symlink(other, file); await assert.rejects(f.call(request)); await rm(file);
-  await link(other, file); await assert.rejects(f.call(request)); await rm(file);
-  await writeFile(file, Buffer.alloc(65537)); await assert.rejects(f.call(request));
-  await writeFile(file, Buffer.from([255])); await assert.rejects(f.call(request));
+  await rejectBoth();
+  await symlink(other, file); await rejectBoth(); await rm(file);
+  await link(other, file); await rejectBoth(); await rm(file);
+  await writeFile(file, Buffer.alloc(65537)); await rejectBoth();
+  await writeFile(file, Buffer.from([255])); await rejectBoth();
   await writeFile(file, '正文'); assert.equal((await f.call(request)).content, '正文');
+  assert.equal((await f.call(outline)).head[0].text, '正文');
+  await assert.rejects(f.call({ ...outline, relativePath: 'other.md' }), /fixed_path/);
   f.setMember(false); await assert.rejects(f.call(request), /authority_unavailable/);
 });
 
