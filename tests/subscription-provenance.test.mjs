@@ -412,3 +412,25 @@ for (const [name, trace] of [
   assert.equal(final.errorCode, '401');
   assert.equal(lookups, 1);
 });
+
+test('a summary on the same session and model cannot replace the foreground gateway receipt', async () => {
+  const sessions = [];
+  const router = createRouter({ config: config(), environment: { REIN_PROVENANCE_KEY: key },
+    fetchImpl: async url => {
+      const id = new URL(url).searchParams.get('session');
+      sessions.push(id);
+      return response(body({ session: id }));
+    } });
+  const sent = [];
+  for (const simpleCompletion of [false, true]) {
+    const send = router.wrapStreamFn({ agentId: ctx.agentId, simpleCompletion, streamFn: async (_model, _context, options) => {
+      sent.push(options.headers['x-magpie-session']);
+      await options.onResponse({ status: 200, headers }, model);
+      return stream(output.lastAssistant);
+    } });
+    await send(model, {}, { sessionId: output.sessionId });
+  }
+  await router.llmOutput(output, ctx);
+  assert.notEqual(sent[0], sent[1]);
+  assert.deepEqual(sessions, [sent[0]]);
+});

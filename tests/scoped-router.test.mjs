@@ -239,8 +239,8 @@ function openUsageLedgers(t) {
     for (const ledger of ledgers) ledger.close();
     rmSync(stateDir, { recursive: true, force: true });
   });
-  return () => {
-    const ledger = createUsageLedger({ stateDir });
+  return clock => {
+    const ledger = createUsageLedger({ stateDir, clock });
     ledgers.push(ledger);
     return ledger;
   };
@@ -625,4 +625,66 @@ test('a rejected daily reservation preserves the final model call and a disabled
     assert.equal(calls, 2);
     assert.equal(reservations, 3);
   }
+});
+
+test('a cancelled first dispatch after settlement leaves the last request for the next sender', async t => {
+  for (const enabled of [true, false]) {
+    const open = openUsageLedgers(t);
+    const raw = config();
+    raw.runBudget = { enabled, maxPromptTokens: 10000, finalModelCalls: 0 };
+    raw.scopedPolicies['nori-community'].usageLimits.maxGatewayRequestsPerDay = 1;
+    const calls = [];
+    const r = fixtureRouter(raw, { usage: open(() => 86400000) });
+    const first = ctx({ modelId: 'c', runId: 'first', senderId: 'ALICE' });
+    const next = { ...first, runId: 'next', senderId: 'BOB' };
+    const wrap = (label, simpleCompletion = false) => r.wrapStreamFn({ agentId: first.agentId, simpleCompletion,
+      streamFn: () => { calls.push(label); return stream(terminal()); } });
+    const request = (send, signal) => send(model('c'), {}, { sessionId: first.sessionId, signal }).result();
+    const controller = new AbortController();
+    assert.equal(r.beforeAgentRun({}, first).outcome, 'pass');
+    const old = wrap('old'), summary = wrap('summary', true);
+    assert.equal(r.beforeAgentRun({}, next).outcome, 'pass');
+    assert.throws(() => request(summary), /origin_required/);
+    controller.abort();
+    assert.equal(r.lifecycleEvent({ runId: first.runId, stream: 'lifecycle',
+      data: { phase: 'end', executionSettled: true } }), true);
+    assert.throws(() => request(summary), /origin_required/);
+    // The wrapper itself carries no run ID. Only the host's abort distinguishes this late call.
+    await assert.rejects(request(old, controller.signal));
+    const fresh = wrap('fresh');
+    assert.equal((await request(fresh)).stopReason, 'stop');
+    await assert.rejects(request(fresh));
+    assert.deepEqual(calls, ['fresh']);
+  }
+});
+
+test('a 429 exhausts the last daily request with the guard off, even across router disable and reopen', async t => {
+  const { default: entry } = await import('../plugins/rein-router/index.ts');
+  const stateDir = mkdtempSync(join(tmpdir(), 'router-disabled-'));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const raw = config();
+  raw.runBudget = { enabled: false };
+  raw.scopedPolicies['nori-community'].usageLimits.maxGatewayRequestsPerDay = 1;
+  const source = ctx({ modelId: 'c' });
+  const clock = () => 86400000;
+  const usage = createUsageLedger({ stateDir, clock });
+  try {
+    const r = fixtureRouter(raw, { usage });
+    assert.equal(r.beforeAgentRun({}, source).outcome, 'pass');
+    const send = r.wrapStreamFn({ agentId: source.agentId, streamFn: () => stream({ ...terminal(429),
+      errorMessage: '429 Bailian Token Plan: Your token-plan 1-month quota has been exhausted.' }) });
+    const result = await send(model('c'), {}, { sessionId: source.sessionId }).result();
+    assert.match(result.errorMessage, /^429 subscription quota limit reached/);
+    assert.equal(r.lifecycleEvent({ runId: source.runId, stream: 'lifecycle',
+      data: { phase: 'error', executionSettled: true } }), true);
+  } finally { usage.close(); }
+
+  // Disabled registration must install no hooks, provider, service or tools.
+  entry.register({ pluginConfig: { ...raw, enabled: false }, config: {},
+    runtime: { state: { resolveStateDir: () => stateDir } } });
+  const reopened = createUsageLedger({ stateDir, clock });
+  try {
+    const router = fixtureRouter(raw, { usage: reopened });
+    assert.equal(router.beforeAgentRun({}, { ...source, runId: 'new' }).reason, 'rein_router_usage_limit');
+  } finally { reopened.close(); }
 });

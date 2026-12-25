@@ -2,7 +2,7 @@
 
 SA2.1 / #217 · December 25, 2026 (PST) · Codex. Scenario 7 passed [synthetic publication checks](../../../tests/assignment-privacy.test.mjs). Live Slack and tracker evidence pending. / 场景 7 通过合成公开范围测试，待真实 Slack 和双端工单验收。
 
-SA-M0-04/07 · #224 · 2026-12-25 PST · Codex. Added a synthetic [deletion probe](../../../scripts/probe-community-session-memory.mjs). Native CI pending. Two independent people still required for linked identity and private task acceptance. / 新增合成删除探针，原生验证待 CI。跨平台身份和私人任务仍待两人独立验收。
+SA-M0-04/07 · #224 · 2026-12-25 PST · Codex. Added a synthetic [deletion probe](../../../scripts/probe-community-session-memory.mjs). Native explicit forget passed on 3a7d24af. Passive replacement indexing remains open. Two independent people still required for linked identity and private task acceptance. / 新增合成删除探针，3a7d24af 原生显式遗忘验证通过，新会话自动索引待验。跨平台身份和私人任务仍待两人独立验收。
 
 SA2.1 / #216 · December 25, 2026 (PST) · Codex. [Original-ticket review](../reference/task-links.md) passed synthetic tests. Scenario 6 still needs the assigned human reviewer and live pair. / 原单验收通过合成测试。场景 6 仍待指定真人与真实双端工单验收。
 
@@ -13,6 +13,8 @@ SA2.1 / #214 · December 25, 2026 (PST) · Codex. Scenario 4 passed [synthetic r
 SA2.1 / #213 · December 25, 2026 (PST) · Codex. [Original ticket lookup](../reference/assignment-intake.md) passed synthetic checks. Scenario 3 awaits authorized live acceptance. / 原单查找通过合成验证，场景 3 仍待授权实测。
 
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. Opt-in [Slack assignment registration](../reference/assignment-intake.md) passed synthetic checks. Live scenario 2 pending. / 可选 Slack 交办登记通过合成验证，场景 2 待真实验收。
+
+SA-M0-05/06/07 · SA-OPS-01 / #56 · December 25, 2026 (PST) · Codex. Partial. Auxiliary route restrictions and foreground receipts passed offline checks. A late first dispatch without cancellation still needs trusted run attribution. See [evidence](acceptance-evidence.md#auxiliary-inference-and-run-ownership). / 部分通过。辅助路由限制及前台请求归属已离线验证。未取消的迟到首次调用仍缺可信运行标识。
 
 SA-S07 / #221 · December 25, 2026 (PST) · Codex. Scoped media admission, late Cron results and model budgets passed [offline regression tests](../../../tests/scoped-router.test.mjs). Keep open for native memory maintenance, permitted media and provider evidence alongside #55, #56 and #67.
 
