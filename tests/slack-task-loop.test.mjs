@@ -552,3 +552,10 @@ test('a managed research return gets review guidance before admission, without e
     assert.doesNotMatch((await runtime.beforePromptBuild({}, ctx))?.prependContext ?? '', /reviewInstructions/);
   }
 });
+
+test('Main launches independent researchers directly and owns the single combined answer', async () => {
+  const runtime = createTaskLoop({ config: { ...config, continuation: {} } });
+  const prompt = (await runtime.beforePromptBuild({}, source())).prependContext;
+  assert.match(prompt, /one flow per assistant.*Never ask a child to recruit or simulate others.*one combined finalReply/);
+  assert.doesNotMatch(prompt, /one continuation with all requested perspectives/);
+});

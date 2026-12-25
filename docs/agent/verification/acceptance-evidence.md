@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+SA-M2 / #545 · December 24, 2026 (PST) · Codex. A fresh challenge received an explanation without a rewrite. In the two-assistant test an initial child could not delegate further. A continue request without gaps turned that attempt into a public failure report. The subsequent independent reviews shared one Slack timestamp. Added regression cases for the invalid request, direct sibling assignments, reference admission and private execution summaries.
+
 SA-M2 / #543 · December 24, 2026 (PST) · Codex. A fresh Slack question produced two settled research runs, one waiting acknowledgment and one answer with an unnecessary disclaimer. Both reviews lacked required fields. An isolated CMO save using synthetic copy and editorial approval, live image generation and a test uploader returned one Slack reply with a PNG, reason and future time. Full marketing-channel delivery remains untested.
 
 R28 / Discovery · December 24, 2026 (PST) · Codex. The synthetic cron test uses the injected search example and draft template with the real tool validators. It covers disabled and unrelated jobs, missing provenance, empty keywords after filter removal, missing audience and cta, stale targets, review and empty results. 194 CMO tests passed, one Linux UID test skipped. Live first-attempt behavior remains unverified.
