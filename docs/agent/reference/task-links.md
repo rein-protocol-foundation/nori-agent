@@ -79,6 +79,24 @@ feedback text or evidence files. A missing or invalid report shows both statuses
 The registry does not create issues, update their status, post comments, share reports, start
 runs, or approve a round. Keep product acceptance and issue lifecycle decisions separate.
 
+## Diagnose a failed native lookup
+
+Set `"diagnostics": true` inside `taskLinks` in the private configuration for an operator-only
+`link-run` session. On a failed Gateway lookup, stderr keeps the original error on line one
+and adds one JSON line with `category`, monotonic `elapsedMs` and a fresh random UUID `id`.
+Keep stderr private. Success, scope checks and other commands produce no diagnostic.
+Remove the setting or set it to false to restore single-line errors. No registry migration
+or relinking is needed.
+
+The first applicable failure wins.
+
+1. Process error codes ETIMEDOUT and ENOBUFS map to `timeout` and `overflow`. Other process
+   errors map to `spawn_error`. A parseable prefix cannot override a process error.
+2. A terminating signal maps to `signal`, then an unsuccessful exit to `nonzero_exit`.
+   The CLI never infers timeouts from stderr or elapsed time.
+3. Only a successful process reaches stdout validation. Invalid UTF-8 or NUL maps to
+   `binary`, then a failed JSON read to `invalid_json`. Gateway stderr is discarded.
+
 ## Trace a recorded round
 
 ```sh
