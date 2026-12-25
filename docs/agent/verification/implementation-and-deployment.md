@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+PR #542 · December 24, 2026 (PST) · Codex. Checked the rendered subject and planned post titles at review, claim and delivery. Both regression cases failed before the fix and passed afterward. Scaffold and whitespace checks passed. Native CI and live acceptance pending.
+
 CMO marketing standards · December 24, 2026 (PST) · Codex. Added owner-scoped editorial revisions without filesystem grants. Scaffold and 198 CMO checks passed, one Linux UID check skipped. Ten synthetic CLI cases initially failed with spaces in the interpreter path and passed using the same pinned Node at a space-free path. Native checks run in CI. No live writes. Verify owner delegation, receipts and fresh drafts after rollout. Retain the editorial database on rollback.
 
 R28 · December 23, 2026 (PST) · Codex. Video research uses an independent host ledger, separate from X growth. Native cron evidence is scoped to the video and weekly review jobs. Scaffold, 182 CMO tests and systemd verification passed. One Linux UID skip. After CI, back up and update the video and publishing reminder jobs in place, install timer and verify first digest. No live episode tested.

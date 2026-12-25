@@ -680,16 +680,21 @@ test('weekly email and community copy enforce marketing names without censoring 
   assert.equal(save({}).status, 'draft');
 });
 
-test('a new restriction stops a previously reviewed weekly edition before sending', async t => {
-  const { save, mail, calls, dbPath } = fixture(t);
-  save();
-  await mail(review);
-  const runId = 'standards';
-  const standardsOwner = 'slack:TEXAMPLE:UOWNER1';
-  runAction(dbPath, 'start_run', { runId, job: 'delegation', deliverable: 'marketing_standards' },
-    { role: 'cmo', id: standardsOwner });
-  runAction(dbPath, 'save_marketing_standards', { revision: 0, avoid: ['OpenClaw', 'sample project'] },
-    { role: 'cmo', id: 'cmo-run:' + runId, origin: { runId }, standardsOwner });
-  await assert.rejects(mail(check), /restricted terms/);
-  assert.equal(calls.length, 0);
-});
+for (const term of ['sample project', 'Foundation | Weekly updates', 'Rein Weekly']) {
+  test(`a new restriction on "${term}" stops a reviewed edition before publication`, async t => {
+    const { save, mail, calls, dbPath } = fixture(t);
+    const sent = [];
+    const pub = publisher(sent);
+    save([item], 'one', community);
+    await mail({ ...review, publisher: pub });
+    const runId = 'standards';
+    const standardsOwner = 'slack:TEXAMPLE:UOWNER1';
+    runAction(dbPath, 'start_run', { runId, job: 'delegation', deliverable: 'marketing_standards' },
+      { role: 'cmo', id: standardsOwner });
+    runAction(dbPath, 'save_marketing_standards', { revision: 0, avoid: ['OpenClaw', term] },
+      { role: 'cmo', id: 'cmo-run:' + runId, origin: { runId }, standardsOwner });
+    await assert.rejects(mail({ ...check, publisher: pub }), /restricted terms/);
+    assert.deepEqual(sent, []);
+    assert.equal(calls.length, 0);
+  });
+}

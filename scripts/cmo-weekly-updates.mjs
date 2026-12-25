@@ -133,8 +133,11 @@ export async function weeklyEmail(options) {
     ...posts,
     '本期编号 ' + digest.slice(0, 16),
   ];
-  const checkEdition = db => checkCopy(db, [record.edit?.letter?.subject, record.body,
-    ...record.body ? [] : record.items.flatMap(item => [item.title, item.summary]), ...Object.values(record.community ?? {})]);
+  const checkEdition = db => checkCopy(db, [
+    copy.subject, record.body,
+    ...(record.body ? [] : record.items.flatMap(item => [item.title, item.summary])),
+    ...(plan?.posts.map(post => post.title) ?? []), ...Object.values(record.community ?? {}),
+  ]);
   const current = db => {
     checkEdition(db);
     requireValue(previousWeek(clock()).start === week && hash(read(db)) === hash(snapshot), 'weekly_edition_changed');
