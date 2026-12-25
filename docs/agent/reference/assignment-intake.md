@@ -36,11 +36,21 @@ The sender grant applies only to current members of that workspace and channel. 
 
 发送者授权仅适用于该工作区和频道的当前成员。公开词表按项目配置，无需预设单据。每个字段为 2–120 字符，仅使用获准英文单词或中文词语、空格、逗号和中文句号。无法表述时应追问。Jev 分别核对交办意图、内容忠实性和可公开性，三项均须达到 0.90。不会把聊天记录提交到工单系统。触发消息必须与宿主当前写入的 Slack 消息 ID 一致，且不超过十分钟。缺少凭据的排队消息、历史消息、既有引用、私密材料、问答和讨论均不应建单。
 
+## Find the original / 查找原单
+
+For a follow-up, call `rein_task` with only `action=resolve_assignment`. The fresh Slack message may contain one Linear ID, a workspace issue link or an official GitHub issue link. A GitHub match requires a unique Linear attachment and the verified bot mirror. Conflicting event and thread bindings require clarification. Only a fresh choice such as `DEM-7` binds the selected source to an ambiguous thread. This action only reads the trackers. Return the link in the current thread. For closed or archived work, report the state and approved `Result: ` line first, or say the result is unavailable. Never infer acceptance, reopen or resume from a match.
+
+续办时只传 `action=resolve_assignment` 给 `rein_task`。当前 Slack 消息可带一个 Linear 编号、工作区工单链接或官方 GitHub 链接。GitHub 引用必须核实唯一的 Linear 附件和机器人镜像。事件和线程绑定冲突时追问。多单难以区分时，等用户用新消息选定编号（如 `DEM-7`）后再绑定。此动作只读两端，在当前线程回复链接。已关闭或归档时先报告状态和词表允许的 `Result: ` 行，缺结果则说明。匹配不代表已验收或获准重开、执行。
+
+Without a reference or binding, Jev compares the current message with approved goal, acceptance, constraints and result fields in batches of up to 64. A single clear match (≥0.90) with all others clearly different is reusable. Otherwise ask for an ID, showing at most five verified choices. Registration still checks exact drafts first and checks paraphrases before a new write. Missing approved goals or criteria, incomplete scans (over 500 issues including archived work), or uncertain comparisons block a negative finding. Authorize this additional review only for suitable projects.
+
+无引用和绑定时，Jev 每批最多比较 64 张单，只使用当前消息和词表允许的目标、验收、约束和结果。仅唯一明确匹配（≥0.90）且其余明确无关时复用。否则请用户给出编号，最多列五个已核实候选。登记先查精确草稿，新写入前再核对改写。缺少获准目标或验收字段、含归档单超过五百张、判断存疑时均不能断定无重复。仅在允许追加审核的项目启用。
+
 ## Evidence and recovery / 证据与恢复
 
-Share one persistent private state directory across workers. Preserve `assignment-intake/intents.sqlite` on restarts and rollback. It stores hashed bindings, source UUIDs, mirror references and reply claims. The lookup checks the authorized team and project, including archived issues. Only one exact normalized draft is reused. Conflicting event, thread, request, goal or acceptance bindings require clarification. This conservative match does not resolve arbitrary paraphrases. A lookup exceeding five pages of 100 cannot establish uniqueness.
+Share the persistent private `assignment-intake/intents.sqlite` across workers. Preserve it on restart and rollback. It stores hashed bindings, source UUIDs, mirror references and reply claims. Until the latest creation is confirmed and visible in the project scan, a different draft cannot create another issue.
 
-所有工作进程共用持久私有状态目录。重启或回退时保留 `assignment-intake/intents.sqlite`，其中记录绑定哈希、源单 UUID、镜像引用及回执占位。查重范围为授权团队和项目，包含归档工单。仅复用规范化后唯一匹配的草稿。消息、线程、请求、目标或验收绑定冲突时需澄清，不能保证任意改写均可匹配。超过五页、每页一百条的查询无法证明唯一性。
+工作进程共用持久私有库 `assignment-intake/intents.sqlite`，重启和回退时保留绑定哈希、源单 UUID、镜像引用和回执占位。最近建单未确认或尚未出现在项目查询中时，其他草稿也不能新建。
 
 A committed claim precedes the single Linear write. For `write_unknown`, use an authorized fresh request to reconcile the original intent. Do not delete claims, replay Slack messages or create GitHub copies. The native adapter returns the Linear link to the original thread. Without a delivery receipt, report the link in the ordinary reply. At most three checks look for the one canonical attachment and the corresponding bot-created issue in the target repository. Only `paired` verifies synchronization. For `sync_pending` or `conflict`, keep the source and inspect official sync. Disable by removing `assignmentIntake`. This does not delete existing issues.
 

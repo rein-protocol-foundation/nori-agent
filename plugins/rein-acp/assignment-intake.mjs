@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
 import { createCredentialSafety } from '@rein-protocol/slack-trust/credential-safety';
+import { assignmentReference, boundSources, closed, resolveAssignment } from './assignment-resolution.mjs';
 import { assignmentProvider } from './assignment-provider.mjs';
 
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -72,28 +73,46 @@ function ledger(stateDir) {
     db.exec(`PRAGMA busy_timeout=2000;
       CREATE TABLE IF NOT EXISTS intents (task TEXT PRIMARY KEY, marker TEXT UNIQUE, fingerprint TEXT, source TEXT UNIQUE, peer TEXT UNIQUE);
       CREATE TABLE IF NOT EXISTS bindings (key TEXT PRIMARY KEY, task TEXT);
+      CREATE TABLE IF NOT EXISTS selections (key TEXT PRIMARY KEY, source TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS receipts (event TEXT PRIMARY KEY, delivered INTEGER DEFAULT 0);`);
     return db;
   } catch (error) { db.close(); throw error; }
 }
 
-async function register({ db, provider, scope, event, thread, request, draft, check, current, notify, signal }) {
+async function register(context) {
+  const { db, provider, scope, event, thread, request, draft, check, current, notify, signal } = context;
   const task = digest(scope, canonical(draft.goal));
   const fingerprint = digest(canonical(draft.criteria), canonical(draft.constraints ?? ''));
   const read = () => db.prepare('SELECT * FROM intents WHERE task=?').get(task);
   const ambiguous = { status: 'clarify', instruction: 'Ask which existing issue or deliverable is intended. Do not create another.' };
   const existing = read();
   if (existing && existing.fingerprint !== fingerprint) return ambiguous;
-  await provider.authorize();
-  let issue = await provider.discover(draft, existing);
+  const latest = digest('latest-creation', scope);
+  const items = await provider.inventory();
+  await current();
+  check();
+  let issue = await provider.discover(draft, existing, items);
   if (issue === 'ambiguous') return ambiguous;
-  if (!issue && !existing) await provider.authorize();
+  if (issue && closed(issue) && (!existing || existing.source)) return resolveAssignment(context, { exact: issue });
+  if (!issue && !existing) {
+    if (boundSources(db, event, thread).length) return ambiguous;
+    const match = await resolveAssignment(context, { items, registration: true });
+    if (match) return match;
+    await provider.authorize();
+  }
   // Bind the event, thread and normalized request. Never hold a transaction across a network call.
   await current();
   check();
   db.exec('BEGIN IMMEDIATE');
   let owner;
   try {
+    // A paraphrase can change every draft hash. The last creation must be visible in
+    // this inventory before another negative search can authorize a different write.
+    const prior = db.prepare('SELECT task, source FROM bindings JOIN intents USING(task) WHERE key=?').get(latest);
+    if ((!issue && !existing && prior && prior.task !== task && !items.some(item => item.id === prior.source)) ||
+        db.prepare('SELECT source FROM selections WHERE key IN (?,?)').all(event, thread).some(row => row.source !== issue?.id)) {
+      db.exec('ROLLBACK'); return ambiguous;
+    }
     for (const key of [event, thread, request, digest('acceptance', scope, fingerprint)]) {
       db.prepare('INSERT OR IGNORE INTO bindings VALUES (?,?)').run(key, task);
       if (db.prepare('SELECT task FROM bindings WHERE key=?').get(key).task !== task) {
@@ -102,6 +121,7 @@ async function register({ db, provider, scope, event, thread, request, draft, ch
     }
     owner = db.prepare('INSERT OR IGNORE INTO intents(task,marker,fingerprint,source) VALUES (?,?,?,?)')
       .run(task, randomUUID(), fingerprint, issue?.id ?? null).changes;
+    if (owner && !issue) db.prepare('INSERT OR REPLACE INTO bindings VALUES (?,?)').run(latest, task);
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
   const intent = read();
@@ -117,6 +137,7 @@ async function register({ db, provider, scope, event, thread, request, draft, ch
   if (!owner && !intent.source && (issue.id !== intent.marker || !issue.title.endsWith('[nori:' + intent.marker + ']'))) return ambiguous;
   if (!db.prepare('UPDATE OR IGNORE intents SET source=? WHERE task=? AND (source IS NULL OR source=?)')
     .run(issue.id, task, issue.id).changes) return ambiguous;
+  if (closed(issue)) return resolveAssignment(context, { exact: issue });
   const link = { identifier: issue.identifier, url: issue.url };
   await current();
   check();
@@ -154,6 +175,8 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
   const prefix = 'agent:' + channel.agentId + ':slack:channel:' + p.channelId.toLowerCase();
   const allowed = new Set(p.publicTerms.map(term => term.toLowerCase()));
   const safety = createCredentialSafety({ env });
+  const approved = value => valid(value, /^[a-zA-Z\p{Script=Han} ,，。]{2,120}$/u) &&
+    value.trim() === value && !privateText.test(value) && publicWords(value, allowed) && !safety.detected(value, 'assignment');
   const events = new Map(), writes = new Map();
   const key = (session, id) => digest(session, id);
   const eligible = ctx => ctx.channel === 'slack' && ctx.agentId === channel.agentId && ctx.accountId === channel.accountId &&
@@ -172,10 +195,13 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
           (ctx.InputProvenance && ctx.InputProvenance.kind !== 'external_user') ||
           (ctx.InboundEventKind && ctx.InboundEventKind !== 'user_request') || ctx.CommandSource === 'native' ||
           (ctx.CommandTurn && ctx.CommandTurn.kind !== 'normal') ||
-          !valid(ctx.CommandBody, /^(?!\s*\/).{4,1200}$/su) || privateText.test(ctx.CommandBody) || safety.detected(ctx.CommandBody, 'assignment')) return;
+          !valid(ctx.CommandBody, /^(?!\s*\/)(?=.*\S).{1,1200}$/su) || safety.detected(ctx.CommandBody, 'assignment')) return;
+      const { rest, reference, multiple } = assignmentReference(ctx.CommandBody, p);
+      if (multiple || privateText.test(rest)) return;
       for (const [k, value] of events) if (!fresh(value.id, clock())) events.delete(k);
       for (const [session, k] of writes) if (!events.has(k)) writes.delete(session);
-      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody });
+      const lookupOnly = Boolean(reference) || !/^.{4}/su.test(ctx.CommandBody.trim());
+      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody, reference, lookupOnly });
     },
     written(event, ctx) {
       const session = ctx?.sessionKey ?? event?.sessionKey;
@@ -192,8 +218,12 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
       if (record && eligible(ctx) && record.sender === ctx.senderId && fresh(record.id, clock())) return record;
     },
     prompt(ctx) {
-      if (eligible(ctx) && events.get(writes.get(ctx.sessionKey))?.sender === ctx.senderId) return 'For a clear new publicly shareable assignment needing follow-up, even without a ticket request, first call rein_task action=register_assignment. Draft a concise goal, observable criteria, nextStep and any constraints from this message only. Use plain text, each field 2-120 characters. Use only these approved public words: ' +
-        p.publicTerms.join(' ') + '. Never submit private material, discussions, questions or follow-ups. If unclear ask. Report the returned Linear URL in this thread if delivery is unconfirmed. Only paired proves sync. Never create a fallback issue. Registration does not authorize execution.';
+      const record = events.get(writes.get(ctx.sessionKey));
+      if (!eligible(ctx) || !record || record.sender !== ctx.senderId) return;
+      const lookup = 'For ticket links, Linear IDs, choices, continuations, rephrased requests or follow-ups on closed work, first call rein_task action=resolve_assignment with no other arguments. Use the current message only. Ask for one listed ID if ambiguous. Never create or reopen on a follow-up.';
+      if (record.lookupOnly) return lookup;
+      return lookup + ' For a clear new publicly shareable assignment needing follow-up, even without a ticket request, first call rein_task action=register_assignment. Draft a concise goal, observable criteria, nextStep and any constraints from this message only. Use plain text, each field 2-120 characters. Use only these approved public words: ' +
+        p.publicTerms.join(' ') + '. Never register private material, discussions, questions or follow-ups. If unclear ask. Report the returned Linear URL in this thread if delivery is unconfirmed. Only paired proves sync. Never create a fallback issue. Registration does not authorize execution.';
     },
     async execute({ record, source, args, current, assertCurrent, notify, delivery, abort }) {
       let db;
@@ -209,27 +239,35 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
               !routerAllowsPaidJev(host) || (delivery.threadId != null && String(delivery.threadId) !== record.thread)) denied();
         };
         check();
+        const lookup = args.action === 'resolve_assignment';
         const { goal, criteria, nextStep, constraints } = args;
         const draft = { goal, criteria, nextStep, ...(constraints !== undefined ? { constraints } : {}) };
-        if (Object.keys(args).some(k => k !== 'action' && !Object.hasOwn(draft, k)) ||
-            Object.values(draft).some(value => !valid(value, /^[a-zA-Z\p{Script=Han} ,，。]{2,120}$/u) ||
-              value.trim() !== value || privateText.test(value) || !publicWords(value, allowed)) ||
-            safety.detected(draft, 'assignment')) denied();
+        if (lookup) {
+          if (Object.keys(args).length !== 1) denied();
+        } else if (args.action !== 'register_assignment' || record.lookupOnly ||
+            Object.keys(args).some(k => k !== 'action' && !Object.hasOwn(draft, k)) ||
+            !Object.values(draft).every(approved) || safety.detected(draft, 'assignment')) denied();
         await current();
         check();
-        if (!await review(decisions, source.agentId, record.message, draft, signal, check)) denied();
+        if (!lookup && !await review(decisions, source.agentId, record.message, draft, signal, check)) denied();
         check();
         db = ledger(stateDir);
         const provider = assignmentProvider(p, { env, fetchImpl, signal, check });
         const id = digest(channel.workspaceId, p.channelId);
-        const result = await register({ db, provider, scope, event: digest('event', id, record.id),
-          thread: digest('thread', id, record.thread), request: digest('request', scope, canonical(record.message)), draft, check, current, signal,
-          notify: text => notify({ channelId: p.channelId, thread: record.thread, text,
-            beforeSend: async () => { await current(); check(); } }) });
+        const context = { db, provider, scope, event: digest('event', id, record.id),
+          thread: digest('thread', id, record.thread), check, current, signal, decisions, approved,
+          agentId: source.agentId, message: record.message };
+        await provider.authorize();
+        await current();
+        check();
+        const result = lookup ? await resolveAssignment(context, { reference: record.reference }) :
+          await register({ ...context, request: digest('request', scope, canonical(record.message)), draft,
+            notify: text => notify({ channelId: p.channelId, thread: record.thread, text,
+              beforeSend: async () => { await current(); check(); } }) });
         await current();
         check();
         return result;
-      } catch { return { status: 'unavailable', instruction: 'Registration not verified. Do not retry a write or create another ticket.' }; }
+      } catch { return { status: 'unavailable', instruction: 'Assignment unavailable. Do not retry a write, reopen or create another ticket.' }; }
       finally { db?.close(); }
     },
   };
