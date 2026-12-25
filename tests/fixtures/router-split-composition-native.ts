@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command-primitives-runtime.js';
 import { createRunStop } from '../../plugins/rein-run-stop/run-stop.mjs';
 import { createSteeredRequests } from '../../plugins/rein-acp/steered-requests.mjs';
+import { TASK_MEMBERSHIP_REFUSAL } from '../../plugins/rein-acp/runtime.mjs';
 import { createDispatchGuard } from '../../plugins/rein-acp/dispatch-guard.mjs';
 import { createStopCutoff, STOP_CUTOFF_PRIORITY, STOP_SEEN_PRIORITY } from '../../plugins/rein-acp/stop-cutoff.mjs';
 
@@ -378,7 +379,7 @@ console.log('PASS: the steered-request observer sees only messages that reach th
   const acpConfig = { channel: { ...scope, botTokenEnvVar: 'FIXTURE_SLACK_TOKEN' }, additionalChannelIds: [] };
   const members = new Set(['UALICE01']);
   const guard = createDispatchGuard({ config: acpConfig, authorize: async (source: any) => members.has(source.senderId), channels: 'task',
-    hasControlCommand: (text: string) => /^\/(status|stop)\b/.test(text ?? ''), message: 'Current trusted private-channel membership could not be verified.' });
+    hasControlCommand: (text: string) => /^\/(status|stop)\b/.test(text ?? ''), message: TASK_MEMBERSHIP_REFUSAL });
   const observed: string[] = [];
   const steered = createSteeredRequests({ config: acpConfig, send: async () => {}, setTimer: () => () => {} });
   const acpHooks = [
@@ -407,7 +408,7 @@ console.log('PASS: the steered-request observer sees only messages that reach th
   generation.calls.splice(0);
   assert.equal((await generation.runner.runReplyDispatch(message({ WasMentioned: true, MessageSid: '3000.002', CommandBody: 'stop the research' }) as never, hostCtx() as never))?.handled, true);
   assert.deepEqual(generation.calls, [`reply_dispatch:${PARTICIPATION_PLUGIN_ID}:200`, 'reply_dispatch:rein-router:199', `reply_dispatch:rein-acp:${guardPriority}`]);
-  assert.deepEqual(replies, [{ text: 'Current trusted private-channel membership could not be verified.' }]);
+  assert.deepEqual(replies, [{ text: 'Nori could not verify your current membership in this trusted private channel.' }]);
   // A member's mention passes the guard and reaches the observer, last.
   assert.equal(await generation.runner.runReplyDispatch(message({ WasMentioned: true, MessageSid: '3000.003', SenderId: 'UALICE01' }) as never, hostCtx() as never), undefined);
   assert.deepEqual(observed, ['3000.003']);

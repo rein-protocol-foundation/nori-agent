@@ -48,7 +48,7 @@ export function createWakeGuard({ limit, applies, logger, admitsWake } = {}) {
     if (tokens <= limit) return undefined;
     logger?.warn?.(`${restart ? 'Restart resume' : 'Background wake'} skipped: session context ${tokens} tokens exceeds ${limit}.`);
     return { outcome: 'block', reason: 'rein_wake_context_limit', message: restart
-      ? 'An interrupted run was not resumed automatically after a restart because this conversation is very long. Ask me here to continue and I will check where it stopped.'
-      : 'A background update was not processed automatically because this conversation is very long. Ask me for the status here and I will check it.' };
+      ? 'This conversation is too long to resume automatically after a restart. Ask Nori here to check where the task stopped and continue.'
+      : 'Nori skipped a background update because this conversation is very long. Ask for the status here.' };
   };
 }

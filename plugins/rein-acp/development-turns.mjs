@@ -137,6 +137,6 @@ export function silentFinal(messages) {
 
 /** Keep the recorded actions and links separate from the interrupted parent's status. */
 export const silentActionNotice = ({ actions, links }) =>
-  `本轮记录到的外部操作包括 ${actions.join('、')}。\n` +
+  `Nori 本轮记录到的外部操作包括 ${actions.join('、')}。\n` +
   `Recorded external actions include ${actions.join(', ')}. The full result is unconfirmed. Check before retrying.\n` +
   (links.length ? links.join('\n') : '没有记录到相关链接。');

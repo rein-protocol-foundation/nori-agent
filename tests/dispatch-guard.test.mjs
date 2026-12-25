@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createDispatchGuard, DISPATCH_GUARD_PRIORITY, DISPATCH_MEMBERSHIP_CACHE_MS, AUTHORIZATION_REFUSAL_RULE } from '../plugins/rein-acp/dispatch-guard.mjs';
 import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
-import { createDirectorAcp, validateAcpConfig } from '../plugins/rein-acp/runtime.mjs';
+import { createDirectorAcp, validateAcpConfig, DIRECTOR_REFUSAL, TASK_MEMBERSHIP_REFUSAL } from '../plugins/rein-acp/runtime.mjs';
 
 // #330: a refused human message never reaches the transcript. OpenClaw 2026.11.13 stores a human message at
 // reply admission, before before_agent_run; rein-acp refuses non-members at reply_dispatch, which ends the
@@ -16,7 +16,7 @@ const event = (delta = {}) => ({ sessionKey, ctx: { Provider: 'slack', Surface: 
 const members = new Set(['UALICE01']);
 const authorize = async source => members.has(source.senderId) && source.chatId === 'CFIXTURE1' || (source.chatId === 'CDEV0001' && members.has(source.senderId));
 const hasControlCommand = text => /^\/(stop|status)\b/.test(text ?? '');
-const guard = (options = {}) => createDispatchGuard({ config, authorize, hasControlCommand, message: 'Current trusted private-channel membership could not be verified.', ...options });
+const guard = (options = {}) => createDispatchGuard({ config, authorize, hasControlCommand, message: TASK_MEMBERSHIP_REFUSAL, ...options });
 const dispatchContext = () => {
   const sent = [], processed = [];
   return { sent, processed, ctx: { dispatcher: { sendFinalReply: payload => { sent.push(payload); return true; }, getQueuedCounts: () => ({ tool: 0, block: 0, final: sent.length }) },
@@ -27,7 +27,7 @@ test('#330 a non-member\'s message in a task channel is claimed at dispatch with
   const d = dispatchContext();
   const result = await guard().replyDispatch(event(), d.ctx);
   assert.deepEqual(result, { handled: true, queuedFinal: true, counts: { tool: 0, block: 0, final: 1 } });
-  assert.deepEqual(d.sent, [{ text: 'Current trusted private-channel membership could not be verified.' }]);
+  assert.deepEqual(d.sent, [{ text: 'Nori could not verify your current membership in this trusted private channel.' }]);
   assert.deepEqual(d.processed, [['completed', { reason: 'rein_acp_membership_refused' }], 'message_completed']);
   // The additional (development) task channel is guarded too.
   assert.ok(await guard().refusal(event({ NativeChannelId: 'CDEV0001', SessionKey: 'agent:main:slack:channel:cdev0001' })));
@@ -55,8 +55,8 @@ test('#330 the membership check fails closed: an error, a timeout or a non-nativ
 test('#330 the Director guards only its own channel, with its own refusal text', async () => {
   const director = validateAcpConfig({ enabled: true, channel: { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'director-control', botTokenEnvVar: 'TOKEN' },
     harnessAgentId: 'codex', cwd: '/tmp/director' });
-  const g = createDispatchGuard({ config: director, authorize: async () => false, channels: 'director', message: 'ACP requires current membership.' });
-  assert.equal(await g.refusal(event({ AgentId: 'director-control' })), 'ACP requires current membership.');
+  const g = createDispatchGuard({ config: director, authorize: async () => false, channels: 'director', message: DIRECTOR_REFUSAL });
+  assert.equal(await g.refusal(event({ AgentId: 'director-control' })), 'Nori requires current membership in the configured trusted private Slack channel to use ACP.');
   assert.equal(await g.refusal(event({ AgentId: 'director-control', NativeChannelId: 'CDEV0001' })), undefined);
 });
 
@@ -81,7 +81,7 @@ test('#330 every controller prompt carries the refusal rule; tool-time membershi
   member = false;
   const denied = await loop.beforeToolCall({ toolName: 'sessions_list', params: {} },
     { runId: src.runId, agentId: 'main', sessionKey, requester: { channel: 'slack', accountId: 'default', senderId: 'UALICE01' } });
-  assert.ok(denied.blockReason.endsWith(AUTHORIZATION_REFUSAL_RULE), denied.blockReason);
+  assert.equal(denied.blockReason, `Current trusted private-channel membership could not be verified. ${AUTHORIZATION_REFUSAL_RULE}`);
   const director = createDirectorAcp({ config: validateAcpConfig({ enabled: true, channel: { accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1',
     agentId: 'director-control', botTokenEnvVar: 'TOKEN' }, harnessAgentId: 'codex', cwd: '/tmp/director' }), authorize: async () => true });
   assert.ok(director.beforePromptBuild({}, { ...src, agentId: 'director-control' }).prependContext.startsWith(AUTHORIZATION_REFUSAL_RULE));
@@ -174,7 +174,8 @@ test('#330 Q1: within 30 s of revocation at most one message enters history, and
   // Before that turn is even refused, her next message is checked again and refused before storage.
   assert.ok(await g.refusal(event({ SenderId: 'UALICE01', MessageSid: '1000.010' })));
   // The turn of the one stored message does not run: the uncached backstop refuses it, and forgets.
-  assert.equal((await loop.beforeAgentRun({}, turn('run-2')))?.outcome, 'block');
+  assert.deepEqual(await loop.beforeAgentRun({}, turn('run-2')),
+    { outcome: 'block', reason: 'rein_task_membership_required', message: TASK_MEMBERSHIP_REFUSAL });
   g.forget(turn('run-2'));
   assert.ok(await g.refusal(event({ SenderId: 'UALICE01', MessageSid: '1000.011' })));
   // Tool-time checks stay uncached too.
@@ -231,4 +232,22 @@ test('#330 Q1: the cache can be switched off in the plugin config (dispatchMembe
   assert.equal([...source.matchAll(/cacheMs: config\.dispatchMembershipCache \? undefined : 0/g)].length, 2, 'task loop and Director');
   const schema = JSON.parse(readFileSync(new URL('../plugins/rein-acp/openclaw.plugin.json', import.meta.url), 'utf8')).configSchema.properties.dispatchMembershipCache;
   assert.deepEqual([schema.type, schema.default], ['boolean', true]);
+});
+
+test('full controllers name Nori in the refusal and keep their distinct admission codes', async () => {
+  const authorize = async () => true;
+  const loop = createTaskLoop({ config, authorize, runControl: {} });
+  const director = createDirectorAcp({ config, authorize });
+  const turn = { agentId: 'main', sessionKey, sessionId: 'session', channel: 'slack', accountId: 'default',
+    chatId: 'CFIXTURE1', senderId: 'UALICE01', trigger: 'user' };
+  for (const [controller, reason] of [[loop, 'rein_task_busy'], [director, 'rein_acp_capacity']]) {
+    for (let i = 0; i < 256; i++) {
+      const result = await controller.beforeAgentRun({}, { ...turn, runId: 'run-' + i });
+      assert.notEqual(result?.outcome, 'block');
+    }
+    const blocked = await controller.beforeAgentRun({}, { ...turn, runId: 'overflow' });
+    assert.equal(blocked.outcome, 'block');
+    assert.equal(blocked.reason, reason);
+    assert.equal(blocked.message.match(/Nori/g)?.length, 1);
+  }
 });

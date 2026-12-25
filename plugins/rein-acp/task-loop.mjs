@@ -3,7 +3,7 @@ import { researchAnswer, researchPlan } from './research.mjs';
 import { nativeResult, parentContract, synthesize, taskResult } from '@rein-protocol/reply-presentation/task-result';
 import { creationOwner } from './agent-creation.mjs';
 import { bindDevelopmentCredential } from './development-credentials.mjs';
-import { normalizeQueuedSlackTurn, promptHooksDenied, taskChannels, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
+import { normalizeQueuedSlackTurn, promptHooksDenied, taskChannels, TASK_MEMBERSHIP_REFUSAL, AUTHORIZATION_REFUSAL_RULE } from './runtime.mjs';
 import { developmentChannelFor, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
 import { createTaskRunControl, MODEL_CANCEL_REQUIRED, modelCancelInstruction } from './run-control.mjs';
 import { isHeartbeatWake } from './waker.mjs';
@@ -182,7 +182,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (!selected(ctx) || !text(ctx.runId, 512) || !text(ctx.sessionKey, 1024)) return;
       turns.delete(ctx.runId); reports.delete(ctx.runId);
       for (const [id, turn] of turns) if (clock() - turn.at >= 3_600_000) { turns.delete(id); reports.delete(id); }
-      if (turns.size >= 256) return { outcome: 'block', reason: 'rein_task_busy', message: 'Task admission is busy.' };
+      if (turns.size >= 256) return { outcome: 'block', reason: 'rein_task_busy', message: 'Nori is handling too many tasks. Please try again later.' };
       const provenance = ctx.inputProvenance;
       if (provenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(provenance.sourceTool) &&
           provenance.sourceSessionKey && ctx.sessionKey) {
@@ -199,7 +199,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         turns.set(ctx.runId, { kind: 'outside', source: { ...ctx }, at: clock() }); return;
       }
       if (!developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx) || !await membership(ctx))
-        return { outcome: 'block', reason: 'rein_task_membership_required', message: 'Current trusted private-channel membership could not be verified.' };
+        return { outcome: 'block', reason: 'rein_task_membership_required', message: TASK_MEMBERSHIP_REFUSAL };
       if (schedulingChannels.includes(ctx.channelContext?.chat?.id ?? ctx.chatId)) scheduling?.observe(_event, ctx);
       turns.set(ctx.runId, { kind: 'interactive', source: { ...ctx }, at: clock() });
     },
