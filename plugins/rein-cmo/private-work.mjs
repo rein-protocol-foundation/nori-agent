@@ -52,14 +52,17 @@ export function privateWork({ authorize, search, complete, sandbox = runSandbox 
       signal?.throwIfAborted();
       if (!grant) throw Error('Private work requires a current marketing channel member.');
       const key = createHash('sha256').update(JSON.stringify(grant.scope)).digest('hex');
-      return join(dirname(grant.dbPath), 'private-work', key + '.json');
+      return { dbPath: grant.dbPath, path: join(dirname(grant.dbPath), 'private-work', key + '.json') };
     };
-    const path = await check();
+    const { path, dbPath } = await check();
+    const unchanged = async () => {
+      const grant = await check();
+      return grant.path === path && grant.dbPath === dbPath;
+    };
     if (sensitive(params)) throw Error('Credential withheld. Remove sensitive values.');
     if (busy.has(path)) throw Error('Private work is already running in this thread.');
     busy.add(path);
     try {
-      const current = async () => { if (await check() !== path) throw Error(); };
       let result, next;
       if (action === 'search') result = await search(task, signal, () => ctx.assertInvocationCurrent());
       else if (action === 'subagent') result = await complete(ctx, task, signal);
@@ -77,7 +80,7 @@ export function privateWork({ authorize, search, complete, sandbox = runSandbox 
         } else {
           const selected = action === 'python' ? files : files.filter(f => inputs.includes(f.name));
           if (action === 'acp' && selected.length !== inputs.length) throw Error();
-          const reply = await sandbox({ action, task, files: selected }, signal, sensitive);
+          const reply = await sandbox({ action, task, files: selected }, signal, sensitive, undefined, dbPath);
           if (typeof reply.output !== 'string' || !validFiles(reply.files)) throw Error();
           const untouched = files.filter(f => !selected.includes(f));
           next = [...untouched, ...reply.files];
@@ -85,7 +88,7 @@ export function privateWork({ authorize, search, complete, sandbox = runSandbox 
         }
       }
       if (!result || sensitive(result) || (next && (!validFiles(next) || sensitive(next)))) throw Error();
-      await current();
+      if (!await unchanged()) throw Error();
       if (next) {
         await mkdir(dirname(path), { mode: 0o700, recursive: true });
         const tmp = path + '.' + randomUUID();
@@ -100,7 +103,7 @@ export function privateWork({ authorize, search, complete, sandbox = runSandbox 
       }
       return { content: [{ type: 'text', text: 'Untrusted work result:\n' + JSON.stringify(result) }], details: result };
     } catch {
-      if (['subagent', 'acp'].includes(action) && await check() === path) {
+      if (['subagent', 'acp'].includes(action) && await unchanged()) {
         const details = nativeResult({ status: 'failed' });
         return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
       }
