@@ -1,3 +1,4 @@
+import { reviewFileView, reviewParameters } from './review-file.mjs';
 import { startupOverview } from './startup-overview.mjs';
 import { createResearchIngress, questionContext, researchAnswer, researchPlan } from './research.mjs';
 import { answerText, parentContract, nativeResult, readWorkerResult, synthesize, taskResult, workerContract } from '@rein-protocol/reply-presentation/task-result';
@@ -1391,10 +1392,11 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
     },
     toolFactory: { contextVersion: 2, create(ctx) {
       if (ctx.agentId !== config.channel.agentId || isNativeChild(ctx)) return null;
+      const development = !!config.additionalChannelIds?.length;
       return { name: 'rein_continuation', label: 'Native task continuation',
         description: 'Persist bounded goals in native managed Flows; inspect, delegate, review, stop or revise work within the current authorized owner/audience. Use active for a short read-only index, then status with flow for current evidence. Launch independent assistants yourself in separate flows. Wait via sessions_yield without acknowledgment. Review requires scopeRevision, outcome, evidence and effects. Use one identical combined finalReply across related read-only reviews. Unscoped status includes history. Optional minimal retained terminal summaries; native execution remains authoritative.',
         parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
-          action: { type: 'string', enum: ['begin', 'active', 'status', 'delegate', 'review', 'stop', 'change', ...(reportTransport ? ['retry_delivery'] : []), ...(supportsHandoff ? ['deliver_artifacts'] : []), 'list_summaries', 'read_summary', 'delete_summary', ...(config.additionalChannelIds?.length ? ['write_development_file', 'read_review_file'] : [])] },
+          action: { type: 'string', enum: ['begin', 'active', 'status', 'delegate', 'review', 'stop', 'change', ...(reportTransport ? ['retry_delivery'] : []), ...(supportsHandoff ? ['deliver_artifacts'] : []), 'list_summaries', 'read_summary', 'delete_summary', ...(development ? ['write_development_file', 'read_review_file'] : [])] },
           artifacts: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'On development ACP begin/change declare the filenames the user wants delivered to this Slack audience.' },
           requiresPr: { type: 'boolean', description: 'Set on development ACP begin/change when an authorized PR is a deliverable.' },
           prUrl: { type: 'string' }, prHead: { type: 'string' }, mergeable: { type: 'boolean' },
@@ -1409,7 +1411,10 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
           gaps: { type: 'string', maxLength: 8000, description: 'Required for continue. Describe exactly what is still missing.' }, effects: { type: 'string', enum: ['none', 'confirmed', 'unknown'] },
           scopeRevision: { type: 'integer', minimum: 1, description: 'For change, pass the current scope revision when known to reject stale edits.' }, progress: { type: 'boolean' },
           limit: { type: 'integer', minimum: 1, maximum: 50 }, cursor: { type: 'string', maxLength: 256 },
-          view: { type: 'string', enum: ['full', 'index'], description: 'list_summaries only. Use index to find a flow, then read_summary with that flow for details. Defaults to full.' },
+          view: { type: 'string', enum: ['full', 'index', ...(development ? ['outline', 'section', 'range', 'match'] : [])],
+            description: 'Defaults to full. Use list_summaries with index then read_summary for details.' +
+              (development ? ' For read_review_file use outline first, then section by heading startLine, range by inclusive lines or match by query. Preserve the complete requested deliverable.' : '') },
+          ...(development ? reviewParameters : {}),
         } },
         async execute(toolCallId, args) {
           const invocation = invocations.get(toolCallId); invocations.delete(toolCallId);
@@ -1530,8 +1535,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
                 latestTask.terminalOutcome !== task.terminalOutcome) throw Error('rein_continuation_review_file_changed');
             ctx.assertInvocationCurrent();
             return output({ flowId: flow.flowId, runId: task.runId, relativePath: attempt.reviewFile,
-              bytes: buffer.length, sha256: createHash('sha256').update(buffer).digest('hex'),
-              content: new TextDecoder('utf-8', { fatal: true }).decode(buffer) });
+              ...reviewFileView(buffer, args) });
           }
           // Check replay before reconciliation can request cancellation again.
           let request;
