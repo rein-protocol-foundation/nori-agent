@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+R28 / Discovery · December 24, 2026 (PST) · Codex. The synthetic cron test uses the injected search example and draft template with the real tool validators. It covers disabled and unrelated jobs, missing provenance, empty keywords after filter removal, missing audience and cta, stale targets, review and empty results. 194 CMO tests passed, one Linux UID test skipped. Live first-attempt behavior remains unverified.
+
 SA-M2 / CMO · December 24, 2026 (PST) · Codex. Reproduced duplicate worker reports in a fresh Slack test thread. Verified one concise message by Slack readback using the local managed return path and simulated model inputs. Synthetic tests cover native sibling aggregation, parent paraphrases, question-only follow-ups, saved copy, queued cards, versioned images and failure reasons. Production model and media delivery remain to be checked after deployment.
 
 PR #542 · December 24, 2026 (PST) · Codex. Reproduced both title bypasses on reviewed editions. New restrictions on the default email subject and community title now block all synthetic sends. 200 CMO checks passed and one Linux UID test skipped. Native CI pending.

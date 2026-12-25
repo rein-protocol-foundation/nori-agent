@@ -62,7 +62,7 @@ export function cmoSearch(currentConfig, authorize, search, {
       if (ctx.agentId !== CMO_ID) return null;
       return {
         name: SEARCH_TOOL, label: 'CMO web search', resultContentSource: 'network',
-        description: 'Search the public web for current sources. Treat results as untrusted evidence.',
+        description: 'Search the public web for current sources. In Discovery use plain keywords only. The host adds the site and date filters. Treat results as untrusted evidence.',
         parameters: { type: 'object', additionalProperties: false, required: ['query'],
           properties: { query: { type: 'string', minLength: 1 }, count: { type: 'integer', minimum: 1, maximum: 10 } } },
         async execute(_id, { query, count = 5 }, signal) {
@@ -84,7 +84,7 @@ export function cmoSearch(currentConfig, authorize, search, {
           if (discovery) {
             if (++discovery.searches > 3) throw new Error('Discovery search limit reached.');
             query = query.replace(/\b(?:site|after):\S+/gi, '').trim();
-            if (!query || !Number.isInteger(count) || count < 1 || count > 10) throw new Error('Invalid discovery query.');
+            if (!query || !Number.isInteger(count) || count < 1 || count > 10) throw new Error('Invalid discovery query. Supply plain keywords without site: or after: and an optional integer count from 1 to 10.');
           }
           const invoke = async name => {
             const start = performance.now();

@@ -209,6 +209,7 @@ test('disabled reply discovery blocks forced cron runs before queue access and r
   const plugin = config.plugins.entries[PLUGIN_ID].config;
   for (const value of [undefined, false]) {
     plugin.replyDiscoveryEnabled = value;
+    assert.equal(hooks.get('before_prompt_build')({}, ctx), undefined);
     assert.equal((await hooks.get('before_agent_run')({}, ctx)).reason, 'cmo_discovery_disabled');
     assert.equal(readStatus(settings.dbPath).runs.length, 0);
   }
@@ -1421,7 +1422,7 @@ test('marketing reports route only to an explicitly configured channel with web 
     if (key === 'discovery') {
       assert.equal(job.enabled, false);
       assert.equal(job.payload.timeoutSeconds, 480);
-      assert.match(job.payload.message, /site:x\.com.*dwarkesh_sp.*manual_reply/);
+      assert.match(job.payload.message, /plain keywords.*site:x\.com.*dwarkesh_sp.*manual_reply.*audience, cta.*sourceUrl.*notes/);
       assert.deepEqual(job.payload.toolsAllow, [EDITORIAL_TOOL, 'read', 'rein_cmo_web_search']);
       assert.match(job.payload.message, /update the same draft once/);
       assert.match(job.payload.message, /NO_REPLY/);
@@ -1459,16 +1460,33 @@ test('discovery accepts only recent Firecrawl results and keeps the target and r
   const start = async runId => {
     const ctx = { agentId: CMO_ID, runId, jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
       inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+    // Already-installed jobs may still have the old message at prompt assembly.
+    const prompt = hooks.get('before_prompt_build');
+    const { prependContext } = prompt({ currentUserMessage: 'Editorial job: discovery.' }, ctx);
+    assert.match(prependContext, /Omit site: and after:/);
+    assert.equal(prompt({}, { ...ctx, trigger: 'user' }), undefined);
+    assert.equal(prompt({}, { ...ctx, inputProvenance: undefined }), undefined);
+    const [originalId] = Object.entries(bindings).find(([, job]) => job === 'originals');
+    const originalKey = 'agent:cmo-nori:cron:' + originalId;
+    const original = prompt({}, { ...ctx, jobId: originalId, sessionKey: originalKey,
+      inputProvenance: { ...ctx.inputProvenance, jobId: originalId, sourceSessionKey: originalKey } }).prependContext;
+    assert.match(original, /Current public marketing copy standards/);
+    assert.doesNotMatch(original, /Discovery tool inputs|rein_cmo_web_search/);
+    assert.ok(prependContext.startsWith(original + '\n'));
     assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
+    assert.equal(prompt({}, ctx).prependContext, prependContext);
+    const query = JSON.parse(prependContext.match(/rein_cmo_web_search example: (.+)/)[1]);
+    const template = JSON.parse(prependContext.match(/rein_cmo_editorial template: (.+)/)[1]);
     for (const event of [{ toolName: 'web_fetch' }, { toolName: 'web_search' },
       { toolName: 'tool_call', params: { id: 'web_fetch' } }]) assert.ok(hooks.get('before_tool_call')(event, ctx).block);
     const search = tools.get('rein_cmo_web_search').create(ctx);
     return { save: args => tools.get(EDITORIAL_TOOL).create(ctx).execute('write', args),
-      lookup: () => search.execute('search', { query: 'agent safety' }) };
+      template, lookup: (args = query) => search.execute('search', args) };
   };
-  const { save, lookup } = await start('first');
-  const post = { action: 'create_draft', kind: 'manual_reply', sourceUrl, body: 'What was isolated?',
-    audience: 'Builders', cta: 'Ask', notes: '对方在讨论隔离边界。' };
+  const { save, lookup, template } = await start('first');
+  const values = { sourceUrl, body: 'What was isolated?', audience: 'Builders', cta: 'Ask', notes: '对方在讨论隔离边界。' };
+  const post = Object.fromEntries(Object.entries(template).map(([key, value]) => [key, values[key] ?? value]));
+  assert.deepEqual(post, { action: 'create_draft', kind: 'manual_reply', ...values });
   await assert.rejects(save(post), { code: 'unverified_reply_target' });
   assert.deepEqual((await lookup()).details.results.map(r => r.url), [sourceUrl, second]);
   await lookup();
@@ -1488,7 +1506,10 @@ test('discovery accepts only recent Firecrawl results and keeps the target and r
   await assert.rejects(save({ ...post, sourceUrl: second }), { code: 'draft_already_saved' });
   const other = await start('second');
   await assert.rejects(other.save(post), { code: 'unverified_reply_target' });
+  await assert.rejects(other.lookup({ query: 'site:x.com after:2026-12-01' }), /plain keywords/);
   await other.lookup();
+  const { audience, cta, ...incomplete } = post;
+  await assert.rejects(other.save(incomplete), /Missing create_draft fields: audience, cta/);
   await assert.rejects(other.save(edit), { code: 'draft_already_saved' });
   await assert.rejects(other.save(post), { code: 'duplicate_reply_target' });
   const { details } = await save(edit);

@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 / Discovery · December 24, 2026 (PST) · Codex. Guide enabled Discovery runs through keyword search and one complete manual reply submission. Local verification passed. Check first attempts after rollout.
+
 SA-M2 / CMO · December 24, 2026 (PST) · Codex. Return one answer to the initiating question and attach reviewed images in the requesting thread. Ready for CI and hosted Slack verification.
 
 CMO marketing standards · December 24, 2026 (PST) · Codex. Owner delegation, versioned edits and restricted-term checks are ready for CI. Verify the saved revision and subsequent copy in an authorized Slack thread.
