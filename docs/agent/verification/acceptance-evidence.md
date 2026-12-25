@@ -1,5 +1,11 @@
 # Acceptance evidence
 
+## Task control denial
+
+Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.
+
+Refs #359 · 2026-12-25 PST · Codex · 部分验收。发送者缺失或成员查询异常时，停止任务的请求在执行前被拒绝，任务未变化，取消次数为零。三种合成夹具中，发送者缺失或准入后无法确认成员资格均未调用流程创建，也未产生流程或运行记录。后者使用授权器查询失败时的返回值 `false`。这些检查无法独立证明请求来自真人。
+
 SA2.1 / #217 · December 25, 2026 (PST) · Codex. Scenario 7 remains open. The [isolated tests](../../../tests/assignment-privacy.test.mjs) observed no tracker request or receipt for private input, a private term in any draft field, a publication veto, a member outside the sender grant or a different delivery thread. The latter two could neither resolve nor update the original ticket. A fresh approved summary survived a dropped Linear response, delayed attachment and redelivery. One Linear source and one simulated bot mirror contained exactly the approved fields and public marker. One thread receipt, zero direct GitHub writes. No raw message or private marker in captured tracker requests, issues, results or receipt. With separate authorization, verify real Slack identities and events, both negative searches, exact public content, creation counts and official association on a new case. Keep evidence private.
 
 SA2.1 / #217 · 2026-12-25（PST）· Codex。场景 7 仍开放。隔离测试中，私密原文、草稿任一字段夹带私密词、公开审核否决、成员无交办授权及回复线程不符均未触发工单请求或回执。后两者也无法查询或更新原单。获准账号另发摘要，模拟 Linear 响应丢失、关联延迟和重投后，源单和模拟官方镜像各一张，内容仅含获准字段与公开标记。原线程回执一次，未直接写 GitHub。捕获的工单请求、两端记录、结果和回执均未出现消息原文或私密标记。另获授权后用新案例私下核对真实 Slack 身份和事件、拒绝后两端无记录、获准后公开内容、创建数量及官方关联。

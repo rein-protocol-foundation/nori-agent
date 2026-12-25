@@ -15,7 +15,7 @@ function fixture(options = {}) {
   let member = true, current = true, wait = options.wait ?? { status: 'error', endedAt: 123 }, cancellations = 0;
   const binding = { resolve: async token => token === native.id || token === native.runId ? { ...native } : undefined,
     get: async () => ({ ...native }), cancel: async () => { cancellations++; if (options.cancel) return options.cancel(native); native.status = 'cancelled'; return { cancelled: true }; } };
-  const runtime = createTaskLoop({ config: options.config ?? config, authorize: async () => member, tasks: { async: { runs: { fromToolContext: () => binding, bindSession: () => ({ ...binding, resolve: async token => token === native.childSessionKey ? { ...native } : undefined }) } }, runs: { fromToolContext: () => binding } },
+  const runtime = createTaskLoop({ config: options.config ?? config, authorize: options.authorize ?? (async () => member), tasks: { async: { runs: { fromToolContext: () => binding, bindSession: () => ({ ...binding, resolve: async token => token === native.childSessionKey ? { ...native } : undefined }) } }, runs: { fromToolContext: () => binding } },
     subagent: { waitForRun: async () => typeof wait === 'function' ? wait() : wait }, timeoutMs: 10 });
   // The host gives each tool invocation its delivery target: the admitted Slack channel (#330 checks it).
   const deliveryChannel = /^[CG][A-Z0-9]{5,31}$/.test(src.chatId) ? src.chatId : config.channel.channelId;
@@ -213,6 +213,21 @@ test('task-loop startup checks native ACP prerequisites without rewriting tools,
   for (const mutate of [h => { h.acp.enabled = false; }, h => { h.acp.dispatch = { enabled: false }; }, h => { delete h.acp.backend; }, h => { h.acp.allowedAgents = ['other']; }, h => { h.agents.entries.main.sandbox.mode = 'all'; }, h => { h.plugins.entries['rein-acp'].hooks.allowPromptInjection = false; }, h => { h.plugins.entries['rein-acp'].hooks.allowPromptModification = false; }]) {
     const invalid = structuredClone(host); mutate(invalid); assert.throws(() => assertTaskLoopRuntimeConfig(config, invalid), /rein_task_runtime_invalid/);
   }
+});
+
+test('task stop is denied without a sender or when membership lookup throws', async t => {
+  const unavailable = t.mock.fn(async () => { throw Error('membership unavailable'); });
+  for (const options of [{ source: { senderId: undefined } }, { authorize: unavailable }]) {
+    const f = fixture(options);
+    const before = structuredClone(f.native);
+    const execute = t.mock.method(f.tool, 'execute');
+    assert.equal((await f.runtime.beforeAgentRun({}, f.src)).outcome, 'block');
+    assert.equal((await f.call({ action: 'stop', task: f.native.id })).block, true);
+    assert.equal(execute.mock.callCount(), 0);
+    assert.equal(f.cancellations(), 0);
+    assert.deepEqual(f.native, before);
+  }
+  assert.ok(unavailable.mock.callCount() > 0);
 });
 
 test('unavailable interactive context fails closed on task/session tools; host-admitted native background retains its tools', async () => {
