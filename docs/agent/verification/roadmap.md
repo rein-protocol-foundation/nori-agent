@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2.1 / #212 · December 25, 2026 (PST) · Codex. Opt-in [Slack assignment registration](../reference/assignment-intake.md) passed synthetic checks. Live scenario 2 pending. / 可选 Slack 交办登记通过合成验证，场景 2 待真实验收。
+
 SA2 / #200 · December 25, 2026 (PST) · Codex. [Rollout verification](../reference/slack-participation.md#verify-each-rollout-phase) passed with synthetic inputs. Authorized Slack acceptance remains open. / 三阶段策略核验通过合成测试，仍待授权 Slack 真实验收。
 
 SA2 / #199 · December 25, 2026 (PST) · Codex. [Source dispatcher correlation](../reference/slack-participation.md#private-evidence-and-operator-reviewed-replay) passed synthetic checks. A controlled Slack turn and terminal worker silence remain open. / 来源消息与调度回执的关联已通过合成测试。仍需受控 Slack 回合和执行后静默的终态证据。

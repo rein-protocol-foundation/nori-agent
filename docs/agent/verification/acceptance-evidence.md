@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA2.1 / #212 · December 25, 2026 (PST) · Codex. Scenario 2 remains open. Twelve synthetic tests cover authorized drafting, one Linear mutation, thread receipt, unique bot mirror, refusals, concurrent requests, lost responses and restart discovery. Published SDK 2026.11.13 loaded the documented example and produced the scoped prompt from a synthetic dispatch and matching user write. No live calls. With separate authorization, verify a new ordinary assignment without ticket wording in the test channel. Retain private creation records, one Linear ID and one official GitHub peer, plus the actual thread link, goal, criteria and next step.
+
+SA2.1 / #212 · 2026-12-25（PST）· Codex。场景 2 未关闭。12 项合成测试覆盖授权拟单、Linear 单次首写、原线程回执、唯一机器人镜像、拒绝、并发、响应丢失和重启查重。已发布 SDK 2026.11.13 加载示例配置，合成派发与消息写入匹配后生成登记提示。未调用真实服务。另获授权后用全新、不提建单的普通交办核对两端创建方向、数量、官方关联和原线程链接、目标、验收条件、下一步。私有证据留在受控位置。
+
 SA2 / #200 · December 25, 2026 (PST) · Codex. On main after #574, #248 already supplied opt-in release loading. In isolated state, the registered participation hook with a stub classifier at 0.76 suppressed a fresh request at 0.80, admitted another at 0.76, then suppressed a third at 0.80. Generation 2 restored generation 0's digest. Verification rejected an old decision even at the same digest, a stale registration, config fallback, wrong phase and an unchanged 0.99 outcome. Independent answer review and manual model attribution remain waived for this run. No reviewer receipt. Still open for authorized Slack identity, active versions, behavior and restoration with independent readback.
 
 SA2 / #200 · 2026-12-25（PST）· Codex。#574 合并后的主线已包含 #248 的可选加载路径。隔离环境中，已注册的参与插件对三条新请求使用 0.76 的合成评分，阈值从 0.80 调至 0.76 再恢复到 0.80，结果依次为静默、放行、静默。第 2 代恢复第 0 代指纹。同指纹旧决策、旧注册、配置回退、错误阶段和两版均放行的 0.99 分均未获确认。本次仅沿用回答质量与人工模型归属独立复核豁免，未代签。仍待授权范围内核对 Slack 身份、生效版本、行为和回滚，并独立回读。

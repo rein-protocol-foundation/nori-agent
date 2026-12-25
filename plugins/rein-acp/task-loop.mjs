@@ -113,7 +113,7 @@ export function assertTaskLoopRuntimeConfig(config, host) {
 /** Native records remain authoritative. This module retains only current tool-invocation custody.
  * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
 export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, cronReplies, receiptReplies, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS,
-  reportedInRun = () => false, unreportedChildLinks = async () => [], notifyThread, logger }) {
+  intake, reportedInRun = () => false, unreportedChildLinks = async () => [], notifyThread, logger }) {
   const skillCalls = new Map();
   const turns = new Map(), calls = new Map(), reports = new Map();
   // Development thread sessions only: host tool calls by background wake runs, and external actions
@@ -201,7 +201,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       if (!developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx) || !await membership(ctx))
         return { outcome: 'block', reason: 'rein_task_membership_required', message: 'Current trusted private-channel membership could not be verified.' };
       if (schedulingChannels.includes(ctx.channelContext?.chat?.id ?? ctx.chatId)) scheduling?.observe(_event, ctx);
-      turns.set(ctx.runId, { kind: 'interactive', source: { ...ctx }, at: clock() });
+      turns.set(ctx.runId, { kind: 'interactive', source: { ...ctx }, at: clock(), assignment: intake?.take(ctx) });
     },
     async beforePromptBuild(_event, ctx) {
       if (!selected(ctx) || isNativeChild(ctx)) return;
@@ -278,7 +278,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
           ' For environment failures report the exact administrator fix without retry. Correct task gaps only within authorized bounds.' : '';
       return { prependContext: [
         AUTHORIZATION_REFUSAL_RULE, parentContract, config.continuation && researchPlan,
-        creationHelp, diagnosisHelp, bindingHelp, focus, reviewWake, operations, repository,
+        intake?.prompt(ctx), creationHelp, diagnosisHelp, bindingHelp, focus, reviewWake, operations, repository,
         'When the user names Codex or Claude Code, keep that harness throughout. If unavailable, report it without switching.',
         !config.alternateHarness && 'Claude Code is unavailable here; report this if requested.',
         coding, launch, legacy,
@@ -392,6 +392,12 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
         // Compact dispatch also invokes the canonical hook. Reserve only at that inner boundary.
         if (!isDispatchEnvelope(event)) turn.change.spawned = true;
       }
+      if (tool.name === 'rein_task' && tool.params?.action === 'register_assignment') {
+        if (!intake || !turn.assignment || !ctx.toolCallId || calls.has(ctx.toolCallId))
+          return deny('A new authorized Slack assignment is required. Do not create a fallback issue.');
+        if (!isDispatchEnvelope(event)) calls.set(ctx.toolCallId, { turn, ctx, assignment: JSON.stringify(tool.params) });
+        return;
+      }
       if (tool.name === 'rein_task' && tool.params?.action === 'create_agent') {
         if (!agentCreation || !ctx.toolCallId || !creationOwner(config, liveConfig(), turn, ctx))
           return deny('Agent creation requires a named gateway owner in the configured private development channel.');
@@ -437,8 +443,9 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
     toolFactory: { contextVersion: 2, create(ctx) {
       if (ctx.agentId !== config.channel.agentId) return null;
       return { name: 'rein_task', label: 'Native task control', description: 'Inspect native task IDs/status; stop native work; explicitly change a goal by cancelling, confirming settlement, then returning instructions for a fresh native spawn. When configured, use cron_inspect with exact job names for implementation and recent runs, cron_diagnosis for failure summaries. Shared private-session audience collaborates; no outreach.',
-        parameters: { type: 'object', additionalProperties: false, required: config.developmentCodex || config.cronDiagnosticsChannelId || config.agentCreationChannelId ? ['action'] : ['action', 'task'], properties: {
-          action: { type: 'string', enum: ['status', 'stop', 'change', ...(config.agentCreationChannelId ? ['create_agent'] : []), ...(config.cronDiagnosticsChannelId ? ['cron_diagnosis', 'cron_inspect'] : []), ...(config.developmentCodex ? ['bind_credential'] : [])] }, task: { type: 'string', minLength: 1, maxLength: 512 },
+        parameters: { type: 'object', additionalProperties: false, required: intake || config.developmentCodex || config.cronDiagnosticsChannelId || config.agentCreationChannelId ? ['action'] : ['action', 'task'], properties: {
+          action: { type: 'string', enum: ['status', 'stop', 'change', ...(intake ? ['register_assignment'] : []), ...(config.agentCreationChannelId ? ['create_agent'] : []), ...(config.cronDiagnosticsChannelId ? ['cron_diagnosis', 'cron_inspect'] : []), ...(config.developmentCodex ? ['bind_credential'] : [])] }, task: { type: 'string', minLength: 1, maxLength: 512 },
+          ...(intake ? { nextStep: { type: 'string', maxLength: 120 }, constraints: { type: 'string', maxLength: 120 } } : {}),
           ...(config.agentCreationChannelId ? { agentId: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' } } : {}),
           ...(config.cronDiagnosticsChannelId ? { jobs: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 160 } } } : {}),
           ...(config.developmentCodex ? { credential: { type: 'string', enum: config.developmentCodex.names } } : {}),
@@ -455,6 +462,15 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
                 !await membership(call.turn.source)) throw Error('rein_task_authority_unavailable');
             ctx.assertInvocationCurrent();
           };
+          if (args.action === 'register_assignment') {
+            if (!intake || call?.assignment !== JSON.stringify(args)) return result({ status: 'unavailable' });
+            const outcome = await intake.execute({ record: call.turn.assignment, source: call.turn.source, args, current,
+              assertCurrent() {
+                ctx.assertInvocationCurrent();
+                if (!validTurn(call.turn, call.ctx) || turns.get(call.ctx.runId) !== call.turn) throw Error('assignment_expired');
+              }, notify: notifyThread, delivery: ctx.deliveryContext, abort: signal });
+            return result(outcome);
+          }
           if (args.action === 'create_agent') {
             const check = async () => {
               await current();

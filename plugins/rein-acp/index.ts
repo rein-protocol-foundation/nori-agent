@@ -1,3 +1,4 @@
+import { createAssignmentIntake } from './assignment-intake.mjs';
 import { nativeAgentCreation } from './agent-creation.mjs';
 import { join } from 'node:path';
 import { createReceiptReplies } from './receipt-reply.mjs';
@@ -91,7 +92,13 @@ export default definePluginEntry({
       const cronReplies = config.cronDiagnosticsChannelId ? createCronDiagnosisReplies() : undefined;
       const receiptReplies = config.selfStatus?.receiptReplyChannelId ? createReceiptReplies({ config, authorize,
         liveConfig: () => api.runtime.config.current() }) : undefined;
-      const runtime = createTaskLoop({ config, authorize, runControl, steered, cronReplies, receiptReplies,
+      const intake = config.assignmentIntake ? createAssignmentIntake({ config, stateDir: api.runtime.state.resolveStateDir(),
+        decisions: api.runtime.decisions, liveConfig: () => api.runtime.config.current() }) : undefined;
+      if (intake) {
+        api.on('reply_dispatch', event => { intake.dispatched(event); }, { priority: -1000, eligibleDispatchKinds: ['agent'] });
+        api.on('before_message_write', (event, ctx) => { intake.written(event, ctx); });
+      }
+      const runtime = createTaskLoop({ config, authorize, intake, runControl, steered, cronReplies, receiptReplies,
         agentCreation: config.agentCreationChannelId ? nativeAgentCreation({ stateDir: api.runtime.state.resolveStateDir(), runtimeSource: api.runtimeSource }) : undefined,
         liveConfig: () => api.runtime.config.current(),
         inspectCron: (names, detailed) => inspectCronJobs({ database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
@@ -107,9 +114,10 @@ export default definePluginEntry({
         // transport has not taken responsibility for the original thread's report.
         reportedInRun: runId => continuation?.reportedInRun(runId) ?? false,
         unreportedChildLinks: async (runId, sessionKey) => await continuation?.unreportedChildLinks(runId, sessionKey) ?? [],
-        notifyThread: async ({ channelId, thread, text }) => {
+        notifyThread: async ({ channelId, thread, text, beforeSend }) => {
           const adapter = await api.runtime.channel.outbound.loadAdapter('slack');
           if (typeof adapter?.sendPayload !== 'function') throw Error('slack_adapter_unavailable');
+          await beforeSend?.();
           return adapter.sendPayload({ cfg: api.config, accountId: config.channel.accountId, to: `channel:${channelId}`, threadId: thread, text, payload: { text } });
         }, logger: api.logger });
       const retainedSummaries = config.continuation?.retainedSummaries?.enabled === true
