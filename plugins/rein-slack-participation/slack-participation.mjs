@@ -237,15 +237,18 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
     }
     // Native Slack already handles explicit mentions and unconditional reaction scopes.
     // A positive Jev decision is the first point at which this unmentioned message is addressed.
+    const localDelivery = event.sendPolicy === 'allow' && !event.suppressUserDelivery &&
+      !event.suppressReplyLifecycle && !event.shouldRouteToOriginating;
     if (result.observation.reason === 'participate' && acknowledge && active &&
-        !context.abortSignal?.aborted && event.sendPolicy === 'allow' && !event.suppressUserDelivery &&
-        !event.suppressReplyLifecycle && !event.shouldRouteToOriginating) {
+        !context.abortSignal?.aborted && localDelivery) {
       const { scope, messageId } = result.evidence;
       void acknowledge({ scope, messageId, cfg: context.cfg, signal: context.abortSignal, isActive: () => active });
     }
     if (policy.recordEvidence && result.evidence && active && !context.abortSignal?.aborted) {
       try {
-        writeEvidence?.({ ...result.evidence, runId: event.runId, sessionKey: event.ctx.SessionKey, delivery: handled ? 'gate-silence' : 'unobserved', actualModel: null });
+        const dispatcher = !handled && localDelivery ? context.dispatcher : undefined;
+        writeEvidence?.({ ...result.evidence, runId: event.runId, sessionKey: event.ctx.SessionKey,
+          threadId: event.ctx.MessageThreadId, delivery: handled ? 'gate-silence' : 'unobserved', actualModel: null }, dispatcher);
       } catch {
         evidenceUnavailable?.();
       }

@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA2 / #199 · December 25, 2026 (PST) · Codex. On `9f0e322`, the read-only production aggregate showed 22 decisions, 15 admitted, 12 with a model, seven stopped at the gate and zero with both a model and a send receipt. The earlier five manual thread reads and the later bot-excluded harness do not establish same-turn acceptance. Synthetic SDK dispatchers settled seven same-thread decisions in reverse submission order. Only the clean visible final qualified. Nested readback matched only the exact run receipt among siblings. A missing receipt, a worker silence request or an empty read never confirms worker silence. Pending native CI and an authorized controlled turn with independent Slack readback.
+
+SA2 / #199 · 2026-12-25（PST）· Codex。线上版本 `9f0e322` 只读汇总共 22 条决策，15 条放行，12 条有模型，7 条在执行前静默，同时具备模型和发送回执的为零。先前五次人工回读和后来因机器人身份跳过的测试无法证明同回合关联。合成测试将同一线程的七条消息逆序提交投递，仅单条成功的可见最终回复获得确认。嵌套回读只匹配同次运行的回执。缺回执、模型要求静默或空回读均不能证明执行后静默。待原生 CI 和受控回合独立回读。
+
 D02 / #539 · December 25, 2026 (PST) · Codex. [Reproduction and accounting](../../../evals/lark-action-help.md). Default four-tool visible JSON fell from 5,663 to 2,898 bytes, registered from 6,129 to 3,364. Identical 25 scripted calls and seven expected parameter rejections per run. No fetches for help or disclosure on denial. Total bytes including history and outputs were 298,638 existing vs 160,388 / 248,274 / 341,375 concise with zero / one / two queries per request. No observed model choices. Retain baseline.
 
 D02 / #539 · 2026-12-25（PST）· Codex。四个工具默认可见 JSON 从 5,663 降至 2,898 字节，注册数据从 6,129 降至 3,364。每组 25 个脚本调用结果一致，7 个错误参数均按预期拒绝。帮助不联网，越权不返回详情。计入历史和输出后，原版共 298,638 字节，精简版每次查询零、一、两次分别为 160,388、248,274、341,375 字节。未观测模型选择，保留基线。

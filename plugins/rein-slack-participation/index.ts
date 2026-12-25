@@ -38,7 +38,7 @@ export default definePluginEntry({
     let evidence: ReturnType<typeof openParticipationEvidence> | undefined;
     if (participationPolicy.recordEvidence) {
       try {
-        evidence = openParticipationEvidence({ stateDir: api.runtime.state.resolveStateDir() });
+        evidence = openParticipationEvidence({ stateDir: api.runtime.state.resolveStateDir(), evidenceUnavailable });
       } catch { evidenceUnavailable(); }
     }
     if (evidence) {
@@ -63,7 +63,7 @@ export default definePluginEntry({
       acknowledge: receipt => acknowledgeSlackParticipation(receipt, api.logger),
       isNativeCommand: (text, cfg) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg),
       observe: observation => api.logger.info(`rein_router_participation ${JSON.stringify(observation)}`),
-      writeEvidence: record => evidence?.record(record, participationPolicy), evidenceUnavailable });
+      writeEvidence: (record, dispatcher) => evidence?.record(record, participationPolicy, dispatcher), evidenceUnavailable });
     // A pass for each message in this policy's scopes that the participation gate finished deciding, so
     // rein-router's fallback one step below (199) stands down for it (@rein-protocol/router-config/split-presence).
     const inScope = (ctx: Record<string, unknown> | undefined) => participationPolicy.channels.some(scope =>
