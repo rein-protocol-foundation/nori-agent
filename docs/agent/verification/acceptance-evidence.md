@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA2.1 / #213 · December 25, 2026 (PST) · Codex. Scenario 3 remains open. 25 synthetic intake tests include Slack redelivery, original threads, both tracker links, paraphrases, conflicting candidates, explicit selection, closed results, audience changes and concurrent drafts. Jev and tracker responses were simulated. With separate authorization use fresh Slack cases and verify actual pair counts, clarification and only the selected issue receiving an authorized update. Keep event and account evidence private.
+
+SA2.1 / #213 · 2026-12-25（PST）· Codex。场景 3 未关闭。25 项合成登记测试覆盖重投、原线程、双端链接、改写、歧义选单、已关闭结果、受众变化与并发草稿。Jev 与工单响应均为模拟。另获授权后用全新 Slack 案例核实实际双端数量、澄清回复及仅对选定工单的获准更新。事件和账号证据仅留私有位置。
+
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. A fourteenth synthetic intake test verifies the Nori membership refusal makes no issue request and a new authorized event returns one Nori receipt in its own thread. / 第 14 项合成派单测试验证 Nori 拒绝未通过成员核验的请求，未访问工单系统。新授权事件在自己的线程收到一条 Nori 回执。
 
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. Scenario 2 remains open. Thirteen synthetic tests cover multiline assignments, authorized drafting, one Linear mutation, thread receipt, unique bot mirror, refusals, concurrent requests, lost responses and restart discovery. Published SDK 2026.11.13 loaded the documented example and produced the scoped prompt from a synthetic dispatch and matching user write. No live calls. With separate authorization, verify a new ordinary assignment without ticket wording in the test channel. Retain private creation records, one Linear ID and one official GitHub peer, plus the actual thread link, goal, criteria and next step.

@@ -32,6 +32,13 @@ function fixture(t) {
   } } };
   const f = { host, issues: [], posts: [], order: [], replies: [], member: true, trusted: true, reviews: 0 };
   const decisions = { async evaluate({ state, questions }) {
+    if (state.candidates) {
+      f.comparison = state;
+      return { status: 'ok', result: { answers: Object.fromEntries(Object.keys(questions).map((key, i) => {
+        const choice = f.matches?.[i] ?? 'possible';
+        return [key, { type: 'choice', choice, probabilities: { [choice]: f.confidence ?? 0.99 } }];
+      })) } };
+    }
     f.reviews++;
     return { status: 'ok', result: { answers: Object.fromEntries(Object.keys(questions).map(k =>
       [k, { type: 'boolean', probabilityTrue: state.message === (f.expectedMessage ?? message) && f.trusted ? 0.99 : 0.01 }])) } };
@@ -50,7 +57,7 @@ function fixture(t) {
         return response({ project: { id: project.id, issues: { nodes: f.issues, pageInfo: f.incomplete ? {} : pageInfo } } });
       }
       if (op === 'RegisterAssignment') {
-        const issue = { ...variables.input, team, project, creator: { id: policy.linearActorId }, identifier: 'DEM-7',
+        const issue = { ...variables.input, team, project, creator: { id: policy.linearActorId }, identifier: 'DEM-7', state: { type: 'started' }, archivedAt: null,
           url: 'https://linear.app/demo/issue/DEM-7/sample', createdAt: '2026-05-28T10:00:00.123Z',
           attachments: { nodes: [{ url: peerUrl }], pageInfo } };
         f.posts.push(variables.input);
@@ -60,6 +67,7 @@ function fixture(t) {
         return response({ issueCreate: { success: true, issue } });
       }
       if (op === 'AssignmentIssue') {
+        f.onRead?.();
         const issue = structuredClone(f.issues.find(i => i.id === variables.id));
         if (f.delay-- > 0) issue.attachments.nodes = [];
         return response({ issue });
@@ -68,7 +76,7 @@ function fixture(t) {
     assert.equal(options.method, 'GET');
     if (url === repo) return response({ id: f.wrongRepo ? 57 : 55, full_name: policy.repository, archived: false, private: false, has_issues: true });
     if (url === 'https://api.github.com/user') return response({ id: 12 });
-    const peer = { number: 42, title: f.issues[0].title, html_url: peerUrl, repository_url: repo,
+    const peer = { number: 42, title: f.issues.find(i => i.identifier === 'DEM-7').title, html_url: peerUrl, repository_url: repo,
       user: { type: 'Bot', id: f.wrongBot ? 99 : 34 }, created_at: '2026-05-28T10:00:01Z' };
     if (url === repo + '/issues/42') return response(peer);
     if (url.startsWith(repo + '/issues?')) return response(f.duplicate ? [peer, { ...peer, number: 43 }] : [peer]);
@@ -95,6 +103,7 @@ function fixture(t) {
     intake.written({ message: { role: 'user', __openclaw: { transport: { messageId: written } } } }, src);
     const prompt = (await runtime.beforePromptBuild({}, src)).prependContext;
     if (!Object.keys(dispatch).length && written === id && eventId === id) assert.match(prompt, /register_assignment/);
+    if (args.action === 'resolve_assignment' && prompt?.includes('register_assignment')) assert.match(prompt, /resolve_assignment/);
     const admitted = await runtime.beforeAgentRun({}, src);
     if (admitted) return admitted;
     const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey, requesterSenderId: actor, assertInvocationCurrent() {},
@@ -104,6 +113,8 @@ function fixture(t) {
     if (gate?.block) return gate;
     return (await tool.execute('call', args)).details;
   };
+  f.lookup = (CommandBody, eventId = '1780000001.000001', thread = eventId, options = {}) =>
+    f.run({ args: { action: 'resolve_assignment' }, dispatch: { CommandBody }, eventId, thread, ...options });
   return f;
 }
 
@@ -167,6 +178,7 @@ test('absent policy removes the action and invalid grants cannot enable it', () 
   const config = validateAcpConfig({ ...raw, assignmentIntake: undefined });
   const tool = createTaskLoop({ config }).toolFactory.create({ agentId: 'main' });
   assert.ok(!tool.parameters.properties.action.enum.includes('register_assignment'));
+  assert.ok(!tool.parameters.properties.action.enum.includes('resolve_assignment'));
   for (const delta of [{ senders: [] }, { publicSyncApproved: false }, { channelId: 'CELSE001' },
     { publicTerms: ['*'] }, { repository: '../other' }, { projectId: '' }])
     assert.throws(() => validateAcpConfig({ ...raw, assignmentIntake: { ...policy, ...delta } }));
@@ -302,5 +314,191 @@ test('different drafting of the same unconfirmed assignment in another thread ca
   assert.equal((await f.run()).status, 'write_unknown');
   const changed = { ...draft, goal: 'Weekly report date column', criteria: 'Sample includes date column' };
   assert.equal((await f.run({ eventId: '1780000001.000001', args: changed })).status, 'clarify');
+  assert.equal(f.posts.length, 1);
+});
+
+const second = '1780000002.000002', third = '1780000003.000003';
+function similar(issue) {
+  return { ...issue, id: uuid(8), identifier: 'DEM-8', url: 'https://linear.app/demo/issue/DEM-8/second',
+    title: 'Add second date column', description: 'Goal: Add second date column\n\nAcceptance: Sample includes second date column',
+    attachments: { nodes: [], pageInfo } };
+}
+
+test('links and identifiers come only from fresh Slack text and the GitHub path requires the unique official pair', async t => {
+  const f = fixture(t);
+  await f.run();
+  const issue = f.issues[0];
+  f.order.length = 0;
+  for (const text of [issue.url, '<' + peerUrl + '>', 'DEM-7', '继续 https://linear.app/demo/issue/DEM-7']) {
+    const result = await f.lookup(text);
+    assert.equal(result.status, 'resolved');
+    assert.equal(result.url, issue.url);
+  }
+  assert.ok(f.order.includes(repo + '/issues/42'));
+  for (const flag of ['wrongBot', 'duplicate']) {
+    f[flag] = true;
+    assert.equal((await f.lookup(peerUrl, second)).status, 'clarify');
+    f[flag] = false;
+  }
+  f.issues.push({ ...similar(issue), attachments: issue.attachments });
+  assert.equal((await f.lookup(peerUrl, second)).status, 'clarify');
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies.length, 1);
+  assert.equal(f.comparison, undefined);
+});
+
+test('rejects forged, mixed, stale and private references without reading issues or accepting tool-selected IDs', async t => {
+  const f = fixture(t);
+  for (const text of ['DEM-7 DEM-8', 'OTHER-7', 'private DEM-7', peerUrl + '?foo', peerUrl.replace('public', 'other'),
+    'https://linear.app/other/issue/DEM-7/sample', 'https://example.org/DEM-7', '<' + peerUrl + '|DEM-7>']) {
+    assert.equal((await f.lookup(text)).block, true, text);
+  }
+  assert.equal((await f.lookup('DEM-7', '1779900000.111111')).block, true);
+  assert.equal((await f.lookup('DEM-7', second, second, { delivery: third })).status, 'unavailable');
+  assert.equal((await f.lookup('DEM-7', second, second, { args: draft })).status, 'unavailable');
+  assert.equal((await f.lookup('Continue', second, second, { args: { action: 'resolve_assignment', task: 'DEM-7' } })).status, 'unavailable');
+  assert.deepEqual(f.order, []);
+  assert.equal(f.reviews, 0);
+});
+
+test('original thread survives restart and cannot be retargeted by a conflicting event or reference', async t => {
+  const f = fixture(t);
+  await f.run();
+  f.issues.push(similar(f.issues[0]));
+  assert.equal((await f.lookup('继续昨天的任务', second, id)).identifier, 'DEM-7');
+  assert.equal((await f.lookup('DEM-8', third, id)).status, 'clarify');
+  assert.equal((await f.lookup('DEM-8', second)).status, 'clarify');
+  assert.equal(f.comparison, undefined);
+  assert.equal(f.posts.length, 1);
+});
+
+test('a clear cross-thread paraphrase reuses the authorized source even when proposed as a new draft', async t => {
+  const f = fixture(t);
+  await f.run();
+  f.matches = ['same'];
+  f.expectedMessage = '继续昨天的周报日期列，先给我看样例';
+  const result = await f.lookup(f.expectedMessage);
+  assert.equal(result.status, 'resolved');
+  assert.equal(result.identifier, 'DEM-7');
+  assert.equal(f.comparison.message, f.expectedMessage);
+  assert.deepEqual(f.comparison.candidates, [{ goal: draft.goal, acceptance: draft.criteria, constraints: draft.constraints }]);
+  const changed = { ...draft, goal: 'Weekly report date column', criteria: 'Sample includes date column' };
+  assert.equal((await f.run({ dispatch: { CommandBody: f.expectedMessage }, args: changed, eventId: second })).url, result.url);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies.length, 1);
+});
+
+test('two plausible deliverables require a fresh choice, then only the selected source is bound', async t => {
+  const f = fixture(t);
+  await f.run();
+  f.issues.push(similar(f.issues[0]));
+  f.matches = ['same', 'possible'];
+  const result = await f.lookup('What about yesterday’s report?', second);
+  assert.equal(result.status, 'clarify');
+  assert.deepEqual(result.choices.map(c => c.identifier), ['DEM-7', 'DEM-8']);
+  assert.equal((await f.lookup('DEM-8', third, second)).identifier, 'DEM-8');
+  assert.equal((await f.lookup('Continue', '1780000004.000004', second)).identifier, 'DEM-8');
+  assert.equal((await f.lookup('DEM-7', third, second)).status, 'clarify');
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies.length, 1);
+});
+
+test('closed and archived follow-ups report only safe recorded results and cannot restart, register or reopen', async t => {
+  const f = fixture(t);
+  await f.run();
+  const issue = f.issues[0];
+  issue.state.type = 'completed';
+  assert.equal((await f.run()).status, 'closed');
+  issue.description += '\n\nResult: Sample includes date column';
+  const result = await f.lookup('DEM-7 was returned');
+  assert.equal(result.status, 'closed');
+  assert.equal(result.result, 'Sample includes date column');
+  assert.equal(result.url, issue.url);
+  issue.archivedAt = issue.createdAt;
+  issue.state.type = 'started';
+  issue.description += '\nResult: private material';
+  const archived = await f.lookup('Continue', second, id);
+  assert.equal(archived.status, 'closed');
+  assert.equal(archived.result, null);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies.length, 1);
+});
+
+test('foreign project and team never reach matching, output or issue reads, even by ID', async t => {
+  const f = fixture(t);
+  await f.run();
+  const other = { ...similar(f.issues[0]), description: 'Goal: second group\nAcceptance: second sample' };
+  f.issues.push({ ...other, project: { id: uuid(9) } }, { ...other, team: { id: uuid(9) } });
+  f.order.length = 0;
+  assert.equal((await f.lookup('DEM-8')).status, 'clarify');
+  assert.ok(!f.order.includes('AssignmentIssue'));
+  f.matches = ['same'];
+  f.confidence = 0.65;
+  const result = await f.lookup('Which report?', second);
+  assert.equal(result.status, 'clarify');
+  assert.equal(result.choices.length, 1);
+  assert.doesNotMatch(JSON.stringify([result, f.comparison]), /second group|DEM-8/);
+  f.onRead = () => { f.member = false; };
+  const revoked = await f.lookup('DEM-7', third);
+  assert.equal(revoked.status, 'unavailable');
+  assert.doesNotMatch(JSON.stringify(revoked), /DEM-7/);
+});
+
+test('incomplete evidence, missing binding target and low confidence never trigger fallback creation', async t => {
+  const f = fixture(t);
+  await f.run();
+  f.incomplete = true;
+  assert.equal((await f.lookup('DEM-7')).status, 'unavailable');
+  f.incomplete = false;
+  f.issues = [similar(f.issues[0])];
+  f.matches = ['same'];
+  assert.equal((await f.lookup('Continue', second, id)).status, 'clarify');
+  f.confidence = 0.7;
+  assert.equal((await f.lookup('Continue', third)).status, 'clarify');
+  assert.equal(f.posts.length, 1);
+});
+
+test('a differently worded concurrent assignment cannot overtake a pending project write', async t => {
+  const f = fixture(t);
+  const started = Promise.withResolvers(), proceed = Promise.withResolvers();
+  f.onCreate = async () => { started.resolve(); await proceed.promise; };
+  const first = f.run();
+  await started.promise;
+  f.expectedMessage = 'Prepare a sample weekly export with a date field';
+  const args = { ...draft, goal: 'Weekly report date column', criteria: 'Sample includes date column' };
+  f.onCreate = undefined;
+  try {
+    const concurrent = await f.run({ eventId: second, dispatch: { CommandBody: f.expectedMessage }, args });
+    assert.equal(concurrent.status, 'clarify');
+  } finally { proceed.resolve(); await first; }
+  f.matches = ['same'];
+  assert.equal((await f.run({ eventId: third, dispatch: { CommandBody: f.expectedMessage }, args })).status, 'resolved');
+  assert.equal(f.posts.length, 1);
+});
+
+test('a fresh independent deliverable can still register after a negative comparison, but uncertain evidence cannot', async t => {
+  const f = fixture(t);
+  f.issues.push({ ...similar({ team, project, state: { type: 'started' }, createdAt: '2026-05-27T10:00:00Z' }),
+    description: 'Goal: Prepare a group report\nAcceptance: Sample includes group' });
+  f.matches = ['different'];
+  f.confidence = 0.6;
+  assert.equal((await f.run()).status, 'clarify');
+  assert.equal(f.posts.length, 0);
+  f.confidence = 0.99;
+  assert.equal((await f.run({ eventId: second })).status, 'paired');
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.issues.length, 2);
+});
+
+test('unapproved issue text stays out of decisions and choices, with explicit lookup still available', async t => {
+  const f = fixture(t);
+  await f.run();
+  f.issues[0].description = 'Goal: private material\nAcceptance: Sample includes date column';
+  const result = await f.lookup('Continue yesterday’s task');
+  assert.equal(result.status, 'clarify');
+  assert.equal(f.comparison, undefined);
+  const explicit = await f.lookup('DEM-7', second);
+  assert.equal(explicit.status, 'resolved');
+  assert.doesNotMatch(JSON.stringify([result, explicit]), /private material/);
   assert.equal(f.posts.length, 1);
 });
