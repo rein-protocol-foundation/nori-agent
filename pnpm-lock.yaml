@@ -208,6 +208,9 @@ importers:
 
   plugins/rein-acp:
     dependencies:
+      '@rein-protocol/foundation-backend':
+        specifier: workspace:*
+        version: link:../../packages/foundation-backend
       '@rein-protocol/reply-presentation':
         specifier: workspace:*
         version: link:../../packages/reply-presentation

@@ -22,7 +22,7 @@ export const clarify = { status: 'clarify', instruction: 'Ask for one original L
 export const closed = issue => Boolean(issue.archivedAt) || ['completed', 'canceled', 'duplicate'].includes(issue.state.type);
 
 // Project membership permits lookup, not exporting arbitrary tracker text to the reviewer or Slack.
-function facts(item, approved) {
+export function facts(item, approved) {
   const result = {};
   for (const [key, label] of Object.entries({ goal: 'Goal', acceptance: 'Acceptance', constraints: 'Constraints', result: 'Result' })) {
     const lines = (item.description ?? '').split(/\r?\n/).filter(line => line.startsWith(label + ': '));
@@ -131,5 +131,5 @@ export async function resolveAssignment(context, { items, reference, registratio
   return closed(issue)
     ? { ...link, status: 'closed', result: facts(issue, approved).result ?? null,
         instruction: 'Report original state, recorded result (or unavailable) and link first. Recheck returned work on this issue only with authority. Ask about independent changed goals. Do not reopen, create or restart.' }
-    : { ...link, status: 'resolved', instruction: 'Return the original link. Only this issue is selected. No tracker update or execution was performed or authorized.' };
+    : { ...link, ...await context.progress?.(issue, 'resolved'), status: 'resolved', instruction: 'Return the original link. Only this issue is selected. No tracker update or execution was performed or authorized.' };
 }

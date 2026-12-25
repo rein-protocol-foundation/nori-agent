@@ -1,4 +1,4 @@
-// One mutation only. GitHub is always read-only. Keep remote errors and issue bodies out of tool results.
+// Writes are limited to registration and append-only progress comments. GitHub is always read-only. Keep remote errors and issue bodies out of tool results.
 const fields = `id identifier url title description state { type } archivedAt createdAt creator { id } team { id key } project { id }
   attachments(first: 100) { nodes { url } pageInfo { hasNextPage } }`;
 const requireEvidence = ok => { if (!ok) throw Error('assignment_evidence_unavailable'); };
@@ -73,12 +73,21 @@ export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
     }
     throw Error('assignment_lookup_incomplete');
   }
-  async function read(item) {
-    const { issue } = await linear(`query AssignmentIssue($id:String!) { issue(id:$id) { ${fields} } }`, { id: item.id });
+  async function read(item, progress = false) {
+    const history = progress ? `updatedAt state { id } comments(first:100) { nodes { id updatedAt body user { id } } pageInfo { hasNextPage } }` : '';
+    const { issue } = await linear(`query AssignmentIssue($id:String!) { issue(id:$id) { ${fields} ${history} } }`, { id: item.id });
     requireEvidence(scoped(issue).id === item.id && issue.identifier === item.identifier &&
       issue.title === item.title && issue.description === item.description &&
       ['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled', 'duplicate'].includes(issue.state?.type));
+    if (progress) requireEvidence(Number.isFinite(Date.parse(issue.updatedAt)) &&
+      issue.comments.pageInfo.hasNextPage === false && Array.isArray(issue.comments.nodes));
     return issue;
+  }
+  async function append(input) {
+    const { commentCreate } = await linear(`mutation AssignmentProgress($input:CommentCreateInput!) {
+      commentCreate(input:$input) { success comment { id } }
+    }`, { input });
+    requireEvidence(commentCreate.success === true && commentCreate.comment?.id === input.id);
   }
   async function discover(draft, intent, items) {
     const candidates = (items ?? await inventory()).filter(item =>
@@ -136,5 +145,5 @@ export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
     }
     return null;
   }
-  return { authorize, inventory, read, discover, create, mirror, repositoryId: policy.repositoryId };
+  return { authorize, append, inventory, read, discover, create, mirror, repositoryId: policy.repositoryId };
 }
