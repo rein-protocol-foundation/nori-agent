@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+E01 / #536 · December 24, 2026 (PST) · Codex. Recover pending ACP reviews within the original scope and deadline. Local synthetic recovery and compatibility tests passed. Pinned source CI pending.
+
 A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.
 
 SA-M2 / #551 · December 24, 2026 (PST) · Codex. Isolate new Slack root questions from automatic room context at the Magpie provider boundary. Verify the two assignments, answer, and same-thread follow-ups after rollout.

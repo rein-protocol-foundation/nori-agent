@@ -329,7 +329,7 @@ current trusted membership without adding a fictional sender to the native wake.
 UUIDs, missing native backing and unavailable authority fail closed. Business-tool authority is
 still checked by its own backend boundary.
 
-Startup shares source-authority lookups only inside that hook, groups one native hint/wake per
+Ordinary startup shares source-authority lookups only inside that hook, groups one native hint per
 owner and reads no transcript/history. Admission similarly prepares the complete authorized flow
 inventory with parallel per-source checks; it does not wait for cancellation inside the admission
 hook. The model must call current `status` to reconcile before review/work. Durable flow inventory
@@ -347,7 +347,7 @@ Exactly-once parent delivery is not established by the public evidence available
 Restart recovery is bounded (#282, owner decision 2026-12-01).
 - Only `waiting` Flows are considered. Terminal Flows (succeeded, failed, cancelled or lost)
   never wake their owner on gateway start, whatever their age or report. Startup cost therefore stays flat as completed Flows accumulate.
-- A waiting Flow gets at most one recovery wake in its lifetime. Before the wake, startup saves
+- A waiting Flow gets at most one ordinary recovery hint in its lifetime. Before the wake, startup saves
   `stateJson.recoveryWake = {at}` through the same-status `setWaiting` mutation, and later starts
   skip any marked Flow.
 - A never-recovered waiting Flow whose deadline is more than 24 hours old is not woken.
@@ -364,6 +364,29 @@ Restart recovery is bounded (#282, owner decision 2026-12-01).
 Before this change, every waiting Flow and every terminal Flow that still carried a report woke
 its owner on every gateway start. On 2026-12-01, five stale owner sessions cost about 4.9M tokens
 on a single restart.
+
+### Outstanding ACP reviews
+
+When continuation is enabled, newly prepared ACP attempts opt into review recovery by default.
+A confirmed native lifecycle settlement and its first wake reservation share one Flow revision.
+The event ID binds the owner, Flow, scope revision, run, settlement fingerprint and outcome.
+Startup retries a pending review independently of the ordinary hint. It verifies the current
+requester, session, original audience and native task before reserving another wake with the
+expected revision. A stop, scope change, expired deadline, missing authorization or mismatched
+backing prevents recovery. A pure review turn for stale work stays silent.
+
+Inspect `attempts[].settlement.reviewWake` via authorized `status`. Each reservation records
+a time and fixed cause. The limit is three including the initial wake and reservations lost
+before enqueue. A queue failure schedules another check after 30 seconds. Otherwise an
+uncommitted review is checked after five minutes. Restart can use a remaining reservation
+immediately. The final reservation sets `exhausted`, so further starts cannot spend more.
+An authorized owner can still inspect and review a current attempt. Only the revision that
+saves the review writes `consumed`, including a decision to continue. Delivery remains with
+the existing Slack receipt path. A wake or queue acknowledgment proves neither review nor delivery.
+
+Set `continuation.reviewRecovery` to `false` to keep the initial lifecycle wake, ordinary
+startup, active/status and direct receipt handling without review retries. Existing attempts
+without the opt-in marker never acquire retries through migration.
 
 ## Remaining native limitations
 
