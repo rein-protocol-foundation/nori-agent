@@ -8,6 +8,7 @@ import { ingestParticipationFeedback, inspectParticipationThread } from './slack
 import { oneScopePolicy, openParticipationReviewStore } from './slack-participation-review-store.mjs';
 
 const fail = () => { throw new Error('router_participation_review_invalid'); };
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const isId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value);
 const signals = {
   'false-wake': { observed: true, expected: false },
@@ -163,7 +164,43 @@ function comparisonFromFeedback({ policy, evidence, store, candidateVersion }) {
   return { feedbackRows, report: { ...report, review } };
 }
 
+// Verify one threshold probe against the running hook's log and its private decision.
+// Read the committed release last so an intervening apply/rollback invalidates the probe.
+function verifyPolicy(opts, baseline, evidence) {
+  const log = readPrivateJson(opts['--registration-file']);
+  const phase = opts['--phase'];
+  const stageId = opts['--stage-id'];
+  const decisionId = opts['--decision-id'];
+  const step = ['before', 'candidate', 'restored'].indexOf(phase);
+  if (step < 0 || log?.source !== 'review-store' || typeof log.registrationId !== 'string' ||
+      !uuid.test(log.registrationId) || !uuid.test(decisionId)) fail();
+  const store = openParticipationReviewStore({ stateDir: opts['--state-dir'], readOnly: true });
+  try {
+    const { previous, candidate, generation } = store.probePolicies(stageId, step);
+    const policy = phase === 'candidate' ? candidate : previous;
+    const digest = participationPolicyDigest(policy);
+    const row = evidence.readDecision({ policy, scope: policy.channels[0], decisionId });
+    const current = store.currentForBaseline(baseline);
+    const decision = row?.decision;
+    if (!decision || generation !== current.generation || digest !== current.digest ||
+        log.generation !== generation || log.version !== policy.version || log.digest !== digest ||
+        row.policyDigest !== digest || decision.id !== decisionId || decision.registrationId !== log.registrationId ||
+        decision.generation !== generation || decision.version !== policy.version ||
+        decision.classifierCalls !== 1 || decision.failure !== null) fail();
+    // A score that both policies treat alike cannot demonstrate a change or a restoration.
+    const score = decision.helpfulnessProbability;
+    if (!Number.isFinite(score) || (score >= previous.minProbability) === (score >= candidate.minProbability)) fail();
+    const admitted = score >= policy.minProbability;
+    if (decision.reason !== (admitted ? 'participate' : 'passive') ||
+        decision.route !== (admitted ? 'existing-router' : null) || (!admitted && decision.delivery !== 'gate-silence')) fail();
+    return { schemaVersion: 1, source: 'review-store', registrationId: log.registrationId,
+      stageId, phase, generation, version: policy.version, digest, decisionId, reason: decision.reason,
+      minProbability: policy.minProbability, helpfulnessProbability: score };
+  } finally { store.close(); }
+}
+
 const commandOptions = {
+  'verify-policy': ['--state-dir', '--policy-file', '--registration-file', '--decision-id', '--stage-id', '--phase'],
   'inspect-thread': ['--state-dir', '--policy-file', '--feedback-config', '--decision-id'],
   inspect: ['--state-dir', '--policy-file', '--scope-file'],
   compare: ['--state-dir', '--policy-file', '--review-file'],
@@ -176,7 +213,7 @@ const commandOptions = {
   'rollback-policy': ['--state-dir', '--stage-id'],
   'status-policy': ['--state-dir'],
 };
-const isPath = name => !['--candidate-version', '--stage-id', '--decision-id'].includes(name);
+const isPath = name => !['--candidate-version', '--stage-id', '--decision-id', '--phase'].includes(name);
 
 function ensureUnused(path) {
   try { lstatSync(path); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
@@ -219,7 +256,7 @@ export function runParticipationReview([command, ...args], { environment = proce
   const candidateVersion = opts['--candidate-version'];
   if (candidateVersion !== undefined && !isId(candidateVersion)) fail();
   const stageId = opts['--stage-id'];
-  if (stageId !== undefined && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(stageId)) fail();
+  if (stageId !== undefined && !uuid.test(stageId)) fail();
 
   if (command === 'inspect-thread') {
     const config = readPrivateJson(opts['--feedback-config']);
@@ -244,7 +281,9 @@ export function runParticipationReview([command, ...args], { environment = proce
 
   const evidence = openParticipationEvidence({ stateDir, readOnly: true });
   try {
-    if (command === 'inspect') {
+    if (command === 'verify-policy') {
+      writePrivateJson(output, verifyPolicy(opts, policy, evidence));
+    } else if (command === 'inspect') {
       const scope = readPrivateJson(opts['--scope-file']);
       writePrivateJson(output, { schemaVersion: 1, scope, version: policy.version,
         policyDigest: participationPolicyDigest(policy), decisions: evidence.read({ policy, scope }) });

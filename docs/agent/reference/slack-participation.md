@@ -1,8 +1,8 @@
 # Optional Slack participation and policy replay
 
-The Router’s optional `participation` policy filters unmentioned traffic before model routing in
+The optional `rein-slack-participation` policy filters unmentioned traffic before model routing in
 explicitly configured Slack channels. Omission or `enabled: false` preserves the native behavior.
-Native Slack configuration owns `requireMention`. The Router scopes each decision to the admitted
+Native Slack configuration owns `requireMention`. The plugin scopes each decision to the admitted
 account, workspace, channel and agent IDs. Participation creates no organizational role, tool grant,
 billing grant or private-memory access.
 
@@ -231,8 +231,8 @@ references. It stores no text, tokens, actor profiles, or raw API responses.
 Initialize the store from the exact configured participation policy, with `enabled: true`,
 `recordEvidence: true`, and one Slack account, workspace, channel and agent tuple. The private
 companion SQLite file holds its active policy and transition journal. Use separate runtime state
-directories for distinct policy scopes. By default the gateway reads `participation` from its
-native configuration.
+directories for distinct policy scopes. By default the gateway reads `plugins.entries.rein-slack-participation.config.policy`.
+The commands below are individual operations. Pause for verification between transitions.
 
 ```sh
 node scripts/slack-participation-review.mjs init-policy --state-dir /private/runtime/openclaw --policy-file /private/runtime/policy.json --output /private/runtime/policy-init.json
@@ -264,7 +264,7 @@ participation is disabled or omitted.
 2. Review the comparison, apply the selected stage, then restart the gateway. Check the running
    gateway's policy log for the candidate version, generation and digest from `status-policy`.
    Check that the expected decision behavior changes in the intended tuple. An apply changes the
-   store immediately and takes effect when the Router registers again.
+   store immediately and takes effect when the participation plugin registers again.
 3. Roll back the same stage and restart the gateway. Compare the new generation and restored
    version and digest in the running gateway's log with `status-policy`. Check the baseline decision
    behavior again. To return policy ownership to the gateway config, remove the source setting and
@@ -276,12 +276,47 @@ policy and reports `source: "config"`. Compare its digest with the intended base
 configured baseline when reviewing later candidates. For `compare-captured`, supply the currently
 effective policy from `status-policy` after confirming it matches the running gateway.
 
+### Verify each rollout phase
+
+For a controlled test, stage the candidate first. Keep the initial policy file unchanged.
+Use the same stage ID for all three checks. Capture **only** the JSON after
+`rein_router_participation_policy` from the intended gateway's latest startup in a private
+file (mode 0600). Confirm the process and state directory independently. Each successful
+review-store registration has a new `registrationId`. An old log and its matching decision
+cannot establish which process is running now.
+
+| Phase | When to verify | Expected policy |
+| --- | --- | --- |
+| `before` | After staging, before applying | Previous digest at the stage's base generation |
+| `candidate` | After applying this stage and restarting | Candidate digest at base + 1 |
+| `restored` | After rolling back this stage and restarting | Previous digest at base + 2 |
+
+At each phase use a fresh authorized passive request in the exact tuple. Never replay a
+previous message. Use `inspect` with the effective policy (`status-policy` → `active.policy`)
+and match the source message to its decision ID. Run the check before the next transition,
+using a new output path. The example assumes the operator has set the shell variables
+for that phase.
+
+```sh
+node scripts/slack-participation-review.mjs verify-policy --state-dir /private/runtime/openclaw \
+  --policy-file /private/runtime/policy.json --registration-file "$REGISTRATION_FILE" \
+  --stage-id "$STAGE_ID" --phase "$PHASE" --decision-id "$DECISION_ID" --output "$RECEIPT_FILE"
+```
+
+The check reads both stores without writing to them. It matches the stage journal, configured
+baseline, current release, startup log and decision. The score must give different outcomes
+under the two thresholds. For example, 0.76 is silent at 0.80 and admitted at 0.76.
+An outage, fallback, unrelated score, old evidence or a missing registration cannot qualify.
+If a candidate check fails, stop the rollout, inspect `status-policy` and restore the same
+stage if still active. Never undo a competing change. Keep all three receipts private.
+They establish gate behavior only. Verify actual Slack outcomes separately.
+
 Slack author verification establishes the source and scope of a feedback label. Candidate answer
 quality and manually attributed worker models are independent review items. The release owner carried
 the November 19 independent human review waiver forward for this rollout’s acceptance. Record those
 review items as waived and verify Slack identity and gateway behavior through their own evidence.
 The local rollout and rollback fixture uses synthetic feedback and a stubbed decision API. It
-registers the real Router and checks the reply-dispatch hook outcome against native-built inbound
+registers the real participation plugin and checks the reply-dispatch hook outcome against native-built inbound
 contexts. A separate fixture exercises the native dispatcher. Live Slack feedback capture,
 scheduled operation, and promotion to a live gateway require their own evidence and existing
 operator authorization.

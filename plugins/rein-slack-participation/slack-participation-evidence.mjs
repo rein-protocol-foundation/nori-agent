@@ -28,7 +28,7 @@ function requirePrivate(path, directory = false) {
 }
 
 /** Optional private evidence ledger. No bodies, attachment metadata or profiles are stored. */
-export function openParticipationEvidence({ stateDir, readOnly = false, evidenceUnavailable } = {}) {
+export function openParticipationEvidence({ stateDir, readOnly = false, evidenceUnavailable, registration } = {}) {
   if (!isAbsolute(stateDir ?? '')) fail();
   const directory = join(stateDir, 'rein-router-participation');
   if (!readOnly) mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -173,6 +173,7 @@ export function openParticipationEvidence({ stateDir, readOnly = false, evidence
       // A matching event after a restart cannot replace the original recorded decision.
       const record = {
         id: randomUUID(), observedAt: at, messageId, senderId, version: normalized.version, rubricVersion: PARTICIPATION_RUBRIC_VERSION,
+        ...(registration ? { registrationId: registration.registrationId, generation: registration.generation } : {}),
         ...(isSlackMessageId(threadId) ? { threadId } : {}),
         trigger: 'passive', duty: observation.duty, helpfulness: observation.helpfulness,
         route: observation.route, reason: observation.reason, failure: observation.failure,

@@ -373,6 +373,82 @@ test('captured feedback stages a candidate and competing processes apply exactly
   assert.equal(statSync(join(stateDir, 'rollback.json')).mode & 0o777, 0o600);
 });
 
+test('verify-policy binds a fresh threshold probe to the loaded registration across apply and rollback', async t => {
+  const { default: entry } = await import('../plugins/rein-slack-participation/index.ts');
+  const { stateDir, read, missed } = await fixture(t);
+  const { write, load } = privateFiles(stateDir);
+  const baseline = write('baseline.json', policy);
+  let file = 0;
+  const run = (command, ...flags) => {
+    const output = join(stateDir, `result-${++file}.json`);
+    runParticipationReview([command, '--state-dir', stateDir, '--output', output, ...flags]);
+    return load(output);
+  };
+  const verify = (log, decision, phase = 'before') => run('verify-policy', '--policy-file', baseline,
+    '--registration-file', write(`log-${file}.json`, log), '--decision-id', decision.id, '--stage-id', staged.id, '--phase', phase);
+  const cfg = { plugins: { entries: { 'rein-router': { enabled: true, config: { enabled: true, decision: { allowPaidJev: true } } },
+    'rein-slack-participation': { enabled: true, config: { policy, policySource: 'review-store' } } } } };
+  let dispose, dispatch, log, score = .76;
+  t.after(() => dispose?.());
+  function restart() {
+    dispose?.();
+    log = dispatch = undefined;
+    const prefix = 'rein_router_participation_policy ';
+    entry.register({ config: cfg, pluginConfig: cfg.plugins.entries['rein-slack-participation'].config,
+      runtime: { state: { resolveStateDir: () => stateDir }, decisions: { evaluate: async () => ({ status: 'ok',
+        result: { answers: { dutyRelevant: { type: 'boolean', probabilityTrue: .99 },
+          helpful: { type: 'boolean', probabilityTrue: score } } } }) } },
+      logger: { info(line) { if (line.startsWith(prefix)) log = JSON.parse(line.slice(prefix.length)); }, warn() {} },
+      lifecycle: { onDispose(fn) { dispose = fn; } }, on(name, fn) { if (name === 'reply_dispatch') dispatch = fn; } });
+    return log;
+  }
+  async function probe(messageId, active, silent) {
+    const result = await dispatch({ ...payload(messageId, 'deployment help'), sendPolicy: 'deny' }, { ...host, cfg });
+    assert.equal(result?.handled ?? false, silent);
+    return read.read({ policy: active, scope }).find(row => row.messageId === messageId);
+  }
+
+  run('init-policy', '--policy-file', baseline);
+  const store = openParticipationReviewStore({ stateDir });
+  try {
+    await ingestParticipationFeedback({ policy, config, request: request(missed),
+      evidence: read, store, token, fetchImpl: slackApi(missed).fetchImpl });
+  } finally { store.close(); }
+  const staged = run('stage-policy', '--candidate-version', 'fixture-v2');
+  const first = restart();
+  const before = await probe('1100.001', policy, true);
+  assert.equal(verify(first, before).generation, 0);
+  assert.throws(() => verify(first, missed), /review_invalid/);
+  assert.throws(() => verify({ ...first, source: 'config' }, before), /review_invalid/);
+  assert.throws(() => verify({ ...first, digest: 'different' }, before), /review_invalid/);
+  assert.throws(() => verify(restart(), before), /review_invalid/);
+  const applied = run('apply-policy', '--stage-id', staged.id);
+  const stale = await probe('1100.002', policy, true);
+  assert.throws(() => verify(log, stale), /policy_stale/);
+  assert.throws(() => verify(log, stale, 'candidate'), /review_invalid/);
+  const candidate = restart();
+  const admitted = await probe('1100.003', applied.policy, false);
+  assert.throws(() => verify(candidate, admitted), /policy_stale/);
+  const receipt = verify(candidate, admitted, 'candidate');
+  assert.equal(receipt.generation, 1);
+  assert.equal(receipt.digest, staged.report.candidatePolicyDigest);
+  assert.equal(receipt.minProbability, .76);
+  assert.doesNotMatch(JSON.stringify(receipt), /UALICE|1100\.003|deployment/);
+  score = .99;
+  const unchanged = await probe('1100.005', applied.policy, false);
+  assert.throws(() => verify(candidate, unchanged, 'candidate'), /review_invalid/);
+  score = .76;
+  run('rollback-policy', '--stage-id', staged.id);
+  assert.throws(() => verify(candidate, admitted, 'candidate'), /policy_stale/);
+  const restored = restart();
+  assert.throws(() => verify(restored, before, 'restored'), /review_invalid/);
+  assert.throws(() => verify({ ...first, generation: 2 }, before, 'restored'), /review_invalid/);
+  const after = verify(restored, await probe('1100.004', policy, true), 'restored');
+  assert.equal(after.generation, 2);
+  assert.equal(after.digest, first.digest);
+  assert.equal(after.minProbability, .8);
+});
+
 test('an independent feedback addition invalidates an already staged policy and prevents a regressing replacement', async t => {
   const { stateDir, read, missed, correct } = await fixture(t);
   const { write } = privateFiles(stateDir);
