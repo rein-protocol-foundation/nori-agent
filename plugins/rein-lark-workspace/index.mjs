@@ -121,7 +121,7 @@ const operations = {
       body: ["summary", "description", "due", "origin", "extra", "completed_at", "members",
         "repeat_rule", "custom_complete", "tasklists", "client_token", "start", "reminders",
         "mode", "is_milestone", "custom_fields", "docx_source", "positive_reminders"],
-      example: "{summary,description?,tasklists?:[{tasklist_guid}]}",
+      example: "{summary,description?,tasklists?:[{tasklist_guid,section_guid?}]} Use a nonblank summary (max 3000 characters). Creation is confirmed by task.guid.",
     },
     update: {
       method: "PATCH", path: "/task/v2/tasks/:task", query: userId,
@@ -184,7 +184,12 @@ async function fetchJson(path, method, body, token, signal) {
     body,
   });
   const json = await response.json();
-  return response.ok && json?.code === 0 ? json : null;
+  if (response.ok && json?.code === 0) return json;
+  // Keep explicit API refusals distinct from ambiguous transport/server failures.
+  if (Number.isSafeInteger(json?.code) && json.code !== 0 &&
+      (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 408)))
+    return { code: json.code };
+  return null;
 }
 
 // Keep abort reasons, network exceptions and Lark messages out of tool errors.
@@ -246,6 +251,47 @@ function requestBody(value, allowed) {
     // A serialization failure can include arbitrary field names or values.
     throw Error("Invalid Lark body");
   }
+}
+
+// Identifiers are opaque. Accept synthetic and provider IDs without assuming a UUID version.
+function validGuid(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9_-]{1,250}$/.test(value);
+}
+
+function validateTaskCreate(body) {
+  // Validate the exact serialized snapshot that will be sent after authentication.
+  const { summary, tasklists } = body === undefined ? {} : JSON.parse(body);
+  const errors = [];
+  if (typeof summary !== "string" || !summary.trim() || [...summary].length > 3000)
+    errors.push("body.summary: provide a nonblank title of at most 3000 characters");
+  if (tasklists !== undefined && !Array.isArray(tasklists)) {
+    errors.push("body.tasklists: use an array of list references or omit it");
+  } else {
+    for (const [index, entry] of (tasklists ?? []).entries()) {
+      const path = "body.tasklists[" + index + "]";
+      if (!plainObject(entry)) {
+        errors.push(path + ": provide an object with tasklist_guid");
+        continue;
+      }
+      if (!validGuid(entry.tasklist_guid))
+        errors.push(path + ".tasklist_guid: provide the task list GUID");
+      if (entry.section_guid !== undefined && !validGuid(entry.section_guid))
+        errors.push(path + ".section_guid: provide the section GUID or omit it");
+    }
+  }
+  if (errors.length) throw Error("Invalid Lark task. " + errors.join(". "));
+}
+
+function taskCreationResult(result) {
+  if (!result) throw Error(uncertain);
+  if (result.code !== 0)
+    throw Error("Lark rejected task creation. Check the task fields and list permissions.");
+  const guid = result.data?.task?.guid;
+  if (!validGuid(guid)) throw Error(uncertain);
+  return {
+    content: [{ type: "text", text: JSON.stringify({ task: { guid } }) }],
+    details: { code: 0, taskId: guid },
+  };
 }
 
 function describeAction([action, { method, path, query, body, example }]) {
@@ -389,6 +435,8 @@ export default {
                 requestFields("query", args.query, operation.query ?? []),
               );
               const body = requestBody(args.body, operation.body);
+              const creatingTask = operation === operations.tasks.create;
+              if (creatingTask) validateTaskCreate(body);
               const secret = appSecret(initial);
               if (!secret) throw Error("Internal account secret unavailable");
               const stillAllowed = () => {
@@ -417,7 +465,8 @@ export default {
               // Recheck even when the request failed. Never inspect or
               // serialize result data after losing the original authority.
               const active = stillAllowed();
-              if (!active || !result) {
+              if (active && creatingTask) return taskCreationResult(result);
+              if (!active || result?.code !== 0) {
                 // Calendar free/busy uses POST for a read.
                 if (method !== "GET" && action !== "availability")
                   throw Error(uncertain);
