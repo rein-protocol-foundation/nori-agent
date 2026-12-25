@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2.1 / #217 · December 25, 2026 (PST) · Codex. Scenario 7 passed [synthetic publication checks](../../../tests/assignment-privacy.test.mjs). Live Slack and tracker evidence pending. / 场景 7 通过合成公开范围测试，待真实 Slack 和双端工单验收。
+
 SA2.1 / #216 · December 25, 2026 (PST) · Codex. [Original-ticket review](../reference/task-links.md) passed synthetic tests. Scenario 6 still needs the assigned human reviewer and live pair. / 原单验收通过合成测试。场景 6 仍待指定真人与真实双端工单验收。
 
 SA2.1 / #215 · December 25, 2026 (PST) · Codex. [Cross-session blocker comments](../reference/assignment-intake.md) passed synthetic checks. Scenario 5 awaits authorized live acceptance. / 跨会话阻塞评论通过合成验证，场景 5 待授权实测。

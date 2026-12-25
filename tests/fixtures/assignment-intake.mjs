@@ -35,7 +35,7 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     'rein-acp': { enabled: true, config: structuredClone(settings) },
     'rein-router': { enabled: true, config: { enabled: true, decision: { allowPaidJev: true } } },
   } } };
-  const f = { stateDir, host, githubWrites: [], issues: [], posts: [], order: [], replies: [], member: true, trusted: true, reviews: 0 };
+  const f = { stateDir, host, requests: [], githubWrites: [], issues: [], posts: [], order: [], replies: [], member: true, trusted: true, reviews: 0 };
   const decisions = { async evaluate({ state, questions }) {
     if (state.candidates) {
       f.comparison = state;
@@ -47,9 +47,11 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     if (state.task) f.onReview?.();
     f.reviews++;
     return { status: 'ok', result: { answers: Object.fromEntries(Object.keys(questions).map(k =>
-      [k, { type: 'boolean', probabilityTrue: state.message === (f.expectedMessage ?? message) && f.trusted ? 0.99 : 0.01 }])) } };
+      [k, { type: 'boolean', probabilityTrue: state.message === (f.expectedMessage ?? message) && f.trusted &&
+        (k !== 'publishable' || !f.vetoPublication) ? 0.99 : 0.01 }])) } };
   } };
   async function fetchImpl(url, options) {
+    f.requests.push({ url, method: options.method, body: options.body });
     if (url.startsWith('https://api.github.com/') && options.method !== 'GET') f.githubWrites.push(url);
     assert.equal(options.redirect, 'error');
     const { query, variables } = JSON.parse(options.body ?? '{}');
