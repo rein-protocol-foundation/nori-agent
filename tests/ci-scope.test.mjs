@@ -25,6 +25,7 @@ test('ordinary Nori changes run standalone tests without fetching OpenClaw', () 
 
 test('SDK tests and new packages get the SDK without opting into every gateway', () => {
   for (const path of [
+    'tests/slack-participation-review.test.mjs',
     'tests/plugin.test.mjs', 'tests/task-continuation-sqlite.test.mjs', 'tests/new-native.test.mjs',
     'plugins/future-plugin/index.ts', 'packages/future-library/index.mjs', 'pnpm-lock.yaml',
   ]) assert.deepEqual(classifyChanges([path]), plugins, path);

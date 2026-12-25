@@ -11,7 +11,7 @@ const sdkTests = new Set([
   'poll-reply-guard', 'proposal-collect-reply-guard', 'rein-acp-flow-store-selection',
   'router-console-lifecycle', 'router-console', 'router-development', 'router-internal-turns',
   'router-split', 'router-tool-call-guard', 'run-stop', 'sa-ops-cron-ingress', 'scoped-router',
-  'slack-participation', 'slack-report-delivery', 'slack-trust', 'subscription-config',
+  'slack-participation', 'slack-participation-review', 'slack-report-delivery', 'slack-trust', 'subscription-config',
   'subscription-policy', 'subscription-provenance', 'subscription-router',
   'subscription-routing-evaluation', 'task-continuation', 'task-continuation-sqlite',
   'task-summary-retention', 'trusted-slack-guidance', 'vote-reply-guard',

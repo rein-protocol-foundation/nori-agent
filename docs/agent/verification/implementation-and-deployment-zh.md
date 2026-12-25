@@ -4,7 +4,7 @@ SA2 / #199 · 2026-12-25（PST）· Codex。可选证据记录新增逐消息 Sl
 
 D02 / #539 · 2026-12-25（PST）· Codex。飞书按需帮助仅在测试中，删除测试即可回退。npm 未能解析独立二进制包，改用已有 Node 24.16.0，基线 114 项通过。链接工作区依赖、禁用脚本离线安装 openclaw@2026.11.13 和 Markdown 包后解决导入问题。两项原生策略测试因缺 vendor/openclaw/scripts/tsx.mjs 无法运行，子模块按规定未初始化，留给 CI。按英文记录命令排除这两项后 146 项通过，脚手架与差异检查通过。未调用真实模型、账号或手动部署。仅在获准发布时另核主机安装版本。
 
-#357 · 2026-12-25（PST）· Codex。新增[只读上游报告与可选周报](../runbooks/upstream.md#read-only-preview-and-weekly-watch)。Node 24.16.0 下自动化 7 项、CI 范围选择 13 项和 `node scripts/check.mjs` 均通过。用本地 pnpm 12.4.2 在临时合成仓库中按项目脚本映射执行 `pnpm upstream:update --extended-stable --report` 成功。未改固定版本、初始化子模块、部署或发布周报。原生集成待 CI。授权前保留 `OPENCLAW_WATCH_ISSUE` 为空，清空可停用，回退脚本可还原旧命令。真实周报待验收。
+#357 · 2026-12-25（PST）· Codex。新增[只读上游报告与可选周报](../runbooks/upstream.md#read-only-preview-and-weekly-watch)。Node 24.16.0 下自动化 7 项、CI 范围选择 13 项和 `node scripts/check.mjs` 均通过。用本地 pnpm 12.4.2 在临时合成仓库中按项目脚本映射执行 `pnpm upstream:update --extended-stable --report` 成功。未改固定版本、初始化子模块、部署或发布周报。原生集成待 CI。授权前保留 `OPENCLAW_WATCH_ISSUE` 为空，清空可停用，回退脚本可还原旧命令。真实周报待验收。 同步 #574 后，b0b2085 无 SDK 任务因 Slack 审阅测试新增原生回复运行时依赖而失败。新增分组断言先失败，归入完整 SDK 任务后通过，保留全部原生测试。
 
 D04 / #541 · 2026-12-24（PST）· Codex。先检查进程结果，再验证网关标准输出的原始字节。移除 `taskLinks.diagnostics` 即可关闭附加诊断。Node 24.16.0 任务链接测试基线 5 项、新版 10 项全过。按英文记录运行任务跟踪、同步观察、配对、链接及验收测试，50 项通过，跳过 1 项可选原生网关测试。脚手架和差异检查通过。子模块未初始化，待 CI。未操作真实账号或手动部署。
 
