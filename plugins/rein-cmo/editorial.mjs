@@ -29,14 +29,30 @@ export function queueHandoff(db, draft, route) {
   db.prepare('INSERT INTO manual_handoffs VALUES (?,?,?,?)').run(draft.id, draft.version, accountId, route);
 }
 
+// Kind and parentPostId are immutable on the draft. Compare the remaining
+// card inputs, including the attachment, independently of review time and notes.
+function sameCard(a, b) {
+  return a.body === b.body && a.sourceUrl === b.sourceUrl && a.scheduledAt === b.scheduledAt &&
+    a.topicReason === b.topicReason && a.origin?.recommendation === b.origin?.recommendation &&
+    a.image?.sha256 === b.image?.sha256 && a.image?.mimeType === b.image?.mimeType;
+}
+
+export function matchingCard(db, draft, accountId, route) {
+  // Only the latest claim can represent this edition. A -> B -> A needs a new
+  // card, and an uncertain send must never fall back to an older thread.
+  const card = db.prepare(`SELECT c.*, v.edition FROM manual_cards c JOIN draft_versions v USING(draftId,version)
+    WHERE c.draftId=? ORDER BY c.version DESC LIMIT 1`).get(draft.id);
+  if (!card || card.accountId !== accountId || card.route !== route) return;
+  if (card.version === draft.version || sameCard(JSON.parse(card.edition), draft)) return card;
+}
+
 function handoffState(db, draft) {
   if (draft.kind !== 'original' || !hasHandoffs(db)) return;
   const queued = db.prepare('SELECT route FROM manual_handoffs WHERE draftId=? AND version=? AND accountId=?')
     .get(draft.id, draft.version, settings(db).accountId);
   if (!queued) return;
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='manual_cards'").get()) return 'queued';
-  const card = db.prepare('SELECT thread FROM manual_cards WHERE draftId=? AND version=? AND route=?')
-    .get(draft.id, draft.version, queued.route);
+  const card = matchingCard(db, draft, settings(db).accountId, queued.route);
   return !card ? 'queued' : card.thread ? 'sent' : 'unconfirmed';
 }
 
