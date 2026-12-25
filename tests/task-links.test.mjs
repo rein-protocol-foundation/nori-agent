@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { taskReview } from '../scripts/task-review.mjs';
 import { taskLinks } from '../scripts/task-links.mjs';
 import { validateTrackingConfig } from '../scripts/task-tracking.mjs';
 
@@ -104,7 +105,7 @@ test('native run links survive restarts and use the current approved requester a
   assert.throws(() => f.associate('show'), /local_gateway_required/);
 });
 
-function signedReport(f) {
+function signedReport(f, extraItems = []) {
   const key = join(f.dir, 'reviewer-key');
   f.ok(spawnSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { cwd: f.dir, env: f.env }));
   const privateState = f.raw('product-state', 'old result\n');
@@ -117,7 +118,7 @@ function signedReport(f) {
     items: [{
       id: 'readback', expected: 'The result is recorded.', environment: 'local-synthetic', requiredEvidence: ['readback'],
       check: { kind: 'file-text-equals', path: privateState, expected: 'new result\n' },
-    }],
+    }, ...extraItems],
   };
   const start = value => f.parse(f.accept('start', '--plan', f.json('plan.json', value))).reportId;
   const reportId = start(plan);
@@ -369,4 +370,158 @@ test('gateway diagnostics prioritize process failures and never store or echo ei
   assert.deepEqual(f.link({}).stdout, success.stdout);
   assert.equal(String(f.link({ status: 1 }).stderr), 'task_links_native_task_unavailable\n');
   assert.deepEqual(f.associate('show'), before);
+});
+
+function reviewFixture(t) {
+  const f = fixture(t);
+  const { config, task } = f;
+  const { reportId, review } = signedReport(f, [{
+    id: 'stable', expected: 'Unchanged output', environment: 'fixture', requiredEvidence: ['readback'],
+    check: { kind: 'file-text-equals', path: f.raw('stable', 'unchanged'), expected: 'unchanged' },
+  }]);
+  const attach = round => {
+    const nativeTaskId = 'work-' + round;
+    f.associate('link-run', { nativeTaskId, getNativeTask: () => f.native(nativeTaskId) });
+    f.parse(f.accept('record', '--report', reportId, '--round', String(round)));
+    f.associate('link-report', { reportId, round, nativeTaskId });
+  };
+  f.raw('product-state', 'new result\n');
+  attach(1);
+  const approval = config.taskLinks.review = {
+    task: task.id, reportId, round: 1, stage: 'awaiting_review', publicApproved: true, summary: 'Export available',
+  };
+  const issue = { id: task.linearIssue, team: { id: config.linear.teamId }, updatedAt: '1', archivedAt: null, trashed: false,
+    state: { id: config.statuses.awaiting_acceptance.linearStateId, type: 'started' },
+    attachments: { nodes: [{ url: 'https://github.com/example/nori-agent/issues/1' }], pageInfo: { hasNextPage: false } },
+    comments: { nodes: [], pageInfo: { hasNextPage: false } } };
+  const github = { repository_url: 'https://api.github.com/repos/example/nori-agent', number: 1, state: 'open', updated_at: '1' };
+  const remote = { writes: [], reads: 0, calls: 0 };
+  const save = () => f.json('config.json', config);
+  const fetchImpl = async (url, options) => {
+    remote.calls++;
+    const json = data => ({ ok: true, json: async () => structuredClone(data) });
+    if (url.startsWith('https://api.github.com/')) {
+      assert.equal(options.method, 'GET');
+      return json(url.endsWith('/user') ? { id: config.github.actorId } : github);
+    }
+    assert.equal(url, 'https://api.linear.app/graphql');
+    const { query, variables } = JSON.parse(options.body);
+    const user = { id: config.linear.actorId };
+    if (query.includes('TrackingActor')) return json({ data: { viewer: user } });
+    if (query.includes('TrackingIssue')) {
+      assert.equal(variables.id, task.linearIssue);
+      remote.onRead?.(++remote.reads);
+      return json({ data: { issue } });
+    }
+    assert.match(query, /commentCreate/);
+    const { id, body, issueId } = variables.input;
+    assert.equal(issueId, task.linearIssue);
+    remote.writes.push(variables.input);
+    if (!remote.drop) issue.comments.nodes.push({ id, body, user });
+    if (remote.timeout || remote.drop) throw Error('lost response');
+    return json({ data: { commentCreate: { success: true, comment: { id } } } });
+  };
+  const run = (apply = true) => taskReview({ path: save(), taskId: task.id, apply, fetchImpl,
+    env: { NORI_GITHUB_TOKEN: 'fixture', NORI_LINEAR_TOKEN: 'fixture' } });
+  return { ...f, reportId, review, attach, approval, issue, github, remote, save, run };
+}
+
+test('original Linear pair retains both signed rounds and observes only supported GitHub closure', async t => {
+  const { run, remote, approval, review, accept, parse, reportId, issue, github, attach, raw } = reviewFixture(t);
+  assert.equal((await run(false)).comment, 'absent');
+  assert.equal(remote.writes.length, 0);
+  remote.timeout = true;
+  assert.equal((await run()).comment, 'verified');
+  assert.equal((await run()).comment, 'verified');
+  approval.stage = 'accepted';
+  await assert.rejects(run(), /stage_changed/);
+  review('1', 'return', { note: 'Private feedback', affected: ['readback'] });
+  Object.assign(approval, { stage: 'returned', summary: 'Date format needs correction' });
+  assert.equal((await run()).comment, 'verified');
+  raw('stable', 'changed after first round');
+  parse(accept('rerun', '--report', reportId, '--from', '1', '--change', 'Private change'));
+  await assert.rejects(run(), /newer round/);
+  attach(2);
+  const packet = parse(accept('show', '--report', reportId, '--round', '2', '--format', 'json'));
+  assert.deepEqual(packet.items.map(i => i.evaluatedRound), [2, 1]);
+  Object.assign(approval, { round: 2, stage: 'awaiting_review', summary: 'Date format corrected and checked' });
+  const first = issue.comments.nodes[0];
+  first.body += ' edit';
+  await assert.rejects(run(), /prior_comment_changed/);
+  first.body = remote.writes[0].body;
+  assert.equal((await run()).comment, 'verified');
+  review('2', 'accept', { note: 'Private signoff' });
+  Object.assign(approval, { stage: 'accepted', summary: 'Corrected dates confirmed' });
+  assert.equal((await run()).projection, 'awaiting_acceptance');
+  issue.state = { id: '00000000-0000-4000-8000-000000000006', type: 'completed' };
+  assert.equal((await run(false)).projection, 'other');
+  Object.assign(github, { state: 'closed', state_reason: 'not_planned' });
+  assert.equal((await run(false)).projection, 'other');
+  github.state_reason = 'completed';
+  const result = await run(false);
+  assert.equal(result.projection, 'completed');
+  assert.deepEqual(remote.writes.map(w => w.body.split('\n')[0]), [
+    'Round 1 — Ready for review', 'Round 1 — Returned for correction',
+    'Round 2 — Fix retested, ready for review', 'Round 2 — Accepted by reviewer',
+  ]);
+  assert.match(remote.writes[1].body, /Date format needs correction/);
+  assert.doesNotMatch(JSON.stringify([result, remote.writes]), new RegExp(reportId + '|Private|SSH|work-|product-state|readback'));
+});
+
+test('review requires current audience, private storage, unambiguous pair and unchanged approval', async t => {
+  const { task, config, approval, issue, remote, run, save } = reviewFixture(t);
+  task.nativeOwnerKeys = [];
+  await assert.rejects(run(), /runs_required/);
+  task.nativeOwnerKeys = [primaryOwner];
+  approval.publicApproved = false;
+  await assert.rejects(run(), /approval_required/);
+  approval.publicApproved = true;
+  chmodSync(config.taskLinks.acceptanceStore, 0o750);
+  await assert.rejects(run(), /owner-only/);
+  chmodSync(config.taskLinks.acceptanceStore, 0o700);
+  assert.equal(remote.calls, 0);
+  issue.attachments.nodes.push({ url: 'https://github.com/example/nori-agent/issues/2' });
+  await assert.rejects(run(), /history_unavailable/);
+  issue.attachments.nodes.pop();
+  issue.comments.pageInfo.hasNextPage = true;
+  await assert.rejects(run(), /history_unavailable/);
+  issue.comments.pageInfo.hasNextPage = false;
+  remote.onRead = n => { if (n === 2) issue.updatedAt = '2'; };
+  await assert.rejects(run(), /pair_changed/);
+  remote.onRead = () => { approval.publicApproved = false; save(); };
+  await assert.rejects(run(), /authority_changed/);
+  assert.equal(remote.writes.length, 0);
+});
+
+test('competing and restarted reviews never replay an uncertain comment', async t => {
+  const { remote, run, approval } = reviewFixture(t);
+  remote.drop = true;
+  const outcomes = await Promise.allSettled([run(), run()]);
+  assert.ok(outcomes.some(r => r.value?.comment === 'unconfirmed'));
+  assert.equal((await run()).comment, 'unconfirmed');
+  approval.summary = 'Changed summary';
+  await assert.rejects(run(), /summary_changed/);
+  assert.equal(remote.writes.length, 1);
+});
+
+test('a late return cannot turn an unrelated earlier rerun into a verified retest', async t => {
+  const { run, parse, accept, review, reportId, attach, remote, approval } = reviewFixture(t);
+  await run();
+  parse(accept('rerun', '--report', reportId, '--from', '1', '--affected', 'stable', '--change', 'Unrelated'));
+  review('1', 'return', { note: 'Private correction', affected: ['readback'] });
+  attach(2);
+  approval.round = 2;
+  await assert.rejects(run(), /retest_invalid/);
+  assert.equal(remote.writes.length, 1);
+});
+
+test('a changed private reviewer assignment cannot authorize publication', async t => {
+  const { run, config, reportId, remote } = reviewFixture(t);
+  const path = join(config.taskLinks.acceptanceStore, reportId, 'plan.json');
+  const plan = JSON.parse(readFileSync(path));
+  plan.reviewerSsh.principal = 'changed-reviewer';
+  chmodSync(path, 0o600);
+  writeFileSync(path, JSON.stringify(plan));
+  await assert.rejects(run(), /metadata differs/);
+  assert.equal(remote.calls, 0);
 });

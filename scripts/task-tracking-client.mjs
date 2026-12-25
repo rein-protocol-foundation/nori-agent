@@ -1,5 +1,15 @@
 // Narrow, status-only adapter. Linear's native GitHub integration owns mirroring.
-export function createTrackingClient(config, { fetchImpl = fetch, env = process.env, checkAuthority = () => {} } = {}) {
+export function createTrackingClient(config, options) {
+  return client(config, options, false);
+}
+
+// Only the operator review command requests comment history or appends to Linear.
+export function createReviewClient(config, options) {
+  if (config.actor.mode !== 'nori') throw Error('tracking_review_account_required');
+  return client(config, options, true);
+}
+
+function client(config, { fetchImpl = fetch, env = process.env, checkAuthority = () => {} } = {}, review) {
   const credential = provider => {
     const value = env[config[provider].tokenEnv];
     if (!value?.trim()) throw Error(`tracking_${provider}_credential_missing`);
@@ -49,9 +59,13 @@ export function createTrackingClient(config, { fetchImpl = fetch, env = process.
         return unavailable;
       throw error;
     }
+    const history = review ? 'archivedAt trashed comments(first:100) { nodes { id body user { id } } pageInfo { hasNextPage } }' : '';
     const [github, linear] = await Promise.all([
       request('github', issuePath(task)).catch(classify),
-      graphql('query TrackingIssue($id: String!) { issue(id: $id) { id updatedAt team { id } state { id type } attachments(first:100) { nodes { url } } } }', { id: task.linearIssue }).catch(classify),
+      graphql(`query TrackingIssue($id: String!) { issue(id: $id) {
+        id updatedAt team { id } state { id type } ${history}
+        attachments(first:100) { nodes { url } ${review ? 'pageInfo { hasNextPage }' : ''} }
+      } }`, { id: task.linearIssue }).catch(classify),
     ]);
     if (github !== unavailable && (github?.pull_request || github?.number !== task.githubIssue || !['open', 'closed'].includes(github.state) ||
         github.repository_url !== `https://api.github.com/repos/${config.github.repository}` ||
@@ -62,7 +76,13 @@ export function createTrackingClient(config, { fetchImpl = fetch, env = process.
         !issue?.id || issue.id !== task.linearIssue || issue.team?.id !== config.linear.teamId || !issue.state?.id ||
         !issue.updatedAt)) throw Error('tracking_pair_mismatch');
     if (github === unavailable || linear === unavailable) return null;
+    if (review && (issue.archivedAt !== null || issue.trashed !== false ||
+        issue.attachments.pageInfo?.hasNextPage !== false ||
+        issue.attachments.nodes.filter(a => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\//i.test(a.url)).length !== 1 ||
+        issue.comments?.pageInfo?.hasNextPage !== false || !Array.isArray(issue.comments.nodes)))
+      throw Error('tracking_review_history_unavailable');
     return {
+      ...(review ? { comments: issue.comments.nodes, stateType: issue.state.type } : {}),
       github: { state: github.state, reason: github.state === 'closed' ? github.state_reason : null, revision: github.updated_at },
       linear: { state: issue.state.id, revision: issue.updatedAt },
     };
@@ -84,5 +104,11 @@ export function createTrackingClient(config, { fetchImpl = fetch, env = process.
       if (result.issueUpdate?.success !== true) throw Error('tracking_linear_update_unconfirmed');
     }
   }
-  return { authorize, read, write };
+  async function append(task, id, body) {
+    const { commentCreate } = await graphql(`mutation TaskReview($input: CommentCreateInput!) {
+      commentCreate(input: $input) { success comment { id } }
+    }`, { input: { id, issueId: task.linearIssue, body } });
+    if (!commentCreate?.success || commentCreate.comment?.id !== id) throw Error('tracking_review_unconfirmed');
+  }
+  return review ? { authorize, read, append } : { authorize, read, write };
 }

@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA2.1 / #216 · December 25, 2026 (PST) · Codex. Scenario 6 remains open. Five new [tests](../../../tests/task-links.test.mjs) use throwaway SSH keys, two linked simulated runs and a local readback. One simulated Linear issue retains the offer, return reason, retest and acceptance. Only the returned item was reevaluated. GitHub remained read-only. Delayed closure and cancellation failed the completion check. Also covered hidden sessions, weak store permissions, changed reviewer, late return, lost replies and competing claims. With separate authorization use a fresh Slack case. Privately verify actual reviewer identity and events, both receipts, report access and denial, fix and run references, original Linear comments and official GitHub closure.
+
+SA2.1 / #216 · 2026-12-25（PST）· Codex。场景 6 保持开放。五项新增测试使用临时 SSH 密钥、两次模拟运行和本地读回。同一模拟 Linear 单保留送审、退回原因、复测与接受，仅重测退回项。GitHub 只读，延迟关闭和取消均未判完成。另覆盖会话不可见、私有库权限放宽、评审人变化、迟到退回、丢响应和并发占位。另获授权后用全新 Slack 案例，私下核验真人身份和事件、双轮回执、报告访问与拒绝、修复和运行引用、原单评论及官方镜像关闭状态。
+
 SA2.1 / #215 · December 25, 2026 (PST) · Codex. Scenario 5 open. Six [synthetic tests](../../../tests/assignment-progress.test.mjs) cover two host run IDs on one Linear pair across restart, admin and workspace checks, revocation, concurrent edits, competing updates, stale inputs and uncertain writes. Trackers, authority, Slack and Jev were simulated. With separate authorization use a fresh public test case in the approved channel. Privately verify both Slack events, roles, actual task execution and blocker, Linear and official GitHub IDs, both run references, human edits and the executed next step.
 
 SA2.1 / #215 · 2026-12-25（PST）· Codex。场景 5 仍开放。六项合成测试覆盖重启后同一工单双端关联与两次主运行、管理员和工作区校验、撤权、并发编辑与竞争写入、旧消息及写后不确定。工单、权限、Slack 和 Jev 均为模拟。另获授权后在指定频道用全新公开测试案例，私下核实两条 Slack 事件、角色、真实执行与阻塞、Linear 和官方 GitHub 镜像编号、两次运行引用、人工修改和实际执行的下一步。
