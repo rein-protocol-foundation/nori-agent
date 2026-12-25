@@ -79,7 +79,7 @@ export function createWaker(system, { logger, clock = Date.now } = {}) {
     /** Which host path the next wake() would use. */
     mode: () => typeof system?.requestHeartbeat === 'function' ? 'heartbeat'
       : typeof system?.enqueueSessionEvent === 'function' ? 'session_event' : 'none',
-    wake({ agentId, sessionKey, contextKey, deliveryContext, message, flowIds = [] }) {
+    wake({ agentId, sessionKey, contextKey, deliveryContext, message, flowIds = [], onFailure }) {
       if (typeof system?.requestHeartbeat !== 'function' && typeof system?.enqueueSessionEvent === 'function') {
         // A synchronous refusal throws to the caller, as the heartbeat path does. Admission and
         // the woken turn's outcome resolve later; a refusal or failure there is logged once.
@@ -96,6 +96,7 @@ export function createWaker(system, { logger, clock = Date.now } = {}) {
           // A wake we withdrew ourselves settles as cancelled; that is not a failure.
           if (reported || record.withdrawn) return;
           reported = true;
+          if (onFailure) return onFailure(); // The durable reviewer logs only a fixed cause.
           logger?.warn?.(`Continuation wake ${contextKey} for ${sessionKey} did not complete: ${reason?.message ?? reason}`);
         };
         // A wake the host refused, or that never started a turn, must not stay claimable

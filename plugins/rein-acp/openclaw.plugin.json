@@ -21,6 +21,7 @@
         "description": "Opt-in native managed-flow continuation; optional minimal terminal-summary copies are retained indefinitely when enabled.",
         "properties": {
           "enabled": { "type": "boolean", "default": false },
+          "reviewRecovery": { "type": "boolean", "default": true, "description": "Retry outstanding reviews for newly delegated ACP work. Disable to retain only ordinary startup hints and the initial lifecycle wake." },
           "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 12, "default": 4 },
           "maxNoProgress": { "type": "integer", "minimum": 1, "maximum": 12, "default": 2 },
           "maxRuntimeMs": { "type": "integer", "minimum": 1, "maximum": 86400000, "default": 3600000 },

@@ -1422,8 +1422,9 @@ test('ACP lifecycle duplicates share one pending write; shutdown unsubscribes th
   const original = binding.setWaiting; let release, enter, writes = 0;
   const entered = new Promise(resolve => { enter = resolve; }), gate = new Promise(resolve => { release = resolve; });
   binding.setWaiting = async args => {
-    // Count lifecycle settlement writes, not the separate restart recovery marker.
-    if (args.stateJson.attempts[0].settlement?.source === 'native_acp_lifecycle' && !args.stateJson.recoveryWake) { writes++; enter(); await gate; }
+    // Count only the transition into settlement. Retry reservations preserve the same proof.
+    if (args.stateJson.attempts[0].settlement?.source === 'native_acp_lifecycle' &&
+        !probe.f.flows.get(args.flowId).stateJson.attempts[0].settlement) { writes++; enter(); await gate; }
     return original(args);
   };
   probe.settle(); for (let index = 0; index < 20; index++) probe.emit();
@@ -2670,4 +2671,194 @@ test('missing supplement gaps do not leak a worker handoff or consume a review',
   assert.equal(corrected.phase, 'ready');
   assert.equal(corrected.deadlineAt, prepared.deadlineAt);
   assert.deepEqual(sends, []);
+});
+
+test('outstanding ACP review survives a crash after persistence and after enqueue, but not after commit', async t => {
+  const events = [], sends = [];
+  const probe = await acpEventFixture(t, {
+    system: { enqueueSessionEvent(text, options) { events.push({ text, options }); return {}; } },
+    reportTransport: { post: async args => { sends.push(args); return { ts: '20.001' }; } },
+  });
+  const { f, begun, task } = probe, flow = begun.flowId;
+  // An earlier ordinary startup hint must not consume this future settlement.
+  await f.runtime.gatewayStart({}, {});
+  assert.equal(events.shift().options.contextKey, 'rein-continuation-recovery');
+  const binding = f.tasks.async.managedFlows.bindSession(), original = binding.setWaiting;
+  let interrupted = false, commits = 0;
+  binding.setWaiting = async args => {
+    const before = f.flows.get(flow).stateJson.attempts[0].review;
+    const result = await original(args);
+    const attempt = args.stateJson.attempts[0];
+    if (result.applied && !before && attempt.review) commits++;
+    if (result.applied && !interrupted && attempt.settlement) {
+      interrupted = true;
+      throw Error('simulated loss of process after durable settlement');
+    }
+    return result;
+  };
+  const restart = async () => { await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {}); };
+  probe.settle(); probe.emit();
+  await restart();
+  assert.ok(interrupted);
+  assert.equal(events.length, 1, 'restart recovers the persisted settlement even after the one ordinary hint');
+  assert.equal(events[0].options.contextKey, 'rein-continuation-review');
+  await restart(); // queue accepted, no review committed
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[1].options.deliveryContext, origin);
+  probe.emit(); probe.emit();
+  const review = { action: 'review', flow, scopeRevision: 1, outcome: 'complete',
+    evidence: 'Synthetic evidence', effects: 'none', finalReply: 'Complete.' };
+  await f.call(review);
+  await restart(); probe.emit(); await f.call(review); await restart();
+  assert.deepEqual([events.length, commits, sends.length], [2, 1, 1]);
+  assert.equal(f.flows.get(flow).stateJson.attempts[0].review.runId, task.runId);
+});
+
+test('review recovery isolates sibling settlements and never replays a committed Slack report', async t => {
+  const probe = await lateReviewWake(t, { cancellable: false });
+  const { f, wakes, sends, review } = probe;
+  const second = await settleAnotherAcpRun(probe);
+  await untilWakes(wakes, 2);
+  const record = id => f.flows.get(id).stateJson.attempts.at(-1).settlement.reviewWake;
+  assert.notEqual(record(review.flow).eventId, record(second.flowId).eventId);
+  await f.call(review);
+  assert.deepEqual(record(review.flow).consumed, { transition: 'consumed', cause: 'review_commit', at: 1000 });
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(wakes.length, 3);
+  assert.ok(wakes[2].text.includes(second.flowId));
+  assert.ok(!wakes[2].text.includes(review.flow));
+  assert.equal(record(second.flowId).consumed, undefined);
+  assert.equal(sends.length, 1);
+  await Promise.allSettled([f.call({ ...review, flow: second.flowId }), f.call({ ...review, flow: second.flowId })]);
+  assert.equal(record(second.flowId).consumed.cause, 'review_commit');
+  assert.equal(sends.length, 2);
+});
+
+test('review wake rejection retries on a timer, persists exhaustion and never logs raw causes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [], warnings = [];
+  const probe = await acpEventFixture(t, { system: { enqueueSessionEvent(text) {
+    events.push(text);
+    if (events.length === 1) throw Error('private queue details');
+    return { accepted: Promise.resolve({ ok: false, error: 'private refusal' }) };
+  } } });
+  const { f, begun } = probe;
+  f.dependencies.logger = { warn: line => warnings.push(line) };
+  await f.restart();
+  probe.settle(); probe.emit(); await untilWakes(events, 1);
+  for (const n of [2, 3]) {
+    t.mock.timers.tick(30_000); await untilWakes(events, n);
+    assert.equal(events.length, n);
+  }
+  t.mock.timers.tick(600_000);
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  probe.emit(); await f.runtime.gatewayStop();
+  assert.equal(events.length, 3);
+  const wake = f.flows.get(begun.flowId).stateJson.attempts[0].settlement.reviewWake;
+  assert.equal(wake.exhausted, true);
+  assert.equal(wake.consumed, undefined);
+  assert.deepEqual(wake.reservations.map(r => r.cause), ['settlement', 'queue_failure', 'queue_failure']);
+  assert.ok(warnings.some(line => line.includes(wake.eventId) && line.includes('exhausted')));
+  assert.doesNotMatch(JSON.stringify([warnings, wake]), /private|event-run|CFIXTURE1|ACP lifecycle evidence/);
+  await f.restart();
+  const status = await f.call({ action: 'status', flow: begun.flowId });
+  assert.equal(status.attempts[0].settlement.reviewWake.exhausted, true);
+  assert.equal(status.phase, 'review');
+});
+
+test('restart and already queued reviews reject stale scope, stop, expiry, revocation and replaced sessions', async t => {
+  for (const reason of ['scope', 'stop', 'expiry', 'revoked', 'session', 'identity', 'route']) {
+    let now = 1000;
+    const { f, wakes, wakeTurn, sends, review } = await lateReviewWake(t, { cancellable: false, clock: () => now });
+    const state = f.flows.get(review.flow).stateJson;
+    if (reason === 'scope') state.scopeRevision++;
+    if (reason === 'stop') state.stopRequested = { reason: 'stop', at: now };
+    if (reason === 'expiry') now = state.deadlineAt;
+    if (reason === 'revoked') f.setMember(false);
+    if (reason === 'session') state.source.sessionId = 'previous';
+    if (reason === 'route') f.flows.get(review.flow).requesterOrigin = { ...origin, threadId: '2.002' };
+    if (reason === 'identity') state.attempts[0].settlement.reviewWake.eventId = '0'.repeat(64);
+    await f.runtime.beforeAgentRun({ prompt: wakes[0].text }, wakeTurn);
+    assert.deepEqual(f.runtime.beforePromptBuild({}, wakeTurn)?.toolsAllow, [], reason);
+    await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+    assert.deepEqual([wakes.length, sends.length], [1, 0], reason);
+    await f.runtime.gatewayStop();
+  }
+});
+
+test('disabled review recovery keeps active/status and ordinary one-hint startup for old and new work', async t => {
+  const { f, wakes, review } = await lateReviewWake(t, { cancellable: false });
+  await f.runtime.gatewayStop();
+  f.dependencies.config = { ...config, continuation: { ...config.continuation, reviewRecovery: false } };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.runtime.gatewayStart({}, {});
+  assert.equal(wakes.length, 2);
+  assert.equal(wakes[1].options.contextKey, 'rein-continuation-recovery');
+  assert.ok([review.flow, prepared.flowId].every(id => wakes[1].text.includes(id)));
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal(wakes.length, 2);
+  assert.equal((await f.call({ action: 'active' })).flows.length, 2);
+  assert.equal((await f.call({ action: 'status', flow: review.flow })).phase, 'review');
+});
+
+test('crash immediately after review commit leaves only direct Slack receipt recovery', async t => {
+  const { f, wakes, sends, review } = await lateReviewWake(t, { cancellable: false });
+  const binding = f.tasks.async.managedFlows.bindSession(), original = binding.setWaiting;
+  let commits = 0;
+  binding.setWaiting = async args => {
+    const result = await original(args);
+    if (result.applied && args.stateJson.attempts[0].review && !args.stateJson.slackReport.attemptedAt) {
+      commits++;
+      throw Error('lost commit acknowledgement');
+    }
+    return result;
+  };
+  await assert.rejects(f.call(review), /lost commit acknowledgement/);
+  assert.deepEqual([wakes.length, commits, sends.length], [1, 1, 0]);
+  assert.equal(f.flows.get(review.flow).stateJson.attempts[0].settlement.reviewWake.consumed.cause, 'review_commit');
+  for (let n = 0; n < 2; n++) {
+    await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  }
+  assert.deepEqual([wakes.length, commits, sends.length], [1, 1, 1]);
+  assert.equal(f.flows.get(review.flow).stateJson.slackReport.receipt.ts, '20.001');
+});
+
+test('upgrade does not invent a pending review for an old settlement alongside a fresh one', async t => {
+  const probe = await lateReviewWake(t, { cancellable: false });
+  const { f, wakes, review } = probe;
+  const old = f.flows.get(review.flow).stateJson;
+  delete old.attempts[0].recoverReview;
+  delete old.attempts[0].settlement.reviewWake;
+  old.recoveryWake = { at: 900 };
+  const second = await settleAnotherAcpRun(probe);
+  await untilWakes(wakes, 2);
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  probe.emit(); await f.runtime.gatewayStop();
+  assert.equal(wakes.length, 3);
+  assert.ok(wakes[2].text.includes(second.flowId));
+  assert.ok(!wakes[2].text.includes(review.flow));
+  assert.equal(f.flows.get(review.flow).stateJson.attempts[0].settlement.reviewWake, undefined);
+});
+
+test('a concurrent stop wins the recovery reservation CAS and prevents enqueue', async t => {
+  const { f, wakes, review, sends } = await lateReviewWake(t, { cancellable: false });
+  await f.runtime.gatewayStop(); await f.restart();
+  const binding = f.tasks.async.managedFlows.bindSession(), original = binding.setWaiting;
+  let raced = false;
+  binding.setWaiting = async args => {
+    if (!raced && args.stateJson.attempts[0].settlement.reviewWake.reservations.length === 2) {
+      raced = true;
+      const stateJson = structuredClone(f.flows.get(review.flow).stateJson);
+      stateJson.stopRequested = { at: 1000, reason: 'stop' };
+      assert.ok((await original({ ...args, stateJson })).applied);
+    }
+    return original(args);
+  };
+  await f.runtime.gatewayStart({}, {});
+  assert.ok(raced);
+  assert.deepEqual([wakes.length, sends.length], [1, 0]);
+  const state = f.flows.get(review.flow).stateJson;
+  assert.equal(state.stopRequested.reason, 'stop');
+  assert.equal(state.attempts[0].settlement.reviewWake.reservations.length, 1);
 });
