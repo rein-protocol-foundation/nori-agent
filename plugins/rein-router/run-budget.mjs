@@ -213,15 +213,18 @@ export function createRunBudget(config, { observe = () => {}, onExhausted = () =
       if (budget.promptTokens >= limitsFor(run).maxPromptTokens) exhaust(run, 'prompt-tokens');
     },
     /** Before each model call: `undefined` admits it, a string is the reason to stop instead. */
-    admitModelCall(run) {
-      if (!config.enabled || !run) return undefined;
-      const budget = state(run);
-      if (budget.exhausted && (budget.stopped || budget.finalCallsUsed >= limitsFor(run).finalModelCalls)) {
+    admitModelCall(run, reserveRequest) {
+      const budget = config.enabled && run ? state(run) : undefined;
+      if (budget?.exhausted && (budget.stopped || budget.finalCallsUsed >= limitsFor(run).finalModelCalls)) {
         if (!budget.stopped) observe({ event: 'stopped', reason: budget.exhausted, agentId: run.agentId,
           toolCalls: budget.toolCalls, promptTokens: budget.promptTokens, modelCalls: budget.modelCalls });
         budget.stopped = true;
         return budget.exhausted;
       }
+      // Only real attempts spend a daily request, even with the run guard disabled.
+      // A rejected reservation must leave the last permitted call available.
+      reserveRequest?.();
+      if (!budget) return undefined;
       if (budget.exhausted) budget.finalCallsUsed++;
       budget.modelCalls++;
       return undefined;

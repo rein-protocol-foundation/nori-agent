@@ -32,6 +32,13 @@ SA2.1 / #212 · December 25, 2026 (PST) · Codex. Scenario 2 remains open. Thirt
 
 SA2.1 / #212 · 2026-12-25（PST）· Codex。场景 2 未关闭。13 项合成测试覆盖多行交办、授权拟单、Linear 单次首写、原线程回执、唯一机器人镜像、拒绝、并发、响应丢失和重启查重。已发布 SDK 2026.11.13 加载示例配置，合成派发与消息写入匹配后生成登记提示。未调用真实服务。另获授权后用全新、不提建单的普通交办核对两端创建方向、数量、官方关联和原线程链接、目标、验收条件、下一步。私有证据留在受控位置。
 
+SA-S07 / #221 · December 25, 2026 (PST) · Codex. Partial. [Router regressions](../../../tests/scoped-router.test.mjs) exercise the following boundaries with synthetic requests.
+
+- The 2026.11.13 SDK exposes attachment metadata at model resolution and current images before execution. The scoped Magpie catalog declares text input. Direct, locked and senderless paths refuse unsupported images before admission. The provider wrapper lacks an authenticated per-request audience and budget grant for simple completions. Scoped calls still refuse these. Permitted main compaction calls remain independent of the user run guard.
+- One SQLite connection admitted a Cron run. A second settled it after stream start. The old stream released no result and created no restart hold. The reserved attempt stayed charged, a fresh user ran and the next attempt hit the shared daily cap. Delayed key validation kept prompt usage on the original run. A local stop spent no daily request. A denied reservation preserved the final call even when the run had reached its prompt limit. Daily metering remained active with the run guard off.
+- [Community configuration](../../../scripts/configure-community-session-memory.mjs) keeps session FTS, account and sender DM boundaries, no shared file access and separate main recall. Discord dreaming exclusions alone cannot protect unclassified history. [#586](https://github.com/rein-protocol-foundation/nori-agent/pull/586) owns the warm lookup, deletion and restart probe for #224. Its pending evidence cannot establish physical erasure.
+- Open work includes authorized cross-user capture and compaction through reset and maintenance, native media processing and delivery with verified origin, and current provider, account and key limits. The earlier Knowledge flush candidate remains unverified. No production or billing inference follows from these tests.
+
 SA-ROUTE-01/02 · SA-COST-01 / #67 · December 25, 2026 (PST) · Codex · Partial
 
 - The [December 11 decision](../reference/unified-subscription-access.md#live-oci-route-layout-and-model-refresh) supersedes Qwen-first. The [Community candidate](../../../tests/community-gateway-config.test.mjs) sent one synthetic Bailian DeepSeek v4.1 Flash high request per turn, including difficult input, a normalized monthly 429, cancellation and a fresh turn. No classifier, advanced route or paid fallback. Positive escalation is outside this approval.
