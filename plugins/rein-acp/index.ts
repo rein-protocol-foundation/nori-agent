@@ -116,6 +116,10 @@ export default definePluginEntry({
         ? createRetainedSummaries({ stateDir: api.runtime.state.resolveStateDir(), openSqliteWorkerStore,
           backendModuleUrl: retainedSummaryBackendUrlForRuntime(api.runtimeSource) }) : undefined;
       continuation = config.continuation ? createTaskContinuation({ config: { ...config, hostConfig: api.config }, authorize,
+        dispatchTrace: async () => {
+          const { createDiagnosticTraceContextFromActiveScope } = await import('openclaw/plugin-sdk/diagnostic-runtime');
+          return createDiagnosticTraceContextFromActiveScope();
+        },
         flowStore: useSqlite ? sqliteStore : createTaskFlowStore(nativeTasks), runControl, waker,
         session: api.runtime.agent.session,
         reportTransport: createSlackReportTransport(config.channel, globalThis.fetch, (line: string) => api.logger.warn(line)), steered, events: api.runtime.events, readFileWithinRoot, writeFileWithinRoot,
@@ -140,6 +144,7 @@ export default definePluginEntry({
       api.on('before_agent_finalize', runtime.beforeAgentFinalize);
       api.on('after_tool_call', (event, ctx) => { runtime.afterToolCall(event, ctx); });
       if (continuation) {
+        api.on('reply_dispatch', continuation.questionDispatched, { priority: -1000, eligibleDispatchKinds: ['agent'] });
         api.registerTool(continuation.toolFactory, { names: ['rein_continuation'], optional: true });
         api.on('message_sending', continuation.reportedFollowUpSending);
         api.on('message_received', continuation.messageReceived);
@@ -209,9 +214,10 @@ export default definePluginEntry({
         // A turn queued before a stop gets only its cancellation instruction and no tools.
         const stopped = ctx.agentId === config.channel.agentId ? await stopCutoff.beforePromptBuild(event, ctx) : undefined;
         if (stopped?.toolsAllow) return stopped;
-        const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, ctx);
+        const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, normalizeQueuedTaskTurn(config, ctx));
         // A stale continuation review wake (#350) also narrows the tool surface to none.
-        const merged = extra ? { ...base, ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
+        const merged = extra ? { ...base, ...(extra.appendContext ? { appendContext: extra.appendContext } : {}),
+          ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),
           prependContext: [base?.prependContext, extra.prependContext].filter(Boolean).join('\n') } : base;
         // A real request handed a cancelled turn's stalled-recovery guidance keeps its tools, with a counter-instruction.
         return stopped ? { ...merged, prependContext: [stopped.prependContext, merged?.prependContext].filter(Boolean).join('\n') } : merged;

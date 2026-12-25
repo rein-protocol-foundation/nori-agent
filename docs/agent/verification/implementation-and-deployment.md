@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+SA-M2 / #546 follow-up · December 24, 2026 (PST) · Codex. Both checks passed and 00e63eed deployed at 18:20 PST. Two independent workers shared a single confirmed Slack response. It carried an unrelated premise and an unrequested disclaimer. Bound the question to its human dispatch for assignment and review. After integrating #547, scaffold passed, 709 targeted tests passed and 27 skipped. SQLite with native run control passed 104 and skipped 24. CI and a fresh Slack test remain.
+
 R28 / CMO · December 24, 2026 (PST) · Codex. Reproduced duplicate delivery across reviews. Initial test startup lacked workspace dependencies. With local dependencies, three new cases failed before the fix. Scaffold passed and 210 CMO tests passed with one Linux UID skip. Pending CI and a fresh Slack observation. No historical replay.
 
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. Reproduced the CI package manifest failure. Listed research.mjs and verified that npm pack includes the module byte for byte. The aggregate integration check failed on that plugin job. Scaffold and focused tests passed with the offline SDK in a clean export (630 passed, 27 skipped). Pending CI and a fresh Slack probe after deployment.

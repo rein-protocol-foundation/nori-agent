@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA-M2 / #546 · December 24, 2026 (PST) · Codex. Keep the initiating Slack message available to Main when independent workers return. Verify that nearby unrelated threads cannot supply assumptions. Local checks passed. Live follow-up pending.
+
 R28 / CMO · December 24, 2026 (PST) · Codex. Reuse the latest matching Slack card after a new review. Local tests passed. Check the next naturally occurring revision after deployment.
 
 SA-M2 / #545 follow-up · December 24, 2026 (PST) · Codex. Assign each independent perspective directly and correct incomplete review requests before delivery. Local verification passed. Repeat the two-assistant Slack case after deployment.
