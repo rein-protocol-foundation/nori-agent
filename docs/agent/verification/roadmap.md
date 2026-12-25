@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+D04 / #541 · December 24, 2026 (PST) · Codex. Opt-in task-link failure diagnostics passed synthetic CLI and caller checks. CI pending. / 任务链接失败诊断默认关闭，合成 CLI 和调用方回归通过，待 CI。
+
 R03 / #532 · December 24, 2026 (PST) · Codex. Development review file views passed synthetic checks in all three continuation modes. Native CI pending. / 开发审阅文件分段读取通过三种模式的合成验证，待原生 CI。
 
 R05 / #534 · December 24, 2026 (PST) · Codex. Scoped goal change history passed synthetic restart, cancellation, replay and access checks. Native CI pending. / 目标变更原因仅在授权详情展示。合成重启、取消、重放和访问检查通过，待原生 CI。
