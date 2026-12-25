@@ -1521,7 +1521,7 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 
 | AC | Current evidence | Status | Evidence still required for launch |
 | --- | --- | --- | --- |
-| AC01 | Historical proposal/core checks cover refusal of unidentified senders. Current identity uses authenticated backend operations and canonical verified bindings; relevant local coverage is in `backend-runtime.test.mjs`, `backend-adapter.test.mjs` and `identity-tools.test.mjs`. Profile-email resolution has been removed. | The historical case 1 was skipped, not passed; updating configuration does not change that verdict | Isolated end-to-end evidence for unbound, bound, revoked and expired identities, current role checks and cross-workspace refusal, against the approved backend and transport. |
+| AC01 | [#153 isolated identity and route checks](#slack-identity-and-proposal-decisions). Historical proposal/core checks cover refusal of unidentified senders. Current identity uses authenticated backend operations and canonical verified bindings; relevant local coverage is in `backend-runtime.test.mjs`, `backend-adapter.test.mjs` and `identity-tools.test.mjs`. Profile-email resolution has been removed. | The historical case 1 was skipped, not passed; updating configuration does not change that verdict | Isolated end-to-end evidence for unbound, bound, revoked and expired identities, current role checks and cross-workspace refusal, against the approved backend and transport. |
 | AC02 | `proposals.test.mjs` checks fields, versions and reconfirmation; `proposal-tool-bridge.test.mjs` exercises guarded create/revise/confirm/submit calls. | Local tool tested | Real chat conversation that gathers fields across messages and returns the confirmed summary. |
 | AC03 | #155 · `proposals.test.mjs` and `proposal-store.test.mjs` cover explicit authorization, effective time, attendance limits, exception lists and retries after restart. / 合成测试覆盖零预算授权、生效时间、人数上限、例外清单及重启后重试。 | Core tested | Approved policy scope, responsible exception handler and real fast-track rehearsal. |
 | AC04 | `proposals.test.mjs` routes complete funding requests to governance, including small amounts. | Core tested | Live Board round presentation and provider-backed proposal records. |
@@ -1769,3 +1769,46 @@ CI scope · December 21, 2026 (PST) · Codex. Replayed PR diffs against the sele
 ## HERMES-FEASIBILITY · December 14, 2026 (PST)
 
 Codex verified scripted local edits with two external clients on each harness. Nori 186 passed, Hermes process and Slack 146 passed and 19 skipped, importer 35 passed. Linux chaos 23 skipped. Ingress exception and detached terminal evidence remain gaps. [Results and limits](../../hermes-study/poc-results.md)
+
+### Slack identity and proposal decisions
+
+#153 · AC01–07 · 2026-12-25 PST · Codex · **Release blocked / 暂不放行**. Agent
+[47cb68fd](https://github.com/rein-protocol-foundation/nori-agent/tree/47cb68fd2b9200f5abb64f77a567a94b3c490d61)
+and Foundation [07615046](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/tree/07615046aeef3bc49d04345df33ecf95477700f0).
+The [September run](../../archive/agent/governance-acceptance-2026-09-28.md) still has case 1 skipped.
+Cases 2–10 predate the current interface. All new observations used local synthetic data.
+
+1. **Identity passed separately.** The [tool rehearsal](../../../tests/governance-rehearsal.test.mjs)
+   uses trusted Slack contexts, per-call relay proofs and simulated HTTP responses. An unlinked account
+   cannot prepare a proposal. A second workspace cannot complete the first session. Completion in the
+   original workspace permits a fresh Contributor check. Revocation, expiry and a different workspace
+   each prevent confirmation without a write. A fresh valid submission stores one proposal.
+   Separately, append `--identity-only` to the [local PostgreSQL command](#concurrent-poll-decisions).
+   It adds migrations 20261004013230 and 20261105031221 plus minimal identity and audit tables.
+   Code issuance, wrong-workspace rejection, completion, current role resolution, expiry and revocation
+   passed on PostgreSQL 17.12. No email was sent.
+2. **The current route failed.** In a separate local probe, register the internal Slack profile via
+   [rein-operations](../../../plugins/rein-operations/index.ts) and route the Agent transport to the
+   [Foundation POST handler](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/blob/07615046aeef3bc49d04345df33ecf95477700f0/app/api/agent/operations/route.ts#L177-L229)
+   in process. Use synthetic caller, assertion and role responses, the rehearsal store for persistence,
+   and Foundation writer validation for empty IDs. Prepare and confirm 600 USD minor units in separate
+   turns. The tool echoed 600 and USD, but the handler omitted both fields from `submitProposal` and
+   the fixture stored two nulls. Open a single-candidate poll. The
+   [adapter](../../../packages/foundation-backend/backend-db-adapter.ts) sends `id` for both reads.
+   The handler reads `pollId` and `proposalId`. A direct proposal lookup returned `proposal_id_invalid`.
+   Voting and result reads on both sides of the deadline hit `poll_id_invalid`, surfaced as
+   `poll_lookup_unavailable`. Zero ballots and zero decisions. Adding only the expected keys in a
+   diagnostic transport produced one ballot, a provisional read and one decision. The amount was
+   still missing. The direct store rehearsal bypasses this mapping. Neither control clears the gate.
+3. **Next evidence.** Align the read arguments and preserve the confirmed amount and currency through
+   backend readback. Then use a newly authorized isolated Slack and backend run with fresh fixtures.
+   Verify actual binding delivery, identity refusals, channel and role checks, unchanged confirmation,
+   the frozen pool, ballot receipt, pre-close privacy, final result delivery and identical retry.
+   Community Discord has no voting tools. #154 rules remain open. #155–158 retain their own acceptance
+   gates. A decision grants no spending authority or reservation (#157).
+
+本次仅用本地合成数据，保留九月案例 1 跳过、其余案例早于当前接口的结论。工具层用模拟 HTTP 验证未绑定不能提案、跨工作区不能完成绑定、原工作区完成后重新核验贡献者资格、撤销或过期后不能确认，重新有效提交仅写一条。按[本地命令](#concurrent-poll-decisions)追加 `--identity-only`，临时 PostgreSQL 加载 11 个迁移，发码、跨工作区拒绝、绑定、角色、过期及撤销验证通过，未发邮件。
+
+另从内部 Slack 插件入口调用当前后端路由，模拟鉴权和存储。确认 600 美分后工具回显金额和币种，路由却未传给写入层，两项均为空。开轮成功，读取时客户端发 `id`，后端分别取 `pollId`、`proposalId`。提案查询报标识无效，投票和截止前后查结果均报轮次不可读，零票、零决定。仅在对照实验中补齐读取字段后才有一票、截止前暂定结果和一次结票，金额仍缺失。直连模拟存储通过不能证明接口贯通。
+
+须先对齐读取参数并核对金额、币种落库回读，再经单独授权以新数据联测隔离 Slack 和后端，留存绑定投递、拒绝、角色与频道、原稿确认、候选冻结、选票回执、截止前保密、结果投递与幂等复查证据。社区 Discord 不提供投票入口。#154 规则待定，#155–158 各自验收未齐，获选不授权支出或预留。
