@@ -55,7 +55,7 @@ test('reviewed original skips the command, attaches saved pixels, records only t
   assert.equal(edition.manualCard, 'queued');
   assert.equal(await inbound('approve abcdef123456'), undefined);
   const result = delegateText({ ...act('delegation_result', { runId: 'fixture' }), status: 'completed' });
-  assert.match(result, /还没发到频道里/);
+  assert.match(result, /要求交付 2 项/); // This fixture still owes a second draft.
   assert.doesNotMatch(result, /approve|批准/);
   assert.ok(result.includes(post.body), 'the requesting thread retains copy even while the card is pending');
   await Promise.all([cards().deliver(), cards().deliver()]);
@@ -329,6 +329,19 @@ test('only the verified owner can register one public YouTube release, without u
   assert.match((await inbound(message)).text, /已登记/);
   assert.match((await inbound('视频已发布：https://youtu.be/abcdefghijk?si=ignore')).text, /首次/);
   assert.equal(calls.length, 0);
+});
+
+test('a verified image error survives review and is scoped to its worker edition', t => {
+  const { act, direct } = fixture(t);
+  const draft = act('create_draft', { ...post, imageBrief: { prompt: 'Lights' } }, worker);
+  const ref = { draftId: draft.id, expectedVersion: draft.version };
+  assert.throws(() => act('record_image_failure', ref, { ...worker, imageFailure: 'raw provider text' }), { code: 'forbidden' });
+  act('record_image_failure', ref, { ...worker, imageFailure: 'limit' });
+  direct(draft);
+  const result = () => act('delegation_result', { runId: 'fixture' }).drafts[0];
+  assert.equal(result().imageFailure, 'limit');
+  act('update_draft', { ...ref, expectedVersion: 2, imageBrief: { prompt: 'Replacement' }, reason: 'Change art' }, worker);
+  assert.equal(result().imageFailure, undefined);
 });
 
 test('a newly restricted name blocks an old reviewed card without changing its history', async t => {

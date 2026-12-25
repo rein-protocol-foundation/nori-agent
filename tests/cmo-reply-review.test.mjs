@@ -56,7 +56,7 @@ test('a passing AI review approves the exact trend reply edition as the reviewer
   const { drafts } = act('delegation_result', { runId: 'fixture' });
   assert.equal(drafts[0].body, approved.body);
   assert.equal(drafts[0].aiReview.sendable, true);
-  assert.match(delegateText({ status: 'completed', drafts }), /稿子审过了/);
+  assert.ok(delegateText({ status: 'completed', drafts }).includes(approved.body));
   act('set_account', { accountId: '9007199254740993199', reason: 'rebound account revokes approval' });
   const revoked = act('get_draft', ref);
   assert.equal(revoked.approvedVersion, null);
@@ -165,7 +165,8 @@ test('public web replies require evidence without a CLI import and stay manual a
   assert.equal(draft.aiReview.sendable, false);
   const { drafts } = act('delegation_result', { runId: 'fixture' });
   const result = delegateText({ status: 'completed', drafts });
-  assert.match(result, /还没发[\s\S]*手动发布/);
+  assert.ok(result.includes(draft.body));
+  assert.doesNotMatch(result, /还没发|处理经过|下一步/);
   assert.ok(result.includes(args.sourceUrl));
 });
 

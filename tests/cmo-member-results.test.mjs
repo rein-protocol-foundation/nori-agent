@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { delegateText, replyLanguage, supervisionText } from '../plugins/rein-cmo/member-results.mjs';
+import { delegateEnvelope, delegateText, replyLanguage, supervisionText } from '../plugins/rein-cmo/member-results.mjs';
 import { projectToolResult } from '../plugins/rein-cmo/tool-results.mjs';
 
 const body = '详细正文。'.repeat(120);
@@ -37,7 +37,7 @@ test('completion and failure text distinguish a saved draft from worker commenta
   assert.match(delegateText(failure, 'en'), /stopped before saving/);
   assert.match(delegateText({ ...failure, errorCode: 'model_rate_limited' }, 'en'), /usage limit/);
   assert.match(delegateText({ ...failure, drafts: [row] }), /详细正文[\s\S]*编辑任务意外中断/);
-  assert.match(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), /^A LinkedIn post\.[\s\S]*处理经过/);
+  assert.equal(delegateText({ status: 'completed', drafts: [], summary: 'A LinkedIn post.' }), 'A LinkedIn post.');
 });
 
 test('X is the only platform: replies never ask for a platform and the queue still asks for review', () => {
@@ -161,10 +161,48 @@ test('review requests keep the copy, timing, rationale and question separate', (
   const text = delegateText({ status: 'completed', drafts: [draft] });
   assert.ok(text.startsWith([draft.body, '建议在洛杉矶时间 2099年12月22日 09:00（PST）发布。',
     draft.topicReason, row.sourceUrl].join('\n\n')));
-  assert.match(text, /处理经过[\s\S]*下一步 · 你看这样写合适吗？$/);
+  assert.match(text, /你看这样写合适吗？$/);
+  assert.doesNotMatch(text, /处理经过|下一步/);
   for (const status of ['expired', 'paused', 'sensitive_review', 'reconcile_pending', 'published']) {
     const reply = supervisionText('status', { view: 'copy' }, { drafts: [{ ...draft, status }] }, {});
     assert.doesNotMatch(reply, /建议在|internal evidence|手动发布|你看这样写/);
   }
   assert.match(delegateText({ status: 'needs_input', question: '报名几点截止？' }), /处理经过[\s\S]*下一步 · 报名几点截止？$/);
+});
+
+test('one reviewed post returns only the saved edition, reason and future local recommendation', () => {
+  const post = { ...row, body: 'Lights off.\n\nHappy holidays!', aiReview: { verdict: 'PASS' },
+    topicReason: '用节日问候感谢值班的同事。', scheduledAt: '2099-12-25T02:30:00Z',
+    imageBrief: { prompt: 'Private brief' }, image: { sha256: 'fixture' }, alternatives: ['Alternate'] };
+  const summary = JSON.stringify({ outcome: 'completed', deliverable: 'Lights off.\n\nAlternate\n\nImage description',
+    execution_summary: ['Reviewed and queued'], blockers: [], next_action: 'None needed' });
+  for (const manualCard of ['queued', 'sent', 'unconfirmed', undefined]) {
+    const result = { status: 'completed', drafts: [{ ...post, manualCard }], summary };
+    assert.equal(delegateEnvelope(result).outcome, 'completed');
+    assert.equal(delegateText(result), post.body + '\n\n' + post.topicReason + '\n\n建议在洛杉矶时间 2099年12月24日 18:30（PST）发布。');
+  }
+  for (const change of [{ sensitive: true }, { currentVersion: 4 }]) {
+    assert.ok(!delegateText({ status: 'completed', drafts: [{ ...post, ...change }], summary }).includes(post.body));
+  }
+});
+
+test('missing artwork has a short localized explanation without the brief or a guessed cause', () => {
+  const post = { ...row, body: 'Happy holidays!', aiReview: { verdict: 'PASS' }, manualCard: 'queued' };
+  const render = (extra, lang) => delegateText({ status: 'completed', drafts: [
+    { ...post, imageBrief: { prompt: 'Private brief', generate: true }, ...extra }] }, lang);
+  assert.equal(render({ imageFailure: 'limit' }), post.body + '\n\n图片生成达到用量上限，未能生成配图。');
+  assert.equal(render({}, 'en'), post.body + '\n\nNo reviewed image was available to attach.');
+  assert.equal(render({ imageBrief: { prompt: 'Brief only', generate: false } }), post.body);
+  assert.equal(render({ imageBrief: null }), post.body);
+});
+
+test('one reviewed post preserves an unfinished requirement and the specific input needed', () => {
+  const post = { ...row, body: 'Join us on Friday.', aiReview: { verdict: 'PASS' }, manualCard: 'sent' };
+  const worker = { outcome: 'blocked_with_partial_output', deliverable: post.body + '\n\nAlternate post',
+    execution_summary: ['Internal routing'], blockers: ['Registration URL is missing.'], next_action: 'Please share the signup link.' };
+  for (const status of ['completed', 'failed']) {
+    const result = { status, errorCode: 'worker_blocked', drafts: [post], summary: JSON.stringify(worker) };
+    assert.equal(delegateEnvelope(result, 'en').outcome, 'blocked_with_partial_output');
+    assert.equal(delegateText(result, 'en'), [post.body, ...worker.blockers, worker.next_action].join('\n\n'));
+  }
 });

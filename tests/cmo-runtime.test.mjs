@@ -1,3 +1,4 @@
+import { review } from './cmo-review-fixture.mjs';
 import { delegateText, supervisionText } from '../plugins/rein-cmo/member-results.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -608,6 +609,7 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const { context, source } = memberContexts();
   context.deliveryContext = { channel: 'slack', accountId: source.accountId, to: source.chatId };
   const target = {};
+  runAction(settings.dbPath, 'set_account', { accountId: '123', reason: 'fixture' }, host);
   let child, finishInline = true, saveDraft = true;
   const wakes = [];
   const waiting = Promise.withResolvers();
@@ -637,9 +639,11 @@ test('member result returns only this run’s saved editions; a timeout wakes th
         imageBrief: { prompt: 'Fixture art' } });
       if (saveDraft) {
         const draft = readStatus(settings.dbPath).drafts[0];
-        runAction(settings.dbPath, 'attach_reviewed_image', { draftId: draft.id, expectedVersion: draft.version },
+        const illustrated = runAction(settings.dbPath, 'attach_reviewed_image', { draftId: draft.id, expectedVersion: draft.version },
           { role: 'cmo', id: 'cmo-run:' + child.runId, reviewedImage: {
             mimeType: 'image/jpeg', buffer: Buffer.from('ffd8ff00ffd9', 'hex') } });
+        if (finishInline) review((action, args, actor) => runAction(settings.dbPath, action, args,
+          { ...actor, manualRoute: 'fixture' }), illustrated);
       }
       return { runId: child.runId, sessionKey: child.sessionKey };
     },
@@ -696,6 +700,9 @@ test('member result returns only this run’s saved editions; a timeout wakes th
   const sentContext = { channelId: 'slack', sessionKey: source.sessionKey, accountId: source.accountId, runId: source.runId };
   const rewritten = await harness.hooks.get('reply_payload_sending')({ kind: 'final', channel: 'slack', sessionKey: source.sessionKey,
     runId: source.runId, payload: { text: '写好了。' } }, sentContext);
+  assert.equal(first.drafts[0].manualCard, 'queued');
+  assert.equal(first.outcome, 'completed');
+  assert.equal(rewritten.payload.text, first.drafts[0].body);
   assert.deepEqual(rewritten.payload.mediaUrls, ['/fixture/outbound/draft-1.jpg']);
   harness.terminal({ stream: 'lifecycle', runId: source.runId, agentId: source.agentId, sessionKey: source.sessionKey,
     data: { phase: 'error', executionSettled: true } });

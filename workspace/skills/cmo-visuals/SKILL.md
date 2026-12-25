@@ -17,7 +17,7 @@ Attach one when it does work the text cannot:
   (the quoted post is already the visual).
 
 When you attach one, say in the draft brief what the image is and why it earns its place. When you
-skip one on a post that would normally have it, say why in one line.
+skip one on a post that would normally have it, keep the reason in private notes.
 
 ## Formats
 

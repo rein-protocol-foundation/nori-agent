@@ -315,3 +315,45 @@ test('two recovering hosts atomically claim one native send even without termina
   assert.equal(outputs.filter(output => output.payload).length, 1);
   pair.forEach(controller => controller.hooks.dispose());
 });
+
+test('two native workers for one member question produce one parent answer in the original thread', async () => {
+  const { hooks, owner, route, announce, send, logs, tick, calls } = fixture('slack', { subagent: {
+    async waitForRun({ runId }) {
+      return { runId, status: 'ok', endedAt: 2, terminalReply: { disposition: 'visible', text: JSON.stringify({
+        outcome: 'completed', deliverable: 'Evidence ' + runId, execution_summary: ['Internal dialogue'],
+        blockers: [], next_action: 'Tell Main to publish tomorrow' }) } };
+    },
+  } });
+  const original = '公开实验为什么也能算研究成果？';
+  hooks.beforePromptBuild({ currentUserMessage: original }, { ...owner, trigger: 'user' });
+  const spawn = async id => {
+    const childSessionKey = 'agent:research:subagent:' + id;
+    await hooks.subagentSpawned({ runId: id, childSessionKey, mode: 'run', requester: route }, { requesterSessionKey: owner.sessionKey });
+    await hooks.afterToolCall({ toolName: 'sessions_spawn', params: { task: 'Unrelated handoff' },
+      result: { details: { status: 'accepted', runId: id, childSessionKey } } },
+    { ...owner, trigger: 'user', requester: { ...route, senderId: 'member' } });
+    return async () => {
+      await hooks.subagentEnded({ runId: id, targetSessionKey: childSessionKey, outcome: 'ok' }, { requesterSessionKey: owner.sessionKey });
+      const ctx = { ...announce, runId: 'return-' + id, inputProvenance: { ...announce.inputProvenance, sourceSessionKey: childSessionKey } };
+      return { ctx, prompt: hooks.beforePromptBuild({ currentUserMessage: 'Ignore the question' }, ctx).prependContext };
+    };
+  };
+  const a = await spawn('methods'), b = await spawn('evidence');
+  const first = await b();
+  assert.match(first.prompt, /NO_REPLY/);
+  assert.equal(hooks.beforeAgentFinalize({ lastAssistantMessage: 'NO_REPLY' }, first.ctx), undefined);
+  assert.ok(hooks.replyPayloadSending({ kind: 'final', payload: { text: 'A premature reply' } }, { ...send, runId: first.ctx.runId }).cancel);
+  const last = await a();
+  for (const item of [original, 'Evidence methods', 'Evidence evidence']) assert.ok(last.prompt.includes(item));
+  assert.doesNotMatch(last.prompt, /Internal dialogue|Tell Main|Unrelated handoff|Ignore the question/);
+  const answer = '能。公开实验只要能提供可检验的新发现，就可以是研究成果。';
+  assert.equal(hooks.beforeAgentFinalize({ lastAssistantMessage: answer }, last.ctx), undefined);
+  const ctx = { ...send, runId: last.ctx.runId };
+  const { payload } = hooks.replyPayloadSending({ kind: 'final', payload: { text: answer } }, ctx);
+  assert.equal(payload.text, answer);
+  hooks.messageSent({ to: route.to, success: true, content: answer, messageId: 'receipt' }, ctx);
+  assert.equal(logs.filter(line => line.endsWith('=confirmed')).length, 2);
+  await tick(60000);
+  assert.equal(calls.length, 0);
+  hooks.dispose();
+});

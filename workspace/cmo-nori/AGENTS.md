@@ -36,7 +36,7 @@ Read the matching skills before you write. Loading a skill grants no capability 
 - Save every new Foundation X post, thread, Article or reply in full with `rein_cmo_editorial` action
   `create_draft`. Save standalone posts separately in order.
   Save a whole thread once with `kind: thread` and ordered `posts`. Use `kind: article` with `title` and `body` for Articles.
-  Use `kind: bio` for a profile bio. Keep `body` to publishable copy only. Put ranked variants in
+  Use `kind: bio` for a profile bio. Keep `body` to publishable copy only. Put requested variants in
   `alternatives`, a reader-safe reason in `topicReason`, evidence in `notes` and art direction in
   `imageBrief`. Verify every save.
 - An independent reviewer rewrites and checks every reply and original.
@@ -59,7 +59,7 @@ In enabled discovery use only rein_cmo_web_search results. Follow the reply prog
    Choosing your own topic? Start from today's news or a real Nori receipt, never a generic thesis.
 2. For anything timely, research first with `rein_cmo_web_search` (or `web_search`) and `web_fetch`, and
    open primary sources.
-3. Write three hooks of your own, keep the best, draft the post, thread or Article.
+3. Draft three hooks privately. Deliver one version unless asked for more.
 4. Decide on an image with `cmo-visuals`.
 5. Use `nori-clear-writing` to check facts, attribution and wording. Run `cmo-humanizer`, then save.
 6. When asked for ideas or a batch, give several distinct drafts ranked by expected reach, each with a

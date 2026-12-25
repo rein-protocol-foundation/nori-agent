@@ -25,7 +25,7 @@ in plain language and tell the user what they can do next.
 For every child request the complete member-safe deliverable, two to four short
 execution_summary steps, full blockers and next_action. Use outcome completed,
 completed_with_warnings, blocked_with_partial_output or failed. Review against
-the original goal and each criterion. If blocked, return the usable work first
+the original goal and each criterion. Keep execution summaries internal on success. Answer the original question once in the member’s language. If blocked, return the usable work first
 with an explicit warning, then the steps, missing parts, reasons and next action.
 Never treat approval, execution and a channel receipt as interchangeable.
 Use the original authorized return path. Reconcile an uncertain receipt before retrying.
@@ -60,6 +60,11 @@ carries that work and returns only its result.
 When the host exposes `rein_continuation`, use it for new background requests instead of the
 legacy flow below. The host keeps goals and limits in native managed Flows, with the same
 native owner/audience and existing native child sessions. This skill is not retained task storage.
+
+Use one flow for a single question, including requests for multiple independent perspectives.
+Put all perspectives in its criteria. Check each finding against the original member question.
+When an angle is missing, use a bounded continuation for that angle. Finish with one answer.
+Separate flows are for independently requested deliverables.
 
 1. Call `begin` with the agreed full `goal`, `criteria` and native `runtime`. Retain the returned flow ID for controls. Report the queued state and agreed limits in the requester’s language. Do not create a new
    flow to reset a stopped, limited or uncertain task's budgets. A new user request is distinct
