@@ -12,6 +12,10 @@ D02 / #539 · December 25, 2026 (PST) · Codex. [Reproduction and accounting](..
 
 D02 / #539 · 2026-12-25（PST）· Codex。四个工具默认可见 JSON 从 5,663 降至 2,898 字节，注册数据从 6,129 降至 3,364。每组 25 个脚本调用结果一致，7 个错误参数均按预期拒绝。帮助不联网，越权不返回详情。计入历史和输出后，原版共 298,638 字节，精简版每次查询零、一、两次分别为 160,388、248,274、341,375 字节。未观测模型选择，保留基线。
 
+#357 · December 25, 2026 (PST) · Codex. **Offline pass, live watch pending.** On Node 24.16.0 run `GIT_ALLOW_PROTOCOL=file node --test tests/update-openclaw.test.mjs tests/watch-openclaw.test.mjs`. Seven passed. The tagged fixture reported two commits without changing shallow history, refs, objects or local edits. Mock issue pages proved one comment per Los Angeles week even after a lost POST response. No real weekly comment was sent. Record authorized run and comment links for consecutive weeks and verify same-week deduplication before closure.
+
+#357 · 2026-12-25（PST）· Codex。**离线通过，真实周报待验收。** 按上方命令复测，7 项通过。合成仓库报告正确列出两个提交，浅克隆历史、引用、对象与本地修改不变。模拟分页评论和提交成功后响应丢失，洛杉矶时间每周只写一条。未实际发布。结单前需补授权后连续两周的运行与评论链接，并核实同周去重。
+
 D04 / #541 · December 24, 2026 (PST) · Codex. On Node 24.16.0 run `node --test --test-name-pattern=gateway tests/task-links.test.mjs` with the new tests and fixture. For the baseline use the CLI from f6a97cd9 in a disposable copy. Two passed and three failed. The old CLI exited 0 for an invalid UTF-8 byte inside a JSON string and for ENOBUFS with status 0 and a complete JSON prefix. It emitted no timeout diagnostic. All five now pass. Failures exit 1 without binding. Eleven diagnostic cases checked priority, the 37 ms synthetic clock delta and unique IDs. Neither stream's sentinel appeared in CLI output, diagnostics or SQLite. A successful link survived disabling diagnostics.
 
 D04 / #541 · 2026-12-24（PST）· Codex。保留新测试及夹具，用上述命令对比旧版和新版。旧版两项通过、三项失败，字符串内非法字节及溢出后残留完整 JSON 均误报成功，超时无诊断。新版五项全过，失败退出码为 1 且未绑定。11 种诊断场景核对优先级、合成时钟差值 37 毫秒及独立随机标识。两路哨兵均未进入 CLI 输出、诊断或数据库，关闭诊断后原有链接不变。

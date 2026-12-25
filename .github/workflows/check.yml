@@ -19,5 +19,9 @@ jobs:
       - run: node scripts/check.mjs
       - name: Test CI scope selection without installing OpenClaw
         run: node --test tests/ci-scope.test.mjs
+      - name: Test upstream automation with local Git fixtures
+        run: node --test tests/update-openclaw.test.mjs tests/watch-openclaw.test.mjs
+        env:
+          GIT_ALLOW_PROTOCOL: file
       - name: Test AI news pipeline with Python standard library
         run: python3 tests/ai-news.test.py

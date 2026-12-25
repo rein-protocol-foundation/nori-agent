@@ -1,0 +1,27 @@
+name: OpenClaw weekly watch
+on:
+  schedule:
+    - cron: '17 17 * * 1'
+permissions: {}
+concurrency:
+  group: openclaw-weekly-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    if: github.repository == 'rein-protocol-foundation/nori-agent' && vars.OPENCLAW_WATCH_ISSUE != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/watch-openclaw.mjs
+        env:
+          OPENCLAW_WATCH_ISSUE: ${{ vars.OPENCLAW_WATCH_ISSUE }}
+          GITHUB_TOKEN: ${{ github.token }}
