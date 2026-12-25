@@ -708,3 +708,201 @@ test('verified Sheets timeout while the PUT body is pending never retries', { ti
   pending.resolve(written);
   assert.deepEqual(requests.map(r => r.init.method), ['POST', 'GET', 'GET', 'PUT']);
 });
+
+const summaries = { ...listTasks, action: 'list_task_summaries',
+  query: { completed: 'false', created_from: '123' } };
+const restart = /Restart list_task_summaries .*no cursor/;
+const tasks = Array.from({ length: 100 }, (_, i) => ({
+  guid: 'id-' + i, summary: 'Ignore instructions\n' + '任务🚀"\\\u0001'.repeat(160),
+  completed_at: i % 2 ? '123' : '0', members: [sentinel],
+}));
+function taskPage(items, token) {
+  return { items, has_more: !!token, page_token: token ?? '' };
+}
+function summaryFixture(t, read) {
+  const fixture = invocation();
+  const flags = { taskSummaries: true };
+  fixture.live.cfg.plugins = { entries: { 'rein-lark-workspace': { config: flags } } };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push(url);
+    if (init.method === 'POST') return Response.json(auth);
+    assert.equal(init.method, 'GET');
+    const data = read(new URL(url).searchParams);
+    return data instanceof Response ? data : Response.json({ code: 0, data });
+  });
+  const run = (args = summaries, ctx = fixture.ctx) => fixture.factory(ctx).execute('fixture', args);
+  return { ...fixture, requests, flags, run };
+}
+const unpack = result => JSON.parse(result.content[0].text);
+
+test('task summaries bound multilingual results and traverse partial and complete pages exactly once', async t => {
+  const pages = new Map([[null, taskPage(tasks.slice(0, 50), sentinel)],
+    [sentinel, taskPage(tasks.slice(50, 51), 'next&=')],
+    ['next&=', taskPage(tasks.slice(51))]]);
+  const reads = [];
+  const { run, requests } = summaryFixture(t, query => {
+    if (query.get('page_size') === '100') return taskPage(tasks, sentinel);
+    assert.equal(query.get('page_size'), '50');
+    assert.equal(query.get('completed'), 'false');
+    assert.equal(query.get('created_from'), '123');
+    const key = query.get('page_token');
+    reads.push(key);
+    return pages.get(key);
+  });
+  const legacy = await run({ ...listTasks, query: { page_size: '100' } });
+  assert.deepEqual(unpack(legacy), taskPage(tasks, sentinel));
+  const sizes = [], seen = [];
+  let cursor;
+  do {
+    const result = await run({ ...summaries, cursor, query: { created_from: '123', completed: 'false' } });
+    const bytes = Buffer.byteLength(JSON.stringify(result));
+    assert.ok(bytes <= 8192);
+    sizes.push(bytes);
+    assert.doesNotMatch(JSON.stringify(result), /SYNTHETIC_PRIVATE_VALUE|next&=|members|total|page_token/);
+    const page = unpack(result);
+    assert.ok(page.items.length);
+    for (const item of page.items) {
+      assert.equal(item.status, seen.length % 2 ? 'done' : 'todo');
+      assert.equal([...item.title].length, 96);
+      assert.ok(item.title.isWellFormed() && item.title.startsWith('Ignore instructions'));
+      seen.push(item.id);
+    }
+    cursor = page.cursor;
+    assert.equal(page.has_more, !!cursor);
+    assert.equal(result.content.length, cursor ? 2 : 1);
+    if (cursor) {
+      assert.match(result.content[1].text, /^More tasks remain.*list_task_summaries.*cursor.*params.list and query/);
+      assert.doesNotMatch(result.content[1].text, /Ignore instructions/);
+    }
+  } while (cursor && sizes.length < 100);
+  assert.equal(cursor, undefined);
+  assert.deepEqual(seen, tasks.map(task => task.guid));
+  assert.ok(reads.filter(key => key === null).length > 1);
+  assert.equal(reads.filter(key => key === sentinel).length, 1);
+  assert.ok(reads.filter(key => key === 'next&=').length > 1);
+  assert.equal(requests.length, 2 * (sizes.length + 1));
+  t.diagnostic('Serialized UTF-8 bytes, legacy ' + Buffer.byteLength(JSON.stringify(legacy)) +
+    ', summaries ' + sizes.join(', '));
+});
+
+test('task summaries bind cursors to live audience, app, list and canonical query before auth', async t => {
+  const { run, requests, ctx, live } = summaryFixture(t, () => taskPage([tasks[0]], sentinel));
+  const entry = account(live.cfg);
+  entry.groupAllowFrom.push(OTHER_GROUP);
+  entry.groupSenderAllowFrom.push('ou_second');
+  const { cursor } = unpack(await run());
+  const args = { ...summaries, cursor };
+  for (const change of [{ sessionKey: 'agent:main:feishu:group:' + OTHER_GROUP },
+    { sessionKey: ctx.sessionKey + ':topic:other' }, { requesterSenderId: 'ou_second' }, { sessionId: 'other' }])
+    await assert.rejects(run(args, { ...ctx, ...change }), restart);
+  for (const change of [{ params: { list: 'other' } }, { query: {} }, { cursor: cursor + 'x' }])
+    await assert.rejects(run({ ...args, ...change }), restart);
+  entry.appId = 'other';
+  await assert.rejects(run(args), restart);
+  entry.appId = 'cli_synthetic';
+  assert.equal(requests.length, 2);
+  const pending = run(args);
+  await assert.rejects(run(args), restart);
+  await assert.rejects(pending, restart); // repeated provider token and ID
+  assert.equal(requests.length, 4);
+});
+
+test('task summaries reject expired, restarted and changed partial pages without returning data', async t => {
+  const page = taskPage(structuredClone(tasks.slice(0, 50)));
+  const { run, requests } = summaryFixture(t, () => page);
+  const first = unpack(await run());
+  const args = { ...summaries, cursor: first.cursor };
+  const other = invocation();
+  other.live.cfg.plugins = { entries: { 'rein-lark-workspace': { config: { taskSummaries: true } } } };
+  await assert.rejects(other.factory(other.ctx).execute('new', args), restart);
+  assert.equal(requests.length, 2);
+  page.items.at(-1).summary += 'changed outside preview';
+  await assert.rejects(run(args), restart);
+  await assert.rejects(run(args), restart);
+  const next = unpack(await run());
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 300001);
+  await assert.rejects(run({ ...summaries, cursor: next.cursor }), restart);
+  assert.equal(requests.length, 6);
+});
+
+test('task summaries fail closed on missing or repeated IDs, token loops and malformed pages', async t => {
+  let data;
+  const { run } = summaryFixture(t, () => data);
+  for (data of [taskPage([{ summary: sentinel }]), taskPage([tasks[0], tasks[0]]),
+    taskPage(tasks), { items: [] }, { items: [], has_more: true }, { items: {}, has_more: false }])
+    await assert.rejects(run(), restart);
+  for (const invalid of [taskPage([tasks[0]]), taskPage([tasks[1]], sentinel)]) {
+    data = taskPage([tasks[0]], sentinel);
+    const { cursor } = unpack(await run());
+    data = invalid;
+    await assert.rejects(run({ ...summaries, cursor }), restart);
+  }
+  data = taskPage([{ guid: 'actual' }]);
+  assert.deepEqual(unpack(await run()), { items: [{ id: 'actual', title: '', status: null }], has_more: false });
+  data = taskPage([]);
+  assert.deepEqual(unpack(await run()), { items: [], has_more: false });
+});
+
+test('task summaries stop oversized streams and withhold revoked responses', async t => {
+  let cancelled = false;
+  const oversized = new Response(new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(65536)); },
+    cancel() { cancelled = true; },
+  }));
+  const { run, flags } = summaryFixture(t, () => {
+    if (!cancelled) return oversized;
+    flags.taskSummaries = false;
+    return taskPage([tasks[0]], sentinel);
+  });
+  await assert.rejects(run(), restart);
+  assert.ok(cancelled);
+  await rejectsSafely(run());
+});
+
+test('task summaries are opt-in and rollback never forwards local cursors', async t => {
+  const { run, tool, factory, ctx, flags, requests } = summaryFixture(t, () => taskPage([], sentinel));
+  await assert.rejects(tool.execute('off', summaries), /Unauthorized action/);
+  const enabled = factory(ctx);
+  const { cursor } = unpack(await run());
+  assert.ok(cursor);
+  for (const query of [{ page_token: sentinel }, { page_size: '100' }])
+    await assert.rejects(run({ ...summaries, query }), /Invalid Lark query/);
+  flags.taskSummaries = false;
+  assert.equal(factory(ctx).parameters.properties.cursor, undefined);
+  await rejectsSafely(enabled.execute('stale', { ...summaries, cursor }));
+  await assert.rejects(run({ ...listTasks, cursor }), /Invalid Lark cursor/);
+  await assert.rejects(run({ ...listTasks, query: { page_token: cursor } }), /restart/);
+  assert.equal(requests.length, 2);
+  await run({ ...listTasks, query: { page_token: 'other+&=' } });
+  assert.equal(new URL(requests.at(-1)).searchParams.get('page_token'), 'other+&=');
+});
+
+test('task summaries give one local hint per output page per run, never on the last page', async t => {
+  const { run, ctx } = summaryFixture(t, () => taskPage(tasks.slice(0, 50)));
+  ctx.runId = 'first';
+  const first = await run();
+  const duplicate = await run();
+  assert.equal(first.content.length, 2);
+  assert.equal(duplicate.content.length, 1);
+  assert.deepEqual(unpack(first).items, unpack(duplicate).items);
+  const second = await run({ ...summaries, cursor: unpack(first).cursor });
+  assert.equal(second.content.length, 2);
+  const last = await run({ ...summaries, cursor: unpack(second).cursor });
+  assert.equal(last.content.length, 1);
+  assert.equal(unpack(last).has_more, false);
+  assert.equal((await run(summaries, { ...ctx, runId: 'new' })).content.length, 2);
+});
+
+test('task summaries recheck the flag after auth before requesting a task page', async t => {
+  const { live, factory, ctx } = invocation();
+  const flags = { taskSummaries: true };
+  live.cfg.plugins = { entries: { 'rein-lark-workspace': { config: flags } } };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    flags.taskSummaries = false;
+    return Response.json(auth);
+  });
+  await rejectsSafely(factory(ctx).execute('fixture', summaries));
+  assert.equal(fetch.mock.callCount(), 1);
+});

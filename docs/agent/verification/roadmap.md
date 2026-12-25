@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+A04 / #526 · December 24, 2026 (PST) · Codex. Optional Lark task summaries passed synthetic pagination, byte and access checks. Native CI pending. / 飞书可选任务摘要已通过合成分页、字节和准入验证，待原生 CI。
+
 E02 / #537 · December 24, 2026 (PST) · Codex. Optional single-pass GitHub and Linear sync observation passed synthetic checks. Native CI pending. / 可选单次只读同步观察已通过合成验证，原生检查待 CI。
 
 R01 / #530 · December 24, 2026 (PST) · Codex. Authorized startup overview and full lookup compatibility verified on synthetic fixtures. Native checks pending in CI. / 启动摘要只统计已授权任务，合成测试验证完整查询兼容性。原生检查待 CI。
