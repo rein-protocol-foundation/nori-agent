@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+E01 / #536 · December 24, 2026 (PST) · Codex. Recover pending ACP reviews within the original scope and deadline. Local synthetic recovery and compatibility tests passed. Pinned source CI pending.
+
 A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.
 
 D01 / #538 · December 24, 2026 (PST) · Codex. Added a [synthetic discovery benchmark](../../../evals/tool-discovery.md) with separate development and evaluation cases. Reuse the paired prompts for future comparisons. No change to production tools. / 工具发现离线评测已通过本地验证，开发集与评测集分开。后续可复用同文异权用例，生产工具不变。
