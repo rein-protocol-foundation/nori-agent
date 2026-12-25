@@ -11,6 +11,7 @@ export const orders = [
 export const orderAgent = mode => 'nori-order-' + mode;
 export const orderMarker = (mode, sender) => 'CASE_' + mode.toUpperCase() + '_' + sender;
 export const orderSender = sender => sender === 'A' ? '100000000000000003' : '100000000000000005';
+export const abortSettleMs = 500;
 // Host-added user messages may follow the channel input. After an abort the
 // transport can also combine adjacent user messages. Use the latest case tag
 // at both observation points. Only the ingress hook supplies sender identity.
@@ -83,8 +84,13 @@ export function registerOrderProbe(api, production, abortRun) {
             signal.addEventListener('abort', () => record('aborted'), { once: true });
             record('cancel');
             if (!abortRun(sessionId)) throw new Error('native_order_cancel_failed');
-            await waitForOrder(agentId, 'aborted', 'A');
-            if (mode === 'drain') await waitForOrder(agentId, 'entered', 'B');
+            if (!signal.aborted) await waitForOrder(agentId, 'aborted', 'A');
+            if (mode === 'drain') {
+              // Keep only the provider promise pending across the configured window.
+              // The native prompt may already have exited via the host's abort race.
+              await Promise.all([delay(abortSettleMs), waitForOrder(agentId, 'entered', 'B')]);
+              record('released');
+            }
           }
           if (sender === 'B' && mode === 'drain') await waitForOrder(agentId, 'refused', 'A');
           record('dispatch');
