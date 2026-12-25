@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+D02 / #539 · December 25, 2026 (PST) · Codex. [Reproduction and accounting](../../../evals/lark-action-help.md). Default four-tool visible JSON fell from 5,663 to 2,898 bytes, registered from 6,129 to 3,364. Identical 25 scripted calls and seven expected parameter rejections per run. No fetches for help or disclosure on denial. Total bytes including history and outputs were 298,638 existing vs 160,388 / 248,274 / 341,375 concise with zero / one / two queries per request. No observed model choices. Retain baseline.
+
+D02 / #539 · 2026-12-25（PST）· Codex。四个工具默认可见 JSON 从 5,663 降至 2,898 字节，注册数据从 6,129 降至 3,364。每组 25 个脚本调用结果一致，7 个错误参数均按预期拒绝。帮助不联网，越权不返回详情。计入历史和输出后，原版共 298,638 字节，精简版每次查询零、一、两次分别为 160,388、248,274、341,375 字节。未观测模型选择，保留基线。
+
 D04 / #541 · December 24, 2026 (PST) · Codex. On Node 24.16.0 run `node --test --test-name-pattern=gateway tests/task-links.test.mjs` with the new tests and fixture. For the baseline use the CLI from f6a97cd9 in a disposable copy. Two passed and three failed. The old CLI exited 0 for an invalid UTF-8 byte inside a JSON string and for ENOBUFS with status 0 and a complete JSON prefix. It emitted no timeout diagnostic. All five now pass. Failures exit 1 without binding. Eleven diagnostic cases checked priority, the 37 ms synthetic clock delta and unique IDs. Neither stream's sentinel appeared in CLI output, diagnostics or SQLite. A successful link survived disabling diagnostics.
 
 D04 / #541 · 2026-12-24（PST）· Codex。保留新测试及夹具，用上述命令对比旧版和新版。旧版两项通过、三项失败，字符串内非法字节及溢出后残留完整 JSON 均误报成功，超时无诊断。新版五项全过，失败退出码为 1 且未绑定。11 种诊断场景核对优先级、合成时钟差值 37 毫秒及独立随机标识。两路哨兵均未进入 CLI 输出、诊断或数据库，关闭诊断后原有链接不变。

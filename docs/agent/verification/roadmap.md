@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+D02 / #539 · December 25, 2026 (PST) · Codex. [Offline Lark help evaluation](../../../evals/lark-action-help.md) complete. Repeated queries exceeded baseline cost. Keep current descriptions pending evidence on model choices. 飞书帮助离线评测完成。重复查询成本超过基线，缺少模型选择证据，保留原说明。
+
 D04 / #541 · December 24, 2026 (PST) · Codex. Opt-in task-link failure diagnostics passed synthetic CLI and caller checks. CI pending. / 任务链接失败诊断默认关闭，合成 CLI 和调用方回归通过，待 CI。
 
 R03 / #532 · December 24, 2026 (PST) · Codex. Development review file views passed synthetic checks in all three continuation modes. Native CI pending. / 开发审阅文件分段读取通过三种模式的合成验证，待原生 CI。
