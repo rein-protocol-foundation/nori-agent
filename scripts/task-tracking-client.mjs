@@ -41,18 +41,27 @@ export function createTrackingClient(config, { fetchImpl = fetch, env = process.
     if (String(github.id) !== config.github.actorId || linear.viewer?.id !== config.linear.actorId)
       throw Error('tracking_actor_mismatch');
   }
-  async function read(task) {
+  async function read(task, { allowUnavailable = false } = {}) {
+    // An outage on one side must not hide a refusal or pair mismatch on the other.
+    const unavailable = Symbol('unavailable');
+    function classify(error) {
+      if (allowUnavailable && /^tracking_(github|linear)_(transport_unavailable|http_(429|5\d\d))$/.test(error.message))
+        return unavailable;
+      throw error;
+    }
     const [github, linear] = await Promise.all([
-      request('github', issuePath(task)),
-      graphql('query TrackingIssue($id: String!) { issue(id: $id) { id updatedAt team { id } state { id type } attachments(first:100) { nodes { url } } } }', { id: task.linearIssue }),
+      request('github', issuePath(task)).catch(classify),
+      graphql('query TrackingIssue($id: String!) { issue(id: $id) { id updatedAt team { id } state { id type } attachments(first:100) { nodes { url } } } }', { id: task.linearIssue }).catch(classify),
     ]);
-    const issue = linear.issue;
-    if (github.pull_request || github.number !== task.githubIssue || !['open', 'closed'].includes(github.state) ||
+    if (github !== unavailable && (github?.pull_request || github?.number !== task.githubIssue || !['open', 'closed'].includes(github.state) ||
         github.repository_url !== `https://api.github.com/repos/${config.github.repository}` ||
-        !issue?.attachments?.nodes?.some(attachment =>
+        !github.updated_at)) throw Error('tracking_pair_mismatch');
+    const issue = linear?.issue;
+    if (linear !== unavailable && (!issue?.attachments?.nodes?.some(attachment =>
           attachment.url === `https://github.com/${config.github.repository}/issues/${task.githubIssue}`) ||
         !issue?.id || issue.id !== task.linearIssue || issue.team?.id !== config.linear.teamId || !issue.state?.id ||
-        !github.updated_at || !issue.updatedAt) throw Error('tracking_pair_mismatch');
+        !issue.updatedAt)) throw Error('tracking_pair_mismatch');
+    if (github === unavailable || linear === unavailable) return null;
     return {
       github: { state: github.state, reason: github.state === 'closed' ? github.state_reason : null, revision: github.updated_at },
       linear: { state: issue.state.id, revision: issue.updatedAt },

@@ -10,7 +10,19 @@ const text = (v, max = 200) => typeof v === 'string' && v.trim() === v && v.leng
 const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const terminal = receipt => ['synchronized', 'conflict'].includes(receipt.status);
+export const terminal = receipt => ['synchronized', 'conflict'].includes(receipt.status);
+
+export function trackingBinding(config, task) {
+  return digest({ task, github: config.github, linear: config.linear, actor: config.actor, statuses: config.statuses });
+}
+
+export function observedReceipt(receipt, observed, updatedAt) {
+  const done = matches(observed.linear, receipt.desired.linear) && matches(observed.github, receipt.desired.github);
+  const conflict = ['linear', 'github'].some(p => !matches(observed[p], receipt.desired[p]) && !unchanged(observed[p], receipt.before[p]));
+  const next = { ...receipt, observed, status: done ? 'synchronized' : conflict ? 'conflict' : 'sync_pending', updatedAt };
+  delete next.error;
+  return next;
+}
 
 export function validateTrackingConfig(raw, { allowEmptyTasks = false } = {}) {
   if (!object(raw) || raw.version !== 1 || raw.nativeSync !== true || typeof raw.stateDir !== 'string' || !isAbsolute(raw.stateDir)) fail('config_invalid');
@@ -70,6 +82,7 @@ export function desiredStatus(config, name) {
   return { linear: { state: status.linearStateId }, github: { state: status.githubState, reason: status.githubReason ?? null } };
 }
 const matches = (side, wanted) => (wanted.allowedStates ? wanted.allowedStates.includes(side.state) : side.state === wanted.state) && (!('reason' in wanted) || side.reason === wanted.reason);
+export { matches as matchesTrackingStatus };
 const unchanged = (side, original) => JSON.stringify(side) === JSON.stringify(original);
 
 // A durable receipt is not an alternative task scheduler. Native tasks/runs remain authoritative.
@@ -100,7 +113,7 @@ export function openTrackingStore(directory) {
   let closed = false;
   return {
     records,
-    save(receipt) {
+    save(receipt, { finalize, checkAuthority } = {}) {
       if (closed) fail('store_closed');
       const previous = records[receipt.operationId];
       const history = [...(previous?.history ?? [])];
@@ -108,13 +121,16 @@ export function openTrackingStore(directory) {
           JSON.stringify(previous.observed) !== JSON.stringify(receipt.observed))) {
         history.push({ status: previous.status, at: previous.updatedAt, observed: previous.observed, error: previous.error });
       }
-      records[receipt.operationId] = { ...receipt, history };
+      const next = { ...receipt, history };
+      finalize?.(next);
       const temp = join(directory, `.receipts-${randomUUID()}.tmp`);
       try {
         const fd = openSync(temp, 'wx', 0o600);
-        try { writeFileSync(fd, JSON.stringify(records, null, 2) + '\n'); fsyncSync(fd); }
+        try { writeFileSync(fd, JSON.stringify({ ...records, [receipt.operationId]: next }, null, 2) + '\n'); fsyncSync(fd); }
         finally { closeSync(fd); }
+        checkAuthority?.();
         renameSync(temp, file);
+        records[receipt.operationId] = next;
         const parent = openSync(directory, 'r');
         try { fsyncSync(parent); } finally { closeSync(parent); }
       }
@@ -132,7 +148,7 @@ export async function trackTask({ config, client, store, action, taskId, status,
   const task = config.tasks.find(t => t.id === taskId);
   if (!task) fail('unknown_task');
   await client.authorize();
-  const binding = digest({ task, github: config.github, linear: config.linear, actor: config.actor, statuses: config.statuses });
+  const binding = trackingBinding(config, task);
   if (action === 'inspect') {
     const observed = await client.read(task);
     const name = Object.keys(config.statuses).find(k => config.statuses[k].linearStateId === observed.linear.state);
@@ -198,12 +214,9 @@ export async function trackTask({ config, client, store, action, taskId, status,
     catch {
       receipt = { ...receipt, status: 'observation_unavailable', updatedAt: clock() }; store.save(receipt); return receipt;
     }
-    const done = matches(observed.linear, receipt.desired.linear) && matches(observed.github, receipt.desired.github);
-    const conflict = ['linear', 'github'].some(p => !matches(observed[p], receipt.desired[p]) && !unchanged(observed[p], receipt.before[p]));
-    receipt = { ...receipt, observed, status: done ? 'synchronized' : conflict ? 'conflict' : 'sync_pending', updatedAt: clock() };
-    delete receipt.error;
+    receipt = observedReceipt(receipt, observed, clock());
     store.save(receipt);
-    if (done || conflict) return receipt;
+    if (terminal(receipt)) return receipt;
     if (i + 1 < config.pollAttempts) await sleep(config.pollIntervalMs);
   }
   return receipt;

@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+E02 / #537 · December 24, 2026 (PST) · Codex. Run `node --test tests/task-sync-observer.test.mjs` on Node 24.16.0. Without a subscription, two pending reconciliations followed by conflict twice retain history without a consumer cursor. With observation, the same sequence makes 12 read requests across four checks, records one conflict event and replays its ID until ack. No remote writes, retry or model calls. Concurrent checks, interrupted rename, revocation after flush, outage recovery, binding changes, cancellation, expiry and terminal settlement passed on synthetic fixtures.
+
+E02 / #537 · 2026-12-24（PST）· Codex。使用上述合成测试，未订阅时两次等待、两次冲突只留下收据历史。订阅后四次检查共 12 次只读请求，生成一个冲突事件，确认前重读 ID 不变。远端写入、重试和模型调用均为零。并发、中断恢复、刷盘后撤权、故障恢复、绑定变化、取消、到期与终态停止均通过。
+
 R01 / #530 · December 24, 2026 (PST) · Codex. Run `node --test --test-name-pattern='startup overview' tests/task-continuation*.test.mjs` with Node 24.16.0. The same synthetic tasks run first with the legacy array, then with the overview. SQLite results below include escaped controls, quotes, backslashes, CJK and emoji. / 同一组合成任务先关闭、再开启摘要。下表为 SQLite 实测 UTF-8 字节数，包含控制字符、引号、反斜杠、中文和表情。
 
 | Active / 活跃 | JSON before → after / 索引 | prependContext before → after / 完整前置提示 | Omitted / 省略 |

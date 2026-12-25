@@ -91,3 +91,48 @@ The adapter records the requester, executor, represented principal, both credent
 
 Sources: [Linear API](https://linear.app/developers/graphql),
 [GitHub issue updates](https://docs.github.com/en/rest/issues/issues#update-an-issue).
+
+## Optional single-pass sync observer
+
+An operator can follow one pending operation from an existing scheduler. The command installs
+nothing, invokes no model, sends no notification and has no retry or remote write action.
+Use a private output sink with the same audience as the receipt. For example, in Bash:
+
+```bash
+observer=(node scripts/task-sync-observer.mjs)
+scope=(--config /private/path/tracking.json --task example-task --operation task-start-1)
+"${observer[@]}" subscribe "${scope[@]}" --transitions conflict,synchronized,observation_unavailable,sync_pending --expires-at 2027-01-01T12:00:00-08:00
+# Use the subscription ID returned above. Schedule only the check invocation.
+scope+=(--subscription "$SUBSCRIPTION_ID")
+"${observer[@]}" check "${scope[@]}"
+"${observer[@]}" replay "${scope[@]}"
+"${observer[@]}" ack "${scope[@]}" --event "$OLDEST_PROCESSED_EVENT_ID"
+# To retire the subscription early:
+"${observer[@]}" cancel "${scope[@]}"
+```
+
+Choose a future ISO timestamp with an explicit zone and a nonempty subset of the four destination
+states above. One immutable subscription per operation starts at the current receipt, skipping all
+earlier history. Repeating the identical subscription recovers its ID. Changes to the task pair,
+accounts, actor, grant, audience or mapping invalidate the binding. A new binding cannot adopt
+the subscription. Cancellation is local and permanent. Expiry also ends access to replay and ack.
+
+Each check consumes new receipt history (including manual reconcile) and takes at most one new
+paired sample. Only a status transition into a selected state creates an event. Revision changes
+alone are silent. Events contain an opaque ID, before/after status, observation time and availability
+or per-provider match flags. The writer lock serializes checks. One private receipt replacement
+commits the sample, fingerprint, history cursor and events together. A crash before replacement
+leaves the prior cursor. After replacement, recover lost stdout with replay. Check returns new events
+only. Replay returns all unacknowledged events in order, including after terminal settlement.
+Deduplicate by ID and acknowledge the oldest after durable local processing. Repeated ack is safe.
+Acknowledge before expiry or cancellation. No acknowledgement implies external delivery.
+
+A check uses up to four requests (two identity reads, then GitHub GET and a Linear GraphQL query),
+each bounded by timeoutMs. Subscribe, replay and ack use two identity reads each. Cancel and checks
+already stopped use none. Stop checks on conflict or synchronization, even when filtered out.
+On lock contention skip this tick. For transport errors, HTTP 429 or 5xx, have the scheduler double
+the interval from one minute up to one hour with jitter, respecting provider limits and expiry.
+Issue read outages yield observation_unavailable. Identity outages fail without advancing. Reset
+backoff after a valid sample. Exit 0 returns JSON. On other errors (exit 1), especially changed
+authority, wrong account, unverified pair or expired subscription, stop and review before continuing.
+To roll back, disable the scheduler invocation and retain private receipts, events and cursors.
