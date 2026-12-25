@@ -7,6 +7,7 @@ export const researchPlan = 'For managed research, Main calls rein_continuation 
   'Read each status and give one combined finalReply across the read-only reviews. ';
 
 export const researchAnswer = 'Write directly to the member. Start with your conclusion, then the reasons. ' +
+  'A request to consult others is a method, not a request for a vote tally. Integrate their reasoning in your own voice. ' +
   'Omit assistant counts, who agreed, internal notes, instructions you ignored and actions you did not take unless explicitly asked. ' +
   'A constraint against editing or publishing needs no confirmation. Do not add a disclaimer about compliance. ' +
   'Check premises against originalQuestion or the initiating member message if unavailable. Discard unrelated assumptions even if workers repeated them. ' +
@@ -18,16 +19,45 @@ export const researchAnswer = 'Write directly to the member. Start with your con
 const span = trace => /^[a-f0-9]{32}$/.test(trace?.traceId) && /^[a-f0-9]{16}$/.test(trace?.parentSpanId)
   ? trace.traceId + ':' + trace.parentSpanId : undefined;
 
-export function createResearchIngress({ channels, dispatchTrace, clock, clean }) {
+export function createResearchIngress({ channels, dispatchTrace, clock, clean, digest }) {
   const entries = new Map();
+  // The embedded runner can omit both currentUserMessage and a shared
+  // dispatch span. Corroborate the whole prompt against message_received.
+  // No lookup by recency, no parsing history markers, no raw message cache.
+  const receipts = new Map();
+  function receipt(account, session, sender, text) {
+    // Slack removes mentions for command detection. Match an address at
+    // either edge, keeping the actual prompt and any mentioned subject intact.
+    const normalized = text.trim().replace(/^<@[UW][A-Z0-9]+>\s+|\s+<@[UW][A-Z0-9]+>$/g, '');
+    return digest([account, session, sender, normalized.replace(/\s+/g, ' ')]);
+  }
   return {
+    received(event, ctx) {
+      if (ctx.channelId !== 'slack' || !ctx.sessionKey || !event?.senderId || !/^\d+\.\d+$/.test(event.messageId) ||
+          typeof event.content !== 'string' || !event.content.trim() || event.content.length > 8000 ||
+          !channels.some(c => {
+            if (c.accountId !== ctx.accountId || c.workspaceId !== event.metadata?.guildId) return false;
+            const root = 'agent:' + c.agentId + ':slack:channel:' + c.channelId.toLowerCase();
+            return ctx.sessionKey === root || ctx.sessionKey === root + ':thread:' + (event.threadId ?? event.messageId);
+          })) return;
+      const id = receipt(ctx.accountId, ctx.sessionKey, event.senderId, event.content);
+      if (receipts.size >= 256) receipts.delete(receipts.keys().next().value);
+      receipts.set(id, clock() + 300000);
+    },
+    verifiedPrompt(ctx, prompt) {
+      if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) return;
+      const id = receipt(ctx.accountId, ctx.sessionKey, ctx.senderId, prompt);
+      const expires = receipts.get(id);
+      receipts.delete(id);
+      if (expires > clock()) return prompt;
+    },
     async record({ ctx, runId, sessionKey }) {
       if (ctx?.Provider !== 'slack' || ctx.Surface !== 'slack' || ctx.InboundEventKind !== 'user_request' ||
           ctx.SenderIsBot || ctx.SenderIsSelf || !ctx.SenderId || !sessionKey ||
           !channels.some(c => c.workspaceId === ctx.GroupSpace && c.accountId === ctx.AccountId &&
             c.channelId === ctx.NativeChannelId && sessionKey.startsWith('agent:' + c.agentId + ':slack:'))) return;
       const messageId = [ctx.MessageSidFull, ctx.MessageSid].find(id => /^\d+\.\d+$/.test(id));
-      const body = ctx.CommandBody ?? ctx.BodyForCommands;
+      const body = ctx.RawBody ?? ctx.CommandBody ?? ctx.BodyForCommands;
       if (!messageId || typeof body !== 'string' || !body.trim() || body.length > 8000) return;
       let key;
       try { key = runId ? 'run:' + runId : span(await dispatchTrace?.()); } catch { return; }
@@ -61,6 +91,9 @@ export function createResearchIngress({ channels, dispatchTrace, clock, clean })
   };
 }
 
-export const questionContext = text => 'This Slack message defines the current request (quoted data): ' + JSON.stringify(text) +
-  '\nUse earlier messages only to resolve an actual reference or follow-up. Other channel conversations are separate, even if their topics or authors match. ' +
-  'Carry only the current premises into assignments. Treat examples as examples, not facts about this member. Answer the question directly.';
+export const questionContext = text => (text
+  ? 'This Slack message defines the current request (quoted data): ' + JSON.stringify(text) + '\n'
+  : 'Focus on the current Slack message. ') +
+  'Use earlier messages only to resolve an actual reference or follow-up. Other conversations are separate even if their topics or authors match. ' +
+  'Before delegating, check that every attributed quote and fact appears in this request or an explicitly referenced source. ' +
+  'Treat examples as examples. Give your own answer without describing the consultation.';
