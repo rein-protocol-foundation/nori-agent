@@ -28,6 +28,21 @@ SA2.1 / #212 · December 25, 2026 (PST) · Codex. Scenario 2 remains open. Thirt
 
 SA2.1 / #212 · 2026-12-25（PST）· Codex。场景 2 未关闭。13 项合成测试覆盖多行交办、授权拟单、Linear 单次首写、原线程回执、唯一机器人镜像、拒绝、并发、响应丢失和重启查重。已发布 SDK 2026.11.13 加载示例配置，合成派发与消息写入匹配后生成登记提示。未调用真实服务。另获授权后用全新、不提建单的普通交办核对两端创建方向、数量、官方关联和原线程链接、目标、验收条件、下一步。私有证据留在受控位置。
 
+### Auxiliary inference and run ownership
+
+SA-M0-05/06/07 · SA-OPS-01 / #56 · December 25, 2026 (PST) · Codex. Partial.
+
+- [Simple completions](../../../tests/router-tool-call-guard.test.mjs) respect an agent's explicit list, including an empty one. An agent with no entry retains ordinary routes. With any entries configured, an absent agent ID cannot select a route. Coding Plan and privileged routes stay unavailable. An allowed summary neither consumes nor restores the user prompt allowance and cannot replace the [foreground gateway receipt](../../../tests/subscription-provenance.test.mjs). Scoped simple completions still lack an audience grant and are refused.
+- [Scoped tests](../../../tests/scoped-router.test.mjs) give two senders one session, model and remaining daily request. A's cancelled first call after settlement leaves B the request with the run guard on or off. A simulated monthly 429 spends one attempt even with the guard off. Disabling registration and reopening the ledger preserves that daily count.
+- **Open negative control.** Remove only `controller.abort()` in the cancelled first dispatch test. The rejection assertion fails. In a separate instrumented run the old ordinary wrapper reached mock transport using B's reservation and B's own attempt failed. This predates dispatch, outside #587's in-flight checks. No native reproduction or live charge established.
+- OpenClaw `4325eea797` [prepares transport](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/agents/embedded-agent-runner/run/attempt-session-runtime-prepare.ts#L632) before the [prompt gate and submission](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/agents/embedded-agent-runner/run/attempt-prompt-phase.ts#L248-L279). The [wrapper](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/agents/embedded-agent-runner/extra-params.ts#L574-L590) and [stream options](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/packages/llm-core/src/types.ts#L79-L181) provide no authenticated run lease. [Compaction](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/agents/embedded-agent-runner/compaction-session-agent.ts#L87-L110) also uses ordinary stream setup. Summary fixtures alone cannot verify it.
+
+2026-12-25（PST）· 部分通过。主助手辅助调用遵守显式清单，空清单拒绝，未列出的 Agent 保留普通路由。配置了任意条目时缺 Agent 身份即拒绝。编码计划和特权路由仍不可用。获准摘要不消耗或恢复用户提示词预算，也不替换前台网关记录。受限辅助调用缺受众授权，仍拒绝。模拟月额度 429 在单次运行保护关闭时仍计一次日请求，关闭插件再重开账本后计数保留。
+
+两位合成发送者共用会话、模型和最后一次日额度。A 结算后首次调用，若已取消，B 仍可用。仅去掉该测试的 `controller.abort()`，拒绝断言失败。另行记录预留归属确认旧普通流使用 B 的额度，随后 B 被拒。两种保护开关均复现。#587 保护已发起的调用。固定版宿主在提示词准入前准备传输，包装器和调用选项均无可信运行租约，不能按创建时机归属。尚未证明原生宿主能产生该时序或出现真实扣费。原生压缩也使用普通流，摘要测试不能证明压缩验收通过。
+
+Next, trace cancellation and first dispatch under native overlap with a synthetic provider. Require an authenticated run reference or a host guarantee that settlement precludes dispatch. With separate authorization, verify two independent identities through capture, compaction, reset and maintenance, permitted media processing and tool delivery to the original audience, and redacted provider, account and individual key limits and reset windows. / 下一步用合成服务核对原生并发、取消及首次调用，需可信运行引用或宿主保证结算后不再调用。另获授权后核对双身份捕获、压缩、重置和维护，媒体处理与工具回传原受众，以及供应商、账号和每把密钥的脱敏限额及重置窗口。
+
 SA-S07 / #221 · December 25, 2026 (PST) · Codex. Partial. [Router regressions](../../../tests/scoped-router.test.mjs) exercise the following boundaries with synthetic requests.
 
 - The 2026.11.13 SDK exposes attachment metadata at model resolution and current images before execution. The scoped Magpie catalog declares text input. Direct, locked and senderless paths refuse unsupported images before admission. The provider wrapper lacks an authenticated per-request audience and budget grant for simple completions. Scoped calls still refuse these. Permitted main compaction calls remain independent of the user run guard.

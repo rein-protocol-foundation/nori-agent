@@ -588,8 +588,12 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
         const route = routeById(model.id);
         if (!route || model.provider !== PROVIDER_ID || model.baseUrl !== config.gateway.baseUrl || model.api !== 'openai-completions')
           throw new Error('rein_router_transport_disallowed');
-        // Auxiliary completions have no authenticated inbound turn to authorize premium use.
-        if (simpleCompletion && restricted(route)) throw new Error('rein_router_admin_complex_coding_required');
+        if (simpleCompletion) {
+          // A summary has no inbound grant, even on an agent eligible for development jobs.
+          if (restricted(route)) throw new Error('rein_router_admin_complex_coding_required');
+          if ((!agentId && Object.keys(config.nativeAgentRoutes ?? {}).length) || !nativeRouteAllowed({ agentId }, route.id))
+            throw new Error('rein_router_native_route_disallowed');
+        }
         // Managed keys plus Origin:null enforce authentication in Magpie's
         // loopback handler; arbitrary local tokens have no model restrictions.
         const marketing = route.id === 'marketing' && route.gatewayKeyEnvVar;
@@ -620,7 +624,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           read: () => lookup ??= readGatewayRouteEvidence({ baseUrl: config.gateway.baseUrl,
             gatewayKey, session: requestHeaders.session, expectedModel: route.gatewayModel,
             headerEvidence: snapshot.headers, fetchImpl }) };
-        if (agentId && options?.sessionId) {
+        // A simple completion may share the session but has no matching foreground llm_output.
+        if (!simpleCompletion && agentId && options?.sessionId) {
           const key = JSON.stringify([agentId, options.sessionId]);
           gatewayObservations.delete(key);
           gatewayObservations.set(key, snapshot);
