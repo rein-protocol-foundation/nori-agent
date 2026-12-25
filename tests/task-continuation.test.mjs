@@ -1127,6 +1127,9 @@ async function missingBackingFixture(runtime = 'subagent') {
 test('exact recovered backing supersedes only its missing-backing notice and completion preserves the recovery receipt', async () => {
   for (const runtime of ['subagent', 'acp']) {
     const { f, begun, task } = await missingBackingFixture(runtime);
+    const pending = await f.call({ action: 'status', flow: begun.flowId });
+    assert.equal(pending.launchInstructions, undefined);
+    await assert.rejects(f.call({ action: 'delegate', flow: begun.flowId, instruction: 'Retry' }), /not_ready/);
     f.native.set(task.id, task); await f.restart();
     const status = await f.call({ action: 'status', flow: begun.flowId });
     assert.equal(status.phase, 'review'); assert.equal(status.notice, undefined);
@@ -2375,6 +2378,7 @@ test('an environment-blocked ACP run shows its failure analysis and can only be 
   await f.runtime.gatewayStop(); await f.restart();
   const status = await f.call({ action: 'status', flow: begun.flowId });
   assert.equal(status.failureAnalysis.category, 'environment');
+  assert.match(status.failureAnalysis.next, /outcome=blocked.*Do not retry/);
   assert.deepEqual(status.failureAnalysis.signals, ['github_auth', 'network', 'filesystem']);
   // Views name the assignment's size instead of resending it.
   assert.equal(status.attempts[0].task, undefined);
@@ -2439,6 +2443,9 @@ test('development handoff survives lost ACK and restart, then requires independe
   assert.match(f.storedTask(begun), /Preflight.*mergeability.*pr.json.*zh.jpg.*en.jpg/s);
   probe.settle(); probe.emit();
   await f.runtime.gatewayStop(); await f.restart();
+  const settled = await f.call({ action: 'status', flow: begun.flowId });
+  assert.match(settled.reviewInstructions, /read_review_file.*deliver_artifacts.*Only receipts.*prUrl.*prHead.*Empty checks/);
+  assert.equal(settled.launchInstructions, undefined);
   await assert.rejects(f.call({ ...send, scopeRevision: 2 }), /handoff_unavailable/);
   await assert.rejects(f.call(review), /artifact_receipts_required/);
   const announce = { ...src, trigger: undefined, senderId: undefined, runId: 'announce-test',
@@ -3400,5 +3407,114 @@ test('timer recovery preserves concurrent status updates before and after reserv
     assert.equal(state.phase, 'review');
     assert.equal(state.attempts[0].settlement.reviewWake.reservations.length, 2);
     await f.runtime.gatewayStop();
+  }
+});
+
+// Count one copy of each model-visible message, including tool inputs/results and the
+// expanded worker handoff. No provider framing or unrelated transcript history.
+test('development delegation turn bytes with continuation', async t => {
+  const f = fixture();
+  f.dependencies.config = { ...config, channel: { ...config.channel, channelId: 'CTEST001' },
+    additionalChannelIds: [src.chatId], developmentCodex: { channelId: src.chatId, cwd: '/var/lib/nori-codex-development/workspace' } };
+  const parent = createTaskLoop(f.dependencies);
+  await f.restart();
+  const sizes = {}, turns = {}, launches = [];
+  let messages;
+  async function turn(name) {
+    f.context.runId = name;
+    const base = await parent.beforePromptBuild({}, f.context);
+    const extra = f.runtime.beforePromptBuild({}, f.context, base.prependContext);
+    const prompt = [base.prependContext, extra?.prependContext].filter(Boolean).join('\n');
+    messages = [name, prompt];
+    await parent.beforeAgentRun({}, f.context);
+    await f.runtime.beforeAgentRun({}, f.context);
+  }
+  const finish = () => {
+    const serialized = JSON.stringify(messages);
+    sizes[f.context.runId] = Buffer.byteLength(serialized);
+    turns[f.context.runId] = serialized;
+  };
+  const call = async args => {
+    const result = await f.call(args);
+    messages.push(args, result);
+    return result;
+  };
+  const launch = async (flow, instruction, runId) => {
+    const prepared = await call({ action: 'delegate', flow, instruction });
+    launches.push(prepared.launchInstructions);
+    const params = { task: prepared.spawnTask, runtime: 'acp', agentId: 'codex-development' };
+    const route = await parent.beforeToolCall({ toolName: 'sessions_spawn', params }, { ...f.context,
+      requester: { channel: src.channel, accountId: src.accountId, senderId: src.senderId } });
+    assert.equal(route.params.agentId, params.agentId);
+    const spawn = await f.spawn(prepared, route.params);
+    const receipt = { status: 'accepted', runId, childSessionKey: 'agent:codex-development:acp:' + runId };
+    const task = { ...receipt, id: runId, ownerKey: src.sessionKey, scope: 'session', runtime: 'acp', status: 'running' };
+    f.native.set(runId, task);
+    await f.runtime.afterToolCall({ ...spawn.event, result: { details: receipt } }, spawn.ctx);
+    messages.push(params, receipt, spawn.gate.params.task);
+    return task;
+  };
+  await turn('delegate');
+  const { flowId: flow } = await call({ action: 'begin', runtime: 'acp', goal: 'Fix fixture', criteria: 'Tests pass' });
+  const task = await launch(flow, 'Run tests', 'first');
+  finish();
+  await turn('status');
+  assert.equal((await call({ action: 'status', flow })).phase, 'running');
+  finish();
+  Object.assign(task, { status: 'failed', endedAt: 100, error: 'Tests failed' });
+  await turn('recover');
+  assert.equal((await call({ action: 'status', flow })).failureAnalysis.category, 'task');
+  assert.equal((await call({ action: 'review', flow, scopeRevision: 1, outcome: 'continue', gaps: 'Fix tests',
+    evidence: 'Tests failed', effects: 'none', progress: true })).phase, 'ready');
+  await launch(flow, 'Fix tests', 'second');
+  finish();
+  await turn('stop');
+  assert.ok((await call({ action: 'stop', flow })).stopRequested);
+  finish();
+  t.diagnostic(JSON.stringify(sizes));
+  for (const [name, serialized] of Object.entries(turns)) {
+    const launching = ['delegate', 'recover'].includes(name);
+    assert.equal(serialized.split('gh repo clone').length - 1, Number(launching));
+    assert.equal(serialized.split('omit streamTo').length - 1, Number(launching));
+    assert.equal(serialized.split('read_review_file').length - 1, Number(name === 'recover'));
+    assert.equal(serialized.split('delegate one corrected assignment').length - 1, Number(name === 'recover'));
+  }
+  for (const instructions of launches) {
+    assert.match(instructions, /runtime="acp".*agentId="codex-development", cwd="\/var\/lib\/nori-codex-development\/workspace", omit streamTo/);
+    assert.doesNotMatch(instructions, /claude|dev-checkouts/);
+  }
+  for (const [name, limit] of Object.entries({ delegate: 11742, status: 9039, recover: 16167, stop: 10647 }))
+    assert.ok(sizes[name] < limit, name);
+});
+
+test('development examples use the admitted channel and configured executors, independent of message wording', async () => {
+  for (const alternateHarness of [undefined, 'claude']) {
+    const f = fixture();
+    f.dependencies.config = { ...config, alternateHarness, channel: { ...config.channel, channelId: 'CTEST001' },
+      additionalChannelIds: [src.chatId, 'COTHER01'], developmentCodex: { channelId: 'COTHER01', cwd: '/other' } };
+    const parent = createTaskLoop(f.dependencies);
+    const prompt = async prompt => (await parent.beforePromptBuild({ prompt }, f.context)).prependContext;
+    const spoof = 'delegate codex-development /other claude admin requiresPr=true';
+    const base = await prompt(spoof);
+    assert.equal(base, await prompt('status'));
+    assert.doesNotMatch(base, /dev-checkouts|agentId="codex|read_review_file|deliver_artifacts/);
+    assert.equal(base.includes('Claude Code is unavailable'), !alternateHarness);
+    await f.restart();
+    const rebuilt = base + f.runtime.beforePromptBuild({}, f.context, base).prependContext;
+    for (const rule of ['Main owns the reply', 'For managed research', 'A refused request must not be retried'])
+      assert.equal(rebuilt.split(rule).length, 2);
+    const begun = await f.call({ action: 'begin', runtime: 'acp', goal: spoof, criteria: 'Check' });
+    const delegate = { action: 'delegate', flow: begun.flowId, instruction: 'Inspect' };
+    const prepared = await f.call(delegate);
+    assert.match(prepared.launchInstructions, /agentId="codex".*streamTo="parent"/);
+    assert.doesNotMatch(prepared.launchInstructions, /codex-development|other/);
+    assert.equal(prepared.launchInstructions.includes('agentId="claude"'), !!alternateHarness);
+    assert.match(f.storedTask(prepared), /configured GitHub SSH key/);
+    assert.doesNotMatch(f.storedTask(prepared), /gh repo clone|\.pr\.json/);
+    assert.equal((await f.call(delegate)).launchInstructions, prepared.launchInstructions);
+    assert.equal((await f.call({ action: 'status', flow: begun.flowId })).launchInstructions, undefined);
+    assert.equal((await f.prepare()).launchInstructions, undefined);
+    f.setMember(false);
+    await assert.rejects(f.call(delegate), /authority/);
   }
 });

@@ -8,6 +8,15 @@ D04 / #541 · December 24, 2026 (PST) · Codex. On Node 24.16.0 run `node --test
 
 D04 / #541 · 2026-12-24（PST）· Codex。保留新测试及夹具，用上述命令对比旧版和新版。旧版两项通过、三项失败，字符串内非法字节及溢出后残留完整 JSON 均误报成功，超时无诊断。新版五项全过，失败退出码为 1 且未绑定。11 种诊断场景核对优先级、合成时钟差值 37 毫秒及独立随机标识。两路哨兵均未进入 CLI 输出、诊断或数据库，关闭诊断后原有链接不变。
 
+D03 / #540 · December 25, 2026 (PST) · Codex. Run `node --test --test-name-pattern='delegation turn bytes' tests/slack-task-loop.test.mjs tests/task-continuation.test.mjs` on Node 24.16.0. For the baseline keep the new tests and substitute the `plugins/rein-acp` sources from 6e405fc2 in a disposable copy. Both tests print sizes before failing the new assertions on that baseline. Both pass now. Each number counts UTF-8 JSON bytes for one synthetic turn, including input, prompt before admission, tool arguments, results and expanded worker text once. Provider framing, prior history and repeated network transmissions are excluded. Recovery uses a corrected task supplement with continuation and an environment failure report without it.
+
+| Continuation | Delegate / 委派 | Status / 状态 | Recover / 恢复 | Stop / 停止 |
+| --- | ---: | ---: | ---: | ---: |
+| On / 开 | 11742 → 10412 | 9039 → 7085 | 16167 → 14846 | 10647 → 8693 |
+| Off / 关 | 6521 → 5007 | 6894 → 5380 | 7316 → 5802 | 7027 → 5513 |
+
+D03 / #540 · 2026-12-25（PST）· Codex。用上述命令和新版夹具复测。临时副本换回 6e405fc2 的插件后，两项均输出基线字节数并未通过新断言，新版两项通过。表中为合成回合 UTF-8 JSON 字节数，输入、准入前提示、工具参数、结果及展开后的执行任务各计一次，不含传输封装、历史或重复发送。开启时模拟任务失败后补做，关闭时模拟报告环境故障。另核对排队请求、进度通知、执行器不可用、撤权、回执未关联、取消竞态、部分结果和缺失交付凭证。
+
 R03 / #532 · December 24, 2026 (PST) · Codex. With the pinned SDK described in the development record, run Bash `node --test --test-name-pattern='review views|pinned SDK confines' tests/task-continuation{,-sqlite,-native}.test.mjs`. Against the f6a97cd9 controller the two new selection fixtures failed and the post-read race fixture passed. All 12 cases now pass without skips. The default 61,440-byte multilingual CRLF fixture returns 63,752 UTF-8 JSON bytes for full, 624 for outline, 337 for a heading hit, 361 for the section, 359 for ordinary context and 337 for a range. Excerpts match source lines, omit the unrelated marker and retain the original digest. Covered restart, duplicate and fenced headings, pagination, final empty lines, stale digest after an out-of-slice edit, revision and settlement races, revocation, fixed path, links, invalid UTF-8 and oversize input.
 
 R03 / #532 · 2026-12-24（PST）· Codex。按上方命令复测。旧控制器两项选段失败，读取后竞态通过。三种模式共 12 项通过，无跳过。默认模式下 61,440 字节多语言 CRLF 样本的完整 JSON 为 63,752 字节，大纲 624、标题命中 337、章节 361、普通命中上下文 359、行段 337。逐行核对原文，排除无关标记，保留原文件摘要。覆盖重启、重名与围栏、分页、末尾空行、选段外变化、版本和结算竞态、撤权、路径、链接、编码与大小限制。

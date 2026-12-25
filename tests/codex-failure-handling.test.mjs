@@ -174,27 +174,26 @@ test('a managed report claimed during child lookup suppresses the interrupted tu
   assert.deepEqual(notices, []);
 });
 
-test('the development prompt routes the dedicated Codex to its writable checkout and requires failure analysis', async () => {
+test('managed development defers launch details and routes failure analysis to scoped status', async () => {
   const config = { ...base, continuation: {}, developmentCodex: { channelId: channel, cwd: '/var/lib/nori-codex-development/workspace',
     sourceFile: '/x', bindingDir: '/etc/nori-codex-development/bindings', names: ['NORI_LINEAR_TOKEN'] } };
   const { runtime } = loop(config, { admitsNativeWake: ctx => ctx.inputProvenance?.sourceTool === 'background-task' });
   const person = human();
   await runtime.beforeAgentRun({}, person);
   const { prependContext } = await runtime.beforePromptBuild({}, person);
-  assert.match(prependContext, /agentId="codex-development", cwd="\/var\/lib\/nori-codex-development\/workspace"/);
-  assert.match(prependContext, /clone into \$HOME\/dev-checkouts\/<repository> \(its own HOME, \/var\/lib\/nori-codex-development\/home\).*gh is already logged in.*full access/s);
-  assert.doesNotMatch(prependContext, /configured GitHub SSH key/);
+  assert.match(prependContext, /begin with goal, criteria and runtime="acp".*delegate.*launchInstructions/);
+  assert.doesNotMatch(prependContext, /dev-checkouts|configured GitHub SSH key|agentId="codex-development"/);
   assert.match(prependContext, /Never end with NO_REPLY after you or a child pushed/);
   const woken = wake();
   await runtime.beforeAgentRun({}, woken);
   const review = (await runtime.beforePromptBuild({}, woken)).prependContext;
-  assert.match(review, /analyze why.*failureAnalysis.*task-level cause.*outcome=continue.*environment cause.*outcome=blocked.*exact administrator fix/s);
+  assert.match(review, /scoped status for reviewInstructions and failureAnalysis/);
   assert.match(review, /Never take over the child's repository work in this session\. This wake may use at most 2 host tool calls\./);
-  // Without a dedicated development Codex the existing harness guidance is unchanged.
+  // Legacy direct launches rely on host defaults for the fixed parameters.
   const plain = loop().runtime;
   await plain.beforeAgentRun({}, person);
   const text = (await plain.beforePromptBuild({}, person)).prependContext;
-  assert.match(text, /agentId="codex", cwd="\/srv\/pilot"/);
+  assert.match(text, /runtime="acp", Codex agentId="codex".*host sets cwd/);
   assert.match(text, /configured GitHub SSH key/);
 });
 

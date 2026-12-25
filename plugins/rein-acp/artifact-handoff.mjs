@@ -19,10 +19,26 @@ export function developmentRequirements(args, enabled) {
   return requirements;
 }
 
-export function developmentAssignment(state, reviewFile) {
+// The host still validates and fills the fixed ACP parameters at launch.
+// An example never selects a harness or authorizes a second spawn.
+export function acpLaunch(config, dedicated) {
+  const codex = dedicated ? 'codex-development' : config.harnessAgentId;
+  const route = (id, cwd, quiet) => `agentId=${JSON.stringify(id)}, cwd=${JSON.stringify(cwd)}, ${quiet ? 'omit streamTo' : 'streamTo="parent"'}`;
+  return 'Use sessions_spawn once with runtime="acp", mode="run", thread=false. ' +
+    `Codex: ${route(codex, dedicated ? config.developmentCodex.cwd : config.cwd, dedicated)}. ` +
+    (config.alternateHarness ? `Claude Code: ${route(config.alternateHarness, config.cwd, false)}. ` : '') +
+    'Keep the requested harness. cwd is not an OS security boundary.';
+}
+
+const codexCheckout = dedicated => dedicated
+  ? 'For authorized repository work as development Codex only, use your own HOME (/var/lib/nori-codex-development/home). Verify gh login and the gh HTTPS credential helper there. Clone with gh repo clone into $HOME/dev-checkouts/<repository>, use HTTPS for authorized pushes and gh for authorized PRs. Full access grants no authority to edit the live deployment.'
+  : 'For Codex repository work use a separate checkout under $HOME/dev-checkouts, the configured GitHub SSH key for push and gh for PRs. Never edit the live deployment.';
+
+export function developmentAssignment(state, reviewFile, dedicated) {
   const pending = state.artifacts?.filter(a => a.status === 'pending');
   return [
     'Preflight in your own worker: check identity, writable working directory and HOME, required tools and dependencies. For GitHub work verify gh auth status without printing credentials, HTTPS remote, repository access, git identity and latest base before editing. Record actual failures, not guesses. Never widen permissions or use the live checkout.',
+    codexCheckout(dedicated),
     state.requiresPr && 'For the authorized PR, fetch the latest base, resolve routine conflicts preserving both sides, rerun affected tests and update the same branch. Inspect mergeability and checks at the pushed SHA. Empty checks are unobserved, never evidence CI is absent. Return the PR URL, exact head, mergeability, checks and any blockers. Do not merge.',
     state.requiresPr && 'Save current gh pr view --json url,headRefOid,mergeable,statusCheckRollup output (no edits) alongside the verification report as ' + reviewFile + '.pr.json, readable by the gateway group.',
     pending?.length && ('Stage only these requested files under the original configured working directory in ' +
