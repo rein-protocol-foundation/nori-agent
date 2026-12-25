@@ -2,7 +2,7 @@
 
 A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.
 
-SA-OBS-02 / #68 · December 24, 2026 PST · Codex. Local direct CMO metering and receipt gap reporting passed synthetic checks. Keep open for source registration and full-day reconciliation. Channel attribution and allowance alerts remain in #228.
+SA-M2 / #549 · December 24, 2026 (PST) · Codex. Verify the embedded runner can supply the member question to Main without a shared dispatch span. Check assignments and one combined reply in a fresh Slack thread after rollout.
 
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. Keep the initiating Slack message available to Main when independent workers return. Verify that nearby unrelated threads cannot supply assumptions. Local checks passed. Live follow-up pending.
 
@@ -11,6 +11,8 @@ R28 / CMO · December 24, 2026 (PST) · Codex. Reuse the latest matching Slack c
 SA-M2 / #545 follow-up · December 24, 2026 (PST) · Codex. Assign each independent perspective directly and correct incomplete review requests before delivery. Local verification passed. Repeat the two-assistant Slack case after deployment.
 
 SA-M2 / #543 follow-up · December 24, 2026 (PST) · Codex. Verify silent waits and one confirmed answer across read-only reviews. Local checks passed. Repeat the two-perspective Slack case in a new thread after rollout.
+
+SA-OBS-02 / #68 · December 24, 2026 PST · Codex. Local direct CMO metering and receipt gap reporting passed synthetic checks. Keep open for source registration and full-day reconciliation. Channel attribution and allowance alerts remain in #228.
 
 R28 / Discovery · December 24, 2026 (PST) · Codex. Guide enabled Discovery runs through keyword search and one complete manual reply submission. Local verification passed. Check first attempts after rollout.
 
