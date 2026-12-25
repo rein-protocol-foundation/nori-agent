@@ -9,9 +9,9 @@ const SENDER = 'ou_synthetic_admitted';
 const config = (enabled = true) => ({ channels: { feishu: { accounts: { 'lark-internal': {
   enabled, appId: 'cli_synthetic', appSecret: 'synthetic-secret', groupAllowFrom: [GROUP], groupSenderAllowFrom: [SENDER] } } } } });
 
-function load(cfg = config()) {
+function load(cfg = config(), current = () => cfg) {
   const hooks = [], tools = [];
-  plugin.register({ config: cfg, on: (name, fn, opts) => hooks.push({ name, fn, opts }), registerTool: (factory, opts) => tools.push({ factory, opts }) });
+  plugin.register({ config: cfg, runtime: { config: { current } }, on: (name, fn, opts) => hooks.push({ name, fn, opts }), registerTool: (factory, opts) => tools.push({ factory, opts }) });
   return { guard: hooks.find(h => h.name === 'before_tool_call'), tools };
 }
 const admitted = (over = {}) => ({ agentId: 'main', sessionKey: `agent:main:feishu:group:${GROUP}`,
@@ -59,4 +59,264 @@ test('workspace tools appear only for an admitted context and path parameters ca
     assert.throws(() => route('/task/v2/tasks/:task', { task: bad }), /Invalid path parameter/, JSON.stringify(bad));
   assert.throws(() => route('/task/v2/tasks/:task', {}), /Invalid path parameter/);
   assert.ok(toolNames.includes('feishu_bitable_update_record') && toolNames.includes('nori_lark_base'));
+});
+
+const sentinel = 'SYNTHETIC_PRIVATE_VALUE';
+const listTasks = { action: 'list_tasks', params: { list: 'fixture' } };
+const denied = 'Internal route no longer active';
+const uncertain = 'Lark write outcome unknown. Verify before retrying.';
+const auth = { code: 0, tenant_access_token: 'synthetic-token' };
+const success = { code: 0, data: { value: sentinel } };
+const failure = { code: 42, msg: sentinel, data: success.data };
+const response = json => ({ ok: true, json: async () => json });
+const account = cfg => cfg.channels.feishu.accounts['lark-internal'];
+
+function invocation(family = 'tasks') {
+  const live = { cfg: config() };
+  const current = () => live.cfg;
+  const { guard, tools } = load(config(), current);
+  const ctx = { agentId: 'main', messageChannel: 'feishu', agentAccountId: 'lark-internal',
+    requesterSenderId: SENDER, sessionKey: admitted().sessionKey,
+    config: config(), runtimeConfig: config(), getRuntimeConfig: current };
+  const name = 'nori_lark_' + family;
+  const factory = tools.find(t => t.opts.name === name).factory;
+  const tool = factory(ctx);
+  function call(dispatch, args, signal) {
+    const event = dispatch === 'direct' ? { toolName: name, params: args }
+      : { toolName: dispatch, params: { id: 'openclaw:rein-lark-workspace:' + name, args } };
+    assert.equal(guard.fn(event, admitted()), undefined);
+    return tool.execute('fixture', args, signal);
+  }
+  return { live, ctx, factory, call, tool };
+}
+
+// Hold the body open even if fetch ignores cancellation.
+function pause(t, stage = 'business') {
+  const started = Promise.withResolvers(), body = Promise.withResolvers();
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url, init });
+    if (stage === 'business' && requests.length === 1) return response(auth);
+    return { ok: true, json() { started.resolve(); return body.promise; } };
+  });
+  return { started: started.promise, finish: body.resolve, fail: body.reject, requests };
+}
+
+async function rejectsSafely(promise, expected = denied) {
+  await assert.rejects(promise, error => {
+    assert.equal(error.message, expected);
+    assert.equal(error.cause, undefined);
+    assert.equal(error.details, undefined);
+    assert.doesNotMatch(error.stack + JSON.stringify(error), /SYNTHETIC_PRIVATE_VALUE|synthetic-token|synthetic-secret/);
+    return true;
+  });
+}
+
+test('list_tasks withholds a completed response after account revocation', async t => {
+  const { live, call } = invocation();
+  const pending = pause(t);
+  const result = call('direct', listTasks);
+  await pending.started;
+  live.cfg = config(false);
+  pending.finish(success);
+  await rejectsSafely(result);
+  assert.equal(pending.requests.length, 2);
+});
+
+test('revocation while authenticating prevents business requests on success and failure', async t => {
+  for (const reply of [auth, failure]) await t.test('auth code ' + reply.code, async t => {
+    const { live, call } = invocation();
+    const pending = pause(t, 'auth');
+    const result = call('direct', listTasks);
+    await pending.started;
+    account(live.cfg).groupSenderAllowFrom = [];
+    pending.finish(reply);
+    await rejectsSafely(result);
+    assert.equal(pending.requests.length, 1);
+  });
+});
+
+test('direct and dispatched calls withhold revoked results and upstream errors without logging', async t => {
+  const logs = ['log', 'info', 'warn', 'error', 'debug'].map(key => t.mock.method(console, key, () => {}));
+  const cases = [
+    ['base', { action: 'tables', params: { base: 'base' } }, 'direct',
+      ({ live }) => { account(live.cfg).groupAllowFrom = []; }],
+    ['sheets', { action: 'tabs', params: { spreadsheet: 'sheet' } }, 'tool_call',
+      ({ live }) => { account(live.cfg).groupSenderAllowFrom = []; }],
+    ['calendar', { action: 'availability', body: {} }, 'dispatch_action',
+      ({ live }) => { live.cfg = config(false); }],
+    ['tasks', listTasks, 'dispatch_action', ({ live }) => { live.cfg = undefined; }],
+  ];
+  for (const [family, args, dispatch, revoke] of cases) {
+    for (const reply of [success, failure]) await t.test(family + ' code ' + reply.code, async t => {
+      const run = invocation(family);
+      const pending = pause(t);
+      const result = run.call(dispatch, args);
+      await pending.started;
+      revoke(run);
+      pending.finish(reply);
+      await rejectsSafely(result);
+      assert.equal(pending.requests.length, 2);
+    });
+  }
+  for (const log of logs) assert.equal(log.mock.callCount(), 0);
+});
+
+test('no stale configuration or changed identity can authorize serialization', async t => {
+  const changes = {
+    'runtime reader throws': ({ ctx }) => { ctx.getRuntimeConfig = () => { throw Error(sentinel); }; },
+    'runtime reader disappears': ({ ctx }) => { delete ctx.getRuntimeConfig; },
+    'channel disabled': ({ live }) => { live.cfg.channels.feishu.enabled = false; },
+    'account replaced': ({ live }) => { account(live.cfg).appId = 'other'; },
+    'credential rotated': ({ live }) => { account(live.cfg).appSecret = 'rotated'; },
+    'session reset': ({ ctx }) => { ctx.sessionId = 'new'; },
+    'invocation changed': ({ ctx }) => { ctx.runId = 'new'; },
+    'agent changed': ({ ctx }) => { ctx.agentId = 'other'; },
+    'account changed': ({ ctx }) => { ctx.agentAccountId = 'lark-community'; },
+    'channel changed': ({ ctx }) => { ctx.messageChannel = 'slack'; },
+    'other admitted thread': ({ ctx }) => { ctx.sessionKey += ':topic:other'; },
+    'other admitted group': ({ ctx, live }) => {
+      account(live.cfg).groupAllowFrom.push(OTHER_GROUP);
+      ctx.sessionKey = ctx.sessionKey.replace(GROUP, OTHER_GROUP);
+    },
+    'other admitted sender': ({ ctx, live }) => {
+      account(live.cfg).groupSenderAllowFrom.push('ou_other');
+      ctx.requesterSenderId = 'ou_other';
+    },
+  };
+  for (const [name, change] of Object.entries(changes)) await t.test(name, async t => {
+    const run = invocation();
+    const pending = pause(t);
+    const result = run.call('direct', listTasks);
+    await pending.started;
+    change(run);
+    let serialized = false;
+    pending.finish({ code: 0, data: { toJSON() { serialized = true; return sentinel; } } });
+    await rejectsSafely(result);
+    assert.equal(serialized, false);
+  });
+});
+
+test('the hook and factory require live admission even with stale enabled snapshots', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error(sentinel); });
+  for (const current of [() => undefined, () => config(false), () => { throw Error(sentinel); }]) {
+    const { guard, tools } = load(config(), current);
+    const { ctx } = invocation();
+    delete ctx.getRuntimeConfig;
+    assert.equal(tools[0].factory(ctx), null);
+    for (const dispatcher of ['tool_call', 'dispatch_action']) {
+      assert.equal(guard.fn({ toolName: dispatcher, params: { id: 'catalog:nori_lark_base' } }, admitted()).block, true);
+    }
+    assert.equal(guard.fn({ toolName: 'feishu_doc' }, admitted()).block, true);
+    assert.equal(guard.fn({ toolName: 'web_fetch' }, admitted()), undefined);
+  }
+  const { tool, ctx } = invocation();
+  ctx.getRuntimeConfig = () => null;
+  await rejectsSafely(tool.execute('id', listTasks));
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('unchanged admission preserves results, request bodies and methods across all families', async t => {
+  for (const [family, action, method, dispatch] of [
+    ['base', 'create', 'POST', 'direct'], ['sheets', 'write', 'PUT', 'tool_call'],
+    ['calendar', 'update', 'PATCH', 'dispatch_action'], ['tasks', 'list_tasks', 'GET', 'direct'],
+  ]) await t.test(family, async t => {
+    const run = invocation(family);
+    const pending = pause(t);
+    const args = { action, params: { spreadsheet: 'sheet', calendar: 'cal', event: 'event', list: 'list' },
+      query: { page_size: '5' }, body: { field: 'fixture' } };
+    const result = run.call(dispatch, args);
+    await pending.started;
+    run.live.cfg = config();
+    pending.finish(success);
+    assert.deepEqual(await result, { content: [{ type: 'text', text: JSON.stringify(success.data) }], details: { code: 0 } });
+    const { url, init } = pending.requests[1];
+    assert.equal(init.method, method);
+    assert.equal(init.headers.Authorization, 'Bearer synthetic-token');
+    assert.equal(init.body, method === 'GET' ? undefined : JSON.stringify(args.body));
+    assert.ok(url.endsWith('?page_size=5'));
+  });
+});
+
+test('writes report uncertainty after dispatch without retries', async t => {
+  for (const reason of ['revoked', 'abort', 'network', 'api']) await t.test(reason, async t => {
+    const run = invocation();
+    const pending = pause(t);
+    const controller = new AbortController();
+    const result = run.call('direct', { action: 'create', body: { summary: 'fixture' } }, controller.signal);
+    await pending.started;
+    if (reason === 'revoked') run.live.cfg = config(false);
+    if (reason === 'abort') controller.abort(Error(sentinel));
+    if (reason === 'network') pending.fail(Error(sentinel));
+    else pending.finish(reason === 'api' ? failure : success);
+    await rejectsSafely(result, uncertain);
+    assert.equal(pending.requests.length, 2);
+  });
+});
+
+test('a pre-cancelled invocation makes no request', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error(sentinel); });
+  await rejectsSafely(invocation().call('direct', listTasks, AbortSignal.abort(Error(sentinel))));
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('timeout and cancellation suppress late bodies at either boundary', async t => {
+  for (const stage of ['auth', 'business']) await t.test(stage, { timeout: 2000 }, async t => {
+    const controller = new AbortController();
+    t.mock.method(AbortSignal, 'timeout', () => controller.signal);
+    const pending = pause(t, stage);
+    const result = invocation().call('direct', listTasks);
+    await pending.started;
+    controller.abort(Error(sentinel));
+    await rejectsSafely(result);
+    pending.finish(stage === 'auth' ? auth : success);
+    assert.equal(pending.requests.length, stage === 'auth' ? 1 : 2);
+  });
+});
+
+test('concurrent calls on one tool keep independent cancellation and results', async t => {
+  const { call } = invocation();
+  const controller = new AbortController();
+  const bothStarted = Promise.withResolvers(), body = Promise.withResolvers();
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('/auth/')) return response(auth);
+    if (++count === 2) bothStarted.resolve();
+    return response(body.promise);
+  });
+  const first = call('tool_call', listTasks, controller.signal);
+  const second = call('dispatch_action', listTasks);
+  await bothStarted.promise;
+  controller.abort(Error(sentinel));
+  body.resolve(success);
+  await rejectsSafely(first);
+  assert.equal((await second).content[0].text, JSON.stringify(success.data));
+});
+
+test('authorized read failures never echo Lark or transport messages', async t => {
+  for (const stage of ['auth', 'business']) await t.test(stage, async t => {
+    const pending = pause(t, stage);
+    const result = invocation().call('direct', listTasks);
+    await pending.started;
+    if (stage === 'auth') pending.finish(failure);
+    else pending.fail(Error(sentinel));
+    await rejectsSafely(result, stage === 'auth' ? 'Lark authentication failed' : 'Lark request failed');
+  });
+});
+
+test('tools using the host live reader stop on revocation and recover on a new call', async t => {
+  const { ctx, factory, live } = invocation();
+  delete ctx.getRuntimeConfig;
+  const tool = factory(ctx);
+  const pending = pause(t);
+  const result = tool.execute('first', listTasks);
+  await pending.started;
+  live.cfg = config(false);
+  pending.finish(success);
+  await rejectsSafely(result);
+  assert.equal(factory(ctx), null);
+  live.cfg = config();
+  t.mock.restoreAll();
+  t.mock.method(globalThis, 'fetch', async url => response(url.includes('/auth/') ? auth : success));
+  assert.deepEqual((await factory(ctx).execute('new', listTasks)).details, { code: 0 });
 });
