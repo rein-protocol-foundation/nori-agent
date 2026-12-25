@@ -434,6 +434,76 @@ async function collectImport(source, bounds, now, accept) {
   return entry;
 }
 
+// A private, metadata-only sidecar. Never scan editorial history or infer usage
+// from drafts. The isolated ACP exporter runs this file standalone over stdin.
+async function collectCmo(source, bounds, accept, identities, gatewayIds, partialRequests) {
+  const entry = sourceEntry({ id: 'cmo-direct' }, 'cmo-direct');
+  entry.gaps = [];
+  const routes = {
+    'qwen3.8-flash': ['bailian-token-plan', 'rewrite', 'recheck'],
+    'gemini-3.8-flash': ['google', 'rewrite', 'recheck', 'gemini-visual'],
+    'gemini-3.1-flash-image': ['google', 'gemini-image'],
+    'gpt-6.2-astra': ['openai', 'sandbox'],
+    'gpt-6.2-sol': ['openai', 'codex-image', 'codex-visual'],
+  };
+  let db;
+  try {
+    if (!isAbsolute(source.path) || await realpath(source.path) !== source.path) throw Error();
+    const info = await stat(source.path);
+    if (!info.isFile() || info.nlink !== 1 || info.uid !== source.expectedUid || info.mode & 0o077) throw Error();
+    db = new DatabaseSync(source.path, { readOnly: true });
+    db.exec('PRAGMA trusted_schema=OFF; BEGIN');
+    const first = db.prepare('SELECT MIN(started) AS t FROM direct_usage').get().t;
+    entry.partialDay = first === null || first > bounds.start;
+    const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
+      FROM direct_usage WHERE started >= ? AND started < ? ORDER BY started LIMIT ?`).all(bounds.start, bounds.end, MAX_ROWS + 1);
+    if (records.length > MAX_ROWS) throw Error();
+    // Prefer complete evidence to an earlier fragment of the same response.
+    const pending = new Map();
+    for (const item of records) {
+      const { attempt, started, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } = item;
+      const route = routes[model];
+      if (!Array.isArray(route) || route[0] !== provider || !route.slice(1).includes(operation) ||
+          !/^[a-f0-9-]{36}$/.test(attempt) || (responseHash !== null && !/^[a-f0-9]{64}$/.test(responseHash)) ||
+          (status !== null && (status < 100 || status > 599)) ||
+          [input, output, cached, reasoning, total].some(n => n !== null && (!Number.isSafeInteger(n) || n < 0)) ||
+          (input !== null && (output === null || input + output !== total || cached > input || reasoning > output))) throw Error();
+      const rid = 'nori-usage:' + (responseHash ?? hash('cmo:' + attempt));
+      if (gatewayIds.has(rid)) { entry.excludedGateway++; continue; }
+
+      // CLI turn aggregates and SDK image operations have no reliable HTTP count or image price.
+      if (operation.startsWith('codex-') || operation === 'gemini-image' ||
+          input === null || cached === null || status === null) {
+        pending.set(rid, item);
+        continue;
+      }
+      const usage = normalizeUsage({ input_tokens: input, output_tokens: output,
+        cached_input_tokens: cached, reasoning_output_tokens: reasoning ?? 0 }, true);
+      const row = makeRow({ timestamp: started, provider, model, usage, status,
+        agent: 'nori:cmo:direct', aliases: {}, identity: attempt });
+      if (accept({ ...row, rid }, entry)) entry.records++;
+    }
+    for (const [rid, { operation, provider, model, started, total, status, input, output }] of pending) {
+      if (identities.has(rid)) continue;
+      // A received HTTP response proves one attempt, even if cache or token
+      // counters are absent. Keep those attempts out of native pricing.
+      const http = status !== null && !operation.startsWith('codex-') && operation !== 'gemini-image';
+      if (http) partialRequests.push({ provider, model, started, status, input, output, total });
+      let gap = entry.gaps.find(g => g.operation === operation && g.model === model && g.http === http);
+      if (!gap) {
+        gap = { operation, model, http, operations: 0, failures: 0, unknownTokens: 0, knownTokens: null };
+        entry.gaps.push(gap);
+      }
+      gap.operations++;
+      if (http && status >= 400) gap.failures++;
+      if (total === null) gap.unknownTokens++;
+      else gap.knownTokens = whole((gap.knownTokens ?? 0) + total);
+    }
+  } catch { issue(entry, 'Private CMO usage unavailable or invalid'); }
+  finally { db?.close(); }
+  return entry;
+}
+
 /** Collect sanitized inference rows; identity hashes stay local and never become report dimensions. */
 export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds = [], readNativePrices = true, now = new Date() } = {}) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
@@ -451,17 +521,22 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     if (rows.length >= MAX_ROWS) throw new Error('Supplemental row limit exceeded');
     if (gatewayIds.has(row.rid)) { entry.excludedGateway++; return false; }
     const previous = identities.get(row.rid);
-    const fingerprint = JSON.stringify([row.t, row.provider, row.model, row.in, row.out, row.cache_read, row.cache_write, row.cache_write_1h, row.reasoning, row.status]);
+    const fingerprint = JSON.stringify([row.provider, row.model, row.in, row.out, row.cache_read, row.cache_write, row.cache_write_1h, row.reasoning, row.status]);
     if (previous) {
-      if (previous !== fingerprint) { conflicts++; issue(entry, 'Conflicting stable usage identity'); }
-      else entry.duplicates++;
+      // The host records dispatch time. An ACP export can timestamp the same
+      // provider response at completion. Keep the original ledger timestamp.
+      if (previous.fingerprint !== fingerprint || (entry.type !== 'cmo-direct' && previous.t !== row.t)) {
+        conflicts++; issue(entry, 'Conflicting stable usage identity');
+      } else entry.duplicates++;
       return false;
     }
-    identities.set(row.rid, fingerprint); rows.push(row); return true;
+    identities.set(row.rid, { t: row.t, fingerprint }); rows.push(row); return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
+  const partialRequests = [];
+  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, accept, identities, gatewayIds, partialRequests));
   for (const [identity, entries] of unmetered) {
     if (identities.has(identity) || gatewayIds.has(identity)) continue;
     for (const entry of entries) { entry.unmetered = (entry.unmetered ?? 0) + 1; issue(entry, 'Direct inference has no usage evidence'); }
@@ -475,8 +550,10 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
       pricing = 'unavailable';
     }
   }
-  return { rows: rows.map(exportedRow), coverage: { complete: sources.length > 0 && sources.every(entry => entry.status === 'complete') && conflicts === 0,
-    sources, pricing, native, identityConflicts: conflicts, ownership: 'Explicit configured Nori profiles and isolated ACP roots only; standalone CLI excluded' } };
+  const readable = sources.length > 0 && sources.every(entry => entry.status === 'complete') && conflicts === 0;
+  const complete = readable && !sources.some(entry => entry.partialDay || entry.gaps?.length);
+  return { rows: rows.map(exportedRow), ...(partialRequests.length && { partialRequests }), coverage: { complete, readable,
+    sources, pricing, native, identityConflicts: conflicts, ownership: 'Explicit configured Nori profiles, CMO usage and isolated ACP roots only; standalone CLI excluded' } };
 }
 
 export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, now = new Date() }) {
@@ -492,7 +569,9 @@ export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = 
   const gateway = await readNativeUsageRows({ bounds, magpieUrl, fetchImpl, via: 'through' });
   const gatewayResponseIds = gateway.filter(row => row.response_id && !row.source).map(row => ({ provider: row.provider, responseId: row.response_id }));
   const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, readNativePrices: false, now });
-  if (!result.coverage.complete) throw Object.assign(new Error('Incomplete owned usage coverage; refresh refused'), { safeSummary: coverageSummary(result.coverage) });
+  // Known omissions are displayed separately. Unsafe/unreadable inputs and
+  // conflicting identities still stop refresh before any accounting writes.
+  if (!result.coverage.readable) throw Object.assign(new Error('Incomplete owned usage coverage; refresh refused'), { safeSummary: coverageSummary(result.coverage) });
   // Check immutable accounting payload BEFORE POST: the native API correctly skips an existing RID,
   // but intentionally does not overwrite a conflicting record under that same RID.
   await applyNativeReported(result.rows, { bounds, magpieUrl, fetchImpl });

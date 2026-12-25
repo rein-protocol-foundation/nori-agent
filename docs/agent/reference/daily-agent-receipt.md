@@ -4,6 +4,43 @@ Owner: Codex. Date: 2026-11-12, America/Los_Angeles.
 This is the daily receipt slice of #68, not completion of channel attribution,
 Axiom dashboards or allowance alerts. Apply through a dedicated PR.
 
+## CMO direct calls · December 24, 2026 PST
+
+The host creates a private 0600 SQLite file next to the configured editorial
+database by appending `.usage.sqlite` to its full name. Each dispatch reserves
+a UUID and a start time. The host records only fixed operation, provider and
+model names, status, counters and an opaque hash of a provider response ID
+when supplied. It never reads draft history to reconstruct missing usage.
+A failed write logs a generic warning. Check for those warnings during reconciliation.
+
+After the first fresh dispatch, an authorized operator can add `cmoUsage` to the
+private [source configuration](../../../config/nori-usage-sources.example.json).
+Use the canonical sidecar path and its actual numeric owner UID. The receipt
+reader needs existing read access. Keep both ACP imports, provider aliases,
+gateway IDs and profile registrations. Remove only `cmoUsage` to stop reading
+this source. Preserve the ledger and sent receipts. An unsafe or unreadable
+registered file blocks accounting refresh. A missing registration, a day before
+capture began and a partial first day are identified on the receipt.
+
+Each rewrite, second review, Gemini visual check and sandbox Responses
+request is observed separately. The host reads the upstream stream before
+forwarding it. Matching provider response IDs join gateway and ACP evidence.
+Independent attempts without IDs retain their dispatch UUID. Complete rows
+use existing Magpie pricing. HTTP responses missing counters still count as
+attempts. A known inclusive input without a cache split contributes to tokens
+once and disables the aggregate cache percentage. Such rows stay unpriced.
+Interruptions without a confirmed response, native image generation and Codex
+CLI turns appear separately as operations with unknown cost. The updated
+attended Codex bridge returns generation and visual review turn counters when
+available. An older bridge cannot establish either the counters or the review.
+The CLI cannot establish image tool billing or the number of underlying calls.
+
+For live acceptance, use a full subsequent Los Angeles day with fresh CMO
+activity. Compare dispatches and each gap against gateway IDs, both ACP exports,
+the native reported ledger and the scheduled receipt. Verify retries, the
+known subtotal and the exclusion of unknown charges. Retain only aggregate
+evidence. Do not refresh historical days, replay work or resend receipts.
+
 ## Registered databases outside the profile root
 
 For a custom agent directory, set `externalAgentDatabases` on the corresponding

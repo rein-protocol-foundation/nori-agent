@@ -1,3 +1,4 @@
+import { meteredJson } from './direct-usage.mjs';
 import { googleKey, providerKey, REVIEW_BASE_URL } from './images.mjs';
 import { audit, requireValue } from './state.mjs';
 
@@ -80,7 +81,8 @@ async function callReviewer(store, model, instructions, evidence, signal, deps) 
   const auth = qwen ? { authorization: 'Bearer ' + providerKey(store, 'bailian-token-plan') }
     : { 'x-goog-api-key': googleKey(store) };
   const input = JSON.stringify(evidence);
-  const response = await (deps.fetch ?? fetch)(url, {
+  const operation = Object.hasOwn(evidence, 'finalText') ? 'recheck' : 'rewrite';
+  const { response, result } = await meteredJson(deps, operation, qwen ? 'bailian-token-plan' : 'google', model, url, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', ...auth },
     body: JSON.stringify(qwen ? {
@@ -93,7 +95,6 @@ async function callReviewer(store, model, instructions, evidence, signal, deps) 
     }),
   });
   requireValue(response.ok, 'reply_review_unavailable');
-  const result = await response.json();
   const candidate = qwen ? result.choices?.[0] : result.candidates?.[0];
   requireValue(qwen ? candidate?.finish_reason === 'stop' : candidate?.finishReason === 'STOP', 'reply_review_unavailable');
   const output = qwen ? candidate.message?.content : candidate.content?.parts?.at(-1)?.text;

@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA-OBS-02 / #68 · December 24, 2026 PST · Codex. Local direct CMO metering and receipt gap reporting passed synthetic checks. Keep open for source registration and full-day reconciliation. Channel attribution and allowance alerts remain in #228.
+
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. Keep the initiating Slack message available to Main when independent workers return. Verify that nearby unrelated threads cannot supply assumptions. Local checks passed. Live follow-up pending.
 
 SA-M2 / #545 follow-up · December 24, 2026 (PST) · Codex. Assign each independent perspective directly and correct incomplete review requests before delivery. Local verification passed. Repeat the two-assistant Slack case after deployment.

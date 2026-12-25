@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA-OBS-02 / #68 · December 24, 2026 PST · Codex. Seven synthetic cases in [CMO direct usage](../../../tests/cmo-direct-usage.test.mjs) passed. Two independent Qwen calls contributed 28 tokens including 12 cached. The repeated refresh skipped both. A 429 and timeout stayed distinguishable. Checked fragmented sandbox responses, gateway and both ACP identities, conflicts, Codex generation and rejected visual review, an older bridge, Gemini, a 25-hour day and authorization boundaries. A full live day remains pending.
+
+SA-OBS-02 / #68 · 2026-12-24 PST · Codex。七项合成测试通过。两次独立 Qwen 请求共 28 tokens，其中缓存 12，重复刷新跳过两条。验证了限流与超时、沙箱流、网关及两套 ACP 去重、冲突保护、制图及拒审、旧版图片桥、Gemini、25 小时自然日及授权边界。仍待完整自然日真实核对。
+
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. In a fresh Slack thread two single-attempt workers shared one confirmed answer, with no progress messages. The answer imported an unrelated premise already present in the assignments. Synthetic checks cover pre-admission prompt assembly, missing native question metadata, mixed traces, senders, sessions and internal provenance. Pending a new deployed probe.
 
 SA-M2 / #545 · December 24, 2026 (PST) · Codex. A fresh challenge received an explanation without a rewrite. In the two-assistant test an initial child could not delegate further. A continue request without gaps turned that attempt into a public failure report. The subsequent independent reviews shared one Slack timestamp. Added regression cases for the invalid request, direct sibling assignments, reference admission and private execution summaries.

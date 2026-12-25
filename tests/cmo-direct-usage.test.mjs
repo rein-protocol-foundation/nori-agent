@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { beginUsage } from '../plugins/rein-cmo/direct-usage.mjs';
+import { reviewReply } from '../plugins/rein-cmo/reply-review.mjs';
+import { renderCodexImage, renderImage } from '../plugins/rein-cmo/images.mjs';
+import { meteredResponses } from '../plugins/rein-cmo/work-sandbox.mjs';
+import { illustrate, imageServer, turnUsage } from '../scripts/cmo-codex-images.mjs';
+import { calendarDayBounds, collectMagpieUsage, renderReceiptSvg } from '../scripts/daily-agent-receipt.mjs';
+import { collectNoriUsageSources, refreshNoriUsage } from '../scripts/nori-usage-sources.mjs';
+
+const date = '2026-11-01';
+const bounds = calendarDayBounds({ date });
+const start = Date.parse(bounds.start);
+const model = 'qwen3.8-flash';
+const provider = 'bailian-token-plan';
+const usage = { prompt_tokens: 10, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 6 }, total_tokens: 14 };
+function fixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cmo-usage-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dbPath = join(root, 'editorial.sqlite'), store = join(root, 'providers.json');
+  const path = dbPath + '.usage.sqlite';
+  const config = { cmoUsage: { path, expectedUid: process.getuid() } };
+  writeFileSync(store, JSON.stringify({ providers: [provider, 'google'].map(id => ({ id, key: 'SECRET' })) }), { mode: 0o600 });
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const collect = extra => collectNoriUsageSources({ config, bounds, readNativePrices: false, ...extra });
+  const reported = new Map();
+  async function fetchImpl(url, options) {
+    if (options.method === 'POST') {
+      const batch = JSON.parse(options.body);
+      const before = reported.size;
+      for (const row of batch) {
+        assert.equal('cost' in row, false);
+        reported.set(row.rid, { ...row, priced: true, cost: 0.01 });
+      }
+      const accepted = reported.size - before;
+      return Response.json({ accepted, skipped: batch.length - accepted });
+    }
+    const rows = url.searchParams.get('via') === 'reported' ? [...reported.values()] : [];
+    return Response.json({ total: rows.length, offset: 0, rows });
+  }
+  const receipt = () => collectMagpieUsage({ date, sourcesConfig: config, fetchImpl });
+  return { root, dbPath, store, path, config, collect, receipt, fetchImpl };
+}
+
+test('rewrite, independent recheck, missing counters and retries survive refresh without bodies or double pricing', async t => {
+  const { dbPath, store, config, path, collect, receipt, fetchImpl } = fixture(t);
+  let calls = 0;
+  const body = 'How do you revoke access?';
+  const review = () => reviewReply(store, { kind: 'original', body }, null, undefined, {
+    dbPath, model, fetch: async () => {
+      if (++calls === 1) return Response.json({ error: 'SECRET' }, { status: 429 });
+      if (calls === 2) throw Error('timeout');
+      const content = JSON.stringify({ verdict: 'PASS', finalText: body });
+      return Response.json({ id: 'PRIVATE-' + calls, usage, choices: [{ finish_reason: 'stop', message: { content } }] });
+    },
+  });
+  await assert.rejects(review(), { code: 'reply_review_unavailable' });
+  await assert.rejects(review(), /timeout/);
+  assert.equal((await review()).verdict, 'PASS');
+  const { rows, coverage } = await collect();
+  assert.equal(rows.length, 2);
+  assert.equal(new Set(rows.map(r => r.rid)).size, 2);
+  assert.equal(coverage.complete, false);
+  assert.equal(coverage.sources[0].gaps.length, 2);
+  assert.equal(coverage.sources[0].gaps[0].failures, 1);
+  assert.equal((await collect({ gatewayResponseIds: [{ provider, responseId: 'PRIVATE-3' }] })).rows.length, 1);
+  const refresh = () => refreshNoriUsage({ bounds, config, fetchImpl });
+  assert.equal((await refresh()).refresh.accepted, 2);
+  assert.equal((await refresh()).refresh.skipped, 2);
+  const summary = await receipt();
+  assert.equal(summary.totals.totalTokens, 28);
+  assert.equal(summary.totals.cacheReadTokens, 12);
+  assert.equal(summary.totals.knownCostUsd, 0.02);
+  assert.equal(summary.totals.estimatedCostUsd, null);
+  assert.equal(summary.totals.requests, 3);
+  assert.equal(summary.totals.errors, 1);
+  assert.equal(summary.totals.unknownTokenRequests, 1);
+  assert.match(renderReceiptSvg(summary), /qwen3.8-flash .*rewrite × 1 HTTP/);
+  assert.doesNotMatch(readFileSync(path, 'latin1') + JSON.stringify(summary), /PRIVATE-|SECRET|revoke access|choices|finalText/);
+});
+
+test('host meters fragmented Responses events and excludes identities from both protected ACP exports', async t => {
+  const { dbPath, collect, config, root } = fixture(t);
+  const request = { model: 'gpt-6.2-astra' };
+  for (const id of ['a', 'b', 'c']) {
+    const response = { id, usage: { input_tokens: 11, input_tokens_details: { cached_tokens: 5 },
+      output_tokens: 3, output_tokens_details: { reasoning_tokens: 2 } } };
+    const bytes = Buffer.from('data: ' + JSON.stringify({ type: 'response.completed', response }) + '\r\n\r\n');
+    const chunks = [bytes.subarray(0, 13), bytes.subarray(13)];
+    const stream = meteredResponses(dbPath, request, async () => ({ ok: true, status: 200, body: chunks }));
+    assert.deepEqual(Buffer.concat(await Array.fromAsync(stream)), bytes);
+  }
+  const { rows } = await collect();
+  assert.deepEqual(rows.map(r => [r.in, r.cache_read, r.out, r.reasoning]), Array(3).fill([6, 5, 3, 2]));
+  config.imports = rows.slice(0, 2).map((row, i) => {
+    const id = 'acp-' + i, path = join(root, id);
+    writeFileSync(path, JSON.stringify({ schemaVersion: 1, sourceId: id, exportedAt: bounds.start,
+      interval: bounds, coverage: { complete: true }, rows: [{ ...row, agent: id, t: new Date(start + 4).toISOString() }] }), { mode: 0o600 });
+    return { id, path, expectedUid: process.getuid(), maxAgeHours: 1 };
+  });
+  const result = await collect({ gatewayResponseIds: [{ provider: 'openai', responseId: 'c' }] });
+  assert.equal(result.rows.length, 2);
+  assert.equal(result.coverage.sources.at(-1).duplicates, 2);
+  assert.equal(result.coverage.sources.at(-1).excludedGateway, 1);
+});
+
+test('Codex generation and visual check expose turn totals only, including a rejected image', async t => {
+  const { root, dbPath, receipt } = fixture(t);
+  const socket = join(root, 'art.sock');
+  const server = imageServer((data, signal, _, meters) => illustrate(data, signal,
+    async (dir, prompt, images, review, signal, meter) => {
+      meter.usage = turnUsage(JSON.stringify({ type: 'turn.completed', usage: {
+        input_tokens: 6, cached_input_tokens: 2, output_tokens: 2, text: 'SECRET' } }));
+      assert.equal(meter.usage.text, undefined);
+      if (review) return 'REJECT';
+      mkdirSync(join(dir, 'generated_images'));
+      writeFileSync(join(dir, 'generated_images/a.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+    }, meters));
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(() => server.close());
+  chmodSync(socket, 0o600);
+  await assert.rejects(renderCodexImage(socket, { prompt: 'sample' }, undefined, dbPath), { code: 'image_review_failed' });
+  const summary = await receipt();
+  assert.equal(summary.totals.estimatedCostUsd, null);
+  assert.equal(summary.totals.requests, 0);
+  assert.deepEqual(summary.coverage.cmo.gaps.map(g => [g.operation, g.knownTokens]), [['codex-image', 8], ['codex-visual', 8]]);
+  assert.match(renderReceiptSvg(summary), /cost unknown/);
+});
+
+test('Gemini image generation and visual review retain distinct evidence, thoughts and missing cache', async t => {
+  const { dbPath, store, collect, receipt } = fixture(t);
+  await renderImage(store, { prompt: 'sample' }, undefined, { dbPath,
+    generateImage: async () => ({ images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] }),
+    fetch: async () => Response.json({ usageMetadata: { promptTokenCount: 11, cachedContentTokenCount: 4,
+      candidatesTokenCount: 2, thoughtsTokenCount: 3, totalTokenCount: 16 },
+    candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'PASS' }] } }] }),
+  });
+  beginUsage(dbPath, 'rewrite', 'google', 'gemini-3.8-flash')(200, {
+    usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 2, totalTokenCount: 13 } });
+  const { rows, coverage } = await collect();
+  assert.deepEqual(rows.map(r => [r.in, r.cache_read, r.out, r.reasoning]), [[7, 4, 5, 3]]);
+  assert.deepEqual(coverage.sources[0].gaps.map(g => g.knownTokens), [null, 13]);
+  const { totals } = await receipt();
+  assert.equal(totals.totalTokens, 29);
+  assert.equal(totals.unsplitInputTokens, 11);
+  assert.equal(totals.cacheReadPercent, null);
+});
+
+test('25-hour day uses dispatch instants, deduplicates response IDs and never reconstructs pre-capture history', async t => {
+  const { dbPath, collect, config, path } = fixture(t);
+  const end = Date.parse(bounds.end);
+  assert.equal(end - start, 25 * 3600000);
+  for (const [at, id] of [[start, 'same'], [start + 1, 'same'], [end - 1, 'retry'], [end, 'next']]) {
+    beginUsage(dbPath, 'rewrite', provider, model, at)(200, { id, usage });
+  }
+  assert.deepEqual((await collect()).rows.map(row => row.t), [bounds.start, new Date(end - 1).toISOString()]);
+  const prior = await collect({ bounds: calendarDayBounds({ date: '2026-10-31' }) });
+  assert.equal(prior.coverage.complete, false);
+  assert.equal(prior.rows.length, 0);
+  config.cmoUsage.expectedUid++;
+  assert.equal((await collect()).coverage.readable, false);
+  config.cmoUsage.expectedUid--;
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE direct_usage SET model='SECRET'");
+  db.close();
+  assert.doesNotMatch(JSON.stringify(await collect()), /SECRET/);
+  assert.equal((await collect()).coverage.readable, false);
+});
+
+test('a conflicting response blocks refresh, a missing configuration reports unknown, and a stale bridge invents no review', async t => {
+  const { dbPath, root, config, fetchImpl, collect } = fixture(t);
+  const summary = await collectMagpieUsage({ date, sourcesConfig: {}, fetchImpl });
+  assert.match(renderReceiptSvg(summary), /CMO direct usage unknown/);
+  const socket = join(root, 'old.sock');
+  const server = imageServer(async () => Buffer.from('89504e470d0a1a0a', 'hex'));
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(() => server.close());
+  chmodSync(socket, 0o600);
+  await renderCodexImage(socket, { prompt: 'sample' }, undefined, dbPath);
+  const gaps = (await collect()).coverage.sources[0].gaps;
+  assert.deepEqual(gaps.map(g => [g.operation, g.unknownTokens]), [['codex-image', 1]]);
+  for (const n of [4, 5]) beginUsage(dbPath, 'rewrite', provider, model)(200, {
+    id: 'duplicate', usage: { ...usage, completion_tokens: n, total_tokens: 10 + n } });
+  assert.equal((await collect()).coverage.identityConflicts, 1);
+  await assert.rejects(refreshNoriUsage({ bounds, config, fetchImpl }), /Incomplete owned usage coverage/);
+});
+
+test('sandbox failure preserves the native failure result without passing the usage path into the sandbox payload', async t => {
+  const { dbPath } = fixture(t);
+  const { privateWork } = await import('../plugins/rein-cmo/private-work.mjs');
+  let payload, target;
+  const work = privateWork({
+    authorize: async () => ({ dbPath, scope: ['synthetic'] }),
+    sandbox: async (params, signal, sensitive, relay, path) => {
+      payload = params;
+      target = path;
+      throw Error('unavailable');
+    },
+  });
+  const result = await work({ assertInvocationCurrent() {} }, { action: 'acp', task: 'test' });
+  assert.equal(target, dbPath);
+  assert.deepEqual(payload, { action: 'acp', task: 'test', files: [] });
+  assert.match(JSON.stringify(result.details), /failed/);
+});
