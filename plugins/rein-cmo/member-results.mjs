@@ -46,6 +46,10 @@ function shortLine(value, limit = 46) {
 // Approval, manual publication and an owner-reported URL are separate decisions.
 function decision(row, language, paused = false) {
   const en = language === 'en';
+  if (row.status === 'marketing_revision_required') return {
+    state: en ? 'Marketing standards changed' : '营销规范已更新',
+    action: en ? 'Revise before posting.' : '这版请先修改，暂时别发。',
+  };
   const status = draftStatus(row, language);
   if (row.status === 'published') return { state: status };
   if (row.status === 'reconcile_pending') return { state: status,
@@ -179,6 +183,18 @@ export function visibleWork(text) {
 
 export function delegateEnvelope(result, language = 'zh') {
   const en = language === 'en';
+  if (result.standardsUpdate !== undefined) {
+    const rules = result.standardsUpdate;
+    if (!rules) return taskResult({ outcome: 'failed', deliverable: '',
+      blockers: [en ? 'No marketing standards update was saved.' : '本次营销规则未保存。'],
+      next_action: en ? 'Check the current rules and try again.' : '请核对当前规则后重试。' }, { language });
+    const heading = en ? 'CMO saved marketing standards' : 'CMO 已保存营销规则';
+    const terms = en ? 'Terms to avoid' : '对外文案禁用词';
+    return taskResult({ outcome: 'completed', deliverable: [
+      heading + ' (v' + rules.revision + ')', rules.naming, rules.voice, rules.style,
+      rules.avoid.length && terms + ' · ' + rules.avoid.join(', '),
+    ].filter(Boolean).join('\n') }, { language });
+  }
   const saved = result.drafts ?? [];
   const worker = visibleWork(result.summary);
   const copies = [], blockers = [], next = [], sources = new Set(), visible = [];
