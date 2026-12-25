@@ -130,6 +130,24 @@ test('authorized ordinary assignment writes Linear first, replies in the origina
   assert.ok(!JSON.stringify(f.posts).includes(actor));
 });
 
+test('Nori membership refusal prevents registration and a fresh authorized assignment gets the Nori thread notice', async t => {
+  const f = fixture(t);
+  f.member = false;
+  const refusal = await f.run();
+  assert.equal(refusal.outcome, 'block');
+  assert.equal(refusal.message, 'Nori could not verify your current membership in this trusted private channel.');
+  assert.equal(f.reviews, 0);
+  assert.deepEqual(f.order, []);
+  assert.deepEqual(f.replies, []);
+  f.member = true;
+  const eventId = '1780000002.000001';
+  assert.equal((await f.run({ eventId })).status, 'paired');
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies.length, 1);
+  assert.equal(f.replies[0].thread, eventId);
+  assert.match(f.replies[0].text, /^Nori · Linear DEM-7 /);
+});
+
 test('multiline assignments preserve the complete message for review without admitting commands, private or oversized input', async t => {
   const f = fixture(t);
   for (const CommandBody of ['\n  /stop\n' + message, message + '\nprivate material',

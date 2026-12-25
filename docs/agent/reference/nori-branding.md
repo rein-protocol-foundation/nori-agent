@@ -21,7 +21,7 @@ host-guard runtime copy also needs its normal controlled installation.
 ## Native notice blocker and narrow upstream proposal
 
 The pinned runtime's `extensions/slack/src/monitor/message-handler/prepare.ts`
-constructs the allowlist denial directly at lines 484–502 and calls
+constructs the allowlist denial directly at lines 330–347 on `4325eea` and calls
 `client.chat.postEphemeral`. This happens before normal dispatch. The configured
 bot display name only changes the subject; the body still hardcodes OpenClaw and
 an upstream documentation URL. Normal `message_sending` hooks do not cover this call.
@@ -88,9 +88,9 @@ _Update 2026-12-01 (OpenClaw 2026.11.13):_ heartbeat configuration is retired. A
 (`vendor/openclaw/src/commands/doctor-heartbeat-session-target.ts`), so the builders no longer
 write `agents.defaults.heartbeat`; `openclaw doctor --fix` migrates any existing block.
 
-The pinned task registry formats a parent-review event in
+The November 19 task registry formatted a parent-review event in
 `src/tasks/task-executor-policy.ts`. In `src/tasks/task-registry-delivery.ts` a
-threaded ACP success can go straight to sendMessage, independently of a model turn.
+threaded ACP success could go straight to sendMessage, independently of a model turn.
 The public message_sending hook receives text, target and transport context. It
 does not receive the task notification's idempotency key or a trusted notice kind.
 Matching English text would also rewrite a member's verbatim quotation.
@@ -104,6 +104,22 @@ Render blocked, timeout, cancellation and failure as distinct states and preserv
 actionable details. Until this interface is available, the direct notice remains
 upstream English. Model-authored progress and review replies use Nori's workspace
 and task instructions.
+
+## Direct notices on OpenClaw 2026.11.13, December 25, 2026
+
+The task registry described above [was removed](task-continuation.md#native-runcontrol-without-native-tasks).
+On the [current direct completion path](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/agents/subagents/announce/subagent-announce-completion-delivery.ts#L281-L289),
+`failed_notice` uses the [unbranded missing-reply notice](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/agents/reply-completion.ts#L44)
+and can call `sendMessage` directly. The [early Slack refusal](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/extensions/slack/src/monitor/message-handler/prepare.ts#L330-L347)
+still names OpenClaw in its body. Neither upstream path is changed here.
+
+Nori now identifies itself in the task and Director membership refusals at dispatch
+and admission, capacity and long-conversation notices, missed-message prompts and
+interrupted development reports. The operations plugin also names Nori in all five
+recognized compaction refusals in both languages. These changes affect fixed copy
+only. Keep the owner-specified stop response, tool denials and backend details intact.
+Real-channel acceptance still needs redacted recipient-side evidence of a fresh
+refusal and a direct task notice, including the displayed name, body and delivery.
 
 ## Additional chat surfaces, November 20, 2026
 
@@ -140,7 +156,7 @@ Actual visibility depends on the enabled channel features and the delivery path.
 | Discord thread webhook identity, offline activity and runtime picker | Discord `src/monitor/thread-bindings.discord-api.ts`, `src/activities/shell.ts`, `src/monitor/native-command-model-picker-interaction.ts` |
 | Status header, restart receipt and allowlist diagnostics | `src/status/status-message.ts` and `src/auto-reply/reply/commands-{session,allowlist}.ts` |
 | Workspace recovery, no-visible-reply fallback and CLI timeout | `src/auto-reply/reply/get-reply.ts`, `dispatch-from-config.payloads.ts` and `src/agents/failover/user-copy.ts` |
-| Direct threaded task progress, review and terminal notices | `src/tasks/task-registry-delivery.ts` and `task-executor-policy.ts` |
+| Direct task failure fallback (2026.11.13) | `src/agents/subagents/announce/subagent-announce-completion-delivery.ts` and `src/agents/reply-completion.ts` |
 | Discord voice ingress prompt outside the configured realtime speaker | `extensions/discord/src/voice/prompt.ts` |
 
 Extend the presentation proposal at these producers, including the native card

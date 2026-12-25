@@ -9,9 +9,9 @@ const statuses = new Map<string, Copy>([
   ["✅ ACP session reset in place.", { zh: "Nori 已在当前线程重置任务会话。", en: "Nori reset the task session in this thread." }],
   ["⚠️ ACP session reset failed. Check /acp status and try again.", { zh: "Nori 未能重置任务会话。请用 /acp status 查看状态后重试。", en: "Nori could not reset the task session. Check /acp status and try again." }],
   ["⚙️ Compaction unavailable (missing session id).", { zh: "Nori 找不到当前会话，暂时无法压缩上下文。", en: "Nori could not find this session to compact it." }],
-  ["⚙️ Compaction unavailable: the previous run is still stopping.", { zh: "上一次任务还在停止，结束后可以再压缩上下文。", en: "The previous task is still stopping. Try compacting again when it finishes." }],
-  ["⚙️ Compaction unavailable: command session changed.", { zh: "会话已切换，请在目标对话中重新发起压缩。", en: "The conversation changed. Request compaction again in the intended conversation." }],
-  ["⚙️ Compaction unavailable: command invocation closed.", { zh: "这次压缩请求已关闭，请重新发起。", en: "The compaction request closed. Please try again." }],
+  ["⚙️ Compaction unavailable: the previous run is still stopping.", { zh: "Nori 正在停止上一次任务，请等任务结束后再压缩上下文。", en: "Nori is still stopping the previous task. Try compacting again when it finishes." }],
+  ["⚙️ Compaction unavailable: command session changed.", { zh: "会话已切换，请在目标对话中重新请求 Nori 压缩上下文。", en: "The conversation changed. Return to the intended conversation and ask Nori to compact it." }],
+  ["⚙️ Compaction unavailable: command invocation closed.", { zh: "这次压缩请求已关闭，请重新请求 Nori 压缩上下文。", en: "The compaction request closed. Ask Nori to try again." }],
   ["⚙️ Compaction unavailable: session accounting failed.", { zh: "Nori 未能核对会话用量，本次压缩无法确认。", en: "Nori could not verify session usage or confirm compaction." }],
 ]);
 
@@ -31,9 +31,9 @@ const errors = new Map<string, Copy>([
 // the wrapper and recovery hint when both match the same native error code.
 const backendMissingHint = "Run `/acp doctor`, install/enable the backend plugin, then retry.";
 const acpRecovery = new Map<string, [string, Copy]>([
-  ["ACP_BACKEND_MISSING", [backendMissingHint, { zh: "请联系管理员检查任务服务的安装与配置后重试。", en: "Ask a Nori administrator to check that the task service is installed and enabled." }]],
-  ["ACP_BACKEND_UNAVAILABLE", [backendMissingHint, { zh: "请联系管理员检查任务服务是否可用后重试。", en: "Ask a Nori administrator to check the task service and try again." }]],
-  ["ACP_DISPATCH_DISABLED", ["Enable `acp.dispatch.enabled=true` to allow thread-message ACP turns.", { zh: "请联系管理员确认当前线程是否允许使用任务服务。", en: "Ask a Nori administrator whether task requests are enabled for this thread." }]],
+  ["ACP_BACKEND_MISSING", [backendMissingHint, { zh: "请联系管理员检查任务服务的安装与配置后重试。", en: "Ask an administrator to check that the task service is installed and enabled." }]],
+  ["ACP_BACKEND_UNAVAILABLE", [backendMissingHint, { zh: "请联系管理员检查任务服务是否可用后重试。", en: "Ask an administrator to check the task service and try again." }]],
+  ["ACP_DISPATCH_DISABLED", ["Enable `acp.dispatch.enabled=true` to allow thread-message ACP turns.", { zh: "请联系管理员确认当前线程是否允许使用任务服务。", en: "Ask an administrator whether task requests are enabled for this thread." }]],
   ["ACP_SESSION_INIT_FAILED", ["If this session is stale, recreate it with `/acp spawn` and rebind the thread.", { zh: "如果会话已失效，请用 /acp spawn 创建会话并重新绑定线程。", en: "If the session has expired, create one with /acp spawn and reconnect this thread." }]],
   ["ACP_INVALID_RUNTIME_OPTION", ["Use `/acp status` to inspect options and pass valid values.", { zh: "请用 /acp status 检查可用选项后重试。", en: "Check the options with /acp status, then try again." }]],
   ["ACP_BACKEND_UNSUPPORTED_CONTROL", ["This backend does not support that control; use a supported command.", { zh: "当前任务服务不支持此操作，请选择它支持的命令。", en: "Choose a command that the task service supports." }]],

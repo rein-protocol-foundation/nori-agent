@@ -123,7 +123,7 @@ async function register({ db, provider, scope, event, thread, request, draft, ch
   // One native adapter attempt per ingress event, even across concurrent runs.
   if (db.prepare('INSERT OR IGNORE INTO receipts(event) VALUES (?)').run(event).changes) {
     try {
-      const sent = await notify('Linear ' + issue.identifier + ' ' + issue.url + '\nGoal: ' + draft.goal +
+      const sent = await notify('Nori · Linear ' + issue.identifier + ' ' + issue.url + '\nGoal: ' + draft.goal +
         '\nAcceptance: ' + draft.criteria + '\nNext: ' + draft.nextStep + '\nRegistration only. GitHub sync not yet verified.');
       if (sent?.messageId) db.prepare('UPDATE receipts SET delivered=1 WHERE event=?').run(event);
     } catch { /* never claim delivery without a receipt */ }

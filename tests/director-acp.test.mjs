@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDirectorAcp, validateAcpConfig, assertAcpRuntimeConfig, DISPATCH_TOOL_NAMES } from '../plugins/rein-acp/runtime.mjs';
+import { createDirectorAcp, DIRECTOR_REFUSAL, validateAcpConfig, assertAcpRuntimeConfig, DISPATCH_TOOL_NAMES } from '../plugins/rein-acp/runtime.mjs';
 import { createFoundationDirectorAuthorizer } from '../plugins/rein-router/foundation-admin.ts';
 import { createSlackDevelopmentAuthorizer } from '../packages/slack-trust/slack-development.mjs';
 
@@ -22,7 +22,9 @@ test('trusted Slack ACP does not resolve Foundation roles; membership is still c
   assert.equal((await r.beforeAgentRun({},ctx)).outcome,'pass');
   assert.equal((await r.beforeToolCall(spawn(),toolCtx())).params.runtime,'acp');
   assert.equal(roles,0);
-  member=false;assert.equal((await r.beforeAgentRun({},ctx)).outcome,'block');
+  member=false;
+  assert.deepEqual(await r.beforeAgentRun({}, ctx),
+    { outcome: 'block', reason: 'rein_acp_director_required', message: DIRECTOR_REFUSAL });
 });
 
 test('forged, missing and wrong-run authority cannot start, inspect or cancel ACP work', async () => {
