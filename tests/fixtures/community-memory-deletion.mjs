@@ -23,19 +23,16 @@ export function checkIndex(path, removed, controls, beforeDeletion) {
     beforeDeletion ? 'deletion marker was never indexed' : 'deleted marker persisted in SQLite');
 }
 
-// Reconciliation can lag the session mutation. An owner-visible stale result
-// must fail even during that window. Never force a rebuild to obtain a pass.
-// Allow the pinned manager's 30-second quiet period and a publication window.
-export async function checkWarmDeletion({ search, visible, persisted, pause, attempts = 120 }) {
+// Wait for the new session to enter the index so a stale published generation
+// cannot pass. The forgotten marker must stay absent on every observation.
+export async function checkWarmDeletion({ search, visible, persisted, replacementReady, pause, attempts = 120 }) {
   for (let i = 0; i < attempts; i++) {
     const hits = await search();
     await visible(hits);
-    const { chunk, fts } = persisted();
-    if (!hits.length && !chunk && !fts) return;
-    if (i + 1 === attempts) {
-      assert.deepEqual({ chunk, fts, warmHit: hits.length > 0 }, { chunk: false, fts: false, warmHit: false },
-        'deleted keyword still present after native reconciliation');
-    }
-    await pause();
+    assert.equal(hits.length, 0, 'warm search returned a forgotten keyword');
+    assert.deepEqual(persisted(), { chunk: false, fts: false }, 'forgotten keyword returned in SQLite');
+    if (await replacementReady()) return;
+    if (i + 1 < attempts) await pause();
   }
+  assert.fail('replacement keyword did not enter the native index');
 }

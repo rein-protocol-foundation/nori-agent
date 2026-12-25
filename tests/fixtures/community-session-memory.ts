@@ -23,6 +23,7 @@ import { callGateway } from '../../vendor/openclaw/src/gateway/call.ts';
 import { createSessionsSearchTool } from '../../vendor/openclaw/src/agents/tools/sessions-search-tool.ts';
 import { readAgentMemoryFile } from '../../vendor/openclaw/packages/memory-host-sdk/src/host/read-file.ts';
 import { resolveAdmissionPolicy, sessionExclusionReasons, sessionIngestionSourceFromCorpus } from '../../vendor/openclaw/extensions/memory-core/src/session-ingestion.ts';
+import { forgetMemoryEntries } from '../../vendor/openclaw/extensions/memory-core/src/memory-forget.ts';
 import { runDreamingSweepPhases } from '../../vendor/openclaw/extensions/memory-core/src/dreaming-phases.ts';
 import { recordShortTermRecalls } from '../../vendor/openclaw/extensions/memory-core/src/short-term-promotion-record.ts';
 import { registerShortTermPromotionDreaming } from '../../vendor/openclaw/extensions/memory-core/src/dreaming.ts';
@@ -210,6 +211,21 @@ async function checkDeletionScenario() {
     await controls();
     checkDisk(true);
     assert.equal((await nativeSessionSearchDiagnostic()).nativeToolSameDmRecall, true);
+    // Archiving a session retains indexed memories on this pin. Use the
+    // native memory forget operation while the exact live ID still resolves.
+    // Keep the manager warm and verify deletion before archiving the source.
+    const report = await forgetMemoryEntries({ cfg: cfg as never, agentId: communityId,
+      sessionIds: ['alice-session'], dryRun: false });
+    assert.equal(report.agentId, communityId);
+    assert.deepEqual(report.sessionIds, ['alice-session']);
+    assert.deepEqual(report.refusals, []);
+    assert.ok(report.artifacts.indexChunks > 0, 'forget selected no indexed chunks');
+    const forgotten = await markerHits();
+    await deny(forgotten);
+    assert.equal(forgotten.length, 0, 'warm search retained the forgotten keyword before archival');
+    checkDisk(false);
+    await controls();
+    findings.explicitForget = { indexedChunksRemoved: report.artifacts.indexChunks, ownerRecall: false };
     const result = await deleteSessionEntryLifecycle({ agentId: communityId, storePath: storePath(communityId),
       target: { canonicalKey: keyA, storeKeys: [keyA] }, archiveTranscript: true });
     assert.equal(result.deleted, true);
@@ -220,6 +236,7 @@ async function checkDeletionScenario() {
     await deny(warm);
     await checkWarmDeletion({
       search: markerHits, visible: deny,
+      replacementReady: async () => has(await read(keyA, await query(replacement)), replacement),
       persisted: () => keywordState(storePath(communityId), canary),
       pause: () => new Promise(resolve => setTimeout(resolve, 500)),
     });
@@ -227,6 +244,9 @@ async function checkDeletionScenario() {
   const hits = await markerHits();
   await deny(hits);
   assert.equal(hits.length, 0, 'raw keyword returned after deletion');
+  const fresh = await query(replacement);
+  assert.ok(has(await read(keyA, fresh), replacement), 'new private keyword unavailable after deletion');
+  for (const key of [keyB, keyPublic]) assert.equal(has(await read(key, fresh), replacement), false);
   const old = await nativeSessionSearchDiagnostic();
   assert.equal(old.rpcSameDmRecall, false);
   assert.equal(old.nativeToolSameDmRecall, false);

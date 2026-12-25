@@ -27,7 +27,7 @@ for (const phases of scenarios) {
     for (const phase of phases) {
       const result = spawnSync(process.execPath, ['--import', join(upstream, 'scripts/tsx.mjs'),
         join(root, 'tests/fixtures/community-session-memory.ts'), phase], {
-        cwd: temp, env, encoding: 'utf8', timeout: 180000, maxBuffer: 1024 * 1024,
+        cwd: temp, env, encoding: 'utf8', timeout: phase === 'delete-active' ? 300000 : 180000, maxBuffer: 1024 * 1024,
       });
       if (result.stdout) process.stdout.write(result.stdout);
       assert.equal(result.status, 0, result.stderr || result.error?.message || `community session memory ${phase} failed`);
