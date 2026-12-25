@@ -119,6 +119,7 @@ test('a silent final reply after a push or pull request gets a notice in the ori
     assert.equal(notices.length, 1);
     assert.equal(notices[0].channelId, channel); assert.equal(notices[0].thread, thread);
     const { text } = notices[0];
+    assert.equal(text.match(/Nori/g)?.length, 1);
     assert.match(text, /git push、gh pr.*https:\/\/github\.com\/o\/r\/pull\/62.*处理经过.*未完成.*下一步.*避免重复执行/s);
     assert.match(text, end.success ? /没有返回完整的工作报告/ : /主流程中断/);
     assert.doesNotMatch(text, /NO_REPLY|private|子任务未完成/);

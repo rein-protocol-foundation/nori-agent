@@ -14,7 +14,7 @@ import { loadCronStore, resolveCronStorePath } from 'openclaw/plugin-sdk/cron-st
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { isSubagentSessionKey, isAcpSessionKey } from 'openclaw/plugin-sdk/routing';
 import { createSlackDevelopmentAuthorizer, DEVELOPMENT_AUTH_TIMEOUT_MS } from '@rein-protocol/slack-trust/slack-development';
-import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp, DIRECTOR_REFUSAL } from './runtime.mjs';
+import { taskChannels, validateAcpConfig, assertAcpRuntimeConfig, createDirectorAcp, DIRECTOR_REFUSAL, TASK_MEMBERSHIP_REFUSAL } from './runtime.mjs';
 import { createTaskLoop, assertTaskLoopRuntimeConfig, normalizeQueuedTaskTurn } from './task-loop.mjs';
 import { createSlackReportTransport } from './slack-report-delivery.mjs';
 import { createReturnInvestigator } from './return-investigation.mjs';
@@ -180,7 +180,7 @@ export default definePluginEntry({
       // After participation (200/199), before the acknowledgement and steered-request observers.
       const dispatchGuard = createDispatchGuard({ config, authorize, channels: 'task', hasControlCommand,
         hasActiveRun: sessionKey => Boolean(resolveActiveEmbeddedRunSessionId(sessionKey)), cacheMs: config.dispatchMembershipCache ? undefined : 0,
-        message: 'Current trusted private-channel membership could not be verified.' });
+        message: TASK_MEMBERSHIP_REFUSAL });
       api.on('reply_dispatch', dispatchGuard.replyDispatch, { priority: DISPATCH_GUARD_PRIORITY, eligibleDispatchKinds: ['agent'],
         timeoutMs: DEVELOPMENT_AUTH_TIMEOUT_MS + 1000 });
       // Opt-in; only the configured Slack controller agent, never native child sessions.

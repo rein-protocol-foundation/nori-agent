@@ -57,3 +57,38 @@ test('an English deployment keeps system notices in English', () => {
   assert.equal(formatEnglish({ payload: { isStatusNotice: true, text: '✅ Session reset.' } }).payload.text,
     'Nori reset this conversation.');
 });
+
+test('compaction refusals name Nori once in each language and leave quoted notices alone', () => {
+  for (const language of ['zh', 'en']) {
+    const render = noticeHandler(language);
+    for (const reason of ['the previous run is still stopping', 'command session changed', 'command invocation closed']) {
+      const text = '⚙️ Compaction unavailable: ' + reason + '.';
+      const payload = { isStatusNotice: true, text, replyToId: 'thread' };
+      const result = render({ payload }).payload;
+      assert.equal(result.text.match(/Nori/g)?.length, 1);
+      assert.equal(/\p{Script=Han}/u.test(result.text), language === 'zh');
+      assert.deepEqual(result, { ...payload, text: result.text });
+      assert.equal(render({ payload: result }), undefined);
+      assert.equal(render({ payload: { text } }), undefined);
+      assert.equal(render({ payload: { ...payload, text: 'Quoted: ' + text } }), undefined);
+    }
+  }
+});
+
+test('English task recovery names Nori once outside the original backend detail', () => {
+  const render = noticeHandler('en');
+  const backend = 'Run `/acp doctor`, install/enable the backend plugin, then retry.';
+  const cause = 'Nori fixture: OpenClaw returned no result.';
+  for (const [code, hint] of [
+    ['ACP_BACKEND_MISSING', backend],
+    ['ACP_BACKEND_UNAVAILABLE', backend],
+    ['ACP_DISPATCH_DISABLED', 'Enable `acp.dispatch.enabled=true` to allow thread-message ACP turns.'],
+  ]) {
+    const text = `ACP error (${code}): ${cause}\nnext: ${hint}`;
+    const result = render({ payload: { text, isError: true } }).payload;
+    assert.ok(result.text.includes(cause));
+    assert.equal(result.text.replace(cause, '').match(/Nori/g)?.length, 1);
+    assert.match(result.text, /Ask an administrator/);
+    assert.equal(render({ payload: { text } }), undefined);
+  }
+});

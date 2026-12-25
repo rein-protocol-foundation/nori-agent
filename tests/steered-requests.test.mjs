@@ -88,7 +88,7 @@ test('#329 a steered stop is refused; after the run ends and the session stays i
   await h.advance(1);
   assert.equal(h.sends.length, 1, 'one notice per run per person');
   assert.deepEqual([h.sends[0].channelId, h.sends[0].thread, h.sends[0].accountId], ['CFIXTURE1', '1000.001', 'default']);
-  assert.equal(h.sends[0].text, '<@UALICE01> your message arrived while I was finishing a background update, so it wasn\'t handled. Please send it again.');
+  assert.equal(h.sends[0].text, '<@UALICE01> Nori was finishing a background update and missed your message. Please send it again.');
   await h.advance(STEERED_NOTICE_MAX_MS); assert.equal(h.sends.length, 1);
 });
 

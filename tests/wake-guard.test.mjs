@@ -20,7 +20,7 @@ test('a status-only background wake over a large context is blocked before any m
   for (const ctx of wakes) {
     const decision = guard({ messages: large }, ctx);
     assert.equal(decision.outcome, 'block'); assert.equal(decision.reason, 'rein_wake_context_limit');
-    assert.match(decision.message, /Ask me for the status/);
+    assert.match(decision.message, /^Nori .*Ask for the status/);
   }
   assert.equal(warnings.length, wakes.length); assert.match(warnings[0], /390000 tokens exceeds 150000/);
 });
@@ -50,7 +50,7 @@ test('a 2026.11.13 restart resume over the limit is blocked too, without becomin
   const resume = { ...main, trigger: 'event', inputProvenance: { kind: 'internal_system', sourceTool: 'restart', runId: 'interrupted-run' } };
   const decision = guard({ messages: large }, resume);
   assert.equal(decision.outcome, 'block'); assert.equal(decision.reason, 'rein_wake_context_limit');
-  assert.match(decision.message, /restart/); assert.match(warnings[0], /Restart resume skipped: session context 390000 tokens exceeds 150000/);
+  assert.match(decision.message, /restart.*Ask Nori/); assert.match(warnings[0], /Restart resume skipped: session context 390000 tokens exceeds 150000/);
   // Within the limit, and outside the guarded agent, it passes untouched.
   assert.equal(guard({ messages: small }, resume), undefined);
   assert.equal(guard({ messages: large }, { ...resume, sessionKey: 'agent:main:subagent:child' }), undefined);

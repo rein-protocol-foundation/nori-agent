@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. 186 synthetic tests passed on Node 24.16.0 with offline npm OpenClaw 2026.11.13. The registered task and Director dispatch hooks each returned one Nori refusal to an in-memory dispatcher without a token. Tests cover revoked membership, admission limits, wake and resend notices, interrupted reports, bilingual compaction refusals, quotations, recovery details and delivery fields. The local Gateway did not load the synthetic Slack channel. No live sends. Keep open for [native copy and recipient evidence](../reference/nori-branding.md).
+
+NORI-BRANDING / #174 · 2026-12-25（PST）· Codex。离线 SDK 下 186 项合成测试通过。两个已注册的拒绝入口均向内存接收器返回一条带 Nori 的回复。覆盖撤权、容量限制、后台更新、重发、任务中断报告、双语压缩拒绝、引用、错误详情和投递字段。本地网关未加载合成频道。未实际发送，仍缺原生直发文案修复及真实收件端证据。
+
 SA2 / #200 · December 25, 2026 (PST) · Codex. On main after #574, #248 already supplied opt-in release loading. In isolated state, the registered participation hook with a stub classifier at 0.76 suppressed a fresh request at 0.80, admitted another at 0.76, then suppressed a third at 0.80. Generation 2 restored generation 0's digest. Verification rejected an old decision even at the same digest, a stale registration, config fallback, wrong phase and an unchanged 0.99 outcome. Independent answer review and manual model attribution remain waived for this run. No reviewer receipt. Still open for authorized Slack identity, active versions, behavior and restoration with independent readback.
 
 SA2 / #200 · 2026-12-25（PST）· Codex。#574 合并后的主线已包含 #248 的可选加载路径。隔离环境中，已注册的参与插件对三条新请求使用 0.76 的合成评分，阈值从 0.80 调至 0.76 再恢复到 0.80，结果依次为静默、放行、静默。第 2 代恢复第 0 代指纹。同指纹旧决策、旧注册、配置回退、错误阶段和两版均放行的 0.99 分均未获确认。本次仅沿用回答质量与人工模型归属独立复核豁免，未代签。仍待授权范围内核对 Slack 身份、生效版本、行为和回滚，并独立回读。

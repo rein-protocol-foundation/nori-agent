@@ -14,8 +14,9 @@ const deny = blockReason => ({ block: true, blockReason });
 const reason = 'ACP requires current membership in the configured trusted private Slack channel.';
 /** #330: said in every controller prompt and every tool-time authorization refusal. */
 export const AUTHORIZATION_REFUSAL_RULE = 'A refused request must not be retried or investigated; after an authorization refusal, end the turn.';
-/** The Director's refusal text, shared with the dispatch guard (#330). */
-export const DIRECTOR_REFUSAL = reason;
+// Dispatch and admission show the same notice. Tool denials keep their internal reasons.
+export const DIRECTOR_REFUSAL = 'Nori requires current membership in the configured trusted private Slack channel to use ACP.';
+export const TASK_MEMBERSHIP_REFUSAL = 'Nori could not verify your current membership in this trusted private channel.';
 const human = ctx => ctx.trigger === 'user' && (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
 // The compact Tool Search dispatcher: `tool_call` through OpenClaw 2026.9, `dispatch_action` from 2026.11.
 // Both carry the same `{ id, args }` envelope. Kept local until the shared rein-acp envelope helper lands.
@@ -162,9 +163,9 @@ export function createDirectorAcp({ config, authorize, clock = Date.now, timeout
       if (provenance?.kind === 'internal_system' ||
           (provenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(provenance.sourceTool) &&
             isAcpChildSessionKey(provenance.sourceSessionKey, config.harnessAgentId, ctx.agentId))) return { outcome: 'pass' };
-      if (!human(ctx) || !await permitted(ctx)) return { outcome: 'block', reason: 'rein_acp_director_required', message: reason };
+      if (!human(ctx) || !await permitted(ctx)) return { outcome: 'block', reason: 'rein_acp_director_required', message: DIRECTOR_REFUSAL };
       for (const [id, run] of runs) if (clock() - run.at > 3_600_000) runs.delete(id);
-      if (runs.size >= 256) return { outcome: 'block', reason: 'rein_acp_capacity', message: 'ACP admission is busy; retry later.' };
+      if (runs.size >= 256) return { outcome: 'block', reason: 'rein_acp_capacity', message: 'Nori is handling too many ACP tasks. Please try again later.' };
       const source = Object.fromEntries(['runId', 'agentId', 'sessionKey', 'sessionId', 'channel', 'accountId', 'senderId', 'chatId', 'trigger', 'messageProvider'].map(key => [key, ctx[key]]));
       if (ctx.inputProvenance) source.inputProvenance = { kind: ctx.inputProvenance.kind };
       if (ctx.channelContext) source.channelContext = { chat: { id: ctx.channelContext.chat?.id }, sender: { id: ctx.channelContext.sender?.id } };

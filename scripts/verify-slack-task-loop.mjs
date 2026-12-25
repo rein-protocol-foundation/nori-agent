@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { TASK_MEMBERSHIP_REFUSAL } from '../plugins/rein-acp/runtime.mjs';
 import { root, upstream } from './runtime-env.mjs';
 import { buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
 import { addSplitPlugin, SCHEDULING_PLUGIN_ID } from './router-split-config.mjs';
@@ -175,7 +176,7 @@ try {
   assert.equal(textIn(/TASK_LOOP_REVOKED_(CHANGE|STOP)/), 0, 'after the backstop refusal, a revoked member\'s text is refused before storage');
   // The one stored message never stands alone: every later request that carries it also carries its refusal.
   const revokedRead = requests.filter(r => /TASK_LOOP_REVOKED_READ/.test(JSON.stringify(r.messages)));
-  assert.ok(revokedRead.every(r => /membership could not be verified/.test(JSON.stringify(r.messages))),
+  assert.ok(revokedRead.every(r => JSON.stringify(r.messages).includes(TASK_MEMBERSHIP_REFUSAL)),
     'every later request that contains the revoked member\'s stored message also contains its refusal notice');
   // In this scenario the research run is active when the revoked member writes, so the dispatch cache is bypassed
   // (a message could be steered into that run) and every revoked message is refused before storage.
@@ -187,7 +188,12 @@ try {
   // ...and it comes before that run's prompt build: the session's first before_prompt_build is the research run's.
   const firstBuild = (e.capabilities ?? []).filter(c => c.sessionKey === startWrite.sessionKey).sort((a, b) => a.order - b.order)[0];
   assert.ok(firstBuild && startWrite.order < firstBuild.order, `the write precedes the run's prompt build: ${JSON.stringify({ startWrite, firstBuild })}`);
-  assert.equal(e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? '')).length, 6, 'nonmember and revoked read/change/stop each refused');
+  const refusals = e.sent.filter(s => /^TASK_LOOP_(NONMEMBER|REVOKED)_/.test(s.request ?? ''));
+  assert.equal(refusals.length, 6, 'nonmember and revoked read/change/stop each refused');
+  for (const { text } of refusals) {
+    assert.ok(text.includes(TASK_MEMBERSHIP_REFUSAL));
+    assert.equal(text.match(/Nori/g)?.length, 1);
+  }
   const midturn = e.tools.filter(t => ['tool_call', 'dispatch_action'].includes(t.name) && ['sessions_history', 'sessions_list'].includes(t.params?.id) && t.params.args.limit === 4);
   assert.equal(midturn.length, 2); assert.ok(midturn.every(t => /membership/i.test(t.error ?? '')), JSON.stringify(midturn));
   assert.ok(e.sent.some(s => s.request === 'TASK_LOOP_MIDTURN_REVOKED_READ'));

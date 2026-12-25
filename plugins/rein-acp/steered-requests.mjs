@@ -74,7 +74,7 @@ export function createSteeredRequests({ config, send, clock = Date.now, logger, 
     drop(id);
     try {
       await send({ channelId: item.channelId, thread: item.thread, accountId: config.channel.accountId,
-        text: `<@${item.senderId}> your message arrived while I was finishing a background update, so it wasn't handled. Please send it again.` });
+        text: `<@${item.senderId}> Nori was finishing a background update and missed your message. Please send it again.` });
       note('sent', item);
     } catch (error) {
       note('failed', item, 'send_error');
