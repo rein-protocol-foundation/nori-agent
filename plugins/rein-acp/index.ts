@@ -215,7 +215,7 @@ export default definePluginEntry({
         // A turn queued before a stop gets only its cancellation instruction and no tools.
         const stopped = ctx.agentId === config.channel.agentId ? await stopCutoff.beforePromptBuild(event, ctx) : undefined;
         if (stopped?.toolsAllow) return stopped;
-        const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, normalizeQueuedTaskTurn(config, ctx));
+        const base = await runtime.beforePromptBuild(event, ctx), extra = continuation?.beforePromptBuild(event, normalizeQueuedTaskTurn(config, ctx), base?.prependContext);
         // A stale continuation review wake (#350) also narrows the tool surface to none.
         const merged = extra ? { ...base, ...(extra.appendContext ? { appendContext: extra.appendContext } : {}),
           ...(extra.toolsAllow ? { toolsAllow: extra.toolsAllow } : {}),

@@ -33,6 +33,21 @@ in the originating thread with the pull request link, checks and blockers. The h
 `streamTo` for the development Codex, so intermediate progress does not wake main; the completion
 still does. Repeated cooldown notices from independent wakes are tracked in #412.
 
+### When Main and the worker receive instructions
+
+| Stage | What the host supplies |
+| --- | --- |
+| Before admission | The task loop describes the ACP route, named executor, required declarations, permission limits, receipt uncertainty, cancellation and responsibility for the original reply. It loads no Flow from message text. |
+| Managed development launch | An authorized ACP `delegate` returns `launchInstructions` alongside the short `spawnTask`. Choose the requested harness. The dedicated Codex omits progress streaming. Claude Code, when configured, uses the ordinary cwd and parent stream. An example grants no authority. |
+| Worker | The stored assignment carries checkout and authentication preflight, the review path and any declared PR or file requirements. Apply Codex checkout instructions only to Codex. The host expands the reference at canonical launch. |
+| Settlement | Inspect `status` with the Flow ID. A current development review carries `reviewInstructions` for the assigned file and applicable delivery evidence. Check `failureAnalysis` before deciding whether to continue. Only a ready Flow with known effects permits a supplement. |
+| Direct launch without continuation | There is no intermediate result. Main keeps the direct harness ID and passes the checkout constraint in the task. The host supplies fixed launch arguments. Use `rein_task` for controls. |
+
+Keep the accepted run and session receipt if tracking lags. Missing links and uncertain outcomes
+never justify a second launch. A changed task waits for confirmed cancellation and settlement.
+Progress announcements leave review to the owner. Preserve partial results and uncertain actions
+even when the attempt failed or its scope was cancelled.
+
 ### Main-session compaction
 
 Native compaction is on by default. It triggers when measured context reaches
@@ -53,8 +68,8 @@ is a router change that gives the development scope its own route model entry wi
 repository work out of main's context in the first place.
 
 `rein_continuation` results and the per-turn flow inventory no longer repeat each attempt's full
-assignment (often over 4,000 characters). They show `taskChars`, and an ACP `delegate` returns only the
-short `spawnTask`. Measured on the December 12 retry thread, the five continuation results there fall
+assignment (often over 4,000 characters). They show `taskChars`, and an ACP `delegate` returns a short
+`spawnTask` in place of the assignment. Measured on the December 12 retry thread, the five continuation results there fall
 from 35,953 to 18,812 characters. OpenClaw 2026.11.13 offers plugins no public compaction or session
 reset call, and `agent_turn_prepare` edits never reach session history. A thread revived after days can
 be started fresh only through native `session.resetByType.thread` (idle mode), which applies to every

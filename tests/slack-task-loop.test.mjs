@@ -15,7 +15,7 @@ function fixture(options = {}) {
   let member = true, current = true, wait = options.wait ?? { status: 'error', endedAt: 123 }, cancellations = 0;
   const binding = { resolve: async token => token === native.id || token === native.runId ? { ...native } : undefined,
     get: async () => ({ ...native }), cancel: async () => { cancellations++; if (options.cancel) return options.cancel(native); native.status = 'cancelled'; return { cancelled: true }; } };
-  const runtime = createTaskLoop({ config, authorize: async () => member, tasks: { async: { runs: { fromToolContext: () => binding, bindSession: () => ({ ...binding, resolve: async token => token === native.childSessionKey ? { ...native } : undefined }) } }, runs: { fromToolContext: () => binding } },
+  const runtime = createTaskLoop({ config: options.config ?? config, authorize: async () => member, tasks: { async: { runs: { fromToolContext: () => binding, bindSession: () => ({ ...binding, resolve: async token => token === native.childSessionKey ? { ...native } : undefined }) } }, runs: { fromToolContext: () => binding } },
     subagent: { waitForRun: async () => typeof wait === 'function' ? wait() : wait }, timeoutMs: 10 });
   // The host gives each tool invocation its delivery target: the admitted Slack channel (#330 checks it).
   const deliveryChannel = /^[CG][A-Z0-9]{5,31}$/.test(src.chatId) ? src.chatId : config.channel.channelId;
@@ -383,10 +383,10 @@ test('development-channel prompt describes direct host work, not a sandbox-only 
   const runtime = createTaskLoop({ config: { ...config, additionalChannelIds: ['CDEV0001'] }, authorize: async () => true });
   const dev = await runtime.beforePromptBuild({}, source({ sessionKey: 'agent:main:slack:channel:cdev0001:thread:1.2', chatId: 'CDEV0001' }));
   assert.match(dev.prependContext, /may use host tools \(exec, read, write, edit, apply_patch, process\) directly/);
-  assert.match(dev.prependContext, /gh creates pull requests/);
+  assert.match(dev.prependContext, /configured GitHub SSH key.*gh for PRs/);
   assert.match(dev.prependContext, /Hand repository work to Codex ACP by default/);
-  assert.match(dev.prependContext, /every tool call here resends its full context/);
-  assert.match(dev.prependContext, /Dispatch: .* Follow up: .* Report: /);
+  assert.doesNotMatch(dev.prependContext, /begin a continuation|rein_continuation|spawnTask/);
+  assert.match(dev.prependContext, /Report acceptance.*PR link, checks, blockers.*original thread/);
   assert.match(dev.prependContext, /Do not merge, deploy or print credentials/);
   assert.doesNotMatch(dev.prependContext, /Use rein_continuation write_development_file for project files/);
   const primary = await runtime.beforePromptBuild({}, source({}));
@@ -430,6 +430,9 @@ test('queued Slack thread preserves the current human and checks live membership
   let member = true;
   const runtime = createTaskLoop({ config: options, authorize: async turn => member && turn.senderId === host.senderId });
   await runtime.beforeAgentRun({}, src);
+  const queued = await runtime.beforePromptBuild({ prompt: 'delegate with codex-development' }, host);
+  assert.match(queued.prependContext, /Follow delegate launchInstructions/);
+  assert.doesNotMatch(queued.prependContext, /agentId="codex|dev-checkouts|read_review_file/);
   const yielding = { toolName: 'sessions_yield', params: {} };
   assert.equal(await runtime.beforeToolCall(yielding, toolContext(host)), undefined);
   member = false;
@@ -450,9 +453,9 @@ test('ACP direct announcement gives a progress update and leaves review to the o
     inputProvenance: { kind: 'inter_session', sourceTool: 'subagent_announce', sourceSessionKey: 'agent:codex:acp:child' } });
   const announcement = await runtime.beforePromptBuild({}, ctx);
   assert.match(announcement.prependContext, /End this announcement immediately without tool calls/);
-  assert.doesNotMatch(announcement.prependContext, /read_review_file/);
+  assert.doesNotMatch(announcement.prependContext, /read_review_file|launchInstructions|dev-checkouts|sessions_spawn/);
   const wake = await runtime.beforePromptBuild({}, { ...ctx, inputProvenance: { kind: 'internal_system', sourceTool: 'background-task' } });
-  assert.match(wake.prependContext, /read_review_file/);
+  assert.match(wake.prependContext, /scoped status for reviewInstructions and failureAnalysis/);
 });
 
 test('only a current private development member can bind and launch credentialed Codex', async () => {
@@ -475,6 +478,8 @@ test('only a current private development member can bind and launch credentialed
     if (dev) assert.equal((await tool.execute(ctx.toolCallId, args)).details.status, 'bound');
     else await assert.rejects(tool.execute(ctx.toolCallId, args), /denied/);
     const spawn = { toolName: 'sessions_spawn', params: { runtime: 'acp', agentId: 'codex', task: 'work' } };
+    const unavailable = await runtime.beforeToolCall({ ...spawn, params: { ...spawn.params, agentId: 'claude' } }, ctx);
+    assert.equal(unavailable.block, true);
     const route = await runtime.beforeToolCall(spawn, ctx);
     assert.equal(route.params.agentId, dev ? 'codex-development' : 'codex');
     assert.equal(route.params.streamTo, dev ? undefined : 'parent');
@@ -558,4 +563,34 @@ test('Main launches independent researchers directly and owns the single combine
   const prompt = (await runtime.beforePromptBuild({}, source())).prependContext;
   assert.match(prompt, /one flow per assistant.*Never ask a child to recruit or simulate others.*one combined finalReply/);
   assert.doesNotMatch(prompt, /one continuation with all requested perspectives/);
+});
+
+test('development delegation turn bytes without continuation', async t => {
+  const channel = 'CDEV0001';
+  const src = source({ sessionKey: 'agent:main:slack:channel:cdev0001', chatId: channel });
+  const settings = { ...config, additionalChannelIds: [channel],
+    developmentCodex: { channelId: channel, cwd: '/var/lib/nori-codex-development/workspace' } };
+  const sizes = {};
+  for (const name of ['delegate', 'status', 'recover', 'stop']) {
+    const f = fixture({ config: settings, source: src, task: { runtime: 'acp', ...(name === 'recover' ?
+      { status: 'failed', error: 'DNS resolution failed' } : {}) } });
+    const { runtime } = f;
+    const { prependContext } = await runtime.beforePromptBuild({}, src);
+    const messages = [name, prependContext];
+    await runtime.beforeAgentRun({}, src);
+    if (name === 'delegate') {
+      const params = { task: 'Fix fixture. Tests pass.', runtime: 'acp', agentId: 'codex-development' };
+      const spawn = await runtime.beforeToolCall({ toolName: 'sessions_spawn', params }, toolContext(src));
+      messages.push(params, { status: 'accepted', runId: 'first', childSessionKey: 'agent:codex-development:acp:first' }, spawn.params.task);
+    } else {
+      const args = { action: name === 'stop' ? 'stop' : 'status', task: 'native-run' };
+      const result = await f.call(args);
+      assert.equal(result.status, { status: 'running', recover: 'failed', stop: 'cancelled' }[name]);
+      messages.push(args, result);
+    }
+    sizes[name] = Buffer.byteLength(JSON.stringify(messages));
+  }
+  t.diagnostic(JSON.stringify(sizes));
+  for (const [name, limit] of Object.entries({ delegate: 6521, status: 6894, recover: 7316, stop: 7027 }))
+    assert.ok(sizes[name] < limit, name);
 });
