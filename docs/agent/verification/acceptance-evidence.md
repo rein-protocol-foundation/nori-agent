@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+A04 / #526 · December 24, 2026 (PST) · Codex. With Node 24.16.0 run `node --test tests/lark-workspace.test.mjs`. The multilingual traversal test sends the same 100 synthetic tasks through unchanged list_tasks and the opt-in summary path. Full JSON-serialized tool results measured 412,724 UTF-8 bytes before and 8,086 / 8,096 / 4,206 / 705 / 8,096 / 8,096 / 3,593 bytes after. Three provider pages (50, 1, 49) required seven bounded GETs including partial rereads. All 100 IDs appeared once in order. No invented totals, provider tokens or member data. Tests include changed suffixes, duplicate and missing IDs, concurrent reuse, token loops, expiry, restart, changed audience/app/list/filters, hint suppression, oversized streams, revocation and rollback.
+
+A04 / #526 · 2026-12-24（PST）· Codex。按上述命令复现。相同 100 条合成多语任务，含转义字符和表情，原列表完整返回 412,724 字节。摘要最大 8,096 字节，三个飞书页分七次读取，ID 顺序一致、无重无漏。不返回总数、原始分页标记或成员信息。覆盖页内变化、重复或缺失 ID、并发复用、循环、过期、重启、越权、提示去重、超限、撤权与回滚。
+
 E02 / #537 · December 24, 2026 (PST) · Codex. Run `node --test tests/task-sync-observer.test.mjs` on Node 24.16.0. Without a subscription, two pending reconciliations followed by conflict twice retain history without a consumer cursor. With observation, the same sequence makes 12 read requests across four checks, records one conflict event and replays its ID until ack. No remote writes, retry or model calls. Concurrent checks, interrupted rename, revocation after flush, outage recovery, binding changes, cancellation, expiry and terminal settlement passed on synthetic fixtures.
 
 E02 / #537 · 2026-12-24（PST）· Codex。使用上述合成测试，未订阅时两次等待、两次冲突只留下收据历史。订阅后四次检查共 12 次只读请求，生成一个冲突事件，确认前重读 ID 不变。远端写入、重试和模型调用均为零。并发、中断恢复、刷盘后撤权、故障恢复、绑定变化、取消、到期与终态停止均通过。
