@@ -8,6 +8,8 @@ A01 / #523 · December 24, 2026 (PST) · Codex. With Node 24.16.0, run the new t
 
 A01 / #523 · 2026-12-24（PST）· Codex。用相同合成用例对照，旧版在停用账号后仍返回任务数据，在撤销发送者权限后仍暴露认证错误中的标记。修复后 50 项全过。认证期间撤权未发业务请求，响应期间撤权未序列化数据，错误详情和日志未泄露标记。覆盖四类工具、直接调用和两个模拟分发入口、授权不变、取消、超时、并发及写入结果未知。主机安装版本另行核对。
 
+SA-M2 / #549 · December 24, 2026 (PST) · Codex. A new Slack test produced one confirmed answer. The first assignment already included a claim from another conversation. No original question appeared in the tool results. Added tests for an embedded prompt with no shared trace, Slack mentions, multiline input, interleaved arrivals, altered content, a different sender or thread, internal provenance, receipt reuse and expiry. Local verification passed. Live acceptance pending.
+
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. In a fresh Slack thread two single-attempt workers shared one confirmed answer, with no progress messages. The answer imported an unrelated premise already present in the assignments. Synthetic checks cover pre-admission prompt assembly, missing native question metadata, mixed traces, senders, sessions and internal provenance. Pending a new deployed probe.
 
 R28 / CMO · December 24, 2026 (PST) · Codex. A notes-only edit and review produced two distinct Slack receipts 30 seconds apart. Synthetic tests cover an in-flight send, lost receipt, concurrent polling, fresh work, changed and restored targets, schedule, copy and one owner report against the current reviewed edition.

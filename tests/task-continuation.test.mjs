@@ -2529,6 +2529,49 @@ test('no fallback to room history, unrelated dispatches, ambiguous traces or non
   assert.equal((await f.prepare()).originalQuestion, undefined);
 });
 
+const receivedQuestion = (content, extra = {}) => ({
+  content, messageId: '1.001', senderId: src.senderId, metadata: { guildId: config.channel.workspaceId }, ...extra,
+});
+const receivedContext = { channelId: 'slack', sessionKey: src.sessionKey, accountId: src.accountId };
+
+test('embedded Slack without native question or trace matches the inbound message before admission', async () => {
+  const f = fixture(), request = '开源实验 也能算研究成果吗？', prompt = '开源实验\n也能算研究成果吗？ <@UASSIST1>';
+  await f.restart();
+  f.context.runId = 'embedded';
+  f.runtime.messageReceived(receivedQuestion(request), receivedContext);
+  f.runtime.messageReceived(receivedQuestion('later question', { messageId: '2.002' }), receivedContext);
+  const { appendContext } = f.runtime.beforePromptBuild({ prompt, messages: [] }, f.context);
+  assert.ok(appendContext.includes(JSON.stringify(prompt)));
+  assert.ok(!appendContext.includes('later question'));
+  await f.runtime.beforeAgentRun({}, f.context);
+  const prepared = await f.prepare();
+  assert.equal(prepared.originalQuestion, prompt);
+  assert.ok(!f.storedTask(prepared).includes(prompt));
+  assert.ok(!JSON.stringify(f.flows.get(prepared.flowId)).includes(prompt));
+  assert.ok(!f.runtime.beforePromptBuild({ prompt, messages: [] }, { ...f.context, runId: 'another' }).appendContext.includes(JSON.stringify(prompt)));
+});
+
+test('a prompt receipt cannot import projected room history or cross thread, sender, workspace or expiry', async () => {
+  const f = fixture(), request = 'specific request';
+  let time = 0;
+  f.dependencies.clock = () => time;
+  await f.restart();
+  const sessionKey = src.sessionKey + ':thread:1.001';
+  const check = (prompt, extra = {}) => f.runtime.beforePromptBuild({ prompt, messages: [] },
+    { ...f.context, sessionKey, ...extra })?.appendContext ?? '';
+  f.runtime.messageReceived(receivedQuestion(request, { metadata: { guildId: 'TOTHER' } }), { ...receivedContext, sessionKey });
+  assert.ok(!check(request).includes(request));
+  f.runtime.messageReceived(receivedQuestion(request), { ...receivedContext, sessionKey });
+  assert.ok(!check('Room history\n' + request).includes(request));
+  assert.ok(!check(request, { senderId: 'UOTHER01' }).includes(request));
+  assert.ok(!check(request, { sessionKey: src.sessionKey }).includes(request));
+  assert.ok(!check(request, { inputProvenance: { kind: 'inter_session' } }).includes(request));
+  assert.ok(check(request).includes(request));
+  f.runtime.messageReceived(receivedQuestion(request), receivedContext);
+  time += 300001;
+  assert.ok(!check(request, { sessionKey: src.sessionKey }).includes(request));
+});
+
 test('admission can capture a Slack question with a host run ID when prompt metadata is missing', async () => {
   const f = fixture();
   await f.restart();

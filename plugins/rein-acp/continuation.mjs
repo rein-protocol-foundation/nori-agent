@@ -91,7 +91,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
     supportsHandoff && runtime === 'acp' && config.additionalChannelIds?.includes(source.chatId));
   // Native prompt construction can precede admission. Keep the member's
   // question in memory only. It grants no authority to begin or review a flow.
-  const ingress = createResearchIngress({ channels: taskChannels(config), dispatchTrace, clock, clean: answerText });
+  const ingress = createResearchIngress({ channels: taskChannels(config), dispatchTrace, clock, clean: answerText, digest });
   const questions = new Map();
   const questionKey = source => JSON.stringify([source.sessionKey, source.sessionId, source.runId, source.accountId, source.senderId]);
   function rememberQuestion(ctx, current) {
@@ -977,8 +977,8 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
     const deliveryPending = state.slackReport && !state.slackReport.receipt;
     const reviewInstructions = state.phase === 'review' && state.runtime === 'subagent' ?
       researchAnswer + 'Review this flow using action=review, flow=flowId, scopeRevision, outcome, evidence and effects (none for pure reasoning, confirmed for verified actions, unknown if uncertain). For completion supply finalReply. Read every related result first. For multiple perspectives on one request, use the identical combined finalReply for each read-only review, one at a time. Do not post it separately. For outcome=continue specify concrete gaps.' : undefined;
-    return { flowId: flow.flowId, nativeStatus: flow.status, ...state, ...(originalQuestion ? { originalQuestion } : {}),
-      ...(reviewInstructions ? { reviewInstructions } : {}),
+    return { flowId: flow.flowId, nativeStatus: flow.status, ...(originalQuestion ? { originalQuestion } : {}),
+      ...(reviewInstructions ? { reviewInstructions } : {}), ...state,
       ...(envelope ? { envelope: deliveryPending ? taskResult(envelope, { requireDelivery: true,
         language: /\p{Script=Han}/u.test(state.goal) ? 'zh' : 'en' }) : envelope } : {}), attempts: state.attempts.map(compactAttempt),
       ...(failureAnalysis ? { failureAnalysis } : {}),
@@ -1073,9 +1073,11 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
     // so the same-run rule above misses it, and heartbeat delivery skips that hook.
     // Inbound observation covers messages that OpenClaw injects into an active run,
     // which start no run of their own and never reach before_agent_run.
-    messageReceived(_event, ctx) {
-      if (ctx.channelId === 'slack' && ctx.sessionKey && ctx.accountId === config.channel.accountId)
+    messageReceived(event, ctx) {
+      if (ctx.channelId === 'slack' && ctx.sessionKey && ctx.accountId === config.channel.accountId) {
         noteHuman(humanActivityAt, ctx.sessionKey, activityKeepMs);
+        ingress.received(event, ctx);
+      }
     },
     async reportedFollowUpSending(event, ctx) {
       // Future-proofing: on 11.13 message_sending carries a runId only inside a group-thread dispatch.
@@ -1211,11 +1213,11 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
       }
     },
     beforePromptBuild(_event, ctx) {
-      // Prompt assembly can precede admission. Don't fall back to event.prompt,
-      // which includes room history, previous tasks and other members' messages.
-      const question = selected(ctx) && developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx) &&
-        rememberQuestion(ctx, _event.currentUserMessage);
-      const focus = question ? { appendContext: questionContext(question) } : undefined;
+      // Prompt assembly can precede admission. Never quote a projected prompt
+      // unless the inbound Slack message independently confirms all of it.
+      const human = selected(ctx) && developmentChannelFor({ developmentChannels: taskChannels(config) }, ctx);
+      const question = human && rememberQuestion(ctx, _event.currentUserMessage ?? ingress.verifiedPrompt(ctx, _event.prompt));
+      const focus = human && (question || (_event.prompt && Array.isArray(_event.messages))) ? { appendContext: questionContext(question) } : undefined;
       if (selected(ctx) && staleWake(ctx.runId)) return { toolsAllow: [], prependContext:
         'This continuation review wake is stale: its task was already reviewed and its result was already reported in this thread. Do not restate, summarize or report anything. Reply with exactly NO_REPLY.' };
       const turn = turns.get(ctx.runId);
@@ -1360,7 +1362,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
           flow: { type: 'string', maxLength: 512 }, goal: { type: 'string', maxLength: 8000 }, criteria: { type: 'string', maxLength: 8000 },
           runtime: { type: 'string', enum: ['subagent', 'acp'] }, instruction: { type: 'string', maxLength: 8000 },
           acceptDuplicateRisk: { type: 'boolean', description: 'retry_delivery only: the user confirmed a resend after an unconfirmed post that may already be visible.' },
-          finalReply: { type: 'string', maxLength: 65536, description: 'Answer originalQuestion directly in the member’s language. Synthesize all findings once and preserve requested deliverables. No worker reports or routine process notes.' },
+          finalReply: { type: 'string', maxLength: 65536, description: 'Answer originalQuestion directly in the member’s language. Synthesize all findings once and preserve requested deliverables. Give the conclusion and reasons without mentioning helpers, who agreed or routine actions.' },
           outcome: { type: 'string', enum: ['complete', 'continue', 'blocked'] }, evidence: { type: 'string', maxLength: 8000 },
           gaps: { type: 'string', maxLength: 8000, description: 'Required for continue. Describe exactly what is still missing.' }, effects: { type: 'string', enum: ['none', 'confirmed', 'unknown'] },
           scopeRevision: { type: 'integer', minimum: 1 }, progress: { type: 'boolean' },
