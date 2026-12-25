@@ -26,7 +26,9 @@ const draftFields = {
   imageBrief: { type: ['object', 'null'], additionalProperties: false, required: ['prompt'],
     properties: { generate: { type: 'boolean', description: 'Generate a reviewed illustration on save. Set false for a brief only.' }, prompt: string, size: string, altText: string, overlayText: string,
       references: { type: 'array', maxItems: 10, items: string } } },
-  sourceUrl: { ...string, description: 'Required except for manual_reply from pasted parent text. Omit a missing X URL for that preview. Include author and parent text in notes.' }, audience: string, cta: string,
+  sourceUrl: { ...string, description: 'Required except for manual_reply from pasted parent text. Omit a missing X URL for that preview. For pasted text include author and parent text in notes. In Discovery use the exact search result URL and put only the Chinese recommendation in notes.' },
+  audience: { ...string, description: 'Required for create_draft. Who should read the post or reply?' },
+  cta: { ...string, description: 'Required for create_draft. Describe the intended response or takeaway.' },
   expiresAt: string, scheduledAt: string, sensitive: { type: 'boolean' },
 };
 const correction = {
@@ -128,10 +130,12 @@ function toolRegistration({ name, label, description, select }) {
             return result;
           }
           const { properties, required } = actions[action];
+          const missing = required.filter(key => !Object.hasOwn(args, key));
           if ((['correct_draft', 'update_draft'].includes(action) && !['body', 'title', 'posts'].some(key => Object.hasOwn(args, key))) ||
               Object.keys(args).some(key => !Object.hasOwn(properties, key)) ||
-              required.some(key => !Object.hasOwn(args, key))) {
+              missing.length) {
             if (action === 'save_weekly_update') throw new Error('Provide action, items and gaps. Use an empty string for no gaps. Omit week and unsupported fields.');
+            if (action === 'create_draft' && missing.length) throw new Error('Missing create_draft fields: ' + missing.join(', ') + '.');
             throw new Error('Invalid fields for the CMO editorial action.');
           }
           ctx.assertInvocationCurrent();

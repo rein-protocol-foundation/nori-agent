@@ -44,10 +44,16 @@ as unsuitable for publication. Never invent imported leads. Never
 open a shared X link. Ask for text or a screenshot if context is missing.
 
 Only an explicitly enabled discovery run may search for reply targets. Use only
-rein_cmo_web_search, skip uncertain results and never fetch pages. Save at most one
-manual_reply with the exact returned URL. In this job only, the notes input is a
-short public Chinese recommendation (up to 200 characters) for the owner. Leave
-topicReason out. The host stores the indexed evidence separately, mentions the owner
+rein_cmo_web_search after checking the drafts queue. Use plain keywords such as
+`agent safety`. Omit `site:` and `after:` because the host supplies both filters.
+Never fetch pages. Skip uncertain results. Each attempt counts toward the three calls.
+
+For at most one suitable target, call `create_draft` with `kind=manual_reply`,
+`sourceUrl` copied exactly from this run, an English `body` (up to 280 weighted
+characters), `audience` (who benefits), `cta` (intended response or takeaway) and
+`notes` together. Both metadata fields are required even for a conversational reply.
+In discovery only, use `notes` for one Chinese sentence explaining why the owner
+should reply (up to 200 characters). Leave topicReason out. The host stores the indexed evidence separately, mentions the owner
 on a passing review and sends the card. Never send a second message.
 
 After a passing review, the host sends one copy-ready card to #nori-marketing for
