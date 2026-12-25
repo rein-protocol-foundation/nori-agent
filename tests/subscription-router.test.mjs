@@ -555,3 +555,54 @@ test('a fresh Slack thread omits other room messages on the wire and preserves t
     assert.equal(send(input), input);
   }
 });
+
+test('Slack session store retains a manual route across router recreation until auto is restored', async t => {
+  const { createRequire } = await import('node:module');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const sdk = createRequire(new URL('../plugins/rein-router/package.json', import.meta.url));
+  const { applyModelOverrideToSessionEntry } = await import(sdk.resolve('openclaw/plugin-sdk/model-session-runtime'));
+  const { upsertSessionEntry, getSessionEntryAsync } = await import(sdk.resolve('openclaw/plugin-sdk/session-store-runtime'));
+  const dir = mkdtempSync(join(tmpdir(), 'slack-route-store-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const scope = { agentId: 'main', sessionKey: 'agent:main:slack:channel:cfixture',
+    storePath: join(dir, 'sessions.json'), readConsistency: 'latest' };
+  async function select(entry, model) {
+    applyModelOverrideToSessionEntry({ entry, selection: { provider: 'rein-magpie', model },
+      selectionSource: model === 'auto' ? 'auto' : 'user' });
+    await upsertSessionEntry({ ...scope, entry });
+  }
+  await select({ sessionId: 'synthetic-session', updatedAt: Date.now() }, 'standard');
+  let decisions = 0;
+  for (const runId of ['first', 'second', 'restored']) {
+    const entry = await getSessionEntryAsync(scope);
+    assert.equal(entry.providerOverride, 'rein-magpie');
+    assert.equal(entry.modelOverride, runId === 'restored' ? 'auto' : 'standard');
+    const r = router(config(), async () => { decisions++; return answer('flash'); });
+    const turn = ctx({ channel: 'slack', sessionKey: scope.sessionKey, sessionId: entry.sessionId,
+      runId, modelProviderId: entry.providerOverride, modelId: entry.modelOverride });
+    const selected = await r.beforeModelResolve({ prompt: 'What is a queue?' }, turn);
+    const modelId = selected?.modelOverride ?? turn.modelId;
+    assert.equal(modelId, runId === 'restored' ? 'flash' : 'standard');
+    assert.equal(r.beforeAgentRun({}, { ...turn, modelId }).outcome, 'pass');
+    assert.equal(decisions, runId === 'restored' ? 1 : 0);
+    if (runId === 'second') await select(entry, 'auto');
+  }
+});
+
+test('synthetic Slack automatic selection does not carry a complex choice into the next question', async () => {
+  const r = router(config(), async ({ state }) => state.currentRequest === 'complex'
+    ? answer('standard', { task: { type: 'choice', choice: 'complex', probabilities: { complex: 0.99 } } })
+    : answer('flash'));
+  for (const phase of ['end', 'error']) {
+    for (const [prompt, expected] of [['complex', 'standard'], ['simple', 'flash']]) {
+      const turn = ctx({ channel: 'slack', sessionKey: 'agent:main:slack:channel:cfixture',
+        sessionId: 'session', runId: phase + '-' + prompt });
+      const selected = await r.beforeModelResolve({ prompt }, turn);
+      assert.equal(selected.modelOverride, expected);
+      assert.equal(r.beforeAgentRun({}, { ...turn, modelId: expected }).outcome, 'pass');
+      assert.equal(r.lifecycleEvent(lifecycle(turn.runId, { data: { phase, executionSettled: true } })), true);
+    }
+  }
+});
