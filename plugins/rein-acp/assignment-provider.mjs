@@ -1,5 +1,5 @@
 // One mutation only. GitHub is always read-only. Keep remote errors and issue bodies out of tool results.
-const fields = `id identifier url title description createdAt creator { id } team { id key } project { id }
+const fields = `id identifier url title description state { type } archivedAt createdAt creator { id } team { id key } project { id }
   attachments(first: 100) { nodes { url } pageInfo { hasNextPage } }`;
 const requireEvidence = ok => { if (!ok) throw Error('assignment_evidence_unavailable'); };
 const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, '');
@@ -46,43 +46,54 @@ export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
       Number.isFinite(Date.parse(issue.createdAt)));
     return issue;
   }
-  // A partial scan never licenses creation. Title alone can veto, never authorize reuse.
-  async function discover(draft, intent) {
+  // Complete the authorized inventory before making a uniqueness decision.
+  async function inventory(withLinks = false) {
     let after = null;
-    const candidates = new Map();
-    for (let page = 0; page < 5; page++) {
-      const { project } = await linear(`query AssignmentCandidates($id:String!, $after:String, $key:String!) {
-        project(id:$id) { id issues(first:100, after:$after, includeArchived:true, filter:{team:{key:{eq:$key}}}) {
-          nodes { id title description team { id } } pageInfo { hasNextPage endCursor }
+    const items = new Map();
+    // Keep nested attachment pages bounded while retaining the 500-issue ceiling.
+    const size = withLinks ? 20 : 100;
+    for (let page = 0; page < 500 / size; page++) {
+      const { project } = await linear(`query AssignmentCandidates($id:String!, $after:String, $key:String!, $links:Boolean!, $size:Int!) {
+        project(id:$id) { id issues(first:$size, after:$after, includeArchived:true, filter:{team:{key:{eq:$key}}}) {
+          nodes { id identifier title description team { id } project { id }
+            attachments(first:100) @include(if:$links) { nodes { url } pageInfo { hasNextPage } }
+          } pageInfo { hasNextPage endCursor }
         } }
-      }`, { id: projectId, after, key: teamKey });
+      }`, { id: projectId, after, key: teamKey, size, links: withLinks });
       requireEvidence(project?.id === projectId && Array.isArray(project.issues.nodes));
       for (const item of project.issues.nodes) {
-        if (item.team.id !== teamId) continue;
-        if (item.id === (intent?.source ?? intent?.marker) || (intent && item.title.includes('[nori:' + intent.marker + ']')) ||
-            normalize(titleGoal(item.title)) === normalize(draft.goal) ||
-            normalize(item.description ?? '').includes(normalize('Goal: ' + draft.goal)) ||
-            normalize(item.description ?? '').includes(normalize('Acceptance: ' + draft.criteria)))
-          candidates.set(item.id, item);
+        if (item.team.id !== teamId || item.project?.id !== projectId) continue;
+        requireEvidence(!items.has(item.id) && (!withLinks || item.attachments.pageInfo.hasNextPage === false));
+        items.set(item.id, item);
       }
       const info = project.issues.pageInfo;
-      if (info.hasNextPage === false) {
-        if (!candidates.size) return null;
-        if (candidates.size !== 1) return 'ambiguous';
-        const [item] = candidates.values();
-        if (intent?.source && item.id !== intent.source) return 'ambiguous';
-        const { issue } = await linear(`query AssignmentIssue($id:String!) { issue(id:$id) { ${fields} } }`, { id: item.id });
-        requireEvidence(scoped(issue).id === item.id);
-        if (normalize(titleGoal(issue.title)) !== normalize(draft.goal) ||
-            normalize(issue.description ?? '') !== normalize(body(draft)) ||
-            (intent && !intent.source && (issue.id !== intent.marker || !issue.title.endsWith('[nori:' + intent.marker + ']') ||
-              issue.creator?.id !== policy.linearActorId))) return 'ambiguous';
-        return issue;
-      }
+      if (info.hasNextPage === false) return [...items.values()];
       requireEvidence(info.hasNextPage === true && info.endCursor && info.endCursor !== after);
       after = info.endCursor;
     }
     throw Error('assignment_lookup_incomplete');
+  }
+  async function read(item) {
+    const { issue } = await linear(`query AssignmentIssue($id:String!) { issue(id:$id) { ${fields} } }`, { id: item.id });
+    requireEvidence(scoped(issue).id === item.id && issue.identifier === item.identifier &&
+      issue.title === item.title && issue.description === item.description &&
+      ['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled', 'duplicate'].includes(issue.state?.type));
+    return issue;
+  }
+  async function discover(draft, intent, items) {
+    const candidates = (items ?? await inventory()).filter(item =>
+      item.id === (intent?.source ?? intent?.marker) || (intent && item.title.includes('[nori:' + intent.marker + ']')) ||
+      normalize(titleGoal(item.title)) === normalize(draft.goal) ||
+      normalize(item.description ?? '').includes(normalize('Goal: ' + draft.goal)) ||
+      normalize(item.description ?? '').includes(normalize('Acceptance: ' + draft.criteria)));
+    if (!candidates.length) return null;
+    if (candidates.length !== 1 || (intent?.source && candidates[0].id !== intent.source)) return 'ambiguous';
+    const issue = await read(candidates[0]);
+    if (normalize(titleGoal(issue.title)) !== normalize(draft.goal) ||
+        normalize(issue.description ?? '') !== normalize(body(draft)) ||
+        (intent && !intent.source && (issue.id !== intent.marker || !issue.title.endsWith('[nori:' + intent.marker + ']') ||
+          issue.creator?.id !== policy.linearActorId))) return 'ambiguous';
+    return issue;
   }
   async function create(draft, marker) {
     const input = { id: marker, teamId, projectId, title: draft.goal + ' [nori:' + marker + ']', description: body(draft) };
@@ -125,5 +136,5 @@ export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
     }
     return null;
   }
-  return { authorize, discover, create, mirror, repositoryId: policy.repositoryId };
+  return { authorize, inventory, read, discover, create, mirror, repositoryId: policy.repositoryId };
 }
