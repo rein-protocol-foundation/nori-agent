@@ -96,6 +96,8 @@ async function seed(agentId: string, key: string, id: string, content: string, c
 const checkDisk = (before: boolean) => checkIndex(storePath(communityId), canary, [bobCanary, publicCanary], before);
 if (phase === 'reopen-deleted') {
   assert.equal(findings.warmDeletion, true);
+  assert.deepEqual(keywordState(storePath(communityId), replacement), { chunk: true, fts: true },
+    'replacement keyword missing before cold startup');
   checkDisk(false);
 }
 
@@ -236,15 +238,28 @@ async function checkDeletionScenario() {
     await deny(warm);
     await checkWarmDeletion({
       search: markerHits, visible: deny,
-      replacementReady: async () => has(await read(keyA, await query(replacement)), replacement),
       persisted: () => keywordState(storePath(communityId), canary),
-      pause: () => new Promise(resolve => setTimeout(resolve, 500)),
+      refreshReplacement: async () => {
+        // Synthetic transcript imports need not emit a live channel update.
+        // Measure passive recall separately, then exercise ordinary maintenance
+        // for just the replacement ID without rebuilding the owner's index.
+        const prior = await query(replacement);
+        findings.beforeTargetedSync = { ...keywordState(storePath(communityId), replacement),
+          raw: has(prior, replacement), owner: has(await read(keyA, prior), replacement) };
+        console.log(JSON.stringify({ beforeTargetedSync: findings.beforeTargetedSync }));
+        assert.ok(manager.sync, 'native session sync unavailable');
+        await manager.sync({ reason: 'session-delta',
+          sessions: [{ agentId: communityId, sessionKey: keyA, sessionId: 'alice-replacement' }] });
+      },
     });
   }
   const hits = await markerHits();
   await deny(hits);
   assert.equal(hits.length, 0, 'raw keyword returned after deletion');
+  assert.deepEqual(keywordState(storePath(communityId), replacement), { chunk: true, fts: true },
+    'replacement keyword absent from SQLite after targeted maintenance');
   const fresh = await query(replacement);
+  assert.ok(has(fresh, replacement), 'warm manager cannot find indexed replacement keyword');
   assert.ok(has(await read(keyA, fresh), replacement), 'new private keyword unavailable after deletion');
   for (const key of [keyB, keyPublic]) assert.equal(has(await read(key, fresh), replacement), false);
   const old = await nativeSessionSearchDiagnostic();

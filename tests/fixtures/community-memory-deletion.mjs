@@ -23,16 +23,16 @@ export function checkIndex(path, removed, controls, beforeDeletion) {
     beforeDeletion ? 'deletion marker was never indexed' : 'deleted marker persisted in SQLite');
 }
 
-// Wait for the new session to enter the index so a stale published generation
-// cannot pass. The forgotten marker must stay absent on every observation.
-export async function checkWarmDeletion({ search, visible, persisted, replacementReady, pause, attempts = 120 }) {
-  for (let i = 0; i < attempts; i++) {
+// No refresh is allowed to conceal stale access or repair the initial
+// deletion. Verify both layers before and after targeted maintenance.
+export async function checkWarmDeletion({ search, visible, persisted, refreshReplacement }) {
+  const verify = async () => {
     const hits = await search();
     await visible(hits);
     assert.equal(hits.length, 0, 'warm search returned a forgotten keyword');
     assert.deepEqual(persisted(), { chunk: false, fts: false }, 'forgotten keyword returned in SQLite');
-    if (await replacementReady()) return;
-    if (i + 1 < attempts) await pause();
-  }
-  assert.fail('replacement keyword did not enter the native index');
+  };
+  await verify();
+  await refreshReplacement();
+  await verify();
 }

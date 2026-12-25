@@ -31,19 +31,17 @@ test('separate SQLite reader detects missing preconditions, either residual inde
 });
 
 test('warm owner exposure fails immediately, raw cache and disk residues fail independently', async () => {
-  const options = { attempts: 2, replacementReady: async () => true, pause: async () => {}, search: async () => [],
+  let refreshed = false;
+  const options = { refreshReplacement: async () => { refreshed = true; }, search: async () => [],
     visible: async hits => assert.ok(!hits.includes('exposed'), 'owner leak'),
     persisted: () => ({ chunk: false, fts: false }) };
-  let reads = 0;
-  await assert.rejects(checkWarmDeletion({ ...options, search: async () => ++reads === 1 ? ['exposed'] : [] }), /owner leak/);
-  assert.equal(reads, 1);
+  await assert.rejects(checkWarmDeletion({ ...options, search: async () => ['exposed'] }), /owner leak/);
   await assert.rejects(checkWarmDeletion({ ...options, search: async () => ['hidden'] }), /warm search/);
   await assert.rejects(checkWarmDeletion({ ...options, persisted: () => ({ chunk: false, fts: true }) }), /SQLite/);
-  await assert.rejects(checkWarmDeletion({ ...options, replacementReady: async () => false }), /replacement/);
-  await assert.rejects(checkWarmDeletion({ ...options, replacementReady: async () => false,
-    search: async () => ++reads === 3 ? ['exposed'] : [] }), /owner leak/);
-  assert.equal(reads, 3);
-  let ready = false;
-  await checkWarmDeletion({ ...options, replacementReady: async () => ready, pause: async () => { ready = true; } });
-  assert.equal(ready, true);
+  assert.equal(refreshed, false);
+  await assert.rejects(checkWarmDeletion({ ...options, search: async () => refreshed ? ['exposed'] : [] }), /owner leak/);
+  assert.equal(refreshed, true);
+  refreshed = false;
+  await assert.rejects(checkWarmDeletion({ ...options, persisted: () => ({ chunk: refreshed, fts: false }) }), /SQLite/);
+  await checkWarmDeletion(options);
 });
