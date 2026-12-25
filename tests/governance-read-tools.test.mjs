@@ -374,6 +374,23 @@ test('funds reads the latest snapshot for a current director in the Board channe
   assert.equal(guard.calls, 1);
 });
 
+test('an available balance cannot attest to event expenses, payment or settlement', async () => {
+  const { reader } = createFakeReader({
+    funds: fundsResult({
+      authorizesSpending: true, approvedMinor: 1000, actualExpensesMinor: 600,
+      paidMinor: 600, settled: true, receiptReference: 'synthetic-receipt',
+    }),
+  });
+  const { tool } = build({ reader });
+  const result = await tool('rein_funds').execute('call-1', { currency: 'USD' });
+  assert.equal(result.details.availableMinor, 250000);
+  assert.equal(result.details.authorizesSpending, false);
+  for (const field of ['approvedMinor', 'actualExpensesMinor', 'paidMinor', 'settled', 'receiptReference']) {
+    assert.equal(Object.hasOwn(result.details, field), false);
+  }
+  assert.deepEqual(JSON.parse(result.content[0].text), result.details);
+});
+
 test('funds reports an explicit unknown instead of guessing a figure', async () => {
   const { reader } = createFakeReader({
     funds: fundsResult({ status: 'unknown', reason: 'no_snapshot', availableMinor: null, recordedAt: null, recordedBy: null }),
