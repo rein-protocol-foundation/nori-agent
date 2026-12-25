@@ -2220,7 +2220,9 @@ test('a timed-out review returns every available paragraph, the gap and next ste
   assert.equal(result.envelope.deliverable, draft);
   assert.equal(sends.length, 1);
   assert.ok(sends[0].text.startsWith(draft));
-  assert.match(sends[0].text, /Process · [\s\S]*timed out[\s\S]*third tool[\s\S]*Next ·/);
+  assert.match(sends[0].text, /timed out[\s\S]*third tool[\s\S]*Next ·/);
+  assert.doesNotMatch(sends[0].text, /Process ·|I checked .*delegated attempt/);
+  assert.ok(result.envelope.execution_summary.length);
   assert.doesNotMatch(sends[0].text, /unsafe internal/);
 });
 
@@ -2440,4 +2442,48 @@ test('research receipts never cross questions, replace a distinct answer or turn
     assert.equal(results.some(r => r.slackReport.sharedWith), false);
     if (scenario === 'uncertain') assert.equal(results[0].slackReport.receipt, undefined);
   }
+});
+
+test('research references select one prepared sibling and expand to the original assignment only at admission', async () => {
+  const f = fixture(); await f.restart();
+  const a = await f.prepare(), b = await f.prepare();
+  assert.ok(a.spawnTask && b.spawnTask && a.spawnTask !== b.spawnTask);
+  const compact = { toolName: 'dispatch_action', params: {
+    id: 'openclaw:core:sessions_spawn', args: { task: b.spawnTask, runtime: 'subagent' } } };
+  assert.equal(await f.runtime.beforeToolCall(compact, { ...f.context, toolCallId: 'outer' }), undefined);
+  assert.equal(f.flows.get(b.flowId).stateJson.phase, 'prepared');
+  assert.equal((await f.spawn(b, { task: b.spawnTask + ':stale' })).gate.block, true);
+  assert.equal((await f.spawn(b, { task: b.spawnTask, runtime: 'acp' })).gate.block, true);
+  f.setMember(false);
+  await assert.rejects(f.spawn(b, { task: b.spawnTask }), /authority/);
+  f.setMember(true);
+  const gate = (await f.spawn(b, { task: b.spawnTask })).gate;
+  assert.equal(gate.params.task, b.task);
+  assert.equal(f.flows.get(a.flowId).stateJson.phase, 'prepared');
+  assert.equal((await f.spawn(b, { task: b.spawnTask })).gate.block, true);
+  assert.equal((await f.spawn(a)).gate.params.task, a.task);
+});
+
+test('missing supplement gaps do not leak a worker handoff or consume a review', async () => {
+  const f = fixture(), sends = [];
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '12.123' }; } };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'succeeded', terminalSummary: JSON.stringify({
+    outcome: 'blocked_with_partial_output', deliverable: 'Internal comparison for Main', execution_summary: ['I tried to delegate'],
+    blockers: ['Independent confirmation incomplete'], next_action: null }) });
+  const review = { action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'continue',
+    effects: 'none', evidence: 'One source available' };
+  for (const gaps of [undefined, '   ']) {
+    await assert.rejects(f.call({ ...review, gaps }), /gaps_required/);
+    const status = await f.call({ action: 'status', flow: prepared.flowId });
+    assert.equal(status.phase, 'review');
+    assert.equal(status.report, null);
+    assert.equal(status.attempts.length, 1);
+    assert.equal(status.noProgress, 0);
+  }
+  const corrected = await f.call({ ...review, gaps: 'An independent replication check' });
+  assert.equal(corrected.phase, 'ready');
+  assert.equal(corrected.deadlineAt, prepared.deadlineAt);
+  assert.deepEqual(sends, []);
 });

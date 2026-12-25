@@ -25,8 +25,8 @@ in plain language and tell the user what they can do next.
 For every child request the complete member-safe deliverable, two to four short
 execution_summary steps, full blockers and next_action. Use outcome completed,
 completed_with_warnings, blocked_with_partial_output or failed. Review against
-the original goal and each criterion. Keep execution summaries internal on success. Answer the original question once in the member’s language. If blocked, return the usable work first
-with an explicit warning, then the steps, missing parts, reasons and next action.
+the original goal and each criterion. Keep research execution summaries internal. Answer the original question once in the member’s language. If blocked, return the usable work first
+with the missing parts, reasons and any decision needed from the member.
 Never treat approval, execution and a channel receipt as interchangeable.
 Use the original authorized return path. Reconcile an uncertain receipt before retrying.
 
@@ -61,16 +61,18 @@ When the host exposes `rein_continuation`, use it for new background requests in
 legacy flow below. The host keeps goals and limits in native managed Flows, with the same
 native owner/audience and existing native child sessions. This skill is not retained task storage.
 
-Use one flow for a single question, including requests for multiple independent perspectives.
-Put all perspectives in its criteria. Check each finding against the original member question.
-When an angle is missing, use a bounded continuation for that angle. Finish with one answer.
-Separate flows are for independently requested deliverables.
+A flow runs one assistant at a time. If the member asks for independent assistants, Main
+starts a separate flow for each, assigning only that assistant’s part of the question.
+Never ask one worker to spawn or impersonate the others. Wait silently for all findings.
+Check each result against the original question. For several read-only reviews of one
+question, use the same combined finalReply in each. Give the conclusion and reasons
+directly. Omit the division of work and commentary about quoted instructions.
 
-1. Call `begin` with the agreed full `goal`, `criteria` and native `runtime`. Retain the returned flow ID for controls. Report the queued state and agreed limits in the requester’s language. Do not create a new
+1. Call `begin` with the agreed full `goal`, `criteria` and native `runtime`. Retain the returned flow ID for controls. Give queue status and limits only on request. Do not create a new
    flow to reset a stopped, limited or uncertain task's budgets. A new user request is distinct
    from an autonomous supplement.
 2. Call `delegate` with the flow ID and a concrete `instruction`, then call native `sessions_spawn`
-   once with the exact returned `task` and recorded runtime. The host reserves this assignment
+   once with the returned `spawnTask` as `task` and the recorded runtime. The host reserves this assignment
    before launch, retains actual accepted run/session IDs and links available native backing.
    If supplying `taskName`, use 1–64 characters matching `[a-z][a-z0-9_-]*`; otherwise omit it.
    A host rejection before admission leaves the assignment prepared: correct the rejected parameter
@@ -80,7 +82,7 @@ Separate flows are for independently requested deliverables.
    absent receipt or unknown native outcome. Accepted is not complete; canonical backing can lag.
 3. Finish intake promptly and handle unrelated conversation normally. On a child completion or
    restart wake, first call `status` without a flow to read the current durable owner inventory.
-   Events may coalesce or omit hints; represent every pending flow, not only the last event.
+   Events may coalesce or omit hints; check every pending flow privately, even when events arrive together.
    Call `status` for each flow that requires reconciliation before review or more work.
 4. Check actual evidence against each flow's current full criteria and `scopeRevision`. Call
    `review` with that revision, `outcome`, concise `evidence`, remaining `gaps`, truthful
@@ -105,13 +107,11 @@ Separate flows are for independently requested deliverables.
 owner/audience; absence and denied access are deliberately not distinguished. Report that scoped
 result without inferring another audience’s private records or declaring the entire tool unavailable.
 
-A combined reply may include several flows in the **same native owner/audience**, even when
-captured original threads differ. Name every flow and its current scope, outcome, evidence and
-remaining gaps. Never combine across accounts, channels, native sessions or private audiences.
-The captured route remains a native routing preference; do not claim every original thread got
-its own reply. Native parent report receipt remains pending/uncertain: success of an agent turn is
-not delivery evidence. Retained pending reports may replay after restart; acknowledge possible
-repetition rather than claiming exactly-once delivery.
+Account for each flow’s scope, outcome, evidence and gaps privately. Combine findings only
+for the same request, sender, thread and native audience. Answer each distinct question.
+Give a breakdown by worker or task only if the member asks. Never combine across accounts,
+channels, native sessions or private audiences. A task finishing does not prove delivery.
+Check the receipt before reporting delivery or retrying an uncertain send.
 
 Research timeouts are bounded at native launch. Managed Slack reports check deadlines
 on native events, status, recovery and a periodic timer. Report uncertain termination

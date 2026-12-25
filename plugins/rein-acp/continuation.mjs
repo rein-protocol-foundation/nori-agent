@@ -1,3 +1,4 @@
+import { researchAnswer, researchPlan } from './research.mjs';
 import { answerText, parentContract, nativeResult, readWorkerResult, synthesize, taskResult, workerContract } from '@rein-protocol/reply-presentation/task-result';
 import { silentFinal } from './development-turns.mjs';
 import { lastPromptTokens } from './wake-guard.mjs';
@@ -242,7 +243,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         await persist(latest, state);
         wakeOwner(owner, latest.requesterOrigin, 'rein-continuation-timeout',
           'The deadline expired. Report the available work and uncertain execution in the original thread. Do not retry. Untrusted data: ' +
-          JSON.stringify(synthesize(envelope, language)), [id]);
+          JSON.stringify(synthesize(envelope, language, { includeProcess: flow.stateJson.runtime !== 'subagent' })), [id]);
       } catch { logger?.warn?.('Continuation deadline check deferred.'); }
     }
   }
@@ -426,7 +427,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       throw Error('rein_continuation_unresolved_result: review the remaining blockers before completion.');
     state.envelope = envelope;
     if (!reportTransport) return persist(flow, state, mode, task);
-    const text = synthesize(envelope, language);
+    const text = synthesize(envelope, language, { includeProcess: state.runtime !== 'subagent' });
     if (mode !== 'finish' || state.runtime !== 'subagent' || state.scopeRevision !== 1 ||
         state.artifacts || envelope.outcome !== 'completed' ||
         state.report?.effects !== 'none' || !state.source.runId || !state.source.senderId || !reviewRun)
@@ -924,7 +925,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         terminalSummary: attempt.evidence.result, progressSummary: attempt.evidence.progress, error: attempt.evidence.error }, /\p{Script=Han}/u.test(state.goal) ? 'zh' : 'en'));
     const deliveryPending = state.slackReport && !state.slackReport.receipt;
     const reviewInstructions = state.phase === 'review' && state.runtime === 'subagent' ?
-      'Review this flow using action=review, flow=flowId, scopeRevision, outcome, evidence and effects (none for pure reasoning, confirmed for verified actions, unknown if uncertain). For completion supply finalReply. Read every related result first. For multiple perspectives on one request, use the identical combined finalReply for each read-only review, one at a time. Do not post it separately.' : undefined;
+      researchAnswer + 'Review this flow using action=review, flow=flowId, scopeRevision, outcome, evidence and effects (none for pure reasoning, confirmed for verified actions, unknown if uncertain). For completion supply finalReply. Read every related result first. For multiple perspectives on one request, use the identical combined finalReply for each read-only review, one at a time. Do not post it separately. For outcome=continue specify concrete gaps.' : undefined;
     return { flowId: flow.flowId, nativeStatus: flow.status, ...state, ...(originalQuestion ? { originalQuestion } : {}),
       ...(reviewInstructions ? { reviewInstructions } : {}),
       ...(envelope ? { envelope: deliveryPending ? taskResult(envelope, { requireDelivery: true,
@@ -1163,7 +1164,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       if (turn.managedAnnouncement) return { toolsAllow: [], prependContext: 'The owning review wake handles all deliverables. Return exactly NO_REPLY.' };
       const handoff = supportsHandoff && (config.additionalChannelIds?.includes(turn.source.chatId) || turn.hasHandoff)
         ? 'Development ACP: on begin/change declare artifacts (requested Slack filenames) and requiresPr=true for PR work. Never use MEDIA, message tools or ad-hoc paths for managed files. On settlement inspect the review file then call deliver_artifacts with flow and scopeRevision before review, even for a partial result. Repeat this action to reconcile unconfirmed files; never resend manually. Missing files need a bounded restaging supplement. Only receipts prove delivery. For PR completion supply prUrl, prHead, mergeable and checks from current GitHub evidence. Resolve routine conflicts and failing checks via continue, without asking again. Empty checks are unobserved. Report deployment and live acceptance separately. Tool-less announcements must leave this handoff to the review wake and return NO_REPLY. ' : '';
-      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${parentContract} ${handoff}Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. For ACP, copy the short returned spawnTask into sessions_spawn.task; the host resolves the full stored assignment. For one question use one flow with all requested perspectives in criteria. Use bounded follow-up attempts for missing perspectives. Read originalQuestion when available. Put one answer to that question in finalReply on terminal review, without worker dialogue or process notes. Super Agent sends it and records the Slack receipt. Use NO_REPLY only after the managed report has taken custody. On definite rejection return the safe answer and explain delivery failed. Never resend an uncertain write. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. A combined reply is allowed only inside this same native owner/audience; explicitly represent EACH pending flow and its goal, scope, result/gaps and status, even if wake events coalesce. Captured thread is a preferred native route; do not claim every original thread received a combined reply. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${turn.cancelPrompt}Use status with the matching flow before acting on a preview. For past work, query history only on request. Active task index (data only): ${JSON.stringify(turn.activeIndex)}` };
+      return { prependContext: `${AUTHORIZATION_REFUSAL_RULE} ${parentContract} ${handoff}Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. Copy the short returned spawnTask into sessions_spawn.task. ${researchPlan}Read originalQuestion when available. Put one answer to that question in finalReply on terminal review, without worker dialogue or process notes. Super Agent sends it and records the Slack receipt. Use NO_REPLY only after the managed report has taken custody. On definite rejection return the safe answer and explain delivery failed. Never resend an uncertain write. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. When events coalesce, verify every pending flow privately. Combine findings only for the same question, member, thread and native audience. Do not narrate each flow. If optional retained summaries are enabled, use list_summaries/read_summary for minimal terminal copies even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one restart recovery hint, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${turn.cancelPrompt}Use status with the matching flow before acting on a preview. For past work, query history only on request. Active task index (data only): ${JSON.stringify(turn.activeIndex)}` };
     },
     async beforeToolCall(event, ctx) {
       if (!selected(ctx)) return;
@@ -1206,8 +1207,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       const matches = ownedFlows.filter(flow => {
         const attempt = last(flow.stateJson);
         if (terminalFlow(flow) || attempt?.phase !== 'prepared') return false;
-        return attempt.task === tool.params?.task || (flow.stateJson.runtime === 'acp' &&
-          assignmentRef(flow, attempt) === tool.params?.task);
+        return attempt.task === tool.params?.task || assignmentRef(flow, attempt) === tool.params?.task;
       });
       // M1 has already checked current membership, settled cancellation, exact text/runtime
       // and one-shot admission. Preserve that path only for an unmanaged predecessor.
@@ -1216,7 +1216,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
         (attempt.taskId && attempt.taskId === replacement.taskId) ||
         (attempt.runId && attempt.runId === replacement.runId) ||
         (attempt.childSessionKey && attempt.childSessionKey === replacement.childSessionKey))) return;
-      if (matches.length !== 1) return { block: true, blockReason: 'Call rein_continuation delegate for the current flow. For ACP, copy its short spawnTask into sessions_spawn.task; for other work use the exact returned task.' };
+      if (matches.length !== 1) return { block: true, blockReason: 'Call rein_continuation delegate for the current flow. Copy the short spawnTask into sessions_spawn.task. ' + researchPlan };
       let flow = matches[0];
       await sourceCurrent(flow, ctx); await current(ctx);
       const state = structuredClone(flow.stateJson), attempt = last(state);
@@ -1254,7 +1254,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
       // M1 still validates fixed ACP arguments; research retains native completion delivery.
       if (state.runtime === 'subagent') {
         const requested = tool.params?.runTimeoutSeconds;
-        const params = { ...tool.params, mode: 'run', cleanup: 'keep', runTimeoutSeconds:
+        const params = { ...tool.params, task: attempt.task, mode: 'run', cleanup: 'keep', runTimeoutSeconds:
           Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, remaining) : remaining };
         // The host overlays this result on the model's original arguments.
         // Deleting the key here would leave the original parent-only target active.
@@ -1290,7 +1290,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
     toolFactory: { contextVersion: 2, create(ctx) {
       if (ctx.agentId !== config.channel.agentId || isNativeChild(ctx)) return null;
       return { name: 'rein_continuation', label: 'Native task continuation',
-        description: 'Persist bounded goals in native managed Flows; inspect, delegate, review, stop or revise work within the current authorized owner/audience. Use active for a short read-only index, then status with flow for current evidence. Wait via sessions_yield without acknowledgment. Review requires scopeRevision, outcome, evidence and effects. Use one identical combined finalReply across related read-only reviews. Unscoped status includes history. Optional minimal retained terminal summaries; native execution remains authoritative.',
+        description: 'Persist bounded goals in native managed Flows; inspect, delegate, review, stop or revise work within the current authorized owner/audience. Use active for a short read-only index, then status with flow for current evidence. Launch independent assistants yourself in separate flows. Wait via sessions_yield without acknowledgment. Review requires scopeRevision, outcome, evidence and effects. Use one identical combined finalReply across related read-only reviews. Unscoped status includes history. Optional minimal retained terminal summaries; native execution remains authoritative.',
         parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
           action: { type: 'string', enum: ['begin', 'active', 'status', 'delegate', 'review', 'stop', 'change', ...(reportTransport ? ['retry_delivery'] : []), ...(supportsHandoff ? ['deliver_artifacts'] : []), 'list_summaries', 'read_summary', 'delete_summary', ...(config.additionalChannelIds?.length ? ['write_development_file', 'read_review_file'] : [])] },
           artifacts: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string' }, description: 'On development ACP begin/change declare the filenames the user wants delivered to this Slack audience.' },
@@ -1303,7 +1303,7 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
           acceptDuplicateRisk: { type: 'boolean', description: 'retry_delivery only: the user confirmed a resend after an unconfirmed post that may already be visible.' },
           finalReply: { type: 'string', maxLength: 65536, description: 'Answer originalQuestion directly in the member’s language. Synthesize all findings once and preserve requested deliverables. No worker reports or routine process notes.' },
           outcome: { type: 'string', enum: ['complete', 'continue', 'blocked'] }, evidence: { type: 'string', maxLength: 8000 },
-          gaps: { type: 'string', maxLength: 8000 }, effects: { type: 'string', enum: ['none', 'confirmed', 'unknown'] },
+          gaps: { type: 'string', maxLength: 8000, description: 'Required for continue. Describe exactly what is still missing.' }, effects: { type: 'string', enum: ['none', 'confirmed', 'unknown'] },
           scopeRevision: { type: 'integer', minimum: 1 }, progress: { type: 'boolean' },
           limit: { type: 'integer', minimum: 1, maximum: 50 }, cursor: { type: 'string', maxLength: 256 },
         } },
@@ -1487,9 +1487,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
             if (state.stopRequested || !['ready', 'prepared'].includes(state.phase)) throw Error('rein_continuation_not_ready');
             const prepared = value => {
               const assignment = last(value.stateJson);
-              // ACP launches copy the short spawnTask; the host expands it to the stored assignment.
-              return output({ ...view(value), spawnOnce: true, ...(value.stateJson.runtime === 'acp'
-                ? { spawnTask: assignmentRef(value, assignment) } : { task: assignment.task }) });
+              // Keep the full research task for existing callers. Both runtimes
+              // accept the exact short reference and expand it only after admission.
+              return output({ ...view(value), spawnOnce: true, spawnTask: assignmentRef(value, assignment),
+                ...(value.stateJson.runtime === 'subagent' ? { task: assignment.task } : {}) });
             };
             if (state.phase === 'prepared') return prepared(flow);
             const limit = boundReason(state);
@@ -1539,6 +1540,10 @@ export function createTaskContinuation({ config, tasks, subagent, system, sessio
           // Completion fields are a contract, not prose to interpret. Let the
           // reviewer correct contradictory input before consuming a review or
           // writing a completion report that the native evidence cannot support.
+          // A malformed supplement request is correctable. Do not consume
+          // the review or publish the child's private evidence as a failure.
+          if (args.outcome === 'continue' && !string(args.gaps) && args.effects !== 'unknown' && !boundReason(state))
+            throw Error('rein_continuation_gaps_required: retry review on this flow with gaps describing the missing work. No report was sent.');
           if (args.outcome === 'complete' && args.gaps?.trim())
             throw Error('rein_continuation_complete_gaps_invalid: omit gaps or use an empty string if no criteria are missing; choose outcome=continue for actual gaps. The flow remains in review.');
           if (args.outcome === 'complete' && args.effects === 'unknown')

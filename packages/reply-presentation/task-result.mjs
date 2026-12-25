@@ -22,7 +22,7 @@ export const parentContract = 'Main owns the reply. Check each original requirem
   'Do not claim an external action or delivery without a matching receipt. Never end silently on failure.';
 export const workerContract = 'Return a JSON object with outcome (completed, completed_with_warnings, blocked_with_partial_output or failed), ' +
   'deliverable (complete member-safe text, including partial work), execution_summary (array of 2–4 short factual steps), blockers (array of all reader-facing reasons), ' +
-  'next_action (null unless input or action is actually needed). Keep process and handoff notes out of deliverable. Label unapproved drafts as unsafe to publish. Keep private notes, tool logs, internal IDs and credentials out. Preserve drafts after a failed write.';
+  'next_action (null unless input or action is actually needed). For questions put only the substantive finding in deliverable. Keep process, assignment details and handoff notes out. Label unapproved publication drafts as unsafe to publish only for an actual drafting task. Keep private notes, tool logs, internal IDs and credentials out. Preserve drafts after a failed write.';
 
 export function publicText(value) {
   if (typeof value !== 'string') return '';
@@ -97,11 +97,11 @@ export function taskResult(input, { language = 'zh', expected, fulfilled, missin
     blockers, next_action: next };
 }
 
-export function synthesize(result, language = 'zh') {
+export function synthesize(result, language = 'zh', { includeProcess = true } = {}) {
   const en = language === 'en';
   const lead = result.deliverable || (en ? 'I could not verify a usable answer yet.' : '目前还没有可以核实的正文或结论。');
   if (result.outcome === 'completed' && !result.blockers.length) return lead;
-  return [lead, (en ? 'Process · ' : '处理经过 · ') + result.execution_summary.join(en ? ' ' : ''),
+  return [lead, includeProcess && (en ? 'Process · ' : '处理经过 · ') + result.execution_summary.join(en ? ' ' : ''),
     result.blockers.length && (en ? 'Still blocked · ' : '未完成 · ') + result.blockers.join('\n'),
     result.next_action && (en ? 'Next · ' : '下一步 · ') + result.next_action].filter(Boolean).join('\n\n');
 }
