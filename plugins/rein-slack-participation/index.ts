@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
@@ -29,6 +30,8 @@ export default definePluginEntry({
       }
     }
     const participationPolicy = release?.policy ?? configuredParticipation;
+    // Rollback reuses the original digest. Identify the registration that actually made each decision.
+    const registration = release && { registrationId: randomUUID(), generation: release.generation };
     let reportedEvidenceFailure = false;
     const evidenceUnavailable = () => {
       if (reportedEvidenceFailure) return;
@@ -38,7 +41,7 @@ export default definePluginEntry({
     let evidence: ReturnType<typeof openParticipationEvidence> | undefined;
     if (participationPolicy.recordEvidence) {
       try {
-        evidence = openParticipationEvidence({ stateDir: api.runtime.state.resolveStateDir(), evidenceUnavailable });
+        evidence = openParticipationEvidence({ stateDir: api.runtime.state.resolveStateDir(), evidenceUnavailable, registration });
       } catch { evidenceUnavailable(); }
     }
     if (evidence) {
@@ -78,7 +81,7 @@ export default definePluginEntry({
       { priority: 200, timeoutMs: participationPolicy.timeoutMs + 1000, eligibleDispatchKinds: ['agent', 'acp'] });
     if (config.policySource === 'review-store') {
       api.logger.info(`rein_router_participation_policy ${JSON.stringify({ source: release ? 'review-store' : 'config',
-        generation: release?.generation ?? null, version: participationPolicy.version, digest: participationPolicyDigest(participationPolicy) })}`);
+        ...(registration ?? { generation: null }), version: participationPolicy.version, digest: participationPolicyDigest(participationPolicy) })}`);
     }
     const dispose = () => { participation.close(); evidence?.close(); };
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(dispose);

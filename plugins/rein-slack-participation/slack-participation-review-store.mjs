@@ -189,6 +189,31 @@ export function openParticipationReviewStore({ stateDir, readOnly = false }) {
     },
     apply: stageId => transition('apply', stageId),
     rollback: stageId => transition('rollback', stageId),
+    // Only the two policies and their journal entries are needed for a controlled probe.
+    probePolicies(stageId, step) {
+      return transaction(() => {
+        const stage = db.prepare('SELECT * FROM stages WHERE id=?').get(stageId);
+        if (!stage) fail('router_participation_stage_not_found');
+        const report = JSON.parse(stage.report);
+        const previous = oneScopePolicy(report.rollbackPolicy);
+        const candidate = oneScopePolicy(report.candidatePolicy);
+        if (participationPolicyDigest(previous) !== stage.base_digest ||
+            participationPolicyDigest(candidate) !== stage.candidate_digest) fail();
+        const transitions = db.prepare(`SELECT generation, operation, prior_digest, next_digest
+          FROM transitions WHERE stage_id=? ORDER BY generation`).all(stageId);
+        const expected = [
+          ['apply', stage.base_digest, stage.candidate_digest],
+          ['rollback', stage.candidate_digest, stage.base_digest],
+        ];
+        if (transitions.length !== step) stale();
+        for (const [i, row] of transitions.entries()) {
+          const [operation, from, to] = expected[i];
+          if (row.generation !== stage.base_generation + i + 1 || row.operation !== operation ||
+              row.prior_digest !== from || row.next_digest !== to) stale();
+        }
+        return { previous, candidate, generation: stage.base_generation + step };
+      }, false);
+    },
     status() {
       return transaction(() => ({ active: policyState(),
         stages: db.prepare('SELECT id, base_generation AS baseGeneration, candidate_version AS version, candidate_digest AS digest FROM stages ORDER BY rowid').all(),
@@ -198,7 +223,7 @@ export function openParticipationReviewStore({ stateDir, readOnly = false }) {
   };
 }
 
-/** Read a single committed release at Router registration. */
+/** Read a single committed release at participation plugin registration. */
 export function readParticipationRelease({ stateDir, baseline }) {
   const store = openParticipationReviewStore({ stateDir, readOnly: true });
   try { return store.currentForBaseline(baseline); }

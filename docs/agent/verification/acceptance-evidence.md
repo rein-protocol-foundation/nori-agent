@@ -1,5 +1,9 @@
 # Acceptance evidence
 
+SA2 / #200 · December 25, 2026 (PST) · Codex. On main after #574, #248 already supplied opt-in release loading. In isolated state, the registered participation hook with a stub classifier at 0.76 suppressed a fresh request at 0.80, admitted another at 0.76, then suppressed a third at 0.80. Generation 2 restored generation 0's digest. Verification rejected an old decision even at the same digest, a stale registration, config fallback, wrong phase and an unchanged 0.99 outcome. Independent answer review and manual model attribution remain waived for this run. No reviewer receipt. Still open for authorized Slack identity, active versions, behavior and restoration with independent readback.
+
+SA2 / #200 · 2026-12-25（PST）· Codex。#574 合并后的主线已包含 #248 的可选加载路径。隔离环境中，已注册的参与插件对三条新请求使用 0.76 的合成评分，阈值从 0.80 调至 0.76 再恢复到 0.80，结果依次为静默、放行、静默。第 2 代恢复第 0 代指纹。同指纹旧决策、旧注册、配置回退、错误阶段和两版均放行的 0.99 分均未获确认。本次仅沿用回答质量与人工模型归属独立复核豁免，未代签。仍待授权范围内核对 Slack 身份、生效版本、行为和回滚，并独立回读。
+
 SA2 / #199 · December 25, 2026 (PST) · Codex. On `9f0e322`, the read-only production aggregate showed 22 decisions, 15 admitted, 12 with a model, seven stopped at the gate and zero with both a model and a send receipt. The earlier five manual thread reads and the later bot-excluded harness do not establish same-turn acceptance. Synthetic SDK dispatchers settled seven same-thread decisions in reverse submission order. Only the clean visible final qualified. Nested readback matched only the exact run receipt among siblings. A missing receipt, a worker silence request or an empty read never confirms worker silence. Pending native CI and an authorized controlled turn with independent Slack readback.
 
 SA2 / #199 · 2026-12-25（PST）· Codex。线上版本 `9f0e322` 只读汇总共 22 条决策，15 条放行，12 条有模型，7 条在执行前静默，同时具备模型和发送回执的为零。先前五次人工回读和后来因机器人身份跳过的测试无法证明同回合关联。合成测试将同一线程的七条消息逆序提交投递，仅单条成功的可见最终回复获得确认。嵌套回读只匹配同次运行的回执。缺回执、模型要求静默或空回读均不能证明执行后静默。待原生 CI 和受控回合独立回读。
