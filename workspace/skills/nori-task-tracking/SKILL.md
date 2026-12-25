@@ -38,7 +38,10 @@ content outside synchronized issues.
 6. Link each verified native task and each recorded acceptance round with `scripts/task-links.mjs`.
    Use the same configured Task ID across authorized sessions. Check the configured pair, native
    owner and requester scope, and acceptance-store scope before attaching a link. Read linked
-   execution and reviewer statuses with `task-links.mjs show`. See `docs/agent/reference/task-links.md`.
+   execution and reviewer statuses with `task-links.mjs show`. For one exact execution, use
+   `node scripts/task-links.mjs trace --config <private-config> --task <id> --report <report-id> --round <n>`.
+   Require valid evidence and an explicit run. Never match by time or treat status at link time
+   as current. See `docs/agent/reference/task-links.md`.
 7. Task cancellation is separate from issue closure: use native stop controls and verify actual
    settlement. Issue state, merged code, passing tests and product acceptance are different facts.
    Use the Acceptance skill to collect review evidence; never infer a user's approval from a pass.

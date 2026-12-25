@@ -79,6 +79,28 @@ feedback text or evidence files. A missing or invalid report shows both statuses
 The registry does not create issues, update their status, post comments, share reports, start
 runs, or approve a round. Keep product acceptance and issue lifecycle decisions separate.
 
+## Trace a recorded round
+
+```sh
+node scripts/task-links.mjs trace --config "$PRIVATE_TRACKING_CONFIG" --task "$TASK_ID" \
+  --report "$REPORT_ID" --round 3
+```
+
+Use the exact report ID and a positive decimal round. The command opens the existing registry
+read-only. It checks the Task and issue pair, filters by the current owner and requester scope
+before reading reports, and reloads the private configuration before output. Missing and hidden
+links both return `task_links_round_not_visible` in an existing registry.
+
+- `evidenceValid: true` means the recorded packet matches its linked digest and pair, and any
+  stored review passed the acceptance reader's checks. It does not re-execute checks or inspect
+  evidence files. Read `executionStatus` and `reviewStatus` separately.
+- `run` contains only the explicitly linked native task ID, run ID, runtime and historical
+  `statusAtLink`. With valid evidence, `run: null` means the round was attached without a run.
+- If verification fails, `evidenceValid` is false, both statuses are `unavailable`, and `run`
+  is null. Never infer a run from timestamps or another round.
+- `history` shows the visible entries among the ten preceding links for this Task and report,
+  newest round first. Each round is checked independently. Feedback text and paths stay private.
+
 ## Verify locally
 
 ```sh

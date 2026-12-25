@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -103,9 +104,7 @@ test('native run links survive restarts and use the current approved requester a
   assert.throws(() => f.associate('show'), /local_gateway_required/);
 });
 
-test('private Task links resolve real acceptance rounds and current signed reviewer decisions', async t => {
-  const f = fixture(t);
-  f.associate('link-run', { nativeTaskId: 'fixture', getNativeTask: () => f.native('fixture') });
+function signedReport(f) {
   const key = join(f.dir, 'reviewer-key');
   f.ok(spawnSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key], { cwd: f.dir, env: f.env }));
   const privateState = f.raw('product-state', 'old result\n');
@@ -122,6 +121,20 @@ test('private Task links resolve real acceptance rounds and current signed revie
   };
   const start = value => f.parse(f.accept('start', '--plan', f.json('plan.json', value))).reportId;
   const reportId = start(plan);
+  function review(round, decision, feedback) {
+    const packet = f.raw(`packet-${round}.json`, f.ok(f.accept('show', '--report', reportId, '--round', round, '--format', 'packet')));
+    const receipt = join(f.dir, `receipt-${round}.json`);
+    f.parse(f.run(acceptance, 'review', '--packet', packet, '--decision', decision, '--receipt', receipt,
+      '--feedback', f.json('feedback.json', feedback), '--signing-key', key));
+    f.parse(f.accept('ingest-review', '--report', reportId, '--receipt', receipt));
+  }
+  return { start, plan, reportId, review };
+}
+
+test('private Task links resolve real acceptance rounds and current signed reviewer decisions', async t => {
+  const f = fixture(t);
+  f.associate('link-run', { nativeTaskId: 'fixture', getNativeTask: () => f.native('fixture') });
+  const { start, plan, reportId, review } = signedReport(f);
   const attach = (round, id = reportId) => f.argumentsFor('link-report', '--report', id, '--round', round, '--native-task', 'fixture');
   const unrecorded = f.run(...attach('1'));
   assert.equal(unrecorded.status, 1);
@@ -136,13 +149,6 @@ test('private Task links resolve real acceptance rounds and current signed revie
   const statuses = () => f.parse(f.session('show')).acceptance.map(row => [row.round, row.executionStatus, row.reviewStatus]);
   assert.deepEqual(statuses(), [[1, 'pending_acceptance', 'awaiting_review']]);
 
-  function review(round, decision, feedback) {
-    const packet = f.raw(`packet-${round}.json`, f.ok(f.accept('show', '--report', reportId, '--round', round, '--format', 'packet')));
-    const receipt = join(f.dir, `receipt-${round}.json`);
-    f.parse(f.run(acceptance, 'review', '--packet', packet, '--decision', decision, '--receipt', receipt,
-      '--feedback', f.json('feedback.json', feedback), '--signing-key', key));
-    f.parse(f.accept('ingest-review', '--report', reportId, '--receipt', receipt));
-  }
   review('1', 'return', { note: 'Fixture reviewer returned the prior result.', affected: ['readback'] });
   assert.deepEqual(statuses(), [[1, 'pending_acceptance', 'returned']]);
   f.raw('product-state', 'new result\n');
@@ -171,4 +177,115 @@ test('private Task links resolve real acceptance rounds and current signed revie
   const weak = f.run(links, 'show', '--config', weakConfig, '--task', f.task.id);
   assert.equal(weak.status, 1);
   assert.match(String(weak.stderr), /unsafe_config/);
+});
+
+test('trace requires a positive round and never initializes the registry', t => {
+  const f = fixture(t);
+  const reportId = '00000000-0000-4000-8000-000000000009';
+  for (const round of ['0', '-1', '1.5', '1e1', '9007199254740992']) {
+    const result = f.session('trace', '--report', reportId, `--round=${round}`);
+    assert.match(String(result.stderr), /task_links_report_round_required/);
+  }
+  assert.equal(f.session('trace', '--report', reportId, '--round', '1').status, 1);
+  assert.equal(existsSync(f.config.taskLinks.stateDir), false);
+});
+
+test('trace follows exact signed rounds across two returns and filters before reading evidence', t => {
+  const f = fixture(t);
+  const { reportId, review, start, plan } = signedReport(f);
+  f.task.nativeOwnerKeys.push(secondaryOwner);
+  for (const id of ['last', 'first', 'middle']) {
+    f.associate('link-run', { nativeTaskId: id, getNativeTask: () => ({
+      ...f.native(id), sessionKey: id === 'middle' ? secondaryOwner : primaryOwner,
+      status: id === 'first' ? 'running' : 'completed',
+    }) });
+  }
+  for (const round of ['1', '2']) {
+    f.parse(f.accept('record', '--report', reportId, '--round', round));
+    review(round, 'return', { note: 'Private correction', affected: ['readback'] });
+    f.parse(f.accept('rerun', '--report', reportId, '--from', round, '--change', 'Private fix'));
+  }
+  f.raw('product-state', 'new result\n');
+  f.parse(f.accept('record', '--report', reportId, '--round', '3'));
+  for (const [round, nativeTaskId] of [[3, 'last'], [1, 'first'], [2, 'middle']]) {
+    f.associate('link-report', { reportId, round, nativeTaskId });
+  }
+  const other = start(plan);
+  f.parse(f.accept('record', '--report', other, '--round', '1'));
+  f.associate('link-report', { reportId: other, round: 1 });
+  const trace = (round, id = reportId) => f.parse(f.session('trace', '--report', id, '--round', String(round)));
+  const db = join(f.config.taskLinks.stateDir, 'task-links.sqlite');
+  const before = readFileSync(db);
+  assert.equal(trace(3).reviewStatus, 'awaiting_review');
+  review('3', 'accept', { note: 'Private approval' });
+  const first = trace(1);
+  assert.deepEqual(first.history, []);
+  assert.deepEqual(first.run, { nativeTaskId: 'first', nativeRunId: 'run-first', runtime: 'subagent', statusAtLink: 'running' });
+  const second = trace(2);
+  assert.equal(second.run.nativeRunId, 'run-middle');
+  const last = trace(3);
+  assert.equal(last.run.nativeRunId, 'run-last');
+  assert.equal(last.reviewStatus, 'accepted');
+  assert.equal(last.executionStatus, 'passed');
+  assert.deepEqual(last.history.map(row => [row.round, row.reviewStatus, row.run.nativeRunId]),
+    [[2, 'returned', 'run-middle'], [1, 'returned', 'run-first']]);
+  assert.doesNotMatch(JSON.stringify(last), /Private|agent:fixture|SSH SIGNATURE|product-state|nori-task-links|owner|requester/);
+  const unlinked = trace(1, other);
+  assert.equal(unlinked.evidenceValid, true);
+  assert.equal(unlinked.run, null);
+  assert.deepEqual(readFileSync(db), before);
+
+  const store = realpathSync(f.config.taskLinks.acceptanceStore);
+  const packet = join(store, other, 'round-1.json');
+  chmodSync(packet, 0o600);
+  writeFileSync(packet, Buffer.concat([readFileSync(packet), Buffer.from(' ')]));
+  assert.deepEqual(trace(1, other), { ...unlinked, evidenceValid: false,
+    executionStatus: 'unavailable', reviewStatus: 'unavailable' });
+
+  const query = (round, options) => f.associate('trace', { reportId, round, ...options });
+  let checks = 0;
+  assert.throws(() => query(1, { checkAuthority() {
+    if (++checks === 2) throw Error('authority_changed');
+  } }), /authority_changed/);
+  f.task.nativeOwnerKeys = [primaryOwner];
+  const opened = t.mock.method(fs, 'openSync');
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => query(2), /round_not_visible/);
+    assert.throws(() => query(4), /round_not_visible/);
+    const bodies = () => opened.mock.calls.map(call => call.arguments[0]).filter(path => path.startsWith(store));
+    assert.deepEqual(bodies(), []);
+    assert.deepEqual(query(1), first);
+    assert.deepEqual(bodies(), ['plan.json', 'round-1.json', 'round-1-feedback.json'].map(name => join(store, reportId, name)));
+    assert.deepEqual(query(3).history, second.history);
+    assert.ok(bodies().every(path => path.startsWith(join(store, reportId)) && !path.includes('round-2')));
+  } finally {
+    opened.mock.restore();
+    syncBuiltinESMExports();
+  }
+  f.task.githubIssue++;
+  assert.throws(() => query(1), /binding_scope_changed/);
+});
+
+test('trace bounds history to ten prior links and suppresses a run if its packet changes', t => {
+  const f = fixture(t);
+  const { reportId } = signedReport(f);
+  f.associate('link-run', { nativeTaskId: 'fixture', getNativeTask: () => f.native('fixture') });
+  for (let round = 1; round <= 12; round++) {
+    if (round > 1) {
+      f.parse(f.accept('rerun', '--report', reportId, '--from', String(round - 1),
+        '--affected', 'readback', '--change', 'fixture update'));
+    }
+    f.parse(f.accept('record', '--report', reportId, '--round', String(round)));
+    f.associate('link-report', { reportId, round, nativeTaskId: 'fixture' });
+  }
+  const packet = join(f.config.taskLinks.acceptanceStore, reportId, 'round-12.json');
+  chmodSync(packet, 0o600);
+  writeFileSync(packet, Buffer.concat([readFileSync(packet), Buffer.from(' ')]));
+  const result = f.associate('trace', { reportId, round: 12 });
+  assert.equal(result.evidenceValid, false);
+  assert.equal(result.run, null);
+  assert.equal(result.reviewStatus, 'unavailable');
+  assert.deepEqual(result.history.map(row => row.round), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+  assert.ok(result.history.every(row => row.evidenceValid && row.run.nativeRunId === 'run-fixture'));
 });

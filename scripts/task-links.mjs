@@ -43,17 +43,20 @@ function authority(config, taskId) {
   return { taskId, pair, profile, scope, options, owners: new Set(task.nativeOwnerKeys.map(hash)) };
 }
 
-function openDatabase(stateDir) {
-  const directory = storeDirectory(stateDir, true);
+function openDatabase(stateDir, readOnly = false) {
+  const directory = storeDirectory(stateDir, !readOnly);
   const path = join(directory, 'task-links.sqlite');
-  try {
-    closeSync(openSync(path, 'wx', 0o600));
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
+  if (!readOnly) {
+    try {
+      closeSync(openSync(path, 'wx', 0o600));
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
   }
   const file = lstatSync(path);
   requireLink(file.isFile() && privateFile(file), 'unsafe_database');
-  const db = new DatabaseSync(path, { timeout: 3000 });
+  const db = new DatabaseSync(path, { timeout: 3000, readOnly });
+  if (readOnly) return db;
   try {
     db.exec(`
       PRAGMA foreign_keys = ON;
@@ -207,6 +210,44 @@ function saveReport(db, context, report, nativeTaskId) {
   return { ...report, nativeTaskId };
 }
 
+const unavailable = { executionStatus: 'unavailable', reviewStatus: 'unavailable' };
+
+function verifiedStatus(context, row) {
+  try {
+    const view = projectReport(context, row.reportId, row.round);
+    requireLink(view.digest === row.digest, 'report_round_digest_changed');
+    return { executionStatus: view.executionStatus, reviewStatus: view.reviewStatus };
+  } catch {
+    return null;
+  }
+}
+
+function trace(db, context, reportId, round) {
+  const { taskId } = context;
+  requireLink(checkBinding(db, context), 'round_not_visible');
+  // The first row must be the requested round. Never substitute an earlier execution.
+  const rows = db.prepare(`
+    SELECT a.reportId, a.round, a.digest, a.nativeTaskId,
+           r.nativeRunId, r.runtime, r.statusAtLink, r.owner, r.requester
+    FROM acceptanceRound a LEFT JOIN nativeRun r
+      ON r.taskId = a.taskId AND r.nativeTaskId = a.nativeTaskId AND r.profile = ?
+    WHERE a.taskId = ? AND a.reportId = ? AND a.round <= ?
+    ORDER BY a.round DESC LIMIT 11
+  `).all(context.profile, taskId, reportId, round);
+  const visible = row => row.nativeTaskId === null || withinScope(row, context);
+  const [target, ...earlier] = rows;
+  requireLink(target?.round === round && visible(target), 'round_not_visible');
+  const project = row => {
+    const { round, nativeTaskId, nativeRunId, runtime, statusAtLink } = row;
+    const status = verifiedStatus(context, row);
+    const evidenceValid = status !== null;
+    const run = evidenceValid && nativeTaskId !== null
+      ? { nativeTaskId, nativeRunId, runtime, statusAtLink } : null;
+    return { round, ...(status ?? unavailable), evidenceValid, run };
+  };
+  return { taskId, reportId, ...project(target), history: earlier.filter(visible).map(project) };
+}
+
 function list(db, context) {
   const { taskId, pair } = context;
   const bound = checkBinding(db, context);
@@ -219,25 +260,21 @@ function list(db, context) {
     SELECT reportId, round, digest, nativeTaskId, linkedAt FROM acceptanceRound
     WHERE taskId = ? ORDER BY linkedAt, reportId, round
   `).all(taskId).filter(row => !row.nativeTaskId || visibleTasks.has(row.nativeTaskId));
-  const acceptance = reportLinks.map(row => {
-    try {
-      const view = projectReport(context, row.reportId, row.round);
-      requireLink(view.digest === row.digest, 'report_round_digest_changed');
-      return { ...row, executionStatus: view.executionStatus, reviewStatus: view.reviewStatus };
-    } catch {
-      return { ...row, executionStatus: 'unavailable', reviewStatus: 'unavailable' };
-    }
-  });
+  const acceptance = reportLinks.map(row => ({ ...row, ...(verifiedStatus(context, row) ?? unavailable) }));
   return { taskId, bound, issues: pair, runs, acceptance };
 }
 
 export function taskLinks({ config, taskId, command, nativeTaskId, reportId, round, getNativeTask = nativeTask, checkAuthority = () => {} }) {
   const context = authority(config, taskId);
-  const db = openDatabase(context.options.stateDir);
+  if (command === 'trace') {
+    requireLink(typeof reportId === 'string' && identifier.test(reportId) &&
+      Number.isSafeInteger(round) && round > 0, 'report_round_required');
+  }
+  const db = openDatabase(context.options.stateDir, command === 'trace');
   try {
     checkAuthority();
-    if (command === 'show') {
-      const result = list(db, context);
+    if (command === 'show' || command === 'trace') {
+      const result = command === 'show' ? list(db, context) : trace(db, context, reportId, round);
       checkAuthority();
       return result;
     }
@@ -266,11 +303,13 @@ export function taskLinks({ config, taskId, command, nativeTaskId, reportId, rou
 
 const help = `Nori task links
   show --config PRIVATE.json --task ID
+  trace --config PRIVATE.json --task ID --report REPORT_ID --round N
   link-run --config PRIVATE.json --task ID --native-task NATIVE_ID
   link-report --config PRIVATE.json --task ID --report REPORT_ID --round N [--native-task NATIVE_ID]
 `;
 const actionOptions = {
   show: [],
+  trace: ['report', 'round'],
   'link-run': ['native-task'],
   'link-report': ['report', 'round', 'native-task'],
 };
@@ -284,6 +323,7 @@ function main([command, ...args]) {
   const options = Object.fromEntries(['config', 'task', ...actionOptions[command]].map(name => [name, { type: 'string' }]));
   const { values } = parseArgs({ args, options });
   requireLink(values.config && values.task, 'config_and_task_required');
+  if (command === 'trace') requireLink(/^\d+$/.test(values.round), 'report_round_required');
   const path = resolve(values.config);
   const load = () => {
     try { return readTrackingConfig(path); }
