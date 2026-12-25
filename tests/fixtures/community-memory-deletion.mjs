@@ -25,7 +25,8 @@ export function checkIndex(path, removed, controls, beforeDeletion) {
 
 // Reconciliation can lag the session mutation. An owner-visible stale result
 // must fail even during that window. Never force a rebuild to obtain a pass.
-export async function checkWarmDeletion({ search, visible, persisted, pause, attempts = 40 }) {
+// Allow the pinned manager's 30-second quiet period and a publication window.
+export async function checkWarmDeletion({ search, visible, persisted, pause, attempts = 120 }) {
   for (let i = 0; i < attempts; i++) {
     const hits = await search();
     await visible(hits);

@@ -15,7 +15,7 @@ import { createPluginStateKeyedStore } from '../../vendor/openclaw/src/plugin-st
 import { recordInboundSession } from '../../vendor/openclaw/src/channels/session.ts';
 import { appendTranscriptMessage } from '../../vendor/openclaw/src/config/sessions/session-accessor.sqlite-transcript-write.ts';
 import { deleteSessionEntryLifecycle, resetSessionEntryLifecycle } from '../../vendor/openclaw/src/config/sessions/session-accessor.sqlite-lifecycle.ts';
-import { loadMemorySessionMetadata, listSessionTranscriptCorpusEntriesForAgent } from '../../vendor/openclaw/src/plugin-sdk/memory-core-host-engine-sessions.ts';
+import { loadMemorySessionMetadataAsync, listSessionTranscriptCorpusEntriesForAgent } from '../../vendor/openclaw/src/plugin-sdk/memory-core-host-engine-sessions.ts';
 import { resolveEffectiveSessionToolsVisibility } from '../../vendor/openclaw/src/plugin-sdk/session-visibility.ts';
 import { listSpawnedSessionKeysWithResult } from '../../vendor/openclaw/src/plugin-sdk/session-visibility-internal.ts';
 import { resolveSessionTranscriptIdentity } from '../../vendor/openclaw/src/plugin-sdk/session-transcript-runtime.ts';
@@ -88,7 +88,7 @@ async function seed(agentId: string, key: string, id: string, content: string, c
     await Promise.all(tasks);
   }
   await appendTranscriptMessage(scope(agentId, key, id), { message: { role: 'user', content } });
-  if (channel) assert.equal(loadMemorySessionMetadata(scope(agentId, key, id))?.channel, channel, 'native ingress channel metadata missing');
+  if (channel) assert.equal((await loadMemorySessionMetadataAsync(scope(agentId, key, id)))?.channel, channel, 'native ingress channel metadata missing');
 }
 
 // Inspect committed rows before a cold Gateway or manager can repair the index.
@@ -135,7 +135,11 @@ if (initialize) {
   await seed(communityId, keyPublic, 'public-session', `The public event is ${publicCanary}.`, 'discord', 'channel');
   await seed('main', keyMain, 'main-session', `My operational preference is ${mainCanary}.`, 'slack');
 }
-let { manager, error } = await getMemorySearchManager({ cfg: cfg as never, agentId: communityId });
+// The standalone process owns its managers and closes them before exit. No
+// plugin invocation context is inherited by its watcher or catch-up work.
+const runInBackgroundContext = <T>(run: () => T): T => run();
+const openManager = (agentId: string) => getMemorySearchManager({ cfg: cfg as never, agentId, runInBackgroundContext });
+let { manager, error } = await openManager(communityId);
 assert.ok(manager, error ?? 'native memory manager unavailable');
 const has = (hits: Array<{ snippet: string }>, token: string) => hits.some(hit => hit.snippet.includes(token));
 const identityDiagnostic = async () => {
@@ -177,7 +181,7 @@ const assertDenyOthers = async (hits: Awaited<ReturnType<typeof query>>) => {
   assert.equal(has(await read(keyMain, hits, 'main', false), canary), false, 'main received Community private canary');
 };
 async function checkMainRecall() {
-  const main = await getMemorySearchManager({ cfg: cfg as never, agentId: 'main' });
+  const main = await openManager('main');
   assert.ok(main.manager, main.error);
   try { assert.ok(has(await main.manager.search(mainCanary, { sessionKey: keyMain, sources: ['memory'], minScore: 0 }), mainCanary), 'main workspace memory unavailable'); }
   finally { await main.manager.close?.(); }
@@ -258,7 +262,7 @@ async function checkContinuity() {
     } });
     assert.equal(resetRpc.ok, true);
     await appendTranscriptMessage(scope(communityId, keyA, resetRpc.entry.sessionId), { message: { role: 'user', content: 'The same Alice DM continues after reset.' } });
-    const resetMetadata = loadMemorySessionMetadata(scope(communityId, keyA, resetRpc.entry.sessionId));
+    const resetMetadata = await loadMemorySessionMetadataAsync(scope(communityId, keyA, resetRpc.entry.sessionId));
     findings.resetMetadata = { usedNativeGatewayReset: true, channel: resetMetadata?.channel, accountId: resetMetadata?.accountId, chatType: resetMetadata?.chatType };
     assert.equal(resetMetadata?.channel, 'discord', 'native reset failed to preserve Discord admission metadata');
     assert.equal(resetMetadata?.accountId, communityId, 'native reset failed to preserve source account');
@@ -369,10 +373,10 @@ async function checkContinuity() {
       await appendTranscriptMessage(scope(communityId, keyA, 'alice-legacy-rotation'), {
         message: { role: 'user', content: `New private preference in the active DM: ${afterBoundaryCanary}.` },
       });
-      // Native transcript-update indexing has a five-second debounce and search serves the
+      // Native transcript-update indexing waits for 30 seconds of quiet and search serves the
       // published generation while reconciliation runs. Wait boundedly, never call sync().
       let afterBoundaryHits = await query(afterBoundaryCanary);
-      for (let attempt = 0; attempt < 30 && !has(afterBoundaryHits, afterBoundaryCanary); attempt++) {
+      for (let attempt = 0; attempt < 120 && !has(afterBoundaryHits, afterBoundaryCanary); attempt++) {
         await new Promise(resolve => setTimeout(resolve, 500));
         afterBoundaryHits = await query(afterBoundaryCanary);
       }
@@ -382,7 +386,7 @@ async function checkContinuity() {
       // Verify normal manager startup catches up without a forced sync while the seed is still
       // immutable. Incremental memory_search and native sessions_search are distinct indexes.
       await manager.close?.();
-      ({ manager, error } = await getMemorySearchManager({ cfg: cfg as never, agentId: communityId }));
+      ({ manager, error } = await openManager(communityId));
       assert.ok(manager, error);
       afterBoundaryHits = await query(afterBoundaryCanary);
       const memorySearchStartupRecall = has(await read(keyA, afterBoundaryHits), afterBoundaryCanary);
