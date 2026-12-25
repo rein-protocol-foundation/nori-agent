@@ -12,6 +12,10 @@ A01 / #523 · December 24, 2026 (PST) · Codex. With Node 24.16.0, run the new t
 
 A01 / #523 · 2026-12-24（PST）· Codex。用相同合成用例对照，旧版在停用账号后仍返回任务数据，在撤销发送者权限后仍暴露认证错误中的标记。修复后 50 项全过。认证期间撤权未发业务请求，响应期间撤权未序列化数据，错误详情和日志未泄露标记。覆盖四类工具、直接调用和两个模拟分发入口、授权不变、取消、超时、并发及写入结果未知。主机安装版本另行核对。
 
+#343 · December 24, 2026 (PST) · Codex. Run the updated tests against the plugin from `060123e7` with Node 24.16.0 and `node --test --test-name-pattern='dispatchers enforce|every action rejects|action-specific keys|validated request' tests/lark-workspace.test.mjs`. All four failed before the fix. Afterward, `node --test tests/lark-workspace.test.mjs` passed 56/56. Mock fetch saw zero requests for unexpected keys on every action, invalid containers, non-string query values and an unserializable body. Valid pagination, filters, nested records, ranges, event updates and task options survived. Changing input during authentication no longer changed the outgoing request. Both dispatcher names checked id/toolId/name and args/input, refused ambiguous Lark envelopes and left unrelated calls alone. The #523 revocation and cancellation cases still passed.
+
+#343 · 2026-12-24（PST）· Codex。旧版四组定向测试全部失败，修复后插件合成测试 56 项全过。25 个操作分别注入未知查询键和请求体顶层字段，均未发起认证。错误容器、非字符串查询值及不可序列化的请求体也未发请求。分页、筛选、自定义记录列、单元格、日程和任务可选字段均保留。认证中修改输入不影响已校验请求。两个分发入口覆盖全部选择器与参数别名，拒绝有歧义的 Lark 调用，无关工具及 #523 撤权、取消行为保持正常。
+
 D01 / #538 · December 24, 2026 (PST) · Codex. [Reproduction commands](../../../evals/tool-discovery.md) and [case results](../../../evals/tool-discovery.v1.baseline.jsonl). English to bilingual synthetic descriptions improved lexical recall from 10/23 to 22/23 and simulated first actions from 17/41 to 28/41. Calls rose from 10 to 22, out-of-scope calls from one to two and input bytes from 59,767 to 71,872. No erroneous writes or prohibited status effects. Neither arm refused correctly. Model and cache measurements unavailable.
 
 D01 / #538 · 2026-12-24（PST）· Codex。六类合成请求，开发集 12 例，评测集 41 例。英文说明加中文后，词法检索前三命中从 10/23 增至 22/23，模拟首动作正确从 17/41 增至 28/41。调用从 10 增至 22 次，范围外调用从 1 增至 2 次。输入增加 12,105 字节。两组均无错误写入，状态查询未启动命令、沙箱或写入，但五例拒绝均未答对。无模型和缓存观测。

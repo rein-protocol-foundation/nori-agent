@@ -62,6 +62,9 @@ test('workspace tools appear only for an admitted context and path parameters ca
 });
 
 const sentinel = 'SYNTHETIC_PRIVATE_VALUE';
+const pathParams = { base: 'base', table: 'table', record: 'record', spreadsheet: 'sheet', range: 'tab!A1',
+  calendar: 'calendar', event: 'event', list: 'list', task: 'task' };
+
 const listTasks = { action: 'list_tasks', params: { list: 'fixture' } };
 const denied = 'Internal route no longer active';
 const uncertain = 'Lark write outcome unknown. Verify before retrying.';
@@ -217,14 +220,15 @@ test('the hook and factory require live admission even with stale enabled snapsh
 });
 
 test('unchanged admission preserves results, request bodies and methods across all families', async t => {
-  for (const [family, action, method, dispatch] of [
-    ['base', 'create', 'POST', 'direct'], ['sheets', 'write', 'PUT', 'tool_call'],
-    ['calendar', 'update', 'PATCH', 'dispatch_action'], ['tasks', 'list_tasks', 'GET', 'direct'],
+  for (const [family, action, method, dispatch, query, body] of [
+    ['base', 'create', 'POST', 'direct', undefined, { name: 'fixture', folder_token: 'folder' }],
+    ['sheets', 'write', 'PUT', 'tool_call', undefined, { valueRange: { range: 'tab!A1', values: [['cell']] } }],
+    ['calendar', 'update', 'PATCH', 'dispatch_action', { user_id_type: 'open_id' }, { summary: 'fixture' }],
+    ['tasks', 'list_tasks', 'GET', 'direct', { page_size: '5', completed: 'false', page_token: 'a&b=1' }],
   ]) await t.test(family, async t => {
     const run = invocation(family);
     const pending = pause(t);
-    const args = { action, params: { spreadsheet: 'sheet', calendar: 'cal', event: 'event', list: 'list' },
-      query: { page_size: '5' }, body: { field: 'fixture' } };
+    const args = { action, params: pathParams, query, body };
     const result = run.call(dispatch, args);
     await pending.started;
     run.live.cfg = config();
@@ -234,7 +238,7 @@ test('unchanged admission preserves results, request bodies and methods across a
     assert.equal(init.method, method);
     assert.equal(init.headers.Authorization, 'Bearer synthetic-token');
     assert.equal(init.body, method === 'GET' ? undefined : JSON.stringify(args.body));
-    assert.ok(url.endsWith('?page_size=5'));
+    assert.deepEqual(Object.fromEntries(new URL(url).searchParams), query ?? {});
   });
 });
 
@@ -319,4 +323,129 @@ test('tools using the host live reader stop on revocation and recover on a new c
   t.mock.restoreAll();
   t.mock.method(globalThis, 'fetch', async url => response(url.includes('/auth/') ? auth : success));
   assert.deepEqual((await factory(ctx).execute('new', listTasks)).details, { code: 0 });
+});
+
+test('both dispatchers enforce admission and account on every Lark selector and argument alias', () => {
+  const { guard } = load();
+  const outside = admitted({ agentId: 'other' });
+  for (const toolName of ['tool_call', 'dispatch_action']) {
+    const check = (params, ctx = admitted()) => guard.fn({ toolName, params }, ctx);
+    for (const key of ['id', 'toolId', 'name']) {
+      for (const value of ['feishu_doc', ' catalog:plugin:nori_lark_tasks ', 'catalog:feishu_new']) {
+        for (const slot of ['args', 'input']) {
+          const params = { [key]: value, [slot]: { accountId: 'lark-internal' } };
+          assert.equal(check(params), undefined);
+          assert.equal(check(params, outside)?.block, true);
+          assert.equal(check({ ...params, [slot]: { accountId: 'other' } })?.block, true);
+        }
+      }
+      assert.equal(check({ [key]: 'web_fetch', input: { name: 'feishu_doc' } }, outside), undefined);
+    }
+    for (const params of [
+      { id: 'web_fetch', name: 'feishu_doc' }, { toolId: 'nori_lark_base', id: 'web_fetch' },
+      { id: 'feishu_doc', args: {}, input: { accountId: 'other' } },
+      { name: 'feishu_doc', 'args.accountId': 'other' }, { id: 'feishu_doc', accountId: 'other' },
+      { id: 'feishu_doc', input: [] }, { id: 'feishu_doc', args: null },
+    ]) assert.equal(check(params)?.block, true);
+  }
+});
+
+test('every action rejects extra query and body keys before authentication', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => response(auth));
+  for (const family of ['base', 'sheets', 'calendar', 'tasks']) {
+    const { tool } = invocation(family);
+    for (const action of tool.parameters.properties.action.enum) {
+      for (const key of ['query', 'body']) {
+        const args = { action, params: pathParams, [key]: { [sentinel]: sentinel } };
+        await rejectsSafely(tool.execute('fixture', args), 'Invalid Lark ' + key);
+      }
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('action-specific keys and plain input containers are required before authentication', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => response(auth));
+  for (const [family, action, key, value] of [
+    ['base', 'tables', 'query', { filter: 'x' }], ['base', 'insert', 'body', { fields: {}, table: {} }],
+    ['sheets', 'write', 'query', { valueRenderOption: 'ToString' }],
+    ['calendar', 'availability', 'body', { summary: 'x' }], ['calendar', 'update', 'query', { idempotency_key: 'x' }],
+    ['tasks', 'get', 'query', { page_size: '5' }], ['tasks', 'list_tasks', 'body', {}],
+    ...[null, [], 1, 'page_size=1', [['page_size', '1']], { page_size: 1 }, { completed: ['true'] },
+      { page_token: {} }, new URLSearchParams(), Object.create({ page_size: '1' })].map(q => ['tasks', 'list_tasks', 'query', q]),
+    ...[null, [], true, 'x', JSON.parse('{"__proto__":{}}'), { toJSON: () => ({ extra: true }) },
+      Object.create({ summary: 'x' })].map(b => ['tasks', 'create', 'body', b]),
+  ]) await rejectsSafely(invocation(family).tool.execute('fixture', { action, params: pathParams, [key]: value }),
+    'Invalid Lark ' + key);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('the validated request is stable while authentication is pending', async t => {
+  const pending = pause(t, 'auth');
+  const args = { action: 'create', query: { user_id_type: 'open_id' },
+    body: { summary: 'fixture', description: 'description', tasklists: [{ tasklist_guid: 'list' }] } };
+  const expected = JSON.stringify(args.body);
+  const result = invocation().call('direct', args);
+  await pending.started;
+  args.body.extra = sentinel;
+  args.body.tasklists[0].tasklist_guid = 'changed';
+  args.query.extra = sentinel;
+  pending.finish(auth);
+  await result;
+  assert.equal(pending.requests[1].init.body, expected);
+  assert.equal(new URL(pending.requests[1].url).search, '?user_id_type=open_id');
+});
+
+test('documented optional fields and application-defined nested values survive unchanged', async t => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('/auth/')) return response(auth);
+    requests.push({ url, init });
+    return response(success);
+  });
+  const user = { user_id_type: 'open_id' };
+  const page = { page_size: '10', page_token: 'token+&=' };
+  const fields = { 'Custom column': [{ text: 'fixture' }], summary: 3 };
+  const time = { timestamp: '1700000000' };
+  const cases = [
+    ['base', 'tables', page],
+    ['base', 'create_table', {}, { table: { name: 'table', fields: [{ field_name: 'title', type: 1 }] } }],
+    ['base', 'fields', { ...page, view_id: 'view' }],
+    ['base', 'create_field', { client_token: 'token' }, { field_name: 'field', type: 2, property: { formatter: '0' } }],
+    ['base', 'records', { ...page, ...user, view_id: 'view', field_names: '["summary"]', filter: 'x&y', sort: '[]' }],
+    ['base', 'get', { ...user, automatic_fields: 'true' }],
+    ['base', 'insert', user, { fields }],
+    ['base', 'update', user, { fields }],
+    ['sheets', 'create', {}, { title: 'sheet', folder_token: 'folder' }],
+    ['sheets', 'tabs', {}],
+    ['sheets', 'read', { valueRenderOption: 'ToString', dateTimeRenderOption: 'FormattedString' }],
+    ['calendar', 'calendars', { ...page, sync_token: 'sync' }],
+    ['calendar', 'events', { ...page, start_time: '1700000000', end_time: '1700003600' }],
+    ['calendar', 'create', { idempotency_key: 'key' },
+      { summary: 'event', start_time: time, end_time: { timestamp: '1700003600' }, reminders: [{ minutes: 10 }] }],
+    ['calendar', 'availability', user, { user_id: 'fixture', time_min: 'start', time_max: 'end', only_busy: true }],
+    ['tasks', 'lists', { ...page, ...user }],
+    ['tasks', 'get', user],
+    ['tasks', 'create_list', user, { name: 'list' }],
+    ['tasks', 'update_list', user, { tasklist: { name: 'renamed' }, update_fields: ['name'] }],
+    ['tasks', 'create', user, { summary: 'task', due: time, members: [{ id: 'fixture', role: 'assignee' }],
+      client_token: 'key', reminders: [{ relative_fire_minute: 5 }] }],
+    ['tasks', 'update', user, { task: { summary: 'renamed' }, update_fields: ['summary'] }],
+  ];
+  for (const [family, action, query, body] of cases) {
+    const { tool } = invocation(family);
+    await tool.execute('fixture', { action, params: pathParams, query, body });
+    const { url, init } = requests.pop();
+    assert.deepEqual(Object.fromEntries(new URL(url).searchParams), query);
+    assert.equal(init.body, JSON.stringify(body));
+  }
+});
+
+test('a body serialization error is sanitized before authentication', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => response(auth));
+  const fields = {};
+  fields[sentinel] = fields;
+  await rejectsSafely(invocation('base').tool.execute('fixture',
+    { action: 'insert', params: pathParams, body: { fields } }), 'Invalid Lark body');
+  assert.equal(fetch.mock.callCount(), 0);
 });
