@@ -79,6 +79,16 @@ function ledger(stateDir) {
   } catch (error) { db.close(); throw error; }
 }
 
+// Older ledgers lack the latest-creation binding. Their acceptance keys still
+// identify the team and project, even when the writer died before saving a source.
+function pendingCreation(db, scope, task) {
+  const binding = db.prepare('SELECT task FROM bindings WHERE key=?');
+  for (const row of db.prepare('SELECT task, fingerprint FROM intents WHERE source IS NULL').iterate()) {
+    if (row.task !== task && binding.get(digest('acceptance', scope, row.fingerprint))?.task === row.task) return true;
+  }
+  return false;
+}
+
 async function register(context) {
   const { db, provider, scope, event, thread, request, draft, check, current, notify, signal } = context;
   const task = digest(scope, canonical(draft.goal));
@@ -88,6 +98,8 @@ async function register(context) {
   const existing = read();
   if (existing && existing.fingerprint !== fingerprint) return ambiguous;
   const latest = digest('latest-creation', scope);
+  // A concurrent recovery may fill in the source while this scan is still stale.
+  const pendingAtStart = !existing && pendingCreation(db, scope, task);
   const items = await provider.inventory();
   await current();
   check();
@@ -109,7 +121,8 @@ async function register(context) {
     // A paraphrase can change every draft hash. The last creation must be visible in
     // this inventory before another negative search can authorize a different write.
     const prior = db.prepare('SELECT task, source FROM bindings JOIN intents USING(task) WHERE key=?').get(latest);
-    if ((!issue && !existing && prior && prior.task !== task && !items.some(item => item.id === prior.source)) ||
+    const missingPrior = prior && prior.task !== task && !items.some(item => item.id === prior.source);
+    if ((!issue && !existing && (pendingAtStart || missingPrior || pendingCreation(db, scope, task))) ||
         db.prepare('SELECT source FROM selections WHERE key IN (?,?)').all(event, thread).some(row => row.source !== issue?.id)) {
       db.exec('ROLLBACK'); return ambiguous;
     }
