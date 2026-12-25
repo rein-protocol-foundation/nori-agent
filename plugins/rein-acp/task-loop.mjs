@@ -9,7 +9,7 @@ import { isHeartbeatWake } from './waker.mjs';
 import { isDispatchEnvelope, unwrapToolEvent } from './tool-envelope.mjs';
 import { completedStatusAnswer } from './status-answer.mjs';
 import { answeredDevelopmentTurn, DEFAULT_DEVELOPMENT_TURNS, externalActions, HOST_TOOLS, hostBudgetReason, resultLinks, silentActionNotice, silentFinal, wakeBudgetReason } from './development-turns.mjs';
-import { SENSITIVE_NAME } from './self-status.mjs';
+import { SENSITIVE_NAME, validateSelfStatusConfig } from './self-status.mjs';
 
 const TASK_TOOLS = new Set(['sessions_spawn', 'subagents', 'sessions_send', 'sessions_history', 'sessions_list', 'sessions_search', 'session_status', 'sessions', 'rein_task']);
 const ACP_PARAMS = new Set(['task', 'label', 'runtime', 'agentId', 'cwd', 'mode', 'thread', 'streamTo']);
@@ -113,6 +113,7 @@ export function assertTaskLoopRuntimeConfig(config, host) {
  * Native run status and cancellation go through RunControl (default: the native Tasks runtime). */
 export function createTaskLoop({ config, authorize, tasks, subagent, runControl = createTaskRunControl({ tasks, subagent }), bindCredential = bindDevelopmentCredential, permitsDevelopmentAssignment = async () => false, inspectCron, cronReplies, receiptReplies, agentCreation, liveConfig, scheduling, schedulingChannels = [], allowScheduledSpawn, isNativeChild = () => false, isCurrentContinuation = async () => false, permitsModelCancel = async () => false, admitsNativeWake = isHeartbeatWake, steered, clock = Date.now, timeoutMs = DEVELOPMENT_AUTH_TIMEOUT_MS,
   reportedInRun = () => false, unreportedChildLinks = async () => [], notifyThread, logger }) {
+  const skillCalls = new Map();
   const turns = new Map(), calls = new Map(), reports = new Map();
   // Development thread sessions only: host tool calls by background wake runs, and external actions
   // (push, pull request, deployment) each run performed, so a silent final reply cannot hide them.
@@ -151,6 +152,31 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
     catch { return false; }
   };
   return {
+    // Paging is independent of task control. Bind the canonical tool invocation
+    // to the admitted Slack turn, including when called through dispatch_action.
+    async authorizeSkillPage(callId, ctx) {
+      const call = skillCalls.get(callId);
+      const current = () => {
+        const entry = liveConfig()?.plugins?.entries?.['rein-acp'];
+        const live = entry?.config;
+        if (entry?.enabled === false || live?.enabled !== true || live.taskLoop !== true ||
+            live.channel?.agentId !== config.channel.agentId || live.channel.accountId !== config.channel.accountId ||
+            live.channel.workspaceId !== config.channel.workspaceId || live.channel.botTokenEnvVar !== config.channel.botTokenEnvVar ||
+            !config.selfStatus?.skillPaging ||
+            JSON.stringify(validateSelfStatusConfig(live.selfStatus)) !== JSON.stringify(config.selfStatus)) return false;
+        if (ctx.sessionKey === `agent:${config.channel.agentId}:main`) return ctx.senderIsOwner === true;
+        const channel = developmentThread(config, ctx.sessionKey)?.channelId;
+        return channel && Array.isArray(live.additionalChannelIds) && live.additionalChannelIds.includes(channel) &&
+          call && skillCalls.get(callId) === call && (ctx.runId === undefined || ctx.runId === call.ctx.runId) &&
+          call.turn.kind === 'interactive' &&
+          turns.get(call.ctx.runId) === call.turn && validTurn(call.turn, call.ctx) &&
+          ctx.sessionKey === call.turn.source.sessionKey && ctx.requesterSenderId === call.turn.source.senderId &&
+          channel === (call.turn.source.channelContext?.chat?.id ?? call.turn.source.chatId) && deliveryAllowed(ctx.deliveryContext, channel);
+      };
+      try {
+        return current() && (!call || await membership(call.turn.source)) && current();
+      } catch { return false; }
+    },
     async beforeAgentRun(_event, ctx) {
       if (!selected(ctx) || !text(ctx.runId, 512) || !text(ctx.sessionKey, 1024)) return;
       turns.delete(ctx.runId); reports.delete(ctx.runId);
@@ -292,6 +318,12 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       }
       if (!selected(ctx)) return acp ? deny('ACP task-loop launches require the configured parent.') : undefined;
       if (reports.has(ctx.runId)) return deny('Cancelled/old-scope completion is report-only; preserve evidence without starting work.');
+      if (config.selfStatus?.skillPaging && event.toolName === 'rein_self_status' && tool.params?.action === 'skill_page' &&
+          ctx.toolCallId && developmentThread(config, ctx.sessionKey)) {
+        if (turn?.kind !== 'interactive' || !validTurn(turn, ctx) || skillCalls.has(ctx.toolCallId) || skillCalls.size >= 256)
+          return deny('Skill paging requires a current trusted Slack request.');
+        skillCalls.set(ctx.toolCallId, { turn, ctx });
+      }
       if (!TASK_TOOLS.has(tool.name)) return;
       if (!turn && tool.name === 'sessions_spawn' && !acp && allowScheduledSpawn &&
           await allowScheduledSpawn(ctx, tool.params)) return;
@@ -500,6 +532,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
     } },
     /** Record external actions (push, pull request, deployment) a development thread run's host commands performed. */
     afterToolCall(event, ctx) {
+      if (event?.toolName === 'rein_self_status' && skillCalls.get(ctx.toolCallId)?.ctx.runId === ctx.runId) skillCalls.delete(ctx.toolCallId);
       if (!selected(ctx) || !ctx.runId || event?.error || !developmentThread(config, ctx.sessionKey)) return;
       const tool = unwrap(event);
       if (tool.name !== 'exec') return;
@@ -517,6 +550,7 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       turns.delete(ctx.runId);
       reports.delete(ctx.runId);
       wakeHostCalls.delete(ctx.runId); runActions.delete(ctx.runId);
+      for (const [id, call] of skillCalls) if (call.ctx.runId === ctx.runId) skillCalls.delete(id);
       for (const [id, call] of calls) if (call.ctx.runId === ctx.runId) calls.delete(id);
       // Requirement: the original thread always learns about a push, pull request or deployment. A run that
       // performed one (or woke for a child that opened a pull request) and then failed or ended silent

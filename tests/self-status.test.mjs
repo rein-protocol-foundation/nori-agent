@@ -347,3 +347,196 @@ test('the native payload gets the recorded image only for the authorized owner, 
   live.commands.ownerAllowFrom = [];
   assert.deepEqual(await replies.sending(event, ctx), { cancel: true });
 });
+
+function skillFixture(t) {
+  const f = fixture(t);
+  const config = validateSelfStatusConfig({ ...f.config, skillPaging: true });
+  let now = NOW;
+  const cron = () => { f.calls.inspect++; return []; };
+  const makePage = (authorizeSkillPage = async () => true) => createSelfStatus({ config, agentId: 'main',
+    developmentChannelIds: [DEV], clock: () => now, authorizeSkillPage,
+    sources: { listCron: cron, inspectCron: cron } });
+  const install = (root, name, description) => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'SKILL.md'), `---\ndescription: ${description}\n---\nbody secret`);
+    return dir;
+  };
+  return { ...f, config, makePage, install, expire: () => { now += 600_000; } };
+}
+
+test('skill_page resumes after the last displayed skill across 80 + 40 entries, even under a small budget', async t => {
+  const { config, dirs, ctx, install, makePage, calls } = skillFixture(t);
+  config.skillsDirs.push(dirs.outside);
+  const tool = makePage().toolFactory.create(ctx());
+  const expected = [];
+  for (const [source, root] of config.skillsDirs.entries()) {
+    for (let i = (source ? 40 : 80) - 1; i >= 0; i--) {
+      const name = 'skill-' + String(i).padStart(3, '0');
+      install(root, name, 'x');
+      expected.push({ source, name, description: 'x'.repeat(200) });
+    }
+  }
+  const short = (await tool.execute('overview', { action: 'self_overview' })).details;
+  assert.equal(short.skills.length, 60);
+  assert.equal(short.skillsTruncated, true);
+  assert.equal(short.truncated, true);
+  for (const { name, source } of expected) install(config.skillsDirs[source], name, 'x'.repeat(300));
+  const overview = (await tool.execute('overview', { action: 'self_overview' })).details;
+  assert.equal(overview.skills.length, 30);
+  assert.equal(overview.skillsTruncated, true);
+  const actual = [];
+  let cursor, pages = 0, largest = 0;
+  do {
+    const { content, details } = await tool.execute('page', { action: 'skill_page', maxChars: 1024, cursor });
+    assert.deepEqual(details, JSON.parse(content[0].text));
+    largest = Math.max(largest, content[0].text.length);
+    assert.ok(largest <= 1024);
+    assert.deepEqual(Object.keys(details), ['action', 'sources', 'skills', 'nextCursor']);
+    assert.deepEqual(details.sources, ['available', 'available']);
+    assert.ok(details.skills.length > 0 && ++pages <= 120);
+    actual.push(...details.skills);
+    cursor = details.nextCursor;
+  } while (cursor !== null);
+  assert.equal(calls.inspect, 2, 'only the two legacy overviews read cron');
+  assert.deepEqual(actual, expected.sort((a, b) => a.source - b.source || a.name.localeCompare(b.name)));
+  t.diagnostic(`${actual.length} skills in ${pages} pages, largest JSON ${largest} characters`);
+});
+
+test('skill_page distinguishes empty and unavailable roots and contains hidden and escaping links', async t => {
+  const { config, dirs, root, call, makePage, install } = skillFixture(t);
+  config.skillsDirs.push(dirs.workspace, join(root, 'missing'));
+  const hidden = install(dirs.skills, '.hidden', 'hidden secret');
+  install(dirs.skills, 'credentials.json', 'credential secret');
+  const outside = install(dirs.outside, 'external', 'outside secret');
+  const inside = install(dirs.skills, 'real', 'safe');
+  symlinkSync(inside, join(dirs.skills, 'alias'));
+  symlinkSync(hidden, join(dirs.skills, 'private'));
+  symlinkSync(outside, join(dirs.skills, 'escape'));
+  mkdirSync(join(dirs.skills, 'linked'));
+  symlinkSync(join(outside, 'SKILL.md'), join(dirs.skills, 'linked', 'SKILL.md'));
+  install(dirs.skills, 'path', 'Located at ' + outside);
+  const status = makePage();
+  const page = await call(status, { action: 'skill_page' });
+  assert.deepEqual(page.sources, ['available', 'empty', 'unavailable']);
+  assert.deepEqual(page.skills.map(s => [s.name, s.description]), [
+    ['alias', 'safe'], ['escape', null], ['linked', null], ['path', null], ['private', null], ['real', 'safe']]);
+  assert.equal(page.nextCursor, null);
+  assert.doesNotMatch(JSON.stringify(page), /secret|SKILL.md|\.hidden|credentials|\//);
+  const overview = await call(status, { action: 'self_overview' });
+  assert.equal(overview.skillsTruncated, true);
+  assert.ok(overview.unavailable.includes('skillsDirs[2]'));
+});
+
+test('skill_page rejects stale, forged, expired, changed-scope and changed-source cursors', async t => {
+  const { dirs, config, ctx, install, makePage, call, expire } = skillFixture(t);
+  install(dirs.skills, 'a', 'one');
+  install(dirs.skills, 'b', 'two');
+  const status = makePage(), args = { action: 'skill_page', limit: 1 };
+  const { nextCursor: cursor } = await call(status, args);
+  assert.equal(cursor.length, 36);
+  const next = { ...args, cursor };
+  for (const extra of [{ sessionKey: 'agent:main:main' }, { sessionKey: DEV_THREAD + '1' }, { sessionId: 'other' },
+    { requesterSenderId: 'UOTHER01' }, { deliveryContext: { accountId: 'other' } }])
+    await assert.rejects(call(status, next, ctx(extra)), /invalid_cursor/);
+  await assert.rejects(call(makePage(), next), /invalid_cursor/);
+  await assert.rejects(call(status, { ...next, cursor: '0'.repeat(36) }), /invalid_cursor/);
+  config.skillsDirs.push(dirs.outside);
+  await assert.rejects(call(status, next), /invalid_cursor/);
+  config.skillsDirs.pop();
+  const parallel = await Promise.all([call(status, next), call(status, next)]);
+  for (const p of parallel) assert.deepEqual(p.skills, [{ source: 0, name: 'b', description: 'two' }]);
+  install(dirs.skills, '0', 'added before cursor');
+  await assert.rejects(call(status, next), /invalid_cursor/);
+  const first = await call(status, args);
+  install(dirs.skills, 'b', 'changed description');
+  await assert.rejects(call(status, { ...next, cursor: first.nextCursor }), /invalid_cursor/);
+  const fresh = await call(status, args);
+  expire();
+  await assert.rejects(call(status, { ...next, cursor: fresh.nextCursor }), /invalid_cursor/);
+});
+
+test('skill_page checks admitted Slack membership and live configuration before reading and before release', async t => {
+  const { config, ctx, dirs, install, makePage } = skillFixture(t);
+  install(dirs.skills, 'a', 'one');
+  install(dirs.skills, 'b', 'two');
+  const channel = { agentId: 'main', accountId: 'default', workspaceId: 'TWORK001', channelId: 'CTEST001', botTokenEnvVar: 'TEST_TOKEN' };
+  const acp = { enabled: true, taskLoop: true, channel, additionalChannelIds: [DEV], selfStatus: config };
+  const live = structuredClone(acp);
+  let member = true, checks = 0;
+  const loop = createTaskLoop({ config: acp, liveConfig: () => ({ plugins: { entries: { 'rein-acp': { config: live } } } }),
+    authorize: async () => { checks++; return member; } });
+  const source = { agentId: 'main', runId: 'run', sessionKey: DEV_THREAD, channel: 'slack', accountId: 'default',
+    chatId: DEV, senderId: 'UOWNER01', trigger: 'user' };
+  const hook = { ...source, requester: { senderId: source.senderId, channel: 'slack', accountId: 'default' }, toolCallId: 'page' };
+  const reader = ctx({ runId: source.runId, requesterSenderId: source.senderId, deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:' + DEV } });
+  const status = makePage(loop.authorizeSkillPage);
+  const args = { action: 'skill_page', limit: 1 };
+  const event = { toolName: 'rein_self_status', params: args };
+  const tool = status.toolFactory.create(reader);
+  await assert.rejects(tool.execute('page', args), /access_denied/);
+  assert.equal(await loop.beforeAgentRun({}, source), undefined);
+  assert.equal(await loop.beforeToolCall({ toolName: 'dispatch_action', params: { id: 'openclaw:rein-acp:rein_self_status', args } }, hook), undefined);
+  assert.equal(await loop.beforeToolCall(event, hook), undefined);
+  const { details } = await tool.execute('page', args);
+  assert.equal(checks, 3);
+  loop.afterToolCall(event, hook);
+  const next = { ...args, cursor: details.nextCursor };
+  await assert.rejects(tool.execute('page', next), /access_denied/);
+  assert.equal(await loop.beforeToolCall({ ...event, params: next }, hook), undefined);
+  await assert.rejects(status.toolFactory.create({ ...reader, runId: 'other' }).execute('page', next), /access_denied/);
+  member = false;
+  await assert.rejects(tool.execute('page', next), /access_denied/);
+  member = true;
+  live.additionalChannelIds = [];
+  await assert.rejects(tool.execute('page', next), /access_denied/);
+  live.additionalChannelIds = [DEV];
+  live.selfStatus.skillsDirs = [];
+  await assert.rejects(tool.execute('page', next), /access_denied/);
+  live.selfStatus.skillsDirs = [dirs.skills];
+  let assertions = 0;
+  reader.assertInvocationCurrent = () => { if (++assertions === 2) member = false; };
+  await assert.rejects(tool.execute('page', next), /access_denied/);
+  const owner = ctx({ sessionKey: 'agent:main:main', senderIsOwner: true });
+  const main = status.toolFactory.create(owner);
+  assert.equal((await main.execute('owner', args)).details.skills.length, 1);
+  owner.senderIsOwner = false;
+  await assert.rejects(main.execute('owner', args), /access_denied/);
+});
+
+test('skill_page opt-in, rollback, strict arguments and legacy actions', async t => {
+  const { config, make, makePage, ctx, call } = skillFixture(t);
+  assert.throws(() => validateSelfStatusConfig({ ...config, skillPaging: 1 }), /config_invalid/);
+  const enabled = makePage();
+  const schema = enabled.toolFactory.create(ctx()).parameters.properties;
+  assert.ok(schema.action.enum.includes('skill_page') && schema.limit && schema.cursor && schema.maxChars);
+  for (const extra of [{ path: '/' }, { date: '2026-01-01' }, { from: '2026-01-01' }, { limit: 0 }, { limit: 61 },
+    { limit: 1.5 }, { maxChars: 1023 }, { maxChars: 12001 }, { cursor: null }, { cursor: '' }])
+    await assert.rejects(call(enabled, { action: 'skill_page', ...extra }), /invalid_arguments/);
+  for (const action of ['usage_summary', 'self_overview', 'receipt_status']) {
+    assert.equal((await call(enabled, { action })).action, action);
+    await assert.rejects(call(enabled, { action, limit: 1 }), /invalid_arguments/);
+  }
+  config.skillPaging = false;
+  for (const status of [make(), makePage()]) {
+    const legacy = status.toolFactory.create(ctx()).parameters.properties;
+    assert.deepEqual(legacy.action.enum, ['usage_summary', 'receipt_status', 'self_overview']);
+    assert.equal(legacy.cursor, undefined);
+    await assert.rejects(call(status, { action: 'skill_page' }), /invalid_arguments/);
+    assert.equal((await call(status, { action: 'self_overview' })).action, 'self_overview');
+  }
+});
+
+test('self_overview marks output-only skill truncation and keeps complete legacy results unchanged', async t => {
+  const { dirs, install, make, call } = skillFixture(t);
+  const status = make();
+  const overview = () => call(status, { action: 'self_overview' });
+  for (let i = 0; i < 60; i++) install(dirs.skills, 'skill-' + i, 'short');
+  const complete = await overview();
+  assert.equal(complete.skills.length, 60);
+  assert.equal(complete.skillsTruncated, undefined);
+  for (let i = 0; i < 60; i++) install(dirs.skills, 'skill-' + i, 'x'.repeat(300));
+  const shortened = await overview();
+  assert.equal(shortened.skillsTruncated, true);
+  assert.equal(shortened.skills.length, 30);
+});

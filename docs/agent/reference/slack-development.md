@@ -147,7 +147,8 @@ stopped it at 4M tokens. `rein_self_status` answers these questions from fixed s
 | --- | --- | --- |
 | `usage_summary` | Per local day: calls, failed calls, input, cache read, cache write, output and prompt tokens, plus the top models. No dates means yesterday; one date means that day; at most 31 days. | The Magpie usage ledger, counted the way the daily receipt counts gateway rows (reported, log and rejected rows excluded; `auto` labelled by the served model). Only aggregates: no session, caller-key or response identifiers. The newest 32 MiB is read; an older range is marked `coverage: partial`. The daily receipt also adds direct-provider and ACP usage. |
 | `receipt_status` | Whether the daily usage receipt for a date (default yesterday) was recorded and sent, and whether its image exists. An unreadable state directory is reported as unknown, never as "no receipt". For a gateway owner, also the receipt job's latest run and latest failure reasons. To allow an owner to request the original image in a specific private development channel, set the optional `selfStatus.receiptReplyChannelId` to that channel. The delivery hook checks the current owner, membership, account, request and thread before attaching the recorded PNG. The tool result carries no local image path. A Slack file ID identifies the original upload. A timestamp identifies a message. Neither confirms a new delivery. Never regenerates a receipt. | Receipt state files; the native cron run ledger, read-only, as `rein_task cron_diagnosis` reads it. |
-| `self_overview` | Top-level workspace entries, installed skill names with their one-line descriptions, and the agent's operator jobs with schedule and last/next run. | The workspace and skill roots; the native cron store, read-only. |
+| `self_overview` | Top-level workspace entries, installed skill names with their one-line descriptions, and the agent's operator jobs with schedule and last/next run. `skillsTruncated: true` marks an incomplete inventory, including an unavailable root. | The workspace and skill roots; the native cron store, read-only. |
+| `skill_page` (opt-in) | Skill names and brief descriptions in configured root order, then by relative name. The zero-based `source` distinguishes identical names. The corresponding `sources` entry is `available`, `empty` or `unavailable`. | Configured skill roots only. |
 
 Configure it in `plugins.entries.rein-acp.config.selfStatus`, and allow the optional tool for the channel
 agent with `agents.entries.main.tools.alsoAllow: ["rein_self_status"]`:
@@ -163,6 +164,16 @@ agent with `agents.entries.main.tools.alsoAllow: ["rein_self_status"]`:
   "timeZone": "America/Los_Angeles"
 }
 ```
+
+Set `selfStatus.skillPaging` to `true` to enable browsing. Start with `{"action":"skill_page"}`, including
+after a partial overview. Pass each `nextCursor` as `cursor` until it is null. Optional `limit` (1–60)
+and `maxChars` (1,024–12,000) bound rows and serialized JSON. If the first description cannot fit,
+the name is returned with a null description. An unavailable source may still need a fresh read.
+The owner bit is required in the main session. In Slack each page rechecks the admitted requester,
+delivery channel, live configuration and private membership before reading and before returning.
+A cursor belongs to one requester and session and expires after ten minutes. Restart from page one
+after a changed inventory, eviction (256 handles per instance), restart or configuration change.
+Removing the switch or setting it to false restores the three-action schema. No cursor is persisted.
 
 **Security boundary.**
 - **Who can use it.** The tool exists only for the channel agent, and only in a development channel's sessions (the channel and its threads) or the agent's owner main session (`agent:main:main`). It is invisible elsewhere, including look-alike channel IDs and subagents. Each call asserts, through the host, that its invocation is still current before and after reading.

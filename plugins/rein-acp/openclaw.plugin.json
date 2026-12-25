@@ -56,6 +56,7 @@
           "receiptMediaDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute directory a receipt image must lie under to be reported as available." },
           "receiptJob": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Exact name of the daily receipt cron job." },
           "workspaceDir": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512, "description": "Absolute path of the agent workspace; top-level entries are listed, credential-like names excluded." },
+          "skillPaging": { "type": "boolean", "default": false, "description": "Enable read-only skill_page with scoped, short-lived cursors." },
           "skillsDirs": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^/(?!.*(^|/)\\.\\.(/|$)).+", "maxLength": 512 }, "description": "Absolute skill roots whose skill names and one-line descriptions are listed." },
           "timeZone": { "type": "string", "minLength": 1, "maxLength": 64, "default": "America/Los_Angeles", "description": "IANA time zone for the tool's dates." }
         } },
