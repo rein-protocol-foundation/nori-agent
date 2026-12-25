@@ -1777,6 +1777,28 @@ test('an abstention is available even when the poll approval budget would refuse
   assert.equal(result.details.abstained, true);
 });
 
+test('recovery across a deadline neither backdates the missed ballot nor blocks a fresh poll', async () => {
+  const fakes = createFakes({ member: director() });
+  const fresh = '99999999-9999-4999-8999-999999999999';
+  const read = fakes.writer.getPoll;
+  let down = true;
+  fakes.writer.getPoll = async id => {
+    if (down) return { ok: false, status: 'unavailable', reason: 'http_error', poll: null, httpStatus: 503 };
+    const result = await read(id);
+    if (id === fresh) result.poll = pollRecord({ id, opensAt: CLOSES_AT, closesAt: '2026-09-24T12:00:00.000Z' });
+    return result;
+  };
+  const vote = (pollId, at) => build({ fakes, now: () => new Date(at) }).tool('rein_poll_vote')
+    .execute('vote-' + pollId, { pollId, approvedProposalIds: [CANDIDATE_A] });
+  assert.equal((await vote(POLL, NOW)).details.error, 'poll_lookup_unavailable');
+  down = false;
+  assert.equal((await vote(POLL, CLOSES_AT)).details.error, 'poll_closed');
+  assert.deepEqual(fakes.calls.castBallot, []);
+  assert.deepEqual(fakes.calls.finalizePoll, []);
+  assert.equal((await vote(fresh, CLOSES_AT)).details.recorded, true);
+  assert.deepEqual(fakes.calls.castBallot.map(call => call.pollId), [fresh]);
+});
+
 test('a ballot is refused outside the poll window and for a closed or cancelled poll', async () => {
   // At the closing instant the ballot is late, not counted.
   const closed = createFakes({ member: director() });

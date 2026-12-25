@@ -1536,13 +1536,46 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 | AC13 | [#158](#activity-outcomes) reproduced delivery after asset consent was revoked in the experiment. / 旧实验撤权后仍模拟投递。 | Gap reproduced | Agreed alternatives, retention rules, exclusion at dispatch and removal after withdrawal. |
 | AC14 | [#158](#activity-outcomes) checked lead confirmation, duplicate requests, timeout lookup and separate link receipts in #2. / 仅在旧实验验证确认、重试和回链。 | No publishing adapter | Authorized final version, one real canonical URL across workers and retries, event-space receipt and correction. |
 | AC15 | [#158](#activity-outcomes) checked the read-only balance and rejected settlement actions in rehearsal. / 余额只读，演练拒绝结算操作。 | Snapshot only | Finance owner reconciles available funds and separate approval, actual expense, payment and settlement records. No Agent payments. |
-| AC16 | `request-context.test.mjs` rejects unapproved channels and missing trusted senders. | Core tested | Platform permission test showing Board and private event data never appear in public or another event scope. |
-| AC17 | `ledger.test.mjs` and `proposal-store.test.mjs` cover local idempotency and stale-process conflicts; `p0-rehearsal.test.mjs` exercises the ledger-backed proposal store across a restart. The refused-ballot audit and fake-provider uncertain receipt lookup moved to a follow-up PR with `governance-store.ts` and `outbox-runner.ts`. | Core tested | Kill/restart drill around live provider calls, uncertain receipt lookup and voting fairness decision. |
-| AC18 | Local implementation moved to a follow-up PR with `oversight.ts`: routine progress separated from outstanding exceptions in a weekly summary. | Moved to follow-up PR | Real-source weekly summary delivered to authorized oversight recipients. |
-| AC19 | Local implementation moved to a follow-up PR with `oversight.ts`: scoped pause/resume and retained work. | Moved to follow-up PR | Operator controls in real deployment and proof that no paused effect is sent. |
-| AC20 | `p0-rehearsal.test.mjs` chains a synthetic zero-budget proposal and a synthetic funded proposal from identity link through the proposal core (US02, US04, US05, US15) and a frozen weighted governance round with deterministic allocation (US06, US07), using the ledger-backed proposal store across a restart. Activity execution, outcome and publication segments moved to a follow-up PR with `activities.ts` and are no longer asserted here. | Synthetic rehearsal passed for the proposal and governance chain | Two sandbox runs with real selected-platform and website adapters plus finance reconciliation. |
+| AC16 | [#159](#governance-recovery-rehearsal) Board reads blocked across contexts and after role loss. Closed #2 exposed unguarded material reads. | Partial | Platform permissions and public and cross-event isolation. |
+| AC17 | [#159](#governance-recovery-rehearsal) recovered two local assessment receipts across processes and refused a ballot after deadline. | Partial | Provider crash, receipt lookup, fairness escalation and decision. |
+| AC18 | [#159](#separate-historical-probes) manually supplied an exception in closed #2. | Historical only | Assigned exceptions with status and recommendation in a weekly report delivered to authorized recipients. |
+| AC19 | [#159](#separate-historical-probes) found incomplete overdue review in closed #2. | Historical only | Operator inspection, scoped pause, no paused delivery and controlled resume. |
+| AC20 | [#159](#governance-recovery-rehearsal) exercised both proposal paths and separate preparation timelines. Only closed #2 simulated outcomes and settlement. | Segments only | Two authorized runs with platform and website receipts and independent finance reconciliation. |
 
 The integration requirements are in [provider contracts](../requirements/integration-contracts.md), and the deployment/test instructions are in [the Chinese delivery record](implementation-and-deployment-zh.md). None of the rows is marked as a production pass until its provider evidence exists.
+
+## Governance recovery rehearsal
+
+M5 AC16–20 · #159 · 2026-12-25 PST · Codex · **Partial, pilot blocked / 分段验证，试点待验收**
+
+### Current code with synthetic data
+
+- **AC16** In [Board reads](../../../tests/governance-read-tools.test.mjs), one sender saw a marked candidate as a director. Reusing the registration in proposal, public and two event contexts returned neither title nor ID. Removing the role blocked the next Board read. The candidate store was queried once. This checks tool responses only. There is no live event material reader in this rehearsal.
+- **AC17** In [the outage case](../../../tests/governance-write-tools.test.mjs), a failed lookup before close returned `poll_lookup_unavailable`. At the deadline the restored reader returned a closed window. No ballot or decision was written for the old poll. Only a fresh poll accepted a synthetic ballot. A missed voting opportunity needs human fairness review. The refusal supplies no evidence of automatic escalation or a decision to extend voting.
+- **AC17/20** At `b87b352a` the two [proposal scenarios](../../../tests/p0-rehearsal.test.mjs) created temporary directories but used only memory. The earlier restart claim was unsupported. Both now save the confirmed version at revision 1. A separate Node process commits assessment and exits without returning the receipt. Reopening and retrying with the original key returns revision 2 with one assessment audit entry, unchanged fields and confirmations. This covers a lost acknowledgement after commit, not a crash during a provider call.
+- **AC20** The synthetic zero-budget policy approved the discussion. Supplying that approval to the development simulator produced one space after a lost receipt and two retries. The workshop retained USD 18,000 minor units in local storage and entered review. A weighted test round allocated 18,000 in isolation. With availability unknown it allocated zero. Without an approval input the simulator refused space creation. Finance stayed unchanged in both timelines. There is no automatic handoff, authoritative reservation, publication or settlement here.
+
+董事会候选仅在有权场景读到一次，换到提案、公开、两个活动频道或失去董事资格后，返回值均无标题和编号。尚未验证真实活动材料权限。截止前轮次读取故障，恢复时已截止，旧轮未写票或决定，新轮可用。漏投的公平性需人工评估，未证明自动升级或延长投票。
+原测试只建临时目录，未验证重启。现两条路径均先保存确认版本，再由独立进程提交后退出。调用方重开账本并用原键重试，版本停在 2，评估审计只有一条，字段和确认记录保留。零预算模拟审批后建空间超时，重试仍只有一个空间。有预算提案保留 18,000 美元最小单位并进入评审。单轮模拟分配同额，余额未知时分配为零。未提供批准时模拟器拒建空间。两条路径财务均未变，无自动衔接、预留、发布或结算。
+
+### Separate historical probes
+
+Closed, unmerged [PR #2 at 65d1dfe3](https://github.com/rein-protocol-foundation/nori-agent/tree/65d1dfe3d7e2ebc35def8983fc458388c8695785/tests) only. Its 82 original tests passed. The following extra cases used its local harnesses and invented inputs. No current proposal, authority, data or effect crossed into that code.
+
+| AC | Inputs and observations |
+| --- | --- |
+| 16 | With two activities, listing B excluded A's note. Reloading the snapshot with no grants still allowed `listMaterials(A)`. Explicitly copying that note into B's `post_standing_summary` text reached the fake event provider once. The original tests blocked a contact-list field and a restricted Board audience. Field checks alone cannot enforce provenance. |
+| 17–19 | Pause A and dispatch one overdue reminder for A and one for B. A retained one, B queued one. A manually entered voting outage appeared as open with a handler and recommendation, separate from B's progress. The original tests also allowed unassigned exceptions. Resume without acknowledgement failed. Setting `acknowledgedOverdue` with an unrelated reviewed ID resumed A, leaving one retained and zero queued for A. There was no delivery adapter. |
+| 20 | Start two independent fixtures with synthetic approval references. Both reached completed with unverified outcomes and anonymous feedback. Zero expense left finance at `not_requested`. Reporting 12,000 against 18,000 reserved left finance at `reserved` (USD minor units). After a 5,000 payment record, settlement failed for unpaid expense and a further 7,000 failed the repeated partial-payment transition. On a fresh run, one 12,000 record plus release of 5,999 failed reconciliation. Releasing 6,000 yielded `settled` in memory only. |
+
+仅限已关闭且未合并的 #2。另起合成活动，未接入主线。按活动筛选能分开材料，但无授权仍能按编号读到 A 的材料。把内容复制到 B 的摘要文本后，模拟提供方收到一次。暂停 A 后可查看一条逾期事项，B 仍可排队。人工登记的漏投例外有处理人、建议和状态，与普通进展分列，旧实现也允许无人负责。未确认逾期事项时拒绝恢复，确认后即使核对编号无关也能恢复，A 仍保留一条、排队零条。
+两项成果均未独立核验。零支出未申请资金。模拟预留 18,000、报支 12,000，记录 5,000 后拒绝未付清结算，再记 7,000 触发重复部分付款错误。全新样本一次记录 12,000，释放 5,999 被拒，释放 6,000 才在内存中结清。以上为美元最小单位，未动用资金。
+
+### Pilot gates
+
+Keep #159 open. [#153](#slack-identity-and-proposal-decisions) still needs matching proposal and poll lookup keys and exact amount/currency readback. #594 added tests only. Resolve voting and exception rules (#154–155), durable activity delivery (#156), authoritative concurrent reservations (#157) and [publication rights and independent reconciliation](#activity-outcomes) (#158). With explicit authorization, trace two fresh pilot activities from confirmed versions to outcomes and finance receipts. Check actual audience isolation, outage recovery and fairness review, assigned weekly exceptions, paused delivery and item-by-item reconciliation before resume.
+
+保留 #159。#594 仅补测试和记录，#153 的读取键、金额与币种回读仍阻塞。待 #154–158 明确投票和例外规则、核实活动投递持久性、并发预留、发布权限和独立对账。获得明确授权后，使用两项全新试点核对确认版本、成果和财务回执，实测受众权限、故障与公平性复核、例外周报、暂停期间无投递及恢复前逐项核对。
 
 ## Activity outcomes
 
