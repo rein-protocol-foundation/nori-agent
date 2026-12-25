@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA-M2 / #543 follow-up · December 24, 2026 (PST) · Codex. Verify silent waits and one confirmed answer across read-only reviews. Local checks passed. Repeat the two-perspective Slack case in a new thread after rollout.
+
 R28 / Discovery · December 24, 2026 (PST) · Codex. Guide enabled Discovery runs through keyword search and one complete manual reply submission. Local verification passed. Check first attempts after rollout.
 
 SA-M2 / CMO · December 24, 2026 (PST) · Codex. Return one answer to the initiating question and attach reviewed images in the requesting thread. Ready for CI and hosted Slack verification.

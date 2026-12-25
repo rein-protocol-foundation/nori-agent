@@ -2368,3 +2368,76 @@ test('review keeps the initiating question separate from the worker and returns 
     evidence: 'Verified the findings', finalReply, effects: 'none' });
   assert.deepEqual(sends.map(row => row.text), [finalReply]);
 });
+
+test('yielding for managed research keeps resume context private and omits the Slack acknowledgment', async () => {
+  const f = fixture(); await f.restart();
+  const params = { acknowledgment: 'I am waiting for another worker.', message: 'Review both findings' };
+  const direct = { toolName: 'sessions_yield', params };
+  const gate = (e, ctx = f.context) => f.runtime.beforeToolCall(e, ctx);
+  assert.equal(await gate(direct), undefined);
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'running', endedAt: undefined });
+  // The host merges returned parameters with the originals.
+  assert.deepEqual({ ...params, ...(await gate(direct)).params }, { ...params, acknowledgment: '' });
+  const compact = { toolName: 'dispatch_action', params: { id: 'openclaw:core:sessions_yield', args: params } };
+  assert.deepEqual((await gate(compact)).params, { ...compact.params, args: { ...params, acknowledgment: '' } });
+  assert.equal(await gate(direct, { ...f.context, runId: 'another' }), undefined);
+  assert.equal(await gate({ ...direct, params: { ...params, waitFor: 'message' } }), undefined);
+});
+
+test('two read-only reviews of one Slack question share one confirmed answer even when submitted concurrently', async () => {
+  const sends = [], f = fixture();
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '12.123' }; } };
+  await f.restart();
+  const ids = [];
+  for (const part of ['method', 'replication']) {
+    const prepared = await f.prepare();
+    await f.accept(prepared, { id: part, runId: 'run-' + part, childSessionKey: 'agent:main:subagent:' + part,
+      status: 'succeeded', terminalSummary: 'Independent finding ' + part });
+    const status = await f.call({ action: 'status', flow: prepared.flowId });
+    assert.match(status.reviewInstructions, /scopeRevision.*effects/);
+    ids.push(prepared.flowId);
+  }
+  const finalReply = '开源实验也算研究成果。公开的方法和复现记录能让同行检验结论。';
+  const request = { action: 'review', scopeRevision: 1, outcome: 'complete', evidence: 'Checked both findings', finalReply };
+  await assert.rejects(f.call({ ...request, flow: ids[0] }), /scopeRevision.*effects/);
+  const results = await Promise.all(ids.map(flow => f.call({ ...request, flow, effects: 'none' })));
+  assert.deepEqual(sends.map(row => row.text), [finalReply]);
+  for (const result of results) {
+    assert.equal(result.nativeStatus, 'succeeded');
+    assert.equal(result.slackReport.receipt.ts, '12.123');
+    assert.equal(result.report.runId, result.attempts[0].runId);
+  }
+  assert.equal(results.filter(result => result.slackReport.sharedWith).length, 1);
+});
+
+test('research receipts never cross questions, replace a distinct answer or turn an uncertain send into success', async () => {
+  for (const scenario of ['different question', 'different answer', 'uncertain']) {
+    const f = fixture(), sends = [];
+    f.dependencies.reportTransport = {
+      post: async args => {
+        sends.push(args);
+        if (scenario === 'uncertain') throw Error('lost response');
+        return { ts: '12.12' + sends.length };
+      }, lookup: async () => ({}),
+    };
+    await f.restart();
+    const results = [];
+    for (const part of ['a', 'b']) {
+      const prepared = await f.prepare();
+      await f.accept(prepared, { id: part, runId: 'run-' + part, childSessionKey: 'agent:main:subagent:' + part,
+        status: 'succeeded', terminalSummary: 'Finding ' + part });
+      if (scenario === 'different question' && part === 'b') {
+        f.flows.get(prepared.flowId).stateJson.source.runId = 'other-question';
+      }
+      const pending = f.call({ action: 'review', flow: prepared.flowId, scopeRevision: 1, outcome: 'complete',
+        evidence: 'Checked the results', effects: 'none',
+        finalReply: scenario === 'different answer' ? 'Result ' + part : 'Open experiments can count.' });
+      if (scenario === 'uncertain' && part === 'b') await assert.rejects(pending, /combined_answer_pending/);
+      else results.push(await pending);
+    }
+    assert.equal(sends.length, scenario === 'uncertain' ? 1 : 2);
+    assert.equal(results.some(r => r.slackReport.sharedWith), false);
+    if (scenario === 'uncertain') assert.equal(results[0].slackReport.receipt, undefined);
+  }
+});

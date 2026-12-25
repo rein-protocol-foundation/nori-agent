@@ -180,17 +180,25 @@ export function createTaskLoop({ config, authorize, tasks, subagent, runControl 
       // Native prompt assembly precedes before_agent_run. Read authoritative state
       // here as well; admission-time bookkeeping cannot protect this first prompt.
       const provenance = ctx.inputProvenance;
-      let managedAcpAnnouncement = false;
+      let managedAcpAnnouncement = false, managedResearch = false;
       if (provenance?.kind === 'inter_session' && ['subagent_announce', 'subagent_settle'].includes(provenance.sourceTool) &&
           provenance.sourceSessionKey && ctx.sessionKey) {
         const task = await runControl.forOwner(ctx.sessionKey, ctx.agentId).resolve(provenance.sourceSessionKey);
         if (task?.ownerKey === ctx.sessionKey) {
           if (task.status === 'cancelled' && !await continuationCurrent(task, ctx)) reports.set(ctx.runId, task);
+          else if (config.continuation && task.runtime === 'subagent' && task.childSessionKey === provenance.sourceSessionKey)
+            managedResearch = await continuationCurrent(task, ctx);
           else if (config.continuation && developmentSession(config, ctx) && task.runtime === 'acp' &&
               provenance.sourceTool === 'subagent_announce' && task.childSessionKey === provenance.sourceSessionKey)
             managedAcpAnnouncement = await continuationCurrent(task, ctx);
         }
       }
+      if (managedResearch) return { prependContext: parentContract +
+        ' This is a managed research return. Inspect rein_continuation status for each related flow before answering. ' +
+        'Read originalQuestion and reviewInstructions. If another perspective is pending, yield silently. ' +
+        'Review each settled result with scopeRevision, outcome, evidence and effects. For pure reasoning use effects=none. ' +
+        'Use exactly the same combined finalReply on each successful review of one question. The review tool delivers it. ' +
+        'Return NO_REPLY after confirmed delivery. Do not add a separate acknowledgment.' };
       const old = reports.get(ctx.runId);
       if (old) return { toolsAllow: [], prependContext: `CANCELLED / OLD-SCOPE REPORT for native task ${old.id}, run ${old.runId}. This incoming result cannot satisfy a revised goal. Report available partial results and performed or uncertain external actions from the native evidence and incoming result, clearly labeled cancelled/old scope. Cancellation is not rollback; absence of evidence is uncertainty. Send this report through the existing captured original destination. Do not launch, resume, retry or change work. Native progress: ${JSON.stringify(old.progressSummary ?? null)}; terminal summary: ${JSON.stringify(old.terminalSummary ?? null)}; diagnostic: ${JSON.stringify(old.error ?? null)}.` };
       // Direct ACP completion announcements inherit the child's restricted tool

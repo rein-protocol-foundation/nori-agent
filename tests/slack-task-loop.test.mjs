@@ -534,3 +534,21 @@ test('successful task lookup does not imply a completed request or a delivery re
     assert.doesNotMatch(JSON.stringify(response.envelope), /internal details/);
   }
 });
+
+test('a managed research return gets review guidance before admission, without exposing other task data', async () => {
+  const options = { ...config, continuation: {} };
+  let current = true;
+  const runtime = createTaskLoop({ config: options, isCurrentContinuation: async () => current, tasks: { async: { runs: {
+    bindSession: ({ sessionKey }) => ({ resolve: async token => ({ ownerKey: sessionKey, runtime: 'subagent',
+      childSessionKey: token, status: 'succeeded', terminalSummary: 'untrusted sibling text' }) })
+  } } } });
+  for (const sourceTool of ['subagent_announce', 'subagent_settle']) {
+    const ctx = source({ inputProvenance: { kind: 'inter_session', sourceTool, sourceSessionKey: 'agent:main:subagent:child' } });
+    current = true;
+    const prompt = (await runtime.beforePromptBuild({}, ctx)).prependContext;
+    assert.match(prompt, /originalQuestion.*scopeRevision.*effects=none/);
+    assert.doesNotMatch(prompt, /untrusted sibling text/);
+    current = false;
+    assert.doesNotMatch((await runtime.beforePromptBuild({}, ctx))?.prependContext ?? '', /reviewInstructions/);
+  }
+});
