@@ -10,6 +10,7 @@ import { createRetainedSummaries } from '../plugins/rein-acp/retained-summaries.
 import { createTaskLoop } from '../plugins/rein-acp/task-loop.mjs';
 import { sqliteFlowStoreMode, sqliteFlowBinding } from './fixtures/sqlite-flow-binding.mjs';
 import { nativeRunControlMode, nativeRunControlFixture, nativeAwareTest } from './fixtures/native-run-control.mjs';
+import { combinedToolTests } from './fixtures/combined-tools.mjs';
 
 // Identical to node:test except in native RunControl mode (see the fixture's skip list).
 const test = nativeAwareTest(nodeTest);
@@ -88,6 +89,8 @@ function fixture() {
   };
   return f;
 }
+
+combinedToolTests(test, fixture);
 
 // OpenClaw 2026.11.13 runs a human Slack message that arrives during an active run (an ACP relay turn,
 // or after steering is refused with model-fallback-changed) as a queued follow-up. Its before_agent_run
