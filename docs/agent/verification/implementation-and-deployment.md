@@ -12,6 +12,15 @@ SA-M2 / CMO · PR #543 · December 24, 2026 (PST) · Codex. Integrated the marke
 
 SA-M2 / CMO · December 24, 2026 (PST) · Codex. Separated internal reports from successful member replies and retained failure recovery. Scaffold passed. Standalone tests passed 1,711 with two skips. The combined checkout passed 338 focused checks with one skip using a temporary offline SQLite SDK. The full local run had 54 failures without the pinned upstream build. A synthetic Slack test account delivered the isolated response. Its temporary adapter misread the nested receipt and thread readback confirmed one copy. Do not resend. Next verify source-build CI, deployment and a fresh live conversation.
 
+SA-M2 / #519 follow-up · December 24, 2026 (PST) · Codex. Local only. The deadline
+checker could backfill expired Slack replies even when startup skipped the recovery
+wake. A controller-start cutoff also lost recent results during downtime. Reproduced
+and corrected this using the original 24-hour recovery window. Mixed-age fixtures
+verify one original-thread delivery and no historical post. All 42 focused checks
+passed on three configurations, plus 17 task-result tests. Broader run across
+continuation and callers includes 374 passes, 26 skips and 28 failures
+from missing OpenClaw SDK modules. Native CI and deployment remain pending.
+
 PR #542 · December 24, 2026 (PST) · Codex. Checked the rendered subject and planned post titles at review, claim and delivery. Both regression cases failed before the fix and passed afterward. Scaffold and whitespace checks passed. Native CI and live acceptance pending.
 
 CMO marketing standards · December 24, 2026 (PST) · Codex. Added owner-scoped editorial revisions without filesystem grants. Scaffold and 198 CMO checks passed, one Linux UID check skipped. Ten synthetic CLI cases initially failed with spaces in the interpreter path and passed using the same pinned Node at a space-free path. Native checks run in CI. No live writes. Verify owner delegation, receipts and fresh drafts after rollout. Retain the editorial database on rollback.
