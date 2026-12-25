@@ -1,5 +1,20 @@
 # Native task continuation
 
+## Upgrades and missed replies
+
+Restart preserves the original 24-hour recovery window after the task deadline.
+For a recent deadline missed during downtime, the Slack deadline checker returns
+available results to the original thread and records the receipt. If settlement
+is still pending it can wake the owner once to report uncertainty. Without direct
+delivery the owner keeps the existing recovery wake. Recovery never extends the
+execution budget. Beyond the window, settlement checks and authorized status reads
+remain available without originating a new timeout reply or investigation.
+
+An existing Slack report has a 24-hour automatic recovery window from creation or the
+latest explicit retry. After that, automatic lookup and posting stop. An authorized
+human can close the report or request a retry. A potentially accepted write still
+requires explicit acceptance of duplicate risk.
+
 ## Completed task scope — November 19, 2026
 
 The requested task lifecycle, indefinite server-side summaries with explicit deletion, and autonomous development acceptance are complete within the recorded scope. Owner Codex. Issues #58 and #60 are closed as completed. Production evidence covers same-owner restart recovery, reviewed continuation and bounded supplements, indefinite summary retrieval, deletion tombstones preventing resurrection after restart, and real Codex development with original-thread results and summary readback.

@@ -2245,6 +2245,142 @@ test('a clean child exit with a rejected draft cannot be reviewed as complete', 
   assert.doesNotMatch(sends[0].text, /"outcome"/);
 });
 
+test('restart returns a recent missed result once to its original Slack thread alongside stale work', async t => {
+  for (const age of [1, 86_400_000]) {
+    const f = fixture(), sends = [], wakes = [];
+    let now = 1000;
+    f.dependencies.clock = () => now;
+    f.dependencies.system = { enqueueSystemEvent: text => wakes.push(text), requestHeartbeat() {} };
+    f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '91.005' }; } };
+    await f.restart();
+    const old = await f.prepare();
+    now += 3 * 86_400_000;
+    await f.restart();
+    const recent = await f.prepare();
+    await f.accept(recent, { status: 'succeeded', terminalSummary: 'Recovered answer for the current request.' });
+    now += config.continuation.maxRuntimeMs + age;
+    await f.restart();
+    t.after(() => f.runtime.gatewayStop());
+    await f.runtime.gatewayStart({}, {});
+    await f.runtime.checkDeadlines();
+    await f.runtime.checkDeadlines();
+    const status = await f.call({ action: 'status', flow: recent.flowId });
+    assert.equal(status.attempts.length, 1);
+    assert.equal(status.delivery?.ts, '91.005');
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0].channelId, src.chatId);
+    assert.equal(sends[0].thread, origin.threadId);
+    assert.match(sends[0].text, /Recovered answer for the current request/);
+    assert.equal(f.flows.get(old.flowId).stateJson.slackReport, undefined);
+    assert.equal(wakes.length, 0);
+  }
+});
+
+test('an upgrade reconciles expired work without a recovery wake, timeout turn or Slack backfill', async t => {
+  for (const age of [86_400_001, 14 * 86_400_000]) {
+    const f = fixture(), sends = [], wakes = [];
+    let now = 1000;
+    f.dependencies.clock = () => now;
+    f.dependencies.system = { enqueueSystemEvent: text => wakes.push(text), requestHeartbeat() {} };
+    f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '91.001' }; } };
+    await f.restart();
+    const prepared = await f.prepare();
+    await f.accept(prepared, { status: 'failed', terminalSummary: 'Historic result' });
+    now += config.continuation.maxRuntimeMs + age;
+    await f.restart();
+    t.after(() => f.runtime.gatewayStop());
+    await f.runtime.gatewayStart({}, {});
+    await f.runtime.checkDeadlines();
+    const status = await f.call({ action: 'status', flow: prepared.flowId });
+    assert.equal(status.attempts.length, 1);
+    assert.equal(status.nativeStatus, 'failed');
+    assert.equal(sends.length, 0);
+    assert.equal(wakes.length, 0);
+  }
+});
+
+for (const recent of [true, false]) test(`pending cancellation after restart ${recent ? 'wakes the owner once' : 'stays silent for historical work'}`, async t => {
+  const f = fixture(), wakes = [], posts = [];
+  let now = 1000;
+  f.dependencies.clock = () => now;
+  f.dependencies.subagent.waitForRun = async () => ({ status: 'timeout' });
+  f.tasks.runs.bindSession = () => ({ cancel: async () => ({ found: true, cancelled: true }) });
+  f.dependencies.system = { enqueueSystemEvent: text => wakes.push(text), requestHeartbeat() {} };
+  f.dependencies.reportTransport = { post: async args => { posts.push(args); return { ts: '91.004' }; } };
+  await f.restart();
+  const prepared = await f.prepare();
+  await f.accept(prepared, { status: 'running', endedAt: undefined });
+  now += config.continuation.maxRuntimeMs + (recent ? 1 : 86_400_001);
+  await f.restart();
+  t.after(() => f.runtime.gatewayStop());
+  await f.runtime.gatewayStart({}, {});
+  await f.runtime.checkDeadlines();
+  await f.runtime.checkDeadlines();
+  const state = f.flows.get(prepared.flowId).stateJson;
+  assert.equal(state.phase, 'cancellation_pending');
+  assert.equal(Boolean(state.deadlineNotice), recent);
+  assert.equal(wakes.length, recent ? 1 : 0);
+  if (recent) assert.match(wakes[0], /Do not retry/);
+  assert.equal(posts.length, 0);
+});
+
+test('without direct delivery a recent deadline retains one owner recovery wake', async () => {
+  const f = fixture(), wakes = [];
+  f.dependencies.system = { enqueueSystemEvent: text => wakes.push(text), requestHeartbeat() {} };
+  await f.restart();
+  const prepared = await f.prepare();
+  f.dependencies.clock = () => prepared.deadlineAt + 1000;
+  for (let i = 0; i < 2; i++) {
+    await f.restart();
+    await f.runtime.gatewayStart({}, {});
+    await f.runtime.gatewayStop();
+  }
+  assert.equal(wakes.length, 1);
+  assert.ok(wakes[0].includes(prepared.flowId));
+});
+
+test('a scheduled Slack retry survives a short outage but needs a fresh request after the window', async t => {
+  for (const recent of [true, false]) {
+    const sends = [];
+    const { f, review } = await reviewedSlackFlow({ post: async args => {
+      sends.push(args);
+      return sends.length === 1 ? { retryAfter: 60 } : { ts: '91.006' };
+    } });
+    const waiting = await f.call(review);
+    f.dependencies.clock = () => waiting.slackReport.createdAt + (recent ? 60_001 : 86_400_001);
+    await f.restart();
+    t.after(() => f.runtime.gatewayStop());
+    await f.runtime.gatewayStart({}, {});
+    const status = await f.call({ action: 'status', flow: review.flow });
+    if (!recent) {
+      assert.equal(sends.length, 1);
+      assert.equal(status.slackReport.waitingReason, 'automatic_delivery_expired');
+      await f.call({ action: 'retry_delivery', flow: review.flow });
+    }
+    assert.equal(sends.length, 2);
+    assert.deepEqual(sends[1], sends[0]);
+  }
+});
+
+test('old uncertain Slack writes stay silent until an explicit duplicate-aware retry', async t => {
+  let posts = 0, lookups = 0;
+  const { f, review } = await reviewedSlackFlow({
+    post: async () => { if (++posts === 1) throw Error('lost ack'); return { ts: '91.002' }; },
+    lookup: async () => { lookups++; },
+  });
+  await f.call(review);
+  f.dependencies.clock = () => 14 * 86_400_000;
+  await f.restart();
+  t.after(() => f.runtime.gatewayStop());
+  await f.runtime.gatewayStart({}, {});
+  await assert.rejects(f.call({ action: 'retry_delivery', flow: review.flow }), /acceptDuplicateRisk/);
+  assert.equal(posts, 1);
+  assert.equal(lookups, 0);
+  const result = await f.call({ action: 'retry_delivery', flow: review.flow, acceptDuplicateRisk: true });
+  assert.equal(result.delivery.ts, '91.002');
+  assert.equal(posts, 2);
+});
+
 test('deadline sweeper returns work without a status request and never bypasses revoked access', async () => {
   const f = fixture(), sends = [];
   let now = 1000;
