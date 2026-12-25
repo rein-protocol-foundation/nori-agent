@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R02 / #531 · December 24, 2026 (PST) · Codex. Optional skill paging and legacy truncation markers passed synthetic checks. Native CI pending. / 可选技能分页与旧概览截断标记已通过合成验证，待原生 CI。
+
 R06 / #535 · December 24, 2026 (PST) · Codex. Read-only acceptance round tracing passed signed synthetic checks. CI pending. / 按验收轮次只读反查执行已通过合成签名测试，待 CI。
 
 A07 / #529 · December 24, 2026 (PST) · Codex. Optional REST object and array leaf selection passed synthetic and legacy checks. Native CI pending. / REST 对象和数组可按配置选择叶子字段，合成与旧版兼容验证通过，待原生 CI。

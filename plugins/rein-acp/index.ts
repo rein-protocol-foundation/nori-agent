@@ -131,6 +131,7 @@ export default definePluginEntry({
         const cron = { database: join(api.runtime.state.resolveStateDir(), 'state', 'openclaw.sqlite'),
           store: resolveCronStorePath(api.config.cron?.store), agentId: config.channel.agentId };
         const selfStatus = createSelfStatus({ config: config.selfStatus, agentId: config.channel.agentId,
+          authorizeSkillPage: runtime.authorizeSkillPage,
           developmentChannelIds: config.additionalChannelIds, cronDiagnosticsChannelId: config.cronDiagnosticsChannelId, logger: api.logger,
           sources: { listCron: () => listCronJobs(cron), inspectCron: names => inspectCronJobs(cron, names) },
           isOwner: ctx => {
