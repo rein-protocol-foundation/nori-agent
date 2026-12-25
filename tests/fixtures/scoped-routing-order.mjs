@@ -11,6 +11,16 @@ export const orders = [
 export const orderAgent = mode => 'nori-order-' + mode;
 export const orderMarker = (mode, sender) => 'CASE_' + mode.toUpperCase() + '_' + sender;
 export const orderSender = sender => sender === 'A' ? '100000000000000003' : '100000000000000005';
+// Host-added user messages may follow the channel input. After an abort the
+// transport can also combine adjacent user messages. Use the latest case tag
+// at both observation points. Only the ingress hook supplies sender identity.
+export function fixtureMarker(messages) {
+  for (const message of messages.toReversed()) {
+    if (message.role !== 'user') continue;
+    const tag = JSON.stringify(message.content ?? '').match(/CASE_[A-Z_]+/g)?.at(-1);
+    if (tag) return tag;
+  }
+}
 const trace = event => appendFileSync(process.env.REIN_SCOPED_ORDER, JSON.stringify(event) + '\n');
 export const events = path => readFileSync(path ?? process.env.REIN_SCOPED_ORDER, 'utf8')
   .split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -57,11 +67,16 @@ export function registerOrderProbe(api, production, abortRun) {
         const mode = modeOf(agentId);
         const send = provider.wrapStreamFn(ctx);
         if (!mode) return send;
+        trace({ stage: 'wrapped', agentId });
         return async (model, context, options) => {
-          const { sessionId, signal } = options;
-          const user = context.messages.findLast(message => message.role === 'user');
-          const sender = ['B', 'A'].find(id => JSON.stringify(user?.content ?? '').includes(orderMarker(mode, id)));
-          if (!sender || !sessionId || !signal) throw new Error('missing_native_order_context');
+          const { sessionId, signal } = options ?? {};
+          const tag = fixtureMarker(context.messages);
+          const sender = ['A', 'B'].find(id => tag === orderMarker(mode, id));
+          if (!sender || !sessionId || !signal) {
+            trace({ stage: 'missing-context', agentId, hasMarker: Boolean(sender),
+              hasSession: Boolean(sessionId), hasSignal: Boolean(signal) });
+            throw new Error('missing_native_order_context');
+          }
           const record = stage => trace({ stage, agentId, sessionId, sender, aborted: signal.aborted });
           record('entered');
           if (sender === 'A' && mode !== 'normal') {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { usageIdentity } from '../plugins/rein-router/usage-limits.mjs';
-import { orderAgent, orderMarker, orders, orderSender, events } from '../tests/fixtures/scoped-routing-order.mjs';
+import { orderAgent, orderMarker, orders, orderSender, events, fixtureMarker } from '../tests/fixtures/scoped-routing-order.mjs';
 import { createServer } from 'node:http';
 import { createServer as socketServer } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,11 +20,10 @@ const temp = mkdtempSync(join(tmpdir(), 'nori-scoped-routing-'));
 const requests = [], children = [];
 let nativeOutput = '';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const marker = body => JSON.stringify(body.messages?.findLast(message => message.role === 'user' && /CASE_[A-Z_]+/.test(JSON.stringify(message.content)))).match(/CASE_[A-Z_]+/)?.[0];
 const server = createServer(async (req, res) => {
   if (req.method === 'GET') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ data: ['openai', 'claude', 'google', 'bailian', 'payg'].map(id => ({ id })) })); return; }
   let text = ''; for await (const chunk of req) text += chunk;
-  const body = JSON.parse(text), name = marker(body);
+  const body = JSON.parse(text), name = fixtureMarker(body.messages);
   requests.push({ model: body.model, marker: name, maxTokens: body.max_tokens ?? body.max_completion_tokens });
   if ((name === 'CASE_COMMUNITY_FAILURE' && body.model.startsWith('claude')) || name === 'CASE_COMMUNITY_EMPTY') {
     res.writeHead(503, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: '503 synthetic upstream unavailable' } })); return;
@@ -150,7 +149,7 @@ try {
   const report = JSON.parse(readFileSync(evidence));
   const contexts = readFileSync(join(temp, 'contexts.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const order = events(orderPath);
-  assert.deepEqual(report.failures, [], JSON.stringify({ report, order, output: nativeOutput.slice(-16000) }));
+  assert.deepEqual(report.failures, [], JSON.stringify({ output: nativeOutput.slice(-6000), report, order }));
   for (const expected of ['CASE_SLACK', 'CASE_COMMUNITY_OVERRIDE', 'CASE_COMMUNITY_PLATFORM', 'CASE_COMMUNITY_FAILURE'])
     assert.ok(report.sent.some(reply => reply.marker === expected && reply.text.includes(`OK ${expected}`)), JSON.stringify({ expected, report, requests, output: nativeOutput.slice(-5000) }));
   const calls = name => requests.filter(request => request.marker === name).map(request => request.model);
@@ -159,7 +158,7 @@ try {
     for (const [mode, channel] of orders) {
       const agentId = orderAgent(mode);
       const rows = order.filter(row => row.agentId === agentId);
-      const sequence = rows.map(row => row.sender + ':' + row.stage);
+      const sequence = rows.map(row => row.sender ? row.sender + ':' + row.stage : row.stage);
       console.log(mode, sequence.join(' -> '));
       const before = (left, right) => assert.ok(sequence.includes(left) && sequence.indexOf(left) < sequence.indexOf(right),
         `${mode}: expected ${left} before ${right}`);
