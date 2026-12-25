@@ -279,10 +279,20 @@ export function detectMaterialChanges(previousFields, patch) {
   return changed;
 }
 
+const validAttendanceLimit = limit => limit == null || (Number.isSafeInteger(limit) && limit >= 0);
+
+function policyException(reason, message) {
+  return { path: 'needs_exception', reason, blockers: [{ code: reason, message }] };
+}
+
+function invalidProposalField(reason, path, message) {
+  return { path: 'needs_information', reason, blockers: [{ code: reason, path, message }] };
+}
+
 // R07/R08 routing. A funding request always goes to Board selection in phase one; a zero-budget
 // proposal is only fast-tracked when an authorized policy says so and every listed condition
 // holds. Without that policy the answer is "needs a designated handler", never "approved".
-export function routeProcessingPath({ fields, completeness, schedule, policy = null }) {
+export function routeProcessingPath({ fields, completeness, schedule, policy = null, at = null }) {
   if (!completeness.complete) {
     return { path: 'needs_information', reason: 'essential_information_incomplete', blockers: completeness.problems };
   }
@@ -320,6 +330,12 @@ export function routeProcessingPath({ fields, completeness, schedule, policy = n
       ],
     };
   }
+  // Compare the trusted assessment instant, never the event date or the host wall clock.
+  const assessedAt = typeof at === 'string' ? Date.parse(at) : NaN;
+  const effectiveAt = typeof policy.effectiveAt === 'string' ? Date.parse(policy.effectiveAt) : NaN;
+  if (!Number.isFinite(assessedAt) || !Number.isFinite(effectiveAt) || assessedAt < effectiveAt) {
+    return policyException('zero_budget_policy_not_effective', 'The policy must be in effect at assessment time');
+  }
   if (!Array.isArray(policy.allowedEventTypes) || !policy.allowedEventTypes.includes(fields.eventType)) {
     return {
       path: 'needs_exception',
@@ -349,10 +365,21 @@ export function routeProcessingPath({ fields, completeness, schedule, policy = n
       ],
     };
   }
-  if (
-    Number.isFinite(policy.maxExpectedAttendance) &&
-    getPath(fields, 'capacity.expectedAttendance') > policy.maxExpectedAttendance
-  ) {
+  // Recheck stored policies too, including those recorded before registration validated the limit.
+  const limit = policy.maxExpectedAttendance;
+  if (!validAttendanceLimit(limit)) {
+    return policyException('invalid_attendance_limit', 'The authorized attendance limit cannot be verified');
+  }
+  // Direct and persisted drafts may not have passed the proposal tool's input schema.
+  const attendance = getPath(fields, 'capacity.expectedAttendance');
+  if (!Number.isSafeInteger(attendance) || attendance < 0 || attendance > 100000) {
+    return invalidProposalField(
+      'invalid_expected_attendance',
+      'capacity.expectedAttendance',
+      'Expected attendance must be a whole number from 0 to 100000',
+    );
+  }
+  if (limit != null && attendance > limit) {
     return {
       path: 'needs_exception',
       reason: 'scale_exceeds_authorized_limit',
@@ -364,7 +391,18 @@ export function routeProcessingPath({ fields, completeness, schedule, policy = n
       ],
     };
   }
-  const unresolved = (Array.isArray(fields.exceptions) ? fields.exceptions : []).filter(Boolean);
+  const { exceptions: unresolved = [] } = fields;
+  if (
+    !Array.isArray(unresolved) ||
+    unresolved.length > 50 ||
+    [...unresolved].some(code => typeof code !== 'string' || !code.trim() || [...code].length > 200)
+  ) {
+    return invalidProposalField(
+      'invalid_exceptions',
+      'exceptions',
+      'Provide up to 50 nonblank exception codes of at most 200 characters each',
+    );
+  }
   if (unresolved.length) {
     return {
       path: 'needs_exception',
@@ -544,6 +582,9 @@ export function createProposalCore(state = createState()) {
     requireText(policyVersion, 'policyVersion');
     requireText(authorizedBy, 'authorizedBy');
     requireTimestamp(effectiveAt, 'effectiveAt');
+    if (!validAttendanceLimit(maxExpectedAttendance)) {
+      throw new Error('maxExpectedAttendance must be a nonnegative integer or null');
+    }
     if (!Array.isArray(allowedEventTypes) || allowedEventTypes.length === 0) {
       throw new Error('allowedEventTypes must list the authorized routine event types');
     }
@@ -814,6 +855,7 @@ export function createProposalCore(state = createState()) {
       const completeness = checkCompleteness(proposal.fields);
       const schedule = validateSchedule(proposal.fields, { now: at });
       const route = routeProcessingPath({
+        at,
         fields: proposal.fields,
         completeness,
         schedule,
