@@ -23,11 +23,13 @@ const peerUrl = 'https://github.com/' + policy.repository + '/issues/42';
 const pageInfo = { hasNextPage: false };
 const team = { id: policy.teamId, key: policy.teamKey };
 const project = { id: policy.projectId, teams: { nodes: [team] } };
-function fixture(t) {
+function fixture(t, teamKey = policy.teamKey) {
+  const settings = { ...raw, assignmentIntake: { ...policy, teamKey } };
+  const scopedTeam = { ...team, key: teamKey };
   const stateDir = mkdtempSync(join(tmpdir(), 'intake-'));
   t.after(() => rmSync(stateDir, { force: true, recursive: true }));
   const host = { plugins: { entries: {
-    'rein-acp': { enabled: true, config: structuredClone(raw) },
+    'rein-acp': { enabled: true, config: structuredClone(settings) },
     'rein-router': { enabled: true, config: { enabled: true, decision: { allowPaidJev: true } } },
   } } };
   const f = { host, issues: [], posts: [], order: [], replies: [], member: true, trusted: true, reviews: 0 };
@@ -51,7 +53,7 @@ function fixture(t) {
     const response = value => ({ ok: true, json: async () => query ? { data: value } : value });
     if (query) {
       assert.equal(url, 'https://api.linear.app/graphql');
-      if (op === 'AssignmentScope') return response({ viewer: { id: f.wrongActor ? uuid(9) : policy.linearActorId }, team, project });
+      if (op === 'AssignmentScope') return response({ viewer: { id: f.wrongActor ? uuid(9) : policy.linearActorId }, team: scopedTeam, project });
       if (op === 'AssignmentCandidates') {
         f.onLookup?.();
         return response({ project: { id: project.id, issues: { nodes: f.issues, pageInfo: f.incomplete ? {} : pageInfo } } });
@@ -83,7 +85,7 @@ function fixture(t) {
     throw Error('unexpected request');
   }
   f.run = async ({ dispatch = {}, args = draft, eventId = id, written = eventId, thread = eventId, delivery = thread } = {}) => {
-    const config = validateAcpConfig(raw);
+    const config = validateAcpConfig(settings);
     const clock = () => Number(id) * 1000 + 5000;
     const intake = createAssignmentIntake({ config, stateDir, liveConfig: () => host, decisions, clock,
       env: { NORI_LINEAR_KEY: 'synthetic', NORI_GITHUB_READ: 'synthetic' }, fetchImpl });
@@ -104,6 +106,7 @@ function fixture(t) {
     const prompt = (await runtime.beforePromptBuild({}, src)).prependContext;
     if (!Object.keys(dispatch).length && written === id && eventId === id) assert.match(prompt, /register_assignment/);
     if (args.action === 'resolve_assignment' && prompt?.includes('register_assignment')) assert.match(prompt, /resolve_assignment/);
+    f.prompt = prompt;
     const admitted = await runtime.beforeAgentRun({}, src);
     if (admitted) return admitted;
     const tool = runtime.toolFactory.create({ agentId: 'main', sessionKey, requesterSenderId: actor, assertInvocationCurrent() {},
@@ -501,4 +504,27 @@ test('unapproved issue text stays out of decisions and choices, with explicit lo
   assert.equal(explicit.status, 'resolved');
   assert.doesNotMatch(JSON.stringify([result, explicit]), /private material/);
   assert.equal(f.posts.length, 1);
+});
+
+test('short Slack replies resolve the original thread but cannot register a draft', async t => {
+  const f = fixture(t);
+  await f.run();
+  for (const [text, event] of [['继续', second], ['继续吧', third]]) {
+    assert.equal((await f.lookup(text, event, id)).identifier, 'DEM-7');
+    assert.match(f.prompt, /resolve_assignment/);
+    assert.doesNotMatch(f.prompt, /register_assignment/);
+    assert.equal((await f.lookup(text, event, id, { args: draft })).status, 'unavailable');
+  }
+  assert.equal((await f.lookup('   ')).block, true);
+  assert.equal((await f.lookup('/go')).block, true);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.reviews, 1);
+});
+
+test('a three-character Linear identifier can select a scoped ticket', async t => {
+  const f = fixture(t, 'A');
+  f.issues.push({ ...similar({ team: { ...team, key: 'A' }, project, state: { type: 'started' },
+    createdAt: '2026-05-27T10:00:00Z' }), identifier: 'A-1', url: 'https://linear.app/demo/issue/A-1/second' });
+  assert.equal((await f.lookup('A-1')).identifier, 'A-1');
+  assert.equal(f.posts.length, 0);
 });

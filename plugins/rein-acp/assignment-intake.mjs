@@ -195,12 +195,13 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
           (ctx.InputProvenance && ctx.InputProvenance.kind !== 'external_user') ||
           (ctx.InboundEventKind && ctx.InboundEventKind !== 'user_request') || ctx.CommandSource === 'native' ||
           (ctx.CommandTurn && ctx.CommandTurn.kind !== 'normal') ||
-          !valid(ctx.CommandBody, /^(?!\s*\/).{4,1200}$/su) || safety.detected(ctx.CommandBody, 'assignment')) return;
+          !valid(ctx.CommandBody, /^(?!\s*\/)(?=.*\S).{1,1200}$/su) || safety.detected(ctx.CommandBody, 'assignment')) return;
       const { rest, reference, multiple } = assignmentReference(ctx.CommandBody, p);
       if (multiple || privateText.test(rest)) return;
       for (const [k, value] of events) if (!fresh(value.id, clock())) events.delete(k);
       for (const [session, k] of writes) if (!events.has(k)) writes.delete(session);
-      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody, reference });
+      const lookupOnly = Boolean(reference) || !/^.{4}/su.test(ctx.CommandBody.trim());
+      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody, reference, lookupOnly });
     },
     written(event, ctx) {
       const session = ctx?.sessionKey ?? event?.sessionKey;
@@ -217,7 +218,11 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
       if (record && eligible(ctx) && record.sender === ctx.senderId && fresh(record.id, clock())) return record;
     },
     prompt(ctx) {
-      if (eligible(ctx) && events.get(writes.get(ctx.sessionKey))?.sender === ctx.senderId) return 'For ticket links, Linear IDs, choices, continuations, rephrased requests or follow-ups on closed work, first call rein_task action=resolve_assignment with no other arguments. Use the current message only. Ask for one listed ID if ambiguous. Never create or reopen on a follow-up. For a clear new publicly shareable assignment needing follow-up, even without a ticket request, first call rein_task action=register_assignment. Draft a concise goal, observable criteria, nextStep and any constraints from this message only. Use plain text, each field 2-120 characters. Use only these approved public words: ' +
+      const record = events.get(writes.get(ctx.sessionKey));
+      if (!eligible(ctx) || !record || record.sender !== ctx.senderId) return;
+      const lookup = 'For ticket links, Linear IDs, choices, continuations, rephrased requests or follow-ups on closed work, first call rein_task action=resolve_assignment with no other arguments. Use the current message only. Ask for one listed ID if ambiguous. Never create or reopen on a follow-up.';
+      if (record.lookupOnly) return lookup;
+      return lookup + ' For a clear new publicly shareable assignment needing follow-up, even without a ticket request, first call rein_task action=register_assignment. Draft a concise goal, observable criteria, nextStep and any constraints from this message only. Use plain text, each field 2-120 characters. Use only these approved public words: ' +
         p.publicTerms.join(' ') + '. Never register private material, discussions, questions or follow-ups. If unclear ask. Report the returned Linear URL in this thread if delivery is unconfirmed. Only paired proves sync. Never create a fallback issue. Registration does not authorize execution.';
     },
     async execute({ record, source, args, current, assertCurrent, notify, delivery, abort }) {
@@ -239,7 +244,7 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
         const draft = { goal, criteria, nextStep, ...(constraints !== undefined ? { constraints } : {}) };
         if (lookup) {
           if (Object.keys(args).length !== 1) denied();
-        } else if (args.action !== 'register_assignment' || record.reference ||
+        } else if (args.action !== 'register_assignment' || record.lookupOnly ||
             Object.keys(args).some(k => k !== 'action' && !Object.hasOwn(draft, k)) ||
             !Object.values(draft).every(approved) || safety.detected(draft, 'assignment')) denied();
         await current();

@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+SA2.1 / #213 · December 25, 2026 (PST) · Codex. 27 synthetic intake tests now include short thread replies and a three-character Linear ID. Live scenario 3 pending. / 合成登记测试增至 27 项，覆盖线程短回复和三字符 Linear 编号。场景 3 待真实验收。
+
 SA2.1 / #213 · December 25, 2026 (PST) · Codex. Scenario 3 remains open. 25 synthetic intake tests include Slack redelivery, original threads, both tracker links, paraphrases, conflicting candidates, explicit selection, closed results, audience changes and concurrent drafts. Jev and tracker responses were simulated. With separate authorization use fresh Slack cases and verify actual pair counts, clarification and only the selected issue receiving an authorized update. Keep event and account evidence private.
 
 SA2.1 / #213 · 2026-12-25（PST）· Codex。场景 3 未关闭。25 项合成登记测试覆盖重投、原线程、双端链接、改写、歧义选单、已关闭结果、受众变化与并发草稿。Jev 与工单响应均为模拟。另获授权后用全新 Slack 案例核实实际双端数量、澄清回复及仅对选定工单的获准更新。事件和账号证据仅留私有位置。

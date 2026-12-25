@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+SA2.1 / #213 · December 25, 2026 (PST) · Codex. Reproduced a blocked short Slack follow-up, then allowed lookup only for short messages and references. 679 passed, 27 backend or CLI skips. Native CI and live acceptance pending.
+
 SA2.1 / #213 · December 25, 2026 (PST) · Codex. Added read-only tracker resolution to optional assignment intake. Disable by removing assignmentIntake and preserve intents.sqlite. A concurrent paraphrase initially created a duplicate in the fixture. The transaction now checks the latest creation against the scan. Fixed a missing fixture state and local SDK imports. Node 24.16.0, offline OpenClaw 2026.11.13 and REIN_TEST_SQLITE_SDK passed 677 tests across intake, task loop, tracking, continuation, dispatch, stop, FlowStore, native control and notices. 27 backend or CLI skips. Scaffold and diff checks passed. Native source verification awaits CI. No live tests or manual deployment. Next step is authorized scenario 3.
 
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. Merged main at 73cf8950. Preserved #174 notices and named Nori in the new Linear thread receipt. The initial chat notice test lacked TypeBox. After providing the pinned 1.3.30 locally, the expanded synthetic suite passed 706 tests with 27 backend or CLI skips. CI and live acceptance pending.
