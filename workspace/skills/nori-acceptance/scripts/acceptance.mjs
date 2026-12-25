@@ -8,7 +8,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 const VERSION = 1;
 const JSON_LIMIT = 4 * 1024 * 1024;
@@ -378,6 +378,10 @@ function priorFeedback(directory, plan, report) {
   return feedback;
 }
 
+export function feedbackDigest(feedback) {
+  return feedback === null ? null : digest(jsonBytes(feedback));
+}
+
 function rerun(directory, plan, round, affected, change) {
   requireFact(round === latestRound(directory), 'Base a rerun on the latest prepared round.');
   const report = roundPacket(directory, round);
@@ -391,7 +395,7 @@ function rerun(directory, plan, round, affected, change) {
     fromRound: round,
     fromDigest: sha256,
     change: nonempty(change, 'fix or change reference'),
-    feedbackDigest: feedback === null ? null : digest(jsonBytes(feedback)),
+    feedbackDigest: feedbackDigest(feedback),
     affected: packet.items.map(item => item.id).filter(id => rerunItems.includes(id)),
   };
   publish(join(directory, `round-${prepared.round}-plan.json`), jsonBytes(prepared));
@@ -556,11 +560,19 @@ function show(directory, plan, round, format) {
   return lines.join('\n') + '\n';
 }
 
-export function readAcceptanceReport({ store, reportId, round }) {
+export function readAcceptanceReport({ store, reportId, round, requireLatest = false }) {
   const directory = reportDirectory(storeDirectory(store), reportId);
   const plan = readJson(join(directory, 'plan.json'));
   requireFact(plan.reportId === reportId && plan.identity.executor.uid === uid(), 'Report owner mismatch.');
-  return JSON.parse(show(directory, plan, roundNumber(round), 'json'));
+  if (requireLatest) requireFact(round === latestRound(directory), 'A newer round has been prepared.');
+  const report = JSON.parse(show(directory, plan, roundNumber(round), 'json'));
+  if (report.sha256) {
+    const { items, ...metadata } = plan;
+    requireFact(Object.entries(metadata).every(([key, value]) => isDeepStrictEqual(value, report[key])) &&
+      isDeepStrictEqual(reviewerAssignment(report), reviewerAssignment(plan)), 'Report metadata differs from its plan.');
+    if (report.feedback) feedbackFields(report, report.feedback.decision, report.feedback);
+  }
+  return report;
 }
 
 const help = `Nori Acceptance

@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readAcceptanceReport, storeDirectory } from '../workspace/skills/nori-acceptance/scripts/acceptance.mjs';
+import { feedbackDigest, readAcceptanceReport, storeDirectory } from '../workspace/skills/nori-acceptance/scripts/acceptance.mjs';
 import { readTrackingConfig } from './task-tracking.mjs';
 
 const upstream = fileURLToPath(new URL('../vendor/openclaw/openclaw.mjs', import.meta.url));
@@ -323,6 +323,66 @@ export function taskLinks({ config, taskId, command, nativeTaskId, reportId, rou
       checkBinding(db, context, true);
       checkAuthority();
       return saveReport(db, context, report, nativeTaskId ?? null);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// A comment claim binds an opaque Linear comment to a private round, never to chat text.
+export function reviewEvidence({ config, taskId, reportId, round, stage, body, claim = false, checkAuthority }) {
+  const context = authority(config, taskId);
+  requireLink(Number.isSafeInteger(round) && round > 0 && round <= 10, 'review_round_invalid');
+  const db = openDatabase(context.options.stateDir, !claim);
+  try {
+    requireLink(checkBinding(db, context), 'round_not_visible');
+    const rows = db.prepare(`SELECT a.*, r.owner, r.requester, r.statusAtLink FROM acceptanceRound a
+      JOIN nativeRun r ON r.taskId=a.taskId AND r.nativeTaskId=a.nativeTaskId AND r.profile=?
+      WHERE a.taskId=? AND a.reportId=? ORDER BY a.round LIMIT 11`).all(context.profile, taskId, reportId);
+    requireLink(rows.length === round && rows.every((row, i) => row.round === i + 1 &&
+      withinScope(row, context) && row.statusAtLink === 'completed') &&
+      new Set(rows.map(r => r.nativeTaskId)).size === round, 'review_runs_required');
+    const steps = [];
+    let prior;
+    for (const row of rows) {
+      const packet = readAcceptanceReport({ store: context.options.acceptanceStore, reportId,
+        round: row.round, requireLatest: row.round === round });
+      requireLink(packet.sha256 === row.digest && packet.reportId === reportId && packet.round === row.round &&
+        packet.executionStatus === 'passed', 'review_packet_invalid');
+      if (prior) {
+        requireLink(packet.fromRound === prior.round && packet.fromDigest === prior.sha256 &&
+          packet.feedbackDigest === feedbackDigest(prior.feedback) && packet.change?.trim() &&
+          prior.feedback.affected.every(id => packet.affected.includes(id) &&
+            packet.items.some(item => item.id === id && item.evaluatedRound === row.round && item.verdict === 'pass')),
+        'review_retest_invalid');
+      }
+      requireLink(packet.reviewStatus === (row.round === round ? stage : 'returned'), 'review_stage_changed');
+      steps.push({ round: row.round, stage: 'awaiting_review', digest: packet.sha256 });
+      if (packet.feedback) steps.push({ round: row.round, stage: packet.reviewStatus, digest: hash(packet.feedback) });
+      prior = packet;
+    }
+    const read = () => {
+      const records = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewComment'").get()
+        ? db.prepare('SELECT * FROM reviewComment WHERE taskId=? ORDER BY step').all(taskId) : [];
+      requireLink(records.length >= steps.length - 1 && records.length <= steps.length &&
+        records.every((r, i) => r.step === i && r.reportId === reportId && r.evidence === hash(steps[i])),
+      'review_history_conflict');
+      const current = records.length === steps.length;
+      if (current) requireLink(records.at(-1).bodyHash === hash(body), 'review_summary_changed');
+      return { records, current };
+    };
+    checkAuthority();
+    if (!claim) return read();
+    return transact(db, () => {
+      const { current } = read();
+      requireLink(!current, 'review_already_claimed');
+      db.exec(`CREATE TABLE IF NOT EXISTS reviewComment (
+        taskId TEXT, step INTEGER, reportId TEXT, evidence TEXT, comment TEXT UNIQUE, bodyHash TEXT,
+        PRIMARY KEY(taskId, step)) STRICT`);
+      const id = randomUUID();
+      db.prepare('INSERT INTO reviewComment VALUES (?,?,?,?,?,?)')
+        .run(taskId, steps.length - 1, reportId, hash(steps.at(-1)), id, hash(body));
+      return id;
     });
   } finally {
     db.close();

@@ -73,3 +73,5 @@ Leave `assignmentIntake.progressComments` off unless the operator approves publi
 One blocker and one response per new source are supported. Incomplete comment history (more than 100), edits to the blocker, changed task identity, conflicting snapshots or uncertain writes require manual reconciliation. Appends preserve human edits even if they race the final check. Stop on conflict and inspect both facts. Disable the flag without deleting the ledger or comments.
 
 每张新源单支持一次阻塞及一次补充。评论超过一百条、原阻塞被编辑、任务身份变化、快照冲突或写入不确定时须人工核对。只追加评论，即使最后一次检查与人工修改并发也会保留人工内容。发生冲突时停止并核对双方事实。停用开关时保留私有库和评论。
+
+For a fresh review, confirm the resolved pair and follow the [private review and retest procedure](task-links.md). A Slack reply alone cannot authorize sign-off. / 新送审时核对原单双端编号，按[私有验收与复测流程](task-links.md)操作。仅凭 Slack 回复不能签核。
