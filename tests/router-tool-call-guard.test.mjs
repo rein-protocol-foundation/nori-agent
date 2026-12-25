@@ -455,3 +455,41 @@ for (const [dispatcher, nested] of [['tool_call', 'tool_search_code'], ['dispatc
     assert.ok(await code.r.beforeToolCall({ toolName: 'exec', params: {}, toolCallId: `${nested}:x:exec:3` }, ctx()));
   });
 }
+
+test('auxiliary completions respect native agent eligibility without acquiring privileged routes', async () => {
+  const routes = [route('general'), route('other'), { ...route('plan'), billingMode: 'coding-plan' },
+    { ...route('dev'), access: 'development-complex-coding' }, { ...route('admin'), access: 'admin-complex-coding' }];
+  const calls = [];
+  const wrap = (policy, agentId) => makeRouter(config({ routes, ...policy })).wrapStreamFn({
+    agentId, simpleCompletion: true, streamFn: m => {
+      calls.push(m.id);
+      return streamOf([], assistant([]));
+    },
+  });
+  const request = (send, id) => send({ ...model, id }, {}, { sessionId: 's1' });
+  const policy = { nativeAgentRoutes: { main: ['general', 'dev'], worker: [] } };
+  const main = wrap(policy, 'main');
+  for (const id of ['dev', 'admin'])
+    assert.throws(() => request(main, id), /rein_router_admin_complex_coding_required/);
+  for (const [send, id] of [[main, 'other'], [wrap(policy, 'worker'), 'general'],
+    [wrap(policy, undefined), 'general'], [wrap({}, 'main'), 'plan']])
+    assert.throws(() => request(send, id), /rein_router_native_route_disallowed/);
+  await drain(request(main, 'general'));
+  await drain(request(wrap(policy, 'unlisted'), 'other'));
+  await drain(request(wrap({}, undefined), 'general'));
+  await drain(request(wrap({ nativeAgentRoutes: {} }, 'main'), 'other'));
+  assert.deepEqual(calls, ['fixture/general:medium', 'fixture/other:medium', 'fixture/general:medium', 'fixture/other:medium']);
+});
+
+test('permitted summary usage neither spends nor restores the foreground prompt allowance', async () => {
+  const h = harness(config({ nativeAgentRoutes: { main: ['general'] },
+    runBudget: { maxPromptTokens: 10000, finalModelCalls: 0 } }));
+  const summary = h.r.wrapStreamFn({ agentId: 'main', simpleCompletion: true,
+    streamFn: () => streamOf([], assistant([], { input: 10000 })) });
+  for (const phase of ['before exhaustion', 'after exhaustion']) {
+    const { final } = await drain(summary(model, {}, { sessionId: 's1' }));
+    assert.equal(final.usage.input, 10000);
+    await h.callModel();
+    assert.equal(h.modelCalls(), 1, phase);
+  }
+});
