@@ -1,5 +1,7 @@
 # Nori-Agent 开发、验证与部署记录
 
+Refs #359 · 2026-12-25 PST · Codex · [部分验收](acceptance-evidence.md#task-control-denial)。初次导入缺回复展示和 Querit 的工作区链接。补齐本地包链接后，Node 26.13.1 按英文记录命令运行，15 项合成测试全部通过。未修改运行逻辑或进行线上测试。待负责人决定插件信任策略，如要求独立来源证明，还需确认 SDK 支持。
+
 M5 AC16–20 · #159 · 2026-12-25 PST · Codex · [分段验证，试点待验收](acceptance-evidence.md#governance-recovery-rehearsal)。初次缺 TypeBox 和后端工作区链接，改用缓存的 TypeBox 1.3.30 压缩包和本地链接。Node 26.13.1 按英文记录命令运行 208 项全部通过，脚手架和差异检查通过。Node 未发现 node_modules 下的历史测试，改在独立目录运行 65d1dfe3 的活动、治理存储、发件箱与监督测试，82 项全部通过。另行探查发现旧实验材料读取缺授权校验、逾期核对不完整、第二笔部分付款失败。未操作真实服务或手动部署。回滚仅需撤销测试和记录。待 #153–158 解决并明确授权后再开展两项全新试点。
 
 #153 · AC01–07 · 2026-12-25 PST · Codex。[暂不放行](acceptance-evidence.md#slack-identity-and-proposal-decisions)。新工作区缺 TypeBox 和 pnpm，改用本地 TypeBox 1.3.30 和缓存的 OpenClaw 2026.11.13。补齐模拟票种读取并把验证时间设在过期之前，按英文记录命令用 Node 26.13.1 跑过 440 项测试，临时 PostgreSQL 两种模式、脚手架与差异检查通过。独立的内部 Slack 入口探查复现金额和币种缺失、轮次读取失败。须先对齐接口再获授权实测。仅需撤销测试和记录即可回滚，未改运行逻辑或手动部署。

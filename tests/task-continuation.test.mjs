@@ -92,6 +92,30 @@ function fixture() {
 
 combinedToolTests(test, fixture);
 
+for (const reason of ['missing sender', 'membership unavailable after admission']) {
+  test(`continuation begin is denied: ${reason}`, async t => {
+    const f = fixture();
+    const begin = { action: 'begin', goal: 'Compare tools', criteria: 'Three sources', runtime: 'subagent' };
+    const create = t.mock.method(f.tasks.async.managedFlows.bindSession(), 'createManaged');
+    if (reason === 'missing sender') {
+      delete f.context.senderId;
+      delete f.context.requesterSenderId;
+      await f.restart();
+      const gate = await f.runtime.beforeToolCall({ toolName: 'rein_continuation', params: begin },
+        { ...f.context, toolCallId: 'begin' });
+      assert.equal(gate.block, true);
+    } else {
+      await f.restart();
+      // The Slack authorizer returns false on a lookup error. Lose confirmation after admission.
+      f.setMember(false);
+      await assert.rejects(f.call(begin), /rein_continuation_authority_unavailable/);
+    }
+    assert.equal(create.mock.callCount(), 0);
+    assert.equal(f.flows.size, 0);
+    assert.equal(f.native.size, 0);
+  });
+}
+
 // OpenClaw 2026.11.13 runs a human Slack message that arrives during an active run (an ACP relay turn,
 // or after steering is refused with model-fallback-changed) as a queued follow-up. Its before_agent_run
 // ctx keeps trigger "user", no provenance and the sender, but reports the lowercased session-key peer as
