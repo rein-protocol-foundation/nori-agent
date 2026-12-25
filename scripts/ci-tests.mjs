@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 // These suites import the pinned SDK (sometimes through a plugin), read upstream
 // sources, or use its SQLite extension. Editing one always selects the full test run.
 const sdkTests = new Set([
-  'agent-profiles', 'bailian-subscription-probe', 'chat-notices', 'community-gateway-config',
+  'activity-rehearsal', 'agent-profiles', 'bailian-subscription-probe', 'chat-notices', 'community-gateway-config',
   'community-state-migration', 'discord-router-selection', 'flow-store-sqlite', 'lark-development',
   'magpie-gateway-env', 'magpie-key', 'managed-magpie', 'native-reply-markdown', 'plugin',
   'poll-reply-guard', 'proposal-collect-reply-guard', 'rein-acp-flow-store-selection',
