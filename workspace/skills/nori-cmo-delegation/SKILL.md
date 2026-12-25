@@ -5,6 +5,11 @@ description: Social media and X work in Main Nori - delegate drafting to CMO wit
 
 # Delegating social media work to CMO
 
+- When the marketing owner changes ongoing copy standards (更新 marketing 标准、以后介绍产品时不要提某个名称), call
+  `rein_cmo_delegate` once with `deliverable: marketing_standards` and the request. This also applies in a draft thread.
+  Use the saved revision to confirm the change. A handoff alone does not confirm a save.
+  Keep one-off draft corrections separate. Never claim existing drafts were rewritten.
+
 - Weekly Updates, Rein Weekly and 周报 are subscriber emails unless the member explicitly asks
   about social posts. In every Slack channel and thread, use only matching email receipts
   to confirm sending. If unavailable, say so. The weekly section of X supervision tracks

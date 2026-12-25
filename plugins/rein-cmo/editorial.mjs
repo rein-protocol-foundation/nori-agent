@@ -1,3 +1,4 @@
+import { checkCopy, publicCopy, violatesStandards } from './marketing-standards.mjs';
 import { readImage, saveImage } from './images.mjs';
 import { draftCopy } from './draft-copy.mjs';
 import { draftCredits } from './attribution.mjs';
@@ -115,6 +116,7 @@ export function publicationEligibility(db, draft, at, { requireApproval = true }
   if (draft.expiresAt <= at) return 'expired';
   const lead = draft.parentPostId ? getLead(db, draft.accountId, draft.parentPostId) : null;
   if (draft.sensitive || lead?.sensitive) return 'sensitive_review';
+  if (violatesStandards(db, publicCopy(draft))) return 'marketing_revision_required';
   if (lead && (lead.status !== 'ready' || lead.projectUrl !== draft.sourceUrl)) return 'lead_not_ready';
   if (lead && (lead.accountId !== settings(db).accountId || lead.authorId === lead.accountId)) return 'lead_not_ready';
   if (draft.kind === 'manual_reply') {
@@ -172,6 +174,7 @@ export function createDraft(db, args, actor, at, origin) {
   const accountId = kind === 'trend_reply' ? digitalId(args.accountId, 'accountId') : null;
   const parentPostId = kind === 'trend_reply' ? digitalId(args.parentPostId, 'parentPostId') : null;
   const edition = { ...editFields(args, null, at), ...(origin ? { origin } : {}) };
+  checkCopy(db, publicCopy(edition));
   if (parentPostId) getLead(db, accountId, parentPostId);
   const id = randomUUID();
   db.prepare('INSERT INTO drafts VALUES (?,?,?,?,1,NULL,?)').run(id, kind, accountId, parentPostId, at);
@@ -195,6 +198,7 @@ export function editDraft(db, args, actor, at, correction = false, origin, revie
   requireValue(state !== 'published' && state !== 'reconcile_pending', 'publication_locked');
   const reason = text(args.reason, 'reason');
   const edition = { ...editFields(args, draft, at), ...(origin ? { origin } : {}) };
+  checkCopy(db, publicCopy(edition));
   requireValue(correction || !draft.sensitive || edition.sensitive, 'sensitive_review');
   const version = draft.version + 1;
   if (reviewedParent) edition.reviewedParent = reviewedParent;

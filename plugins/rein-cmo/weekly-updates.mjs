@@ -1,3 +1,4 @@
+import { checkCopy } from './marketing-standards.mjs';
 import { audit, httpsUrl, monday, requireValue, text } from './state.mjs';
 
 // Also used by the approval reader. Only standalone, unambiguous questions
@@ -77,6 +78,7 @@ export function saveWeeklyUpdate(db, { items, gaps, emailBody, community }, acto
   const body = entries.length && emailBody !== undefined
     ? line(emailBody, 'emailBody', 1600)
     : entries.map(item => item.summary).join(' ');
+  checkCopy(db, [body]);
   requireValue(!/(?:@|https?:|www\.)/i.test(body), 'unexpected_contact_or_link');
   db.exec(`
     CREATE TABLE IF NOT EXISTS weekly_updates (
@@ -97,6 +99,7 @@ export function saveWeeklyUpdate(db, { items, gaps, emailBody, community }, acto
   db.prepare('INSERT INTO weekly_copy VALUES (?,?)').run(runId, body);
   if (entries.length && community !== undefined) {
     const posts = communityCopy(community);
+    checkCopy(db, Object.values(posts));
     db.exec(`CREATE TABLE IF NOT EXISTS weekly_community_copy (
       runId TEXT PRIMARY KEY REFERENCES weekly_updates(runId), posts TEXT NOT NULL
     ) STRICT`);
