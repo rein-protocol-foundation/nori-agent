@@ -496,6 +496,81 @@ test('the zero-budget fast track runs only inside an explicitly authorized scope
   assert.equal(afterRevoke.submit.reason, 'zero_budget_policy_not_authorized');
 });
 
+function assessZeroBudget({ fields = baseFields(), at = AT, policy = {} } = {}) {
+  const core = linkedSetup();
+  core.authorizeZeroBudgetPolicy({
+    policyVersion: 'fixture',
+    authorizedBy: 'board-chair',
+    effectiveAt: AT,
+    allowedEventTypes: ['reading_group'],
+    maxExpectedAttendance: 30,
+    ...policy,
+  });
+  return draftConfirmSubmit(core, CONTRIBUTOR, fields, { at }).submit;
+}
+
+test('fast track starts at the policy instant, using assessment time even for a later event', () => {
+  const policy = { effectiveAt: '2026-09-22T17:00:00.001-07:00' };
+  const early = assessZeroBudget({ policy });
+  assert.equal(early.status, 'needs_exception');
+  assert.equal(early.reason, 'zero_budget_policy_not_effective');
+  assert.equal(early.approvalBasis, null);
+  for (const at of ['2026-09-23T00:00:00.001Z', '2026-09-23T00:00:00.002Z']) {
+    assert.equal(assessZeroBudget({ at, policy }).approved, true);
+  }
+  const funded = assessZeroBudget({ policy, fields: fundedFields(1) });
+  assert.equal(funded.status, 'governance');
+  assert.equal(funded.approved, false);
+});
+
+test('fast track requires a verifiable headcount and respects inclusive limits', () => {
+  const assess = expectedAttendance => assessZeroBudget({ fields: { ...baseFields(), capacity: { expectedAttendance } } });
+  for (const count of ['TBD', '15', -1, 1.5, false, NaN, Infinity, {}, 100001]) {
+    const result = assess(count);
+    assert.equal(result.status, 'needs_information');
+    assert.equal(result.blockers[0].path, 'capacity.expectedAttendance');
+    assert.equal(result.approved, false);
+  }
+  for (const count of [0, 29, 30]) assert.equal(assess(count).approved, true);
+  assert.equal(assess(31).reason, 'scale_exceeds_authorized_limit');
+  assert.equal(assessZeroBudget({ policy: { maxExpectedAttendance: 0 } }).approved, false);
+  assert.equal(assessZeroBudget({
+    fields: { ...baseFields(), capacity: { expectedAttendance: 100000 } },
+    policy: { maxExpectedAttendance: null },
+  }).approved, true);
+  for (const maxExpectedAttendance of ['30', -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => assessZeroBudget({ policy: { maxExpectedAttendance } }), /maxExpectedAttendance/);
+  }
+});
+
+test('malformed exception lists cannot be mistaken for an empty list', () => {
+  const assess = exceptions => assessZeroBudget({ fields: { ...baseFields(), exceptions } });
+  const malformed = ['pending', null, {}, [false], [null], [' '], ['pending', 0], Array(1), ['a'.repeat(201)], Array(51).fill('a')];
+  for (const value of malformed) {
+    const result = assess(value);
+    assert.equal(result.status, 'needs_information');
+    assert.equal(result.blockers[0].path, 'exceptions');
+    assert.equal(result.approvalBasis, null);
+  }
+  assert.equal(assess([]).approved, true);
+  assert.equal(assess(['pending']).reason, 'unresolved_exceptions');
+  assert.equal(assess(Array(50).fill('a'.repeat(200))).reason, 'unresolved_exceptions');
+});
+
+test('routing refuses missing assessment time and invalid persisted policy values', () => {
+  const fields = baseFields();
+  const input = { fields, completeness: checkCompleteness(fields), schedule: validateSchedule(fields, { now: AT }) };
+  const policy = { active: true, allowedEventTypes: ['reading_group'], effectiveAt: AT };
+  assert.equal(routeProcessingPath({ ...input, policy }).path, 'needs_exception');
+  const invalidPolicies = [
+    { effectiveAt: 'invalid' }, { effectiveAt: null }, { maxExpectedAttendance: '30' },
+    { maxExpectedAttendance: -1 }, { maxExpectedAttendance: 1.5 }, { maxExpectedAttendance: Infinity },
+  ];
+  for (const invalid of invalidPolicies) {
+    assert.equal(routeProcessingPath({ ...input, at: AT, policy: { ...policy, ...invalid } }).path, 'needs_exception');
+  }
+});
+
 test('every funding request enters Board selection and is never approved by the Agent (AC04)', () => {
   const core = linkedSetup();
 
@@ -650,6 +725,7 @@ test('routing is a pure decision over completeness, schedule and policy', () => 
   assert.equal(
     routeProcessingPath({
       fields,
+      at: AT,
       completeness,
       schedule,
       policy: { active: true, policyVersion: 'P', authorizedBy: 'b', effectiveAt: AT, allowedEventTypes: ['reading_group'] },

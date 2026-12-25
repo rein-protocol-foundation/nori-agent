@@ -814,7 +814,7 @@ allocation, competing proposals and the weighted round model; they do not block 
 
 ## P0 release evidence
 
-- [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board.
+- [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board. #155 covers local AC03 checks. Real proposal evidence remains pending. / #155 已验证本地 AC03 规则，仍待真实提案证据。
 - [ ] AC05–AC08: frozen inputs; no proxy/late/ambiguous votes; configured abstention/recusal/quorum/ties; no overspend under concurrency.
 - [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects.
 - [ ] AC12–AC15: incremental evidence; alternatives to photos; final-version and rights confirmation; unique publication; finance statuses independent.

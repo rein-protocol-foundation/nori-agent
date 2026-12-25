@@ -243,6 +243,7 @@ test('the store never activates the proposed zero-budget default on its own', ()
     assert.equal(submitted.result.approved, false);
     assert.equal(store.snapshot().state.zeroBudgetPolicy, null, 'no policy is persisted until one is recorded');
 
+    const effectiveAt = '2026-09-24T10:00:01Z';
     const authorized = store.transact({
       action: 'authorize_zero_budget_policy',
       at: T.submit,
@@ -252,21 +253,37 @@ test('the store never activates the proposed zero-budget default on its own', ()
         core.authorizeZeroBudgetPolicy({
           policyVersion: 'zero-budget-v1',
           authorizedBy: 'board-secretary',
-          effectiveAt: T.submit,
+          effectiveAt,
           allowedEventTypes: ['reading_group'],
           maxExpectedAttendance: 20,
         }),
     });
     assert.equal(authorized.result.ok, true);
 
-    const again = store.transact({
+    const early = store.transact({
       action: 'submit_for_assessment',
       at: T.submit,
       idempotencyKey: 'submit-2',
       expectedRevision: 5,
       run: core => core.submitForAssessment({ proposalId, account: CONTRIBUTOR, at: T.submit, idempotencyKey: 'submit-2' }),
     });
+    assert.equal(early.result.reason, 'zero_budget_policy_not_effective');
+    assert.equal(early.result.approved, false);
+
+    const restarted = createProposalStore({ path: file });
+    const submit = idempotencyKey => restarted.transact({
+      action: 'submit_for_assessment',
+      at: effectiveAt,
+      idempotencyKey,
+      expectedRevision: 6,
+      run: core => core.submitForAssessment({ proposalId, account: CONTRIBUTOR, at: effectiveAt, idempotencyKey }),
+    });
+    const retry = submit('submit-2');
+    assert.equal(retry.replayed, true);
+    assert.deepEqual(retry.result, early.result);
+    const again = submit('submit-3');
     assert.equal(again.result.status, 'fast_track_eligible');
+    assert.equal(again.result.approvalBasis.effectiveAt, effectiveAt);
     assert.equal(again.result.approved, true);
     assert.equal(createProposalStore({ path: file }).snapshot().state.zeroBudgetPolicy.active, true);
   } finally {
