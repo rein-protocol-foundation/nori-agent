@@ -55,9 +55,12 @@ export function createUsageLedger({ stateDir, clock = () => Date.now(), pid = pr
     CREATE TABLE IF NOT EXISTS usage (day INTEGER NOT NULL, agent TEXT NOT NULL, calls INTEGER NOT NULL,
       PRIMARY KEY(day, agent));`);
   let closed = false;
-  const transaction = fn => {
+  const assertOpen = () => {
     if (closed) fail();
     privateEntry(directory, true); privateEntry(path);
+  };
+  const transaction = fn => {
+    assertOpen();
     db.exec('BEGIN IMMEDIATE');
     try {
       const now = clock();
@@ -68,8 +71,9 @@ export function createUsageLedger({ stateDir, clock = () => Date.now(), pid = pr
       return result;
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   };
+  const selectRun = db.prepare('SELECT * FROM runs WHERE run=?');
   const rowFor = identity => {
-    const row = db.prepare('SELECT * FROM runs WHERE run=?').get(identity.run);
+    const row = selectRun.get(identity.run);
     if (!row || ['agent', 'session', 'subject', 'conversation'].some(key => row[key] !== identity[key]) || row.finished !== null) fail();
     return row;
   };
@@ -77,7 +81,7 @@ export function createUsageLedger({ stateDir, clock = () => Date.now(), pid = pr
   return {
     admit(identity, limits) {
       return transaction(now => {
-        const previous = db.prepare('SELECT * FROM runs WHERE run=?').get(identity.run);
+        const previous = selectRun.get(identity.run);
         if (previous) {
           rowFor(identity);
           return;
@@ -109,6 +113,12 @@ export function createUsageLedger({ stateDir, clock = () => Date.now(), pid = pr
     assertCurrent(identity) {
       return transaction(() => { rowFor(identity); });
     },
+    // Settlement may arrive on another runtime. Recheck each streamed event without
+    // taking a write lock and persisting a clock update for every token.
+    assertStreamCurrent(identity) {
+      assertOpen();
+      rowFor(identity);
+    },
     reserveRequest(identity, limits) {
       return transaction(now => {
         rowFor(identity);
@@ -120,7 +130,7 @@ export function createUsageLedger({ stateDir, clock = () => Date.now(), pid = pr
     settle(event) {
       if (event?.stream !== 'lifecycle' || !['end', 'error'].includes(event.data?.phase) || event.data.executionSettled !== true || !present(event.runId)) return false;
       return transaction(now => {
-        const run = hash(['run', event.runId]), row = db.prepare('SELECT * FROM runs WHERE run=?').get(run);
+        const run = hash(['run', event.runId]), row = selectRun.get(run);
         if (!row || row.finished !== null || (event.agentId !== undefined && row.agent !== hash(['agent', event.agentId])) ||
             (event.sessionKey !== undefined && row.session !== hash(['session', event.sessionKey]))) return false;
         db.prepare('UPDATE runs SET finished=? WHERE run=?').run(now, run);

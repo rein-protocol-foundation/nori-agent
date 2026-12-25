@@ -320,7 +320,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           run.gatewayUnavailable = true; return;
         }
         if (config.scopedPolicies?.[ctx.agentId]) {
-          run.scopedPlan = resolveScopedPolicy(config.scopedPolicies, ctx, { native: true });
+          run.scopedPlan = resolveScopedPolicy(config.scopedPolicies, ctx,
+            { native: true, hasAttachments: Boolean(event.attachments?.length) });
           if (!run.scopedPlan) return;
           run.requested = run.scopedPlan.primary;
         } else {
@@ -442,7 +443,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       remember(ctx, { selection: reason ?? selected.reason, configured: describeRoute(config, selected.route.id) });
       return { providerOverride: PROVIDER_ID, modelOverride: selected.route.id };
     },
-    gateAgentRun(_event, ctx) {
+    gateAgentRun(event, ctx) {
       let run = runs.get(ctx.runId);
       const developmentSession = isLarkDevelopmentSession(larkGroup, ctx);
       // Native Feishu ingress checked the explicit mention before this user
@@ -451,6 +452,9 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       if (developmentSession && !nativeTurn(ctx) && (!larkSource || ctx.modelProviderId !== PROVIDER_ID))
         return block('rein_lark_development_authority_required');
       if (config.scopedPolicies?.[ctx.agentId]) {
+        // The text-only catalog cannot consume prepared images, including prompt-local
+        // references that were absent at model resolution or skipped by a locked route.
+        if (event?.images?.length) return block('rein_router_scoped_route_disallowed');
         // Locked manual selections can skip model resolution; still require the same ingress proof.
         if (!run) {
           markRun(ctx); run = runs.get(ctx.runId);
@@ -576,9 +580,10 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     },
     wrapStreamFn({ streamFn, agentId, simpleCompletion = false }) {
       if (typeof streamFn !== 'function') throw new Error('rein_router_transport_unavailable');
-      const send = (model, context, options, scoped = false) => {
-        const silenced = simpleCompletion ? undefined : sessionRun(agentId, options?.sessionId)?.silentStop;
-        if (silenced) return createLocalReplyStream(model, SILENT_REPLY_TOKEN);
+      const send = (model, context, options, scoped) => {
+        // Keep the admitted run through asynchronous key checks and every fallback.
+        const run = simpleCompletion ? undefined : scoped?.run ?? sessionRun(agentId, options?.sessionId);
+        if (run?.silentStop) return createLocalReplyStream(model, SILENT_REPLY_TOKEN);
         if (config.gateway.managed && config.gateway.managed.mode !== 'console' && !gatewayReady?.()) throw new Error('rein_router_gateway_unavailable');
         const route = routeById(model.id);
         if (!route || model.provider !== PROVIDER_ID || model.baseUrl !== config.gateway.baseUrl || model.api !== 'openai-completions')
@@ -608,9 +613,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
         delete requestHeaders.headers['x-goog-api-key'];
         requestHeaders.headers.authorization = `Bearer ${gatewayKey}`;
         const forwarded = { ...model, id: gatewayModel, headers: undefined };
-        // Auxiliary completions (compaction, titles) never count against or stop a run.
-        const run = simpleCompletion ? undefined : sessionRun(agentId, options?.sessionId);
-        const stopReason = runBudget.admitModelCall(run);
+        const stopReason = runBudget.admitModelCall(run, scoped?.reserveRequest);
         if (stopReason) return createLocalReplyStream(model, stoppedRunText(stopReason));
         let lookup;
         const snapshot = { routeId: route.id, headers: null, ready: false,
@@ -658,7 +661,10 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
               snapshot.failure = { kind: 'upstream-authentication', provider: authScope.provider,
                 gatewayMember: authScope.gatewayMember, reauthenticationRequired: true };
             return normalized;
-          }), toolCallIds, message => runBudget.recordModelResult(run, message));
+          }), toolCallIds, message => {
+            scoped?.assertCurrent();
+            runBudget.recordModelResult(run, message);
+          });
       };
       if (!config.scopedPolicies) return send;
       return (model, context, options) => {
@@ -666,13 +672,15 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
         const policy = config.scopedPolicies[agentId];
         if (!policy) return send(model, context, options);
         if (simpleCompletion) throw new Error('rein_router_scoped_origin_required');
-        const active = [...runs.values()].filter(run => run.agentId === agentId && run.sessionId === options?.sessionId && run.admitted);
-        if (active.length !== 1 || !active[0].scopedPlan || model.id !== active[0].scopedPlan.primary)
+        const active = [...runs].filter(([, run]) => run.agentId === agentId && run.sessionId === options?.sessionId && run.admitted);
+        if (active.length !== 1)
           throw new Error('rein_router_scoped_origin_required');
-        const run = active[0], plan = run.scopedPlan;
+        const [runId, run] = active[0], plan = run.scopedPlan;
+        if (!plan || model.id !== plan.primary) throw new Error('rein_router_scoped_origin_required');
         const signal = AbortSignal.any([...(options?.signal ? [options.signal] : []), AbortSignal.timeout(plan.requestTimeoutMs)]);
         const assertCurrent = () => {
-          if (![...runs.values()].includes(run) || !run.admitted || signal.aborted) throw new Error('rein_router_scoped_origin_retired');
+          if (runs.get(runId) !== run || !run.admitted || signal.aborted) throw new Error('rein_router_scoped_origin_retired');
+          if (policy.usageLimits) usage.assertStreamCurrent(run.usageIdentity);
         };
         return createScopedFallbackStream({ routes: [plan.primary, ...plan.fallbacks], signal, assertCurrent,
           invoke: async routeId => {
@@ -697,9 +705,10 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
             if (!Array.isArray(models) || models.length !== 1 || models[0].id !== route.gatewayModel)
               throw new Error('rein_router_scoped_gateway_key_invalid');
             assertCurrent();
-            if (policy.usageLimits) usage.reserveRequest(run.usageIdentity, policy.usageLimits);
             return send({ ...model, id: routeId, maxTokens: route.maxTokens, contextWindow: route.contextWindow }, context,
-              { ...options, signal, maxTokens: Math.min(route.maxTokens, plan.maxOutputTokens, options?.maxTokens ?? Infinity) }, true);
+              { ...options, signal, maxTokens: Math.min(route.maxTokens, plan.maxOutputTokens, options?.maxTokens ?? Infinity) },
+              { run, assertCurrent, reserveRequest: policy.usageLimits
+                ? () => usage.reserveRequest(run.usageIdentity, policy.usageLimits) : undefined });
           } });
       };
     },

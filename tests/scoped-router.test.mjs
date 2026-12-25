@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createUsageLedger } from '../plugins/rein-router/usage-limits.mjs';
 import { validateRouterConfig, buildOpenClawFragment } from '../plugins/rein-router/policy.mjs';
 import { resolveScopedPolicy, describeScopedPolicies } from '../plugins/rein-router/scoped-policy.mjs';
 import { createRouter, assertRuntimeConfig } from '../plugins/rein-router/runtime.mjs';
@@ -54,7 +58,7 @@ const stream = (message, events = []) => ({ async *[Symbol.asyncIterator]() {
   yield message.stopReason === 'error' ? { type: 'error', reason: 'error', error: message } : { type: 'done', reason: 'stop', message };
 }, result: async () => message });
 const fixtureRouter = (raw = config(), overrides = {}) => createRouter({ config: raw,
-  usage: { admit() {}, assertCurrent() {}, reserveRequest() {}, settle: () => false },
+  usage: { admit() {}, assertCurrent() {}, assertStreamCurrent() {}, reserveRequest() {}, settle: () => false },
   decisions: { evaluate() { assert.fail('scoped requests must never classify'); } },
   environment: { M0_GATEWAY: key('global'), M0_ROUTE_A: key('a'), M0_ROUTE_B: key('b'), M0_ROUTE_C: key('c') },
   fetchImpl: async (_url, init) => {
@@ -228,16 +232,25 @@ test('public origins require complete bounded usage limits; Slack can retain leg
   assert.throws(() => createRouter({ config: config() }), /usage_required/);
 });
 
-test('real ledger blocks fallback before transport when the shared daily budget is exhausted', async t => {
-  const { createUsageLedger } = await import('../plugins/rein-router/usage-limits.mjs');
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
+function openUsageLedgers(t) {
   const stateDir = mkdtempSync(join(tmpdir(), 'nori-router-budget-'));
-  const usage = createUsageLedger({ stateDir });
+  const ledgers = [];
+  t.after(() => {
+    for (const ledger of ledgers) ledger.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+  return () => {
+    const ledger = createUsageLedger({ stateDir });
+    ledgers.push(ledger);
+    return ledger;
+  };
+}
+
+test('real ledger blocks fallback before transport when the shared daily budget is exhausted', async t => {
+  const open = openUsageLedgers(t);
+  const usage = open();
   const raw = config(); raw.scopedPolicies['nori-community'].usageLimits.maxGatewayRequestsPerDay = 1;
   const r = fixtureRouter(raw, { usage });
-  t.after(() => { usage.close(); rmSync(stateDir, { recursive: true, force: true }); });
   const source = ctx({ chatId: 'OTHER' });
   await r.beforeModelResolve({ prompt: 'hello' }, source);
   assert.equal(r.beforeAgentRun({}, { ...source, modelId: 'b' }).outcome, 'pass');
@@ -470,4 +483,146 @@ test('an in-flight fallback cannot change another session’s manual pin or the 
       data: { phase: turn === manual ? 'error' : 'end', executionSettled: true } }), true);
   await admit({ ...automatic, runId: 'fresh' }, 'b');
   await admit({ ...manual, runId: 'unpinned', modelId: 'auto' }, 'c');
+});
+
+test('scoped text routes refuse native attachments and prepared images before admission', async () => {
+  const image = { type: 'image', data: 'AA==', mimeType: 'image/png' };
+  for (const extra of [{}, { trigger: 'cron', senderId: undefined }]) {
+    for (const phase of ['attachments', 'images', 'locked']) {
+      let admissions = 0;
+      const r = fixtureRouter(config(), { usage: { admit() { admissions++; } } });
+      const turn = ctx(extra);
+      const event = phase === 'attachments' ? { attachments: [{ kind: 'image' }] } : {};
+      const selected = phase === 'locked' ? undefined : await r.beforeModelResolve({ prompt: 'fixture', ...event }, turn);
+      if (event.attachments) assert.equal(selected, undefined);
+      const gate = r.beforeAgentRun({ images: event.attachments ? [] : [image] },
+        { ...turn, modelId: selected?.modelOverride ?? 'a' });
+      assert.equal(gate.outcome, 'block', phase);
+      assert.equal(admissions, 0);
+    }
+  }
+});
+
+test('settlement in a second runtime suppresses late native output and leaves fresh work independent', async t => {
+  const open = openUsageLedgers(t);
+  const first = open(), second = open();
+  const raw = config();
+  raw.runBudget = { maxPromptTokens: 10000, finalModelCalls: 0 };
+  raw.scopedPolicies['nori-community'].usageLimits.maxGatewayRequestsPerDay = 2;
+  const holds = [];
+  const r = fixtureRouter(raw, { usage: first, onBudgetExhausted: info => holds.push(info) });
+  const reloaded = fixtureRouter(raw, { usage: second });
+  const job = ctx({ senderId: undefined, trigger: 'cron', sessionKey: 'agent:nori-community:cron:fixture' });
+  const fresh = ctx({ runId: 'fresh', sessionId: 'fresh' });
+  for (const [router, turn] of [[r, job], [reloaded, fresh]]) {
+    const selected = await router.beforeModelResolve({ prompt: 'work' }, turn);
+    assert.equal(router.beforeAgentRun({}, { ...turn, modelId: selected.modelOverride }).outcome, 'pass');
+  }
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const attempts = [];
+  const send = r.wrapStreamFn({ agentId: job.agentId, streamFn: m => {
+    attempts.push(m.id);
+    const reply = terminal(undefined, [{ type: 'text', text: 'retired' }]);
+    reply.usage.input = 10000;
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'start', partial: terminal() };
+        started.resolve();
+        await release.promise;
+        yield { type: 'done', reason: 'stop', message: reply };
+      },
+      result: async () => reply,
+    };
+  } });
+  const late = send(model('a'), {}, { sessionId: job.sessionId });
+  await Promise.race([late.result().then(() => assert.fail('unexpected early result')), started.promise]);
+  assert.equal(reloaded.lifecycleEvent({ runId: job.runId, stream: 'lifecycle',
+    data: { phase: 'end', executionSettled: true } }), true);
+  release.resolve();
+  const events = [];
+  for await (const event of late) events.push(event.type);
+  await assert.rejects(late.result());
+  assert.deepEqual(events, []);
+  assert.deepEqual(holds, []);
+  assert.equal((await r.beforeToolCall({ toolName: 'memory_search' }, job)).block, true);
+  const next = reloaded.wrapStreamFn({ agentId: fresh.agentId, streamFn: m => {
+    attempts.push(m.id); return stream(terminal());
+  } });
+  assert.equal((await next(model('c'), {}, { sessionId: fresh.sessionId }).result()).stopReason, 'stop');
+  await assert.rejects(next(model('c'), {}, { sessionId: fresh.sessionId }).result());
+  assert.deepEqual(attempts, ['fixture/a:medium', 'fixture/c:medium']);
+});
+
+test('a local prompt-budget stop consumes no gateway request from a concurrent turn', async () => {
+  const raw = config();
+  raw.runBudget = { maxPromptTokens: 10000, finalModelCalls: 0 };
+  const reservations = [], requests = [];
+  const r = fixtureRouter(raw, { usage: { admit() {}, assertCurrent() {}, assertStreamCurrent() {},
+    reserveRequest(identity) { reservations.push(identity.run); } } });
+  const send = r.wrapStreamFn({ agentId: 'nori-community', streamFn: m => {
+    requests.push(m.id);
+    const message = terminal();
+    message.usage.input = 10000;
+    return stream(message);
+  } });
+  for (const id of ['one', 'two']) {
+    const turn = ctx({ runId: id, sessionId: id });
+    await r.beforeModelResolve({ prompt: 'work' }, turn);
+    assert.equal(r.beforeAgentRun({}, { ...turn, modelId: 'c' }).outcome, 'pass');
+    await send(model('c'), {}, { sessionId: id }).result();
+    const local = await send(model('c'), {}, { sessionId: id }).result();
+    assert.equal(local.usage.totalTokens, 0);
+  }
+  assert.equal(requests.length, 2);
+  assert.equal(reservations.length, 2);
+  assert.notEqual(reservations[0], reservations[1]);
+});
+
+test('a newer run during key verification cannot inherit the first run’s prompt charge', async () => {
+  const raw = config();
+  raw.runBudget = { maxPromptTokens: 10000, finalModelCalls: 0 };
+  const holds = [];
+  const keyCheck = Promise.withResolvers();
+  const r = fixtureRouter(raw, { fetchImpl: () => keyCheck.promise, onBudgetExhausted: info => holds.push(info) });
+  const original = ctx({ modelId: 'c' });
+  assert.equal(r.beforeAgentRun({}, original).outcome, 'pass');
+  const send = r.wrapStreamFn({ agentId: original.agentId, streamFn: () => {
+    const message = terminal();
+    message.usage.input = 10000;
+    return stream(message);
+  } });
+  const options = { sessionId: original.sessionId };
+  const first = send(model('c'), {}, options);
+  const newer = ctx({ runId: 'another', modelId: 'c', senderId: 'OTHER' });
+  assert.equal(r.beforeAgentRun({}, newer).outcome, 'pass');
+  assert.throws(() => send(model('c'), {}, options), /origin_required/);
+  keyCheck.resolve(Response.json({ data: [{ id: 'fixture/c' }] }));
+  assert.equal((await first.result()).stopReason, 'stop');
+  assert.equal(holds.length, 1);
+  assert.equal((await r.beforeToolCall({ toolName: 'sessions_search' }, original)).block, true);
+  assert.equal(await r.beforeToolCall({ toolName: 'sessions_search' }, newer), undefined);
+});
+
+test('a rejected daily reservation preserves the final model call and a disabled run guard still meters requests', async () => {
+  for (const enabled of [true, false]) {
+    const raw = config();
+    raw.runBudget = { enabled, maxPromptTokens: 10000, finalModelCalls: 1 };
+    let reservations = 0, calls = 0;
+    const r = fixtureRouter(raw, { usage: { admit() {}, assertStreamCurrent() {},
+      reserveRequest() { if (++reservations === 2) throw new Error('rein_router_daily_budget'); } } });
+    const turn = ctx({ modelId: 'c' });
+    assert.equal(r.beforeAgentRun({}, turn).outcome, 'pass');
+    const send = r.wrapStreamFn({ agentId: turn.agentId, streamFn: () => {
+      calls++;
+      const message = terminal();
+      message.usage.input = 10000;
+      return stream(message);
+    } });
+    const request = () => send(model('c'), {}, { sessionId: turn.sessionId }).result();
+    await request();
+    await assert.rejects(request());
+    await request();
+    assert.equal(calls, 2);
+    assert.equal(reservations, 3);
+  }
 });
