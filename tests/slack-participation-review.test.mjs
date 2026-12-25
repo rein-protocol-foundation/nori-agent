@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -184,7 +185,7 @@ function slackApi(decision, { feedback = note(decision), originMessage = source(
     if (method === 'conversations.info') return json({ ok: true, channel: { id: channel, is_channel: true } });
     if (method === 'conversations.replies') {
       if (repliesUnavailable) return json({ ok: false, error: 'ratelimited' }, 429);
-      assert.equal(body.ts, decision.messageId);
+      assert.equal(body.ts, decision.threadId ?? decision.messageId);
       assert.equal(body.oldest, decision.messageId);
       assert.equal(body.latest, latest);
       assert.equal(body.inclusive, 'true');
@@ -399,10 +400,7 @@ test('only exact scoped run receipts enrich admitted decisions across restart an
   const { stateDir } = await fixture(t);
   const sessionKey = payload('1.0', '').ctx.SessionKey;
   const writer = openParticipationEvidence({ stateDir });
-  const gate = createSlackParticipation({ policy, allowPaidJev: true,
-    decisions: { evaluate: async () => ({ status: 'ok', result: { answers: {
-      dutyRelevant: { type: 'boolean', probabilityTrue: .99 }, helpful: { type: 'boolean', probabilityTrue: .99 },
-    } } }) }, writeEvidence: record => writer.record(record, policy) });
+  const gate = admittedGate(writer);
   try {
     await Promise.all(['a', 'b'].map((runId, i) =>
       gate.replyDispatch({ ...payload(`1100.00${i}`, 'question'), runId }, host)));
@@ -437,17 +435,29 @@ test('only exact scoped run receipts enrich admitted decisions across restart an
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
 });
 
+function admittedGate(ledger) {
+  return createSlackParticipation({ policy, allowPaidJev: true,
+    decisions: { evaluate: async () => ({ status: 'ok', result: { answers: {
+      dutyRelevant: { type: 'boolean', probabilityTrue: .99 }, helpful: { type: 'boolean', probabilityTrue: .99 },
+    } } }) }, writeEvidence: (record, dispatcher) => ledger.record(record, policy, dispatcher) });
+}
+
 test('native final payload binds the selected model to its source when ingress lacks a run ID', async t => {
-  const { stateDir, wrong } = await fixture(t);
+  const { stateDir, wrong: stale } = await fixture(t);
   const ledger = openParticipationEvidence({ stateDir });
-  t.after(() => ledger.close());
-  const sessionKey = payload(wrong.messageId, '').ctx.SessionKey, runId = 'worker-final';
+  const gate = admittedGate(ledger);
+  t.after(() => { gate.close(); ledger.close(); });
+  await gate.replyDispatch(payload('1100.001', 'fresh'), host);
+  const fresh = ledger.read({ policy, scope }).find(row => row.messageId === '1100.001');
+  const sessionKey = payload(fresh.messageId, '').ctx.SessionKey, runId = 'worker-final';
   const event = { channel: 'slack', kind: 'final', runId, sessionKey,
     usageState: { agentId: scope.agentId, resolvedRef: 'mock/winner' } };
   const ctx = { channelId: 'slack', accountId: scope.accountId, conversationId: 'channel:' + scope.channelId,
-    messageId: wrong.messageId, senderId, runId, sessionKey };
+    messageId: fresh.messageId, senderId, runId, sessionKey };
   const digest = participationPolicyDigest(policy);
-  const read = () => ledger.read({ policy, scope }).find(row => row.id === wrong.id);
+  const read = () => ledger.read({ policy, scope }).find(row => row.id === fresh.id);
+  ledger.observeFinalPayload(event, { ...ctx, messageId: stale.messageId }, policy, digest);
+  assert.deepEqual(ledger.readDecision({ policy, scope, decisionId: stale.id }).decision, stale);
   for (const override of [{ messageId: '999.888' }, { senderId: 'UWRONG01' }, { sessionKey: 'wrong' }])
     ledger.observeFinalPayload(event, { ...ctx, ...override }, policy, digest);
   assert.equal(read().actualModel, null);
@@ -473,4 +483,99 @@ test('root-thread inspection returns a bounded readback, including ambiguity and
   assert.doesNotMatch(JSON.stringify(visible), /PRIVATE SOURCE|nori-feedback/);
   await assert.rejects(inspect({ repliesUnavailable: true }));
   await assert.rejects(inspect({ originMessage: { ...source(wrong), thread_ts: '999.001' } }));
+});
+
+test('native dispatcher settles only its own visible final without a send run ID', { timeout: 15000 }, async t => {
+  const sdk = createRequire(new URL('../plugins/rein-slack-participation/package.json', import.meta.url));
+  const { createReplyDispatcher } = await import(sdk.resolve('openclaw/plugin-sdk/reply-runtime'));
+  const { stateDir, read } = await fixture(t);
+  const ledger = openParticipationEvidence({ stateDir });
+  const gate = admittedGate(ledger);
+  t.after(() => { gate.close(); ledger.close(); });
+  const digest = participationPolicyDigest(policy);
+  const rows = () => read.read({ policy, scope });
+  const threadId = '900.001';
+  const cases = ['visible', 'hidden', 'partial', 'cancelled', 'multiple', 'rerouted', 'pending'];
+  const turns = [];
+  for (const [i, kind] of cases.entries()) {
+    const messageId = '1200.00' + i, runId = 'worker-' + kind;
+    const incoming = payload(messageId, 'PRIVATE');
+    incoming.ctx.MessageThreadId = threadId;
+    const sessionKey = incoming.ctx.SessionKey;
+    const ctx = { channelId: 'slack', accountId: scope.accountId, conversationId: scope.channelId,
+      messageId, senderId, sessionKey, runId };
+    const dispatcher = createReplyDispatcher({
+      beforeDeliver: reply => {
+        const event = { channel: 'slack', kind: 'final', runId, sessionKey, payload: reply,
+          usageState: { agentId: scope.agentId, resolvedRef: 'mock/' + kind } };
+        ledger.observeFinalPayload(event, ctx, policy, digest);
+        return kind === 'cancelled' ? null : reply;
+      },
+      deliver: async () => {
+        if (kind === 'partial') return { ambiguous: true };
+        if (kind === 'pending') return { suppression: { reason: 'adapter_returned_no_identity' } };
+        return { visibleReplySent: kind !== 'hidden' };
+      },
+    });
+    await gate.replyDispatch({ ...incoming, sendPolicy: 'allow', shouldRouteToOriginating: kind === 'rerouted' },
+      { ...host, dispatcher });
+    turns.push({ dispatcher, kind });
+  }
+  await Promise.all(turns.reverse().map(async ({ dispatcher, kind }) => {
+    dispatcher.sendFinalReply({ text: 'PRIVATE' });
+    if (kind === 'multiple') dispatcher.sendFinalReply({ text: 'PRIVATE' });
+    dispatcher.markComplete();
+    await dispatcher.waitForIdle();
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  for (const kind of cases) {
+    const row = rows().find(item => item.workerRunId === 'worker-' + kind);
+    assert.equal(row.workerAgentId, scope.agentId);
+    assert.equal(row.actualModel, 'mock/' + kind);
+    assert.equal(row.threadId, threadId);
+    assert.equal(row.delivery, kind === 'visible' ? 'slack-visible' : 'unobserved', kind);
+    assert.equal(row.replyMessageIds, undefined);
+  }
+  const visible = rows().find(row => row.delivery === 'slack-visible');
+  const reply = { type: 'message', thread_ts: threadId, ts: '1300.001', bot_id: botId };
+  const inspect = () => inspectParticipationThread({ policy, config, decisionId: visible.id, evidence: read, token,
+    fetchImpl: slackApi(visible, { originMessage: { ...source(visible), thread_ts: threadId },
+      latest: '2000.000000', omitFeedback: true, otherMessages: [reply, { ...reply, ts: '1300.002' }] }).fetchImpl,
+    clock: () => new Date(2000000) });
+  assert.deepEqual((await inspect()).slackThread.verifiedReplyIds, []);
+  ledger.observeSent({ success: true, messageId: reply.ts, to: scope.channelId, runId: visible.workerRunId },
+    { channelId: 'slack', accountId: scope.accountId, sessionKey: payload('1.0', '').ctx.SessionKey,
+      conversationId: scope.channelId }, digest);
+  const report = await inspect();
+  assert.deepEqual(report.slackThread.verifiedReplyIds, [reply.ts]);
+  assert.equal(report.decision.finalDelivery, 'slack-visible');
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/);
+});
+
+test('rejected and late settlement never change delivery or revive a disposed ledger', async t => {
+  const { stateDir, read } = await fixture(t);
+  let warnings = 0;
+  const ledger = openParticipationEvidence({ stateDir, evidenceUnavailable: () => { warnings++; } });
+  const gate = admittedGate(ledger);
+  const late = Promise.withResolvers();
+  for (const [messageId, waitForIdle] of [['1400.001', async () => { throw new Error('unavailable'); }],
+    ['1400.002', () => late.promise]]) {
+    const incoming = payload(messageId, 'PRIVATE'), sessionKey = incoming.ctx.SessionKey;
+    await gate.replyDispatch({ ...incoming, sendPolicy: 'allow' },
+      { ...host, dispatcher: { supportsSettledReceipt: true, waitForIdle } });
+    const runId = 'run-' + messageId;
+    ledger.observeFinalPayload({ channel: 'slack', kind: 'final', runId, sessionKey,
+      usageState: { agentId: scope.agentId, resolvedRef: 'mock/worker' } },
+    { channelId: 'slack', accountId: scope.accountId, conversationId: scope.channelId,
+      messageId, senderId, sessionKey, runId }, policy, participationPolicyDigest(policy));
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  gate.close();
+  ledger.close();
+  late.resolve({ anyVisibleDelivered: true, counts: { final: { delivered: 1, deliveredNotVisible: 0,
+    cancelled: 0, failedBeforeSend: 0, failedAfterSend: 0 } } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(warnings, 1);
+  assert.deepEqual(read.read({ policy, scope }).filter(row => row.workerRunId).map(row => row.delivery),
+    ['unobserved', 'unobserved']);
 });

@@ -104,21 +104,29 @@ When the host supplies a dispatch run ID, inspection can show the models observe
 `llm_output` and the distinct Slack message IDs acknowledged by `message_sent`. Both joins
 require the same run and session. The observer checks the worker agent and account or the
 delivery account and destination. A worker's literal `NO_REPLY` is recorded separately from
-delivery. An absent send receipt leaves delivery `unobserved`. A failed or superseded attempt can emit the same model hook. For a live final payload,
+delivery. Without a send or dispatcher receipt, delivery stays `unobserved`. A failed or superseded attempt can emit the same model hook. For a live final payload,
 `reply_payload_sending` can supply the authenticated source message ID, run ID and winning
 model from `usageState.resolvedRef`, even if ingress had no run ID. The observer checks the
-original sender, destination, configured scope and session before recording `actualModel`.
+original sender, destination, configured scope and session before recording `workerAgentId`, `workerRunId` and `actualModel`.
 This identifies the worker on the source dispatcher. A steered message can share that run,
 and preparing the payload does not establish delivery. Pre-worker suppression is
 `gate-silence`. The ledger retains identifiers, a session digest and typed facts only.
 
-**Pinned gateway limitation (#199).** On OpenClaw `4a11f89e84`, ordinary Slack ingress
-calls `dispatchChannelInboundTurn` without `replyOptions.runId`. The dispatch hook forwards
-that optional value. Slack's native `emitSlackMessageSentHooks` forwards the destination and
-message timestamp without the worker run ID. A native finalization can classify a deliberately
-silent result, but the plugin has no post-settlement observation of that source turn. A session
-key, timing window, or shared diagnostic trace cannot establish which queued message produced
-a reply.
+**Source dispatcher receipts (#199).** On OpenClaw `4325eea797`, ordinary Slack ingress
+and `message_sent` still lack a shared run ID. For a new, locally deliverable decision the
+observer keeps a weak reference to that inbound dispatcher, keyed by policy, scope and
+source message (up to 1,024 entries). Once the final payload identifies the worker, it reads
+the public `waitForIdle()` receipt asynchronously. Waiting inside the hook would block delivery.
+One visible final with no pending delivery, cancelled, failed or invisible finals sets
+`finalDelivery: "slack-visible"`. This also sets `delivery` unless an exact `slack-sent`
+receipt supplied Slack message IDs. A visible tool or block alone is insufficient.
+The dispatcher attests visibility, without identifying the platform timestamp. A restart,
+eviction, lost dispatcher or ambiguous receipt can leave evidence incomplete. Inspection
+does not start work, send messages, or infer a match from time, text or session.
+
+A worker that stays silent may never emit a final payload. The public hooks cannot prove
+terminal worker silence from a literal `NO_REPLY`, an idle dispatcher or an empty thread.
+Only `gate-silence` confirms that participation stopped the turn before worker execution.
 
 The proposed upstream extension is a passive settled-turn hook with the authenticated source
 (account, workspace, channel, message), session, actual worker run ID(s), and settled worker model and delivery
@@ -138,13 +146,15 @@ node scripts/slack-participation-review.mjs compare --state-dir /private/runtime
 node scripts/slack-participation-review.mjs stage --state-dir /private/runtime/openclaw --policy-file /private/runtime/policy.json --review-file /private/runtime/review.json --output /private/runtime/staging.json
 ```
 
-For a root message, `inspect-thread` takes the decision ID and queries the scoped Slack Web API
-for the root and all visible thread replies through a fixed cutoff. It uses the same private
+The `inspect-thread` command takes the decision ID and queries the scoped Slack Web API
+for the source and later replies through a fixed cutoff. New decisions retain the native
+thread timestamp when available, so a nested source can use the same check. It uses the same private
 reader configuration and token as `ingest`. The private report joins the decision and available
 worker facts with timestamps returned by Slack for the configured bot, plus a count of other
 thread messages. A successful empty read means no bot reply was visible through that cutoff.
-A failed, incomplete or wrong-scope read produces no report. Nested source messages require a
-run-bound transport receipt to distinguish siblings.
+A failed, incomplete or wrong-scope read produces no report. Only `verifiedReplyIds`
+intersects run-bound receipts with the configured bot's observed timestamps. Other
+`botReplyIds` describe the thread and can belong to sibling turns.
 
 ```sh
 node scripts/slack-participation-review.mjs inspect-thread --state-dir /private/runtime/openclaw --policy-file /private/runtime/policy.json --feedback-config /private/runtime/slack-reader.json --decision-id <decision-id> --output /private/runtime/thread-observation.json

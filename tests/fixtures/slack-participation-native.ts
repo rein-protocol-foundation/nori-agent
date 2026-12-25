@@ -17,6 +17,7 @@ import { isAbortRequestText } from '../../vendor/openclaw/src/plugin-sdk/command
 import { buildInboundReplyPayloadSendingBeforeDeliver } from '../../vendor/openclaw/src/infra/outbound/deliver-hooks.js';
 import { recordReplyUsageState } from '../../vendor/openclaw/src/auto-reply/reply/reply-usage-state.js';
 import { emitSlackMessageSentHooks } from '../../vendor/openclaw/extensions/slack/src/message-sent-hook.js';
+import { openParticipationEvidence, participationPolicyDigest } from '../../plugins/rein-slack-participation/slack-participation-evidence.mjs';
 import { createSlackParticipation } from '../../plugins/rein-slack-participation/slack-participation.mjs';
 import { registerSessionBindingAdapter, unregisterSessionBindingAdapter } from '../../vendor/openclaw/src/infra/outbound/session-binding-service.js';
 import { resolveRuntimeConversationBindingRouteAsync } from '../../vendor/openclaw/src/channels/plugins/binding-routing.js';
@@ -46,8 +47,11 @@ try {
   const { acknowledgeSlackParticipation } = receiptPlugin.loadModule(ackModule);
   const receipts: string[] = [];
   let acknowledgment: Promise<void> | undefined;
-  const participation = createSlackParticipation({ policy: { enabled: true, duties: 'Help with deployments.',
-    channels: [{ accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' }] },
+  const ledger = openParticipationEvidence({ stateDir: state.stateDir });
+  const policy = { enabled: true, recordEvidence: true, duties: 'Help with deployments.',
+    channels: [{ accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', agentId: 'main' }] };
+  const participation = createSlackParticipation({ policy,
+    writeEvidence: (record, dispatcher) => ledger.record(record, policy, dispatcher),
     acknowledge: receipt => {
       receipts.push(receipt.messageId);
       acknowledgment = acknowledgeSlackParticipation(receipt, {
@@ -63,6 +67,7 @@ try {
   const nativeReceipts: Array<{ messageId?: string; runId?: string }> = [];
   const finals: unknown[] = [];
   api.on('reply_payload_sending', (event, ctx) => {
+    ledger.observeFinalPayload(event, ctx, policy, participationPolicyDigest(policy));
     if (event.usageState) finals.push([ctx.messageId, ctx.senderId, ctx.conversationId, ctx.runId, event.usageState.resolvedRef]);
   });
   api.on('message_sent', (event, ctx) => {
@@ -201,18 +206,28 @@ try {
     slackRequests.push({ url: req.url, body: new URLSearchParams(await req.text()) });
     return Response.json(response);
   };
-  const positiveDispatcher = createReplyDispatcher({ deliver: async () => { sends++; } });
+  recordReplyUsageState('positive-worker', { agentId: 'main', resolvedRef: 'fixture/positive' });
+  const positiveDispatcher = createReplyDispatcher({
+    beforeDeliver: buildInboundReplyPayloadSendingBeforeDeliver(positive, { runId: 'positive-worker' }),
+    deliver: async () => { sends++; return { visibleReplySent: true }; },
+  });
   await withPluginRuntimeRegistryScope(registry.registry, () => dispatchReplyFromConfig({
     ctx: positive, cfg, dispatcher: positiveDispatcher, replyResolver: async ctx => {
       workers++;
       assert.equal(receipts[0], '1000.005', 'start the receipt before worker resolution');
       assert.equal(ctx.media?.[0]?.path, '/tmp/nori-fixture-image.png');
       assert.equal(ctx.MessageThreadId, '900.001');
-      return undefined;
+      return { text: 'synthetic visible reply' };
     },
   }));
   positiveDispatcher.markComplete();
   await positiveDispatcher.waitForIdle();
+  await new Promise(resolve => setImmediate(resolve));
+  const decision = ledger.read({ policy, scope: policy.channels[0] }).find(row => row.messageId === '1000.005');
+  assert.equal(decision?.workerRunId, 'positive-worker');
+  assert.equal(decision.actualModel, 'fixture/positive');
+  assert.equal(decision.finalDelivery, 'slack-visible');
+  ledger.close();
   await acknowledgment;
   assert.deepEqual(receipts, ['1000.005', 'rein_router_participation_ack sent channel=CFIXTURE1 message=1000.005']);
   assert.equal(slackRequests.length, 1);

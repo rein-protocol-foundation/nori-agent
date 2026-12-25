@@ -173,7 +173,7 @@ export async function ingestParticipationFeedback({ policy: raw, config, request
 }
 
 
-/** Observe a complete Slack root thread through a fixed cutoff; never infer terminal worker silence. */
+/** Observe the source and later messages in its Slack thread through a fixed cutoff; never infer terminal worker silence. */
 export async function inspectParticipationThread({ policy: raw, config, decisionId, evidence, token,
   fetchImpl = globalThis.fetch, clock = () => new Date() }) {
   const policy = oneScopePolicy(raw), [scope] = policy.channels;
@@ -187,20 +187,23 @@ export async function inspectParticipationThread({ policy: raw, config, decision
   const cutoff = clock(), millis = cutoff.getTime();
   const latest = Math.floor(millis / 1000) + '.' + String(millis % 1000).padStart(3, '0') + '000';
   if (timestamp(latest) <= timestamp(decision.messageId)) fail();
-  const root = decision.messageId;
-  const thread = await readThread(read, scope.channelId, { threadId: root, feedbackMessageId: latest }, root);
-  const source = thread.get(root);
+  const root = decision.threadId ?? decision.messageId;
+  if (!isSlackMessageId(root) || timestamp(root) > timestamp(decision.messageId)) fail();
+  const thread = await readThread(read, scope.channelId, { threadId: root, feedbackMessageId: latest }, decision.messageId);
+  const source = thread.get(decision.messageId);
   if (!plainHuman(source, decision.senderId) || !inThread(source, root)) fail();
   const botReplies = [], others = [];
   for (const message of thread.values()) {
-    if (message.ts === root) continue;
-    if (!inThread(message, root) || timestamp(message.ts) <= timestamp(root) || timestamp(message.ts) > timestamp(latest)) fail();
+    if (message.ts === root || message.ts === decision.messageId) continue;
+    if (!inThread(message, root) || timestamp(message.ts) <= timestamp(decision.messageId) || timestamp(message.ts) > timestamp(latest)) fail();
     if (message.type === 'message' && message.bot_id === config.noriBotId &&
         (message.user === undefined || message.user === config.noriBotUserId)) botReplies.push(message.ts);
     else if (message.user === config.noriBotUserId || message.bot_id === config.noriBotId) fail();
     else others.push(message.ts);
   }
   return { schemaVersion: 1, scope, policyDigest: entry.policyDigest, decision,
-    slackThread: { sourceMessageId: root, observedThrough: cutoff.toISOString(), botReplyIds: botReplies,
+    slackThread: { sourceMessageId: decision.messageId, threadId: root,
+      verifiedReplyIds: (decision.replyMessageIds ?? []).filter(id => botReplies.includes(id)),
+      observedThrough: cutoff.toISOString(), botReplyIds: botReplies,
       otherReplyCount: others.length, outcome: botReplies.length ? 'bot-replies-visible' : 'no-bot-reply-visible' } };
 }
