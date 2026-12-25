@@ -8,6 +8,8 @@ A04 / #526 · December 24, 2026 (PST) · Codex. Optional Lark task summaries pas
 
 E02 / #537 · December 24, 2026 (PST) · Codex. Optional single-pass GitHub and Linear sync observation passed synthetic checks. Native CI pending. / 可选单次只读同步观察已通过合成验证，原生检查待 CI。
 
+R04 / #533 · December 24, 2026 (PST) · Codex. Optional retained summary index passed synthetic authorization, pagination and compatibility checks. Native CI pending. / 已结束任务的可选摘要索引通过合成授权、分页和兼容性检查，原生检查待 CI。
+
 R01 / #530 · December 24, 2026 (PST) · Codex. Authorized startup overview and full lookup compatibility verified on synthetic fixtures. Native checks pending in CI. / 启动摘要只统计已授权任务，合成测试验证完整查询兼容性。原生检查待 CI。
 
 A06 / #528 · December 24, 2026 (PST) · Codex. Partnership status now reflects the approval deadline on both read paths. Synthetic boundary and restart tests passed. Native CI pending. Live Slack clicks remain under #237.
