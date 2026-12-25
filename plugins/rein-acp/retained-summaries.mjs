@@ -73,6 +73,21 @@ export function createRetainedSummaries({ stateDir, openSqliteWorkerStore, backe
   };
 }
 
+// Presentation only. The controller must authorize every full record first.
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+export function summaryIndexEntry({ flowId, goal, scopeRevision, outcome, createdAt, endedAt }) {
+  const text = goal.toWellFormed();
+  let end = 0, remaining = 160;
+  for (const { segment } of graphemes.segment(text)) {
+    remaining -= Array.from(segment).length;
+    if (remaining < 0) break;
+    end += segment.length;
+  }
+  const goalTruncated = end < text.length;
+  return { flowId, goalPreview: text.slice(0, end) + (goalTruncated ? '…' : ''), goalTruncated,
+    scopeRevision, outcome, createdAt, endedAt };
+}
+
 export function terminalSummary(flow) {
   const state = flow.stateJson;
   return { version: 1, flowId: flow.flowId, ownerKey: flow.ownerKey, source: {

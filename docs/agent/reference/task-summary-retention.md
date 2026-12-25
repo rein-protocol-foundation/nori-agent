@@ -1,6 +1,6 @@
 # Retained task summaries
 
-Updated 2026-11-16. Scope: SA-M2-06, minimal optional terminal-summary copies.
+Updated 2026-12-24. Scope: SA-M2-06, minimal optional terminal-summary copies.
 Native Task/Flow records remain the execution authority. The adapter uses the public
 `openclaw/plugin-sdk/sqlite-runtime.openSqliteWorkerStore` with a feature-owned backend,
 and `api.runtime.state.resolveStateDir()` for its state root. It does not open native internal
@@ -35,7 +35,15 @@ subdirectory. Keep normal server backups under the existing operator's data-acce
 - `list_summaries`: list copies for this stable native owner, configured account, agent, channel and
   audience. Defaults to 20 records; `limit` accepts 1–50. A non-null `nextCursor` means more
   records exist: pass it as `cursor` to continue. Cursors are bounded opaque scope-bound tokens.
+  Omit `view` or use `"full"` for the original complete copies. To browse history, use
+  `{"action":"list_summaries","view":"index"}`. After authorizing every full record on the
+  page, the tool returns the same order and cursor with only `flowId`, `goalPreview`,
+  `goalTruncated`, `scopeRevision`, `outcome`, `createdAt` and `endedAt` per entry.
+  The preview keeps whole grapheme clusters within 160 Unicode code points and appends
+  `…` if shortened. The page notice marks history as unverified for current execution,
+  delivery and file availability. This reduces tool output only. SQLite reads are unchanged.
 - `read_summary`, with `flow`: read a selected copy, including after native Flow cleanup.
+  Pass just the chosen `flowId` as `flow` for its full saved report and references.
 - `delete_summary`, with `flow`: clear only this retained copy. No content or source identity is
   retained in its tombstone: opaque hashes and deletion time prevent later terminal status,
   restart or racing stale writes from recreating it.
@@ -48,7 +56,7 @@ after `/new` or `/reset`. This does not reassign records or relax executable Flo
 A native background wake can reconcile native state and save an opted-in terminal result using the saved source's
 current authority, but cannot list, read or delete summary copies.
 
-Every returned summary explicitly says artifact availability is `not_verified`. A saved path,
+Every full summary explicitly says artifact availability is `not_verified`. A saved path,
 URL, report or run ID does not prove that a file exists, can be downloaded, or remains accessible.
 No artifact existence or access check is performed. Missing files therefore remain unverified,
 and must not be presented as available deliverables.

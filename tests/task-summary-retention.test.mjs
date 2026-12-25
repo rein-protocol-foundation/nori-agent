@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createRetainedSummaries, retainedSummaryBackendUrlForRuntime } from '../plugins/rein-acp/retained-summaries.mjs';
+import { createRetainedSummaries, retainedSummaryBackendUrlForRuntime, summaryIndexEntry } from '../plugins/rein-acp/retained-summaries.mjs';
 import { validateAcpConfig } from '../plugins/rein-acp/runtime.mjs';
 
 const sdk = process.env.REIN_TEST_SQLITE_SDK ?? new URL('../vendor/openclaw/dist/plugin-sdk/sqlite-runtime.js', import.meta.url).href;
@@ -22,6 +22,21 @@ async function setup(t) {
   t.after(async () => { for (const store of stores) await store.close(); await rm(stateDir, { recursive: true, force: true }); });
   return { stateDir, store() { const store = create(); stores.push(store); return store; } };
 }
+
+test('summary index marks shortened goals without splitting emoji or combining sequences', () => {
+  const prefix = '😀'.repeat(159);
+  for (const [goal, preview, truncated] of [
+    [prefix + '案', prefix + '案', false],
+    [prefix + '😀x', prefix + '😀…', true],
+    [prefix + 'e\u0301', prefix + '…', true],
+    [prefix + '👩‍💻', prefix + '…', true],
+    ['x\ud800', 'x�', false],
+  ]) {
+    const entry = summaryIndexEntry({ ...summary, goal });
+    assert.equal(entry.goalPreview, preview);
+    assert.equal(entry.goalTruncated, truncated);
+  }
+});
 
 test('actual public worker preserves nine-day copies on restart; file and directory are private', async t => {
   const f = await setup(t), first = f.store();
