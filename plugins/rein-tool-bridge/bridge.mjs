@@ -62,12 +62,55 @@ function invocationAllowed(ctx) {
     (ctx.inputProvenance === undefined || ctx.inputProvenance?.kind === 'external_user');
 }
 
+function bridgeError(id, category) {
+  const error = Error(id);
+  if (category) {
+    let suggestion = 'Try again later.';
+    if (category === 'invalid_query') suggestion = 'Check the allowed query keys and values.';
+    if (category === 'too_large') suggestion = 'Narrow the query to request less data.';
+    error.details = { category, suggestion };
+  }
+  return error;
+}
+
+// Only local checks and SDK callbacks create these failures. Never forward a provider error.
+class ResponseFailure extends Error {
+  constructor(category) {
+    super();
+    this.category = category;
+  }
+}
+
+async function readResponse(response, readJson) {
+  if (!response.ok) {
+    if (response.status === 413) throw new ResponseFailure('too_large');
+    if (response.status >= 400 && response.status <= 599) throw new ResponseFailure('http_error');
+    throw Error('unclassified response');
+  }
+  if (!/^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)(?:\s*;|\s*$)/i.test(
+    response.headers.get('content-type') ?? '',
+  )) throw new ResponseFailure('invalid_mime');
+  try {
+    return await readJson(response, 'REST tool bridge', {
+      maxBytes: maxResponseBytes,
+      onOverflow: () => new ResponseFailure('too_large'),
+      onIdleTimeout: () => new ResponseFailure('timeout'),
+    });
+  } catch (error) {
+    // The pinned provider reader wraps JSON.parse failures with their original cause.
+    if (error instanceof SyntaxError || error?.cause instanceof SyntaxError) {
+      throw new ResponseFailure('invalid_json');
+    }
+    throw error;
+  }
+}
+
 function callUrl(operation, args) {
   const query = args.query === undefined ? {} : args.query;
   const allowed = operation.queryKeys ?? [];
   if (!hasOnlyKeys(query, allowed) || !Object.values(query).every(value =>
     typeof value === 'string' && value.length <= maxQueryLength && !/[\u0000-\u001f\u007f]/.test(value))) {
-    throw Error('rein_tool_bridge_invalid_arguments');
+    throw bridgeError('rein_tool_bridge_invalid_arguments', 'invalid_query');
   }
   const url = new URL(operation.url);
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
@@ -114,18 +157,20 @@ export function registerToolBridge(api, { fetchGuard, readJson, wrapResult, env 
       async execute(_callId, args, signal) {
         if (!hasOnlyKeys(args, ['operation', 'query'])) throw Error('rein_tool_bridge_invalid_arguments');
         const operation = operations.get(args.operation);
-        const assertAuthorized = () => {
-          if (!operation || !invocationAllowed(ctx) || !authorizedFor(operation, ctx)) {
-            throw Error('rein_tool_bridge_forbidden');
+        const isAuthorized = () => {
+          try {
+            if (!operation || !invocationAllowed(ctx) || !authorizedFor(operation, ctx)) return false;
+            ctx.assertInvocationCurrent();
+            signal?.throwIfAborted();
+            return true;
+          } catch {
+            return false;
           }
-          ctx.assertInvocationCurrent();
-          signal?.throwIfAborted();
         };
-        try {
-          assertAuthorized();
-        } catch {
-          throw Error('rein_tool_bridge_forbidden');
-        }
+        const assertAuthorized = () => {
+          if (!isAuthorized()) throw Error('rein_tool_bridge_forbidden');
+        };
+        assertAuthorized();
         const url = callUrl(operation, args);
         const token = operation.bearerTokenEnv ? env[operation.bearerTokenEnv] : undefined;
         if (operation.bearerTokenEnv && (typeof token !== 'string' || token.length > 4096 || !isId(token, bearerToken))) {
@@ -148,10 +193,7 @@ export function registerToolBridge(api, { fetchGuard, readJson, wrapResult, env 
           });
           let text;
           try {
-            if (!response.ok || !/^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)(?:\s*;|\s*$)/i.test(
-              response.headers.get('content-type') ?? '',
-            )) throw Error('invalid response');
-            const result = await readJson(response, 'REST tool bridge', { maxBytes: maxResponseBytes });
+            const result = await readResponse(response, readJson);
             const projected = Object.fromEntries(operation.responseKeys
               .filter(key => Object.hasOwn(result, key)).map(key => [key, result[key]]));
             text = JSON.stringify(projected);
@@ -161,8 +203,12 @@ export function registerToolBridge(api, { fetchGuard, readJson, wrapResult, env 
           }
           assertAuthorized();
           return { content: [{ type: 'text', text: wrapResult(text) }], details: {} };
-        } catch {
-          throw Error('rein_tool_bridge_unavailable');
+        } catch (error) {
+          let category;
+          if (error instanceof ResponseFailure) category = error.category;
+          else if (error instanceof Error && error.name === 'TimeoutError') category = 'timeout';
+          if (category && !isAuthorized()) category = undefined;
+          throw bridgeError('rein_tool_bridge_unavailable', category);
         }
       },
     };

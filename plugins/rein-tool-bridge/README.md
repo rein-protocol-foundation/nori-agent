@@ -44,6 +44,23 @@ JSON body at 16 KiB. Results are marked as external API data and include only co
 that exist in the returned object. Disable the plugin entry or remove the operation to revoke
 access. Native channel admission still controls who can enter the conversation.
 
+## Handle a failed read
+
+Direct callers can still match the exact `Error.message`. An authorized query failure
+(`rein_tool_bridge_invalid_arguments`) or read failure (`rein_tool_bridge_unavailable`)
+may also include a JSON-serializable `error.details` object with one local suggestion.
+
+| `category` | `suggestion` |
+| --- | --- |
+| `invalid_query` | Check the allowed query keys and values. |
+| `too_large` (HTTP 413 or reader overflow) | Narrow the query to request less data. |
+| `timeout`, `http_error`, `invalid_mime`, `invalid_json` | Try again later. |
+
+Treat missing details as a generic failure. The bridge omits diagnostics for unknown or
+hidden operations, stale or cancelled invocations, unavailable credentials and uncertain
+causes. A host that displays only the error message will still show the original identifier.
+The bridge never retries automatically.
+
 ## Use an existing MCP server
 
 For a service that already provides MCP, use OpenClaw's native client registry. In the Control UI,
