@@ -26,7 +26,7 @@ credential, submodule, or network access.
    `bearerTokenEnv` if the endpoint is public. For Bearer auth, set `bearerTokenEnv` to the name of
    a variable in the Gateway environment.
 3. List the input names the operation can pass in its query string and the top-level JSON response
-   fields it can return. Confirm that every returned field, including its nested value, can be
+   fields it can return. Use the projection below to limit nested values. Confirm that every returned field can be
    shown to everyone with access to the conversation and its transcript. Configure a dedicated
    endpoint if the API's existing response cannot be shared in that scope.
 4. Replace the sample scope with exact native IDs from the admitted channel account. Enable the
@@ -43,6 +43,41 @@ through OpenClaw's DNS-pinned fetch guard. It caps the request at five seconds a
 JSON body at 16 KiB. Results are marked as external API data and include only configured fields
 that exist in the returned object. Disable the plugin entry or remove the operation to revoke
 access. Native channel admission still controls who can enter the conversation.
+
+## Return only approved leaves
+
+Without `responseProjection`, each `responseKeys` entry returns its **entire nested value**.
+Review existing endpoints for new or sensitive fields before sharing their results.
+To expose only item names, configure these two properties together on the operation.
+
+```json
+{
+  "responseKeys": ["items"],
+  "responseProjection": [
+    { "path": ["items", "[]", "name"], "type": "string" }
+  ]
+}
+```
+
+For `{"items":[{"name":"Kit","contact":"private","extra":{"note":"private"}}]}`
+the wrapped JSON becomes `{"items":[{"name":"Kit"}]}`. Only administrators configure paths.
+The caller still supplies just the operation and optional query.
+
+- Supply 1–32 distinct paths of 1–8 segments, counting the root and each `[]`.
+  Every root must appear in `responseKeys` and every listed root needs a rule.
+  Paths can share prefixes but cannot disagree on a container or select both a leaf and its descendants.
+- Each field segment selects an own property by its literal name. `["a.b"]` selects the key
+  `a.b`, while `["a","b"]` descends into `a`. Use 1–64 ASCII letters, digits, dots,
+  hyphens or underscores starting with a letter. Projection excludes `constructor`,
+  `prototype` and `__proto__`. Only `[]` traverses arrays, in order, preserving length.
+- Missing fields are omitted. Empty objects and arrays stay empty. A leaf accepts
+  `null` or its declared type (`string`, finite `number` or `boolean`). A null container,
+  wrong type or single mismatched array element fails the whole read with
+  `rein_tool_bridge_unavailable` and no details. The 16 KiB limit applies before selection.
+
+Review the selected values and array lengths for audience safety. **Disable operations
+that depend on projection before rolling back** or removing the rules. Re-enable them
+only after reviewing the full nested response or restoring projection.
 
 ## Handle a failed read
 

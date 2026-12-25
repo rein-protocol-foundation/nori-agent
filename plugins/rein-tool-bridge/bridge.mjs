@@ -33,8 +33,52 @@ function validScope(scope) {
     isList(scope.senderIds, 32, id => isId(id, scopeId));
 }
 
+// A shared prefix must always describe the same container, or one scalar leaf.
+function compileProjection({ responseKeys, responseProjection }) {
+  const root = { fields: new Map() };
+  if (!Array.isArray(responseProjection) || !responseProjection.length || responseProjection.length > 32) return null;
+
+  for (const rule of responseProjection) {
+    if (!hasOnlyKeys(rule, ['path', 'type'])) return null;
+    const { path, type } = rule;
+    if (!Array.isArray(path) || path.length > 8 || !responseKeys.includes(path[0]) ||
+      !['string', 'boolean', 'number'].includes(type)) return null;
+    let node = root;
+    for (const key of path) {
+      if (node.type) return null;
+      if (key === '[]') {
+        if (node.fields) return null;
+        node.items ??= {};
+        node = node.items;
+      } else {
+        if (node.items || !isId(key, fieldName) || key === 'constructor' || key === 'prototype') return null;
+        node.fields ??= new Map();
+        if (!node.fields.has(key)) node.fields.set(key, {});
+        node = node.fields.get(key);
+      }
+    }
+    if (node.type || node.fields || node.items) return null;
+    node.type = type;
+  }
+  return root.fields.size === responseKeys.length ? root : null;
+}
+
+function projectValue(value, node) {
+  if (node.fields && isRecord(value)) {
+    const result = Object.create(null);
+    for (const [key, child] of node.fields) {
+      if (Object.hasOwn(value, key)) result[key] = projectValue(value[key], child);
+    }
+    return result;
+  }
+  if (node.items && Array.isArray(value)) return value.map(item => projectValue(item, node.items));
+  if (node.type && (value === null || (typeof value === node.type &&
+    (node.type !== 'number' || Number.isFinite(value))))) return value;
+  throw Error('unexpected response shape');
+}
+
 function operationConfig(name, operation) {
-  const fields = ['description', 'origin', 'path', 'queryKeys', 'responseKeys', 'bearerTokenEnv', 'scopes'];
+  const fields = ['description', 'origin', 'path', 'queryKeys', 'responseKeys', 'responseProjection', 'bearerTokenEnv', 'scopes'];
   const valid = isId(name, operationName) && hasOnlyKeys(operation, fields) &&
     isId(operation.origin, originPattern) && operation.origin.length <= 300 &&
     isId(operation.path, pathPattern) && operation.path.length <= 256 &&
@@ -46,8 +90,9 @@ function operationConfig(name, operation) {
     (operation.bearerTokenEnv === undefined || isId(operation.bearerTokenEnv, envName)) &&
     isList(operation.scopes, 16, validScope);
   const origin = valid ? URL.parse(operation.origin) : null;
-  if (!origin) throw Error('rein_tool_bridge_config_invalid: invalid operation definition');
-  return { ...operation, url: new URL(operation.path, origin).href };
+  const projection = valid && operation.responseProjection !== undefined ? compileProjection(operation) : undefined;
+  if (!origin || projection === null) throw Error('rein_tool_bridge_config_invalid: invalid operation definition');
+  return { ...operation, projection, url: new URL(operation.path, origin).href };
 }
 
 function authorizedFor(operation, ctx) {
@@ -194,8 +239,10 @@ export function registerToolBridge(api, { fetchGuard, readJson, wrapResult, env 
           let text;
           try {
             const result = await readResponse(response, readJson);
-            const projected = Object.fromEntries(operation.responseKeys
-              .filter(key => Object.hasOwn(result, key)).map(key => [key, result[key]]));
+            const projected = operation.projection
+              ? projectValue(result, operation.projection)
+              : Object.fromEntries(operation.responseKeys
+                .filter(key => Object.hasOwn(result, key)).map(key => [key, result[key]]));
             text = JSON.stringify(projected);
             if (token && text.includes(token)) throw Error('unsafe response');
           } finally {

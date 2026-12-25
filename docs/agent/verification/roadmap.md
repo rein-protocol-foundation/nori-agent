@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+A07 / #529 · December 24, 2026 (PST) · Codex. Optional REST object and array leaf selection passed synthetic and legacy checks. Native CI pending. / REST 对象和数组可按配置选择叶子字段，合成与旧版兼容验证通过，待原生 CI。
+
 A04 / #526 · December 24, 2026 (PST) · Codex. Optional Lark task summaries passed synthetic pagination, byte and access checks. Native CI pending. / 飞书可选任务摘要已通过合成分页、字节和准入验证，待原生 CI。
 
 E02 / #537 · December 24, 2026 (PST) · Codex. Optional single-pass GitHub and Linear sync observation passed synthetic checks. Native CI pending. / 可选单次只读同步观察已通过合成验证，原生检查待 CI。
