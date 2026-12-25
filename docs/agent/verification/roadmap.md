@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.
+
 SA-M2 / #546 · December 24, 2026 (PST) · Codex. Keep the initiating Slack message available to Main when independent workers return. Verify that nearby unrelated threads cannot supply assumptions. Local checks passed. Live follow-up pending.
 
 R28 / CMO · December 24, 2026 (PST) · Codex. Reuse the latest matching Slack card after a new review. Local tests passed. Check the next naturally occurring revision after deployment.
