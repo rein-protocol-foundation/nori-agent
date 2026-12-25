@@ -32,23 +32,29 @@ async function fixture(t, options = {}) {
   const make = (changes = {}) => createPartnershipWorkflow({ config, authorize: async () => member, stateDir, lobster, mail, clock: () => now,
     publishControls: options.publishControls, ...changes });
   let runtime = make();
-  async function prepare(input = {}, context = {}, toolContext = {}) {
+  async function invoke(input, context = {}, toolContext = {}) {
     const ctx = { ...source, ...context, runId: randomUUID() };
     await runtime.beforeAgentRun({}, ctx);
     const toolCallId = randomUUID();
     const hook = { ...ctx, toolCallId, requester: { senderId: ctx.senderId, channel: ctx.channel, accountId: ctx.accountId } };
-    const blocked = await runtime.beforeToolCall({ toolName: 'rein_partnership', params: { ...args, ...input } }, hook);
+    const blocked = await runtime.beforeToolCall({ toolName: 'rein_partnership', params: input }, hook);
     if (blocked?.block) throw Error(blocked.blockReason);
     const tool = runtime.toolFactory.create({ ...ctx, requesterSenderId: ctx.senderId, sandboxed: false, assertInvocationCurrent() {},
       deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:CTEST001', threadId: '1000.001' },
       delivery: { async send(value) { previews.push(value); } }, ...toolContext });
-    return (await tool.execute(toolCallId, { ...args, ...input })).details;
+    return tool.execute(toolCallId, input);
   }
-  async function command(command, context = {}) {
-    return (await runtime.command({ ...source, args: command.replace(/^\/partnership\s+/, ''), to: 'channel:CTEST001', isAuthorizedSender: true,
-      messageThreadId: '1000.001', commandBody: command, ...context })).details;
+  async function prepare(input = {}, context, toolContext) {
+    return (await invoke({ ...args, ...input }, context, toolContext)).details;
   }
-  return { stateDir, config, lobster, mail, posts, gets, previews, prepare, command,
+  async function report(command, context = {}) {
+    return runtime.command({ ...source, args: command.replace(/^\/partnership\s+/, ''), to: 'channel:CTEST001', isAuthorizedSender: true,
+      messageThreadId: '1000.001', commandBody: command, ...context });
+  }
+  async function command(command, context) {
+    return (await report(command, context)).details;
+  }
+  return { stateDir, config, lobster, mail, posts, gets, previews, prepare, command, invoke, report,
     restart(changes) { runtime = make(changes); return runtime; }, get runtime() { return runtime; },
     setMember(value) { member = value; }, advance(ms) { now += ms; } };
 }
@@ -90,8 +96,16 @@ test('supersession rejects the old material and checkpoint; only exact new draft
   const f = await fixture(t), old = await f.prepare();
   const revised = await f.prepare({ taskId: old.taskId, expectedVersion: old.version, text: 'Revised exact version.' });
   assert.equal(revised.version, 2); assert.notEqual(revised.digest, old.digest); assert.notEqual(revised.checkpointId, old.checkpointId);
+  f.restart();
   assert.equal((await f.command(old.approveCommand)).error, 'partnership_decision_stale');
   assert.equal((await f.command(revised.approveCommand)).status, 'accepted'); assert.equal(f.posts.length, 1);
+  f.advance(base.approvalTtlMs);
+  f.restart();
+  const accepted = await f.report(`/partnership status ${revised.taskId}`);
+  assert.equal(accepted.details.status, 'accepted');
+  assert.match(accepted.text, /Delivery is not verified/);
+  assert.equal((await f.command(revised.approveCommand)).status, 'accepted');
+  assert.equal(f.posts.length, 1);
   assert.equal(f.posts[0].material.text, 'Revised exact version.' + unsubscribeFooter);
 });
 
@@ -294,6 +308,62 @@ async function buttonFixture(t) {
       payload: `${action}:${card.details.taskId}:${card.nonce}` },
     respond: { editMessage: async value => updates.push(value), reply: async value => errors.push(value) }, ...changes });
   return { ...f, cards, updates, errors, click };
+}
+
+for (const mode of ['commands', 'buttons']) {
+  test(`read-only approval status at the expiry boundary across restart (${mode})`, async t => {
+    const f = await (mode === 'buttons' ? buttonFixture(t) : fixture(t));
+    const draft = await f.prepare();
+    const { taskId } = draft;
+    const ledger = path.join(f.stateDir, `${taskId}.json`);
+    const original = await readFile(ledger);
+    const cards = structuredClone(f.cards);
+    const store = createPartnershipStore(f.stateDir);
+    const write = t.mock.method(store, 'write');
+    const resume = t.mock.method(f.lobster, 'resume');
+    f.restart({ store });
+    const query = { action: 'status', taskId };
+    const command = `/partnership status ${taskId}`;
+    f.advance(base.approvalTtlMs - 1);
+    for (const offset of [-1, 0, 1]) {
+      if (offset === 0) f.restart({ store });
+      const tool = await f.invoke(query);
+      const report = await f.report(command);
+      assert.deepEqual(tool.details, report.details);
+      assert.deepEqual(JSON.parse(tool.content[0].text), JSON.parse(JSON.stringify(report.details)));
+      assert.ok(report.text.includes(draft.material.text));
+      if (offset < 0) {
+        assert.deepEqual(tool.details, draft);
+        if (mode === 'buttons') assert.match(report.text, /批准并发送测试邮件/);
+        else assert.ok(report.text.includes(draft.approveCommand) && report.text.includes(draft.cancelCommand));
+      } else {
+        assert.equal(tool.details.status, 'expired');
+        assert.match(report.text, /draft — expired/);
+        assert.doesNotMatch(report.text, /Proposed action|批准并发送测试邮件|按钮|\/partnership (approve|cancel)/);
+        for (const key of ['approveCommand', 'cancelCommand', 'proposedAction']) assert.ok(!(key in tool.details));
+        for (const key of ['taskId', 'version', 'digest', 'checkpointId', 'material', 'approverId', 'expiresAt', 'approvalMode'])
+          assert.deepEqual(tool.details[key], draft[key]);
+      }
+      f.advance(1);
+    }
+    assert.equal((await f.command(command, { messageThreadId: '1000.002' })).error, 'partnership_unavailable');
+    await assert.rejects(f.invoke(query, {}, { deliveryContext: { channel: 'slack', accountId: 'default',
+      to: 'channel:CTEST001', threadId: '1000.002' } }), /partnership_unavailable/);
+    assert.equal(write.mock.callCount(), 0);
+    assert.deepEqual(await readFile(ledger), original);
+    assert.deepEqual(f.cards, cards);
+    assert.equal(f.previews.length, 1);
+    if (mode === 'buttons') {
+      assert.deepEqual(f.updates, []);
+      await f.click(f.cards[0]);
+      assert.match(f.updates.at(-1).text, /已过期/);
+    } else {
+      assert.equal((await f.command(draft.approveCommand)).status, 'expired');
+    }
+    assert.equal(resume.mock.callCount(), 0);
+    assert.deepEqual(f.posts, []);
+    assert.deepEqual(f.gets, []);
+  });
 }
 
 test('Slack buttons approve exact draft after restart, replace actions, reconcile delivery, and never resend', async t => {

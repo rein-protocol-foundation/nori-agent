@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+A06 / #528 · December 24, 2026 (PST) · Codex. Partnership status now reflects the approval deadline on both read paths. Synthetic boundary and restart tests passed. Native CI pending. Live Slack clicks remain under #237.
+
 E01 / #536 · December 24, 2026 (PST) · Codex. Recover pending ACP reviews within the original scope and deadline. Local synthetic recovery and compatibility tests passed. Pinned source CI pending.
 
 A01 / #523 · December 24, 2026 (PST) · Codex. Recheck internal Lark workspace access before returning data. Synthetic checks passed. Pinned SDK CI passed on 89e5743c. Recheck after syncing main. Verify the separately installed plugin during an authorized rollout.
