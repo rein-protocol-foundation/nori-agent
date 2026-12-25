@@ -211,6 +211,9 @@ importers:
       '@rein-protocol/reply-presentation':
         specifier: workspace:*
         version: link:../../packages/reply-presentation
+      '@rein-protocol/router-config':
+        specifier: workspace:*
+        version: link:../../packages/router-config
       '@rein-protocol/slack-trust':
         specifier: workspace:*
         version: link:../../packages/slack-trust

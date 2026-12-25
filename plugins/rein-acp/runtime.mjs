@@ -1,3 +1,4 @@
+import { validateAssignmentPolicy } from './assignment-intake.mjs';
 import { parentContract } from '@rein-protocol/reply-presentation/task-result';
 import { validateDevelopmentTurns } from './development-turns.mjs';
 import { isAbsolute } from 'node:path';
@@ -65,6 +66,7 @@ export function validateAcpConfig(raw = {}) {
   if (!Array.isArray(additionalChannelIds) || additionalChannelIds.some(id => typeof id !== 'string' || !/^[A-Z][A-Z0-9]{5,31}$/.test(id)) ||
       new Set([channel.channelId, ...additionalChannelIds]).size !== additionalChannelIds.length + 1 ||
       (additionalChannelIds.length && raw.taskLoop !== true)) throw Error('rein_acp_channels_invalid');
+  const assignmentIntake = raw.assignmentIntake === undefined ? undefined : validateAssignmentPolicy(raw.assignmentIntake, raw);
   const cronDiagnosticsChannelId = raw.cronDiagnosticsChannelId;
   if (cronDiagnosticsChannelId !== undefined && !additionalChannelIds.includes(cronDiagnosticsChannelId))
     throw Error('rein_cron_diagnostics_channel_invalid');
@@ -110,7 +112,7 @@ export function validateAcpConfig(raw = {}) {
   // Development-channel call bounds; absent means the defaults, which apply only with a task loop.
   if (raw.developmentTurns !== undefined && raw.taskLoop !== true) throw Error('rein_development_turns_requires_task_loop');
   const developmentTurns = raw.taskLoop === true ? validateDevelopmentTurns(raw.developmentTurns) : undefined;
-  return { enabled: true, channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(developmentTurns ? { developmentTurns } : {}), ...(selfStatus ? { selfStatus } : {}), ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), dispatchMembershipCache, ...(continuation ? { continuation } : {}) };
+  return { enabled: true, ...(assignmentIntake ? { assignmentIntake } : {}), channel: { ...channel }, additionalChannelIds: [...additionalChannelIds], ...(developmentTurns ? { developmentTurns } : {}), ...(selfStatus ? { selfStatus } : {}), ...(agentCreationChannelId ? { agentCreationChannelId } : {}), ...(cronDiagnosticsChannelId ? { cronDiagnosticsChannelId } : {}), alternateHarness, ...(developmentCodex ? { developmentCodex } : {}), harnessAgentId: raw.harnessAgentId, cwd: raw.cwd, ...(wakeContextLimitTokens ? { wakeContextLimitTokens } : {}), ...(stopCutoff ? { stopCutoff } : {}), dispatchMembershipCache, ...(continuation ? { continuation } : {}) };
 }
 
 /** OpenClaw 2026.10+ (Doctor) renames `allowPromptInjection` to `allowPromptModification`; either denial counts. */

@@ -10,6 +10,28 @@
     "type": "object", "additionalProperties": false,
     "properties": {
       "enabled": { "type": "boolean", "default": false },
+      "assignmentIntake": {
+        "type": "object", "additionalProperties": false,
+        "description": "Optional Linear-first registration in one private task channel. Public sync requires an explicit sender grant and public vocabulary.",
+        "required": ["channelId", "teamId", "teamKey", "projectId", "linearActorId", "githubActorId", "repository", "repositoryId", "workspaceSlug", "syncBotId", "linearTokenEnv", "githubTokenEnv", "publicSyncApproved", "senders", "publicTerms"],
+        "properties": {
+          "channelId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "teamId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "teamKey": {"type": "string", "minLength": 1, "maxLength": 160},
+          "projectId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "linearActorId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "githubActorId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "repository": {"type": "string", "minLength": 1, "maxLength": 160},
+          "repositoryId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "workspaceSlug": {"type": "string", "minLength": 1, "maxLength": 160},
+          "syncBotId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "linearTokenEnv": {"type": "string", "minLength": 1, "maxLength": 160},
+          "githubTokenEnv": {"type": "string", "minLength": 1, "maxLength": 160},
+          "publicSyncApproved": {"type": "boolean", "const": true},
+          "senders": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 32}},
+          "publicTerms": {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 32}}
+        }
+      },
       "taskLoop": { "type": "boolean", "default": false, "description": "Use additive native task controls without the legacy restricted controller policy. Local pilot only; preserve existing native tools and bindings." },
       "dispatchMembershipCache": { "type": "boolean", "default": true, "description": "#330: the dispatch membership refusal may reuse a confirmed membership once within 30 s (never while the session has an active run). Within 30 seconds of revocation, at most one message enters history, and that turn does not run. false switches the cache off." },
       "stopCutoff": { "type": "object", "additionalProperties": false, "description": "Task loop only (#330): after an admitted participant's stop word (rein-run-stop), human turns queued in that session before the stop are cancelled.", "properties": {

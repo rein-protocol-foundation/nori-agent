@@ -1,5 +1,11 @@
 # Acceptance evidence
 
+SA2.1 / #212 · December 25, 2026 (PST) · Codex. A fourteenth synthetic intake test verifies the Nori membership refusal makes no issue request and a new authorized event returns one Nori receipt in its own thread. / 第 14 项合成派单测试验证 Nori 拒绝未通过成员核验的请求，未访问工单系统。新授权事件在自己的线程收到一条 Nori 回执。
+
+SA2.1 / #212 · December 25, 2026 (PST) · Codex. Scenario 2 remains open. Thirteen synthetic tests cover multiline assignments, authorized drafting, one Linear mutation, thread receipt, unique bot mirror, refusals, concurrent requests, lost responses and restart discovery. Published SDK 2026.11.13 loaded the documented example and produced the scoped prompt from a synthetic dispatch and matching user write. No live calls. With separate authorization, verify a new ordinary assignment without ticket wording in the test channel. Retain private creation records, one Linear ID and one official GitHub peer, plus the actual thread link, goal, criteria and next step.
+
+SA2.1 / #212 · 2026-12-25（PST）· Codex。场景 2 未关闭。13 项合成测试覆盖多行交办、授权拟单、Linear 单次首写、原线程回执、唯一机器人镜像、拒绝、并发、响应丢失和重启查重。已发布 SDK 2026.11.13 加载示例配置，合成派发与消息写入匹配后生成登记提示。未调用真实服务。另获授权后用全新、不提建单的普通交办核对两端创建方向、数量、官方关联和原线程链接、目标、验收条件、下一步。私有证据留在受控位置。
+
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. 186 synthetic tests passed on Node 24.16.0 with offline npm OpenClaw 2026.11.13. The registered task and Director dispatch hooks each returned one Nori refusal to an in-memory dispatcher without a token. Tests cover revoked membership, admission limits, wake and resend notices, interrupted reports, bilingual compaction refusals, quotations, recovery details and delivery fields. The local Gateway did not load the synthetic Slack channel. No live sends. Keep open for [native copy and recipient evidence](../reference/nori-branding.md).
 
 NORI-BRANDING / #174 · 2026-12-25（PST）· Codex。离线 SDK 下 186 项合成测试通过。两个已注册的拒绝入口均向内存接收器返回一条带 Nori 的回复。覆盖撤权、容量限制、后台更新、重发、任务中断报告、双语压缩拒绝、引用、错误详情和投递字段。本地网关未加载合成频道。未实际发送，仍缺原生直发文案修复及真实收件端证据。
