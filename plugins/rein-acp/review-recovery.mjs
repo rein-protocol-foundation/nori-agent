@@ -79,17 +79,40 @@ export function createReviewRecovery({ get, verify, apply, enqueue, clock, logge
   async function recover(owner, flowId, id, cause = 'restart') {
     if (stopped || timers.has(id)) return;
     try {
-      const flow = await get(owner, flowId);
-      if (!flow || !reviewDue(flow, clock())) return;
-      const wake = flow.stateJson.attempts.at(-1).settlement.reviewWake;
-      if (wake?.eventId !== id || wake.exhausted || id !== identity(flow)) return;
-      await verify(flow, owner);
-      if (stopped || timers.has(id) || !reviewDue(flow, clock()) || !reserveReview(flow, cause, clock())) return;
-      const result = await apply(flow);
-      if (!result.applied || stopped) return;
-      await verify(result.flow, owner);
-      const latest = await get(owner, flowId);
-      if (!stopped && latest?.revision === result.flow.revision && reviewDue(latest, clock())) dispatch(latest);
+      // Status and artifact receipts may advance the revision on either side
+      // of our CAS. Follow only the same reservation count. A competing wake
+      // owns its own dispatch, and a successful CAS must never be charged twice.
+      let flow = await get(owner, flowId), count, reserved = false;
+      for (let pass = 0; pass < 3; pass++) {
+        if (stopped || timers.has(id) || !flow || !reviewDue(flow, clock())) return;
+        const wake = flow.stateJson.attempts.at(-1).settlement.reviewWake;
+        if (wake?.eventId !== id || !matchesReview(flow) || wake.consumed) return;
+        count ??= wake.reservations.length;
+        if (wake.reservations.length !== count) return;
+        if (!reserved) {
+          if (wake.exhausted) return;
+          await verify(flow, owner);
+          if (stopped || timers.has(id) || !reviewDue(flow, clock()) || !reserveReview(flow, cause, clock())) return;
+          const result = await apply(flow);
+          if (stopped) return;
+          if (!result.applied) {
+            if (result.code !== 'revision_conflict') return;
+            flow = await get(owner, flowId);
+            continue;
+          }
+          flow = result.flow;
+          reserved = true;
+          count++;
+        }
+        await verify(flow, owner);
+        const latest = await get(owner, flowId);
+        if (latest?.revision === flow.revision) {
+          if (!stopped && reviewDue(latest, clock())) dispatch(latest);
+          return;
+        }
+        flow = latest;
+      }
+      logger?.warn?.(JSON.stringify({ eventId: id, transition: 'deferred', cause: 'revision_conflict', at: clock() }));
     } catch {
       logger?.warn?.(JSON.stringify({ eventId: id, transition: 'deferred', cause: 'verification_or_storage', at: clock() }));
     }

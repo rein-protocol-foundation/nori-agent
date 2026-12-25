@@ -2862,3 +2862,29 @@ test('a concurrent stop wins the recovery reservation CAS and prevents enqueue',
   assert.equal(state.stopRequested.reason, 'stop');
   assert.equal(state.attempts[0].settlement.reviewWake.reservations.length, 1);
 });
+
+test('timer recovery preserves concurrent status updates before and after reserving one wake', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const timing of ['before', 'after']) {
+    const { f, wakes, review } = await lateReviewWake(t, { cancellable: false });
+    const binding = f.tasks.async.managedFlows.bindSession(), original = binding.setWaiting;
+    let raced = false;
+    binding.setWaiting = async args => {
+      if (raced || args.stateJson.attempts[0].settlement.reviewWake.reservations.length !== 2) return original(args);
+      raced = true;
+      const result = timing === 'after' ? await original(args) : undefined;
+      const flow = f.flows.get(review.flow), stateJson = structuredClone(flow.stateJson);
+      stateJson.phase = 'review';
+      assert.ok((await original({ ...args, expectedRevision: flow.revision, stateJson })).applied);
+      return result ?? original(args);
+    };
+    t.mock.timers.tick(300_000);
+    await untilWakes(wakes, 2);
+    assert.ok(raced);
+    assert.equal(wakes.length, 2, timing);
+    const state = f.flows.get(review.flow).stateJson;
+    assert.equal(state.phase, 'review');
+    assert.equal(state.attempts[0].settlement.reviewWake.reservations.length, 2);
+    await f.runtime.gatewayStop();
+  }
+});
