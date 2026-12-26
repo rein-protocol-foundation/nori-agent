@@ -13,7 +13,8 @@
       "assignmentIntake": {
         "type": "object", "additionalProperties": false,
         "description": "Optional Linear-first registration in one private task channel. Public sync requires an explicit sender grant and public vocabulary.",
-        "required": ["channelId", "teamId", "teamKey", "projectId", "linearActorId", "githubActorId", "repository", "repositoryId", "workspaceSlug", "syncBotId", "linearTokenEnv", "githubTokenEnv", "publicSyncApproved", "senders", "publicTerms"],
+        "required": ["channelId", "teamId", "teamKey", "projectId", "linearActorId", "githubActorId", "repository", "repositoryId", "workspaceSlug", "linearTokenEnv", "githubTokenEnv", "publicSyncApproved", "senders", "publicTerms"],
+        "oneOf": [{ "required": ["syncBotId"] }, { "required": ["syncLinearAppAuthorId"] }],
         "properties": {
           "channelId": {"type": "string", "minLength": 1, "maxLength": 160},
           "teamId": {"type": "string", "minLength": 1, "maxLength": 160},
@@ -24,7 +25,8 @@
           "repository": {"type": "string", "minLength": 1, "maxLength": 160},
           "repositoryId": {"type": "string", "minLength": 1, "maxLength": 160},
           "workspaceSlug": {"type": "string", "minLength": 1, "maxLength": 160},
-          "syncBotId": {"type": "string", "minLength": 1, "maxLength": 160},
+          "syncBotId": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 16, "description": "Expected GitHub Bot ID. Mutually exclusive with syncLinearAppAuthorId."},
+          "syncLinearAppAuthorId": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 16, "description": "Expected GitHub User ID for mirrors attributed to the official linear-code app (1658531) only."},
           "linearTokenEnv": {"type": "string", "minLength": 1, "maxLength": 160},
           "githubTokenEnv": {"type": "string", "minLength": 1, "maxLength": 160},
           "progressComments": {"type": "boolean", "default": false},

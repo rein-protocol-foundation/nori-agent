@@ -8,7 +8,7 @@ import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
 import { createCredentialSafety } from '@rein-protocol/slack-trust/credential-safety';
 import { assignmentReference, boundSources, closed, resolveAssignment } from './assignment-resolution.mjs';
 import { prepareProgress, recordProgress } from './assignment-progress.mjs';
-import { assignmentProvider } from './assignment-provider.mjs';
+import { assignmentProvider, mirrorPrincipal } from './assignment-provider.mjs';
 
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const canonical = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, '');
@@ -37,7 +37,7 @@ export function validateAssignmentPolicy(p, config) {
       !Array.isArray(p.publicTerms) || !p.publicTerms.length ||
       !p.publicTerms.every(term => valid(term, /^(?:[a-zA-Z]{1,32}|[\p{Script=Han}]{1,24})$/u)) ||
       ![p.teamId, p.projectId, p.linearActorId].every(id => valid(id, uuid)) ||
-      ![p.repositoryId, p.githubActorId, p.syncBotId].every(id => valid(id, /^[1-9]\d*$/)) ||
+      ![p.repositoryId, p.githubActorId].every(id => valid(id, /^[1-9]\d*$/)) || !mirrorPrincipal(p) ||
       !valid(p.teamKey, /^[A-Z][A-Z0-9_-]{0,31}$/) || !valid(p.workspaceSlug, /^[a-z0-9-]+$/) ||
       !valid(p.repository, /^[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/) ||
       !valid(p.linearTokenEnv, /^NORI_LINEAR_[A-Z0-9_]+$/) || !valid(p.githubTokenEnv, /^NORI_GITHUB_[A-Z0-9_]+$/))

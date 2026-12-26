@@ -160,3 +160,29 @@ test('a human revision to the accepted goal or the original blocker requires rec
   assert.equal((await f.call(answer)).status, 'conflict');
   assert.equal(f.comments.length, 0);
 });
+
+test('progress survives restart only under the same verified Linear app and author', async t => {
+  const first = fixture(t);
+  first.useLinearApp();
+  first.enableProgress();
+  assert.equal((await first.run({ runId: 'first-native' })).status, 'paired');
+  assert.equal((await first.call(blocker)).status, 'blocked');
+  for (const author of [null, '57']) {
+    const changed = restart(first);
+    if (author) changed.useLinearApp(author);
+    assert.equal((await changed.resolve()).progressStatus, 'unconfirmed');
+    assert.equal(changed.comments.length, 0);
+  }
+  const f = restart(first);
+  f.useLinearApp();
+  assert.ok((await f.resolve()).progress);
+  f.detail = { ...f.detail, performed_via_github_app: null };
+  assert.equal((await f.call(answer)).status, 'conflict');
+  assert.equal(f.comments.length, 0);
+  const same = restart(first);
+  same.useLinearApp();
+  assert.ok((await same.resolve()).progress);
+  assert.equal((await same.call(answer)).status, 'unblocked');
+  assert.equal(same.comments.length, 1);
+  assert.deepEqual(same.githubWrites, []);
+});

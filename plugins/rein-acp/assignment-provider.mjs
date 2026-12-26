@@ -6,6 +6,28 @@ const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}
 const body = draft => ['Goal: ' + draft.goal, 'Acceptance: ' + draft.criteria,
   ...(draft.constraints ? ['Constraints: ' + draft.constraints] : []), 'Next: ' + draft.nextStep].join('\n\n');
 const titleGoal = title => title.replace(/ \[nori:[a-f0-9-]+\]$/, '');
+// A GitHub App user access token attributes the issue to a User. Pin the public
+// integration independently of the operator's read credential and mirror author.
+const linearAppId = 1658531;
+const linearAppSlug = 'linear-code';
+
+export function mirrorPrincipal(policy) {
+  const bot = Object.hasOwn(policy, 'syncBotId');
+  if (bot === Object.hasOwn(policy, 'syncLinearAppAuthorId')) return null;
+  const id = bot ? policy.syncBotId : policy.syncLinearAppAuthorId;
+  if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return null;
+  // Preserve existing Bot progress digests byte for byte.
+  return bot ? id : `${linearAppSlug}:${linearAppId}:${id}`;
+}
+
+function verifiedAuthor(item, policy) {
+  const { user, performed_via_github_app: app } = item;
+  if (!Number.isSafeInteger(user?.id) || !mirrorPrincipal(policy)) return false;
+  if (Object.hasOwn(policy, 'syncBotId')) return user.type === 'Bot' && String(user.id) === policy.syncBotId;
+  return user.type === 'User' && String(user.id) === policy.syncLinearAppAuthorId &&
+    app?.id === linearAppId && app.slug === linearAppSlug;
+}
+
 export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
   const { repository, teamId, teamKey, projectId } = policy;
   const repo = 'https://api.github.com/repos/' + repository;
@@ -124,8 +146,8 @@ export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
     requireEvidence(Number.isSafeInteger(number));
     const peer = await request(repo + '/issues/' + number);
     const valid = item => !item.pull_request && item.repository_url === repo && item.number === number &&
-      item.html_url === links[0] && item.title === issue.title && item.user?.type === 'Bot' &&
-      String(item.user.id) === policy.syncBotId && Date.parse(item.created_at) >= Math.floor(Date.parse(issue.createdAt) / 1000) * 1000;
+      item.html_url === links[0] && item.title === issue.title && verifiedAuthor(item, policy) &&
+      Date.parse(item.created_at) >= Math.floor(Date.parse(issue.createdAt) / 1000) * 1000;
     if (!valid(peer)) return 'conflict';
     // Detect even a second, unattached mirror. A truncated list cannot prove uniqueness.
     const since = new Date(Date.parse(issue.createdAt) - 60000).toISOString();

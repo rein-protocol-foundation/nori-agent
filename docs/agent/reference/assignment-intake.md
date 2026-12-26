@@ -6,9 +6,9 @@ This optional action belongs to the existing `rein-acp` task loop. It leaves [op
 
 ## Operator scope / 操作范围
 
-Only enable for a dedicated private task channel whose audience may see the project and whose messages may undergo the configured Jev review. Verify the official Linear team to public GitHub repository mapping and its actual mirror bot ID first. Keep the project limited to authorized work. Use a Linear API key and a read-only GitHub credential in server environment variables. Keep both identities and the following configuration private. The example is synthetic. Add the block under the enabled task loop's `plugins.entries.rein-acp.config` with `taskLoop: true` and `rein_task` available. The channel must be the primary or an additional task channel. The existing router switch `decision.allowPaidJev` must already permit review.
+Only enable for a dedicated private task channel whose audience may see the project and whose messages may undergo the configured Jev review. Verify the official Linear team to public GitHub repository mapping and the mirror attribution mode and author ID first. Keep the project limited to authorized work. Use a Linear API key and a read-only GitHub credential in server environment variables. Keep both identities and the following configuration private. The example is synthetic. Add the block under the enabled task loop's `plugins.entries.rein-acp.config` with `taskLoop: true` and `rein_task` available. The channel must be the primary or an additional task channel. The existing router switch `decision.allowPaidJev` must already permit review.
 
-只为获准查看项目和使用现有 Jev 审核的专用私有任务频道开启。先核对 Linear 团队到公开 GitHub 仓库的官方同步关系和实际镜像机器人 ID，项目仅包含已授权工作。服务端环境变量提供 Linear API 密钥和只读 GitHub 凭据，账号和配置保密。以下均为合成示例。在 `plugins.entries.rein-acp.config` 已启用 `taskLoop: true` 和 `rein_task` 的前提下加入该配置块。频道须为主任务频道或附加任务频道，路由器的 `decision.allowPaidJev` 须已允许审核。
+只为获准查看项目和使用现有 Jev 审核的专用私有任务频道开启。先核对 Linear 团队到公开 GitHub 仓库的官方同步关系及镜像归属方式和作者 ID，项目仅包含已授权工作。服务端环境变量提供 Linear API 密钥和只读 GitHub 凭据，账号和配置保密。以下均为合成示例。在 `plugins.entries.rein-acp.config` 已启用 `taskLoop: true` 和 `rein_task` 的前提下加入该配置块。频道须为主任务频道或附加任务频道，路由器的 `decision.allowPaidJev` 须已允许审核。
 
 ```json
 {
@@ -32,15 +32,21 @@ Only enable for a dedicated private task channel whose audience may see the proj
 }
 ```
 
+### Mirror attribution / 镜像归属
+
+Choose exactly one private setting. Keep `syncBotId` for an existing GitHub `Bot`. For [Linear sync through a connected account](https://linear.app/docs/github-to-linear), **replace** that field with `"syncLinearAppAuthorId": "56"` (synthetic). Supply the expected GitHub author's numeric ID as a decimal string. The reader `githubActorId` does not authorize a mirror. Both the [issue and repository list](https://docs.github.com/en/rest/issues/issues) must show `user.type=User`, that author ID and `performed_via_github_app` with numeric ID `1658531` and slug `linear-code`. Missing or inconsistent attribution cannot confirm sync. Do not infer it from the login or title. Changing modes or authors invalidates prior progress authorization. To roll back, restore the original setting and preserve the ledger.
+
+私有配置二选一。原有 GitHub `Bot` 继续用 `syncBotId`。若 Linear 通过已关联的账号同步，把该字段**替换**为 `"syncLinearAppAuthorId": "56"`（合成示例），填入预期 GitHub 作者的十进制数字 ID 字符串。只读账号 `githubActorId` 不能证明镜像归属。工单详情和仓库列表均须返回 `user.type=User` 和预期作者 ID，且 `performed_via_github_app` 的数字 ID 为 `1658531`、slug 为 `linear-code`。归属字段缺失或不一致时不得确认同步，不能凭登录名或标题认定。切换归属方式或作者后不能沿用旧进展授权。回退时恢复原配置，保留账本。
+
 The sender grant applies only to current members of that workspace and channel. Public terms are a project vocabulary, not ticket templates. Each field uses 2–120 characters from approved English words or Chinese terms, spaces, commas and Chinese stops. Unknown wording needs clarification. A Jev check can veto intent, accuracy or public suitability (each needs ≥0.90). No chat transcript is sent to the trackers. The private trigger must match the host's current written Slack message ID, at most ten minutes old. Queued turns without that proof, stale traffic, references, private material, questions and discussion must not open tickets.
 
 发送者授权仅适用于该工作区和频道的当前成员。公开词表按项目配置，无需预设单据。每个字段为 2–120 字符，仅使用获准英文单词或中文词语、空格、逗号和中文句号。无法表述时应追问。Jev 分别核对交办意图、内容忠实性和可公开性，三项均须达到 0.90。不会把聊天记录提交到工单系统。触发消息必须与宿主当前写入的 Slack 消息 ID 一致，且不超过十分钟。缺少凭据的排队消息、历史消息、既有引用、私密材料、问答和讨论均不应建单。
 
 ## Find the original / 查找原单
 
-For a follow-up, call `rein_task` with only `action=resolve_assignment`. The fresh Slack message may contain one Linear ID, a workspace issue link or an official GitHub issue link. A GitHub match requires a unique Linear attachment and the verified bot mirror. Conflicting event and thread bindings require clarification. Only a fresh choice such as `DEM-7` binds the selected source to an ambiguous thread. This action only reads the trackers. Return the link in the current thread. For closed or archived work, report the state and approved `Result: ` line first, or say the result is unavailable. Never infer acceptance, reopen or resume from a match.
+For a follow-up, call `rein_task` with only `action=resolve_assignment`. The fresh Slack message may contain one Linear ID, a workspace issue link or an official GitHub issue link. A GitHub match requires a unique Linear attachment and the verified mirror author and origin. Conflicting event and thread bindings require clarification. Only a fresh choice such as `DEM-7` binds the selected source to an ambiguous thread. This action only reads the trackers. Return the link in the current thread. For closed or archived work, report the state and approved `Result: ` line first, or say the result is unavailable. Never infer acceptance, reopen or resume from a match.
 
-续办时只传 `action=resolve_assignment` 给 `rein_task`。当前 Slack 消息可带一个 Linear 编号、工作区工单链接或官方 GitHub 链接。GitHub 引用必须核实唯一的 Linear 附件和机器人镜像。事件和线程绑定冲突时追问。多单难以区分时，等用户用新消息选定编号（如 `DEM-7`）后再绑定。此动作只读两端，在当前线程回复链接。已关闭或归档时先报告状态和词表允许的 `Result: ` 行，缺结果则说明。匹配不代表已验收或获准重开、执行。
+续办时只传 `action=resolve_assignment` 给 `rein_task`。当前 Slack 消息可带一个 Linear 编号、工作区工单链接或官方 GitHub 链接。GitHub 引用必须核实唯一的 Linear 附件、镜像来源和作者。事件和线程绑定冲突时追问。多单难以区分时，等用户用新消息选定编号（如 `DEM-7`）后再绑定。此动作只读两端，在当前线程回复链接。已关闭或归档时先报告状态和词表允许的 `Result: ` 行，缺结果则说明。匹配不代表已验收或获准重开、执行。
 
 Without a reference or binding, Jev compares the current message with approved goal, acceptance, constraints and result fields in batches of up to 64. A single clear match (≥0.90) with all others clearly different is reusable. Otherwise ask for an ID, showing at most five verified choices. Registration still checks exact drafts first and checks paraphrases before a new write. Missing approved goals or criteria, incomplete scans (over 500 issues including archived work), or uncertain comparisons block a negative finding. Authorize this additional review only for suitable projects.
 
@@ -52,9 +58,9 @@ Share the persistent private `assignment-intake/intents.sqlite` across workers. 
 
 工作进程共用持久私有库 `assignment-intake/intents.sqlite`，重启和回退时保留绑定哈希、源单 UUID、镜像引用和回执占位。最近建单未确认或尚未出现在项目查询中时，其他草稿也不能新建。
 
-A committed claim precedes the single Linear write. For `write_unknown`, use an authorized fresh request to reconcile the original intent. Do not delete claims, replay Slack messages or create GitHub copies. The native adapter returns the Linear link to the original thread. Without a delivery receipt, report the link in the ordinary reply. At most three checks look for the one canonical attachment and the corresponding bot-created issue in the target repository. Only `paired` verifies synchronization. For `sync_pending` or `conflict`, keep the source and inspect official sync. Disable by removing `assignmentIntake`. This does not delete existing issues.
+A committed claim precedes the single Linear write. For `write_unknown`, use an authorized fresh request to reconcile the original intent. Do not delete claims, replay Slack messages or create GitHub copies. The native adapter returns the Linear link to the original thread. Without a delivery receipt, report the link in the ordinary reply. At most three checks look for the one canonical attachment and the corresponding verified mirror in the target repository. Only `paired` verifies synchronization. For `sync_pending` or `conflict`, keep the source and inspect official sync. Disable by removing `assignmentIntake`. This does not delete existing issues.
 
-持久化建单意图后只向 Linear 写一次。遇到 `write_unknown`，仅凭新授权请求核对原意图。不得删除占位、重放 Slack 消息或手工补建 GitHub 工单。原生适配器在原线程回传 Linear 链接，无送达回执时通过正常回复给出链接。最多三次核对唯一官方附件和目标仓库中的机器人镜像。仅 `paired` 表示已验证同步。遇到 `sync_pending` 或 `conflict`，保留源单，核查官方同步。移除 `assignmentIntake` 即可关闭，不删除已有工单。
+持久化建单意图后只向 Linear 写一次。遇到 `write_unknown`，仅凭新授权请求核对原意图。不得删除占位、重放 Slack 消息或手工补建 GitHub 工单。原生适配器在原线程回传 Linear 链接，无送达回执时通过正常回复给出链接。最多三次核对唯一官方附件和目标仓库中的已验证镜像。仅 `paired` 表示已验证同步。遇到 `sync_pending` 或 `conflict`，保留源单，核查官方同步。移除 `assignmentIntake` 即可关闭，不删除已有工单。
 
 ## Record a blocker across sessions / 跨会话记录阻塞
 
