@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createProfileAdminAuthorizer } from '@rein-protocol/foundation-backend/authority';
 import { enabledFoundationBackendConfig } from '@rein-protocol/foundation-backend/host-config';
 import { closed, facts } from './assignment-resolution.mjs';
+import { mirrorPrincipal } from './assignment-provider.mjs';
 
 const conflict = { status: 'conflict', instruction: 'Reread the original issue and clarify with the owner. Do not retry, reopen or restart.' };
 const unknown = { status: 'write_unknown', instruction: 'Comment unconfirmed. Check the original issue. Do not repeat the write or resume.' };
@@ -14,7 +15,7 @@ function history({ db, digest, channel, policy, approved }, issue) {
     stamp TEXT, comment TEXT UNIQUE, bodyHash TEXT, PRIMARY KEY(source, phase))`);
   const { goal, acceptance, constraints } = facts(issue, approved);
   const scope = digest(goal, acceptance, constraints, channel.workspaceId, channel.accountId, channel.agentId, policy.channelId,
-    policy.teamId, policy.projectId, policy.repositoryId, policy.linearActorId, policy.githubActorId, policy.syncBotId);
+    policy.teamId, policy.projectId, policy.repositoryId, policy.linearActorId, policy.githubActorId, mirrorPrincipal(policy));
   const rows = db.prepare('SELECT * FROM progress WHERE source=?').all(issue.id);
   const block = rows.find(row => row.phase === 'blocked');
   const resumed = rows.find(row => row.phase === 'unblocked');

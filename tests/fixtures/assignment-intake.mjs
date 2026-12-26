@@ -103,10 +103,18 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     }
     const peer = { number: 42, title: f.issues.find(i => i.identifier === 'DEM-7').title, html_url: peerUrl, repository_url: repo,
       user: { type: 'Bot', id: f.wrongBot ? 99 : 34 }, created_at: '2026-05-28T10:00:01Z' };
-    if (url === repo + '/issues/42') return response(peer);
+    if (url === repo + '/issues/42') return response({ ...peer, ...f.detail });
+    Object.assign(peer, f.listed);
     if (url.startsWith(repo + '/issues?')) return response(f.duplicate ? [peer, { ...peer, number: 43 }] : [peer]);
     throw Error('unexpected request');
   }
+  f.useLinearApp = (authorId = '56') => {
+    delete settings.assignmentIntake.syncBotId;
+    settings.assignmentIntake.syncLinearAppAuthorId = authorId;
+    host.plugins.entries['rein-acp'].config = structuredClone(settings);
+    f.detail = f.listed = { user: { type: 'User', id: Number(authorId), login: 'synthetic' },
+      performed_via_github_app: { id: 1658531, slug: 'linear-code' } };
+  };
   f.enableProgress = () => {
     f.progress = true;
     f.comments = [];

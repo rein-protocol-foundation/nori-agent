@@ -32,6 +32,10 @@ SA2.1 / #213 · December 25, 2026 (PST) · Codex. Scenario 3 remains open. 25 sy
 
 SA2.1 / #213 · 2026-12-25（PST）· Codex。场景 3 未关闭。25 项合成登记测试覆盖重投、原线程、双端链接、改写、歧义选单、已关闭结果、受众变化与并发草稿。Jev 与工单响应均为模拟。另获授权后用全新 Slack 案例核实实际双端数量、澄清回复及仅对选定工单的获准更新。事件和账号证据仅留私有位置。
 
+SA2.1 / #212 · December 25, 2026 (PST) · Codex. Four new tests failed under the Bot-only policy, then passed with explicit Linear app attribution. Both GitHub reads must match the pinned app ID, slug and configured User ID. Synthetic checks covered manual copies, conflicting actors, wrong repository, timing, duplicates, recovery, original-ticket lookup and progress across restarts. Existing Bot mode retains its progress scope. Still needed from the assigned operator: a fresh authorized assignment and private evidence of the single official mirror and original thread receipt.
+
+SA2.1 / #212 · 2026-12-25（PST）· Codex。旧配置下四项新增测试失败，显式配置官方应用代用户同步后通过。GitHub 详情和列表都须匹配固定应用 ID、slug 和预期作者 ID。合成验证覆盖手工副本、身份冲突、错误仓库、时序、重复镜像、恢复、原单定位及跨重启续办。保留旧 Bot 进展范围。待指定执行者用新授权交办核对唯一官方镜像和原线程回执，证据私下保留。
+
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. A fourteenth synthetic intake test verifies the Nori membership refusal makes no issue request and a new authorized event returns one Nori receipt in its own thread. / 第 14 项合成派单测试验证 Nori 拒绝未通过成员核验的请求，未访问工单系统。新授权事件在自己的线程收到一条 Nori 回执。
 
 SA2.1 / #212 · December 25, 2026 (PST) · Codex. Scenario 2 remains open. Thirteen synthetic tests cover multiline assignments, authorized drafting, one Linear mutation, thread receipt, unique bot mirror, refusals, concurrent requests, lost responses and restart discovery. Published SDK 2026.11.13 loaded the documented example and produced the scoped prompt from a synthetic dispatch and matching user write. No live calls. With separate authorization, verify a new ordinary assignment without ticket wording in the test channel. Retain private creation records, one Linear ID and one official GitHub peer, plus the actual thread link, goal, criteria and next step.

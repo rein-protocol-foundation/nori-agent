@@ -411,3 +411,60 @@ test('a three-character Linear identifier can select a scoped ticket', async t =
   assert.equal((await f.lookup('A-1')).identifier, 'A-1');
   assert.equal(f.posts.length, 0);
 });
+
+test('Linear app attribution is explicit, exclusive and independent of the read credential', () => {
+  const { syncBotId, ...base } = policy;
+  const validate = fields => validateAcpConfig({ ...raw, assignmentIntake: { ...base, ...fields } });
+  assert.equal(validate({ syncBotId }).assignmentIntake.syncBotId, syncBotId);
+  assert.equal(validate({ syncLinearAppAuthorId: '56' }).assignmentIntake.syncLinearAppAuthorId, '56');
+  for (const fields of [{}, { syncBotId, syncLinearAppAuthorId: '56' },
+    ...[null, '', '0', '056', '56 ', 'synthetic', 56, ['56'], '9007199254740993'].map(syncLinearAppAuthorId => ({ syncLinearAppAuthorId }))])
+    assert.throws(() => validate(fields), /assignment_policy_invalid/);
+});
+
+test('Linear app on behalf of the configured author pairs once, recovers and resolves via GitHub', async t => {
+  const f = fixture(t);
+  f.useLinearApp();
+  f.lost = true;
+  const pair = await f.run();
+  assert.equal(pair.status, 'paired');
+  assert.equal(pair.githubIssue, 42);
+  assert.equal((await f.run()).status, 'paired');
+  assert.equal((await f.lookup(peerUrl)).identifier, pair.identifier);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies.length, 1);
+  assert.deepEqual(f.githubWrites, []);
+  assert.doesNotMatch(JSON.stringify([pair, f.replies]), /linear-code|synthetic|1658531/);
+});
+
+test('app and author identity must match on both reads, even with the same title, login and attachment', async t => {
+  const f = fixture(t);
+  f.useLinearApp();
+  const good = f.detail;
+  for (const side of ['detail', 'listed']) {
+    for (const patch of [
+      { user: null }, { user: { ...good.user, type: 'Bot' } }, { user: { ...good.user, id: 12 } },
+      { user: { ...good.user, id: '56' } }, { user: { ...good.user, id: [56] } },
+      { performed_via_github_app: null }, { performed_via_github_app: undefined },
+      ...[{ id: 1658531 }, { slug: 'linear-code' }, { id: 1658531, slug: 'other' },
+        { id: 99, slug: 'linear-code' }, { id: '1658531', slug: 'linear-code' }].map(performed_via_github_app => ({ performed_via_github_app })),
+      { created_at: '2026-05-28T09:59:59Z' }, { pull_request: {} }, { repository_url: repo + '-other' },
+      { html_url: peerUrl + '1' },
+    ]) {
+      f[side] = { ...good, ...patch };
+      assert.notEqual((await f.run()).status, 'paired', side + JSON.stringify(patch));
+      assert.equal((await f.lookup(peerUrl)).status, 'clarify');
+    }
+    f[side] = good;
+  }
+  f.duplicate = true;
+  assert.equal((await f.run()).status, 'conflict');
+  f.duplicate = false;
+  f.issues[0].attachments.nodes.push({ url: peerUrl + '1' });
+  assert.equal((await f.run()).status, 'conflict');
+  assert.equal(f.posts.length, 1);
+  assert.deepEqual(f.githubWrites, []);
+  const legacy = fixture(t);
+  legacy.detail = legacy.listed = { ...good, user: { ...good.user, id: Number(policy.syncBotId) } };
+  assert.equal((await legacy.run()).status, 'conflict');
+});
