@@ -45,7 +45,15 @@ The gateway owns the polling lifecycle. It stores schedules and receipts under
 restarts. To stop polling, disable the block and preserve the ledger. Previously accepted
 work still requires the backend's dispatch-time permission and cancellation checks.
 See the [service contract](../../docs/agent/requirements/integration-contracts.md#activity-reminder-pilot)
-before enabling. Run `node --test tests/activity-reminders-native.test.mjs` for synthetic coverage.
+before enabling. Intake alone does not post to Slack.
+
+The separate `activityReminders.slackDelivery` block defaults off. An operator must explicitly
+enable it and bind `activityId` (one enrolled lowercase UUID), `botUserId`, `leadId` and
+`spaceId` (an existing one-to-one IM). The [delivery contract](../../docs/agent/requirements/integration-contracts.md#optional-private-slack-delivery)
+defines the separate grant, environment variables, provider checks and recovery limits.
+A missing or ambiguous receipt never triggers another write. Disable this block and retain
+the private ledger for review. Neither example config nor synthetic evidence enables delivery.
+Run `node --test tests/activity-{reminders,delivery}-native.test.mjs` in Bash for synthetic coverage.
 
 ### Governance tools
 

@@ -37,6 +37,12 @@ SA-M3 / Refs #237 · 2026-12-26 PST · Codex · Synthetic only. Five new [workfl
 
 仅合成验证。未启用、收件人不唯一、身份或线程不符时拒绝。并发、重启、丢失卡片回执或撤权均不会重建。取消无发送意图和回执，另一组合成审批仅受理一次，刷新只读同一回执。命令不能替代按钮，工具不能改稿。仍需在两条获准的新线程中由本人先取消，再批准并刷新，分开核对界面、零发送、唯一受理回执、送达事件及无重发。
 
+## Persistent agent approval
+
+Refs #359 · 2026-12-26 PST · Codex · Partial. [Synthetic tests](../../../tests/agent-creation.test.mjs) recorded one simulated creation across concurrent and subsequent attempts. Cancellation, timeout, an expired turn, changed arguments, a change in the configured request workspace or channel, missing approval and lost requester authority each recorded zero. The [SDK proposal](../reference/slack-development.md#approval-in-the-designated-slack-channel) covers what remains unverified, including the decision channel and current reviewer authority. No live approval or creation.
+
+Refs #359 · 2026-12-26 PST · Codex · 部分验收。并发执行及后续重试合计仅一次模拟创建。取消、超时、请求轮次过期、改参、请求工作区或频道配置变化、缺少批准及请求者失权均为零次。尚无法核验实际批准频道与审批人当前权限，见上方 SDK 建议。未触发真实审批或创建。
+
 ## Task control denial
 
 Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.
@@ -1679,6 +1685,22 @@ rules, authorized chat and website adapters with durable deduplication, and fina
 仍需明确素材权利、保留和确认规则，接入获授权的聊天及网站服务，验证持久去重、真实回链、撤回更正与财务负责人对账。
 
 ## Activity reminder service
+
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · Partial. The [delivery suite](../../../tests/activity-delivery-native.test.mjs)
+uses the registered service, SQLite, Slack Web SDK 8.10.0 and intercepted HTTP. It checks
+one bounded write, separate authentication, fixed content, cancellation, expiring permits,
+membership changes, rate limits, lost responses, restart and identical confirmation.
+The SDK marks `is_open` and `num_members` optional. The successful fixture omits both and
+requires a complete roster of the two exact IDs. Incomplete and contradictory evidence
+stops delivery. The [contract](../requirements/integration-contracts.md#optional-private-slack-delivery)
+matches Foundation PR #73. No live Slack response, deployment or delivery was tested.
+Keep disabled pending an authorized private pilot, actual bot metadata, message ID
+retention, timestamps, cancellation and provider readback. No atomic cross-service guarantee.
+
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · 部分通过。实际服务与 Slack SDK 使用拦截的 HTTP 和临时 SQLite。
+两项可选字段都缺失时，仍须确认既有单人私信及完整的两名成员。名单变化、许可失效、取消或证据冲突时停发。
+响应丢失或重启后只回读或提交原证明。未启用、未发送、未验证线上响应。待授权试点核实实际机器人字段、消息标识、
+时间戳、取消和渠道回执。两端无法原子提交。
 
 M3 AC10–11 · #156 · 2026-12-26 PST · Codex · Partial. The [native entry tests](../../../tests/activity-reminders-native.test.mjs)
 register the operations plugin with an internal Slack profile, a synthetic gateway scheduler
