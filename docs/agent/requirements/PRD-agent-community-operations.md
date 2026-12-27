@@ -62,6 +62,10 @@ If the same event requests funding, it enters a periodic selection round. The Ag
 
 ## 2. Confirmed Decisions, Product Recommendations, and Open Items
 
+**Next Events pilot only.** The [owner decision of 2026-12-25](decisions.md#next-events-pilot)
+supersedes the general examples and open questions below for one future round. The 24-hour cutoff
+is for proposal intake. It does not approve a briefing or schedule.
+
 ### 2.1 Confirmed Requirements
 
 | ID | Confirmed decision |
@@ -72,7 +76,7 @@ If the same event requests funding, it enters a periodic selection round. The Ag
 | C04 | Only members with active Contributor status may formally submit event proposals and serve as primary event leads. |
 | C05 | The Agent assesses feasibility, budget, and potential negative impact. Zero-budget events need a fast approval path. |
 | C06 | Events requesting organizational funding enter a selection queue for an online Board approval vote. |
-| C07 | Run selection rounds weekly or every two weeks, with a short voting window facilitated and announced by the Agent. The exact cadence and window length remain unconfirmed. |
+| C07 | Run selection rounds weekly or every two weeks, with a short voting window facilitated and announced by the Agent. Outside the next Events pilot, cadence and window length remain unconfirmed. |
 | C08 | Only eligible Board members may vote, every eligible member holds one equal weight, and P0 voting is **approve-only**: there is no reject choice, `abstain` means casting no approvals, each proposal type sets a maximum approvals per voter (usually one, sometimes several), and the candidate with the highest approval count wins. A round in which every ballot abstains produces no winner. Weighted voting is deferred. |
 | C09 | After approval, the Agent automatically creates the event's communication space and proactively reminds and follows up with participants responsible for delivery. |
 | C10 | People execute in-person events. The lead submits photographs and a written summary for completion review. |
@@ -128,8 +132,7 @@ assembles the candidate pool itself from stored proposals, re-offering recently 
 no caller supplies candidates, a cap or an option label; the ballot tool accepts approvals bounded
 by the poll's own approval limit, and an empty list is the abstention. The database freezes the
 candidate list and both limits. C08 and C14 therefore have a registered code path, and the remaining
-gaps are the unapproved concrete cap and approval-budget values plus the absence of any live
-database or Slack workspace.
+gaps include verifying the approved pilot limits against a frozen roster and proving private delivery.
 
 **C15 now has a registered Agent-facing path, exercised only by local tests.** The writer
 `foundation-db-writer.ts` exposes revision recording and the `<env>_rein_approve_revision` call, and a
@@ -177,11 +180,9 @@ competition). Building those paths now would encode unapproved policy without pr
 slice any sooner. Recommendation: ship the four v0.1 steps against real data, then admit each
 deferred area only once its rule and owner are recorded in the [decision register](decisions.md).
 
-Two boundaries must be stated honestly. The highest-count tie rule is not adopted: when the top
-approval count is shared, the Agent must not declare an official winner and must not silently break
-the tie, and how such a round is decided still needs confirmation. An all-abstain round is different
-and is settled by rule: it has no winner. And an approval does not move money: a passed vote
-produces a decision record, while people pay and account for it outside the Agent.
+For the next Events pilot a highest-count tie means no winner. For other rounds without a
+confirmed tie rule the Agent must never resolve a tie itself. All abstentions produce no winner.
+A decision record moves no money.
 
 ## 3. Product Goals and Definition of Success
 
@@ -821,6 +822,8 @@ Monthly reviews should examine which routine tasks still require people, which r
 5. **Extend community operations.** Add event series, collaboration matching, social media image and text posts, and a second platform while preserving identities, proposals, and contribution histories.
 
 ## 16. Decisions Awaiting Confirmation
+
+The voting items here exclude the [next Events pilot](decisions.md#next-events-pilot).
 
 These are product configuration and governance decisions. They do not block writing the PRD or continuing design, but required items must be resolved before official launch.
 
