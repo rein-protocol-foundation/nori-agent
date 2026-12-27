@@ -28,7 +28,19 @@ identity lookup, poll creation, ballot writes or finalization. Ordinary multi-ap
 round tests still pass. No real identities, ballots or schedules were used.
 
 仅下一轮 Events 试点已决。合成测试通过，普通多选轮次及新旧轮次隔离回归通过。
-检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
+检查器不能开票。仍需绑定获授权轮次并验证个人票保密和结果受众。
+
+2026-12-26 PST · Codex · Refs #154 · AC05–07 · Partial.
+[Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74)
+deployed at `9f270db`. An empty POST returned 403 with no body. The
+[private IM examples](../../../tests/events-private-im.test.mjs) specify the audience,
+projections and silence required on duplicate or failure. These are offline comparisons only.
+The ordinary Board tools rejected unlisted synthetic IMs twice without identity or ballot calls.
+The [transport gap](../requirements/integration-contracts.md#private-events-ingress-remains-blocked)
+prevents enabling private voting. No verified receipt delivery, isolation or live acceptance.
+
+后端已发布，空请求被拒绝。合成样例仅校验预期受众、字段和失败行为。普通董事工具重复拒绝未列入
+范围的私信，未查身份或选票。当前无法在持久化前独占原始签名请求，未接入、未投递、未实测。
 The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
 
 ## Slack text window

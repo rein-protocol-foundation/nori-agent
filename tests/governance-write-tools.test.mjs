@@ -3102,3 +3102,21 @@ test('only the authorized author may query a single receipt and only a non-Board
     }
   }
 });
+
+test('private Events requests cannot use ordinary Board tools, including on retry', async () => {
+  const { tool, calls } = build({ channel: 'DFIXTURE', fakes: createFakes({ member: director() }) });
+  for (const [name, args] of [
+    ['rein_poll_vote', { pollId: POLL, approvedProposalIds: [CANDIDATE_A] }],
+    ['rein_poll_vote', { pollId: POLL, approvedProposalIds: [] }],
+    ['rein_poll_result', { pollId: POLL }],
+  ]) {
+    for (const attempt of ['original', 'duplicate']) {
+      const result = await tool(name).execute(attempt, args);
+      assert.equal(result.details.error, 'channel_out_of_scope');
+      for (const value of ['DFIXTURE', SENDER, CONTACT, POLL, CANDIDATE_A]) {
+        assert.ok(!JSON.stringify(result).includes(value));
+      }
+    }
+  }
+  for (const key of ['member', 'getPoll', 'castBallot', 'finalizePoll']) assert.deepEqual(calls[key], []);
+});
