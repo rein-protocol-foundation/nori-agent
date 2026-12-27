@@ -14,6 +14,17 @@ round tests still pass. No real identities, ballots or schedules were used.
 检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
 The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
 
+## Slack thread attachment receipt
+
+SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex · **Open, synthetic coverage only.**
+[Local checks](../../../tests/slack-attachment-receipt.test.mjs) reject missing thread facts, foreign cards and senders, stale requests, unrelated files and non-text inputs. The [native fixture](../../../tests/fixtures/slack-attachment-receipt-native.ts) uses synthetic Slack callbacks and a disposable host store. It renders the host's buttons, submits the parsed denial or one-time decision to the SDK, observes which handler runs, checks the dispatcher output and detaches. The positive control supplies the file's source ID. It cannot establish what a Slack upload actually carries. No test handler is installed in the gateway.
+
+[Native CI on b94fd3ab](https://github.com/rein-protocol-foundation/nori-agent/actions/runs/52060963946/job/160973758413) passed after the fixture accepted the SDK’s exact local path alias. The suite had 3,121 passes, 33 skips and no failures.
+
+The pin can substitute thread-starter media for missing direct media in Slack preparation. A receipt requires independent proof that the file belongs to the current message. The native approval has a 30-minute pending lifetime and the request type exposes no shorter binding lease. A local time check cannot cancel an outstanding host approval. Missing owners can fall back to regular dispatch. Keep live use blocked until expiry, provenance and a zero-inference fallback are enforced. Acceptance still requires an authorized new private thread, one-time human approval, owner and source correlation, independent Slack readback and verified removal.
+
+仅限合成验证。b94fd3ab 原生 CI 通过，3,121 项通过，33 项跳过，无失败。原生测试由宿主签发审批选项，模拟点击并核对拒绝、一次批准、处理顺序及撤销。正例显式提供附件来源，未证实真实上传具备该字段。审批等待期、绑定期限、首帖附件继承及常规派发回退仍需保护。未安装插件。待授权新线程逐条核对本人批准、接管、收件端读回和撤销。
+
 ## Fixed draft command in a Slack test thread
 
 SA-M3 / Refs #237 · 2026-12-26 PST · Codex · Synthetic only. Five new [workflow tests](../../../tests/partnership-workflow.test.mjs) exercise opt-in, exact thread and approver, one recipient, concurrent retries, restart, lost card receipt and membership revocation. A cancelled draft has no send intent or receipt. A second fixture accepts one simulated send and verifies the same receipt with one read. Text decisions, text refresh and tool edits fail. The public SDK smoke check produced one card across two commands. The pinned CI fixture also checks model and provider counts.
