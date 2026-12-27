@@ -8,6 +8,19 @@ After merging 0f0fddaa, the same command with `activity-reminders-native` added 
 
 SA-M3 / Refs #237 · 2026-12-26 PST · Codex · [Synthetic checks](acceptance-evidence.md#fixed-draft-command-in-a-slack-test-thread). Node 24.16.0 passed 47/47 with `node --test tests/partnership-{mail,workflow}.test.mjs tests/slack-trust.test.mjs`, plus scaffold and diff checks. Missing Lobster and SDK dependencies were resolved with local package links and offline OpenClaw 2026.11.13. The standalone SDK probe needed a command description and absolute state directory before passing. No live calls, deployment or config changes. [Native CI on 30cb4a45](https://github.com/rein-protocol-foundation/nori-agent/actions/runs/52061207880/job/160974504131) passed the pinned gateway probe with synthetic transport. The suite had 3,123 passes, 33 skips and no failures. Human acceptance remains pending. Remove the thread setting after decisions and refresh to disable the command. Keep the ledger.
 
+Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [Partial, synthetic only](acceptance-evidence.md#event-proposal-review).
+The default-off Slack pilot uses dedicated Foundation prepare, submit and author status requests.
+Old pilot tokens lack a website binding and require fresh preparation. A missing response permits only
+same-ID reconciliation. Ordinary proposals retain their existing transport. Initial fixture runs lacked
+a host run ID and a proposal guard also intercepted poll opening. Corrected the fixture and guard scope.
+After syncing #605, installed the missing cached Slack Web SDK 8.10.0 and linked the local backend package.
+Node 26.13.1 with cached OpenClaw 2026.11.13 and TypeBox 1.3.30 passed 643/643 in Bash with
+`node --test --test-timeout=15000 tests/{events-pilot,agent-profiles,plugin,proposal-*,proposals,governance*,foundation-backend,backend-adapter,backend-boundary,backend-runtime,identity-tools,request-context,p0-rehearsal,vote-tally,poll-reply-guard,vote-reply-guard,ci-scope,activity-reminders-native,activity-delivery-native}.test.mjs`.
+Scaffold and diff checks passed. The in-memory website route check used 16 synthetic requests,
+mock authentication and mock RPC. No real database, Slack, vote, funds or configuration changes.
+Keep the pilot off and preserve bindings and receipts on rollback. Do not redirect the reserved type.
+Next verify the approved window, caller, reviewer assignments and redacted live receipts before closure.
+
 Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [Partial](acceptance-evidence.md#event-proposal-review).
 Node 26.13.1, cached OpenClaw 2026.11.13 and TypeBox 1.3.30, local Foundation package link.
 In Bash, `node --test --test-timeout=15000 tests/{agent-profiles,plugin,proposal-*,proposals,governance*,backend-adapter,backend-boundary,backend-runtime,identity-tools,request-context,p0-rehearsal,vote-tally,poll-reply-guard,vote-reply-guard,ci-scope}.test.mjs` passed 527 synthetic checks. Scaffold and diff checks passed.

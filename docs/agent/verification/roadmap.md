@@ -827,7 +827,7 @@ allocation, competing proposals and the weighted round model; they do not block 
 
 ## P0 release evidence
 
-- [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board. #155 adds [optional Foundation review routing](acceptance-evidence.md#event-proposal-review). Real proposals remain pending. / #155 已接入默认关闭的 Foundation 审批分流，仍待真实提案验收。
+- [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board. #155 adds [optional Foundation preparation, submission and receipt lookup](acceptance-evidence.md#event-proposal-review). Real proposals remain pending. / #155 已接入默认关闭的 Foundation 准备、确认提交和回执查询，仍待真实提案验收。
 - [ ] AC05–AC08: frozen inputs; no proxy/late/ambiguous votes; configured abstention/recusal/quorum/ties; no overspend under concurrency. #157 verified simultaneous decisions locally. Cross-round reservation remains unverified. / #157 已在本地验证并发结票，跨轮资金预留仍待验收。
 - [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects. [#156](acceptance-evidence.md#activity-reminder-service) tests scheduling, one-use delivery and authenticated IM readback with intercepted HTTP. Live acceptance remains open. / #156 已合成验证调度、一次性投递和私信回读，真实工作区、投递与跨系统更新仍待验收。
 - [ ] AC12–AC15: incremental evidence; alternatives to photos; final-version and rights confirmation; unique publication; finance statuses independent. [#158](acceptance-evidence.md#activity-outcomes) verified the read-only boundary. Closed PR #2 lost prior fields and missed a late revocation. / 主线只读边界已核验，旧实验补交丢字段、入队后撤权未拦截，发布与对账待验收。
