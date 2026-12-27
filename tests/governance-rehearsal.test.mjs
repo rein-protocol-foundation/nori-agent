@@ -29,6 +29,7 @@
 // Run: node --test tests/governance-rehearsal.test.mjs
 
 import test from 'node:test';
+import { eventRequest, pilot } from './fixtures/proposal-review.mjs';
 import assert from 'node:assert/strict';
 import { createBackendRuntime } from '../packages/foundation-backend/backend-runtime.ts';
 import { createBackendTransport } from '../packages/foundation-backend/backend-transport.ts';
@@ -1297,7 +1298,13 @@ test('no rehearsal turn writes when the foundationDb block is absent, the channe
 
 // Exercise the host wrapper and wire format too. Only the remote endpoints are simulated.
 // A second enrolled workspace has the same sender string but no link to the first contact.
-test('Slack binding and proposal confirmation recheck the current workspace and link on every turn', async () => {
+test('Slack binding and proposal confirmation recheck the current workspace and link on every turn',
+  () => rehearseProposal({ title: 'Reading circle', voteType: VOTE_TYPE }));
+
+test('pilot review survives the Slack proof and backend adapter without sending the private operator scope',
+  () => rehearseProposal(eventRequest(), { ...pilot, workspaceId: TEAM }));
+
+async function rehearseProposal(draft, proposalReviewPilot) {
   const other = 'C_OTHER';
   const config = {
     ...baseConfig,
@@ -1361,7 +1368,8 @@ test('Slack binding and proposal confirmation recheck the current workspace and 
   const registrations = [
     createIdentityToolsRegistration({ runtime }),
     createGovernanceReadToolRegistration(options),
-    createGovernanceWriteToolRegistration({ ...options, confirmationSigningKey: CONFIRMATION_KEY }),
+    createGovernanceWriteToolRegistration({ ...options, confirmationSigningKey: CONFIRMATION_KEY,
+      proposalReviewPilot, now: () => new Date('2026-09-25T10:30:00Z') }),
   ].map(registration => runtime.wrapRegistration(registration));
 
   async function call(name, args = {}, channel = PROPOSAL_CHANNEL) {
@@ -1383,7 +1391,6 @@ test('Slack binding and proposal confirmation recheck the current workspace and 
   }
 
   const submit = 'rein_governance_proposal_submit';
-  const draft = { title: 'Reading circle', voteType: VOTE_TYPE };
   const checkDenied = async (expected, args, channel) => {
     const member = await call('rein_member_status', {}, channel);
     assert.equal(member.status, expected);
@@ -1423,4 +1430,11 @@ test('Slack binding and proposal confirmation recheck the current workspace and 
   assert.equal(writes.length, 1);
   assert.equal(writes[0].input.proposerContactId, undefined);
   assert.equal(world.proposals.get(submitted.proposalId).proposerContactId, CONTRIBUTOR.contactId);
-});
+  if (proposalReviewPilot) {
+    assert.equal(submitted.reviewRoute, 'fast_review');
+    assert.equal(submitted.approved, false);
+    assert.equal(writes[0].input.reviewScope, undefined);
+    assert.equal(writes[0].input.requestedMinor, 0);
+    assert.equal(JSON.parse(writes[0].input.summary).reviewOnly, 'fast_review');
+  }
+}
