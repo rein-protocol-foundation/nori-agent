@@ -1549,7 +1549,7 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 | AC07 | `governance.test.mjs` covers replacement, recusal, abstention, quorum, ties and thresholds; `vote-tally.test.mjs` covers one equal weight per eligible member, an empty approval list casting no approval and a tie or empty poll producing `no_winner`; `governance-write-tools.test.mjs` and `governance-rehearsal.test.mjs` exercise the registered tools' approve-only enforcement, the per-poll `maxApprovalsPerVoter` bound, the frozen candidate list and the deadline that decides a round. `proposal-feedback-tools.test.mjs` covers the post-result rule in both directions: an ordinary title or summary revision is applied by the Agent with no separate approval, a material revision is refused with `revision_not_approved` until a current director's approval is recorded, a comment applies nothing, and every feedback call is Board-scoped. The Board-scoped recusal and retry checks in the host-bound vote bridge moved to a follow-up PR with `governance-tool-bridge.ts`. The per-type maximum approvals and candidate cap are confirmed rules (C08, C14, D08, D09) with concrete values still unapproved configuration. | Local modules and database tools tested, including the post-result feedback tools; database tools registered only under explicit `foundationDb` config | Confirmation of the highest-count tie rule, the approved per-type values, an approved voter list, the feedback author scope and a real round audit. Weighted, quorum and recusal rules are deferred from v0.1. |
 | AC08 | [#157 local concurrency check](#concurrent-poll-decisions) and `governance.test.mjs` cover separate decisions, exact fit and shortfall. / 本地验证了独立结票、预算刚好用完及不足。 | Core tested; deferred from v0.1 | Atomic reservation against an authoritative finance source under concurrent rounds. v0.1 does not allocate one budget across competing proposals. |
 | AC09 | [#156](#activity-rehearsal) checks final approval, failed creation, a lost receipt and same-key lookup within one timeline. / 同一演练中验证审批、失败重试与回执丢失后的查找。 | Synthetic plugin test | Durable provider lookup proving one real workspace across timeout, retry and restart. |
-| AC10 | [#156](#activity-rehearsal) checks due tasks, completion, quiet hours, snooze and rescheduling. / 验证待办、完成、静默、暂缓和改期。 | Synthetic plugin test | Authorized scheduled runner and actual delivery receipts. |
+| AC10 | [#156](#activity-reminder-service) checks scheduling, quiet hours, snooze, revision changes and receipt recovery. / 验证调度、静默、延期、版本变化及回执恢复。 | Synthetic plugin test | Authorized scheduled runner and actual delivery receipts. |
 | AC11 | [#156](#activity-rehearsal) projects registration and announcements, pauses for explicit acceptance, changes the lead and stops cancelled work. / 模拟报名与公告，交接须明确接受，取消后停止跟进。 | Synthetic plugin test | Transactional changes across owners, verified roles, actual recipient notifications and finance reconciliation. |
 | AC12 | [#158](#activity-outcomes) reproduced lost fields on a partial update in closed PR #2. / 旧实验补交时丢失已有字段。 | Gap reproduced | Authorized incremental intake retaining prior evidence, missing items and discrepancies. |
 | AC13 | [#158](#activity-outcomes) reproduced delivery after asset consent was revoked in the experiment. / 旧实验撤权后仍模拟投递。 | Gap reproduced | Agreed alternatives, retention rules, exclusion at dispatch and removal after withdrawal. |
@@ -1649,6 +1649,26 @@ Still needed under the [open decisions](../requirements/decisions.md) and
 [outcome handoff](../../../templates/outcome.md) are approved rights, retention and confirmation
 rules, authorized chat and website adapters with durable deduplication, and finance-owner records.
 仍需明确素材权利、保留和确认规则，接入获授权的聊天及网站服务，验证持久去重、真实回链、撤回更正与财务负责人对账。
+
+## Activity reminder service
+
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · Partial. The [native entry tests](../../../tests/activity-reminders-native.test.mjs)
+register the operations plugin with an internal Slack profile, a synthetic gateway scheduler
+and intercepted HTTP. Two SQLite connections race for one slot. Reopening the database retains
+claims, cancellation and authority revisions. A newer denial initially allowed an older active
+snapshot after rollback. The regression now preserves the newer revision even when planning fails.
+A first observation after a date or zone change retains the spent snooze without moving the
+delay. A same-schedule handoff preserves the delay for the accepted replacement. Both
+between-poll cases failed before the original schedule was bound to the snooze.
+The 24-hour key matches the synthetic Foundation vector. Timeout and accepted responses lead only to receipt lookups. The harness distinguishes rejection,
+acceptance, delivery and uncertain outcomes. No host timer, production activity or delivery ran.
+
+The [pilot contract](../requirements/integration-contracts.md#activity-reminder-pilot) still
+needs authorized verification of server enrollment, private workspace uniqueness, identity,
+actual scheduled delivery, suppression of queued work on handoff or cancellation and provider
+receipts. The simulator below remains isolated. No registration or finance change is claimed.
+
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · 部分通过。实际插件注册使用合成调度器和拦截的 HTTP。双连接并发抢占与重开数据库验证了去重、取消、权限版本和回执恢复。修复撤权后旧快照重新获准的问题。复现并修复两次轮询之间发生改期或交接的问题。改期或换时区不沿用旧延期，同一日程交接仅向新负责人保留延期。提前 24 小时的键与 Foundation 合成样例一致。超时或仅受理时只查回执，不重复派送。未启用线上计划或触发通知。仍需核实后端登记、唯一私有空间、真实身份、定时投递、交接或取消后的在途抑制和供应商回执。未验证报名及财务联动。
 
 ## Activity rehearsal
 
