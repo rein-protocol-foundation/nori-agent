@@ -34,3 +34,7 @@ test('public native reply_dispatch can silently skip a Slack worker', { timeout:
 test('the registered Router applies and restores a scoped participation hook outcome', { timeout: 180000 }, () => {
   assert.match(runNativeFixture('slack-participation-rollout.ts'), /PASS: registered Slack participation plugin changes Slack reply hook disposition/);
 });
+
+test('Slack thread approval binds and detaches through the native store', { timeout: 180000 }, () => {
+  assert.match(runNativeFixture('slack-attachment-receipt-native.ts'), /PASS: Slack thread approval, claim and detach/);
+});

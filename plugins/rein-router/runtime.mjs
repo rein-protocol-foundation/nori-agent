@@ -1,3 +1,5 @@
+import { exclusiveSlackRoom, matchingSlackWindow } from '@rein-protocol/router-config/host-config';
+import { windowPolicy, windowTarget, windowSession, windowSource, windowOpen } from './slack-text-window.mjs';
 import { slackThreadContext } from './slack-thread-context.mjs';
 import { DISCORD_RETRY_NOTICE } from './discord-policy.mjs';
 import { photonDirectPeer, resolveLarkGroupTurn, resolveScopedPolicy, describeScopedPolicies } from './scoped-policy.mjs';
@@ -89,11 +91,15 @@ export function assertRuntimeConfig(config, host) {
     throw new Error('rein_router_runtime_invalid: adminSenders require a high effort route');
   if (config.routes.find(route => route.id === config.defaultRoute)?.billingMode === 'coding-plan')
     throw new Error('rein_router_runtime_invalid: general default cannot use a coding-only plan');
-  for (const agentId of Object.keys(config.scopedPolicies ?? {})) {
+  const window = config.slackTextWindow;
+  if (window && !exclusiveSlackRoom(host, window))
+    throw new Error('rein_router_runtime_invalid: Slack window requires an exclusive room with explicit users');
+  for (const agentId of [...Object.keys(config.scopedPolicies ?? {}), ...(window ? ['main'] : [])]) {
     const agent = host.agents?.entries?.[agentId] ?? host.agents?.list?.find(agent => agent.id === agentId);
     const model = agent?.model ?? defaults;
     if (!agent || !usesRein(model) || JSON.stringify(model?.fallbacks ?? defaults?.fallbacks) !== '[]')
       throw new Error('rein_router_runtime_invalid: scoped agent requires explicit empty native fallbacks');
+    if (window && agentId === 'main') continue;
     for (const origin of config.scopedPolicies[agentId].origins.filter(origin => origin.platform === 'feishu')) {
       const feishu = host.channels?.feishu;
       const account = feishu?.accounts?.[origin.accountId];
@@ -153,7 +159,15 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
   fetchImpl = globalThis.fetch, gatewayReady, authorizeAdmin, authorizeDevelopment, usage, hostConfig = () => ({}),
   observe = () => {}, onBudgetExhausted = () => {} }) {
   const config = validateRouterConfig(raw);
-  if (config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits) && !usage)
+  const window = config.slackTextWindow;
+  const textPolicy = windowPolicy(config);
+  // Keep tombstones for delayed callbacks, even after execution settlement.
+  const windowSessions = new Set();
+  const windowCurrent = () => {
+    try { return windowOpen(window, clock()) && matchingSlackWindow(hostConfig(), window); }
+    catch { return false; }
+  };
+  if (config.enabled && (window || Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)) && !usage)
     throw new Error('rein_router_usage_required');
   const runs = new Map();
   const recent = new Map();
@@ -239,7 +253,12 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     // execution settlement. Never time-evict a potentially live boundary.
     if (runs.size >= 4096 && !runs.has(ctx.runId)) throw new Error('rein_router_overloaded');
     const previous = runs.get(ctx.runId);
-    runs.set(ctx.runId, { ...previous, at: clock(), agentId: previous?.agentId ?? ctx.agentId,
+    const bounded = previous?.bounded || windowTarget(window, ctx);
+    if (bounded && ctx.sessionId && !windowSessions.has(ctx.sessionId)) {
+      if (windowSessions.size >= 4096) throw new Error('rein_router_overloaded');
+      windowSessions.add(ctx.sessionId);
+    }
+    runs.set(ctx.runId, { ...previous, bounded, at: clock(), agentId: previous?.agentId ?? ctx.agentId,
       // One counter object per run, shared by every later copy of this record.
       budget: previous?.budget ?? runBudget.createState(),
       sessionKey: previous?.sessionKey ?? ctx.sessionKey,
@@ -306,6 +325,22 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     async beforeModelResolve(event, ctx) {
       if (ctx.modelProviderId !== PROVIDER_ID) return;
       markRun(ctx);
+      // Select before automatic routing (which can itself call Jev). No route
+      // outside the singleton, including for native continuations or retries.
+      const bounded = runs.get(ctx.runId);
+      if (bounded?.bounded || windowTarget(window, ctx)) {
+        if (!bounded) return;
+        bounded.admitted = false;
+        if (!windowCurrent()) return;
+        bounded.requester = requester(ctx);
+        const source = windowSource(window, ctx, clock());
+        bounded.scopedPlan = source && resolveScopedPolicy({ main: textPolicy }, source,
+          { hasAttachments: Boolean(event.attachments?.length) });
+        if (!bounded.scopedPlan) return;
+        bounded.requested = bounded.scopedPlan.primary;
+        remember(ctx, { selection: 'slack-text-window', configured: describeRoute(config, bounded.requested) });
+        return { providerOverride: PROVIDER_ID, modelOverride: bounded.requested };
+      }
       const native = nativeTurn(ctx);
       if (native) {
         const run = runs.get(ctx.runId);
@@ -451,7 +486,11 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       const larkSource = developmentSession && larkDeveloper(ctx);
       if (developmentSession && !nativeTurn(ctx) && (!larkSource || ctx.modelProviderId !== PROVIDER_ID))
         return block('rein_lark_development_authority_required');
-      if (config.scopedPolicies?.[ctx.agentId]) {
+      const bounded = run?.bounded || windowTarget(window, ctx);
+      if (run?.bounded) run.admitted = false;
+      const source = bounded ? windowSource(window, ctx, clock()) : ctx;
+      if (bounded && (!windowCurrent() || !source || nativeTurn(ctx) || (run && !run.bounded))) return block('rein_router_scoped_route_disallowed');
+      if (bounded || config.scopedPolicies?.[ctx.agentId]) {
         // The text-only catalog cannot consume prepared images, including prompt-local
         // references that were absent at model resolution or skipped by a locked route.
         if (event?.images?.length) return block('rein_router_scoped_route_disallowed');
@@ -460,18 +499,19 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           markRun(ctx); run = runs.get(ctx.runId);
           if (run) {
             run.native = nativeTurn(ctx);
-            run.scopedPlan = resolveScopedPolicy(config.scopedPolicies, ctx, { native: run.native }); run.requester = requester(ctx);
+            run.scopedPlan = resolveScopedPolicy(bounded ? { main: textPolicy } : config.scopedPolicies, source, { native: run.native });
+            run.requester = requester(ctx);
           }
         }
         if (run?.gatewayUnavailable) return block('rein_router_gateway_unavailable');
         if ((run?.native && !nativeRouteAllowed(ctx, ctx.modelId)) || ctx.modelProviderId !== PROVIDER_ID || !run?.scopedPlan || run.requester !== requester(ctx) ||
             run.agentId !== ctx.agentId || run.sessionId !== ctx.sessionId || run.sessionKey !== ctx.sessionKey ||
             ctx.modelId !== run.scopedPlan.primary) return block('rein_router_scoped_route_disallowed');
-        const limits = config.scopedPolicies[ctx.agentId].usageLimits;
+        const limits = (bounded ? textPolicy : config.scopedPolicies[ctx.agentId]).usageLimits;
         if (limits) {
           try {
             run.usageIdentity = run.native ? nativeUsageIdentity(ctx) :
-              usageIdentity(ctx, run.scopedPlan.workspaceId, photonDirectPeer(ctx) ?? resolveLarkGroupTurn(ctx));
+              usageIdentity(source, run.scopedPlan.workspaceId, photonDirectPeer(ctx) ?? resolveLarkGroupTurn(ctx));
             usage.admit(run.usageIdentity, limits);
           } catch {
             return { outcome: 'block', reason: 'rein_router_usage_limit',
@@ -512,6 +552,9 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
       return { outcome: 'pass' };
     },
     async beforeToolCall(event, ctx) {
+      if (window && (runs.get(ctx.runId)?.bounded || runs.get(event.runId)?.bounded ||
+          (!runs.has(ctx.runId ?? event.runId) && windowSession(window, ctx.sessionKey))))
+        return { block: true, blockReason: 'Tools are disabled in the bounded Slack text window.' };
       const budgetBlock = runBudget.beforeToolCall(runs.get(ctx.runId), event);
       if (budgetBlock) return budgetBlock;
       if (larkGroup) {
@@ -646,7 +689,15 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
             finalPayload.model = gatewayModel;
             restoreToolCallIdsInPayload(finalPayload, toolCallIds);
             if (scoped) {
-              const maximum = Math.min(route.maxTokens, config.scopedPolicies[agentId].maxOutputTokens);
+              if (run.bounded) {
+                scoped.assertCurrent();
+                delete finalPayload.tools;
+                delete finalPayload.tool_choice;
+                delete finalPayload.parallel_tool_calls;
+                delete finalPayload.functions;
+                delete finalPayload.function_call;
+              }
+              const maximum = Math.min(route.maxTokens, scoped.maxOutputTokens);
               for (const key of ['max_tokens', 'max_completion_tokens']) if (finalPayload[key] !== undefined)
                 finalPayload[key] = Math.min(Number.isSafeInteger(finalPayload[key]) && finalPayload[key] > 0 ? finalPayload[key] : maximum, maximum);
               if (finalPayload.max_tokens === undefined && finalPayload.max_completion_tokens === undefined) finalPayload.max_tokens = maximum;
@@ -671,10 +722,15 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
             runBudget.recordModelResult(run, message);
           });
       };
-      if (!config.scopedPolicies) return send;
+      if (!config.scopedPolicies && !window) return send;
       return (model, context, options) => {
-        if (!agentId) throw new Error('rein_router_scoped_origin_required');
-        const policy = config.scopedPolicies[agentId];
+        if (!agentId && config.scopedPolicies) throw new Error('rein_router_scoped_origin_required');
+        const session = options?.sessionId;
+        const guarded = window && windowSessions.has(session);
+        const matches = guarded && [...runs.values()].filter(run => run.sessionId === session && run.agentId === 'main');
+        if (guarded && (agentId !== 'main' || matches.length !== 1 || simpleCompletion))
+          throw new Error('rein_router_scoped_origin_required');
+        const policy = guarded && matches[0].bounded ? textPolicy : config.scopedPolicies?.[agentId];
         if (!policy) return send(model, context, options);
         if (simpleCompletion) throw new Error('rein_router_scoped_origin_required');
         const active = [...runs].filter(([, run]) => run.agentId === agentId && run.sessionId === options?.sessionId && run.admitted);
@@ -685,6 +741,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
         const signal = AbortSignal.any([...(options?.signal ? [options.signal] : []), AbortSignal.timeout(plan.requestTimeoutMs)]);
         const assertCurrent = () => {
           if (runs.get(runId) !== run || !run.admitted || signal.aborted) throw new Error('rein_router_scoped_origin_retired');
+          if (run.bounded && !windowCurrent()) throw new Error('rein_router_slack_window_expired');
           if (policy.usageLimits) usage.assertStreamCurrent(run.usageIdentity);
         };
         return createScopedFallbackStream({ routes: [plan.primary, ...plan.fallbacks], signal, assertCurrent,
@@ -710,9 +767,11 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
             if (!Array.isArray(models) || models.length !== 1 || models[0].id !== route.gatewayModel)
               throw new Error('rein_router_scoped_gateway_key_invalid');
             assertCurrent();
+            if (run.bounded && (environment[route.gatewayKeyEnvVar] !== gatewayKey ||
+                gatewayKey === environment[config.gateway.apiKeyEnvVar])) throw new Error('rein_router_scoped_gateway_key_invalid');
             return send({ ...model, id: routeId, maxTokens: route.maxTokens, contextWindow: route.contextWindow }, context,
               { ...options, signal, maxTokens: Math.min(route.maxTokens, plan.maxOutputTokens, options?.maxTokens ?? Infinity) },
-              { run, assertCurrent, reserveRequest: policy.usageLimits
+              { run, assertCurrent, maxOutputTokens: policy.maxOutputTokens, reserveRequest: policy.usageLimits
                 ? () => usage.reserveRequest(run.usageIdentity, policy.usageLimits) : undefined });
           } });
       };

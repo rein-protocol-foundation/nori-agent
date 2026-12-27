@@ -45,7 +45,15 @@ The gateway owns the polling lifecycle. It stores schedules and receipts under
 restarts. To stop polling, disable the block and preserve the ledger. Previously accepted
 work still requires the backend's dispatch-time permission and cancellation checks.
 See the [service contract](../../docs/agent/requirements/integration-contracts.md#activity-reminder-pilot)
-before enabling. Run `node --test tests/activity-reminders-native.test.mjs` for synthetic coverage.
+before enabling. Intake alone does not post to Slack.
+
+The separate `activityReminders.slackDelivery` block defaults off. An operator must explicitly
+enable it and bind `activityId` (one enrolled lowercase UUID), `botUserId`, `leadId` and
+`spaceId` (an existing one-to-one IM). The [delivery contract](../../docs/agent/requirements/integration-contracts.md#optional-private-slack-delivery)
+defines the separate grant, environment variables, provider checks and recovery limits.
+A missing or ambiguous receipt never triggers another write. Disable this block and retain
+the private ledger for review. Neither example config nor synthetic evidence enables delivery.
+Run `node --test tests/activity-{reminders,delivery}-native.test.mjs` in Bash for synthetic coverage.
 
 ### Governance tools
 
@@ -117,29 +125,47 @@ See [setup](../../docs/agent/reference/setup.md) and [updating OpenClaw](../../d
 
 Off by default. For one authorized intake window, the operator may set
 `plugins.entries.rein-operations.config.proposalReviewPilot` alongside `agentProfiles` or `foundationDb`.
-It requires `enabled: true`, the enrolled Slack `workspaceId`, an existing `voteType`,
+It requires `enabled: true`, the enrolled Slack `workspaceId`, a newly reserved Foundation `voteType`,
 and UTC `opensAt` (inclusive) and `closesAt` (exclusive) with a Z suffix. The operator sets
 `exceptionReviewer` to `owner` or `authorized_proxy` only for verified coverage. Absence or
 `unavailable` pauses exceptions. These settings grant no role. Closing blocks further submissions
 of that type in the selected workspace until Board review and a separately configured new window.
-No automatic renewal, messages or payments. Removing the block restores ordinary intake.
+The website must separately enable the same caller, channel, workspace, round and intake window.
+Intake ends no later than 24 elapsed hours before voting opens. Keep both sides disabled until
+authorized. Never reuse the reserved type for ordinary submissions, including during rollback.
 
 The collect and submit tools take `eventMaterials` for that type. Supply audience-safe facts each
 time, including explicit cost, risk and endorsement declarations. Never infer a negative answer
 from silence. Clarify contradictions and keep sensitive details out of the shared summary.
 The draft carries only the ordinary fields. Show the full prepared facts and review destination
 to the author, then repeat the original inputs and token only after explicit confirmation in a
-later turn. The existing summary column carries the confirmed facts and review destination.
-It is descriptive and never proof of authority. A mismatched receipt requires reconciliation
-before retry. The plugin neither dispatches to a reviewer nor controls the Board candidate pool.
+later Slack turn from the same linked, active Contributor in the same approved channel.
+Never show the token. The website stores a temporary binding on prepare and commits the proposal
+and receipt together on submit. Only the dedicated `/api/agent/events-review` path handles the pilot.
+It uses the existing caller, current ingress assertion and `governance.propose`. A change in facts,
+assignment, route or window invalidates the preparation.
+
+After a timeout or mismatched receipt, stop. Use `rein_governance_proposal_submit` with only
+`action: "status"` and the original `proposalId`, even after restart or intake closure. This requires
+`governance.read` and the author's current binding. Share only with the author in the approved
+audience. Missing evidence means unknown. Never retry automatically, switch to ordinary submission
+or infer a decision. Only `approved` records independent non-budget approval. Board selection
+requires a released result. Nothing here authorizes payment, opens a round or sends a notification.
 
 默认关闭。在插件配置的 `agentProfiles` 或 `foundationDb` 同级设置 `proposalReviewPilot`。
-仅在获授权的窗口填写 `enabled: true`、已登记的 Slack 工作区、已配置的提案类型及带 Z 的起止时刻，
+仅在获授权的窗口填写 `enabled: true`、已登记的 Slack 工作区、网站新预留的提案类型及带 Z 的起止时刻，
 含开始、不含结束。仅在已核实负责人或获授权代理可处理时设置 `exceptionReviewer` 为
 `owner` 或 `authorized_proxy`。缺省或 `unavailable` 暂停例外。配置不授予角色。
-逾期停止接收该范围的提案，董事会复核后另配新轮。不会自动续期、通知或付款。移除配置恢复普通提案流程。
+网站须另行核实调用方、频道、工作区、轮次和相同的收件窗口，最迟提前 24 小时截止。
+逾期经董事会复核后另开新轮。授权前两端保持关闭，回退时也不得将预留类型改走普通提交。
 
 收集和提交都需重新提供 `eventMaterials`，草稿只携带常规字段。费用、风险、背书须明确，
 有矛盾先澄清，不从沉默推断，不在共享摘要中写敏感细节。向作者展示完整材料和分流去向，
-待下一轮明确确认后，按原输入及确认凭据提交。原摘要列保存确认的材料与去向，不能据此授予权限。
-回执不符时先核实存储结果。插件不实际派送审批，也不改变董事会候选池。
+待仍有贡献者资格的同一绑定作者在原频道后续明确确认后，用原输入及令牌提交。不得展示令牌。
+试点仅用 `/api/agent/events-review`，凭当前 Slack 断言和原有 `governance.propose` 权限准备及提交。
+准备只建立临时绑定，提交时由网站一并保存提案和回执。材料、指派、去向或窗口变化须重新准备。
+
+超时或回执不符时停下，仅用 `action: "status"` 和原 `proposalId` 调用 `rein_governance_proposal_submit`。
+重启或截止后仍可凭原作者当前绑定与 `governance.read` 查单。仅在获准范围向原作者报告。
+缺回执表示未知，不自动重试、不降级提交。仅 `approved` 表示无预算提案已独立获批。
+董事会入选须有获准发布的结果。上述状态均不授权支出，不开票或发送通知。

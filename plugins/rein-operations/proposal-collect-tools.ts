@@ -708,7 +708,7 @@ function buildTools(config: ResolvedProposalCollectConfig, ctx: any) {
             currency: request.currency,
           });
           const inPilot = pilot && voteType === pilot.voteType;
-          if (!inPilot && args?.eventMaterials !== undefined) {
+          if (!inPilot && (args?.eventMaterials !== undefined || (config.pilot && voteType === config.pilot.voteType))) {
             throw new ProposalCollectToolError('pilot_out_of_scope', 'This event is outside the configured review scope.');
           }
           // Never carry a previous draft's risk or cost declarations into a fresh assessment.

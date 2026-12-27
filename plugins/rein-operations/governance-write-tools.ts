@@ -58,13 +58,14 @@
 //   A title the database cannot answer for stays null and the answer says so, and two frozen
 //   candidates that share one title are named as ambiguous, so a caller asks which one is meant
 //   instead of this module mapping a spoken name onto an identifier.
-// - Every wired path reaches only the writer methods the backend adapter exposes.
+// - Pilot requests use only the dedicated website review endpoint after identity and type checks.
 //
 // Nothing in this module posts a message, and no tool here authorizes, moves or records money: a
 // stored proposal is a request and a poll outcome is a decision record.
 
 import { randomUUID } from 'node:crypto';
 import { Type } from 'typebox';
+import { eventReviewStatus, prepareEventReview, proposalIdPattern, submitEventReview } from './events-review-client.ts';
 import { assessEvent, eventMaterials, parseReviewPilot, scopedReviewPilot } from './proposal-review.ts';
 import {
   createConfiguredTransport,
@@ -74,7 +75,7 @@ import {
   type ResolvedBackendConfig,
 } from '@rein-protocol/foundation-backend/backend-config';
 import type { ToolProofProvider } from '@rein-protocol/foundation-backend/backend-db-adapter';
-import type { BackendTransport } from '@rein-protocol/foundation-backend/backend-transport';
+import { isBackendProof, type BackendTransport } from '@rein-protocol/foundation-backend/backend-transport';
 import {
   MAX_CONFIRMATION_TOKEN_LENGTH,
   confirmationPreview,
@@ -348,6 +349,18 @@ function assertNoPolicyArgs(args: unknown) {
         `The "${key}" argument is not accepted; the stored vote type and the database decide it.`,
       );
     }
+  }
+}
+
+// Direct execution can bypass the host schema. Never silently drop a pilot scope, freeze
+// claim or preflight result and then perform an ordinary poll operation instead.
+function assertPollArgs(args: unknown, allowed: readonly string[]) {
+  assertNoImpersonationArgs(args);
+  if (args && typeof args === 'object' && Object.keys(args).some(key => !allowed.includes(key))) {
+    throw new GovernanceWriteToolError(
+      'policy_argument_rejected',
+      'Only declared poll arguments are accepted. A caller cannot set or verify a round policy.',
+    );
   }
 }
 
@@ -626,6 +639,25 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
    * to the same proposer and payload, still inside its own time window.
    */
   const issuedConfirmationTokens = new Set<string>();
+  const attemptedReviews = new Set<string>();
+  const reviewAccess = () => {
+    const resolved = bound?.getProof();
+    if (!pilot || !resolved?.ok || !isBackendProof(resolved.proof) || ctx.backgroundRun ||
+        (ctx.inputProvenance !== undefined && ctx.inputProvenance?.kind !== 'external_user')) {
+      throw new GovernanceWriteToolError('proof_unavailable', 'A verified Slack invocation is required.');
+    }
+    return { transport: config.transport, proof: resolved.proof, assertCurrent: () => assertCurrentInvocation(ctx) };
+  };
+  const reviewTurn = () => {
+    const runId = typeof ctx?.runId === 'string' ? ctx.runId.trim() : '';
+    if (!runId) throw new GovernanceWriteToolError('turn_unavailable', 'A trusted host turn is required.');
+    return { ...reviewAccess(), runId,
+      audience: JSON.stringify([config.config.callerId, nativeChannelId, senderId]) };
+  };
+  const reviewResult = (result: Record<string, unknown>) => {
+    const details = { tool: 'rein_governance_proposal_submit', ...result };
+    return { content: [{ type: 'text' as const, text: JSON.stringify(details) }], details };
+  };
 
   /** A title is required, trimmed and bounded; a whitespace-only title is not a title. */
   const resolveTitle = (value: unknown): string => {
@@ -873,21 +905,26 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
     return approved;
   };
 
+  const proposalField = (field: ReturnType<typeof Type.String>) => pilot ? Type.Optional(field) : field;
   return [
     {
       name: 'rein_governance_proposal_submit',
       description:
-        (pilot ? 'For the configured event pilot, supply eventMaterials from the author on both turns. Show all prepared facts and the review destination. Repeat the original inputs unchanged. Routing never approves an event. ' : '') +
-        'Submit a funding request as your own linked community record, in two steps. Call it once without a confirmation token to prepare: the server writes nothing and returns the canonical proposal text plus a short-lived confirmation token. Then show that text to the proposer and call it again with the token returned unchanged and confirmPronouncedByAuthor set to true only after the proposer explicitly agrees. The caller must be the trusted sender inside an approved proposal channel and their current record must make them an active Contributor; the proposer is never taken from an argument. The request is stored against one configured proposal type, and a requested amount is recorded as a request that no one has approved. A token is bound to the exact payload and the proposer, so changing any field invalidates it, and resubmitting the same confirmed payload is the same record rather than a second proposal.',
+        (pilot ? 'For the configured event pilot, supply eventMaterials from the author on both turns. Show all prepared facts and the review destination. Repeat the original inputs unchanged only on a later author turn. Never display the token. Preparation stores a temporary binding only. To check an existing review use ONLY action=status and proposalId, including after an ambiguous submit. Never retry or use ordinary intake. Report only to the author in the approved audience. Only approved means independent review approval. Board selection never authorizes spending. ' : '') +
+        'Submit a funding request as your own linked community record, in two steps. Call it once without a confirmation token to prepare: the server creates no proposal and returns the canonical proposal text plus a short-lived confirmation token. Then show that text to the proposer and call it again with the token returned unchanged and confirmPronouncedByAuthor set to true only after the proposer explicitly agrees. The caller must be the trusted sender inside an approved proposal channel and their current record must make them an active Contributor; the proposer is never taken from an argument. The request is stored against one configured proposal type, and a requested amount is recorded as a request that no one has approved. A token is bound to the exact payload and the proposer, so changing any field invalidates it, and resubmitting the same confirmed payload is the same record rather than a second proposal.',
       parameters: Type.Object(
         {
-          ...(pilot ? { eventMaterials: Type.Optional(eventMaterials) } : {}),
-          voteType: Type.String({
+          ...(pilot ? {
+            eventMaterials: Type.Optional(eventMaterials),
+            action: Type.Optional(Type.Literal('status')),
+            proposalId: Type.Optional(Type.String({ pattern: proposalIdPattern })),
+          } : {}),
+          voteType: proposalField(Type.String({
             minLength: 1,
             maxLength: 64,
             description: 'Configured proposal type, lower snake case, such as event_budget',
-          }),
-          title: Type.String({ minLength: 1, maxLength: 200, description: 'Short proposal title' }),
+          })),
+          title: proposalField(Type.String({ minLength: 1, maxLength: 200, description: 'Short proposal title' })),
           summary: Type.Optional(
             Type.String({ maxLength: 4000, description: 'What the request covers' }),
           ),
@@ -930,6 +967,17 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
         try {
           assertNoImpersonationArgs(args);
           assertNoPolicyArgs(args);
+          if (args?.action !== undefined || args?.proposalId !== undefined) {
+            if (!pilot || args.action !== 'status' || Object.keys(args).some(k => !['action', 'proposalId'].includes(k))) {
+              throw new GovernanceWriteToolError('review_status_invalid', 'Use only status and the original pilot proposal ID.');
+            }
+            await proposalRequester();
+            return reviewResult(await eventReviewStatus(reviewAccess(), args.proposalId));
+          }
+          if (args && Object.keys(args).some(k => !['voteType', 'title', 'summary', 'requestedMinor', 'currency',
+            'eventMaterials', 'confirmationToken', 'confirmPronouncedByAuthor'].includes(k))) {
+            throw new GovernanceWriteToolError('policy_argument_rejected', 'Only declared proposal fields are accepted.');
+          }
           const title = resolveTitle(args?.title);
           const summary = resolveSummary(args?.summary);
           const request = resolveRequest(args?.requestedMinor, args?.currency);
@@ -943,7 +991,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
           const review = pilot && pilot.voteType === voteType
             ? assessEvent(pilot, instant(), title, summary, request, args?.eventMaterials)
             : null;
-          if (!review && args?.eventMaterials !== undefined) {
+          if (!review && (args?.eventMaterials !== undefined || config.pilot?.voteType === voteType)) {
             throw new GovernanceWriteToolError('pilot_out_of_scope', 'This event is outside the configured review scope.');
           }
           if (review && 'error' in review) {
@@ -951,7 +999,6 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
               approved: false, recorded: false, authorizesSpending: false,
             });
           }
-          const routing = review ? { reviewRoute: review.route, approved: false } : {};
           const payload = {
             proposerContactId: member.contactId,
             title,
@@ -962,8 +1009,11 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
             currency: request.currency,
           };
 
-          // Phase 1, prepare: no token yet, so nothing is written. The caller gets the canonical
-          // text to read back to the proposer and one short-lived token that binds this exact text.
+          const event = review && pilot
+            ? { pilot, review, payload, id: proposalIdForConfirmation(payload, confirmationSigningKey) }
+            : null;
+          // Phase 1 creates no proposal. Pilot preparation persists only a short-lived binding.
+          // Return the canonical preview and one short-lived token that binds this exact text.
           // The token is also remembered here, so this same turn cannot turn around and confirm it.
           if (args?.confirmationToken === undefined) {
             if (args?.confirmPronouncedByAuthor === true) {
@@ -972,7 +1022,8 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
                 'A confirmation needs the token returned by the prepare call; prepare first, then confirm.',
               );
             }
-            const issued = issueProposalConfirmation(payload, confirmationSigningKey, now());
+            const prepared = event ? await prepareEventReview(reviewTurn(), event, now) : undefined;
+            const issued = issueProposalConfirmation(payload, confirmationSigningKey, now(), prepared);
             // A document too large to seal into a legal token is refused here, before anything is
             // handed back: a caller never receives a token the confirm phase would have to reject.
             if (!issued.ok) {
@@ -988,7 +1039,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
               status: 'prepared' as const,
               reason: 'awaiting_author_confirmation',
               prepared: confirmationPreview(payload),
-              ...routing,
+              ...(event ? { proposalId: event.id, reviewRoute: event.review.route, approved: false } : {}),
               confirmationToken: issued.token,
               expiresAt: issued.expiresAt,
               recorded: false,
@@ -1040,7 +1091,17 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
           // The identifier is derived from the confirmed binding, so re-confirming the same text
           // addresses the same row instead of inserting a second proposal. The per-turn record id
           // is kept for the host retry path that repeats one tool call inside a single turn.
-          const id = recordId('proposal', toolCallId);
+          recordId('proposal', toolCallId);
+          if (event) {
+            if (attemptedReviews.has(event.id)) {
+              throw new GovernanceWriteToolError('proposal_status_required', 'Check status instead of submitting again.',
+                { proposalId: event.id, recorded: null, approved: false, authorizesSpending: false });
+            }
+            const turn = reviewTurn();
+            attemptedReviews.add(event.id);
+            const result = await submitEventReview(turn, event, verified.reviewBinding);
+            return reviewResult({ ...result, voteType, ...request });
+          }
           const confirmedId = proposalIdForConfirmation(verified.payload, confirmationSigningKey);
           // Final authority check immediately before the write: a stale turn cannot commit.
           assertCurrentInvocation(ctx);
@@ -1056,16 +1117,6 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
             currency: verified.payload.currency,
           };
           const written = await requireWriter().submitProposal(submission);
-          // A success envelope alone cannot establish that the review route and budget survived
-          // the backend boundary. The write may have committed, so never suggest a fresh submit.
-          if (review && written.ok && Object.entries(submission).some(([key, value]) =>
-            written.proposal?.[key as keyof typeof submission] !== value)) {
-            throw new GovernanceWriteToolError(
-              'proposal_receipt_unverified',
-              'Check the stored proposal before retrying. The receipt did not match the confirmed request.',
-              { proposalId: confirmedId, recorded: null, approved: false, authorizesSpending: false },
-            );
-          }
           const details = {
             tool: 'rein_governance_proposal_submit',
             ok: written.ok,
@@ -1078,7 +1129,6 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
             currency: verified.payload.currency,
             authorConfirmed: true as const,
             recorded: written.ok,
-            ...(written.ok ? routing : {}),
             // A stored request is not a funding decision and no tool here approves spending.
             authorizesSpending: false as const,
           };
@@ -1117,8 +1167,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
       ),
       async execute(toolCallId: unknown, args: any) {
         try {
-          assertNoImpersonationArgs(args);
-          assertNoPolicyArgs(args);
+          assertPollArgs(args, ['voteType', 'title', 'closesAt', 'submittedSince']);
           const voteType = requireConfiguredVoteType(args?.voteType, await readConfiguredVoteTypes());
           const title = resolveTitle(args?.title);
           const closesAt = asIsoInstant(args?.closesAt);
@@ -1221,7 +1270,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
       ),
       async execute(_toolCallId: unknown, args: any) {
         try {
-          assertNoImpersonationArgs(args);
+          assertPollArgs(args, ['pollId', 'approvedProposalIds']);
           const pollId = asUuid(args?.pollId);
           if (pollId === null) {
             throw new GovernanceWriteToolError('poll_id_invalid', 'pollId must be one stored poll identifier.');
@@ -1273,14 +1322,14 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
     {
       name: 'rein_poll_result',
       description:
-        'Report the result of one stored poll, addressed by its identifier. Before the deadline this is provisional: the readable facts of the round are the stored window and the frozen candidates in order as proposalId and title pairs read from the stored proposals, and it publishes no count, no winner, no participation total and no voter identity, so the recorded ballots are not read for it. At or after the deadline the database closes the round and counts the recorded ballots at one equal weight per director; the stored outcome is what comes back, so a tie or an all-abstain round reports no winner and an already finalized round reports its recorded outcome unchanged. The stored record is the database\'s own; it is a decision record and never a statement that the organization adopted the outcome, and the tie rule is still unconfirmed. Read `narration.note` for the short user-facing wording and answer with that wording, never with a field name. Limited to the trusted Board channel and to senders whose current community record is a director. A decision record moves no money.',
+        'Report the result of one stored poll, addressed by its identifier. Before the deadline this is provisional: the readable facts of the round are the stored window and the frozen candidates in order as proposalId and title pairs read from the stored proposals, and it publishes no count, no winner, no participation total and no voter identity, so the recorded ballots are not read for it. At or after the deadline the database closes the round and counts the recorded ballots at one equal weight per director; the stored outcome is what comes back, so a tie or an all-abstain round reports no winner and an already finalized round reports its recorded outcome unchanged. The stored record is the database\'s own; it is a decision record and never a statement that the organization adopted the outcome, and a stored vote type alone cannot establish that a pilot policy applies. Read `narration.note` for the short user-facing wording and answer with that wording, never with a field name. Limited to the trusted Board channel and to senders whose current community record is a director. A decision record moves no money.',
       parameters: Type.Object(
         { pollId: Type.String({ minLength: 1, maxLength: 64, description: 'Stored poll identifier' }) },
         { additionalProperties: false },
       ),
       async execute(_toolCallId: unknown, args: any) {
         try {
-          assertNoImpersonationArgs(args);
+          assertPollArgs(args, ['pollId']);
           const pollId = asUuid(args?.pollId);
           if (pollId === null) {
             throw new GovernanceWriteToolError('poll_id_invalid', 'pollId must be one stored poll identifier.');
@@ -1381,7 +1430,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
             closed: true,
             // Kept for compatibility, deliberately narrow: this says the database has one stored
             // result for this round and the call is the recorded one - not that the organization
-            // adopted the outcome as a governance rule. A tie rule is still unconfirmed.
+            // adopted the outcome as a governance rule. This record does not identify a pilot.
             official: true as const,
             // The stored outcome, not a count this module made: `no_winner` covers both a tie and an
             // all-abstain round, and the approvals below are the recorded per-proposal counts.
@@ -1410,8 +1459,8 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
           // one. A `no_winner` round states only what the record holds, "no winner", and never why:
           // the stored finalization carries no tie reason, so a tie and an all-abstain round are
           // indistinguishable from the record and a sentence naming a cause would be a guess about
-          // the ballots. The rule that a tie ends as no winner is itself unconfirmed, so the
-          // no-winner sentence says the rule is not settled and never reads as an adopted rule.
+          // the ballots. Preserve the general disclaimer for unscoped rounds. Only a backend
+          // binding to the approved pilot could establish that its tie rule applies.
           const recordedCounts = Object.fromEntries(
             finalization.approvals.map(approval => [approval.proposalId, approval.approvals]),
           );

@@ -51,6 +51,18 @@
           "profileId": { "type": "string", "minLength": 1 },
           "workspaceId": { "type": "string", "minLength": 1 },
           "pilotId": { "type": "string", "minLength": 1 },
+          "slackDelivery": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Off by default. Pin one enrolled activity, bot and lead to an existing Slack IM. Credentials stay in the service environment.",
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "activityId": { "type": "string" },
+              "botUserId": { "type": "string", "pattern": "^[UW][A-Z0-9]+$" },
+              "leadId": { "type": "string", "pattern": "^[UW][A-Z0-9]+$" },
+              "spaceId": { "type": "string", "pattern": "^D[A-Z0-9]+$" }
+            }
+          },
           "activityIds": {
             "type": "array",
             "items": { "type": "string", "minLength": 1 },

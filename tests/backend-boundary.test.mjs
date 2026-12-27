@@ -231,3 +231,24 @@ test('two distinct events for one scope make it ambiguous and it fails closed', 
   store.recordScope({ scope: scope({ eventId: 'Ev2' }), sessionKey: 's', proof: proof(), expiresAt: 2_000 });
   assert.equal(store.resolveScope({ scope: scope(), sessionKey: 's' }).reason, 'proof_ambiguous');
 });
+
+test('event reviews carry an assertion only and expose the two scoped 409 refusals without provider text', async () => {
+  for (const reason of ['review_paused', 'board_recheck_required']) {
+    const body = { ok: false, reason };
+    const { calls, transport } = transportWith([
+      { ok: false, status: 409, body },
+      { ok: false, status: 409, body: { ...body, message: 'private' } },
+      { ok: false, status: 403, body },
+      { ok: false, status: 409, body },
+    ]);
+    assert.equal((await transport.eventsReview('prepare', {}, proof())).refusalReason, reason);
+    assert.deepEqual(JSON.parse(calls[0].init.body), { action: 'prepare', input: {}, proof: { assertion: proof().assertion } });
+    assert.equal(calls[0].url, BASE + '/api/agent/events-review');
+    assert.equal((await transport.eventsReview('submit', {}, proof())).refusalReason, undefined);
+    assert.equal((await transport.eventsReview('status', {}, proof())).refusalReason, undefined);
+    assert.equal((await transport.operations('get_proposal', {}, proof())).refusalReason, undefined);
+    assert.equal((await transport.eventsReview('approve', {}, proof())).reason, 'invalid_request');
+    assert.equal((await transport.eventsReview('prepare', {}, null)).reason, 'invalid_request');
+    assert.equal(calls.length, 4);
+  }
+});

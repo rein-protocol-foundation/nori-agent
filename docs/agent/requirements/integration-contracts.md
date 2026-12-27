@@ -115,8 +115,8 @@ there. Every tool result in this PR is from local modules and synthetic tests.
 Required contract properties:
 
 - Identity is canonical verified links held by the backend. The earlier email-to-contact path is
-  gone from the Agent: there is no `<env>_contact_identities` email match, no Slack profile lookup
-  and no `users.info` call. A contact may hold more than one binding, because a contact may consent
+  gone from identity resolution. It performs no `<env>_contact_identities` email match, Slack
+  profile lookup or `users.info` call. A contact may hold more than one binding, because a contact may consent
   to more than one; no contact-plus-platform-plus-scope uniqueness rule applies. Display names never
   establish identity, a sender the backend cannot resolve fails closed, and the Agent writes no
   binding of its own.
@@ -157,8 +157,8 @@ at insert time. The local migrations are the source of that enforcement. They ar
 committed in the sibling Foundation repository (`rein-protocol-foundation/ReinProtocolFoundation`) and applied to
 the linked `BeneficenceProtocol` project's `dev_*` set, but no registered tool has exercised the
 backend end to end: the enforcement described above is proven by local tests only, and nothing here
-is a live end-to-end result. The concrete per-type cap and approval-budget values remain unapproved
-operator configuration.
+is a live end-to-end result. The [next Events pilot](decisions.md#next-events-pilot) has approved
+limits. An ordinary stored vote type does not establish that a particular round is the pilot.
 
 ## Naming and the rename migration
 
@@ -262,6 +262,29 @@ It has no provider, scheduler, backend authority or persistent receipts. Governa
 agent profiles exclude it. Payment, signing, identity escalation and any on-chain or DAO migration remain outside
 the Agent.
 
+## Events pilot preflight
+
+Run `node scripts/check-events-pilot.mjs < tests/fixtures/events-pilot.json` from the repository
+root. The fixture is hypothetical. Supply only a synthetic plan with the same fields and whole-second
+UTC instants (`YYYY-MM-DDTHH:mm:ssZ`). The required `anchor` is an explicit reference Wednesday for
+checking fortnight parity across daylight saving changes. No date is installed or inferred. Use one
+submission time per proposed candidate and a director count. Never supply identities or ballots.
+
+Exit 1 reports invalid fields or unresolved boundaries. Exit 0 means only that the declared plan is
+consistent. Both paths return `mayOpen: false` and `backendVerified: false`. The CLI cannot select a
+live round, verify evidence, register a tool, change a poll or publish results.
+
+Even on direct execution, `rein_poll_open`, `rein_poll_vote` and `rein_poll_result` reject
+undeclared arguments before backend access. Passing an offline plan, a claimed freeze or a
+successful report cannot silently fall through to an ordinary operation. Calls with only ordinary
+arguments still use the stored rules. There is no trusted pilot selector on this path.
+
+| Boundary | What Nori checks | Still required before use |
+| --- | --- | --- |
+| Scope and time | The checker rejects other scopes, a missing anchor, off-cycle openings, incorrect cutoff or duration, and submissions after cutoff or after candidate freeze. An exact cutoff match is flagged for review. | Bind one authorized future round and its calendar to the backend. Enforce the submission upper bound. The existing `submittedSince` is a lower bound. Opening now with a future deadline cannot prove the approved schedule. |
+| Eligibility and pool | Reject missing or late freezes, empty pools, the wrong cap or excess candidates. The regular tools require a current director and Board channel and reject caller-supplied caps and candidates. | Freeze eligible directors and candidate versions before opening. Bind both snapshots to the round, derive the cap from the roster and check membership as well as current authority at every write. Counts and creation-time locks cannot prove this. |
+| Ballots and result | Check the single-approval, abstention and no-winner rules. The existing vote path rejects late votes, unknown candidates and approvals over the stored limit. The tally returns a null winner on a tie or no approvals. | Bind the one-approval limit and pilot rule to the stored round. Keep the database clock authoritative. An unscoped finalization cannot establish pilot status or release approval. |
+| Privacy | Reject plans allowing shared ballots or receipts, early results, wider aggregates or unapproved release. The regular result tool withholds counts before close. | Enforce private input and receipts, restrict identifiable ballot reads including `list_ballots`, verify the actual audience for Board aggregates and check approval for the exact result before any wider release. A Board channel or a declared access policy alone is insufficient. |
 
 ## Activity reminder pilot
 
@@ -309,7 +332,49 @@ from the start, moving each quiet deadline to the first allowed local minute at 
 Quiet hours include 21:00 and exclude 09:00. Add the one-hour delay to the adjusted slot and
 reapply quiet hours. Skip deadlines at or beyond start, already past offsets on enrollment
 or date change, and missed windows. The polling tolerance is 90 seconds, capped at start,
-with a fresh quiet-hour check. The ledger claims the key before I/O. Only receipt lookup
-continues for uncertain or accepted claims for up to 24 hours. Preserve unresolved rows for
+with a fresh quiet-hour check. The ledger claims the key before I/O. For up to 24 hours only receipt lookup and the optional
+proof recovery below may continue for uncertain or accepted claims. Preserve unresolved rows for
 operator review, including a crash between the claim and the HTTP call. Disabling the service
 stops future polling without deleting receipts or recalling already accepted work.
+
+### Optional private Slack delivery
+
+The existing intake service accepts canonical lowercase activity UUIDs. A separate
+`activityReminders.slackDelivery` opt-in pins one enrolled `activityId`, one `botUserId`,
+one accepted `leadId` and the existing `spaceId` in the configured workspace. Other
+activities remain intake-only. No chat input, draft, public event or role claim grants
+permission. No additional scheduler or tool is installed. The service requires a
+restricted Slack bot and a distinct Foundation machine caller scoped to `activity.delivery`.
+Only the service reads `NORI_ACTIVITY_DELIVERY_CALLER`, `NORI_ACTIVITY_DELIVERY_CREDENTIAL`
+and `NORI_ACTIVITY_DELIVERY_SLACK_BOT_TOKEN`. Never pass the bot token to Foundation.
+The server must independently enable intake and delivery and authorize that exact binding.
+
+1. Only a fresh, same-tick `accepted` dispatch can start a send. The Slack Web SDK checks
+   `auth.test`, the existing D-prefixed [IM](https://docs.slack.dev/reference/methods/conversations.info/),
+   and its [complete membership](https://docs.slack.dev/reference/methods/conversations.members/).
+   The only members must be the authenticated bot and the approved local human. Refuse a
+   closed, archived, shared or ambiguous space, any next page or missing membership proof.
+   The IM example's `is_open` and optional `num_members` may be absent. Reject contradictions.
+   `users.info` checks account status and workspace only. It never resolves identity by email.
+2. POST `claim` under the same reminder prefix with the original dispatch plus `receiptId`,
+   `botUserId`, `peerId` and the first verification time `verifiedAt` in Unix milliseconds.
+   Foundation rechecks authority under lock and consumes the receipt once. Require HTTP 200,
+   `ok`, the same key and receipt, a new v4 `attemptId` and an exclusive `notAfter` no later
+   than three seconds from grant, five seconds from verification or the slot expiry.
+   Persist the attempt before writing. Recheck bot, audience, revision, clocks, quiet hours
+   and budget. Post fixed text once to that D ID with `client_msg_id=attemptId`. Never open,
+   redirect, mention, retry, switch to a user ID or fall back to another conversation.
+3. Only authenticated [history](https://docs.slack.dev/reference/methods/conversations.history/)
+   in that same IM can establish delivery. Query the acknowledged timestamp or the narrow
+   attempt interval if the response was lost. Require one unchanged top-level message with
+   matching bot, client ID, text and timestamp. Persist the proof before POST `confirm`.
+   Send only the original scope, `deliveryKey`, `receiptId`, `attemptId`, `spaceId`, `leadId`,
+   `botUserId`, `clientMsgId` and `messageTs` (seconds with six fractional digits).
+   Foundation checks the provider time against its actual claim interval and returns the
+   bound delivered receipt. A channel receipt cannot establish that anyone read the message.
+
+On restart only readback or identical confirmation may resume, under the unchanged grant
+and audience. Preserve uncertain records for review. A later cancellation cannot determine
+whether Slack accepted an in-flight write. Foundation and Slack have no atomic transaction.
+Keep delivery disabled without synchronized clocks, current authority and complete provider
+evidence. Disable the opt-in to stop transport while retaining intake and the private ledger.
