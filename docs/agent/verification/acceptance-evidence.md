@@ -1,5 +1,14 @@
 # Acceptance evidence
 
+## Slack thread attachment receipt
+
+SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex · **Open, synthetic coverage only.**
+[Local checks](../../../tests/slack-attachment-receipt.test.mjs) reject missing thread facts, foreign cards and senders, stale requests, unrelated files and non-text inputs. The [native fixture](../../../tests/fixtures/slack-attachment-receipt-native.ts) uses synthetic Slack callbacks and a disposable host store. It renders the host's buttons, submits the parsed denial or one-time decision to the SDK, observes which handler runs, checks the dispatcher output and detaches. The positive control supplies the file's source ID. It cannot establish what a Slack upload actually carries. No test handler is installed in the gateway.
+
+The pin can substitute thread-starter media for missing direct media in Slack preparation. A receipt requires independent proof that the file belongs to the current message. The native approval has a 30-minute pending lifetime and the request type exposes no shorter binding lease. A local time check cannot cancel an outstanding host approval. Missing owners can fall back to regular dispatch. Keep live use blocked until expiry, provenance and a zero-inference fallback are enforced. Acceptance still requires an authorized new private thread, one-time human approval, owner and source correlation, independent Slack readback and verified removal.
+
+仅限合成验证。原生测试由宿主签发审批选项，模拟点击并核对拒绝、一次批准、处理顺序及撤销。正例显式提供附件来源，未证实真实上传具备该字段。审批等待期、绑定期限、首帖附件继承及常规派发回退仍需保护。未安装插件。待授权新线程逐条核对本人批准、接管、收件端读回和撤销。
+
 ## Task control denial
 
 Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.
