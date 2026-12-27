@@ -47,7 +47,7 @@ async function fixture(t, options) {
   const calls = [], warnings = [];
   let service, task, controller;
   const f = {
-    now: due - 30000, calls, warnings, overrides: {},
+    now: due - 30000, clockSkew: 0, calls, warnings, overrides: {},
     snapshot: { ...scope, ok: true, revision: 1, status: 'active', approved: true, authorized: true,
       activeContributor: true, spaceId: 'D1', leadId: 'U1', acceptedLeadId: 'U1', snooze: null,
       startsAt: '2030-01-11T02:00:00.000Z', timeZone: 'America/Los_Angeles' },
@@ -73,7 +73,9 @@ async function fixture(t, options) {
       } finally { db.close(); }
     },
   };
+  // Both clocks advance with the fixture. Runner load must not look like a clock jump.
   t.mock.method(Date, 'now', () => f.now);
+  t.mock.method(performance, 'now', () => f.now - due + 30000 + f.clockSkew);
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const target = new URL(url);
     const slack = target.hostname === 'slack.com';
@@ -106,7 +108,12 @@ async function fixture(t, options) {
 test('service and real SDK bind one fresh dispatch, a durable attempt and one authenticated readback', async t => {
   const f = await fixture(t);
   let before;
-  f.overrides['chat.postMessage'] = response => { before = f.row(); return response; };
+  f.overrides.claim = reply => { f.now += 175; return reply; };
+  f.message.ts = String(due / 1000) + '.175000';
+  f.overrides['chat.postMessage'] = response => {
+    before = f.row();
+    return { ...response, ts: f.message.ts };
+  };
   await f.run();
   assert.deepEqual(f.calls.map(c => c.method), ['snapshot', 'snapshot', 'dispatch', 'auth.test',
     'conversations.info', 'conversations.members', 'users.info', 'claim',
@@ -121,10 +128,10 @@ test('service and real SDK bind one fresh dispatch, a durable attempt and one au
   assert.deepEqual(f.by('chat.postMessage')[0].body, { channel: 'D1', client_msg_id: attemptId, text: f.message.text,
     mrkdwn: 'false', unfurl_links: 'false', unfurl_media: 'false' });
   assert.deepEqual(f.by('conversations.members')[0].body, { channel: 'D1', limit: '3' });
-  assert.deepEqual(f.by('conversations.history')[0].body, { channel: 'D1', oldest: ts, latest: ts,
+  assert.deepEqual(f.by('conversations.history')[0].body, { channel: 'D1', oldest: f.message.ts, latest: f.message.ts,
     inclusive: 'true', limit: '15' });
   assert.deepEqual(f.by('confirm')[0].body, { ...scope, receiptId, attemptId, clientMsgId: attemptId,
-    deliveryKey: dispatch.deliveryKey, spaceId: 'D1', leadId: 'U1', botUserId: 'U2', messageTs: ts });
+    deliveryKey: dispatch.deliveryKey, spaceId: 'D1', leadId: 'U1', botUserId: 'U2', messageTs: f.message.ts });
   for (const { method, url, init } of f.calls) {
     const slack = method.includes('.');
     const attest = ['claim', 'confirm'].includes(method);
@@ -187,12 +194,13 @@ for (const [field, values] of Object.entries({
   });
 }
 
-for (const event of ['abort', 'elapsed', 'rollback', 'revoked', 'lost permit', 'lost intake', 'wrong HTTP status']) {
+for (const event of ['abort', 'elapsed', 'clock drift', 'rollback', 'revoked', 'lost permit', 'lost intake', 'wrong HTTP status']) {
   test(event + ' cannot resume a write after the authority check or restart', async t => {
     const f = await fixture(t);
     f.overrides[event === 'lost intake' ? 'dispatch' : 'claim'] = async reply => {
       if (event === 'abort') f.abort();
       if (event === 'elapsed') f.now += 3000;
+      if (event === 'clock drift') f.clockSkew += 100;
       if (event === 'rollback') f.now -= 1;
       if (event === 'revoked') {
         Object.assign(f.snapshot, { revision: 2, status: 'cancelled' });
