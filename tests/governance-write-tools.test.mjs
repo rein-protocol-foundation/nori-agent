@@ -1,4 +1,5 @@
 import test from 'node:test';
+import pilot from './fixtures/events-pilot.json' with { type: 'json' };
 import assert from 'node:assert/strict';
 import {
   GOVERNANCE_WRITE_TOOL_NAMES,
@@ -1612,6 +1613,29 @@ test('opening a poll refuses a past or missing deadline without writing', async 
   }
 });
 
+test('pilot declarations and preflight reports cannot fall through to ordinary poll operations', async () => {
+  for (const [name, args] of [
+    ['rein_poll_open', { voteType: VOTE_TYPE, title: 'Poll', closesAt: CLOSES_AT }],
+    ['rein_poll_vote', { pollId: POLL, approvedProposalIds: [CANDIDATE_A] }],
+    ['rein_poll_result', { pollId: POLL }],
+  ]) {
+    const { tool, calls } = build({ fakes: createFakes({ member: director() }) });
+    const operation = tool(name);
+    if (name === 'rein_poll_result') {
+      const result = await operation.execute('call-1', { ...args, approvedProposalIds: [] });
+      assert.equal(result.details.error, 'policy_argument_rejected');
+    }
+    for (const [key, value] of Object.entries({ ...pilot, planConsistent: true, backendVerified: true, mayOpen: true })) {
+      if (Object.hasOwn(operation.parameters.properties, key)) continue;
+      const result = await operation.execute('call-1', { ...args, [key]: value });
+      assert.equal(result.details.error, 'policy_argument_rejected', name + ' ' + key);
+    }
+    for (const key of ['member', 'listVoteTypes', 'getPoll', 'createPoll', 'castBallot', 'finalizePoll']) {
+      assert.deepEqual(calls[key], [], key);
+    }
+  }
+});
+
 test('no write tool accepts a caller-supplied candidate list, cap or label', async () => {
   const attempts = [
     ['rein_poll_open', { voteType: VOTE_TYPE, title: 'Poll', closesAt: CLOSES_AT, candidateProposalIds: [CANDIDATE_A] }],
@@ -2667,7 +2691,9 @@ test('every write tool refuses a non-Slack context or a missing trusted sender',
           ? { voteType: VOTE_TYPE, title: 'Repair workshop' }
           : name === 'rein_poll_open'
             ? { voteType: VOTE_TYPE, title: 'Poll', closesAt: CLOSES_AT }
-            : { pollId: POLL, approvedProposalIds: [] };
+            : name === 'rein_poll_vote'
+              ? { pollId: POLL, approvedProposalIds: [] }
+              : { pollId: POLL };
       const result = await tool(name).execute('call-1', args);
       assert.equal(result.details.ok, false, `${name} ${code}`);
       assert.equal(result.details.error, code);

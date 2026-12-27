@@ -157,8 +157,8 @@ at insert time. The local migrations are the source of that enforcement. They ar
 committed in the sibling Foundation repository (`rein-protocol-foundation/ReinProtocolFoundation`) and applied to
 the linked `BeneficenceProtocol` project's `dev_*` set, but no registered tool has exercised the
 backend end to end: the enforcement described above is proven by local tests only, and nothing here
-is a live end-to-end result. The concrete per-type cap and approval-budget values remain unapproved
-operator configuration.
+is a live end-to-end result. The [next Events pilot](decisions.md#next-events-pilot) has approved
+limits. An ordinary stored vote type does not establish that a particular round is the pilot.
 
 ## Naming and the rename migration
 
@@ -261,3 +261,27 @@ The opt-in development tool `rein_simulate_activity` rehearses one synthetic tim
 It has no provider, scheduler, backend authority or persistent receipts. Governance mode and
 agent profiles exclude it. Payment, signing, identity escalation and any on-chain or DAO migration remain outside
 the Agent.
+
+## Events pilot preflight
+
+Run `node scripts/check-events-pilot.mjs < tests/fixtures/events-pilot.json` from the repository
+root. The fixture is hypothetical. Supply only a synthetic plan with the same fields and whole-second
+UTC instants (`YYYY-MM-DDTHH:mm:ssZ`). The required `anchor` is an explicit reference Wednesday for
+checking fortnight parity across daylight saving changes. No date is installed or inferred. Use one
+submission time per proposed candidate and a director count. Never supply identities or ballots.
+
+Exit 1 reports invalid fields or unresolved boundaries. Exit 0 means only that the declared plan is
+consistent. Both paths return `mayOpen: false` and `backendVerified: false`. The CLI cannot select a
+live round, verify evidence, register a tool, change a poll or publish results.
+
+Even on direct execution, `rein_poll_open`, `rein_poll_vote` and `rein_poll_result` reject
+undeclared arguments before backend access. Passing an offline plan, a claimed freeze or a
+successful report cannot silently fall through to an ordinary operation. Calls with only ordinary
+arguments still use the stored rules. There is no trusted pilot selector on this path.
+
+| Boundary | What Nori checks | Still required before use |
+| --- | --- | --- |
+| Scope and time | The checker rejects other scopes, a missing anchor, off-cycle openings, incorrect cutoff or duration, and submissions after cutoff or after candidate freeze. An exact cutoff match is flagged for review. | Bind one authorized future round and its calendar to the backend. Enforce the submission upper bound. The existing `submittedSince` is a lower bound. Opening now with a future deadline cannot prove the approved schedule. |
+| Eligibility and pool | Reject missing or late freezes, empty pools, the wrong cap or excess candidates. The regular tools require a current director and Board channel and reject caller-supplied caps and candidates. | Freeze eligible directors and candidate versions before opening. Bind both snapshots to the round, derive the cap from the roster and check membership as well as current authority at every write. Counts and creation-time locks cannot prove this. |
+| Ballots and result | Check the single-approval, abstention and no-winner rules. The existing vote path rejects late votes, unknown candidates and approvals over the stored limit. The tally returns a null winner on a tie or no approvals. | Bind the one-approval limit and pilot rule to the stored round. Keep the database clock authoritative. An unscoped finalization cannot establish pilot status or release approval. |
+| Privacy | Reject plans allowing shared ballots or receipts, early results, wider aggregates or unapproved release. The regular result tool withholds counts before close. | Enforce private input and receipts, restrict identifiable ballot reads including `list_ballots`, verify the actual audience for Board aggregates and check approval for the exact result before any wider release. A Board channel or a declared access policy alone is insufficient. |

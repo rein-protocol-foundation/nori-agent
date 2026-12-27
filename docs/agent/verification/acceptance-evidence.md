@@ -1,5 +1,19 @@
 # Acceptance evidence
 
+## Events pilot policy
+
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex · Partial. The [decision](../requirements/decisions.md#next-events-pilot)
+applies to one prospective round. [Offline tests](../../../tests/events-pilot.test.mjs) cover both clock changes,
+wrong weeks, missing freezes, cutoff and cap violations, approval limits, ties, abstentions and private
+audiences. The synthetic plan returned `planConsistent: true`, `backendVerified: false`, `mayOpen: false`.
+[Direct calls](../../../tests/governance-write-tools.test.mjs) carrying extra policy claims failed before
+identity lookup, poll creation, ballot writes or finalization. Ordinary multi-approval and stale/fresh
+round tests still pass. No real identities, ballots or schedules were used.
+
+仅下一轮 Events 试点已决。合成测试通过，普通多选轮次及新旧轮次隔离回归通过。
+检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
+The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
+
 ## Task control denial
 
 Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.

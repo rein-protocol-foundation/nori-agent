@@ -1,0 +1,24 @@
+{
+  "scope": "next-events-pilot",
+  "anchor": "2026-03-04T18:00:00Z",
+  "opensAt": "2026-03-18T17:00:00Z",
+  "closesAt": "2026-03-18T17:45:00Z",
+  "proposalCutoff": "2026-03-17T17:00:00Z",
+  "directorsFrozenAt": "2026-03-18T16:00:00Z",
+  "candidatesFrozenAt": "2026-03-18T16:59:59Z",
+  "directorCount": 3,
+  "candidateLimit": 3,
+  "candidateSubmissionTimes": [
+    "2026-03-16T10:00:00Z",
+    "2026-03-17T16:59:59Z"
+  ],
+  "maxApprovalsPerVoter": 1,
+  "abstentionAllowed": true,
+  "tie": "no_winner",
+  "allAbstain": "no_winner",
+  "ballots": "private",
+  "receipts": "private",
+  "beforeClose": "no_results",
+  "afterClose": "board_aggregates_only",
+  "others": "approved_result_only"
+}

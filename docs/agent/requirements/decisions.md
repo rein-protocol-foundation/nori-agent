@@ -25,7 +25,7 @@ Confirmed by the user on 2026-09-24 for the early Web3 DAO period:
 
 The approve-only shape, the candidate pool, the per-type caps and the post-result change gate above were
 confirmed by the user on 2026-09-24. The cap numbers and the per-type approval budgets are configuration
-and remain open until an operator records them.
+and remain open outside the [next Events pilot](#next-events-pilot).
 
 D11 was confirmed by the user on 2026-09-24 and supersedes the earlier unresolved wording in this
 register and in the PRDs: an ordinary title or summary revision is no longer an open question. The
@@ -58,6 +58,28 @@ sender still needs an approved channel and every other guard. The decision autho
 installation on its own. No Slack workspace is connected in this repository's local development
 framing, the Agent is not deployed, and nothing here is a live acceptance; the transport and
 identity path are exercised by local synthetic tests only.
+
+## Next Events pilot
+
+The owner approved C1 on 2026-12-25 at 18:36 PST for **one prospective Events round only**.
+This decision sets no first date or activation time. It authorizes no schedule, vote, disclosure
+or spending. Existing rounds and other vote types retain their own rules.
+
+负责人于 2026-12-25 18:36 PST 批准 C1，仅适用于下一轮 Events 试点。首轮日期与启用时间未指定。
+未授权新增计划、启动投票、披露结果或支出。在途轮次和其他票种保持原规则。
+
+| Rule | Approved for the pilot | 试点决议 |
+| --- | --- | --- |
+| Timing | Every other Wednesday at 10:00 in America/Los_Angeles. Stop taking proposals 24 hours earlier. Voting closes at 10:45, after 45 minutes. | 洛杉矶当地时间每两周周三 10:00 开票，提前 24 小时截止收提案，10:45 截止投票。 |
+| Electorate | Freeze eligible directors before opening. Each has equal weight. | 开轮前冻结合资格董事名单，每人等权。 |
+| Candidates | Freeze candidates before opening. The cap is the smaller of 10 and the frozen director count. One candidate is valid. | 开轮前冻结候选，名额上限取 10 与冻结名单人数中的较小值。单候选有效。 |
+| Ballot | Each voter may approve one candidate or abstain. No rejection option. | 每人最多赞成一项或弃权，无反对选项。 |
+| Outcome | A unique highest approval count wins. A tie for first or all abstentions means no winner. | 赞成票唯一最高者当选。最高票并列或全员弃权均无人当选。 |
+| Access | Keep individual ballots private. After closing, directors may see aggregates. Everyone else may see only an approved result. | 个人票保密。截止后董事可看汇总，其他人只看获准结果。 |
+
+The [preflight and backend requirements](integration-contracts.md#events-pilot-preflight) separate
+policy from enforcement. A vote type name alone cannot identify the authorized round.
+仅凭票种名称不能认定某轮属于试点。方案检查通过也不能证明名单已冻结或已获开票授权。
 
 ## P0 v0.1 scope
 
@@ -142,15 +164,12 @@ Work is out of v0.1 scope unless it is required to finish those four steps, incl
 that already exist. A local deterministic module is not an approval of the policy it encodes, and
 it stays unregistered until that policy is confirmed.
 
-## Proposed, not adopted
+## Outside the next Events pilot
 
-| Item | Proposed v0.1 assumption |
-| --- | --- |
-| Tie rule | When the highest approval count is shared by more than one candidate, the round must not be marked as an official winner and must not be silently broken by the Agent. How such a round is decided is not confirmed; the user has not yet chosen between "no winner", a chair casting vote, or another tie rule. This is separate from the confirmed all-abstain rule in D04: an all-abstain round has no winner by rule. |
-
-The following are also unresolved and must not be presented as adopted: the exact eligible voter
-list and its freeze point; the concrete per-type candidate cap and per-type approval budget values;
-the voting window length; channel and space mapping; and who may see an individual ballot.
+The [pilot decision](#next-events-pilot) supplies no defaults for other rounds. Without a confirmed
+tie rule the Agent must not break a tie or declare a winner. D04 already resolves all abstentions
+as no winner. The roster cutoff, limits, window and ballot access still need a decision for each
+uncovered scope.
 
 ## Deferred from v0.1
 
@@ -236,7 +255,8 @@ the voting window length; channel and space mapping; and who may see an individu
 
 ## Unresolved
 
-All items below are unresolved. PRD suggestions remain suggestions.
+Voting questions below concern rounds outside the [next Events pilot](#next-events-pilot).
+The pilot still needs an authoritative round and frozen records before execution.
 
 | Decision | Needed before |
 | --- | --- |
