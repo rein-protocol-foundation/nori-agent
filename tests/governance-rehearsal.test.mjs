@@ -1314,6 +1314,10 @@ async function rehearseProposal(draft, proposalReviewPilot) {
   const world = createWorld();
   const writes = [];
   const relays = [];
+  const reviews = [];
+  const confirmationId = '90123218-3434-4072-8099-750cfdcdde06';
+  const roundId = '89743218-3434-4072-8099-750cfdcdde06';
+  const receiptId = '16743218-3434-4072-8099-750cfdcdde06';
   let status = 'identity_not_linked';
   const session = 'fixture-session';
   const code = 'fixture-code';
@@ -1351,6 +1355,20 @@ async function rehearseProposal(draft, proposalReviewPilot) {
         status = 'resolved';
         return Response.json({ ok: true, link_id: 'fixture-link', contact_id: CONTRIBUTOR.contactId });
       }
+      if (path === '/api/agent/events-review' && proposalReviewPilot && status === 'resolved') {
+        reviews.push({ body, init });
+        const { action, input } = body;
+        const output = { ok: true, proposalId: input.id, roundId, version: 1, approved: false,
+          reviewRoute: 'fast_review', authorizesSpending: false };
+        if (action === 'prepare') return Response.json({ ...output, status: 'prepared', confirmationId,
+          expiresAt: '2026-09-25T10:35:00.000Z' });
+        if (action === 'submit' && input.confirmationId === confirmationId) {
+          writes.push(body);
+          await world.submitProposal({ ...input, proposerContactId: CONTRIBUTOR.contactId });
+        }
+        if (!world.proposals.has(input.id)) return denied();
+        return Response.json({ ...output, status: 'pending', receiptId });
+      }
       if (path === '/api/agent/operations') {
         if (body.operation === 'list_vote_types') {
           return Response.json({ ok: true, operation: body.operation, result: await world.listVoteTypes(body.input) });
@@ -1375,7 +1393,7 @@ async function rehearseProposal(draft, proposalReviewPilot) {
   async function call(name, args = {}, channel = PROPOSAL_CHANNEL) {
     const ctx = {
       messageChannel: 'slack', nativeChannelId: channel, requesterSenderId: CONTRIBUTOR.slackUserId,
-      sessionId: 'fixture-' + channel, assertInvocationCurrent() {},
+      sessionId: 'fixture-' + channel, runId: 'run-' + relays.length, assertInvocationCurrent() {},
     };
     const tool = registrations.flatMap(registration => registration.create(ctx)).find(item => item.name === name);
     const before = relays.length;
@@ -1384,7 +1402,7 @@ async function rehearseProposal(draft, proposalReviewPilot) {
     assert.equal(relays.at(-1).workspace_id, channel === other ? 'TOTHER' : TEAM);
     assert.equal(relays.at(-1).platform_user_id, CONTRIBUTOR.slackUserId);
     assert.equal(runtime.proofProvider(ctx).ok, false);
-    for (const hidden of [CONTRIBUTOR.contactId, code, 'fixture-proof-', backendEnv[CREDENTIAL_ENV]]) {
+    for (const hidden of [CONTRIBUTOR.contactId, code, 'fixture-proof-', backendEnv[CREDENTIAL_ENV], confirmationId, receiptId, roundId]) {
       assert.equal(JSON.stringify(result).includes(hidden), false);
     }
     return result.details;
@@ -1436,5 +1454,24 @@ async function rehearseProposal(draft, proposalReviewPilot) {
     assert.equal(writes[0].input.reviewScope, undefined);
     assert.equal(writes[0].input.requestedMinor, 0);
     assert.equal(JSON.parse(writes[0].input.summary).reviewOnly, 'fast_review');
+    const lookup = { action: 'status', proposalId: submitted.proposalId };
+    assert.equal((await call(submit, lookup)).status, 'pending');
+    assert.deepEqual(reviews.map(r => r.body.action), ['prepare', 'prepare', 'submit', 'status']);
+    for (const { body, init } of reviews) {
+      assert.deepEqual(Object.keys(body).sort(), ['action', 'input', 'proof']);
+      assert.deepEqual(Object.keys(body.proof), ['assertion']);
+      assert.equal(init.headers['x-rein-caller-id'], backendEnv[CALLER_ENV]);
+      assert.equal(init.headers.authorization, 'Bearer ' + backendEnv[CREDENTIAL_ENV]);
+      assert.equal(init.redirect, 'error');
+    }
+    const document = { ...draft, summary: fresh.prepared.summary, id: submitted.proposalId,
+      reviewRoute: 'fast_review', opensAt: pilot.opensAt, closesAt: pilot.closesAt };
+    assert.deepEqual(reviews[1].body.input, document);
+    assert.deepEqual(reviews[2].body.input, { ...document, confirmationId });
+    assert.deepEqual(reviews[3].body.input, { id: submitted.proposalId });
+    status = 'identity_revoked';
+    assert.equal((await call(submit, lookup)).error, 'identity_link_required');
+    assert.equal(reviews.length, 4);
+    assert.equal(writes.length, 1);
   }
 }

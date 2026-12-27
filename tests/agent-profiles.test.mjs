@@ -240,7 +240,12 @@ test('the opt-in event review schema reaches only internal tools for the selecte
   const baseline = register();
   const internal = context('main', 'slack', { nativeChannelId: 'FIXTURE_ROOM' });
   const fields = (loaded, name) => loaded.create(internal).find(t => t.name === name).parameters.properties;
-  for (const name of ['rein_governance_proposal_submit', 'rein_proposal_collect']) {
+  const submit = 'rein_governance_proposal_submit';
+  assert.equal(fields(baseline, submit).action, undefined);
+  assert.equal(fields(enabled, submit).action.const, 'status');
+  assert.ok(fields(enabled, submit).proposalId);
+  assert.equal(fields(enabled, submit).confirmationId, undefined);
+  for (const name of [submit, 'rein_proposal_collect']) {
     assert.equal(fields(baseline, name).eventMaterials, undefined);
     assert.ok(fields(enabled, name).eventMaterials);
     assert.equal(enabled.create(context()).some(t => t.name === name), false);
