@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+v2 / #196 · 2026-12-26 PST · Codex. Scenarios 5–6 remain open. [Native text spending limits](acceptance-evidence.md#slack-text-window) passed synthetic tests. End-to-end cost controls and multilingual Slack evidence pending. / 场景 5–6 仍开放。原生文字调用限额通过合成测试，待补全链费用控制和多语言实测。
+
 #153 · AC01–07 · 2026-12-25 PST · Codex. [Isolated identity checks passed](acceptance-evidence.md#slack-identity-and-proposal-decisions). Missing budget fields and failed poll lookups block release. / 身份隔离验证通过，金额和币种缺失、轮次读取失败，暂不放行。
 
 SA2.1 / #217 · December 25, 2026 (PST) · Codex. Scenario 7 passed [synthetic publication checks](../../../tests/assignment-privacy.test.mjs). Live Slack and tracker evidence pending. / 场景 7 通过合成公开范围测试，待真实 Slack 和双端工单验收。

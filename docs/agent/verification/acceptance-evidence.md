@@ -1,5 +1,11 @@
 # Acceptance evidence
 
+## Slack text window
+
+v2 / #196 · 2026-12-26 PST · Codex · Partial. [Ten synthetic cases](../../../tests/slack-text-window.test.mjs) exercised the registered router and participation callbacks with a stubbed classifier and transport. A fresh passive Spanish question reached the original rubric once. Missing reservation, other sender, replay, expiry, changed authority and retry exhaustion could not authorize another decision. The scoped worker made no model-routing decision, sent no tool definitions, refused tool calls and stopped at the configured two requests despite simulated 503s. Concurrent unresolved runs blocked attribution until settlement. These are separate hook and worker tests. No Slack delivery, hosted inference, actual price or language judgment was tested. Follow the [activation limits](../reference/slack-participation.md#optional-spending-limits-for-a-private-slack-text-window) before new live help, chatter, clarification and post-admission silence cases.
+
+v2 / #196 · 2026-12-26 PST · Codex · 部分验收。十项合成测试用模拟分类器和传输核对注册回调。新西语求助进入原有判定一次。缺预留、其他发送人、重复、到期、撤权和重试耗尽都无法获得新授权。工作器未调用自动选模、未发送工具定义、拒绝工具执行，模拟 503 后仍受两次请求上限约束。同会话多次运行未结束时拒绝归属。入口和工作器分别测试，未验证真实 Slack 投递、托管推理、账单或语言判断。全链费用可控后，仍需用新消息验收多语言求助、闲聊、澄清和准入后静默。
+
 ## Task control denial
 
 Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.

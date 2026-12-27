@@ -89,6 +89,79 @@ with synthetic channel IDs and activation disabled:
 }
 ```
 
+## Optional spending limits for a private Slack text window
+
+Leave this off until the operator can account for **every** chargeable path. It restricts the existing
+agent dispatch and uses the same participation rubric, Slack sender checks, worker and delivery.
+It creates no listener, sender grant, provider, alternate reply or permission to spend.
+
+1. Verify a dedicated private room, its audience, default Slack account, workspace, main agent,
+   native access and existing membership checks. The exact room must be enabled with an explicit
+   `users` list containing just the one to five approved senders. No account overrides, wildcard
+   senders or development room. Never narrow a shared room or enable a global setting for a trial.
+2. Keep the mention gate on. Preserve other scopes. For a directly configured, enabled participation
+   policy with evidence recording, add the approved scope and set
+   `rein-slack-participation.config.boundedChannelId` to that channel ID. A review-store release
+   cannot supply this guard. Use the existing router entry, with its own conversation access, and
+   set `rein-router.config.slackTextWindow` to the following shape (synthetic, expired example).
+   Use immutable epoch milliseconds for a fresh window of at most 15 minutes within one usage day
+   (the ledger resets at 16:00 PST or 17:00 PDT). Start with one decision and one gateway request.
+
+   ```json
+   {
+     "workspaceId": "TFIXTURE1", "channelId": "CFIXTURE1", "senderIds": ["UALICE01"],
+     "startsAt": 1700000000000, "expiresAt": 1700000300000,
+     "maxDecisions": 1, "maxGatewayRequestsPerDay": 1
+   }
+   ```
+
+3. Verify registration of both plugins, the priority 201 offer, priority 200 participation gate and
+   priority 199 fallback. No matching live offer means no passive classification in the marked channel.
+   The router reserves a slot in the private SQLite usage ledger only when the classifier is ready.
+   Slack source timestamps must be inside the window and at most two minutes old. The ledger stores
+   hashed source and window keys plus reservation time. Unknown results still consume a slot.
+   Never reset the ledger, move the start or increase limits to retry. Up to 12 slots per window.
+4. The existing decision authorization must already permit paid Jev. Require an independently
+   verified hosted TypeSafe transport and fixed main decision model (`typesafe/jev-1.13.0` or
+   `typesafe/jev-1.16.0`, only if supported by the installed provider). A floating alias is refused.
+   The SDK has no per-dispatch decision model override. Do not change a shared model to qualify.
+   On OpenClaw 2026.11.13 the caller's `assertCurrent` runs at each physical dispatch and retry.
+   The grant permits at most 32 checks, including preparation and completion. Revocation, drift or
+   expiry rejects further checks. Verify that no proxy, provider or retry bypasses that contract.
+5. The existing general default must be a verified medium/high subscription route with a distinct
+   managed key restricted to that single upstream model, no router or native fallbacks and no
+   competing main scoped policy. Independently confirm the subscription covers this use with
+   no overage or provider-side paid fallback. A billing label and a singleton model listing alone
+   cannot establish that. Bound user turns skip automatic model selection, limit output to 2,048
+   tokens and use one concurrent lease, a 60-second request timeout and at most 32 gateway
+   reservations per day. The router strips tool definitions and blocks tool execution for identified
+   runs. Locked model choices, queued turns, and streams with a known guarded session retain checks.
+   A gateway reservation counts a router invocation, not internal provider retries.
+6. Only after separate authorization, enforcement of the remaining boundaries below and advance
+   budget reservation, follow the native activation sequence above. Compare a fresh source with
+   its registered policy, classifier count, actual worker route and independently read Slack outcome.
+   Distinguish a refused reservation (zero classifier calls), classified silence and silence after
+   worker admission. Restore the original mention gate first, wait for settlement, then restore both
+   entries and verify the original scopes and health. Expiry denies new guarded work, leaves the
+   configuration in place and cannot refund in-flight requests. Never replay a source.
+
+**Conditional Jev ceiling.** Recheck the [context limits](https://docs.typesafe.ai/models) and
+[published price](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost) before use.
+At USD 0.042 per million input tokens, zero output charge and at most a 1.1 multiplier, the standard
+context bound is `32 × 65,536 × 0.042 × 1.1 / 1,000,000` USD, rounded up to 10 US cents per slot.
+With the 262,144-token extended limit the corresponding bound is 39 cents per slot. Multiply by
+the full slot count before activation. These figures cover only guarded Jev calls under the verified
+tariff and dispatch contract. If the effective limit, price or retry behavior is unknown, stop.
+
+**Uncovered paths.** Slack audio/media preprocessing and plugin-owned claims can precede
+`reply_dispatch`. Missing bindings or handlers may fall through to native dispatch. No zero-call
+guarantee applies to any of those paths (#197). Native commands and explicit mentions bypass passive
+classification. No source proof follows an untagged simple completion, independent ACP execution,
+another session's background work or a plugin's own network calls. Require host enforcement before
+preprocessing and binding, and propagation of the original budget to every provider, tool and
+background dispatch, or independently exclude these paths. This tool-free scope cannot exercise
+assignment or email preparation. A passing synthetic test is insufficient for live acceptance.
+
 ## Private evidence and operator-reviewed replay
 
 With `recordEvidence: true`, the runtime writes typed decision facts to

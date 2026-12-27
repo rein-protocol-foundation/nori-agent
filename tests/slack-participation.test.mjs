@@ -298,7 +298,7 @@ test('the participation plugin ships its modules and owns the policy schema; the
   assert.ok(!routerPkg.files.some(file => file.startsWith('slack-participation')));
   const routerIndex = await readFile(new URL('index.ts', router), 'utf8');
   assert.doesNotMatch(routerIndex, /from '[^']*slack-participation/);
-  // Only the Lark broadcast guard and the fail-closed Slack participation fallback belong here.
+  // The optional reservation offers a budget only. Participation owns classification.
   assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]),
-    ['larkBroadcast', 'createParticipationFallback']);
+    ['larkBroadcast', 'offerBoundedSlackDecision', 'createParticipationFallback']);
 });
