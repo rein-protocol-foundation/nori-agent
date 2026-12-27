@@ -54,6 +54,8 @@ export function registerAgentProfiles(api, registerLegacy) {
         if (admitted.length) profile.registrations.push({ registration, names: admitted });
       },
     }, { communityOnly: profile.capabilities === 'community',
+      reminderServiceConfigured: raw.activityReminders?.enabled === true &&
+        raw.activityReminders.profileId === profile.agentId,
       communityProfile: { agentId: profile.agentId, accountId: profile.accountId } });
   }
   const names = [...new Set(profiles.flatMap(profile => profile.registrations.flatMap(item => item.names)))];

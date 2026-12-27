@@ -42,6 +42,24 @@
   "configSchema": {
     "type": "object",
     "properties": {
+      "activityReminders": {
+        "type": "object",
+        "description": "Opt-in internal Slack pilot. Requires an enrolled reminder backend and dedicated server credentials. No chat tool can configure reminders.",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "profileId": { "type": "string", "minLength": 1 },
+          "workspaceId": { "type": "string", "minLength": 1 },
+          "pilotId": { "type": "string", "minLength": 1 },
+          "activityIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 10
+          }
+        }
+      },
       "activityRehearsal": {
         "type": "boolean",
         "description": "Enable the isolated synthetic activity simulator in development mode only."

@@ -1,3 +1,4 @@
+import { registerActivityReminders } from './activity-reminders.mjs';
 import { activityRehearsalTool } from './activity-rehearsal.ts';
 import { registerChatNotices } from './chat-notices.ts';
 import { registerAgentProfiles } from './agent-profiles.mjs';
@@ -31,10 +32,12 @@ export default definePluginEntry({
     if (api.pluginConfig?.agentProfiles !== undefined) registerAgentProfiles(api, registerOperations);
     else registerOperations(api);
     registerChatNotices(api);
+    registerActivityReminders(api);
   },
 });
 
-function registerOperations(api: OpenClawPluginApi, { communityOnly = false, communityProfile }: {
+function registerOperations(api: OpenClawPluginApi, { communityOnly = false, communityProfile, reminderServiceConfigured = false }: {
+  reminderServiceConfigured?: boolean;
   communityOnly?: boolean; communityProfile?: { agentId: string; accountId: string };
 } = {}) {
     if (communityOnly) {
@@ -212,7 +215,8 @@ function registerOperations(api: OpenClawPluginApi, { communityOnly = false, com
           implemented: governanceToolsEnabled
             ? ["rein_status", ...GOVERNANCE_READ_TOOL_NAMES, ...GOVERNANCE_WRITE_TOOL_NAMES, ...GOVERNANCE_COLLECT_TOOL_NAMES, ...GOVERNANCE_FEEDBACK_TOOL_NAMES, ...IDENTITY_BIND_TOOL_NAMES, ...COMMUNITY_TOOL_NAMES]
             : ["rein_status", "rein_simulate_vote", "rein_simulate_proposal", ...(proposalEnabled ? [...PROPOSAL_TOOL_NAMES] : []), ...(rehearsalEnabled ? [activityRehearsalTool.name] : [])],
-          automationEnabled: false,
+          automationEnabled: reminderServiceConfigured,
+          ...(reminderServiceConfigured ? { activityReminders: "configured-only" } : {}),
           foundationDbReadToolsEnabled: governanceToolsEnabled,
           foundationDbWriteToolsEnabled: governanceToolsEnabled,
           // The field-collection tool is its own read-only surface inside foundationDb mode.

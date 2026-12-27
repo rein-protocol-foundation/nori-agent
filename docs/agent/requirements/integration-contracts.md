@@ -255,9 +255,59 @@ Everything below is a human step with a review; no Agent tool performs it.
 ## Not in this slice
 
 Weighted voting, quorum, recusal, competing-budget allocation, zero-budget fast track, activity
-spaces, reminders, outcome collection, articles, website publication, weekly oversight and pause
+spaces, production reminders, outcome collection, articles, website publication, weekly oversight and pause
 controls stay deferred. The experimental cores from PR #2 never reached the plugin entry.
 The opt-in development tool `rein_simulate_activity` rehearses one synthetic timeline in memory.
 It has no provider, scheduler, backend authority or persistent receipts. Governance mode and
 agent profiles exclude it. Payment, signing, identity escalation and any on-chain or DAO migration remain outside
 the Agent.
+
+
+## Activity reminder pilot
+
+This optional service is outside the v0.1 chat tool surface. It does not grant approval,
+create event spaces, or infer consent from published events. The backend must bind one private
+space and one authorized recipient to each explicitly enrolled activity. Neither side may
+enable delivery on the strength of a successful rehearsal.
+
+**Authority.** Require an internal Slack profile, an approved workspace on that profile,
+one pilot and 1–10 distinct activity IDs. Use the profile's HTTPS backend origin with a
+separately enrolled `activity.reminders` caller. Read `NORI_ACTIVITY_REMINDER_CALLER` and
+`NORI_ACTIVITY_REMINDER_CREDENTIAL` from the service environment. Reject reuse of profile
+callers or credentials. No chat assertion or model-supplied recipient can schedule a send.
+
+**Transport.** POST JSON to `/api/agent/activity-reminders/{snapshot,dispatch,receipt}`
+with `X-Rein-Caller-Id` and a Bearer credential. No redirects or caches. Each request has
+a five-second timeout. Bind every request to `workspaceId`, `pilotId` and `activityId`.
+Require server-side caller and scope checks on all three routes. Errors carry no private data.
+
+- `snapshot` takes only those three fields. Return them with `ok: true`, a positive monotonic
+  integer `revision` and `status`. Increment the revision for any change including permissions.
+  Only `active` permits work. It requires `approved`, `authorized` and `activeContributor` true,
+  a stable `spaceId`, matching `leadId` and `acceptedLeadId`, canonical UTC `startsAt` with
+  milliseconds, IANA `timeZone`, and explicit `snooze`. Pause during `handoff_pending` and
+  retain `cancelled` permanently. Missing or inconsistent evidence blocks dispatch.
+- `snooze` is null or a persistent record with `id`, `leadId`, `hours` (24 or 2), `minutes`
+  (60) and `authorized: true`. The backend accepts a single request per activity from the
+  current verified lead before or at the unsent slot's deadline. A schedule change consumes
+  no new allowance and does not transfer the delay to the new date.
+- `dispatch` adds `revision`, `spaceId`, `leadId`, `hours`, `dueAt`, `expiresAt` and `deliveryKey`.
+  Times are Unix milliseconds. Define H as lowercase SHA-256 hex of a UTF-8 JSON array without
+  whitespace. The key is H([H([workspaceId,pilotId,activityId]),startMs,hours]).
+  The backend must atomically deduplicate and recheck the key, timing, revision, space,
+  authority, consent and recipient on intake and recheck before actual delivery. The service
+  never submits arbitrary message text. A revision mismatch must suppress the old work.
+- `receipt` adds only `deliveryKey`. Both it and dispatch return `ok: true`, the same
+  `deliveryKey`, a stable opaque `receiptId` and `status` of `accepted`, `delivered` or
+  `rejected`. Acceptance requires durable intake. Only verified provider evidence establishes
+  delivery. An unknown result stays uncertain. Never repeat a dispatch to obtain its receipt.
+
+**Timing and recovery.** The gateway checks every 30 seconds. Subtract 24 and 2 elapsed hours
+from the start, moving each quiet deadline to the first allowed local minute at 09:00.
+Quiet hours include 21:00 and exclude 09:00. Add the one-hour delay to the adjusted slot and
+reapply quiet hours. Skip deadlines at or beyond start, already past offsets on enrollment
+or date change, and missed windows. The polling tolerance is 90 seconds, capped at start,
+with a fresh quiet-hour check. The ledger claims the key before I/O. Only receipt lookup
+continues for uncertain or accepted claims for up to 24 hours. Preserve unresolved rows for
+operator review, including a crash between the claim and the HTTP call. Disabling the service
+stops future polling without deleting receipts or recalling already accepted work.
