@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
+
 SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex. [Thread binding and attachment checks](acceptance-evidence.md#slack-thread-attachment-receipt) added. Live acceptance remains open. / 新增线程绑定和附件检查，线上验收仍开放。
 
 #153 · AC01–07 · 2026-12-25 PST · Codex. [Isolated identity checks passed](acceptance-evidence.md#slack-identity-and-proposal-decisions). Missing budget fields and failed poll lookups block release. / 身份隔离验证通过，金额和币种缺失、轮次读取失败，暂不放行。

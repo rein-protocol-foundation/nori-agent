@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex · [Partial](acceptance-evidence.md#events-pilot-policy).
+Node 26.13.1 passed 212 synthetic tests with `node --test --test-timeout=15000 tests/{events-pilot,governance,governance-read-tools,governance-write-tools,governance-rehearsal,p0-rehearsal,request-context,vote-tally,ci-scope,foundation-backend,backend-adapter,backend-boundary}.test.mjs` (Bash or zsh), plus scaffold and diff checks. Used local TypeBox 1.3.30 and workspace links. The first context regression sent a vote argument to the result tool. Split the invalid-argument check from the valid context probe. Poll and vote reply guards could not import the absent OpenClaw SDK locally and await CI. No live action. Revert the patch to remove the checker and extra-argument guard. Verify backend snapshots, deadlines and private delivery before any authorized pilot.
+After merging d6433fe8, the cached OpenClaw 2026.11.13 package enabled both reply suites.
+In Bash, `node --test --test-timeout=15000 tests/{events-pilot,agent-profiles,plugin,proposal-*,proposals,governance*,foundation-backend,backend-adapter,backend-boundary,backend-runtime,identity-tools,request-context,p0-rehearsal,vote-tally,poll-reply-guard,vote-reply-guard,ci-scope}.test.mjs` passed 539/539, including rejection of proposal review claims at poll opening. CI verifies the pinned SDK.
+After merging 0f0fddaa, the same command with `activity-reminders-native` added passed 557/557 synthetic tests. Both pilot contracts are preserved.
+
 Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [Partial](acceptance-evidence.md#event-proposal-review).
 Node 26.13.1, cached OpenClaw 2026.11.13 and TypeBox 1.3.30, local Foundation package link.
 In Bash, `node --test --test-timeout=15000 tests/{agent-profiles,plugin,proposal-*,proposals,governance*,backend-adapter,backend-boundary,backend-runtime,identity-tools,request-context,p0-rehearsal,vote-tally,poll-reply-guard,vote-reply-guard,ci-scope}.test.mjs` passed 527 synthetic checks. Scaffold and diff checks passed.
