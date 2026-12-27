@@ -1648,6 +1648,9 @@ register the operations plugin with an internal Slack profile, a synthetic gatew
 and intercepted HTTP. Two SQLite connections race for one slot. Reopening the database retains
 claims, cancellation and authority revisions. A newer denial initially allowed an older active
 snapshot after rollback. The regression now preserves the newer revision even when planning fails.
+A first observation after a date or zone change retains the spent snooze without moving the
+delay. A same-schedule handoff preserves the delay for the accepted replacement. Both
+between-poll cases failed before the original schedule was bound to the snooze.
 The 24-hour key matches the synthetic Foundation vector. Timeout and accepted responses lead only to receipt lookups. The harness distinguishes rejection,
 acceptance, delivery and uncertain outcomes. No host timer, production activity or delivery ran.
 
@@ -1656,7 +1659,7 @@ needs authorized verification of server enrollment, private workspace uniqueness
 actual scheduled delivery, suppression of queued work on handoff or cancellation and provider
 receipts. The simulator below remains isolated. No registration or finance change is claimed.
 
-M3 AC10–11 · #156 · 2026-12-26 PST · Codex · 部分通过。实际插件注册使用合成调度器和拦截的 HTTP。双连接并发抢占与重开数据库验证了去重、取消、权限版本和回执恢复。修复撤权后旧快照重新获准的问题。提前 24 小时的键与 Foundation 合成样例一致。超时或仅受理时只查回执，不重复派送。未启用线上计划或触发通知。仍需核实后端登记、唯一私有空间、真实身份、定时投递、交接或取消后的在途抑制和供应商回执。未验证报名及财务联动。
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · 部分通过。实际插件注册使用合成调度器和拦截的 HTTP。双连接并发抢占与重开数据库验证了去重、取消、权限版本和回执恢复。修复撤权后旧快照重新获准的问题。复现并修复两次轮询之间发生改期或交接的问题。改期或换时区不沿用旧延期，同一日程交接仅向新负责人保留延期。提前 24 小时的键与 Foundation 合成样例一致。超时或仅受理时只查回执，不重复派送。未启用线上计划或触发通知。仍需核实后端登记、唯一私有空间、真实身份、定时投递、交接或取消后的在途抑制和供应商回执。未验证报名及财务联动。
 
 ## Activity rehearsal
 

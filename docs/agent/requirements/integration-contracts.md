@@ -287,10 +287,12 @@ Require server-side caller and scope checks on all three routes. Errors carry no
   a stable `spaceId`, matching `leadId` and `acceptedLeadId`, canonical UTC `startsAt` with
   milliseconds, IANA `timeZone`, and explicit `snooze`. Pause during `handoff_pending` and
   retain `cancelled` permanently. Missing or inconsistent evidence blocks dispatch.
-- `snooze` is null or a persistent record with `id`, `leadId`, `hours` (24 or 2), `minutes`
-  (60) and `authorized: true`. The backend accepts a single request per activity from the
-  current verified lead before or at the unsent slot's deadline. A schedule change consumes
-  no new allowance and does not transfer the delay to the new date.
+- `snooze` is null or a persistent record with `id`, `leadId`, `startsAt`, `timeZone`, `hours`
+  (24 or 2), `minutes` (60) and `authorized: true`. The backend accepts a single request per
+  activity from the verified lead before or at the unsent slot's deadline. It retains the
+  actor, UTC start and zone at authorization. Apply the delay only when both start and zone
+  match the current schedule. A change leaves the allowance spent. A handoff on the same
+  schedule keeps the delay and directs future reminders only to the accepted replacement.
 - `dispatch` adds `revision`, `spaceId`, `leadId`, `hours`, `dueAt`, `expiresAt` and `deliveryKey`.
   Times are Unix milliseconds. Define H as lowercase SHA-256 hex of a UTF-8 JSON array without
   whitespace. The key is H([H([workspaceId,pilotId,activityId]),startMs,hours]).

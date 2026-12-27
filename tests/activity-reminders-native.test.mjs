@@ -15,7 +15,8 @@ const active = { ...scope, ok: true, revision: 1, approved: true, status: 'activ
   leadId: 'U1', acceptedLeadId: 'U1', activeContributor: true, spaceId: 'space',
   startsAt: new Date(start).toISOString(), timeZone: 'America/Los_Angeles', snooze: null };
 const receipt = ({ deliveryKey }, status = 'delivered') => ({ ok: true, deliveryKey, receiptId: 'r1', status });
-const snooze = { id: 's1', hours: 24, minutes: 60, leadId: 'U1', authorized: true };
+const snooze = { id: 's1', hours: 24, minutes: 60, leadId: 'U1', authorized: true,
+  startsAt: active.startsAt, timeZone: active.timeZone };
 
 function directory(t) {
   const path = mkdtempSync(join(tmpdir(), 'synthetic-reminders-'));
@@ -124,7 +125,8 @@ test('absent authority, cross-scope snapshots, invalid zones and malformed snooz
   for (const bad of [{ approved: false }, { authorized: false }, { activeContributor: false },
     { acceptedLeadId: 'U_B' }, { spaceId: null }, { workspaceId: 'T_OTHER' }, { pilotId: 'other' },
     { activityId: 'other' }, { ok: false }, { timeZone: 'unknown' }, { startsAt: '2030-01-11' },
-    { snooze: undefined }, { snooze: { ...snooze, minutes: 30 } }, { snooze: { ...snooze, leadId: 'U_B' } },
+    { snooze: undefined }, { snooze: { ...snooze, minutes: 30 } }, { snooze: { ...snooze, leadId: '' } },
+    { snooze: { ...snooze, startsAt: undefined } }, { snooze: { ...snooze, timeZone: 'unknown' } },
     { snooze: { ...snooze, authorized: false } }]) {
     const f = await fixture(t, bad);
     await f.at(start - 25 * hour);
@@ -327,7 +329,7 @@ test('an approved snooze observed just after the deadline still delays once and 
   const f = await fixture(t, { startsAt: '2030-01-11T04:00:00.000Z' }); // 20:00 PST
   const due = Date.parse('2030-01-10T04:00:00.000Z');
   await f.at(due - 10000);
-  f.revise({ snooze });
+  f.revise({ snooze: { ...snooze, startsAt: f.snapshot.startsAt } });
   await f.at(due + 10000);
   await f.at(due + hour);
   await f.at(due + 13 * hour - 1);
@@ -347,4 +349,36 @@ test('a provider rejection is terminal and never requeued by handoff, retry or r
   assert.equal(f.sent().length, 1);
   assert.equal(rows(f.dir)[0].status, 'rejected');
   assert.ok(f.calls.every(([method]) => method !== 'receipt'));
+});
+
+test('a snooze first seen after a date or zone change consumes the allowance without delaying new slots', async t => {
+  for (const change of [{ startsAt: new Date(start + 48 * hour).toISOString() }, { timeZone: 'America/Denver' }]) {
+    const f = await fixture(t);
+    await f.at(start - 28 * hour);
+    f.revise({ snooze, ...change });
+    await f.at(start - 27 * hour);
+    await f.restart();
+    const next = Date.parse(f.snapshot.startsAt);
+    await f.at(next - 24 * hour);
+    assert.deepEqual(f.sent().map(d => d.dueAt), [next - 24 * hour]);
+    f.revise({ snooze: { ...snooze, ...change, id: 'another', hours: 2 } });
+    await f.at(next - 3 * hour);
+    await f.at(next - hour);
+    assert.equal(f.sent().length, 1);
+    assert.ok(f.warnings.length);
+  }
+});
+
+test('an unseen authorized snooze remains on the same schedule after an accepted handoff', async t => {
+  const f = await fixture(t);
+  await f.at(start - 27 * hour);
+  f.revise({ snooze, leadId: 'U_B', acceptedLeadId: 'U_B' });
+  await f.at(start - 25 * hour);
+  await f.restart();
+  await f.at(start - 24 * hour);
+  assert.deepEqual(f.sent(), []);
+  await f.at(start - 23 * hour);
+  await f.at(start - 2 * hour);
+  assert.deepEqual(f.sent().map(d => [d.dueAt, d.leadId]), [[start - 23 * hour, 'U_B'], [start - 2 * hour, 'U_B']]);
+  assert.deepEqual(f.warnings, []);
 });

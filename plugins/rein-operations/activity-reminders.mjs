@@ -31,15 +31,18 @@ function nextAllowed(at, allowed) {
   throw new Error('activity_reminder_time_unresolved');
 }
 
+const canonicalTime = value => typeof value === 'string' && new Date(value).toISOString() === value;
+
 function plan(state, snapshot, now) {
   const { startsAt, timeZone, spaceId, leadId, snooze } = snapshot;
   requireValid(snapshot.approved === true && snapshot.authorized === true &&
     snapshot.activeContributor === true && id(leadId) && snapshot.acceptedLeadId === leadId &&
     id(spaceId) && (!state.spaceId || spaceId === state.spaceId) &&
-    typeof startsAt === 'string' && new Date(startsAt).toISOString() === startsAt);
+    canonicalTime(startsAt));
   const start = Date.parse(startsAt);
   const allowed = clockFor(timeZone);
-  if (!state.slots || state.start !== start || state.zone !== timeZone) {
+  const rebuild = !state.slots || state.start !== start || state.zone !== timeZone;
+  if (rebuild) {
     state.spaceId = spaceId;
     state.start = start;
     state.zone = timeZone;
@@ -53,20 +56,20 @@ function plan(state, snapshot, now) {
   if (state.snooze) requireValid(snooze !== null);
   if (snooze !== null) {
     requireValid(id(snooze?.id) && snooze.minutes === 60 && snooze.authorized === true &&
-      id(snooze.leadId) && [24, 2].includes(snooze.hours));
-    const fingerprint = digest(snooze.id, snooze.hours, snooze.leadId);
-    if (state.snooze) {
-      requireValid(state.snooze === fingerprint);
-    } else {
+      id(snooze.leadId) && [24, 2].includes(snooze.hours) && canonicalTime(snooze.startsAt));
+    if (snooze.timeZone !== timeZone) clockFor(snooze.timeZone);
+    // The backend attests the actor at authorization. Only the current accepted
+    // lead can receive a dispatch, even if both changes happened between polls.
+    const fingerprint = digest(snooze.id, snooze.hours, snooze.leadId, snooze.startsAt, snooze.timeZone);
+    requireValid(!state.snooze || state.snooze === fingerprint);
+    if ((rebuild || !state.snooze) && snooze.startsAt === startsAt && snooze.timeZone === timeZone) {
       const slot = state.slots.find(item => item.hours === snooze.hours);
-      // Foundation checks the request time against the unsent slot. A poll can
-      // observe that decision after the original deadline. Never revive a skipped slot.
-      requireValid(snooze.leadId === leadId);
       const delayed = nextAllowed(slot.due + HOUR, allowed);
       requireValid(delayed < start);
       slot.due = delayed;
-      state.snooze = fingerprint;
     }
+    // Changing the schedule does not restore the one-use allowance.
+    state.snooze = fingerprint;
   }
   return state.slots.find(slot => !slot.skipped && now >= slot.due &&
     now < slot.due + WINDOW && now < start && allowed(now));
@@ -87,7 +90,8 @@ function claim(db, scope, snapshot, now) {
     const signature = digest(snapshot.status, snapshot.startsAt, snapshot.timeZone, snapshot.spaceId,
       snapshot.leadId, snapshot.acceptedLeadId, snapshot.authorized, snapshot.activeContributor,
       snapshot.approved, snapshot.snooze === null, snapshot.snooze?.id, snapshot.snooze?.leadId,
-      snapshot.snooze?.hours, snapshot.snooze?.authorized, snapshot.snooze?.minutes);
+      snapshot.snooze?.hours, snapshot.snooze?.authorized, snapshot.snooze?.minutes,
+      snapshot.snooze?.startsAt, snapshot.snooze?.timeZone);
     requireValid(state.version !== version || state.signature === signature);
     state.version = version;
     state.signature = signature;
