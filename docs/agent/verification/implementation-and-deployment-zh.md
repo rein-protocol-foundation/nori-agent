@@ -73,6 +73,8 @@ SA-S07 / #221 · 2026-12-25（PST）· Codex。受限路由在密钥校验和回
 
 SA-ROUTE-01/02 · SA-COST-01 / #67 · 2026-12-25（PST）· Codex。两个回归复现状态页将新首选重复列入继承回退的问题。控制台与运行时统一在全部覆盖后过滤。未修改路由或部署配置，回退时撤销展示修复及测试。独立工作区最初缺包链接和 SDK 依赖，使用本地链接及 npm 缓存的 OpenClaw 2026.11.13 补齐。Node 24.16.0 下路由、控制台、准入与预算等 12 个测试文件共 302 项通过。待原生 CI，工单保留开放以补当前渠道和额度证据。
 
+NORI-BRANDING / Refs #174 · 2026-12-26 PST · Codex · 部分通过。合作邮件报告和审批卡片标明 Nori。拒绝提示改用易懂的说明，更新失败时沿用卡片状态文案。全仓离线安装缺 @slack/types@3.6.0，按插件范围冻结安装成功。Node 24.16.0 下工作流、邮件、插件边界与 CI 范围共 53 项测试通过，仓库脚手架与差异检查通过。原生 Gateway 断言由 CI 运行。未连接真实 Slack 或邮箱，仍待新通知收件端证据和 #237 本人点击。回退展示层及测试改动即可，无需数据迁移。
+
 NORI-BRANDING / #174 · 2026-12-25（PST）· Codex。更新固定任务与操作提示。回退文案和测试即可，无需迁移。使用离线冻结锁文件安装、缓存的 npm openclaw@2026.11.13 与 Node 24.16.0。基线 160 项、扩大后 186 项、脚手架及差异检查通过。两次本地 npm 网关探针均加载了 rein-acp，但未加载合成 Slack 频道，已在分发前停止。原生源码检查留给 CI。未手动部署或实测，见[待验收项](../reference/nori-branding.md)。
 
 SA-M1/M2 / #235 · 2026-12-25（PST）· Codex。增加 4 项[恢复测试](../../../tests/acp-recovery.test.mjs)及夹具，回滚可撤销测试和记录。未改运行时，未重放历史任务、使用真人账号或手动部署。通过本地链接和离线 npm 依赖（含 OpenClaw 2026.11.13）补齐工作区和 Markdown 导入。修正子进程初始化，在工具入口断言撤权拒绝。Node 24.16.0，REIN_TEST_SQLITE_SDK 指向发布包 dist/plugin-sdk/sqlite-runtime.js，Bash 执行 `node --test tests/{acp-recovery,task-continuation,task-continuation-sqlite,task-continuation-native,run-control-native,flow-store-sqlite,dispatch-guard}.test.mjs`，506 项通过，26 项既有后端条件跳过，零失败。待原生 CI 及另行授权的第二个真实账号验收。

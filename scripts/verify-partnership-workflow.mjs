@@ -135,6 +135,8 @@ try {
   assert.deepEqual(evidence().clicks.map(c => c.mailAfter - c.mailBefore), [0, 0, 1, 0, 0, 0, 0]);
   assert.ok(evidence().clicks.every(c => c.matched && c.handled), 'native registry must dispatch every button to the plugin');
   assert.equal(evidence().interactiveErrors.length, 2);
+  for (const reply of evidence().interactiveErrors) assert.match(reply.text, /^Nori 未能完成操作/);
+  for (const card of evidence().updatedCards) assert.match(card.text, /^Nori · 合作邮件测试 · /);
   assert.ok(evidence().updatedCards.some(c => c.text.includes('已确认送达')));
   assert.ok(evidence().updatedCards.some(c => c.text.includes('已取消') && !c.blocks.some(b => b.type === 'actions')));
   writeFileSync(commandsPath, JSON.stringify([
@@ -156,10 +158,11 @@ try {
   assert.ok(commands.every(d => d.mailAfter === d.mailBefore));
   const testCards = e.sent.filter(s => s.threadId === '1800000000.000123' && s.blocks?.some(b => b.type === 'actions'));
   assert.equal(testCards.length, 1, 'one fixed card per configured thread');
+  assert.match(testCards[0].blocks[0].text.text, /^Nori · 合作邮件测试 · 等待审批/);
   assert.ok(testCards[0].text.includes(draft.to) && testCards[0].text.includes('synthetic test of the Slack email approval buttons'));
   assert.deepEqual(e.mail[0].body.to, [draft.to]); assert.equal(e.mail[0].body.text, draft.text + unsubscribeFooter); assert.equal(e.mail[0].body.subject, draft.subject); assert.ok(e.mail[0].key);
   const replies = e.sent.filter(s => s.request?.startsWith('/partnership'));
-  assert.ok(replies.some(s => /accepted/.test(s.text) && s.text.includes('fixture-receipt-1')));
+  assert.ok(replies.some(s => s.text.includes('Nori · Partnership test draft — accepted') && s.text.includes('fixture-receipt-1')));
   assert.ok(replies.some(s => /delivered/.test(s.text)));
   assert.ok(replies.some(s => s.request === cancelled.cancelCommand && /cancelled/.test(s.text)));
   console.log('PASS: real pinned loader/Gateway/Slack ingress; native model-free approvals; exact draft; pause/restart/resume; one provider request; receipt/delivery distinction; original-thread acknowledgment. All transport, model and provider data synthetic.');
