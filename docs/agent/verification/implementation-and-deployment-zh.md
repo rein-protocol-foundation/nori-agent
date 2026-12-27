@@ -1,6 +1,10 @@
 # Nori-Agent 开发、验证与部署记录
 
-SA-M3 / Refs #237 · 2026-12-26 PST · Codex · [合成验证](acceptance-evidence.md#fixed-draft-command-in-a-slack-test-thread)。工作树最初缺 Lobster 和 SDK 依赖，链接本地包并离线安装 OpenClaw 2026.11.13 后，Node 24.16.0 工作流、邮件和 Slack 权限 47/47 通过，脚手架和差异检查通过。独立 SDK 探针补齐命令描述、改用绝对状态路径后通过。未操作线上服务、部署或改配置。待原生 CI 和真人验收。完成决定和刷新后移除线程配置，保留账本。
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex · [部分验收](acceptance-evidence.md#events-pilot-policy)。Node 26.13.1 使用本地 TypeBox 1.3.30 和工作区链接，按英文记录命令通过 212 项合成测试、脚手架和差异检查。初次上下文回归误将选票参数传给结果查询，已分别测试参数拒绝和上下文校验。两项投票回复保护套件因本地无 OpenClaw SDK 导入失败，待 CI 核验。未操作线上服务。回退本次补丁可撤销检查器和额外参数拦截。试点执行前仍须核验后端快照、截止时间及保密交付并取得授权。
+同步 d6433fe8 后使用缓存的 OpenClaw 2026.11.13 包运行英文记录中的扩展回归，539 项全部通过，包含两组回复保护及启用提案分流后拒绝凭分流声明开票。固定版本仍由 CI 核验。
+同步 0f0fddaa 后保留两项试点契约，同一命令增加 `activity-reminders-native` 后通过全部 557 项合成测试。
+
+SA-M3 / Refs #237 · 2026-12-26 PST · Codex · [合成验证](acceptance-evidence.md#fixed-draft-command-in-a-slack-test-thread)。工作树最初缺 Lobster 和 SDK 依赖，链接本地包并离线安装 OpenClaw 2026.11.13 后，Node 24.16.0 工作流、邮件和 Slack 权限 47/47 通过，脚手架和差异检查通过。独立 SDK 探针补齐命令描述、改用绝对状态路径后通过。未操作线上服务、部署或改配置。[30cb4a45 原生 CI](https://github.com/rein-protocol-foundation/nori-agent/actions/runs/52061207880/job/160974504131) 通过固定版本网关合成验证。测试套件 3,123 项通过、33 项跳过、零失败。真人验收仍待完成。完成决定和刷新后移除线程配置，保留账本。
 
 Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [部分验收](acceptance-evidence.md#event-proposal-review)。
 Node 26.13.1、缓存的 OpenClaw 2026.11.13 和 TypeBox 1.3.30，链接本地 Foundation 包。

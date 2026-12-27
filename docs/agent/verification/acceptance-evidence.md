@@ -1,5 +1,19 @@
 # Acceptance evidence
 
+## Events pilot policy
+
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex · Partial. The [decision](../requirements/decisions.md#next-events-pilot)
+applies to one prospective round. [Offline tests](../../../tests/events-pilot.test.mjs) cover both clock changes,
+wrong weeks, missing freezes, cutoff and cap violations, approval limits, ties, abstentions and private
+audiences. The synthetic plan returned `planConsistent: true`, `backendVerified: false`, `mayOpen: false`.
+[Direct calls](../../../tests/governance-write-tools.test.mjs) carrying extra policy claims failed before
+identity lookup, poll creation, ballot writes or finalization. Ordinary multi-approval and stale/fresh
+round tests still pass. No real identities, ballots or schedules were used.
+
+仅下一轮 Events 试点已决。合成测试通过，普通多选轮次及新旧轮次隔离回归通过。
+检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
+The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
+
 ## Fixed draft command in a Slack test thread
 
 SA-M3 / Refs #237 · 2026-12-26 PST · Codex · Synthetic only. Five new [workflow tests](../../../tests/partnership-workflow.test.mjs) exercise opt-in, exact thread and approver, one recipient, concurrent retries, restart, lost card receipt and membership revocation. A cancelled draft has no send intent or receipt. A second fixture accepts one simulated send and verifies the same receipt with one read. Text decisions, text refresh and tool edits fail. The public SDK smoke check produced one card across two commands. The pinned CI fixture also checks model and provider counts.

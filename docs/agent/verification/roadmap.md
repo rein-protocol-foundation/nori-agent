@@ -1,7 +1,9 @@
 # Nori-Agent implementation roadmap
 
-SA-M3 / Refs #237 · 2026-12-26 PST · Codex. [Fixed Slack test draft](../reference/partnership-workflow.md#optional-fixed-draft-in-a-test-thread) passed local synthetic checks. Native CI and three human clicks remain pending.
-固定测试草稿已通过本地合成验证，仍待原生 CI 和三次本人点击。
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
+
+SA-M3 / Refs #237 · 2026-12-26 PST · Codex. [Fixed Slack test draft](../reference/partnership-workflow.md#optional-fixed-draft-in-a-test-thread) passed local synthetic checks. Native CI passed on 30cb4a45. Three human clicks remain pending.
+固定测试草稿已通过本地合成验证和 30cb4a45 原生 CI，仍待三次本人点击。
 
 #153 · AC01–07 · 2026-12-25 PST · Codex. [Isolated identity checks passed](acceptance-evidence.md#slack-identity-and-proposal-decisions). Missing budget fields and failed poll lookups block release. / 身份隔离验证通过，金额和币种缺失、轮次读取失败，暂不放行。
 

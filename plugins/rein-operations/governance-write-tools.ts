@@ -351,6 +351,18 @@ function assertNoPolicyArgs(args: unknown) {
   }
 }
 
+// Direct execution can bypass the host schema. Never silently drop a pilot scope, freeze
+// claim or preflight result and then perform an ordinary poll operation instead.
+function assertPollArgs(args: unknown, allowed: readonly string[]) {
+  assertNoImpersonationArgs(args);
+  if (args && typeof args === 'object' && Object.keys(args).some(key => !allowed.includes(key))) {
+    throw new GovernanceWriteToolError(
+      'policy_argument_rejected',
+      'Only declared poll arguments are accepted. A caller cannot set or verify a round policy.',
+    );
+  }
+}
+
 function errorResult(tool: string, error: unknown) {
   const code =
     error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
@@ -1117,8 +1129,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
       ),
       async execute(toolCallId: unknown, args: any) {
         try {
-          assertNoImpersonationArgs(args);
-          assertNoPolicyArgs(args);
+          assertPollArgs(args, ['voteType', 'title', 'closesAt', 'submittedSince']);
           const voteType = requireConfiguredVoteType(args?.voteType, await readConfiguredVoteTypes());
           const title = resolveTitle(args?.title);
           const closesAt = asIsoInstant(args?.closesAt);
@@ -1221,7 +1232,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
       ),
       async execute(_toolCallId: unknown, args: any) {
         try {
-          assertNoImpersonationArgs(args);
+          assertPollArgs(args, ['pollId', 'approvedProposalIds']);
           const pollId = asUuid(args?.pollId);
           if (pollId === null) {
             throw new GovernanceWriteToolError('poll_id_invalid', 'pollId must be one stored poll identifier.');
@@ -1273,14 +1284,14 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
     {
       name: 'rein_poll_result',
       description:
-        'Report the result of one stored poll, addressed by its identifier. Before the deadline this is provisional: the readable facts of the round are the stored window and the frozen candidates in order as proposalId and title pairs read from the stored proposals, and it publishes no count, no winner, no participation total and no voter identity, so the recorded ballots are not read for it. At or after the deadline the database closes the round and counts the recorded ballots at one equal weight per director; the stored outcome is what comes back, so a tie or an all-abstain round reports no winner and an already finalized round reports its recorded outcome unchanged. The stored record is the database\'s own; it is a decision record and never a statement that the organization adopted the outcome, and the tie rule is still unconfirmed. Read `narration.note` for the short user-facing wording and answer with that wording, never with a field name. Limited to the trusted Board channel and to senders whose current community record is a director. A decision record moves no money.',
+        'Report the result of one stored poll, addressed by its identifier. Before the deadline this is provisional: the readable facts of the round are the stored window and the frozen candidates in order as proposalId and title pairs read from the stored proposals, and it publishes no count, no winner, no participation total and no voter identity, so the recorded ballots are not read for it. At or after the deadline the database closes the round and counts the recorded ballots at one equal weight per director; the stored outcome is what comes back, so a tie or an all-abstain round reports no winner and an already finalized round reports its recorded outcome unchanged. The stored record is the database\'s own; it is a decision record and never a statement that the organization adopted the outcome, and a stored vote type alone cannot establish that a pilot policy applies. Read `narration.note` for the short user-facing wording and answer with that wording, never with a field name. Limited to the trusted Board channel and to senders whose current community record is a director. A decision record moves no money.',
       parameters: Type.Object(
         { pollId: Type.String({ minLength: 1, maxLength: 64, description: 'Stored poll identifier' }) },
         { additionalProperties: false },
       ),
       async execute(_toolCallId: unknown, args: any) {
         try {
-          assertNoImpersonationArgs(args);
+          assertPollArgs(args, ['pollId']);
           const pollId = asUuid(args?.pollId);
           if (pollId === null) {
             throw new GovernanceWriteToolError('poll_id_invalid', 'pollId must be one stored poll identifier.');
@@ -1381,7 +1392,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
             closed: true,
             // Kept for compatibility, deliberately narrow: this says the database has one stored
             // result for this round and the call is the recorded one - not that the organization
-            // adopted the outcome as a governance rule. A tie rule is still unconfirmed.
+            // adopted the outcome as a governance rule. This record does not identify a pilot.
             official: true as const,
             // The stored outcome, not a count this module made: `no_winner` covers both a tie and an
             // all-abstain round, and the approvals below are the recorded per-proposal counts.
@@ -1410,8 +1421,8 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
           // one. A `no_winner` round states only what the record holds, "no winner", and never why:
           // the stored finalization carries no tie reason, so a tie and an all-abstain round are
           // indistinguishable from the record and a sentence naming a cause would be a guess about
-          // the ballots. The rule that a tie ends as no winner is itself unconfirmed, so the
-          // no-winner sentence says the rule is not settled and never reads as an adopted rule.
+          // the ballots. Preserve the general disclaimer for unscoped rounds. Only a backend
+          // binding to the approved pilot could establish that its tie rule applies.
           const recordedCounts = Object.fromEntries(
             finalization.approvals.map(approval => [approval.proposalId, approval.approvals]),
           );
