@@ -78,8 +78,18 @@ export type ConfirmationFailure =
   | 'proposal_confirmation_expired'
   | 'proposal_confirmation_mismatch';
 
+// Private website and Slack bindings travel only inside the authenticated ciphertext.
+// A new preparation must never change the stable proposal ID for the same request.
+export interface ReviewBinding {
+  confirmationId: string;
+  roundId: string;
+  audience: string;
+  runId: string;
+  proofDigest: string;
+}
+
 export type ConfirmationVerification =
-  | { ok: true; payload: ConfirmationPayload }
+  | { ok: true; payload: ConfirmationPayload; reviewBinding?: ReviewBinding }
   | { ok: false; reason: ConfirmationFailure };
 
 export type ConfirmationIssueResult =
@@ -123,9 +133,10 @@ export const maxDocumentBytesForToken = (tokenCap: number): number => {
 /** The fence the mint path enforces, derived from the same cap the schema advertises. */
 export const MAX_CONFIRMATION_DOCUMENT_BYTES = maxDocumentBytesForToken(MAX_CONFIRMATION_TOKEN_LENGTH);
 
-const canonicalDocument = (payload: ConfirmationPayload): string =>
+const canonicalDocument = (payload: ConfirmationPayload, reviewBinding?: ReviewBinding): string =>
   JSON.stringify({
     v: DOCUMENT_VERSION,
+    reviewBinding,
     ...(payload.reviewScope === undefined ? {} : { reviewScope: payload.reviewScope }),
     proposerContactId: payload.proposerContactId,
     title: payload.title,
@@ -192,9 +203,10 @@ export function issueProposalConfirmation(
   payload: ConfirmationPayload,
   signingKey: string,
   now: Date,
+  review?: { binding: ReviewBinding; expiresAt: number },
 ): ConfirmationIssueResult {
-  const expiresAt = now.getTime() + CONFIRMATION_TTL_MS;
-  const document = Buffer.from(canonicalDocument(payload), 'utf8');
+  const expiresAt = Math.min(now.getTime() + CONFIRMATION_TTL_MS, review?.expiresAt ?? Infinity);
+  const document = Buffer.from(canonicalDocument(payload, review?.binding), 'utf8');
   if (document.length > MAX_CONFIRMATION_DOCUMENT_BYTES) {
     // Fail closed before minting: a token the schema would refuse is never handed to a caller.
     return { ok: false, reason: 'proposal_confirmation_payload_too_large', documentBytes: document.length };
@@ -259,7 +271,7 @@ const openDocument = (
   expiresAt: number,
   proposerContactId: string,
   signingKey: string,
-): ConfirmationPayload | null => {
+): { payload: ConfirmationPayload; reviewBinding?: ReviewBinding } | null => {
   if (!/^[A-Za-z0-9_-]+$/.test(sealed)) return null;
   const buffer = Buffer.from(sealed, 'base64url');
   // Base64url drops the trailing bits that carry no byte, so one sealed blob has several spellings
@@ -286,7 +298,16 @@ const openDocument = (
   } catch {
     return null;
   }
-  return asConfirmationPayload(parsed);
+  const payload = asConfirmationPayload(parsed);
+  if (!payload) return null;
+  const binding = (parsed as Record<string, unknown>).reviewBinding;
+  if (binding === undefined) return { payload };
+  if (!payload.reviewScope || !binding || typeof binding !== 'object') return null;
+  for (const key of ['confirmationId', 'roundId', 'audience', 'runId', 'proofDigest']) {
+    const value = (binding as Record<string, unknown>)[key];
+    if (typeof value !== 'string' || !value) return null;
+  }
+  return { payload, reviewBinding: binding as ReviewBinding };
 };
 
 /** Read the envelope out of a token without trusting any of it. */
@@ -330,11 +351,11 @@ export function verifyProposalConfirmation(
   if (decoded === null) return { ok: false, reason: 'proposal_confirmation_invalid' };
   // The ciphertext is authenticated under the submitting proposer's own binding, so a token lifted
   // from another author's request fails here rather than being reported as a field mismatch.
-  if (!sameBytes(decoded.proposerContactId, payload.proposerContactId)) {
+  if (!sameBytes(decoded.payload.proposerContactId, payload.proposerContactId)) {
     return { ok: false, reason: 'proposal_confirmation_invalid' };
   }
-  if (canonicalDocument(decoded) !== canonicalDocument(payload)) {
+  if (canonicalDocument(decoded.payload) !== canonicalDocument(payload)) {
     return { ok: false, reason: 'proposal_confirmation_mismatch' };
   }
-  return { ok: true, payload: decoded };
+  return { ok: true, ...decoded };
 }

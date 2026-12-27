@@ -22,7 +22,7 @@ export type BackendFailureReason =
 export const BACKEND_REFUSAL_REASONS = ['binding_not_verified', 'identity_revoked', 'scope_missing',
   'caller_disabled', 'caller_revoked', 'channel_not_allowed', 'platform_not_allowed',
   'proof_expired', 'proof_unknown', 'invalid_request', 'invalid_operation', 'unavailable'] as const;
-export type BackendRefusalReason = (typeof BACKEND_REFUSAL_REASONS)[number];
+export type BackendRefusalReason = (typeof BACKEND_REFUSAL_REASONS)[number] | 'review_paused' | 'board_recheck_required';
 
 export type BackendResponse =
   | { ok: true; body: unknown; httpStatus: number }
@@ -40,6 +40,7 @@ export interface BackendIngressTuple {
 export interface BackendTransport {
   readonly baseUrl: string;
   operations(operation: string, input: unknown, proof: BackendProof): Promise<BackendResponse>;
+  eventsReview(action: 'prepare' | 'submit' | 'status', input: unknown, proof: BackendProof): Promise<BackendResponse>;
   resolveIdentity(proof: BackendProof): Promise<BackendResponse>;
   resolveLinkedAccounts(proof: BackendProof): Promise<BackendResponse>;
   relayIngress(tuple: BackendIngressTuple): Promise<BackendResponse>;
@@ -135,6 +136,10 @@ export function createBackendTransport(config: BackendTransportConfig): BackendT
         if (isPlainObject(body) && body.ok === false &&
             (BACKEND_REFUSAL_REASONS as readonly unknown[]).includes(body.reason)) {
           refusalReason = body.reason as BackendRefusalReason;
+        } else if (path === '/api/agent/events-review' && httpStatus === 409 &&
+            isPlainObject(body) && body.ok === false && Object.keys(body).length === 2 &&
+            (body.reason === 'review_paused' || body.reason === 'board_recheck_required')) {
+          refusalReason = body.reason;
         }
       } catch { /* A non-JSON failure remains a closed transport error. */ }
       const refusal = refusalReason ? { refusalReason } : {};
@@ -163,6 +168,13 @@ export function createBackendTransport(config: BackendTransportConfig): BackendT
     }
     if (!isBackendProof(proof)) return { ok: false, reason: 'invalid_request', httpStatus: null };
     return post('/api/agent/operations', { operation, input: input ?? {}, proof });
+  };
+
+  const eventsReview: BackendTransport['eventsReview'] = async (action, input, proof) => {
+    if (!isBackendProof(proof) || !['prepare', 'submit', 'status'].includes(action)) {
+      return { ok: false, reason: 'invalid_request', httpStatus: null };
+    }
+    return post('/api/agent/events-review', { action, proof: { assertion: proof.assertion }, input });
   };
 
   const resolveIdentity = async (proof: BackendProof): Promise<BackendResponse> => {
@@ -209,5 +221,5 @@ export function createBackendTransport(config: BackendTransportConfig): BackendT
     return post('/api/identity/link/complete', { binding_code: code, proof });
   };
 
-  return Object.freeze({ baseUrl, operations, resolveIdentity, resolveLinkedAccounts, relayIngress, linkStart, linkStatus, linkComplete });
+  return Object.freeze({ baseUrl, operations, eventsReview, resolveIdentity, resolveLinkedAccounts, relayIngress, linkStart, linkStatus, linkComplete });
 }
