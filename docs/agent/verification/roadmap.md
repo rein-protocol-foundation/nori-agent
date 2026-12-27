@@ -2,6 +2,8 @@
 
 Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
 
+v2 / #196 · 2026-12-26 PST · Codex. Scenarios 5–6 remain open. [Native text spending limits](acceptance-evidence.md#slack-text-window) passed synthetic tests. End-to-end cost controls and multilingual Slack evidence pending. / 场景 5–6 仍开放。原生文字调用限额通过合成测试，待补全链费用控制和多语言实测。
+
 SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex. [Thread binding and attachment checks](acceptance-evidence.md#slack-thread-attachment-receipt) added. Live acceptance remains open. / 新增线程绑定和附件检查，线上验收仍开放。
 
 SA-M3 / Refs #237 · 2026-12-26 PST · Codex. [Fixed Slack test draft](../reference/partnership-workflow.md#optional-fixed-draft-in-a-test-thread) passed local synthetic checks. Native CI passed on 30cb4a45. Three human clicks remain pending.

@@ -43,3 +43,24 @@ export const gateKeys = {
   wildcard: ctx => `${ctx?.runId ?? ''}\u0000${ctx?.accountId ?? ''}`,
   participation: event => `${event?.ctx?.MessageSidFull ?? event?.ctx?.MessageSid ?? ''}\u0000${event?.ctx?.NativeChannelId ?? ''}`,
 };
+
+// A charge is reserved synchronously by the router only at the real classifier
+// boundary. An exception, expired window or second consume cannot grant a call.
+const RESERVATIONS = Symbol.for('rein-protocol.router-split.slack-reservation');
+function reservationKey(event) {
+  const c = event?.ctx;
+  return JSON.stringify([gateKeys.participation(event), c?.AccountId, c?.AgentId, c?.GroupSpace, c?.SenderId, c?.SessionKey]);
+}
+export function offerSlackReservation(context, event, reserve) {
+  (globalThis[RESERVATIONS] ??= new WeakMap()).set(context, { key: reservationKey(event), reserve });
+}
+export function reserveSlackClassification(context, event) {
+  const reservation = globalThis[RESERVATIONS]?.get(context);
+  if (!reservation) return false;
+  globalThis[RESERVATIONS].delete(context);
+  if (reservation.key !== reservationKey(event)) return false;
+  try {
+    const check = reservation.reserve();
+    return typeof check === 'function' ? check : false;
+  } catch { return false; }
+}

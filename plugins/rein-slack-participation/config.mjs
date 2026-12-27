@@ -18,7 +18,7 @@ function invalid(field) {
 export function validateParticipationConfig(raw = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || ![Object.prototype, null].includes(Object.getPrototypeOf(raw)))
     invalid('config');
-  if (Object.keys(raw).some(key => !['policy', 'policySource'].includes(key))) invalid('config');
+  if (Object.keys(raw).some(key => !['policy', 'policySource', 'boundedChannelId'].includes(key))) invalid('config');
   let policy;
   if (raw.policy !== undefined) {
     try { policy = validateParticipationPolicy(raw.policy); } catch { invalid('policy'); }
@@ -26,5 +26,10 @@ export function validateParticipationConfig(raw = {}) {
   const policySource = raw.policySource;
   if (policySource !== undefined && (policySource !== 'review-store' ||
       (policy?.enabled && (!policy.recordEvidence || policy.channels.length !== 1)))) invalid('policySource');
-  return Object.freeze({ ...(policy ? { policy } : {}), ...(policySource ? { policySource } : {}) });
+  const boundedChannelId = raw.boundedChannelId;
+  if (boundedChannelId !== undefined && (typeof boundedChannelId !== 'string' || policySource ||
+      !policy?.enabled || !policy.recordEvidence ||
+      policy.channels.filter(c => c.channelId === boundedChannelId && c.agentId === 'main' && c.accountId === 'default').length !== 1))
+    invalid('boundedChannelId');
+  return Object.freeze({ ...(boundedChannelId ? { boundedChannelId } : {}), ...(policy ? { policy } : {}), ...(policySource ? { policySource } : {}) });
 }

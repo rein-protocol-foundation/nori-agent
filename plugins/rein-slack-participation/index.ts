@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
-import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
+import { routerAllowsPaidJev, requiresSlackDecisionReservation } from '@rein-protocol/router-config/host-config';
 import { enabledDevelopmentChannels } from '@rein-protocol/slack-trust/host-config';
-import { gateKeys, recordGatePass } from '@rein-protocol/router-config/split-presence';
+import { gateKeys, recordGatePass, reserveSlackClassification } from '@rein-protocol/router-config/split-presence';
 import { validateParticipationConfig } from './config.mjs';
 import { readParticipationRelease } from './slack-participation-review-store.mjs';
 import { acknowledgeSlackParticipation } from './slack-participation-ack.ts';
@@ -63,6 +63,12 @@ export default definePluginEntry({
         .some(entry => entry.accountId === scope.accountId && entry.workspaceId === scope.workspaceId && entry.channelId === scope.channelId),
       // Read on every decision: a hot reload that flips the console switch re-registers only rein-router.
       allowPaidJev: () => routerAllowsPaidJev(api.runtime?.config?.current?.() ?? api.config),
+      authorizeDecision: (event, context) => {
+        const channelId = event?.ctx?.NativeChannelId;
+        const host = api.runtime?.config?.current?.() ?? api.config;
+        if (!requiresSlackDecisionReservation(host, channelId) && config.boundedChannelId !== channelId) return true;
+        return config.boundedChannelId === channelId && reserveSlackClassification(context, event);
+      },
       acknowledge: receipt => acknowledgeSlackParticipation(receipt, api.logger),
       isNativeCommand: (text, cfg) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg),
       observe: observation => api.logger.info(`rein_router_participation ${JSON.stringify(observation)}`),

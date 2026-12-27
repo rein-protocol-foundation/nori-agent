@@ -127,6 +127,10 @@
           }
         ]
       },
+      "boundedChannelId": {
+        "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$",
+        "description": "Only classify passive messages here when the router reserves a current Slack text window decision."
+      },
       "policySource": {
         "type": "string",
         "enum": [
