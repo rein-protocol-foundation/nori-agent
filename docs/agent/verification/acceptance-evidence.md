@@ -25,6 +25,12 @@ The pin can substitute thread-starter media for missing direct media in Slack pr
 
 仅限合成验证。b94fd3ab 原生 CI 通过，3,121 项通过，33 项跳过，无失败。原生测试由宿主签发审批选项，模拟点击并核对拒绝、一次批准、处理顺序及撤销。正例显式提供附件来源，未证实真实上传具备该字段。审批等待期、绑定期限、首帖附件继承及常规派发回退仍需保护。未安装插件。待授权新线程逐条核对本人批准、接管、收件端读回和撤销。
 
+## Persistent agent approval
+
+Refs #359 · 2026-12-26 PST · Codex · Partial. [Synthetic tests](../../../tests/agent-creation.test.mjs) recorded one simulated creation across concurrent and subsequent attempts. Cancellation, timeout, an expired turn, changed arguments, a change in the configured request workspace or channel, missing approval and lost requester authority each recorded zero. The [SDK proposal](../reference/slack-development.md#approval-in-the-designated-slack-channel) covers what remains unverified, including the decision channel and current reviewer authority. No live approval or creation.
+
+Refs #359 · 2026-12-26 PST · Codex · 部分验收。并发执行及后续重试合计仅一次模拟创建。取消、超时、请求轮次过期、改参、请求工作区或频道配置变化、缺少批准及请求者失权均为零次。尚无法核验实际批准频道与审批人当前权限，见上方 SDK 建议。未触发真实审批或创建。
+
 ## Task control denial
 
 Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.
