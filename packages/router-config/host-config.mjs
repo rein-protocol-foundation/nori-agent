@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 // The one read-only source for rein-router configuration that another plugin needs from outside its
 // own entry. Plugins never read the rein-router entry themselves; when ownership moves, only this
 // module changes. Trusted Slack development channels have their own resolver in
@@ -30,4 +32,46 @@ export const PARTICIPATION_CONFIG_PLUGIN_ID = 'rein-slack-participation';
 export function configuredParticipationScopes(host) {
   const policy = host?.plugins?.entries?.[PARTICIPATION_CONFIG_PLUGIN_ID]?.config?.policy;
   return policy?.enabled === true && Array.isArray(policy.channels) ? policy.channels : [];
+}
+
+// A marker survives a missing, stale or disabled router. Never interpret it as a grant.
+export function requiresSlackDecisionReservation(host, channelId) {
+  const entries = host?.plugins?.entries;
+  return !!channelId && (entries?.[PARTICIPATION_CONFIG_PLUGIN_ID]?.config?.boundedChannelId === channelId ||
+    entries?.[ROUTER_CONFIG_PLUGIN_ID]?.config?.slackTextWindow?.channelId === channelId);
+}
+
+// The trial price ceiling covers only the built-in hosted transport and fixed
+// published versions, never a floating alias or operator-supplied HTTP route.
+export function pinnedSlackDecisionModel(host) {
+  const plugin = host?.plugins?.entries?.typesafe;
+  const agents = host?.agents?.list?.filter(a => a.id === 'main') ?? [];
+  if (agents.length > 1 || (agents.length && host?.agents?.entries?.main)) return;
+  const agent = host?.agents?.entries?.main ?? agents[0];
+  const model = agent?.decisionModel ?? host?.agents?.defaults?.decisionModel;
+  if (plugin?.enabled !== true || plugin.config?.baseUrl ||
+      Object.keys(host.models?.providers ?? {}).some(k => k.trim().toLowerCase() === 'typesafe') ||
+      !['typesafe/jev-1.13.0', 'typesafe/jev-1.16.0'].includes(model)) return;
+  return model;
+}
+
+export function exclusiveSlackRoom(host, window) {
+  const slack = host?.channels?.slack;
+  const room = slack?.channels?.[window.channelId];
+  return slack?.enabled === true && !slack.accounts && room?.enabled === true &&
+    Array.isArray(room.users) && room.users.length === window.senderIds.length &&
+    window.senderIds.every(id => room.users.includes(id));
+}
+
+export function matchingSlackWindow(host, window) {
+  const entries = host?.plugins?.entries;
+  const routing = entries?.[ROUTER_CONFIG_PLUGIN_ID];
+  const participation = entries?.[PARTICIPATION_CONFIG_PLUGIN_ID];
+  return routing?.enabled === true && routing.config?.enabled === true &&
+    isDeepStrictEqual(routing.config.slackTextWindow, window) &&
+    participation?.enabled === true && participation.config?.boundedChannelId === window.channelId &&
+    configuredParticipationScopes(host).some(scope => scope?.accountId === 'default' && scope.agentId === 'main' &&
+      scope.workspaceId === window.workspaceId && scope.channelId === window.channelId) &&
+    participation.config.policy.recordEvidence === true && !participation.config.policySource &&
+    exclusiveSlackRoom(host, window);
 }

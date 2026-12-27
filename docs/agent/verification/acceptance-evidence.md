@@ -31,6 +31,12 @@ round tests still pass. No real identities, ballots or schedules were used.
 检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
 The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
 
+## Slack text window
+
+v2 / #196 · 2026-12-26 PST · Codex · Partial. [Ten synthetic cases](../../../tests/slack-text-window.test.mjs) exercised the registered router and participation callbacks with a stubbed classifier and transport. A fresh passive Spanish question reached the original rubric once. Missing reservation, other sender, replay, expiry, changed authority and retry exhaustion could not authorize another decision. The scoped worker made no model-routing decision, sent no tool definitions, refused tool calls and stopped at the configured two requests despite simulated 503s. Concurrent unresolved runs blocked attribution until settlement. These are separate hook and worker tests. No Slack delivery, hosted inference, actual price or language judgment was tested. Follow the [activation limits](../reference/slack-participation.md#optional-spending-limits-for-a-private-slack-text-window) before new live help, chatter, clarification and post-admission silence cases.
+
+v2 / #196 · 2026-12-26 PST · Codex · 部分验收。十项合成测试用模拟分类器和传输核对注册回调。新西语求助进入原有判定一次。缺预留、其他发送人、重复、到期、撤权和重试耗尽都无法获得新授权。工作器未调用自动选模、未发送工具定义、拒绝工具执行，模拟 503 后仍受两次请求上限约束。同会话多次运行未结束时拒绝归属。入口和工作器分别测试，未验证真实 Slack 投递、托管推理、账单或语言判断。全链费用可控后，仍需用新消息验收多语言求助、闲聊、澄清和准入后静默。
+
 ## Slack thread attachment receipt
 
 SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex · **Open, synthetic coverage only.**
@@ -47,6 +53,12 @@ The pin can substitute thread-starter media for missing direct media in Slack pr
 SA-M3 / Refs #237 · 2026-12-26 PST · Codex · Synthetic only. Five new [workflow tests](../../../tests/partnership-workflow.test.mjs) exercise opt-in, exact thread and approver, one recipient, concurrent retries, restart, lost card receipt and membership revocation. A cancelled draft has no send intent or receipt. A second fixture accepts one simulated send and verifies the same receipt with one read. Text decisions, text refresh and tool edits fail. The public SDK smoke check produced one card across two commands. The pinned CI fixture also checks model and provider counts.
 
 仅合成验证。未启用、收件人不唯一、身份或线程不符时拒绝。并发、重启、丢失卡片回执或撤权均不会重建。取消无发送意图和回执，另一组合成审批仅受理一次，刷新只读同一回执。命令不能替代按钮，工具不能改稿。仍需在两条获准的新线程中由本人先取消，再批准并刷新，分开核对界面、零发送、唯一受理回执、送达事件及无重发。
+
+## Persistent agent approval
+
+Refs #359 · 2026-12-26 PST · Codex · Partial. [Synthetic tests](../../../tests/agent-creation.test.mjs) recorded one simulated creation across concurrent and subsequent attempts. Cancellation, timeout, an expired turn, changed arguments, a change in the configured request workspace or channel, missing approval and lost requester authority each recorded zero. The [SDK proposal](../reference/slack-development.md#approval-in-the-designated-slack-channel) covers what remains unverified, including the decision channel and current reviewer authority. No live approval or creation.
+
+Refs #359 · 2026-12-26 PST · Codex · 部分验收。并发执行及后续重试合计仅一次模拟创建。取消、超时、请求轮次过期、改参、请求工作区或频道配置变化、缺少批准及请求者失权均为零次。尚无法核验实际批准频道与审批人当前权限，见上方 SDK 建议。未触发真实审批或创建。
 
 ## Task control denial
 
@@ -1691,6 +1703,22 @@ rules, authorized chat and website adapters with durable deduplication, and fina
 
 ## Activity reminder service
 
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · Partial. The [delivery suite](../../../tests/activity-delivery-native.test.mjs)
+uses the registered service, SQLite, Slack Web SDK 8.10.0 and intercepted HTTP. It checks
+one bounded write, separate authentication, fixed content, cancellation, expiring permits,
+membership changes, rate limits, lost responses, restart and identical confirmation.
+The SDK marks `is_open` and `num_members` optional. The successful fixture omits both and
+requires a complete roster of the two exact IDs. Incomplete and contradictory evidence
+stops delivery. The [contract](../requirements/integration-contracts.md#optional-private-slack-delivery)
+matches Foundation PR #73. No live Slack response, deployment or delivery was tested.
+Keep disabled pending an authorized private pilot, actual bot metadata, message ID
+retention, timestamps, cancellation and provider readback. No atomic cross-service guarantee.
+
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · 部分通过。实际服务与 Slack SDK 使用拦截的 HTTP 和临时 SQLite。
+两项可选字段都缺失时，仍须确认既有单人私信及完整的两名成员。名单变化、许可失效、取消或证据冲突时停发。
+响应丢失或重启后只回读或提交原证明。未启用、未发送、未验证线上响应。待授权试点核实实际机器人字段、消息标识、
+时间戳、取消和渠道回执。两端无法原子提交。
+
 M3 AC10–11 · #156 · 2026-12-26 PST · Codex · Partial. The [native entry tests](../../../tests/activity-reminders-native.test.mjs)
 register the operations plugin with an internal Slack profile, a synthetic gateway scheduler
 and intercepted HTTP. Two SQLite connections race for one slot. Reopening the database retains
@@ -1932,6 +1960,19 @@ The [opt-in pilot](../../../plugins/rein-operations/README.md#event-review-pilot
 uses Foundation collection and submission. The Slack rehearsal runs the real adapter with synthetic
 HTTP responses. Profile and tool tests check scope, active Contributor status, later confirmation,
 unchanged content, retries, refusal after revocation and rejection of mismatched receipts.
+
+The dedicated Events endpoint replaces ordinary intake for the reserved type. The Slack rehearsal
+checks current proof, same-author confirmation, revocation and a lost response after a simulated
+commit. A new tool instance can read the original ID after closure. Another author gets no result.
+A separate in-memory check ran the Foundation POST handler (route SHA-256 prefixes `9beb2c135be3` and `8557262317ec`)
+with synthetic authentication and database calls. All four routes accepted prepare, submit,
+same-ID retry and status. This verifies wire compatibility only. Real persistence, authorization,
+assignment changes and release still need independent evidence.
+
+预留类型只走活动审核接口。合成 Slack 演练核对当前断言、同人跨轮确认、撤权及模拟写入后丢失响应。
+重建工具后可在截止后凭原编号查单，其他作者无权读取。另用网站 POST 处理程序在内存中跨仓验证，
+认证与数据库均为替身。四种分流各通过准备、提交、原编号重试、查询。仅证实接口兼容，
+真实持久化、授权、指派变动和结果发布仍待取证。
 
 | Input / 条件 | Review only / 仅分流 |
 | --- | --- |
