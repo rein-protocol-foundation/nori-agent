@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createSlackParticipation } from '../plugins/rein-slack-participation/slack-participation.mjs';
 import { openParticipationEvidence, participationPolicyDigest } from '../plugins/rein-slack-participation/slack-participation-evidence.mjs';
 import { ingestParticipationFeedback, inspectParticipationThread } from '../scripts/slack-participation-feedback.mjs';
+import { readParticipationRelease } from '../plugins/rein-slack-participation/slack-participation-review-store.mjs';
 import { openParticipationReviewStore } from '../scripts/slack-participation-review-store.mjs';
 import { compareParticipationReview, runParticipationReview } from '../scripts/slack-participation-review.mjs';
 
@@ -373,21 +374,111 @@ test('captured feedback stages a candidate and competing processes apply exactly
   assert.equal(statSync(join(stateDir, 'rollback.json')).mode & 0o777, 0o600);
 });
 
-test('verify-policy binds a fresh threshold probe to the loaded registration across apply and rollback', async t => {
+test('project-policy narrows an existing policy to one exact tuple and refuses a foreign store', async t => {
+  const { stateDir } = await fixture(t);
+  const { write, load } = privateFiles(stateDir);
+  const others = [{ ...scope, accountId: 'other' }, { ...scope, workspaceId: 'TOTHER01' },
+    { ...scope, channelId: 'COTHER01' }, { ...scope, agentId: 'other' }];
+  const baseline = { ...policy, channels: [...others, scope] };
+  const full = write('full.json', baseline);
+  const target = join(stateDir, 'projected.json');
+  const project = file => runParticipationReview(['project-policy', '--policy-file', full,
+    '--scope-file', file, '--output', target]);
+  assert.throws(() => project(write('absent.json', { ...scope, agentId: 'absent' })));
+  assert.throws(() => project(write('partial.json', { channelId: scope.channelId })));
+  project(write('target.json', scope));
+  assert.equal(statSync(target).mode & 0o777, 0o600);
+  assert.equal(participationPolicyDigest(load(target)), participationPolicyDigest(policy));
+  runParticipationReview(['init-policy', '--state-dir', stateDir, '--policy-file', target,
+    '--output', join(stateDir, 'initial.json')]);
+  assert.throws(() => readParticipationRelease({ stateDir, baseline }));
+  for (const reviewScope of others)
+    assert.throws(() => readParticipationRelease({ stateDir, baseline, reviewScope }), /policy_stale/);
+  const release = readParticipationRelease({ stateDir, baseline, reviewScope: scope });
+  assert.deepEqual(release, readParticipationRelease({ stateDir, baseline: policy }));
+  assert.deepEqual(load(full), baseline);
+});
+
+test('a scoped registration keeps worker, final and delivery evidence on the correct policy', async t => {
+  const { stateDir, read } = await fixture(t);
+  const other = { ...scope, channelId: 'COTHER01' };
+  const configured = { ...policy, channels: [other, scope] };
+  const digest = participationPolicyDigest(configured);
+  const candidate = { ...policy, version: 'candidate', minProbability: .76 };
+  const registration = { registrationId: 'registration-a', generation: 1, configuredDigest: digest };
+  const ledger = openParticipationEvidence({ stateDir, registration, reviewPolicy: candidate });
+  t.after(() => ledger.close());
+  const sessionKey = payload('1.0', '').ctx.SessionKey;
+  const context = { agentId: scope.agentId, accountId: scope.accountId, channel: 'slack', sessionKey };
+  const rows = (target, active) => read.read({ scope: target, policy: active });
+  for (const [target, active] of [[other, configured], [scope, candidate]]) {
+    const gate = createSlackParticipation({ policy: active, allowPaidJev: true,
+      decisions: { evaluate: async () => ({ status: 'ok', result: { answers: {
+        dutyRelevant: { type: 'boolean', probabilityTrue: .99 }, helpful: { type: 'boolean', probabilityTrue: .99 },
+      } } }) }, writeEvidence: record => ledger.record(record, configured) });
+    try {
+      for (const [messageId, runId] of [['1200.001', target.channelId], ['1200.002', 'collision']]) {
+        const event = payload(messageId, 'question');
+        event.ctx.NativeChannelId = event.ctx.ChatId = target.channelId;
+        await gate.replyDispatch({ ...event, runId }, host);
+      }
+    } finally { gate.close(); }
+  }
+  ledger.observeWorker({ runId: 'collision', resolvedRef: 'mock/ambiguous' }, context, digest);
+  for (const [target, active] of [[other, configured], [scope, candidate]]) {
+    const runId = target.channelId;
+    const ctx = { channelId: 'slack', accountId: scope.accountId, conversationId: runId, runId, sessionKey,
+      messageId: '1200.001', senderId };
+    ledger.observeWorker({ runId, resolvedRef: 'mock/' + runId }, context, digest);
+    ledger.observeFinalPayload({ channel: 'slack', kind: 'final', runId, sessionKey,
+      usageState: { agentId: scope.agentId, resolvedRef: 'mock/' + runId } }, ctx, configured, digest);
+    ledger.observeSent({ success: true, messageId: '1300.001', to: runId }, ctx, digest);
+    const records = rows(target, active);
+    const record = records.find(row => row.messageId === '1200.001');
+    assert.equal(record.actualModel, 'mock/' + runId);
+    assert.equal(record.workerOutputs[0].model, record.actualModel);
+    assert.equal(record.delivery, 'slack-sent');
+    assert.equal(record.registrationId, target === scope ? registration.registrationId : undefined);
+    assert.equal(record.generation, target === scope ? 1 : undefined);
+    assert.equal(records.find(row => row.messageId === '1200.002').workerOutputs, undefined);
+  }
+  assert.deepEqual(rows(scope, configured), []);
+  const restarted = openParticipationEvidence({ stateDir, reviewPolicy: candidate,
+    registration: { ...registration, registrationId: 'registration-b' } });
+  try { restarted.observeWorker({ runId: scope.channelId, resolvedRef: 'mock/late' }, context, digest); }
+  finally { restarted.close(); }
+  assert.equal(rows(scope, candidate).find(row => row.messageId === '1200.001').workerOutputs.length, 1);
+});
+
+test('verify-policy binds a fresh threshold probe to the loaded registration across apply and rollback',
+  t => exerciseRollout(t, false));
+test('only the selected test tuple adopts the candidate while development and sibling scopes keep their configuration',
+  t => exerciseRollout(t, true));
+
+async function exerciseRollout(t, multi) {
   const { default: entry } = await import('../plugins/rein-slack-participation/index.ts');
   const { stateDir, read, missed } = await fixture(t);
   const { write, load } = privateFiles(stateDir);
-  const baseline = write('baseline.json', policy);
+  const development = { ...scope, channelId: 'CDEV001' };
+  const siblings = [development, { ...scope, workspaceId: 'TOTHER01' }, { ...scope, agentId: 'other' },
+    { ...scope, accountId: 'other' }];
+  const configured = multi ? { ...policy, channels: [...siblings, scope] } : policy;
+  const baseline = write('baseline.json', configured);
+  const projected = multi ? join(stateDir, 'projected.json') : baseline;
+  if (multi) runParticipationReview(['project-policy', '--policy-file', baseline,
+    '--scope-file', write('scope.json', scope), '--output', projected]);
   let file = 0;
   const run = (command, ...flags) => {
     const output = join(stateDir, `result-${++file}.json`);
     runParticipationReview([command, '--state-dir', stateDir, '--output', output, ...flags]);
     return load(output);
   };
-  const verify = (log, decision, phase = 'before') => run('verify-policy', '--policy-file', baseline,
+  const verify = (log, decision, phase = 'before', filePath = baseline) => run('verify-policy', '--policy-file', filePath,
     '--registration-file', write(`log-${file}.json`, log), '--decision-id', decision.id, '--stage-id', staged.id, '--phase', phase);
-  const cfg = { plugins: { entries: { 'rein-router': { enabled: true, config: { enabled: true, decision: { allowPaidJev: true } } },
-    'rein-slack-participation': { enabled: true, config: { policy, policySource: 'review-store' } } } } };
+  const pluginConfig = { policy: configured, policySource: 'review-store', ...(multi ? { reviewScope: scope } : {}) };
+  const router = { enabled: true, decision: { allowPaidJev: true }, developmentChannels: [development] };
+  const cfg = { plugins: { entries: { 'rein-router': { enabled: true, config: router },
+    'rein-slack-participation': { enabled: true, config: pluginConfig } } } };
   let dispose, dispatch, log, score = .76;
   t.after(() => dispose?.());
   function restart() {
@@ -402,13 +493,27 @@ test('verify-policy binds a fresh threshold probe to the loaded registration acr
       lifecycle: { onDispose(fn) { dispose = fn; } }, on(name, fn) { if (name === 'reply_dispatch') dispatch = fn; } });
     return log;
   }
-  async function probe(messageId, active, silent) {
-    const result = await dispatch({ ...payload(messageId, 'deployment help'), sendPolicy: 'deny' }, { ...host, cfg });
+  async function probe(messageId, active, silent, target = scope) {
+    const event = payload(messageId, 'deployment help');
+    Object.assign(event.ctx, { AccountId: target.accountId, GroupSpace: target.workspaceId, NativeChannelId: target.channelId,
+      ChatId: target.channelId, AgentId: target.agentId, SessionKey: `agent:${target.agentId}:slack:channel:${target.channelId.toLowerCase()}` });
+    const result = await dispatch({ ...event, sendPolicy: 'deny' }, { ...host, cfg });
     assert.equal(result?.handled ?? false, silent);
-    return read.read({ policy: active, scope }).find(row => row.messageId === messageId);
+    const decision = read.read({ policy: active, scope: target }).find(row => row.messageId === messageId);
+    assert.ok(decision);
+    return decision;
+  }
+  async function checkOthers(messageId) {
+    if (!multi) return;
+    for (const target of siblings) {
+      const decision = await probe(messageId, configured, true, target);
+      assert.equal(decision.reason, 'passive');
+      assert.equal(decision.version, configured.version);
+      for (const key of ['generation', 'registrationId', 'configuredDigest']) assert.ok(!Object.hasOwn(decision, key));
+    }
   }
 
-  run('init-policy', '--policy-file', baseline);
+  run('init-policy', '--policy-file', projected);
   const store = openParticipationReviewStore({ stateDir });
   try {
     await ingestParticipationFeedback({ policy, config, request: request(missed),
@@ -418,25 +523,53 @@ test('verify-policy binds a fresh threshold probe to the loaded registration acr
   const first = restart();
   const before = await probe('1100.001', policy, true);
   assert.equal(verify(first, before).generation, 0);
+  await checkOthers(before.messageId);
   assert.throws(() => verify(first, missed), /review_invalid/);
   assert.throws(() => verify({ ...first, source: 'config' }, before), /review_invalid/);
   assert.throws(() => verify({ ...first, digest: 'different' }, before), /review_invalid/);
+  assert.throws(() => verify({ ...first, configuredDigest: 'wrong-host' }, before), /review_invalid/);
   assert.throws(() => verify(restart(), before), /review_invalid/);
   const applied = run('apply-policy', '--stage-id', staged.id);
   const stale = await probe('1100.002', policy, true);
   assert.throws(() => verify(log, stale), /policy_stale/);
   assert.throws(() => verify(log, stale, 'candidate'), /review_invalid/);
   const candidate = restart();
-  const admitted = await probe('1100.003', applied.policy, false);
+  const [admitted] = await Promise.all([probe('1100.003', applied.policy, false), checkOthers('1100.003')]);
   assert.throws(() => verify(candidate, admitted), /policy_stale/);
   const receipt = verify(candidate, admitted, 'candidate');
   assert.equal(receipt.generation, 1);
   assert.equal(receipt.digest, staged.report.candidatePolicyDigest);
   assert.equal(receipt.minProbability, .76);
   assert.doesNotMatch(JSON.stringify(receipt), /UALICE|1100\.003|deployment/);
+  if (multi) {
+    assert.equal(receipt.configuredDigest, participationPolicyDigest(configured));
+    assert.throws(() => verify(candidate, admitted, 'candidate', projected), /review_invalid/);
+    const dev = read.read({ policy: configured, scope: development }).find(row => row.messageId === admitted.messageId);
+    assert.throws(() => verify(candidate, dev, 'candidate'), /review_invalid/);
+    // The store still holds the candidate. A different target or an active development room must fall back.
+    for (const target of [siblings[1], development]) {
+      pluginConfig.reviewScope = target;
+      const fallback = restart();
+      assert.deepEqual(fallback, { source: 'config', generation: null, version: configured.version,
+        digest: participationPolicyDigest(configured) });
+      const messageId = target === development ? '1100.007' : '1100.006';
+      assert.equal((await probe(messageId, configured, true)).registrationId, undefined);
+      await checkOthers(messageId);
+    }
+    pluginConfig.reviewScope = scope;
+    router.developmentChannels.push(scope);
+    assert.equal(restart().source, 'config');
+    router.developmentChannels.pop();
+    assert.equal(restart().source, 'review-store');
+    router.slackTextWindow = { channelId: scope.channelId };
+    const blocked = await probe('1100.008', applied.policy, true);
+    assert.equal(blocked.classifierCalls, 0);
+    assert.throws(() => verify(log, blocked, 'candidate'), /review_invalid/);
+    delete router.slackTextWindow;
+  }
   score = .99;
   const unchanged = await probe('1100.005', applied.policy, false);
-  assert.throws(() => verify(candidate, unchanged, 'candidate'), /review_invalid/);
+  assert.throws(() => verify(log, unchanged, 'candidate'), /review_invalid/);
   score = .76;
   run('rollback-policy', '--stage-id', staged.id);
   assert.throws(() => verify(candidate, admitted, 'candidate'), /policy_stale/);
@@ -444,10 +577,11 @@ test('verify-policy binds a fresh threshold probe to the loaded registration acr
   assert.throws(() => verify(restored, before, 'restored'), /review_invalid/);
   assert.throws(() => verify({ ...first, generation: 2 }, before, 'restored'), /review_invalid/);
   const after = verify(restored, await probe('1100.004', policy, true), 'restored');
+  await checkOthers('1100.004');
   assert.equal(after.generation, 2);
   assert.equal(after.digest, first.digest);
   assert.equal(after.minProbability, .8);
-});
+}
 
 test('an independent feedback addition invalidates an already staged policy and prevents a regressing replacement', async t => {
   const { stateDir, read, missed, correct } = await fixture(t);

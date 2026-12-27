@@ -28,7 +28,10 @@ function requirePrivate(path, directory = false) {
 }
 
 /** Optional private evidence ledger. No bodies, attachment metadata or profiles are stored. */
-export function openParticipationEvidence({ stateDir, readOnly = false, evidenceUnavailable, registration } = {}) {
+export function openParticipationEvidence({ stateDir, readOnly = false, evidenceUnavailable, registration, reviewPolicy } = {}) {
+  const reviewKey = reviewPolicy && participationScopeKey(reviewPolicy.channels[0]);
+  const reviewHash = reviewPolicy && participationPolicyDigest(reviewPolicy);
+  const registrationFor = key => !reviewKey || key === reviewKey ? registration : undefined;
   if (!isAbsolute(stateDir ?? '')) fail();
   const directory = join(stateDir, 'rein-router-participation');
   if (!readOnly) mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -56,18 +59,20 @@ export function openParticipationEvidence({ stateDir, readOnly = false, evidence
   // The session is an additional scope check. A shared thread alone cannot identify a turn.
   function updateRun(policyHash, runId, sessionKey, accept) {
     if (!validRun(runId) || typeof sessionKey !== 'string') return;
-    const select = db.prepare(`SELECT id, scope, evidence FROM decisions
-      WHERE json_extract(evidence, '$.workerRunId') IS NOT NULL AND json_extract(evidence, '$.workerRunId') = ? AND policy_hash = ? LIMIT 2`);
+    const select = db.prepare(`SELECT id, scope, policy_hash, evidence FROM decisions
+      WHERE json_extract(evidence, '$.workerRunId') IS NOT NULL AND json_extract(evidence, '$.workerRunId') = ? AND policy_hash IN (?, ?) LIMIT 2`);
     // Most gateway turns have no opted-in decision. Avoid a write lock for those events.
-    if (select.all(runId, policyHash).length !== 1) return;
+    if (select.all(runId, policyHash, reviewHash ?? policyHash).length !== 1) return;
     requirePrivate(directory, true);
     requirePrivate(path);
     db.exec('BEGIN IMMEDIATE');
     try {
-      const rows = select.all(runId, policyHash);
+      const rows = select.all(runId, policyHash, reviewHash ?? policyHash);
       if (rows.length === 1) {
         const row = rows[0], record = JSON.parse(row.evidence);
-        if (record.workerSessionDigest === sessionDigest(sessionKey) && accept(record, JSON.parse(row.scope))) {
+        if (row.policy_hash === (row.scope === reviewKey ? reviewHash : policyHash) &&
+            record.registrationId === registrationFor(row.scope)?.registrationId &&
+            record.workerSessionDigest === sessionDigest(sessionKey) && accept(record, JSON.parse(row.scope))) {
           db.prepare('UPDATE decisions SET evidence=? WHERE id=?').run(JSON.stringify(record), row.id);
         }
       }
@@ -85,19 +90,21 @@ export function openParticipationEvidence({ stateDir, readOnly = false, evidence
         scope.agentId === event.usageState.agentId && targetsChannel(ctx.conversationId, scope.channelId));
       if (scopes.length !== 1) return;
       const scopeKey = participationScopeKey(scopes[0]);
-      const key = sourceKey(policyHash, scopeKey, ctx.messageId);
+      const effectiveHash = scopeKey === reviewKey ? reviewHash : policyHash;
+      const key = sourceKey(effectiveHash, scopeKey, ctx.messageId);
       const source = pending.get(key);
       requirePrivate(directory, true);
       requirePrivate(path);
       const result = db.prepare(`UPDATE decisions SET evidence=json_set(evidence,
           '$.actualModel', ?, '$.workerRunId', ?, '$.workerAgentId', ?)
         WHERE policy_hash=? AND scope=? AND message_id=? AND json_extract(evidence, '$.senderId')=?
+          AND json_extract(evidence, '$.registrationId') IS ?
           AND json_extract(evidence, '$.route')='existing-router'
           AND json_extract(evidence, '$.workerSessionDigest')=?
           AND ((id=? AND json_extract(evidence, '$.workerRunId') IS NULL) OR json_extract(evidence, '$.workerRunId')=?)
           AND (json_extract(evidence, '$.actualModel') IS NULL OR json_extract(evidence, '$.actualModel')=?)`)
-        .run(model, event.runId, scopes[0].agentId, policyHash, scopeKey, ctx.messageId,
-          ctx.senderId, sessionDigest(event.sessionKey), source?.id ?? null, event.runId, model);
+        .run(model, event.runId, scopes[0].agentId, effectiveHash, scopeKey, ctx.messageId,
+          ctx.senderId, registrationFor(scopeKey)?.registrationId ?? null, sessionDigest(event.sessionKey), source?.id ?? null, event.runId, model);
       if (!result.changes || !source) return;
       pending.delete(key);
       const dispatcher = source.dispatcher?.deref();
@@ -157,8 +164,9 @@ export function openParticipationEvidence({ stateDir, readOnly = false, evidence
       });
     },
     record({ scope, messageId, senderId, at, observation, dutyProbability, helpfulnessProbability, delivery, runId, sessionKey, threadId }, policy, dispatcher) {
-      const normalized = validateParticipationPolicy(policy);
       const scopeKey = participationScopeKey(scope);
+      const normalized = validateParticipationPolicy(scopeKey === reviewKey ? reviewPolicy : policy);
+      const loaded = registrationFor(scopeKey);
       if (!normalized.enabled || !normalized.recordEvidence ||
           !normalized.channels.some(item => participationScopeKey(item) === scopeKey) ||
           !isSlackMessageId(messageId) || !isSlackReviewerId(senderId) || !Number.isSafeInteger(at) || at < 0 ||
@@ -173,7 +181,8 @@ export function openParticipationEvidence({ stateDir, readOnly = false, evidence
       // A matching event after a restart cannot replace the original recorded decision.
       const record = {
         id: randomUUID(), observedAt: at, messageId, senderId, version: normalized.version, rubricVersion: PARTICIPATION_RUBRIC_VERSION,
-        ...(registration ? { registrationId: registration.registrationId, generation: registration.generation } : {}),
+        ...(loaded ? { registrationId: loaded.registrationId, generation: loaded.generation,
+          ...(loaded.configuredDigest ? { configuredDigest: loaded.configuredDigest } : {}) } : {}),
         ...(isSlackMessageId(threadId) ? { threadId } : {}),
         trigger: 'passive', duty: observation.duty, helpfulness: observation.helpfulness,
         route: observation.route, reason: observation.reason, failure: observation.failure,

@@ -8,6 +8,9 @@ const text = (value, max) => typeof value === 'string' && value.trim() === value
   value.length <= max && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value);
 const fail = () => { throw new Error('router_participation_config_invalid'); };
 
+export const sameParticipationScope = (a, b) => a.accountId === b.accountId && a.workspaceId === b.workspaceId &&
+  a.channelId === b.channelId && a.agentId === b.agentId;
+
 export function validateParticipationPolicy(raw = {}) {
   if (!object(raw) || Object.keys(raw).some(key => !['enabled', 'version', 'duties', 'channels',
     'timeoutMs', 'minProbability', 'maxMessageChars', 'recordEvidence'].includes(key))) fail();
@@ -94,7 +97,7 @@ function conversationWindow(ctx, currentId) {
  * Positive decisions continue to the existing Router's independent authorization and routing.
  * Plugin-owned bindings claim before this seam. Full target-channel activation remains staged.
  */
-export function createSlackParticipation({ policy: raw, decisions, isDevelopmentChannel = () => false, allowPaidJev = false,
+export function createSlackParticipation({ policy: raw, reviewPolicy, decisions, isDevelopmentChannel = () => false, allowPaidJev = false,
   authorizeDecision, acknowledge, observe, writeEvidence, evidenceUnavailable, isNativeCommand, clock = () => Date.now() } = {}) {
   const policy = validateParticipationPolicy(raw);
   const recent = new Map();
@@ -103,8 +106,8 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
   const inFlight = new Set();
   const pending = new Set();
   let active = true;
-  const record = (action, reason, extra = {}, publish = true) => {
-    const observation = Object.freeze({ version: policy.version, rubricVersion: PARTICIPATION_RUBRIC_VERSION, rule: 'passive-channel', trigger: 'passive',
+  const observeDecision = (version, action, reason, extra = {}, publish = true) => {
+    const observation = Object.freeze({ version, rubricVersion: PARTICIPATION_RUBRIC_VERSION, rule: 'passive-channel', trigger: 'passive',
       classifierCalls: 0, elapsedMs: 0,
       duty: 'not-evaluated', helpfulness: 'not-evaluated', route: action === 'native' ? 'existing-router' : null,
       reason, failure: null, ...extra });
@@ -125,11 +128,14 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
       for (const cancel of pending) cancel();
     },
     async evaluate(ctx, { signal, cfg, event, context } = {}) {
-      if (!active || !policy.enabled) return record('native', 'disabled', {}, false);
+      if (!active || !policy.enabled) return observeDecision(policy.version, 'native', 'disabled', {}, false);
       const scope = policy.channels.find(scope => ctx?.Provider === 'slack' && ctx?.Surface === 'slack' &&
         scope.accountId === ctx.AccountId && scope.workspaceId === ctx.GroupSpace &&
         scope.channelId === ctx.NativeChannelId && scope.agentId === ctx.AgentId);
-      if (!scope || !['channel', 'group'].includes(ctx.ChatType)) return record('native', 'outside-scope', {}, false);
+      if (!scope || !['channel', 'group'].includes(ctx.ChatType)) return observeDecision(policy.version, 'native', 'outside-scope', {}, false);
+      // Choose once before awaiting the classifier. All scopes share the original capacity and deduplication limits.
+      const effective = reviewPolicy && sameParticipationScope(scope, reviewPolicy.channels[0]) ? reviewPolicy : policy;
+      const record = (action, reason, extra) => observeDecision(effective.version, action, reason, extra);
       if (ctx.SenderIsSelf === true) return record('silence', 'bot-or-self');
       // Native explicit intent and command handling retain their existing behavior.
       if (ctx.WasMentioned !== false || ctx.ExplicitlyMentionedBot === true ||
@@ -217,8 +223,8 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
         { failure: result?.status === 'timeout' ? 'timeout' : 'unavailable' });
       const dutyProbability = probability(result.result?.answers?.dutyRelevant);
       const helpfulnessProbability = probability(result.result?.answers?.helpful);
-      const duty = participationBelief(dutyProbability, policy.minProbability);
-      const helpfulness = participationBelief(helpfulnessProbability, policy.minProbability);
+      const duty = participationBelief(dutyProbability, effective.minProbability);
+      const helpfulness = participationBelief(helpfulnessProbability, effective.minProbability);
       if (duty === 'invalid' || helpfulness === 'invalid')
         return completed('silence', 'decision-invalid', { duty, helpfulness, failure: 'invalid' }, dutyProbability, helpfulnessProbability);
       // Duty is diagnostic, not an authority grant or a veto on useful out-of-duty help.

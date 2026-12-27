@@ -46,6 +46,8 @@ SA-M1/M2 / #235 · December 25, 2026 (PST) · Codex. [ACP recovery](../../../tes
 
 SA-M1 / #236 · December 25, 2026 (PST) · Codex. [Isolated tool reuse](../../../tests/fixtures/combined-tools.mjs) passed across three continuation modes. Tool choice was scripted. / 三种任务续接配置均通过隔离工具复用验收。测试脚本指定工具，不评估模型自主选用。
 
+SA2 / #200 · December 26, 2026 (PST) · Codex. Scoped rollout after #603 passed synthetic registration, restoration and budget conflict checks. Authorized Slack acceptance remains open. / #603 后的分范围注册、恢复及费用保护冲突测试通过，真实 Slack 验收仍开放。
+
 SA2 / #200 · December 25, 2026 (PST) · Codex. [Rollout verification](../reference/slack-participation.md#verify-each-rollout-phase) passed with synthetic inputs. Authorized Slack acceptance remains open. / 三阶段策略核验通过合成测试，仍待授权 Slack 真实验收。
 
 SA2 / #199 · December 25, 2026 (PST) · Codex. [Source dispatcher correlation](../reference/slack-participation.md#private-evidence-and-operator-reviewed-replay) passed synthetic checks. A controlled Slack turn and terminal worker silence remain open. / 来源消息与调度回执的关联已通过合成测试。仍需受控 Slack 回合和执行后静默的终态证据。
