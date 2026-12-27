@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+SA-M3 / Refs #237 · 2026-12-26 PST · Codex · [Synthetic checks](acceptance-evidence.md#fixed-draft-command-in-a-slack-test-thread). Node 24.16.0 passed 47/47 with `node --test tests/partnership-{mail,workflow}.test.mjs tests/slack-trust.test.mjs`, plus scaffold and diff checks. Missing Lobster and SDK dependencies were resolved with local package links and offline OpenClaw 2026.11.13. The standalone SDK probe needed a command description and absolute state directory before passing. No live calls, deployment or config changes. Native CI and human acceptance pending. Remove the thread setting after decisions and refresh to disable the command. Keep the ledger.
+
 Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [Partial](acceptance-evidence.md#event-proposal-review).
 Node 26.13.1, cached OpenClaw 2026.11.13 and TypeBox 1.3.30, local Foundation package link.
 In Bash, `node --test --test-timeout=15000 tests/{agent-profiles,plugin,proposal-*,proposals,governance*,backend-adapter,backend-boundary,backend-runtime,identity-tools,request-context,p0-rehearsal,vote-tally,poll-reply-guard,vote-reply-guard,ci-scope}.test.mjs` passed 527 synthetic checks. Scaffold and diff checks passed.

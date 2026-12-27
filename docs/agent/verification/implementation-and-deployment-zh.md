@@ -1,5 +1,7 @@
 # Nori-Agent 开发、验证与部署记录
 
+SA-M3 / Refs #237 · 2026-12-26 PST · Codex · [合成验证](acceptance-evidence.md#fixed-draft-command-in-a-slack-test-thread)。工作树最初缺 Lobster 和 SDK 依赖，链接本地包并离线安装 OpenClaw 2026.11.13 后，Node 24.16.0 工作流、邮件和 Slack 权限 47/47 通过，脚手架和差异检查通过。独立 SDK 探针补齐命令描述、改用绝对状态路径后通过。未操作线上服务、部署或改配置。待原生 CI 和真人验收。完成决定和刷新后移除线程配置，保留账本。
+
 Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [部分验收](acceptance-evidence.md#event-proposal-review)。
 Node 26.13.1、缓存的 OpenClaw 2026.11.13 和 TypeBox 1.3.30，链接本地 Foundation 包。
 按英文记录的 Bash 命令运行，527 项合成检查、脚手架及差异检查通过。未改线上配置，未操作真实提案、

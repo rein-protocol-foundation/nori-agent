@@ -70,7 +70,7 @@ The selected internal agent must already have an authorized unsandboxed executio
 Do not turn off a public agent's sandbox to use this workflow. Grant only the conversation hook
 needed to inspect trusted host context. Preserve native command authorization and authorize
 the designated approver there; button callbacks use the same authorization policy. Text commands
-need to remain enabled only for the legacy operator command path.
+are required for legacy operator commands and the optional synthetic draft command below.
 
 Supply the configured Slack bot and Resend credentials through private environment variables,
 never through prompts, tool arguments or committed JSON. Replace synthetic workspace/channel
@@ -109,6 +109,31 @@ replacement task merely to retry. Unknown sends without a provider ID require ex
 provider reconciliation by an authorized operator. No automatic replay or fabricated receipt
 is available. Disabling the plugin entry is rollback and preserves state; re-enable only with
 the same protected state and reviewed configuration. Do not delete/merge histories.
+
+## Optional fixed draft in a test thread
+
+Leave `syntheticDraftThreadId` absent to keep preparation by command off. To opt in,
+set it to the exact Slack root timestamp of a fresh, approved private test thread
+(for example `1800000000.000123`). Use the existing channel binding, one explicit
+human `approverId` and exactly one `testRecipients` address. Verify the audience first.
+Everyone in the room can see the sender, recipient, complete text and receipt.
+
+Only that authorized approver may reply in the pinned thread with
+`/partnership prepare-test` as a plain-text command. Use the normal bot mention
+where required. Slack may intercept a leading slash. The command accepts no
+additional arguments and uses no model. The full fixed draft and native buttons
+share one card. **Approval sends one real email to the configured test address.**
+Preparing a card grants no approval. Only the original buttons can decide or
+refresh this draft. The tool cannot revise it. Existing tool drafts retain their
+previous controls and command compatibility.
+
+There is one durable slot per workspace, channel and thread. Duplicates and
+interrupted attempts cannot create a replacement. If a result is uncertain, inspect
+the ledger and provider evidence before any further action. Never replay an old
+request. Finish cancellation in one thread before pinning a second fresh thread
+for approval and read-only refresh. Keep the opt-in and recipient in place until
+verification is complete. Removing the setting blocks these buttons, including
+refresh, without deleting records. Resolve pending work before reverting code.
 
 ## Verification and remaining acceptance
 
