@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
+
 v2 / #196 · 2026-12-26 PST · Codex. Scenarios 5–6 remain open. [Native text spending limits](acceptance-evidence.md#slack-text-window) passed synthetic tests. End-to-end cost controls and multilingual Slack evidence pending. / 场景 5–6 仍开放。原生文字调用限额通过合成测试，待补全链费用控制和多语言实测。
 
 #153 · AC01–07 · 2026-12-25 PST · Codex. [Isolated identity checks passed](acceptance-evidence.md#slack-identity-and-proposal-decisions). Missing budget fields and failed poll lookups block release. / 身份隔离验证通过，金额和币种缺失、轮次读取失败，暂不放行。
@@ -824,7 +826,7 @@ allocation, competing proposals and the weighted round model; they do not block 
 
 - [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board. #155 adds [optional Foundation review routing](acceptance-evidence.md#event-proposal-review). Real proposals remain pending. / #155 已接入默认关闭的 Foundation 审批分流，仍待真实提案验收。
 - [ ] AC05–AC08: frozen inputs; no proxy/late/ambiguous votes; configured abstention/recusal/quorum/ties; no overspend under concurrency. #157 verified simultaneous decisions locally. Cross-round reservation remains unverified. / #157 已在本地验证并发结票，跨轮资金预留仍待验收。
-- [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects. [#156](acceptance-evidence.md#activity-rehearsal) covers synthetic timelines only. / #156 已通过插件合成演练，真实工作区、提醒投递与跨系统更新仍待验收。
+- [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects. [#156](acceptance-evidence.md#activity-reminder-service) tests the opt-in scheduler and durable claims with a synthetic backend. / #156 已合成验证可选调度服务和持久化去重，真实工作区、投递与跨系统更新仍待验收。
 - [ ] AC12–AC15: incremental evidence; alternatives to photos; final-version and rights confirmation; unique publication; finance statuses independent. [#158](acceptance-evidence.md#activity-outcomes) verified the read-only boundary. Closed PR #2 lost prior fields and missed a late revocation. / 主线只读边界已核验，旧实验补交丢字段、入队后撤权未拦截，发布与对账待验收。
 - [ ] AC16–AC19: [#159 partial evidence](acceptance-evidence.md#governance-recovery-rehearsal) · 2026-12-25 PST · Codex · 本地恢复通过，权限与暂停仍待实测。 Pending private information isolation; outage recovery; accountable exception summaries; scoped pause and controlled recovery.
 - [ ] AC20: [#159](acceptance-evidence.md#pilot-gates) · 两条路径仅分段演练。 Pending end-to-end zero-budget and funded event rehearsals, including outcomes and settlement records.
