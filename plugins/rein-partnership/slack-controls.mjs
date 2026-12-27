@@ -1,12 +1,15 @@
 export const partnershipNamespace = 'rein-partnership';
 
-/** Only fixed workflow actions are exposed; no command or model-generated payload is executed. */
-export function partnershipControls(details, nonce) {
+export function partnershipStatusLabel(details) {
   const labels = { awaiting_approval: '等待审批', accepted: '邮件服务已接受', cancelled: '已取消', expired: '审批已过期',
     blocked: '已阻止发送', unknown: '发送结果待核实', dispatching: '正在发送', resuming: '正在处理审批',
     pending_preview: '草稿展示中', superseded: '草稿已更新' };
-  const status = details.receipt?.deliveryVerified ? '已确认送达（邮件服务回执）' : labels[details.status] ?? details.status;
-  let text = `合作邮件测试 · ${status}\n草稿 ${details.taskId} · 版本 ${details.version}\n测试收件人：${details.material.to}\n主题：${details.material.subject}`;
+  return details.receipt?.deliveryVerified ? '已确认送达（邮件服务回执）' : labels[details.status] ?? details.status;
+}
+
+/** Only fixed workflow actions are exposed; no command or model-generated payload is executed. */
+export function partnershipControls(details, nonce) {
+  let text = `Nori · 合作邮件测试 · ${partnershipStatusLabel(details)}\n草稿 ${details.taskId} · 版本 ${details.version}\n测试收件人：${details.material.to}\n主题：${details.material.subject}`;
   if (details.syntheticDraft) {
     text += `\n发件人：${details.material.from}\n指定审批人：${details.approverId}\n审批截止：${new Date(details.expiresAt).toISOString()}\n\n${details.material.text}`;
   }

@@ -166,6 +166,10 @@ SA-ROUTE-01/02 · SA-COST-01 / #67 · 2026-12-25（PST）· Codex · 部分通�
 - 每滚动分钟每人 6 次、每会话 30 次，并发按人、会话、Community 分别为 2、4、8。每日 2,000 次模型请求含重试，16:00 PST（夏令时 17:00 PDT）换日。#376 按单次运行限制提示 token。请求数、token 和目录估价均不能证明实际费用。
 - #281 仅证实一次 Bailian 月额度耗尽及 12 月 11 日 08:00 PST 重置。Magpie 冷却另计。仍缺当前供应商每分钟及并发上限、账号额度数值、单位、共享范围和重置时间，以及每把独立 key 的 token、估算费用上限与窗口，不能合并推算。保留开放，待脱敏记录核实上述配置及当前渠道切换、恢复、耗尽和并发隔离。#412 等待自然报警。
 
+NORI-BRANDING / Refs #174 · 2026-12-26 PST · Codex · Partial. The [workflow tests](../../../tests/partnership-workflow.test.mjs) verify Nori in previews, status replies, refusals, card headings and failed edits. The #237 fixture still posts one card, suppresses the extra reply, cancels without sending and refreshes a receipt without another send. A draft quoting both product names retains its exact subject and body. Refusals retain structured error codes and omit private draft details. Native Slack access denials and direct task notices still need separate verification with fresh, authorized recipient evidence.
+
+合作审批的预览、状态、拒绝、卡片和更新失败提示均标明 Nori。#237 合成流程只出一张卡，无额外回复，取消不发送，刷新不重发。含两种产品名的草稿主题和正文保持原样。拒绝回复保留结构化错误码，不展示草稿细节。原生 Slack 准入拒绝与任务直发仍缺获授权的新样本，需在收件端核对显示名、正文、来源及次数。#237 本人点击另验。
+
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. 186 synthetic tests passed on Node 24.16.0 with offline npm OpenClaw 2026.11.13. The registered task and Director dispatch hooks each returned one Nori refusal to an in-memory dispatcher without a token. Tests cover revoked membership, admission limits, wake and resend notices, interrupted reports, bilingual compaction refusals, quotations, recovery details and delivery fields. The local Gateway did not load the synthetic Slack channel. No live sends. Keep open for [native copy and recipient evidence](../reference/nori-branding.md).
 
 NORI-BRANDING / #174 · 2026-12-25（PST）· Codex。离线 SDK 下 186 项合成测试通过。两个已注册的拒绝入口均向内存接收器返回一条带 Nori 的回复。覆盖撤权、容量限制、后台更新、重发、任务中断报告、双语压缩拒绝、引用、错误详情和投递字段。本地网关未加载合成频道。未实际发送，仍缺原生直发文案修复及真实收件端证据。
