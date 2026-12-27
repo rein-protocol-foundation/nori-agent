@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { deliveryConfig, openDelivery } from './activity-delivery.mjs';
 
+const activityUuid = value => typeof value === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 const HOUR = 3600000;
 const WINDOW = 90000;
 const id = value => typeof value === 'string' && /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(value);
@@ -77,7 +80,7 @@ function plan(state, snapshot, now) {
 
 // Both the latest authority revision and the pre-I/O claim commit under one writer lock.
 // After an uncertain send we only query the provider by key, never blindly repeat dispatch.
-function claim(db, scope, snapshot, now) {
+function claim(db, scope, snapshot, now, requiresProof) {
   requireValid(snapshot?.ok === true && Object.entries(scope).every(([k, v]) => snapshot[k] === v) &&
     Number.isSafeInteger(snapshot.revision) && snapshot.revision > 0);
   const key = digest(scope.workspaceId, scope.pilotId, scope.activityId);
@@ -112,6 +115,7 @@ function claim(db, scope, snapshot, now) {
         const result = db.prepare(`INSERT INTO deliveries(key,activity,status,claimed)
           VALUES(?,?,'uncertain',?) ON CONFLICT(key) DO NOTHING`).run(deliveryKey, key, now);
         if (result.changes) {
+          if (requiresProof) db.prepare('INSERT INTO reminder_attempts(key) VALUES(?)').run(deliveryKey);
           dispatch = { ...scope, revision: version, spaceId: state.spaceId, leadId: snapshot.leadId,
             hours: slot.hours, dueAt: slot.due, expiresAt: Math.min(slot.due + WINDOW, state.start), deliveryKey };
         }
@@ -120,7 +124,7 @@ function claim(db, scope, snapshot, now) {
     const data = JSON.stringify(state);
     if (row?.data !== data) db.prepare('INSERT OR REPLACE INTO activities(key,data) VALUES(?,?)').run(key, data);
     db.exec('COMMIT');
-    return { dispatch, invalid };
+    return { dispatch, invalid, activeState: !invalid && !state.cancelled && snapshot.status === 'active' ? data : undefined };
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -137,17 +141,20 @@ function record(db, deliveryKey, reply) {
   requireValid(result.changes === 1);
 }
 
-export async function openReminderWorker({ stateDir, scopes, request, now, signal, warn }) {
+export async function openReminderWorker({ stateDir, scopes, request, now, signal, warn, deliveryConfig }) {
   requireValid(isAbsolute(stateDir));
   const { DatabaseSync } = await import('node:sqlite');
   const dir = join(stateDir, 'rein-operations');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dir, 'activity-reminders.sqlite'));
+  let transport;
   try {
     db.exec(`PRAGMA busy_timeout=1000;
     CREATE TABLE IF NOT EXISTS activities(key TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS deliveries(key TEXT PRIMARY KEY, activity TEXT NOT NULL,
-      status TEXT NOT NULL, claimed INTEGER NOT NULL, receipt TEXT);`);
+      status TEXT NOT NULL, claimed INTEGER NOT NULL, receipt TEXT);
+    CREATE TABLE IF NOT EXISTS reminder_attempts(key TEXT PRIMARY KEY, attempt TEXT UNIQUE, data TEXT);`);
+    if (deliveryConfig) transport = await openDelivery({ db, config: deliveryConfig, request, now, signal });
   } catch (error) {
     db.close();
     throw error;
@@ -157,19 +164,38 @@ export async function openReminderWorker({ stateDir, scopes, request, now, signa
     const key = digest(workspaceId, pilotId, activityId);
     const pending = db.prepare(`SELECT key FROM deliveries WHERE activity=?
       AND status IN ('uncertain','accepted') AND claimed >= ?`).all(key, now() - 24 * HOUR);
+    const enabled = deliveryConfig?.activityId === activityId;
+    let snapshot, latest;
+    const current = revision => snapshot?.revision === revision &&
+      latest !== undefined && db.prepare('SELECT data FROM activities WHERE key=?').get(key)?.data === latest;
     try {
-      const snapshot = await request('snapshot', scope);
+      snapshot = await request('snapshot', scope);
       if (signal.aborted) return;
-      const { dispatch: delivery, invalid } = claim(db, scope, snapshot, now());
+      const { dispatch: delivery, invalid, activeState } = claim(db, scope, snapshot, now(), enabled);
       if (invalid) throw invalid;
+      latest = activeState;
       if (delivery && !signal.aborted && now() < delivery.expiresAt) {
-        record(db, delivery.deliveryKey, await request('dispatch', delivery));
+        const reply = await request('dispatch', delivery);
+        requireValid(!enabled || reply?.status !== 'delivered');
+        record(db, delivery.deliveryKey, reply);
+        if (enabled && reply.status === 'accepted') {
+          const confirmed = await transport.deliver(scope, delivery, reply, current, clockFor(snapshot.timeZone));
+          record(db, delivery.deliveryKey, confirmed);
+        }
       }
     } catch { warn('Activity reminder authority or dispatch needs review'); }
     for (const { key: deliveryKey } of pending) {
       if (signal.aborted) return;
       try {
-        record(db, deliveryKey, await request('receipt', { ...scope, deliveryKey }));
+        const reply = await request('receipt', { ...scope, deliveryKey });
+        const proof = db.prepare('SELECT data FROM reminder_attempts WHERE key=?').get(deliveryKey);
+        if (!proof || (!proof.data && reply?.status !== 'delivered')) {
+          record(db, deliveryKey, reply);
+        } else if (enabled && proof.data && latest) {
+          requireValid(reply?.ok === true && reply.deliveryKey === deliveryKey &&
+            ['accepted', 'delivered'].includes(reply.status));
+          record(db, deliveryKey, await transport.reconcile(scope, reply, current));
+        }
       } catch { warn('Activity reminder receipt unresolved'); }
     }
   }
@@ -199,7 +225,7 @@ export function registerActivityReminders(api) {
     backend?.enabled === true && id(workspaceId) && id(pilotId) &&
     backend.workspaces.some(w => w.platform === 'slack' && w.workspaceId === workspaceId) &&
     Array.isArray(activityIds) && activityIds.length > 0 && activityIds.length <= 10 &&
-    activityIds.every(id) && new Set(activityIds).size === activityIds.length);
+    activityIds.every(activityUuid) && new Set(activityIds).size === activityIds.length);
   const origin = new URL(process.env[backend.backendApiBaseUrlEnvVar]);
   requireValid(origin.protocol === 'https:' && !origin.username && !origin.password &&
     origin.pathname === '/' && !origin.search && !origin.hash);
@@ -209,6 +235,7 @@ export function registerActivityReminders(api) {
     process.env[p.foundationDb.agentCallerIdEnvVar]?.trim() !== caller &&
     process.env[p.foundationDb.agentCredentialEnvVar]?.trim() !== credential.trim() &&
     process.env[p.foundationDb.proposalConfirmationKeyEnvVar]?.trim() !== credential.trim()));
+  const delivery = deliveryConfig(config, profiles, caller, credential.trim());
   const scopes = activityIds.map(activityId => ({ workspaceId, pilotId, activityId }));
   let worker, lifetime;
   api.registerService({
@@ -220,21 +247,22 @@ export function registerActivityReminders(api) {
       lifetime = scheduler.scope();
       const { signal } = lifetime;
       async function request(action, payload) {
+        const attest = action === 'claim' || action === 'confirm';
         const response = await fetch(new URL('/api/agent/activity-reminders/' + action, origin), {
           method: 'POST', redirect: 'error', cache: 'no-store',
           signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-          headers: { 'content-type': 'application/json', 'x-rein-caller-id': caller,
-            authorization: 'Bearer ' + credential.trim() },
+          headers: { 'content-type': 'application/json', 'x-rein-caller-id': attest ? delivery.actor : caller,
+            authorization: 'Bearer ' + (attest ? delivery.secret : credential.trim()) },
           body: JSON.stringify(payload),
         });
-        if (!response.ok) {
+        if (!response.ok || (attest && response.status !== 200)) {
           await response.body?.cancel();
           throw new Error('activity_reminder_unavailable');
         }
         return response.json();
       }
       try {
-        worker = await openReminderWorker({ stateDir, scopes, signal, request,
+        worker = await openReminderWorker({ stateDir, scopes, signal, request, deliveryConfig: delivery,
           now: () => scheduler.now(), warn: message => logger.warn(message) });
         lifetime.schedule({ id: 'activity-reminders', delayMs: 0, everyMs: 30000, run: worker.run });
       } catch (error) {

@@ -16,6 +16,7 @@ import { hasControlCommand } from 'openclaw/plugin-sdk/command-detection';
 import { isAbortRequestText } from 'openclaw/plugin-sdk/command-primitives-runtime';
 import { createCronCreationFallback, createParticipationFallback, createWildcardAdmissionFallback,
   participationScopes, workspaceScopeAccounts } from './scheduling-fallback.mjs';
+import { offerBoundedSlackDecision } from './slack-text-window.mjs';
 import { configuredParticipationScopes } from '@rein-protocol/router-config/host-config';
 
 export default definePluginEntry({
@@ -42,7 +43,7 @@ export default definePluginEntry({
       const { schedulingRefused } = assertRuntimeConfig(config, api.config);
       if (schedulingRefused) api.logger.warn(`rein_router_scheduling_refused ${schedulingRefused}; rein-slack-scheduling refuses this configuration when it registers (an instance carried over from an earlier reload stops using the channels that fail), and rein-router refuses Slack schedule creation and unverified wildcard Slack turns that scheduling does not decide.`);
     }
-    const usage = config.enabled && Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)
+    const usage = config.enabled && (config.slackTextWindow || Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits))
       ? createUsageLedger({ stateDir: api.runtime.state.resolveStateDir() }) : undefined;
     // #326: OpenClaw 2026.11 restart-resume must not revive sessions stopped by the run budget
     // or braked by an operator (scripts/restart-resume-hold.mjs) before an emergency restart.
@@ -96,6 +97,10 @@ export default definePluginEntry({
     // which a pre-split router without participation never did.
     const participationScopesNow = () => participationScopes(
       { enabled: true, channels: configuredParticipationScopes(api.runtime?.config?.current?.() ?? api.config) });
+    if (config.slackTextWindow) {
+      api.on('reply_dispatch', offerBoundedSlackDecision(config.slackTextWindow, usage, () => api.runtime.config.current()),
+        { priority: 201, eligibleDispatchKinds: ['agent'] });
+    }
     if (api.config.channels?.slack || participationScopesNow().length)
       api.on('reply_dispatch', createParticipationFallback(participationScopesNow, { warn,
         isNativeCommand: (text: string | undefined, cfg: unknown) => isAbortRequestText(text) || hasControlCommand(text ?? '', cfg as never) }),

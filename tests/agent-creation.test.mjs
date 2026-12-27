@@ -14,12 +14,13 @@ const config = { enabled: true, taskLoop: true, channel: { channelId: 'CTEST001'
   additionalChannelIds: [channel], agentCreationChannelId: channel };
 const request = { action: 'create_agent', agentId: 'cmo' };
 
-async function fixture({ senderId = owner, chatId = channel, trigger = 'user', service } = {}) {
+async function fixture({ senderId = owner, chatId = channel, trigger = 'user', service, clock } = {}) {
   let member = true, namedOwners = ['slack:' + owner], creations = 0;
+  const live = structuredClone(config);
   const src = { trigger, agentId: 'main', accountId: 'default', channel: 'slack', chatId, senderId,
     runId: 'r', sessionId: 's', sessionKey: 'agent:main:slack:channel:' + chatId.toLowerCase() + ':thread:100.01' };
-  const api = createTaskLoop({ config, authorize: async () => member,
-    liveConfig: () => ({ commands: { ownerAllowFrom: namedOwners }, plugins: { entries: { 'rein-acp': { config } } } }),
+  const api = createTaskLoop({ config, clock, authorize: async () => member,
+    liveConfig: () => ({ commands: { ownerAllowFrom: namedOwners }, plugins: { entries: { 'rein-acp': { config: live } } } }),
     agentCreation: service ?? { plan: args => creationPlan('/state', args), async create(plan, check) {
       await check(); creations++; return { status: 'created', agentId: plan.id };
     } },
@@ -27,7 +28,7 @@ async function fixture({ senderId = owner, chatId = channel, trigger = 'user', s
   await api.beforeAgentRun({}, src);
   const invocation = { ...src, toolCallId: 'call', requester: { channel: 'slack', accountId: 'default', senderId } };
   const tool = api.toolFactory.create({ ...src, requesterSenderId: senderId, deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:' + chatId }, assertInvocationCurrent() {} });
-  return { api, src, gate: (args = request, compact = false) => api.beforeToolCall(compact
+  return { api, src, live, gate: (args = request, compact = false) => api.beforeToolCall(compact
     ? { toolName: 'tool_call', params: { id: 'rein_task', args } } : { toolName: 'rein_task', params: args }, invocation),
     execute: (args = request) => tool.execute('call', args), leave: () => { member = false; },
     revoke: () => { namedOwners = []; }, count: () => creations };
@@ -42,14 +43,17 @@ test('creation requires a canonical fresh ID and an opted-in development channel
   assert.deepEqual(creationPlan('/state', request), { id: 'cmo', workspace: '/state/workspace-cmo', agentDir: '/state/agents/cmo/agent' });
 });
 
-test('gateway owner in the configured Slack thread can create once after reviewing native approval', async () => {
+test('one allow-once decision admits only one concurrent execution for the owner request', async () => {
   const f = await fixture();
   assert.equal(await f.gate(request, true), undefined);
   const { requireApproval } = await f.gate();
   assert.match(requireApproval.description, /agents.entries.cmo/);
   assert.deepEqual(requireApproval.allowedDecisions, ['allow-once','deny']);
   requireApproval.onResolution('allow-once');
-  assert.equal((await f.execute()).details.status, 'created');
+  const [first, duplicate] = await Promise.allSettled([f.execute(), f.execute()]);
+  assert.equal(first.status, 'fulfilled');
+  assert.equal(first.value.details.status, 'created');
+  assert.equal(duplicate.status, 'rejected');
   await assert.rejects(f.execute());
   assert.equal(f.count(), 1);
 });
@@ -62,11 +66,12 @@ test('another member, another channel and a background run cannot request creati
   }
 });
 
-test('missing approval, timeout, changed arguments, revocation or a retired turn makes no change', async () => {
-  for (const scenario of ['none','deny','timeout','allow-always','retarget','extra','action','leave','revoke','ended']) {
+test('missing approval, timeout, cancellation, changed arguments, revocation or a retired turn makes no change', async () => {
+  const refused = ['deny', 'timeout', 'cancelled', 'allow-always'];
+  for (const scenario of ['none', ...refused, 'retarget', 'extra', 'action', 'leave', 'revoke', 'ended']) {
     const f = await fixture();
     const gate = await f.gate();
-    if (scenario !== 'none') gate.requireApproval.onResolution(['deny','timeout','allow-always'].includes(scenario) ? scenario : 'allow-once');
+    if (scenario !== 'none') gate.requireApproval.onResolution(refused.includes(scenario) ? scenario : 'allow-once');
     if (scenario === 'leave') f.leave();
     if (scenario === 'revoke') f.revoke();
     if (scenario === 'ended') f.api.agentEnd({}, f.src);
@@ -75,8 +80,34 @@ test('missing approval, timeout, changed arguments, revocation or a retired turn
     if (scenario === 'extra') args.bind = 'slack';
     if (scenario === 'action') args.action = 'stop';
     await assert.rejects(f.execute(args));
-    assert.equal(f.count(), 0);
+    assert.equal(f.count(), 0, scenario);
   }
+});
+
+// These checks cover the request's live scope. The SDK callback supplies no decision location.
+test('creation rechecks the configured Slack workspace and channel after allow-once', async () => {
+  for (const scope of ['workspace', 'channel']) {
+    const f = await fixture();
+    const { requireApproval } = await f.gate();
+    requireApproval.onResolution('allow-once');
+    if (scope === 'workspace') f.live.channel.workspaceId = 'TOTHER01';
+    else {
+      f.live.additionalChannelIds.push('COTHER01');
+      f.live.agentCreationChannelId = 'COTHER01';
+    }
+    await assert.rejects(f.execute(), /agent_creation_denied/);
+    assert.equal(f.count(), 0, scope);
+  }
+});
+
+test('allow-once cannot extend the lifetime of the requesting turn', async () => {
+  let now = 1000;
+  const f = await fixture({ clock: () => now });
+  const { requireApproval } = await f.gate();
+  requireApproval.onResolution('allow-once');
+  now += 3_600_000;
+  await assert.rejects(f.execute(), /rein_task_authority_unavailable/);
+  assert.equal(f.count(), 0);
 });
 
 test('approved calls persist through the pinned CLI and preserve existing agents and directories on retry', {

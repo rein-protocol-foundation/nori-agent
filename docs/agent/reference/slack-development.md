@@ -169,6 +169,25 @@ fixed notice with the detected actions and links in the thread through the host 
 
 ## Persistent agent creation
 
+### Approval in the designated Slack channel
+
+Keep `create_agent` off for the pilot pending support for verifying where the decision was made.
+The [pinned hook contract](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/docs/plugins/hooks/tool-policy.md)
+freezes the selected parameters and gives `onResolution` only the decision. Nori rechecks the
+requester's membership, owner status, workspace and channel, and consumes the pending call once.
+Neither the request location nor the prompt's delivery target establishes the Slack workspace and
+channel where a currently authorized reviewer approved the action. A turn deadline also cannot
+establish the approval's expiry.
+
+**Proposed SDK extension.** Let a tool require approval in a designated Slack workspace and channel
+through the existing native prompt. Before executing that call, the host should verify the actual
+decision location and recheck the reviewer's authority for this action. Atomically consume an
+unexpired, unrevoked one-time decision bound to the plugin, invocation and frozen arguments.
+Block the opted-in call if any check is unavailable or fails. Return a host-issued reference for
+correlating the decision with the execution result. Other tools keep their existing approval policy.
+
+### Existing native setup
+
 On the shared gateway, set `plugins.entries.rein-acp.config.agentCreationChannelId` to the private development channel ID already in `additionalChannelIds` for the task loop. The requester must be a current member and an individual `slack:<user ID>` in `commands.ownerAllowFrom`. Removing the channel setting disables this action.
 
 Configure an OpenClaw plugin approval surface for the gateway owner. For example, to forward plugin prompts for the parent to the originating session, use `approvals.plugin: { enabled: true, mode: "session", agentFilter: ["main"] }`. The gateway applies its native approval rules. See [OpenClaw plugin approval forwarding](../../../vendor/openclaw/docs/tools/exec-approvals-advanced.md#plugin-approval-forwarding).
