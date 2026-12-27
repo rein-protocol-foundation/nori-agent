@@ -45,7 +45,8 @@ export function registerAgentProfiles(api, registerLegacy) {
   const hooks = [];
   const hookOwner = profiles.find(profile => profile.capabilities === 'internal');
   for (const profile of profiles) {
-    registerLegacy({ ...api, pluginConfig: { foundationDb: profile.foundationDb },
+    registerLegacy({ ...api, pluginConfig: { foundationDb: profile.foundationDb,
+      ...(profile.capabilities === 'internal' ? { proposalReviewPilot: raw.proposalReviewPilot } : {}) },
       on: profile === hookOwner && typeof api.on === 'function'
         ? (...args) => hooks.push(args) : undefined,
       registerTool(registration, options) {

@@ -1,5 +1,6 @@
 import test from 'node:test';
-import pilot from './fixtures/events-pilot.json' with { type: 'json' };
+import votingPlan from './fixtures/events-pilot.json' with { type: 'json' };
+import { eventRequest, pilot } from './fixtures/proposal-review.mjs';
 import assert from 'node:assert/strict';
 import {
   GOVERNANCE_WRITE_TOOL_NAMES,
@@ -284,6 +285,7 @@ function createFakes({
 const CLOCK = { at: new Date(NOW) };
 
 function build({
+  proposalReviewPilot,
   config = baseConfig,
   fakes = createFakes(),
   ctx: overrides = {},
@@ -305,6 +307,7 @@ function build({
   };
   const registration = createGovernanceWriteToolRegistration({
     config,
+    proposalReviewPilot,
     reader: fakes.reader,
     writer: fakes.writer,
     confirmationSigningKey: CONFIRM_KEY,
@@ -1625,7 +1628,7 @@ test('pilot declarations and preflight reports cannot fall through to ordinary p
       const result = await operation.execute('call-1', { ...args, approvedProposalIds: [] });
       assert.equal(result.details.error, 'policy_argument_rejected');
     }
-    for (const [key, value] of Object.entries({ ...pilot, planConsistent: true, backendVerified: true, mayOpen: true })) {
+    for (const [key, value] of Object.entries({ ...votingPlan, planConsistent: true, backendVerified: true, mayOpen: true })) {
       if (Object.hasOwn(operation.parameters.properties, key)) continue;
       const result = await operation.execute('call-1', { ...args, [key]: value });
       assert.equal(result.details.error, 'policy_argument_rejected', name + ' ' + key);
@@ -1634,6 +1637,20 @@ test('pilot declarations and preflight reports cannot fall through to ordinary p
       assert.deepEqual(calls[key], [], key);
     }
   }
+});
+
+test('enabling proposal review never makes review routing a poll authorization', async () => {
+  const { tool, calls } = build({ fakes: createFakes({ member: director() }), proposalReviewPilot: pilot });
+  const open = tool('rein_poll_open');
+  for (const claim of [{ reviewRoute: 'board_review' }, { eventMaterials: eventRequest().eventMaterials },
+    { scope: votingPlan.scope }, { planConsistent: true }]) {
+    const result = await open.execute('open', {
+      voteType: pilot.voteType, title: 'Poll', closesAt: CLOSES_AT, ...claim,
+    });
+    assert.equal(result.details.error, 'policy_argument_rejected');
+  }
+  assert.deepEqual(calls.member, []);
+  assert.deepEqual(calls.createPoll, []);
 });
 
 test('no write tool accepts a caller-supplied candidate list, cap or label', async () => {
@@ -2791,4 +2808,153 @@ test('no tool result leaks the private contact ids, the team id or a secret', as
   }
   assert.ok(!serialized.includes('contactId'));
   assert.ok(!serialized.toLowerCase().includes('authorizesspending": true'));
+});
+
+function reviewTool(fakes, proposalReviewPilot = pilot, overrides = {}) {
+  return build({ fakes, proposalReviewPilot, channel: PROPOSAL_CHANNEL,
+    now: () => new Date(NOW), ...overrides }).tool('rein_governance_proposal_submit');
+}
+
+test('the scoped pilot binds the review destination and facts to the two-turn submission', async () => {
+  const fakes = createFakes();
+  const args = eventRequest();
+  const first = reviewTool(fakes);
+  const prepared = (await first.execute('prepare', args)).details;
+  assert.equal(prepared.reviewRoute, 'fast_review');
+  assert.equal(prepared.approved, false);
+  assert.equal(prepared.recorded, false);
+  assert.deepEqual(JSON.parse(prepared.prepared.summary), {
+    reviewOnly: 'fast_review', summary: args.summary, event: args.eventMaterials,
+  });
+  const token = prepared.confirmationToken;
+  const confirm = (tool, input) => confirmProposal(tool, 'confirm', input, token).then(r => r.details);
+  assert.equal((await confirm(first, args)).error, 'proposal_confirmation_next_turn_required');
+  for (const changed of [eventRequest({ expectedAttendance: 19 }), eventRequest({ sensitiveRisk: true }),
+    { ...args, summary: 'Changed' }]) {
+    assert.equal((await confirm(reviewTool(fakes), changed)).error, 'proposal_confirmation_mismatch');
+  }
+  const changedWindow = { ...pilot, closesAt: '2026-09-29T10:00:00Z' };
+  assert.equal((await confirm(reviewTool(fakes, changedWindow), args)).error, 'proposal_confirmation_mismatch');
+  const disabled = reviewTool(fakes, { enabled: false });
+  assert.equal((await confirm(disabled, prepared.prepared)).error, 'proposal_confirmation_mismatch');
+  const revoked = createFakes({ member: contributor({ isActiveContributor: false }) });
+  assert.equal((await confirm(reviewTool(revoked), args)).error, 'contributor_status_required');
+  assert.equal(revoked.calls.submitProposal.length, 0);
+  assert.equal(fakes.calls.submitProposal.length, 0);
+  const stored = await confirm(reviewTool(fakes), args);
+  assert.equal(stored.recorded, true);
+  assert.equal(stored.approved, false);
+  assert.equal(stored.authorizesSpending, false);
+  assert.equal(stored.reviewRoute, 'fast_review');
+  assert.equal(fakes.calls.submitProposal[0].summary, prepared.prepared.summary);
+  assert.equal((await confirm(reviewTool(fakes), args)).proposalId, stored.proposalId);
+  assert.deepEqual(fakes.calls.createPoll, []);
+  assert.ok(!JSON.stringify(prepared).includes(TEAM));
+});
+
+test('only complete routine online exchanges within both limits can enter fast review', async () => {
+  const fakes = createFakes();
+  const tool = reviewTool(fakes);
+  for (const patch of [{ expectedAttendance: 19 }, { expectedAttendance: 20 }]) {
+    assert.equal((await tool.execute('fast', eventRequest(patch))).details.reviewRoute, 'fast_review');
+  }
+  for (const patch of [
+    { expectedAttendance: 21, capacity: 21 }, { capacity: 21 }, { participantFeeMinor: 1 },
+    { format: 'in_person', venue: 'Hall', venueConfirmed: true },
+    { format: 'hybrid', venue: 'Hall', venueConfirmed: true },
+    { routineExchange: false }, { sensitiveRisk: true }, { externalEndorsement: true }, { otherExceptions: true },
+  ]) {
+    const result = (await tool.execute('exception', eventRequest(patch))).details;
+    assert.equal(result.reviewRoute, 'owner_review');
+    assert.equal(result.approved, false);
+  }
+  for (const patch of [
+    { registration: ' ' }, { deliverables: '' }, { riskPlan: '' }, { capacity: 19 }, { expectedAttendance: 'TBD' },
+    { startAt: NOW }, { startAt: '2027-02-29T10:00:00Z' }, { timeZone: 'Invalid' },
+    { reimbursementExpected: true }, { contractualCommitments: true }, { noHiddenCosts: false },
+    { sensitiveRisk: 'false' }, { exceptionReviewer: 'owner' }, { approved: true }, { exceptions: 'pending' },
+  ]) {
+    assert.equal((await tool.execute('invalid', eventRequest(patch))).details.error, 'event_materials_required');
+  }
+  for (const key of Object.keys(eventRequest().eventMaterials)) {
+    const args = eventRequest();
+    delete args.eventMaterials[key];
+    assert.equal((await tool.execute('missing', args)).details.error, 'event_materials_required', key);
+  }
+  assert.equal((await tool.execute('missing', { voteType: VOTE_TYPE, title: 'No facts' })).details.error,
+    'event_materials_required');
+  assert.deepEqual(fakes.calls.submitProposal, []);
+});
+
+test('absent exception coverage pauses, only operator configuration selects a proxy, expiry stops confirmation', async () => {
+  const fakes = createFakes();
+  const args = eventRequest({ sensitiveRisk: true });
+  for (const key of ['proposalReviewPilot', 'exceptionReviewer', 'reviewScope', 'reviewRoute', 'approved']) {
+    const result = await reviewTool(fakes).execute('forged', { ...args, [key]: 'authorized_proxy' });
+    assert.equal(result.details.error, 'policy_argument_rejected');
+  }
+  assert.equal(fakes.calls.member.length, 0);
+  const proxy = { ...pilot, exceptionReviewer: 'authorized_proxy' };
+  const prepared = (await reviewTool(fakes, proxy).execute('prepare', args)).details;
+  assert.equal(prepared.reviewRoute, 'proxy_review');
+  for (const exceptionReviewer of ['unavailable', undefined]) {
+    const tool = reviewTool(fakes, { ...pilot, exceptionReviewer });
+    const result = await confirmProposal(tool, 'paused', args, prepared.confirmationToken);
+    assert.equal(result.details.error, 'review_paused');
+    assert.equal(result.details.recorded, false);
+  }
+  const at = iso => reviewTool(fakes, proxy, { now: () => new Date(iso) });
+  assert.equal((await at('2026-09-24T09:59:59Z').execute('early', args)).details.error, 'pilot_not_open');
+  assert.equal((await at(pilot.opensAt).execute('open', args)).details.status, 'prepared');
+  const fresh = await prepareProposal(at('2026-09-28T09:59:59Z'), 'late', args);
+  assert.equal((await confirmProposal(at(pilot.closesAt), 'closed', args, fresh)).details.error, 'board_recheck_required');
+  assert.deepEqual(fakes.calls.submitProposal, []);
+  assert.deepEqual(fakes.calls.createPoll, []);
+});
+
+test('complete funding goes to Board review even for one minor unit and with no exception reviewer', async () => {
+  const fakes = createFakes();
+  const tool = () => reviewTool(fakes, { ...pilot, exceptionReviewer: 'unavailable' });
+  const incomplete = { ...eventRequest(), requestedMinor: 1 };
+  assert.equal((await tool().execute('missing', incomplete)).details.error, 'event_materials_required');
+  const args = { ...eventRequest({ budgetItems: 'Materials', estimateBasis: 'Quote', externalEndorsement: true }), requestedMinor: 1 };
+  const token = await prepareProposal(tool(), 'prepare', args);
+  const result = await confirmProposal(tool(), 'confirm', args, token);
+  assert.equal(result.details.reviewRoute, 'board_review');
+  assert.equal(result.details.approved, false);
+  assert.equal(result.details.authorizesSpending, false);
+  assert.equal(fakes.calls.submitProposal[0].requestedMinor, 1);
+  assert.deepEqual(fakes.calls.createPoll, []);
+});
+
+test('pilot configuration fails closed and preserves ordinary proposals outside its scope', async () => {
+  const fakes = createFakes({ configuredVoteTypes: [VOTE_TYPE, 'other'] });
+  for (const patch of [{ closesAt: pilot.opensAt }, { opensAt: 'invalid' }, { exceptionReviewer: 'caller' }, { limit: 30 }]) {
+    assert.throws(() => reviewTool(fakes, { ...pilot, ...patch }), /invalid_proposal_review_pilot/);
+  }
+  const other = reviewTool(fakes, { ...pilot, workspaceId: 'OTHER' });
+  assert.equal(other.parameters.properties.eventMaterials, undefined);
+  assert.equal((await other.execute('scope', eventRequest())).details.error, 'pilot_out_of_scope');
+  const legacy = { title: 'Ordinary', voteType: 'other' };
+  const token = await prepareProposal(reviewTool(fakes), 'prepare', legacy);
+  const result = await confirmProposal(reviewTool(fakes), 'confirm', legacy, token);
+  assert.equal(result.details.recorded, true);
+  assert.equal(result.details.reviewRoute, undefined);
+  assert.equal(fakes.calls.submitProposal[0].summary, null);
+});
+
+test('a successful response that lost the confirmed routing or budget is not a verified receipt', async () => {
+  for (const lost of [{ summary: null }, { currency: null, requestedMinor: null }, { proposerContactId: OTHER_CONTACT }]) {
+    const fakes = createFakes({ inserts: { submitProposal: input => ({
+      ok: true, status: 'inserted', proposal: { ...storedProposal(input), ...lost },
+    }) } });
+    const args = eventRequest();
+    const token = await prepareProposal(reviewTool(fakes), 'first', args);
+    const { details } = await confirmProposal(reviewTool(fakes), 'second', args, token);
+    assert.equal(details.error, 'proposal_receipt_unverified');
+    assert.equal(details.recorded, null);
+    assert.equal(details.reviewRoute, undefined);
+    assert.equal(details.authorizesSpending, false);
+    assert.equal(fakes.calls.submitProposal.length, 1);
+  }
 });
