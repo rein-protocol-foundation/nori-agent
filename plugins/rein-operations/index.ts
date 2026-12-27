@@ -151,6 +151,7 @@ function registerOperations(api: OpenClawPluginApi, { communityOnly = false, com
       api.registerTool(
         runtime.wrapRegistration(
           createGovernanceWriteToolRegistration({
+            proposalReviewPilot: api.pluginConfig?.proposalReviewPilot,
             config: foundationDbConfig as Record<string, unknown>,
             proofProvider,
           }),
@@ -163,6 +164,7 @@ function registerOperations(api: OpenClawPluginApi, { communityOnly = false, com
       api.registerTool(
         runtime.wrapRegistration(
           createProposalCollectToolRegistration({
+            proposalReviewPilot: api.pluginConfig?.proposalReviewPilot,
             config: foundationDbConfig as Record<string, unknown>,
             proofProvider,
           }),

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { eventRequest, pilot } from './fixtures/proposal-review.mjs';
 import assert from 'node:assert/strict';
 import {
   GOVERNANCE_COLLECT_TOOL_NAMES,
@@ -111,6 +112,7 @@ function createFakes({
 const CLOCK = { at: new Date(NOW) };
 
 function build({
+  proposalReviewPilot,
   config = baseConfig,
   fakes = createFakes(),
   ctx: overrides = {},
@@ -129,6 +131,7 @@ function build({
   };
   const registration = createProposalCollectToolRegistration({
     config,
+    proposalReviewPilot,
     reader: fakes.reader,
     writer: fakes.writer,
     signingKey: SIGNING_KEY,
@@ -653,4 +656,25 @@ test('a fresh collect discards nothing silently: an empty argument clears a carr
   const cleared = await second.tool().execute('call-2', { draftToken: one.details.draftToken, title: '' });
   assert.equal(cleared.details.collected.title, null);
   assert.ok(cleared.details.missingFields.includes('title'));
+});
+
+test('pilot collection asks for declarations, rechecks carried drafts and never approves or submits', async () => {
+  const fakes = createFakes();
+  const turn = (proposalReviewPilot = pilot) => build({ fakes, proposalReviewPilot, now: () => new Date(NOW) }).tool();
+  const { eventMaterials, ...base } = eventRequest();
+  const first = (await turn().execute('draft', base)).details;
+  assert.equal(first.readyForSubmit, false);
+  assert.deepEqual(first.missingFields, ['eventMaterials']);
+  assert.match(first.nextPrompt.join(' '), /外部背书/);
+  const ready = (await turn().execute('filled', { draftToken: first.draftToken, eventMaterials })).details;
+  assert.equal(ready.readyForSubmit, true);
+  assert.equal(ready.recorded, false);
+  assert.equal(ready.submitted, false);
+  assert.equal(ready.reviewRoute, undefined);
+  const carried = (await turn().execute('carry', { draftToken: ready.draftToken })).details;
+  assert.equal(carried.readyForSubmit, false);
+  const paused = await turn({ ...pilot, exceptionReviewer: 'unavailable' }).execute('blocked',
+    eventRequest({ externalEndorsement: true }));
+  assert.equal(paused.details.error, 'review_paused');
+  assert.equal(paused.details.draftToken, undefined);
 });

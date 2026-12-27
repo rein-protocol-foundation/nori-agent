@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -238,7 +238,8 @@ function register(t, changes = {}) {
       proposalChannelIds: ['C_TEST'], boardChannelIds: ['C_TEST'] }, ...changes.profile };
   const activityReminders = { enabled: true, profileId: 'main', workspaceId: scope.workspaceId, pilotId: scope.pilotId,
     activityIds: [scope.activityId], ...changes.config };
-  plugin.register({ pluginConfig: { agentProfiles: { main: profile }, activityReminders },
+  plugin.register({ pluginConfig: { agentProfiles: { main: profile }, activityReminders,
+    proposalReviewPilot: changes.review },
     registerTool(tool, options) { tools.push(...options.names); changes.observe?.(tool); },
     registerService(service) { services.push(service); }, on() {} });
   assert.equal(tools.some(name => /remind|simulate/.test(name)), false);
@@ -381,4 +382,23 @@ test('an unseen authorized snooze remains on the same schedule after an accepted
   await f.at(start - 2 * hour);
   assert.deepEqual(f.sent().map(d => [d.dueAt, d.leadId]), [[start - 23 * hour, 'U_B'], [start - 2 * hour, 'U_B']]);
   assert.deepEqual(f.warnings, []);
+});
+
+test('proposal review and activity reminders can be configured independently on one internal profile', t => {
+  const manifest = JSON.parse(readFileSync(new URL('../plugins/rein-operations/openclaw.plugin.json', import.meta.url)));
+  for (const key of ['proposalReviewPilot', 'activityReminders']) {
+    assert.equal(manifest.configSchema.properties[key].properties.enabled.type, 'boolean');
+  }
+  const review = { enabled: true, workspaceId: scope.workspaceId, voteType: 'event_budget',
+    opensAt: '2030-01-01T10:00:00Z', closesAt: '2030-01-04T10:00:00Z' };
+  for (const enabled of [false, true]) {
+    let registration;
+    const services = register(t, { review, config: { enabled }, observe: tool => { registration = tool; } });
+    assert.deepEqual(services.map(s => s.id), enabled ? ['rein-activity-reminders'] : []);
+    const tools = registration.create({ agentId: 'main', messageChannel: 'slack', agentAccountId: 'default',
+      nativeChannelId: 'C_TEST', requesterSenderId: 'U1', assertInvocationCurrent() {} });
+    for (const name of ['rein_governance_proposal_submit', 'rein_proposal_collect']) {
+      assert.ok(tools.find(tool => tool.name === name).parameters.properties.eventMaterials);
+    }
+  }
 });

@@ -232,3 +232,17 @@ test('Community profile DM mapping supports identity, binding and catalog throug
     assert.equal(calls.length, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('the opt-in event review schema reaches only internal tools for the selected Slack workspace', () => {
+  const pilot = { enabled: true, workspaceId: 'FIXTURE_WORKSPACE', voteType: 'event_budget',
+    opensAt: '2026-09-24T10:00:00Z', closesAt: '2026-09-28T10:00:00Z' };
+  const enabled = register(profiles(), { proposalReviewPilot: pilot });
+  const baseline = register();
+  const internal = context('main', 'slack', { nativeChannelId: 'FIXTURE_ROOM' });
+  const fields = (loaded, name) => loaded.create(internal).find(t => t.name === name).parameters.properties;
+  for (const name of ['rein_governance_proposal_submit', 'rein_proposal_collect']) {
+    assert.equal(fields(baseline, name).eventMaterials, undefined);
+    assert.ok(fields(enabled, name).eventMaterials);
+    assert.equal(enabled.create(context()).some(t => t.name === name), false);
+  }
+});

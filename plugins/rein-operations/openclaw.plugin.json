@@ -60,6 +60,20 @@
           }
         }
       },
+      "proposalReviewPilot": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Optional Slack proposal review window. No approvals, messages or votes. Use UTC instants.",
+        "required": ["enabled"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "workspaceId": { "type": "string", "minLength": 1 },
+          "voteType": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "opensAt": { "type": "string" },
+          "closesAt": { "type": "string" },
+          "exceptionReviewer": { "enum": ["owner", "authorized_proxy", "unavailable"] }
+        }
+      },
       "activityRehearsal": {
         "type": "boolean",
         "description": "Enable the isolated synthetic activity simulator in development mode only."

@@ -41,6 +41,7 @@
 // in the proposal summary the author reads back before submit. The tool never invents a date from it.
 
 import { Type } from 'typebox';
+import { assessEvent, eventMaterials, parseReviewPilot, scopedReviewPilot } from './proposal-review.ts';
 import {
   createConfiguredTransport,
   createInvocationAdapters,
@@ -95,6 +96,7 @@ export interface ProposalCollectToolsOptions {
    * ID, the Agent credential and the draft signing key. Absent or `enabled: false` registers no tool.
    */
   config?: Record<string, unknown>;
+  proposalReviewPilot?: unknown;
   /** Server environment holding the referenced values. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
   /** Injectable backend transport for tests and local rehearsal; skips the env-var lookups. */
@@ -116,6 +118,7 @@ export interface ProposalCollectToolsOptions {
 }
 
 export interface ResolvedProposalCollectConfig {
+  pilot: ReturnType<typeof parseReviewPilot>;
   config: ResolvedBackendConfig;
   proposalChannelIds: string[];
   transport: BackendTransport;
@@ -170,6 +173,11 @@ const IMPERSONATION_KEYS = Object.freeze([
 // Governance parameters a model must never supply. This tool neither selects candidates nor sets a
 // cap, but it accepts a `voteType` for validation, so the same policy keys stay refused here.
 const POLICY_KEYS = Object.freeze([
+  'proposalReviewPilot',
+  'exceptionReviewer',
+  'reviewScope',
+  'reviewRoute',
+  'approved',
   'candidateIds',
   'candidateLimit',
   'candidateProposalIds',
@@ -228,6 +236,7 @@ function resolveProposalCollectConfig(options?: ProposalCollectToolsOptions): Re
   const now = typeof options?.now === 'function' ? options.now : () => new Date();
   return {
     config,
+    pilot: parseReviewPilot(options?.proposalReviewPilot),
     proposalChannelIds,
     transport,
     ...(options?.proofProvider === undefined ? {} : { proofProvider: options.proofProvider }),
@@ -284,6 +293,7 @@ function buildTools(config: ResolvedProposalCollectConfig, ctx: any) {
   // Trusted platform plus channel pick one approved workspace; this call's reader and read-only
   // writer are built against the backend with a per-call proof, resolved on every backend call.
   const workspace = resolveTrustedWorkspace(config.config, ctx);
+  const pilot = scopedReviewPilot(config.pilot, workspace);
   const bound = createInvocationAdapters({
     transport: config.transport,
     identity: workspace,
@@ -566,6 +576,7 @@ function buildTools(config: ResolvedProposalCollectConfig, ctx: any) {
         "Collect the fields of one proposal across several turns without writing anything. Pass the fields the proposer has already given; receive the collected public fields, the missingFields that still block a submit, the advisory gaps worth asking about, and a short nextPrompt to ask in the proposer's own language. The caller must be the trusted sender inside an approved proposal channel and their current record must make them an active Contributor; the proposer is never taken from an argument. Nothing is stored or submitted: even when every required field is present this tool does not submit, and the caller prepares and confirms the proposal separately through rein_governance_proposal_submit. An optional draftToken carries the collected fields in one sealed value so a later turn can continue from them; it is bound to the proposer and to the exact fields and expiry, cannot be re-dated or moved to another proposer, and is not a submit confirmation. A rough timing the proposer gave in their own words is carried as advice and must be confirmed inside the proposal summary before submit, because the stored request has no schedule field.",
       parameters: Type.Object(
         {
+          ...(pilot ? { eventMaterials: Type.Optional(eventMaterials) } : {}),
           title: Type.Optional(
             Type.String({ minLength: 1, maxLength: 200, description: 'Proposal title the proposer has given' }),
           ),
@@ -663,10 +674,11 @@ function buildTools(config: ResolvedProposalCollectConfig, ctx: any) {
           }
 
           // The type is checked against the operator's own table, exactly as the submit path does.
-          // A carried type is already configured, so it needs no second read of the table.
+          // A pilot must also recheck a carried type against the current configuration.
           const carriedVoteType = carriedPayload?.voteType ?? null;
           const configuredVoteTypes =
-            rawVoteType !== null && rawVoteType === carriedVoteType ? [] : await readConfiguredVoteTypes();
+            rawVoteType !== null && rawVoteType === carriedVoteType && rawVoteType !== pilot?.voteType
+              ? [] : await readConfiguredVoteTypes();
           const voteType = rawVoteType === null ? null : resolveVoteType(rawVoteType, configuredVoteTypes);
 
           const title = rawTitle === null ? null : resolveTitle(rawTitle);
@@ -695,7 +707,23 @@ function buildTools(config: ResolvedProposalCollectConfig, ctx: any) {
             requestedMinor: request.requestedMinor,
             currency: request.currency,
           });
-          const advisoryMissingFields = advisoryMissingFieldsFor({ approximateWhen });
+          const inPilot = pilot && voteType === pilot.voteType;
+          if (!inPilot && args?.eventMaterials !== undefined) {
+            throw new ProposalCollectToolError('pilot_out_of_scope', 'This event is outside the configured review scope.');
+          }
+          // Never carry a previous draft's risk or cost declarations into a fresh assessment.
+          const review = inPilot && title && !missingFields.length
+            ? assessEvent(pilot, at, title, summary, request, args?.eventMaterials)
+            : null;
+          if (review && 'error' in review) {
+            if (review.error !== 'event_materials_required') throw new ProposalCollectToolError(review.error, review.message);
+            missingFields.push('eventMaterials');
+          }
+          const advisoryMissingFields = inPilot ? [] : advisoryMissingFieldsFor({ approximateWhen });
+          const nextPrompt = promptsFor(missingFields, advisoryMissingFields);
+          if (missingFields.includes('eventMaterials')) {
+            nextPrompt.push('请补齐活动目的、受众、形式、时间和时区、时长、预计人数与人数上限、报名方式、议程、风险应对及成果。请确认是否为日常交流，是否收费、报销、涉及合同、隐性支出、敏感风险、外部背书或其他例外。有预算请列出用途和估算依据，线下活动请说明场地。');
+          }
 
           const issued = issueProposalDraft(payload, proposalId, signingKey, new Date(at));
           if (!issued.ok) {
@@ -720,7 +748,7 @@ function buildTools(config: ResolvedProposalCollectConfig, ctx: any) {
             missingFields,
             advisoryMissingFields,
             readyForSubmit: missingFields.length === 0,
-            nextPrompt: promptsFor(missingFields, advisoryMissingFields),
+            nextPrompt,
             // A carried rough timing is advice, not a stored field; state plainly that it must be
             // confirmed inside the summary before submit, and never turn it into a date here.
             summaryConfirmationRequired,
