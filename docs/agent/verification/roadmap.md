@@ -1,6 +1,6 @@
 # Nori-Agent implementation roadmap
 
-Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. [Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74) shipped disabled. [Private ingress](../requirements/integration-contracts.md#private-events-ingress-remains-blocked) and live acceptance remain blocked. / 后端已上线，试点关闭。私信缺原始签名和入队前隔离，真实验收未通过。
 
 SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex. [Thread binding and attachment checks](acceptance-evidence.md#slack-thread-attachment-receipt) added. Live acceptance remains open. / 新增线程绑定和附件检查，线上验收仍开放。
 
