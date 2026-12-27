@@ -200,7 +200,7 @@ test('policy validation is bounded and rejects unknown scope or authority fields
     assert.throws(() => validateParticipationPolicy({ ...policy, ...extra }), /router_participation_config_invalid/);
 });
 
-test('review-store source requires evidence and one scope for enabled participation', () => {
+test('review-store source requires evidence and an unambiguous scope for enabled participation', () => {
   const participation = { ...policy, recordEvidence: true };
   const source = { policySource: 'review-store' };
   assert.equal(validateParticipationConfig({ ...source, policy: participation }).policySource, 'review-store');
@@ -213,6 +213,23 @@ test('review-store source requires evidence and one scope for enabled participat
     'paid Jev follows the router console, never a participation field');
   // The policy is kept exactly as validated, so its digest and a review-store baseline stay the same.
   assert.deepEqual(validateParticipationConfig({ policy }).policy, validateParticipationPolicy(policy));
+});
+
+test('reviewScope must be a complete configured tuple and cannot replace a direct budget marker', () => {
+  const selected = { ...channel, channelId: 'CTEST01' };
+  const config = { policySource: 'review-store', reviewScope: selected,
+    policy: { ...policy, channels: [channel, selected], recordEvidence: true } };
+  const validated = validateParticipationConfig(config);
+  assert.deepEqual(validated.reviewScope, selected);
+  assert.deepEqual(validated.policy.channels, [channel, selected]);
+  for (const reviewScope of [null, { channelId: selected.channelId }, { ...selected, agentId: 'other' },
+    { ...selected, workspaceId: 'TOTHER1' }, { ...selected, accountId: 'other' }, { ...selected, extra: true }])
+    assert.throws(() => validateParticipationConfig({ ...config, reviewScope }), /reviewScope/);
+  assert.throws(() => validateParticipationConfig({ ...config, policySource: undefined }), /reviewScope/);
+  assert.throws(() => validateParticipationConfig({ ...config, policy: { ...config.policy, recordEvidence: false } }), /policySource/);
+  for (const boundedChannelId of [channel.channelId, selected.channelId])
+    assert.throws(() => validateParticipationConfig({ ...config, boundedChannelId }), /boundedChannelId/);
+  assert.doesNotThrow(() => validateParticipationConfig({ policy: config.policy, boundedChannelId: selected.channelId }));
 });
 
 test('rein-router refuses the participation fields that moved to rein-slack-participation (#264, removed in #354)', () => {

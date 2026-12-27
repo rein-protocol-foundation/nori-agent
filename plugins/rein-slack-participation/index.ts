@@ -21,17 +21,27 @@ export default definePluginEntry({
     const config = validateParticipationConfig(api.pluginConfig);
     const configuredParticipation = config.policy;
     if (!configuredParticipation?.enabled) return;
+    const isDevelopmentChannel = (scope: (typeof configuredParticipation.channels)[number]) =>
+      enabledDevelopmentChannels(api.runtime?.config?.current?.() ?? api.config)
+        .some(entry => entry.accountId === scope.accountId && entry.workspaceId === scope.workspaceId && entry.channelId === scope.channelId);
+    const multi = configuredParticipation.channels.length > 1;
     let release: ReturnType<typeof readParticipationRelease> | undefined;
     if (config.policySource === 'review-store') {
       try {
-        release = readParticipationRelease({ stateDir: api.runtime.state.resolveStateDir(), baseline: configuredParticipation });
+        if (multi && isDevelopmentChannel(config.reviewScope)) throw new Error('development_scope');
+        release = readParticipationRelease({ stateDir: api.runtime.state.resolveStateDir(),
+          baseline: configuredParticipation, reviewScope: config.reviewScope });
       } catch {
         api.logger.warn('rein_router_participation_review_store_unavailable Using configured baseline. Check status-policy, store ownership and permissions, and the configured baseline digest.');
       }
     }
-    const participationPolicy = release?.policy ?? configuredParticipation;
+    // Keep the entire configured audience for dispatch and ambiguous native receipt checks.
+    const effective = release?.policy ?? configuredParticipation;
+    const participationPolicy = multi ? configuredParticipation : effective;
+    const reviewPolicy = multi ? release?.policy : undefined;
     // Rollback reuses the original digest. Identify the registration that actually made each decision.
-    const registration = release && { registrationId: randomUUID(), generation: release.generation };
+    const registration = release && { registrationId: randomUUID(), generation: release.generation,
+      ...(multi ? { configuredDigest: participationPolicyDigest(configuredParticipation) } : {}) };
     let reportedEvidenceFailure = false;
     const evidenceUnavailable = () => {
       if (reportedEvidenceFailure) return;
@@ -41,7 +51,7 @@ export default definePluginEntry({
     let evidence: ReturnType<typeof openParticipationEvidence> | undefined;
     if (participationPolicy.recordEvidence) {
       try {
-        evidence = openParticipationEvidence({ stateDir: api.runtime.state.resolveStateDir(), evidenceUnavailable, registration });
+        evidence = openParticipationEvidence({ stateDir: api.runtime.state.resolveStateDir(), evidenceUnavailable, registration, reviewPolicy });
       } catch { evidenceUnavailable(); }
     }
     if (evidence) {
@@ -57,10 +67,9 @@ export default definePluginEntry({
       });
     }
     // The router console's "dynamic" switch (rein-router decision.allowPaidJev) governs paid Jev here too.
-    const participation = createSlackParticipation({ policy: participationPolicy,
+    const participation = createSlackParticipation({ policy: participationPolicy, reviewPolicy,
       decisions: api.runtime.decisions,
-      isDevelopmentChannel: scope => enabledDevelopmentChannels(api.runtime?.config?.current?.() ?? api.config)
-        .some(entry => entry.accountId === scope.accountId && entry.workspaceId === scope.workspaceId && entry.channelId === scope.channelId),
+      isDevelopmentChannel,
       // Read on every decision: a hot reload that flips the console switch re-registers only rein-router.
       allowPaidJev: () => routerAllowsPaidJev(api.runtime?.config?.current?.() ?? api.config),
       authorizeDecision: (event, context) => {
@@ -87,7 +96,7 @@ export default definePluginEntry({
       { priority: 200, timeoutMs: participationPolicy.timeoutMs + 1000, eligibleDispatchKinds: ['agent', 'acp'] });
     if (config.policySource === 'review-store') {
       api.logger.info(`rein_router_participation_policy ${JSON.stringify({ source: release ? 'review-store' : 'config',
-        ...(registration ?? { generation: null }), version: participationPolicy.version, digest: participationPolicyDigest(participationPolicy) })}`);
+        ...(registration ?? { generation: null }), version: effective.version, digest: participationPolicyDigest(effective) })}`);
     }
     const dispose = () => { participation.close(); evidence?.close(); };
     if (api.lifecycle.onDispose) api.lifecycle.onDispose(dispose);

@@ -239,6 +239,7 @@ test('revocation, model drift, audience expansion and expiry cancel the existing
   for (const revoke of [
     h => { h.plugins.entries['rein-router'].config.decision.allowPaidJev = false; },
     h => { h.plugins.entries['rein-slack-participation'].enabled = false; },
+    h => { Object.assign(h.plugins.entries['rein-slack-participation'].config, { policySource: 'review-store', reviewScope: scope }); },
     h => { h.plugins.entries.typesafe.config = { baseUrl: 'https://fixture.invalid' }; },
     h => { h.agents.defaults.decisionModel = 'typesafe/jev-1.16.0'; },
     h => { h.channels.slack.channels[scope.channelId].users.push('UBOB0001'); },

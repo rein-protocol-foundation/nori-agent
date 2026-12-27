@@ -16,7 +16,7 @@
     },
     "policySource": {
       "label": "Slack participation review store",
-      "help": "Opt in to reading the committed one-scope policy at Router registration. Keep the original enabled participation policy with evidence recording as the baseline and fallback."
+      "help": "Opt in to reading the committed one-scope policy at participation plugin registration. Keep the original enabled participation policy with evidence recording as the baseline and fallback."
     }
   },
   "configSchema": {
@@ -127,6 +127,9 @@
           }
         ]
       },
+      "reviewScope": {
+        "$ref": "#/properties/policy/properties/channels/items"
+      },
       "boundedChannelId": {
         "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$",
         "description": "Only classify passive messages here when the router reserves a current Slack text window decision."
@@ -139,6 +142,8 @@
       }
     },
     "allOf": [
+      { "not": { "required": ["boundedChannelId", "policySource"] } },
+      { "if": { "required": ["reviewScope"] }, "then": { "required": ["policySource", "policy"] } },
       {
         "if": {
           "required": [
@@ -159,6 +164,10 @@
           }
         },
         "then": {
+          "anyOf": [
+            { "required": ["reviewScope"] },
+            { "properties": { "policy": { "properties": { "channels": { "maxItems": 1 } } } } }
+          ],
           "properties": {
             "policy": {
               "required": [
@@ -167,9 +176,6 @@
               "properties": {
                 "recordEvidence": {
                   "const": true
-                },
-                "channels": {
-                  "maxItems": 1
                 }
               }
             }

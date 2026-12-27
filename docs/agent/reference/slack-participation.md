@@ -303,11 +303,41 @@ references. It stores no text, tokens, actor profiles, or raw API responses.
 
 ## Compare, apply and roll back in the isolated policy store
 
-Initialize the store from the exact configured participation policy, with `enabled: true`,
+Initialize the store from the configured policy for the selected tuple, with `enabled: true`,
 `recordEvidence: true`, and one Slack account, workspace, channel and agent tuple. The private
 companion SQLite file holds its active policy and transition journal. Use separate runtime state
 directories for distinct policy scopes. By default the gateway reads `plugins.entries.rein-slack-participation.config.policy`.
-The commands below are individual operations. Pause for verification between transitions.
+### Keeping other channels on their configured policy
+
+For one tuple, keep the existing workflow with `policy.json` as the full policy. For multiple
+tuples, keep **all** channels in the gateway policy and in the private `policy.json` file.
+Set `config.reviewScope` alongside `config.policySource: "review-store"` in the participation
+entry. Copy one complete test tuple from `policy.channels` into both `reviewScope` and the
+private `scope.json` file. A channel ID alone is insufficient. Never select the development room.
+Generate the store baseline without editing the host configuration.
+
+```sh
+node scripts/slack-participation-review.mjs project-policy --policy-file /private/runtime/policy.json \
+  --scope-file /private/runtime/scope.json --output /private/runtime/test-policy.json
+```
+
+Use `test-policy.json` for initialization and baseline feedback. Use the current one-tuple
+policy for subsequent feedback and inspection of the target. Use the **full** `policy.json`
+for `verify-policy` and for inspection of every other tuple. Only the target receives the
+release version, threshold, generation, registration ID and full `configuredDigest`.
+Other tuples retain the original fingerprint and routing. A store for another tuple, a
+mismatched baseline or a multi-scope selection of an active development room falls back to
+the full configuration. Restore the previous stage and verify its behavior before removing
+`reviewScope` and `policySource` together. Leave other channels intact.
+
+The bounded Slack text window requires direct policy configuration. `boundedChannelId`
+and `policySource` are mutually exclusive, even if they name different rooms. A store
+release supplies no cost limit or decision reservation. Keep the mention gate in place
+and defer live probes when that window is the only approved cost protection.
+
+### Store commands
+
+The commands below show the single-tuple case. Pause for verification between transitions.
 
 ```sh
 node scripts/slack-participation-review.mjs init-policy --state-dir /private/runtime/openclaw --policy-file /private/runtime/policy.json --output /private/runtime/policy-init.json
@@ -328,7 +358,7 @@ active and atomically restores its earlier policy. Use `status-policy` to recove
 policy and transition history after an interrupted command or output failure.
 
 For an authorized controlled rollout, set `policySource: "review-store"` alongside `policy` in
-`plugins.entries.rein-slack-participation.config`. Keep the original one-scope policy in `policy`. It anchors the store to the configured baseline and is used if the private store
+`plugins.entries.rein-slack-participation.config`. Keep the original full policy in `policy`. It anchors the store to the configured baseline and is used if the private store
 is unavailable or fails its baseline, journal or policy checks. The rollout can change the policy
 version and probability threshold for that exact tuple. The source setting is inert when
 participation is disabled or omitted.
@@ -342,7 +372,7 @@ participation is disabled or omitted.
    store immediately and takes effect when the participation plugin registers again.
 3. Roll back the same stage and restart the gateway. Compare the new generation and restored
    version and digest in the running gateway's log with `status-policy`. Check the baseline decision
-   behavior again. To return policy ownership to the gateway config, remove the source setting and
+   behavior again. To return policy ownership to the gateway config, remove the source and any scope selector together and
    restart the gateway. The companion store and decision history remain available.
 
 If registration logs `rein_router_participation_review_store_unavailable`, it uses the configured
