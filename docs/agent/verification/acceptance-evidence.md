@@ -25,6 +25,12 @@ The pin can substitute thread-starter media for missing direct media in Slack pr
 
 仅限合成验证。b94fd3ab 原生 CI 通过，3,121 项通过，33 项跳过，无失败。原生测试由宿主签发审批选项，模拟点击并核对拒绝、一次批准、处理顺序及撤销。正例显式提供附件来源，未证实真实上传具备该字段。审批等待期、绑定期限、首帖附件继承及常规派发回退仍需保护。未安装插件。待授权新线程逐条核对本人批准、接管、收件端读回和撤销。
 
+## Fixed draft command in a Slack test thread
+
+SA-M3 / Refs #237 · 2026-12-26 PST · Codex · Synthetic only. Five new [workflow tests](../../../tests/partnership-workflow.test.mjs) exercise opt-in, exact thread and approver, one recipient, concurrent retries, restart, lost card receipt and membership revocation. A cancelled draft has no send intent or receipt. A second fixture accepts one simulated send and verifies the same receipt with one read. Text decisions, text refresh and tool edits fail. The public SDK smoke check produced one card across two commands. The pinned CI fixture also checks model and provider counts.
+
+仅合成验证。未启用、收件人不唯一、身份或线程不符时拒绝。并发、重启、丢失卡片回执或撤权均不会重建。取消无发送意图和回执，另一组合成审批仅受理一次，刷新只读同一回执。命令不能替代按钮，工具不能改稿。仍需在两条获准的新线程中由本人先取消，再批准并刷新，分开核对界面、零发送、唯一受理回执、送达事件及无重发。
+
 ## Task control denial
 
 Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.
