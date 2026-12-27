@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
 import { createCredentialSafety } from '@rein-protocol/slack-trust/credential-safety';
 import { assignmentReference, boundSources, closed, resolveAssignment } from './assignment-resolution.mjs';
+import { lookupExecution, validExecutionGrants } from './assignment-execution.mjs';
 import { prepareProgress, recordProgress } from './assignment-progress.mjs';
 import { assignmentProvider, mirrorPrincipal } from './assignment-provider.mjs';
 
@@ -33,7 +34,7 @@ export function validateAssignmentPolicy(p, config) {
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
   if ((p?.progressComments !== undefined && typeof p.progressComments !== 'boolean') || config.taskLoop !== true || p?.publicSyncApproved !== true ||
       ![config.channel.channelId, ...(config.additionalChannelIds ?? [])].includes(p.channelId) ||
-      !Array.isArray(p.senders) || !p.senders.length || !p.senders.every(id => valid(id, /^[UW][A-Z0-9]{5,31}$/)) ||
+      !Array.isArray(p.senders) || !p.senders.length || !validExecutionGrants(p, config.channel) || !p.senders.every(id => valid(id, /^[UW][A-Z0-9]{5,31}$/)) ||
       !Array.isArray(p.publicTerms) || !p.publicTerms.length ||
       !p.publicTerms.every(term => valid(term, /^(?:[a-zA-Z]{1,32}|[\p{Script=Han}]{1,24})$/u)) ||
       ![p.teamId, p.projectId, p.linearActorId].every(id => valid(id, uuid)) ||
@@ -60,16 +61,17 @@ async function review(decisions, agentId, message, draft, signal, check) {
   });
 }
 
-function ledger(stateDir) {
+function ledger(stateDir, readOnly = false) {
   const directory = join(stateDir, 'assignment-intake');
-  mkdirSync(directory, { mode: 0o700, recursive: true });
+  if (!readOnly) mkdirSync(directory, { mode: 0o700, recursive: true });
   const file = join(directory, 'intents.sqlite');
   for (const path of [directory, file]) {
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat && (stat.uid !== process.geteuid() || (path === directory
       ? !stat.isDirectory() || (stat.mode & 0o077) : !stat.isFile() || stat.nlink !== 1))) denied();
   }
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(file, { readOnly });
+  if (readOnly) return db;
   try {
     db.exec(`PRAGMA busy_timeout=2000;
       CREATE TABLE IF NOT EXISTS intents (task TEXT PRIMARY KEY, marker TEXT UNIQUE, fingerprint TEXT, source TEXT UNIQUE, peer TEXT UNIQUE);
@@ -214,8 +216,9 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
       if (multiple || privateText.test(rest)) return;
       for (const [k, value] of events) if (!fresh(value.id, clock())) events.delete(k);
       for (const [session, k] of writes) if (!events.has(k)) writes.delete(session);
-      const lookupOnly = Boolean(reference) || !/^.{4}/su.test(ctx.CommandBody.trim());
-      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody, reference, lookupOnly });
+      const execution = Boolean(/执行记录|运行记录|\b(?:execution|run) (?:record|history|reference)\b/i.test(rest));
+      const lookupOnly = execution || Boolean(reference) || !/^.{4}/su.test(ctx.CommandBody.trim());
+      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody, reference, lookupOnly, execution });
     },
     written(event, ctx) {
       const session = ctx?.sessionKey ?? event?.sessionKey;
@@ -234,6 +237,7 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
     prompt(ctx) {
       const record = events.get(writes.get(ctx.sessionKey));
       if (!eligible(ctx) || !record || record.sender !== ctx.senderId) return;
+      if (record.execution) return 'For this execution record request use only rein_task action=resolve_assignment with no other arguments. If unavailable, ask for one original Linear ID. Never guess a run, register, select, resume or delegate.';
       const progress = p.progressComments ? ' After paired with progress, if execution finds a concrete missing input, call record_blocker with detail (what the administrator must provide) and nextStep. After resolve_assignment returns a blocker, if this new message supplies it and requests continuation, call record_unblock with detail (the supplied fact) and nextStep. Both are rein_task actions. Use only approved public terms: ' + p.publicTerms.join(' ') + '. Never restart an old run. Continue in this turn only within separate current authority.' : '';
       const lookup = 'For ticket links, Linear IDs, choices, continuations, rephrased requests or follow-ups on closed work, first call rein_task action=resolve_assignment with no other arguments. Use the current message only. Ask for one listed ID if ambiguous. Never create or reopen on a follow-up.' + progress;
       if (record.lookupOnly) return lookup;
@@ -251,10 +255,16 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
               signal.aborted || entry?.enabled !== true || entry.config?.enabled !== true || entry.config.taskLoop !== true ||
               !isDeepStrictEqual(entry.config.assignmentIntake, p) || !isDeepStrictEqual(entry.config.channel, channel) ||
               !(p.channelId === channel.channelId || entry.config.additionalChannelIds?.includes(p.channelId)) ||
-              !routerAllowsPaidJev(host) || (delivery.threadId != null && String(delivery.threadId) !== record.thread)) denied();
+              (!record.execution && !routerAllowsPaidJev(host)) || (delivery.threadId != null && String(delivery.threadId) !== record.thread)) denied();
         };
         check();
         const lookup = args.action === 'resolve_assignment';
+        if (record.execution) {
+          if (!lookup || Object.keys(args).length !== 1 || !p.executionGrants) denied();
+          return await lookupExecution({ record, source, policy: p, channel, delivery, stateDir, current, check, clock,
+            liveConfig, env, fetchImpl, transportForProfile, provider: assignmentProvider(p, { env, fetchImpl, signal, check }),
+            digest, openLedger: () => ledger(stateDir, true) });
+        }
         const { goal, criteria, nextStep, constraints } = args;
         const draft = { goal, criteria, nextStep, ...(constraints !== undefined ? { constraints } : {}) };
         const writingProgress = p.progressComments && ['record_blocker', 'record_unblock'].includes(args.action);

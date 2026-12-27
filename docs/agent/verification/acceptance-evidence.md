@@ -1,5 +1,22 @@
 # Acceptance evidence
 
+## Authorized Slack execution lookup
+
+Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex · Partial.
+[33 synthetic cases](../../../tests/assignment-execution.test.mjs) use an existing paired registration,
+a managed Flow, a native spawn receipt and a private [explicit grant](../reference/assignment-intake.md#execution-records-across-private-threads--私有频道跨线程执行记录).
+After restart, a second thread recovered the same Linear identifier, GitHub link and terminal run
+with paid decisions off. Both databases stayed byte-identical. Other senders, changed rooms, revoked
+identity or grants, stale events, conflicting selections, ambiguous mirrors, missing or expired records
+and changes during lookup failed closed. No real account, ticket or message was used.
+Still open: independently compare the original pair and settled run with a visible ordinary Slack reply
+from a new session, without supplying the run ID. Prior direct Gateway calls and original-thread receipts
+remain separate evidence.
+
+33 项合成用例覆盖重启、同人换线程、跨人跨频道、撤权、过期、冲突及中途变更。关闭付费决策后，
+同一用户可凭工单编号或链接查询获准执行，两份数据库内容不变。未使用真实账号、工单或消息。
+仍需获准用户在新会话不提供运行号，独立比对可见回复与原工单对、原生执行记录。
+
 ## Events pilot policy
 
 Refs #154 · AC05–07 · 2026-12-26 PST · Codex · Partial. The [decision](../requirements/decisions.md#next-events-pilot)
@@ -11,8 +28,26 @@ identity lookup, poll creation, ballot writes or finalization. Ordinary multi-ap
 round tests still pass. No real identities, ballots or schedules were used.
 
 仅下一轮 Events 试点已决。合成测试通过，普通多选轮次及新旧轮次隔离回归通过。
-检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
+检查器不能开票。仍需绑定获授权轮次并验证个人票保密和结果受众。
+
+2026-12-26 PST · Codex · Refs #154 · AC05–07 · Partial.
+[Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74)
+deployed at `9f270db`. An empty POST returned 403 with no body. The
+[private IM examples](../../../tests/events-private-im.test.mjs) specify the audience,
+projections and silence required on duplicate or failure. These are offline comparisons only.
+The ordinary Board tools rejected unlisted synthetic IMs twice without identity or ballot calls.
+The [transport gap](../requirements/integration-contracts.md#private-events-ingress-remains-blocked)
+prevents enabling private voting. No verified receipt delivery, isolation or live acceptance.
+
+后端已发布，空请求被拒绝。合成样例仅校验预期受众、字段和失败行为。普通董事工具重复拒绝未列入
+范围的私信，未查身份或选票。当前无法在持久化前独占原始签名请求，未接入、未投递、未实测。
 The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
+
+## Slack text window
+
+v2 / #196 · 2026-12-26 PST · Codex · Partial. [Ten synthetic cases](../../../tests/slack-text-window.test.mjs) exercised the registered router and participation callbacks with a stubbed classifier and transport. A fresh passive Spanish question reached the original rubric once. Missing reservation, other sender, replay, expiry, changed authority and retry exhaustion could not authorize another decision. The scoped worker made no model-routing decision, sent no tool definitions, refused tool calls and stopped at the configured two requests despite simulated 503s. Concurrent unresolved runs blocked attribution until settlement. These are separate hook and worker tests. No Slack delivery, hosted inference, actual price or language judgment was tested. Follow the [activation limits](../reference/slack-participation.md#optional-spending-limits-for-a-private-slack-text-window) before new live help, chatter, clarification and post-admission silence cases.
+
+v2 / #196 · 2026-12-26 PST · Codex · 部分验收。十项合成测试用模拟分类器和传输核对注册回调。新西语求助进入原有判定一次。缺预留、其他发送人、重复、到期、撤权和重试耗尽都无法获得新授权。工作器未调用自动选模、未发送工具定义、拒绝工具执行，模拟 503 后仍受两次请求上限约束。同会话多次运行未结束时拒绝归属。入口和工作器分别测试，未验证真实 Slack 投递、托管推理、账单或语言判断。全链费用可控后，仍需用新消息验收多语言求助、闲聊、澄清和准入后静默。
 
 ## Slack thread attachment receipt
 
@@ -1941,6 +1976,19 @@ The [opt-in pilot](../../../plugins/rein-operations/README.md#event-review-pilot
 uses Foundation collection and submission. The Slack rehearsal runs the real adapter with synthetic
 HTTP responses. Profile and tool tests check scope, active Contributor status, later confirmation,
 unchanged content, retries, refusal after revocation and rejection of mismatched receipts.
+
+The dedicated Events endpoint replaces ordinary intake for the reserved type. The Slack rehearsal
+checks current proof, same-author confirmation, revocation and a lost response after a simulated
+commit. A new tool instance can read the original ID after closure. Another author gets no result.
+A separate in-memory check ran the Foundation POST handler (route SHA-256 prefixes `9beb2c135be3` and `8557262317ec`)
+with synthetic authentication and database calls. All four routes accepted prepare, submit,
+same-ID retry and status. This verifies wire compatibility only. Real persistence, authorization,
+assignment changes and release still need independent evidence.
+
+预留类型只走活动审核接口。合成 Slack 演练核对当前断言、同人跨轮确认、撤权及模拟写入后丢失响应。
+重建工具后可在截止后凭原编号查单，其他作者无权读取。另用网站 POST 处理程序在内存中跨仓验证，
+认证与数据库均为替身。四种分流各通过准备、提交、原编号重试、查询。仅证实接口兼容，
+真实持久化、授权、指派变动和结果发布仍待取证。
 
 | Input / 条件 | Review only / 仅分流 |
 | --- | --- |

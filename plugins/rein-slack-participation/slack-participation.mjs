@@ -95,7 +95,7 @@ function conversationWindow(ctx, currentId) {
  * Plugin-owned bindings claim before this seam. Full target-channel activation remains staged.
  */
 export function createSlackParticipation({ policy: raw, decisions, isDevelopmentChannel = () => false, allowPaidJev = false,
-  acknowledge, observe, writeEvidence, evidenceUnavailable, isNativeCommand, clock = () => Date.now() } = {}) {
+  authorizeDecision, acknowledge, observe, writeEvidence, evidenceUnavailable, isNativeCommand, clock = () => Date.now() } = {}) {
   const policy = validateParticipationPolicy(raw);
   const recent = new Map();
   const startsByScope = new Map();
@@ -124,7 +124,7 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
       startsByScope.clear();
       for (const cancel of pending) cancel();
     },
-    async evaluate(ctx, { signal, cfg } = {}) {
+    async evaluate(ctx, { signal, cfg, event, context } = {}) {
       if (!active || !policy.enabled) return record('native', 'disabled', {}, false);
       const scope = policy.channels.find(scope => ctx?.Provider === 'slack' && ctx?.Surface === 'slack' &&
         scope.accountId === ctx.AccountId && scope.workspaceId === ctx.GroupSpace &&
@@ -168,6 +168,9 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
       if (inFlight.size >= 4) return decided('silence', 'capacity');
       const starts = (startsByScope.get(scopeKey) ?? []).filter(started => now - started < 60000);
       if (starts.length >= 12) return decided('silence', 'rate-limit');
+      const authorization = authorizeDecision ? authorizeDecision(event, context) : true;
+      if (authorization !== true && typeof authorization !== 'function')
+        return decided('silence', 'decision-unavailable', { failure: 'unavailable' });
       starts.push(now);
       startsByScope.set(scopeKey, starts);
       const recentConversation = conversationWindow(ctx, messageId);
@@ -196,6 +199,7 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
                 false: 'The message belongs to a human-to-human exchange that needs no help, is chatter or acknowledgement, or is visibly resolved.' } },
           },
         }, { agentId: scope.agentId, purpose: 'rein-router.participation', rubricVersion: PARTICIPATION_RUBRIC_VERSION,
+          ...(typeof authorization === 'function' ? { assertCurrent: authorization } : {}),
           timeoutMs: policy.timeoutMs, signal: controller.signal })).catch(() => ({ status: 'error' }));
       inFlight.add(request);
       // A timed-out call may still be consuming provider resources. Release only when it settles.
@@ -228,7 +232,7 @@ export function createSlackParticipation({ policy: raw, decisions, isDevelopment
   };
   participation.replyDispatch = async (event, context) => {
     if (event.isTailDispatch) return;
-    const result = await participation.evaluate(event.ctx, { signal: context.abortSignal, cfg: context.cfg });
+    const result = await participation.evaluate(event.ctx, { signal: context.abortSignal, cfg: context.cfg, event, context });
     let handled;
     if (result.action === 'silence') {
       context.recordProcessed('completed', { reason: 'rein_router_passive_silence' });

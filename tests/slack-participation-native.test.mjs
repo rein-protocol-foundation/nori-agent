@@ -38,3 +38,7 @@ test('the registered Router applies and restores a scoped participation hook out
 test('Slack thread approval binds and detaches through the native store', { timeout: 180000 }, () => {
   assert.match(runNativeFixture('slack-attachment-receipt-native.ts'), /PASS: Slack thread approval, claim and detach/);
 });
+
+test('native Slack IM admission is too early for dispatch hooks to protect a ballot', { timeout: 180000 }, () => {
+  assert.match(runNativeFixture('slack-events-ingress-native.ts'), /PASS: Slack IM persisted before dispatch without HTTP proof/);
+});

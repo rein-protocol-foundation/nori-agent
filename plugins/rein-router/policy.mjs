@@ -1,3 +1,4 @@
+import { validateSlackTextWindow } from './slack-text-window.mjs';
 import { isLarkChatId, validateScopedPolicies } from './scoped-policy.mjs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { parseTrustedSlackChannels } from '@rein-protocol/slack-trust/trusted-channels';
@@ -128,7 +129,7 @@ function freeze(value) {
 /** Validate operator configuration without resolving secrets or contacting services. */
 export function validateRouterConfig(raw = {}) {
   object(raw, 'config', ['enabled', 'gateway', 'routes', 'defaultRoute', 'fallbackRoutes',
-    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'nativeAgentRoutes', 'runBudget', 'contextTokens']);
+    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'nativeAgentRoutes', 'runBudget', 'contextTokens', 'slackTextWindow']);
   const enabled = boolean(raw.enabled, 'enabled', false);
   // Host-owned effective context cap for every generated model (#282): compaction and session
   // budgeting use it instead of the provider's full window, bounding every turn's prompt.
@@ -209,7 +210,9 @@ export function validateRouterConfig(raw = {}) {
   }
   // participation, participationPolicySource, trustedSlackChannels and scheduleInPublicChannels moved to
   // rein-slack-participation and rein-slack-scheduling (#264) and were removed from the router in #354.
-  return freeze({ ...(contextTokens ? { contextTokens } : {}),
+  const slackTextWindow = validateSlackTextWindow(raw.slackTextWindow, {
+    routes, defaultRoute, gateway: normalizedGateway, fallbackRoutes, scopedPolicies, developmentChannels });
+  return freeze({ ...(slackTextWindow ? { slackTextWindow } : {}), ...(contextTokens ? { contextTokens } : {}),
     ...(larkDevelopmentGroup ? { larkDevelopmentGroup } : {}),
     ...(scopedPolicies ? { scopedPolicies } : {}), enabled, gateway: normalizedGateway ?? undefined, routes, defaultRoute: defaultRoute ?? undefined, fallbackRoutes,
     allowPaidUsage, channels, adminSenders, developmentChannels, ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,

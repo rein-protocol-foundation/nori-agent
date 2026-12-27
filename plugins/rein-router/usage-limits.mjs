@@ -79,6 +79,20 @@ export function createUsageLedger({ stateDir, clock = () => Date.now(), pid = pr
   };
   const calls = (agent, now) => db.prepare('SELECT calls FROM usage WHERE day=? AND agent=?').get(Math.floor(now / DAY), agent)?.calls ?? 0;
   return {
+    // One slot per native source across concurrent dispatches, reloads and restarts.
+    // Crashes, timeouts and unknown outcomes never refund a slot.
+    reserveDecision(window, messageId) {
+      return transaction(now => {
+        if (now < window.startsAt || now >= window.expiresAt) fail();
+        const room = [window.workspaceId, window.channelId];
+        const scope = hash(['slack-window', ...room, window.startsAt]);
+        const source = hash(['slack-source', ...room, messageId]);
+        db.exec('CREATE TABLE IF NOT EXISTS slack_decisions(source TEXT PRIMARY KEY, scope TEXT NOT NULL, started INTEGER NOT NULL)');
+        db.prepare('DELETE FROM slack_decisions WHERE started<?').run(now - 2 * DAY);
+        if (db.prepare('SELECT COUNT(*) AS n FROM slack_decisions WHERE scope=?').get(scope).n >= window.maxDecisions) fail();
+        if (!db.prepare('INSERT OR IGNORE INTO slack_decisions VALUES (?,?,?)').run(source, scope, now).changes) fail();
+      });
+    },
     admit(identity, limits) {
       return transaction(now => {
         const previous = selectRun.get(identity.run);

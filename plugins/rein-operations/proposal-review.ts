@@ -15,8 +15,8 @@ const policySchema = Type.Object({
   ])),
 }, { additionalProperties: false });
 
-type Pilot = Static<typeof policySchema>;
-function validInstant(input: string) {
+export type Pilot = Static<typeof policySchema>;
+export function validInstant(input: string) {
   const ms = Date.parse(input);
   return Number.isFinite(ms) && new Date(ms).toISOString() === input.replace(/(T\d\d:\d\d:\d\d)Z$/, '$1.000Z');
 }
@@ -50,7 +50,7 @@ export const eventMaterials = Type.Object({
 }, { additionalProperties: false, description: 'Only author-supplied facts safe for the proposal audience. Use UTC timestamps. Never infer missing declarations or include private risk details. Clarify conflicts before preparation. Supply again on prepare and confirmation.' });
 
 type Request = { requestedMinor: number | null; currency: string | null };
-type Review = { route: 'fast_review' | 'board_review' | 'owner_review' | 'proxy_review'; summary: string; scope: string };
+export type Review = { route: 'fast_review' | 'board_review' | 'owner_review' | 'proxy_review'; summary: string; scope: string };
 type Block = { error: string; message: string };
 
 export function assessEvent(pilot: Pilot, at: string, title: string, summary: string | null,
@@ -62,7 +62,8 @@ export function assessEvent(pilot: Pilot, at: string, title: string, summary: st
     return { error: 'board_recheck_required', message: 'Intake closed. Board review is required before a new round.' };
   }
   if (!Check(eventMaterials, event) || !validInstant(event.startAt) || event.expectedAttendance > event.capacity ||
-      request.requestedMinor === null || !Number.isSafeInteger(request.requestedMinor) || !request.currency) {
+      request.requestedMinor === null || !Number.isSafeInteger(request.requestedMinor) ||
+      request.requestedMinor > 2_147_483_647 || !request.currency) {
     return { error: 'event_materials_required', message: 'Provide complete event facts, consistent capacity, and an explicit amount and currency.' };
   }
   const exceptions = [];

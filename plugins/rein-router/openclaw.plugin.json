@@ -102,6 +102,20 @@
           }
         }
       },
+      "slackTextWindow": {
+        "type": "object", "additionalProperties": false,
+        "description": "Time-limited restrictions on main/default Slack text turns. Requires a singleton subscription default, no fallback, separately authorized Jev and a matching participation guard.",
+        "required": ["workspaceId", "channelId", "senderIds", "startsAt", "expiresAt", "maxDecisions", "maxGatewayRequestsPerDay"],
+        "properties": {
+          "workspaceId": { "type": "string", "pattern": "^T[A-Z0-9]{5,31}$" },
+          "channelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$" },
+          "senderIds": { "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 5, "items": { "type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$" } },
+          "startsAt": { "type": "integer", "minimum": 1 },
+          "expiresAt": { "type": "integer", "minimum": 1 },
+          "maxDecisions": { "type": "integer", "minimum": 1, "maximum": 12 },
+          "maxGatewayRequestsPerDay": { "type": "integer", "minimum": 1, "maximum": 32 }
+        }
+      },
       "scopedPolicies": {
         "type": "object",
         "minProperties": 1,

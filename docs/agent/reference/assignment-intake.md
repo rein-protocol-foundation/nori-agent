@@ -81,3 +81,55 @@ One blocker and one response per new source are supported. Incomplete comment hi
 每张新源单支持一次阻塞及一次补充。评论超过一百条、原阻塞被编辑、任务身份变化、快照冲突或写入不确定时须人工核对。只追加评论，即使最后一次检查与人工修改并发也会保留人工内容。发生冲突时停止并核对双方事实。停用开关时保留私有库和评论。
 
 For a fresh review, confirm the resolved pair and follow the [private review and retest procedure](task-links.md). A Slack reply alone cannot authorize sign-off. / 新送审时核对原单双端编号，按[私有验收与复测流程](task-links.md)操作。仅凭 Slack 回复不能签核。
+
+## Execution records across private threads / 私有频道跨线程执行记录
+
+For a settled, explicitly linked run, ask in a different thread of the same approved room
+“Show the execution record for DEM-7” or “请查一下 DEM-7 的执行记录”. One Linear identifier,
+Linear issue URL or configured GitHub issue URL is required. No run ID is accepted.
+The host matches the fresh written message. The parent uses only `rein_task` with
+`action=resolve_assignment`. The execution branch never calls Jev, records a selection,
+registers work, sends a message or resumes a run. Normal Slack processing may still use a model.
+The standard session-only status and control tools keep their existing scope.
+
+在同一获准私有频道的另一线程，用一个 Linear 编号、工单链接或已配置仓库的 GitHub 工单链接询问。
+识别“执行记录”“运行记录”和英文 execution/run 加 record/history/reference。此查询只认当次用户消息，
+不接受模型指定的工单、运行号或身份。缺少证据时拒绝，不得转为派单、持久化选择或恢复任务。
+普通 Slack 对话仍可能调用模型，查询本身不调用 Jev。
+
+The optional `assignmentIntake.executionGrants` array belongs in private operator configuration.
+Each grant authorizes exactly one project contact and the entire named Slack audience to see
+the ticket references and terminal run metadata. Confirm the existing original assignment,
+requester and exact managed attempt independently before granting. Never derive a link from
+a timestamp, thread proximity, user claim or a single candidate. Example using synthetic values
+only (expiry in Unix milliseconds, Slack timestamps as strings):
+
+```json
+[{
+  "workspaceId": "TSAMPLE1", "channelId": "CDEMO001",
+  "senderId": "UDEMO001", "audience": ["UDEMO001", "UBOT0001"],
+  "contactId": "aaaaaaaa-bbbb-4ccc-8ddd-000000000004",
+  "projectId": "aaaaaaaa-bbbb-4ccc-8ddd-000000000002",
+  "identifier": "DEM-7", "issueId": "aaaaaaaa-bbbb-4ccc-8ddd-000000000005",
+  "githubIssue": 42, "event": "1780000000.123456", "thread": "1780000000.123456",
+  "flowId": "aaaaaaaa-bbbb-4ccc-8ddd-000000000007",
+  "runId": "aaaaaaaa-bbbb-4ccc-8ddd-000000000006", "expiresAt": 1780000060000
+}]
+```
+
+Require a live Foundation contact match and the full private, unshared roster including the bot
+(one complete page, up to 64 IDs). The grant is the project disclosure authorization. Invalidate
+it on any project access change. Both provider actors, project, source and official mirror must
+still match. Only paired Nori-created registrations with original event, thread and acceptance
+bindings qualify. A plugin-owned terminal SQLite Flow and its settled native spawn receipt must
+agree on the owner, sender, attempt, child, runtime, scope revision and verdict. Native RunControl
+uses the run ID as the task ID. Flow retention limits availability even for longer grants.
+Only the ticket identifiers, canonical GitHub URL, run ID and execution status are returned.
+No review verdict is inferred. Remove the grant to revoke, or remove the array to disable access.
+Keep both stores intact. Remote checks and subsequent Slack delivery are not atomic.
+
+授权前独立确认原派单、发起人和明确关联的执行。仅将上例结构放入私有配置，禁止按时间或同线程推断。
+授权明确限定项目、已绑定联系人和完整频道受众（含机器人）。项目权限变化时及时撤销。
+查询现场复核身份、成员、项目、官方镜像和原生执行凭据。原记录过期、授权冲突、成员变化、
+选择冲突或任何验证失败均不披露。运行状态不代表验收通过。删除授权即可撤销，保留原账本。
+远程核验与随后 Slack 交付之间仍有时间差。

@@ -1,6 +1,10 @@
 # Nori-Agent implementation roadmap
 
-Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
+Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex. [Authorized execution lookup](acceptance-evidence.md#authorized-slack-execution-lookup) passed synthetic checks. Ordinary Slack acceptance remains open. / 已合成验证跨线程授权查询，普通用户真实验收仍开放。
+
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. [Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74) shipped disabled. [Private ingress](../requirements/integration-contracts.md#private-events-ingress-remains-blocked) and live acceptance remain blocked. / 后端已上线，试点关闭。私信缺原始签名和入队前隔离，真实验收未通过。
+
+v2 / #196 · 2026-12-26 PST · Codex. Scenarios 5–6 remain open. [Native text spending limits](acceptance-evidence.md#slack-text-window) passed synthetic tests. End-to-end cost controls and multilingual Slack evidence pending. / 场景 5–6 仍开放。原生文字调用限额通过合成测试，待补全链费用控制和多语言实测。
 
 SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex. [Thread binding and attachment checks](acceptance-evidence.md#slack-thread-attachment-receipt) added. Live acceptance remains open. / 新增线程绑定和附件检查，线上验收仍开放。
 
@@ -830,7 +834,7 @@ allocation, competing proposals and the weighted round model; they do not block 
 
 ## P0 release evidence
 
-- [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board. #155 adds [optional Foundation review routing](acceptance-evidence.md#event-proposal-review). Real proposals remain pending. / #155 已接入默认关闭的 Foundation 审批分流，仍待真实提案验收。
+- [ ] AC01–AC04: ineligible submission rejected; valid owner confirmation; policy-scoped zero-budget approval; every funded request routed to Board. #155 adds [optional Foundation preparation, submission and receipt lookup](acceptance-evidence.md#event-proposal-review). Real proposals remain pending. / #155 已接入默认关闭的 Foundation 准备、确认提交和回执查询，仍待真实提案验收。
 - [ ] AC05–AC08: frozen inputs; no proxy/late/ambiguous votes; configured abstention/recusal/quorum/ties; no overspend under concurrency. #157 verified simultaneous decisions locally. Cross-round reservation remains unverified. / #157 已在本地验证并发结票，跨轮资金预留仍待验收。
 - [ ] AC09–AC11: exactly one space after retries; reminders reflect actual status; cancellation/handover updates all effects. [#156](acceptance-evidence.md#activity-reminder-service) tests scheduling, one-use delivery and authenticated IM readback with intercepted HTTP. Live acceptance remains open. / #156 已合成验证调度、一次性投递和私信回读，真实工作区、投递与跨系统更新仍待验收。
 - [ ] AC12–AC15: incremental evidence; alternatives to photos; final-version and rights confirmation; unique publication; finance statuses independent. [#158](acceptance-evidence.md#activity-outcomes) verified the read-only boundary. Closed PR #2 lost prior fields and missed a late revocation. / 主线只读边界已核验，旧实验补交丢字段、入队后撤权未拦截，发布与对账待验收。
