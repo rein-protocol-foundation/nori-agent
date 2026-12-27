@@ -18,6 +18,35 @@ active Contributor accepts. Cancellation stops preparation and flags settlement 
 The result shows projected changes and outstanding work. All identities, approvals and provider
 outcomes are hypothetical. No state persists between calls and no scheduler or delivery runs.
 
+### Activity reminder service
+
+The optional `activityReminders` service runs separately from the simulator. It needs an
+internal Slack profile, a dedicated backend caller with `activity.reminders` scope, and
+a private activity that the backend has enrolled in the same pilot. It registers no chat
+tool. Both the service and backend must be explicitly enabled. No production settings
+are included here.
+
+Example plugin config fragment with invented identifiers, disabled by default.
+
+```json
+{
+  "activityReminders": {
+    "enabled": false,
+    "profileId": "main",
+    "workspaceId": "T_FIXTURE",
+    "pilotId": "pilot",
+    "activityIds": ["00000000-0000-4000-8000-000000000001"]
+  }
+}
+```
+
+The gateway owns the polling lifecycle. It stores schedules and receipts under
+`stateDir/rein-operations/activity-reminders.sqlite`. Keep this private directory across
+restarts. To stop polling, disable the block and preserve the ledger. Previously accepted
+work still requires the backend's dispatch-time permission and cancellation checks.
+See the [service contract](../../docs/agent/requirements/integration-contracts.md#activity-reminder-pilot)
+before enabling. Run `node --test tests/activity-reminders-native.test.mjs` for synthetic coverage.
+
 ### Governance tools
 
 An explicit `foundationDb` config block registers twelve database-backed tools instead of the
