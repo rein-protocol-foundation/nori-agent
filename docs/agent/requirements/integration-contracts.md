@@ -115,8 +115,8 @@ there. Every tool result in this PR is from local modules and synthetic tests.
 Required contract properties:
 
 - Identity is canonical verified links held by the backend. The earlier email-to-contact path is
-  gone from the Agent: there is no `<env>_contact_identities` email match, no Slack profile lookup
-  and no `users.info` call. A contact may hold more than one binding, because a contact may consent
+  gone from identity resolution. It performs no `<env>_contact_identities` email match, Slack
+  profile lookup or `users.info` call. A contact may hold more than one binding, because a contact may consent
   to more than one; no contact-plus-platform-plus-scope uniqueness rule applies. Display names never
   establish identity, a sender the backend cannot resolve fails closed, and the Agent writes no
   binding of its own.
@@ -332,7 +332,49 @@ from the start, moving each quiet deadline to the first allowed local minute at 
 Quiet hours include 21:00 and exclude 09:00. Add the one-hour delay to the adjusted slot and
 reapply quiet hours. Skip deadlines at or beyond start, already past offsets on enrollment
 or date change, and missed windows. The polling tolerance is 90 seconds, capped at start,
-with a fresh quiet-hour check. The ledger claims the key before I/O. Only receipt lookup
-continues for uncertain or accepted claims for up to 24 hours. Preserve unresolved rows for
+with a fresh quiet-hour check. The ledger claims the key before I/O. For up to 24 hours only receipt lookup and the optional
+proof recovery below may continue for uncertain or accepted claims. Preserve unresolved rows for
 operator review, including a crash between the claim and the HTTP call. Disabling the service
 stops future polling without deleting receipts or recalling already accepted work.
+
+### Optional private Slack delivery
+
+The existing intake service accepts canonical lowercase activity UUIDs. A separate
+`activityReminders.slackDelivery` opt-in pins one enrolled `activityId`, one `botUserId`,
+one accepted `leadId` and the existing `spaceId` in the configured workspace. Other
+activities remain intake-only. No chat input, draft, public event or role claim grants
+permission. No additional scheduler or tool is installed. The service requires a
+restricted Slack bot and a distinct Foundation machine caller scoped to `activity.delivery`.
+Only the service reads `NORI_ACTIVITY_DELIVERY_CALLER`, `NORI_ACTIVITY_DELIVERY_CREDENTIAL`
+and `NORI_ACTIVITY_DELIVERY_SLACK_BOT_TOKEN`. Never pass the bot token to Foundation.
+The server must independently enable intake and delivery and authorize that exact binding.
+
+1. Only a fresh, same-tick `accepted` dispatch can start a send. The Slack Web SDK checks
+   `auth.test`, the existing D-prefixed [IM](https://docs.slack.dev/reference/methods/conversations.info/),
+   and its [complete membership](https://docs.slack.dev/reference/methods/conversations.members/).
+   The only members must be the authenticated bot and the approved local human. Refuse a
+   closed, archived, shared or ambiguous space, any next page or missing membership proof.
+   The IM example's `is_open` and optional `num_members` may be absent. Reject contradictions.
+   `users.info` checks account status and workspace only. It never resolves identity by email.
+2. POST `claim` under the same reminder prefix with the original dispatch plus `receiptId`,
+   `botUserId`, `peerId` and the first verification time `verifiedAt` in Unix milliseconds.
+   Foundation rechecks authority under lock and consumes the receipt once. Require HTTP 200,
+   `ok`, the same key and receipt, a new v4 `attemptId` and an exclusive `notAfter` no later
+   than three seconds from grant, five seconds from verification or the slot expiry.
+   Persist the attempt before writing. Recheck bot, audience, revision, clocks, quiet hours
+   and budget. Post fixed text once to that D ID with `client_msg_id=attemptId`. Never open,
+   redirect, mention, retry, switch to a user ID or fall back to another conversation.
+3. Only authenticated [history](https://docs.slack.dev/reference/methods/conversations.history/)
+   in that same IM can establish delivery. Query the acknowledged timestamp or the narrow
+   attempt interval if the response was lost. Require one unchanged top-level message with
+   matching bot, client ID, text and timestamp. Persist the proof before POST `confirm`.
+   Send only the original scope, `deliveryKey`, `receiptId`, `attemptId`, `spaceId`, `leadId`,
+   `botUserId`, `clientMsgId` and `messageTs` (seconds with six fractional digits).
+   Foundation checks the provider time against its actual claim interval and returns the
+   bound delivered receipt. A channel receipt cannot establish that anyone read the message.
+
+On restart only readback or identical confirmation may resume, under the unchanged grant
+and audience. Preserve uncertain records for review. A later cancellation cannot determine
+whether Slack accepted an in-flight write. Foundation and Slack have no atomic transaction.
+Keep delivery disabled without synchronized clocks, current authority and complete provider
+evidence. Disable the opt-in to stop transport while retaining intake and the private ledger.
