@@ -13,6 +13,8 @@ Node 26.13.1、缓存的 OpenClaw 2026.11.13 和 TypeBox 1.3.30，链接本地 F
 
 Refs #197 · SA2 场景 7 · 2026-12-26 PST · Codex。[仅测试交接](acceptance-evidence.md#slack-thread-attachment-receipt)。Node 24.16.0 按英文记录所列文件运行 15 项检查，全部通过，原生测试语法、脚手架和空白检查通过。未初始化子模块，原生执行交 CI。未操作真实 Slack、调用模型或改动运行逻辑。线上试验前仍需保证附件来源、绑定时限及回退安全。回滚只需撤销测试和记录。 52144408 的 CI 已执行拒绝、一次批准和接管，回执误拒绝 SDK 同时投影到 URL 字段的本地路径。已用缓存的 2026.11.13 SDK 复现，只接受完全相同的本地路径别名，不访问 URL。
 
+Refs #359 · 2026-12-26 PST · Codex · [部分验收](acceptance-evidence.md#persistent-agent-approval)。Node 26.13.1 按英文记录命令运行，六项合成测试通过，按范围跳过原生 CLI 测试。OpenClaw 2026.11.13 的回调仅提供决定。待宿主支持并另行授权核验频道证据。未改运行逻辑。
+
 Refs #359 · 2026-12-25 PST · Codex · [部分验收](acceptance-evidence.md#task-control-denial)。初次导入缺回复展示和 Querit 的工作区链接。补齐本地包链接后，Node 26.13.1 按英文记录命令运行，15 项合成测试全部通过。未修改运行逻辑或进行线上测试。待负责人决定插件信任策略，如要求独立来源证明，还需确认 SDK 支持。
 
 M3 AC10–11 / #156 · 2026-12-26 PST · Codex · [部分验收](acceptance-evidence.md#activity-reminder-service)。
@@ -24,6 +26,8 @@ M3 AC10–11 / #156 · 2026-12-26 PST · Codex · [部分验收](acceptance-evid
 CI 在 `5b64663f` 的模拟写入前失败。冻结墙上时间却让单调时钟继续走，加 175 毫秒延迟可复现。
 改为测试同时控制两种时钟，延迟用例通过，偏差达 100 毫秒仍拒发。同步 `78877ef8` 后本地 687 项全部通过，
 其中投递测试 79 项。生产保护不变。
+两项检查在 `d53164ce` 通过。#606 合入后 GitHub 再次要求检查。同步 `7ab4bfc1`，加入 `agent-creation`，
+首次缺少 reply-presentation。补齐工作区链接后本地 693 项通过，1 项依赖固定版本 CLI 的测试留给 CI。
 
 M3 AC10–11 / #156 · 2026-12-26 PST · Codex · [部分通过](acceptance-evidence.md#activity-reminder-service)。可选服务自动计算两档提醒，持久化派送记录。旧授权回退测试先失败，修复版本保存后，Node 24.16.0 和缓存的 OpenClaw 2026.11.13 SDK 按英文记录命令复现并修复审查指出的改期与交接时未见延期记录问题后，通过 588 项合成测试，含 17 项提醒测试。模块语法、脚手架及暂存差异检查通过。原生宿主检查交由 CI。停用 activityReminders 并保留私有 SQLite 账本即可回退。未启用生产、实际提醒、审批或修改网站。仍待获授权的服务端与真实投递核验。 同步 d6433fe8 后同一命令通过 598 项，含 18 项提醒测试。合并配置后，提醒服务启停均保留提案收集与提交工具。
 

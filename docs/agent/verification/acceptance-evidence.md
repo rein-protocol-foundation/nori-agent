@@ -31,6 +31,12 @@ SA-M3 / Refs #237 · 2026-12-26 PST · Codex · Synthetic only. Five new [workfl
 
 仅合成验证。未启用、收件人不唯一、身份或线程不符时拒绝。并发、重启、丢失卡片回执或撤权均不会重建。取消无发送意图和回执，另一组合成审批仅受理一次，刷新只读同一回执。命令不能替代按钮，工具不能改稿。仍需在两条获准的新线程中由本人先取消，再批准并刷新，分开核对界面、零发送、唯一受理回执、送达事件及无重发。
 
+## Persistent agent approval
+
+Refs #359 · 2026-12-26 PST · Codex · Partial. [Synthetic tests](../../../tests/agent-creation.test.mjs) recorded one simulated creation across concurrent and subsequent attempts. Cancellation, timeout, an expired turn, changed arguments, a change in the configured request workspace or channel, missing approval and lost requester authority each recorded zero. The [SDK proposal](../reference/slack-development.md#approval-in-the-designated-slack-channel) covers what remains unverified, including the decision channel and current reviewer authority. No live approval or creation.
+
+Refs #359 · 2026-12-26 PST · Codex · 部分验收。并发执行及后续重试合计仅一次模拟创建。取消、超时、请求轮次过期、改参、请求工作区或频道配置变化、缺少批准及请求者失权均为零次。尚无法核验实际批准频道与审批人当前权限，见上方 SDK 建议。未触发真实审批或创建。
+
 ## Task control denial
 
 Refs #359 · 2026-12-25 PST · Codex · Partial. A missing sender or a membership lookup exception blocked task stop before execution. The task stayed unchanged and cancellation count stayed zero. A missing sender or loss of membership confirmation after admission prevented continuation creation in all three synthetic fixtures. No flow or run appeared. The latter case uses the authorizer's failure result (`false`). These checks establish no independent guarantee of human origin.
