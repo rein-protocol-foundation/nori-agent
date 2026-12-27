@@ -45,8 +45,10 @@ export default definePluginEntry({ id: 'partnership-fixture', name: 'Synthetic p
       },
     },
     gateway: { async startAccount(ctx) {
-      async function dispatch(text, { sender = 'UALICE01', channel = 'CFIXTURE1', thread = '1000.001' } = {}) {
-        const account = 'default', agentId = 'main', sessionKey = `agent:main:slack:${account}:channel:${channel.toLowerCase()}`;
+      async function dispatch(text, { sender = 'UALICE01', channel = 'CFIXTURE1', thread = '1000.001', threaded = false } = {}) {
+        const account = 'default', agentId = 'main';
+        const sessionKey = threaded ? `agent:main:slack:channel:${channel.toLowerCase()}:thread:${thread}`
+          : `agent:main:slack:${account}:channel:${channel.toLowerCase()}`;
         const runtime = ctx.channelRuntime, messageId = `partnership-${Date.now()}-${state.sent.length}`;
         const ingress = await runtime.inbound.ingress.resolveStable({ channelId: 'slack', accountId: account, cfg: ctx.cfg,
           identity: { key: 'partnership-user', entryIdPrefix: 'partnership' }, subject: { stableId: sender }, conversation: { kind: 'channel', id: channel },

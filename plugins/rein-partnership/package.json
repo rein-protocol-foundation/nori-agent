@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "files": ["index.ts", "workflow.mjs", "store.mjs", "native.mjs", "mail.mjs", "openclaw.plugin.json", "partnership-test-send.lobster"],
+  "files": ["index.ts", "workflow.mjs", "slack-controls.mjs", "store.mjs", "native.mjs", "mail.mjs", "openclaw.plugin.json", "partnership-test-send.lobster"],
   "dependencies": { "@clawdbot/lobster": "2026.9.13", "@rein-protocol/slack-trust": "workspace:*" },
   "devDependencies": { "openclaw": "link:../../vendor/openclaw" },
   "peerDependencies": { "openclaw": "2026.11.13" },

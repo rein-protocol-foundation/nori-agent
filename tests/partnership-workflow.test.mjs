@@ -296,14 +296,14 @@ test('native Slack lowercase command identity retains exact approver and current
   assert.equal(f.posts.length, 1);
 });
 
-async function buttonFixture(t) {
+async function buttonFixture(t, config) {
   const cards = [], updates = [], errors = [];
-  const f = await fixture(t, { publishControls: async ({ details, nonce }) => {
+  const f = await fixture(t, { config, publishControls: async ({ details, nonce, source }) => {
     const messageId = `2000.${cards.length + 1}`;
-    cards.push({ details, nonce, messageId, ...partnershipControls(details, nonce) }); return messageId;
+    cards.push({ details, nonce, messageId, threadId: source.threadId, ...partnershipControls(details, nonce) }); return messageId;
   } });
   const click = async (card, action = 'approve', changes = {}) => f.runtime.interactive({ channel: 'slack', accountId: 'default',
-    conversationId: 'CTEST001', senderId: 'UALICE01', threadId: '1000.001', auth: { isAuthorizedSender: true },
+    conversationId: 'CTEST001', senderId: 'UALICE01', threadId: card.threadId, auth: { isAuthorizedSender: true },
     interaction: { namespace: 'rein-partnership', kind: 'button', messageTs: card.messageId,
       payload: `${action}:${card.details.taskId}:${card.nonce}` },
     respond: { editMessage: async value => updates.push(value), reply: async value => errors.push(value) }, ...changes });
@@ -424,4 +424,125 @@ test('Slack control publisher uses native account/thread, custody hooks and an a
     source: { ...source, threadId: '1000.001' }, current: async () => checks++, assertInvocationCurrent: () => checks++ }), '2000.1');
   assert.equal(checks, 3); assert.equal(sent.threadId, '1000.001'); assert.equal(sent.to, 'channel:CTEST001');
   assert.equal(sent.accountId, 'default'); assert.equal(sent.payload.channelData.slack.blocks.at(-1).type, 'actions');
+});
+
+const syntheticConfig = { approverId: 'UALICE01', syntheticDraftThreadId: '1800000000.000123' };
+const syntheticContext = {
+  messageThreadId: syntheticConfig.syntheticDraftThreadId, senderId: 'ualice01',
+  sessionKey: 'agent:main:slack:channel:ctest001:thread:1800000000.000123',
+};
+const testCommand = '/partnership prepare-test';
+
+test('synthetic command is off by default and requires one recipient, a user and a pinned channel thread', async t => {
+  for (const change of [{ approverId: undefined }, { approverId: 'BBOT0001' },
+    { testRecipients: [args.to, 'second@example.invalid'] }, { syntheticDraftThreadId: '*' },
+    { syntheticDraftThreadId: 1800000000 }, { channel: { ...base.channel, channelId: 'DTEST001' } }])
+    assert.throws(() => validatePartnershipConfig({ ...base, ...syntheticConfig, ...change }), /config_invalid/);
+  const off = await buttonFixture(t);
+  assert.equal((await off.command(testCommand, syntheticContext)).status, 'unavailable');
+  const noButtons = await fixture(t, { config: syntheticConfig });
+  assert.equal((await noButtons.command(testCommand, syntheticContext)).status, 'unavailable');
+  const f = await buttonFixture(t, syntheticConfig);
+  for (const change of [{ messageThreadId: undefined }, { messageThreadId: '1800000000.000124' },
+    { sessionKey: source.sessionKey }, { sessionKey: syntheticContext.sessionKey + '1' },
+    { channelId: 'discord' }, { threadParentId: 'COTHER01' },
+    { senderId: 'UBOB0001' }, { senderId: undefined }, { gatewayClientScopes: ['operator.admin'] },
+    { isAuthorizedSender: false }, { channel: 'discord' }, { agentId: 'other' },
+    { accountId: 'other' }, { to: 'channel:COTHER01' }])
+    assert.equal((await f.command(testCommand, { ...syntheticContext, ...change })).status, 'unavailable');
+  assert.equal((await f.command(testCommand + ' other@example.invalid', syntheticContext)).status, 'unavailable');
+  f.setMember(false);
+  assert.equal((await f.command(testCommand, syntheticContext)).status, 'unavailable');
+  for (const run of [off, noButtons, f]) assert.deepEqual(await readdir(run.stateDir), []);
+  assert.equal(f.cards.length, 0);
+});
+
+test('synthetic command posts the exact fixed draft once across concurrent requests and restart, cancel is button-only', async t => {
+  const f = await buttonFixture(t, syntheticConfig);
+  const responses = await Promise.all([f.report(testCommand, syntheticContext), f.report(testCommand, syntheticContext)]);
+  assert.equal(responses.filter(r => r.suppressReply).length, 1);
+  assert.equal(f.cards.length, 1);
+  const card = f.cards[0], draft = card.details;
+  assert.equal(card.threadId, syntheticContext.messageThreadId);
+  assert.equal(draft.status, 'awaiting_approval');
+  assert.equal(draft.material.to, args.to);
+  for (const value of [base.from, args.to, draft.material.subject, draft.material.text, draft.approverId])
+    assert.ok(card.blocks[0].text.text.includes(value));
+  assert.match(draft.material.text, /synthetic test/);
+  assert.ok(draft.material.text.endsWith(unsubscribeFooter));
+  assert.equal(draft.approveCommand, undefined);
+  assert.deepEqual(f.posts, []);
+  f.restart();
+  const tail = [draft.taskId, draft.version, draft.digest, draft.checkpointId].join(' ');
+  for (const action of ['approve', 'cancel'])
+    assert.equal((await f.command('/partnership ' + action + ' ' + tail, syntheticContext)).error, 'partnership_unavailable');
+  await assert.rejects(f.prepare({ taskId: draft.taskId, expectedVersion: 1 }, { sessionKey: syntheticContext.sessionKey },
+    { deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:CTEST001', threadId: card.threadId } }), /supersession_unavailable/);
+  await f.click(card, 'cancel');
+  assert.match(f.updates.at(-1).text, /已取消/);
+  await f.click(card);
+  assert.deepEqual(f.posts, []);
+  assert.equal((await f.command(testCommand, syntheticContext)).error, 'partnership_task_conflict');
+  assert.equal(f.cards.length, 1);
+  const saved = await createPartnershipStore(f.stateDir).read(draft.taskId);
+  assert.equal(saved.decision.action, 'cancel');
+  assert.equal(saved.intent, undefined);
+  assert.equal(saved.receipt, undefined);
+});
+
+test('synthetic approval and refresh recheck scope, preserve the receipt and never resend', async t => {
+  const f = await buttonFixture(t, syntheticConfig);
+  const draft = await f.command(testCommand, syntheticContext);
+  const card = f.cards[0];
+  for (const overrides of [{ syntheticDraftThreadId: undefined }, { approverId: undefined },
+    { testRecipients: [args.to, 'new@example.invalid'] }]) {
+    f.restart({ config: { ...f.config, ...overrides } });
+    await f.click(card);
+    assert.equal(f.posts.length, 0);
+  }
+  f.restart();
+  f.setMember(false); await f.click(card); f.setMember(true);
+  await f.click(card, 'approve', { threadId: '1800000000.000124' });
+  assert.equal(f.posts.length, 0);
+  await f.click(card);
+  assert.match(f.updates.at(-1).text, /邮件服务已接受/);
+  assert.deepEqual(f.posts[0].material, draft.material);
+  f.restart({ mail: { send: f.mail.send, async retrieve(id) {
+    f.gets.push(id);
+    const { from, to, subject, text } = f.posts[0].material;
+    return { id, from, to: [to], subject, text, last_event: 'delivered' };
+  } } });
+  assert.equal((await f.command('/partnership reconcile ' + draft.taskId, syntheticContext)).status, 'unavailable');
+  await f.click(card);
+  await f.click(card, 'reconcile');
+  assert.match(f.updates.at(-1).text, /已确认送达/);
+  assert.deepEqual(f.gets, ['receipt-1']);
+  assert.equal(f.posts.length, 1);
+});
+
+test('missing synthetic card receipt blocks preparation without replaying the card', async t => {
+  let attempts = 0;
+  const f = await fixture(t, { config: syntheticConfig, publishControls: async () => { attempts++; } });
+  assert.equal((await f.command(testCommand, syntheticContext)).status, 'blocked');
+  f.restart();
+  assert.equal((await f.command(testCommand, syntheticContext)).error, 'partnership_task_conflict');
+  assert.equal(attempts, 1);
+  assert.deepEqual(f.posts, []);
+});
+
+test('synthetic draft interrupted after checkpoint cannot publish or restart', async t => {
+  const f = await buttonFixture(t, syntheticConfig);
+  const original = f.lobster.prepare.bind(f.lobster);
+  const prepare = t.mock.method(f.lobster, 'prepare', async input => {
+    const envelope = await original(input);
+    f.setMember(false);
+    return envelope;
+  });
+  assert.equal((await f.command(testCommand, syntheticContext)).error, 'partnership_authority_unavailable');
+  f.setMember(true);
+  f.restart();
+  assert.equal((await f.command(testCommand, syntheticContext)).error, 'partnership_task_conflict');
+  assert.equal(prepare.mock.callCount(), 1);
+  assert.deepEqual(f.cards, []);
+  assert.deepEqual(f.posts, []);
 });

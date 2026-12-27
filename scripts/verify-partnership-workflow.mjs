@@ -63,7 +63,8 @@ config.plugins.load.paths.unshift(fixture, join(root, 'plugins/rein-partnership'
 config.plugins.entries['partnership-fixture'] = { enabled: true, hooks: { allowConversationAccess: true } };
 config.plugins.entries['rein-partnership'] = { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true,
   channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'PARTNERSHIP_SLACK' },
-  from: 'nori@example.invalid', testRecipients: ['test@example.invalid'], apiKeyEnvVar: 'PARTNERSHIP_RESEND_KEY' } };
+  from: 'nori@example.invalid', testRecipients: ['test@example.invalid'], apiKeyEnvVar: 'PARTNERSHIP_RESEND_KEY',
+  approverId: 'UALICE01', syntheticDraftThreadId: '1800000000.000123' } };
 config.plugins.entries.slack = { enabled: false }; config.plugins.entries['rein-router'].hooks = { allowConversationAccess: true };
 const configPath = join(temp, 'openclaw.json'); writeFileSync(configPath, JSON.stringify(config));
 const env = { PATH: process.env.PATH, HOME: join(temp, 'home'), TMPDIR: join(temp, 'tmp'), OPENCLAW_STATE_DIR: join(temp, 'state'), OPENCLAW_CONFIG_PATH: configPath,
@@ -142,13 +143,20 @@ try {
     { text: prepared.approveCommand }, { text: prepared.approveCommand },
     { text: `/partnership reconcile ${prepared.taskId}` },
     { text: cancelled.cancelCommand }, { text: cancelled.approveCommand },
+    ...['UBOB0001', 'UALICE01', 'UALICE01'].map(sender => ({ text: '/partnership prepare-test',
+      options: { sender, thread: '1800000000.000123', threaded: true } })),
   ]));
   await phase('decision');
   const e = evidence();
   assert.notEqual(e.phases[0].pid, e.phases[1].pid, 'restart must use a different Gateway process');
   assert.equal(modelCalls, callsBefore, 'approval commands must bypass the model');
   assert.equal(e.mail.length, 1, 'unauthorized/foreign-thread/duplicate approvals must not send');
-  assert.deepEqual(e.dispatches.filter(d => d.text.startsWith('/partnership')).map(d => d.mailAfter - d.mailBefore), [0, 0, 0, 0, 0, 0, 0]);
+  const commands = e.dispatches.filter(d => d.text.startsWith('/partnership'));
+  assert.equal(commands.length, 10);
+  assert.ok(commands.every(d => d.mailAfter === d.mailBefore));
+  const testCards = e.sent.filter(s => s.threadId === '1800000000.000123' && s.blocks?.some(b => b.type === 'actions'));
+  assert.equal(testCards.length, 1, 'one fixed card per configured thread');
+  assert.ok(testCards[0].text.includes(draft.to) && testCards[0].text.includes('synthetic test of the Slack email approval buttons'));
   assert.deepEqual(e.mail[0].body.to, [draft.to]); assert.equal(e.mail[0].body.text, draft.text + unsubscribeFooter); assert.equal(e.mail[0].body.subject, draft.subject); assert.ok(e.mail[0].key);
   const replies = e.sent.filter(s => s.request?.startsWith('/partnership'));
   assert.ok(replies.some(s => /accepted/.test(s.text) && s.text.includes('fixture-receipt-1')));
