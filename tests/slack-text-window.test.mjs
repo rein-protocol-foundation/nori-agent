@@ -94,6 +94,17 @@ test('the original two hooks use the native rubric and consume one durable reser
     if (includeRouter) await hook(201)(e, ctx);
     return await hook(200)(e, ctx) ?? await hook(199)(e, ctx);
   };
+  // A missing or detached binding can leave a receipt request to native dispatch.
+  // Explicit intent stays native. A passive attachment cannot spend the text slot.
+  for (const mentioned of [true, false]) {
+    const receipt = event(now - (mentioned ? 4000 : 3000));
+    Object.assign(receipt.ctx, { WasMentioned: mentioned, CommandBody: 'Please confirm receipt.',
+      MediaPath: 'fixture.txt', MediaPaths: ['fixture.txt'], MediaType: 'text/plain' });
+    const result = await dispatch(receipt);
+    if (mentioned) assert.equal(result, undefined);
+    else assert.equal(result.handled, true);
+    assert.equal(requests.length, 0);
+  }
   const mention = event(now); mention.ctx.WasMentioned = true;
   assert.equal(await dispatch(mention), undefined);
   assert.equal((await dispatch(event(now - 2000), false)).handled, true);
