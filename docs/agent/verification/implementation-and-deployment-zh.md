@@ -6,6 +6,14 @@ Refs #154 · AC05–07 · 2026-12-26 PST · Codex · [部分验收](acceptance-e
 
 SA-M3 / Refs #237 · 2026-12-26 PST · Codex · [合成验证](acceptance-evidence.md#fixed-draft-command-in-a-slack-test-thread)。工作树最初缺 Lobster 和 SDK 依赖，链接本地包并离线安装 OpenClaw 2026.11.13 后，Node 24.16.0 工作流、邮件和 Slack 权限 47/47 通过，脚手架和差异检查通过。独立 SDK 探针补齐命令描述、改用绝对状态路径后通过。未操作线上服务、部署或改配置。[30cb4a45 原生 CI](https://github.com/rein-protocol-foundation/nori-agent/actions/runs/52061207880/job/160974504131) 通过固定版本网关合成验证。测试套件 3,123 项通过、33 项跳过、零失败。真人验收仍待完成。完成决定和刷新后移除线程配置，保留账本。
 
+Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [部分验收，仅合成](acceptance-evidence.md#event-proposal-review)。
+默认关闭的 Slack 试点改走网站专用准备、提交与原作者查单。缺网站绑定的旧令牌失效，响应不明只查原编号，
+其他类型保留原流程。首轮夹具缺主机轮次，提案校验也误拦开票，已补夹具并收窄校验范围。
+同步 #605 后补齐离线 Slack Web SDK 8.10.0 和本地后端包链接。Node 26.13.1、缓存 OpenClaw 2026.11.13
+与 TypeBox 1.3.30 按英文记录命令通过 643/643 项，脚手架和差异检查通过。网站处理程序在内存中通过
+16 个合成请求，认证和 RPC 使用替身。未操作真实数据库、Slack、投票、资金或线上配置。
+回退时保持试点关闭，保留绑定及回执，预留类型不得改投普通接口。仍待核实获批窗口、调用方、审核指派和脱敏实证。
+
 Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [部分验收](acceptance-evidence.md#event-proposal-review)。
 Node 26.13.1、缓存的 OpenClaw 2026.11.13 和 TypeBox 1.3.30，链接本地 Foundation 包。
 按英文记录的 Bash 命令运行，527 项合成检查、脚手架及差异检查通过。未改线上配置，未操作真实提案、

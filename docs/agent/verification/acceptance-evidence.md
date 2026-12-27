@@ -1938,6 +1938,19 @@ uses Foundation collection and submission. The Slack rehearsal runs the real ada
 HTTP responses. Profile and tool tests check scope, active Contributor status, later confirmation,
 unchanged content, retries, refusal after revocation and rejection of mismatched receipts.
 
+The dedicated Events endpoint replaces ordinary intake for the reserved type. The Slack rehearsal
+checks current proof, same-author confirmation, revocation and a lost response after a simulated
+commit. A new tool instance can read the original ID after closure. Another author gets no result.
+A separate in-memory check ran the Foundation POST handler (route SHA-256 prefixes `9beb2c135be3` and `8557262317ec`)
+with synthetic authentication and database calls. All four routes accepted prepare, submit,
+same-ID retry and status. This verifies wire compatibility only. Real persistence, authorization,
+assignment changes and release still need independent evidence.
+
+预留类型只走活动审核接口。合成 Slack 演练核对当前断言、同人跨轮确认、撤权及模拟写入后丢失响应。
+重建工具后可在截止后凭原编号查单，其他作者无权读取。另用网站 POST 处理程序在内存中跨仓验证，
+认证与数据库均为替身。四种分流各通过准备、提交、原编号重试、查询。仅证实接口兼容，
+真实持久化、授权、指派变动和结果发布仍待取证。
+
 | Input / 条件 | Review only / 仅分流 |
 | --- | --- |
 | Complete routine online exchange, expected and maximum attendance ≤20, all exclusions explicitly clear / 材料齐全的日常线上交流，预计与上限均不超过 20 人，逐项确认无限制因素 | Fast review, no approval / 快速审核，未批准 |

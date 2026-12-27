@@ -2995,6 +2995,27 @@ test('pilot confirmation needs a fresh proof, a later host run, the same sender 
   assert.deepEqual(fakes.calls.submitProposal, []);
 });
 
+test('old pilot tokens cannot submit without website preparation and a stale turn cannot release a receipt', async () => {
+  const fakes = createFakes();
+  const draft = eventRequest();
+  const prepared = (await reviewTool(fakes).execute('prepare', draft)).details;
+  const old = issueProposalConfirmation({ ...prepared.prepared, proposerContactId: CONTACT,
+    reviewScope: JSON.stringify([pilot.workspaceId, pilot.opensAt, pilot.closesAt]) }, CONFIRM_KEY, new Date(NOW));
+  assert.equal(old.proposalId, prepared.proposalId);
+  const stale = await confirmProposal(reviewTool(fakes), 'confirm', draft, old.token);
+  assert.equal(stale.details.error, 'proposal_confirmation_mismatch');
+  assert.deepEqual(fakes.calls.review.map(c => c.action), ['prepare']);
+  let current = true;
+  fakes.respond = () => { current = false; };
+  const turn = reviewTool(fakes, pilot, { ctx: { assertInvocationCurrent() {
+    if (!current) throw Object.assign(new Error('stale'), { code: 'invocation_not_current' });
+  } } });
+  const result = (await turn.execute('status', { action: 'status', proposalId: prepared.proposalId })).details;
+  assert.equal(result.error, 'invocation_not_current');
+  assert.equal(result.status, undefined);
+  assert.deepEqual(fakes.calls.submitProposal, []);
+});
+
 test('no ordinary intake for a reserved pilot type and no raw identity, authority or confirmation arguments', async () => {
   const fakes = createFakes();
   const args = eventRequest();

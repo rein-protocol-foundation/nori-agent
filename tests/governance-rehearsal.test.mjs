@@ -1304,7 +1304,10 @@ test('Slack binding and proposal confirmation recheck the current workspace and 
 test('pilot review survives the Slack proof and backend adapter without sending the private operator scope',
   () => rehearseProposal(eventRequest(), { ...pilot, workspaceId: TEAM }));
 
-async function rehearseProposal(draft, proposalReviewPilot) {
+test('a lost event receipt after commit can only be reconciled by the same author and ID',
+  () => rehearseProposal(eventRequest(), { ...pilot, workspaceId: TEAM }, true));
+
+async function rehearseProposal(draft, proposalReviewPilot, loseResponse = false) {
   const other = 'C_OTHER';
   const config = {
     ...baseConfig,
@@ -1337,9 +1340,11 @@ async function rehearseProposal(draft, proposalReviewPilot) {
       if (body.proof?.assertion !== 'fixture-proof-' + relays.length) return denied();
       if (path === '/api/identity/resolve') {
         const linked = local && status === 'resolved';
+        const id = relays.at(-1).platform_user_id === CONTRIBUTOR.slackUserId
+          ? CONTRIBUTOR.contactId : '22222222-2222-4222-8222-222222222222';
         return Response.json({
           ok: true, status: local ? status : 'identity_not_linked',
-          contact_id: linked ? CONTRIBUTOR.contactId : null, is_active_contributor: linked, is_director: false,
+          contact_id: linked ? id : null, is_active_contributor: linked, is_director: false,
         });
       }
       if (path === '/api/agent/operations' && body.operation !== 'list_vote_types') writes.push(body);
@@ -1357,6 +1362,7 @@ async function rehearseProposal(draft, proposalReviewPilot) {
       }
       if (path === '/api/agent/events-review' && proposalReviewPilot && status === 'resolved') {
         reviews.push({ body, init });
+        if (relays.at(-1).platform_user_id !== CONTRIBUTOR.slackUserId) return denied();
         const { action, input } = body;
         const output = { ok: true, proposalId: input.id, roundId, version: 1, approved: false,
           reviewRoute: 'fast_review', authorizesSpending: false };
@@ -1365,6 +1371,7 @@ async function rehearseProposal(draft, proposalReviewPilot) {
         if (action === 'submit' && input.confirmationId === confirmationId) {
           writes.push(body);
           await world.submitProposal({ ...input, proposerContactId: CONTRIBUTOR.contactId });
+          if (loseResponse) throw new Error('synthetic timeout after commit');
         }
         if (!world.proposals.has(input.id)) return denied();
         return Response.json({ ...output, status: 'pending', receiptId });
@@ -1390,9 +1397,9 @@ async function rehearseProposal(draft, proposalReviewPilot) {
       proposalReviewPilot, now: () => new Date('2026-09-25T10:30:00Z') }),
   ].map(registration => runtime.wrapRegistration(registration));
 
-  async function call(name, args = {}, channel = PROPOSAL_CHANNEL) {
+  async function call(name, args = {}, channel = PROPOSAL_CHANNEL, sender = CONTRIBUTOR.slackUserId) {
     const ctx = {
-      messageChannel: 'slack', nativeChannelId: channel, requesterSenderId: CONTRIBUTOR.slackUserId,
+      messageChannel: 'slack', nativeChannelId: channel, requesterSenderId: sender,
       sessionId: 'fixture-' + channel, runId: 'run-' + relays.length, assertInvocationCurrent() {},
     };
     const tool = registrations.flatMap(registration => registration.create(ctx)).find(item => item.name === name);
@@ -1400,7 +1407,7 @@ async function rehearseProposal(draft, proposalReviewPilot) {
     const result = await tool.execute('call-' + before, args);
     assert.equal(relays.length, before + 1);
     assert.equal(relays.at(-1).workspace_id, channel === other ? 'TOTHER' : TEAM);
-    assert.equal(relays.at(-1).platform_user_id, CONTRIBUTOR.slackUserId);
+    assert.equal(relays.at(-1).platform_user_id, sender);
     assert.equal(runtime.proofProvider(ctx).ok, false);
     for (const hidden of [CONTRIBUTOR.contactId, code, 'fixture-proof-', backendEnv[CREDENTIAL_ENV], confirmationId, receiptId, roundId]) {
       assert.equal(JSON.stringify(result).includes(hidden), false);
@@ -1443,13 +1450,15 @@ async function rehearseProposal(draft, proposalReviewPilot) {
   const fresh = await call(submit, draft);
   assert.equal(fresh.status, 'prepared');
   const submitted = await call(submit, { ...confirm, confirmationToken: fresh.confirmationToken });
-  assert.equal(submitted.recorded, true);
+  assert.equal(submitted.recorded, loseResponse ? null : true);
+  if (loseResponse) assert.equal(submitted.error, 'proposal_receipt_unverified');
   assert.equal(submitted.authorizesSpending, false);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].input.proposerContactId, undefined);
   assert.equal(world.proposals.get(submitted.proposalId).proposerContactId, CONTRIBUTOR.contactId);
   if (proposalReviewPilot) {
-    assert.equal(submitted.reviewRoute, 'fast_review');
+    assert.equal(submitted.reviewRoute, loseResponse ? undefined : 'fast_review');
+    assert.equal(submitted.proposalId, fresh.proposalId);
     assert.equal(submitted.approved, false);
     assert.equal(writes[0].input.reviewScope, undefined);
     assert.equal(writes[0].input.requestedMinor, 0);
@@ -1473,5 +1482,15 @@ async function rehearseProposal(draft, proposalReviewPilot) {
     assert.equal((await call(submit, lookup)).error, 'identity_link_required');
     assert.equal(reviews.length, 4);
     assert.equal(writes.length, 1);
+    status = 'resolved';
+    const otherAuthor = await call(submit, lookup, PROPOSAL_CHANNEL, 'U0DIFFERENT');
+    assert.equal(otherAuthor.error, 'proposal_receipt_unverified');
+    assert.equal(otherAuthor.status, undefined);
+    assert.equal(otherAuthor.reviewRoute, undefined);
+    const unseen = await call(submit, { ...lookup, proposalId: 'bbbbbbbb-2222-4222-8222-222222222222' });
+    assert.equal(unseen.error, 'proposal_receipt_unverified');
+    assert.equal(unseen.recorded, null);
+    assert.equal(unseen.status, undefined);
+    assert.equal(world.proposals.size, 1);
   }
 }
