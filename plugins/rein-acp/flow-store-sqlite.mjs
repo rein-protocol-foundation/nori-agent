@@ -1,3 +1,5 @@
+import { lstatSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -135,4 +137,51 @@ export function createSqliteFlowStore({ stateDir, openSqliteWorkerStore, backend
       await store?.close();
     },
   };
+}
+
+// Existing plugin storage only. Do not use connect/execute here: those may initialize,
+// import or prune. Never project a goal, title, terminal reply or other attempt.
+export function readSettledExecution(stateDir, { flowId, runId, owner, senderId, agentId, accountId, channelId, thread, now }) {
+  const directory = join(stateDir, 'rein-acp');
+  const path = join(directory, 'continuation.sqlite');
+  const parent = lstatSync(directory), file = lstatSync(path);
+  if (!parent.isDirectory() || !file.isFile() || file.nlink !== 1 ||
+      [parent, file].some(stat => stat.uid !== process.geteuid() || (stat.mode & 0o077))) return;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    // Native RunControl uses the accepted run ID as task ID. Require the same
+    // terminal observation on the managed attempt and on its owner-bound receipt.
+    const rows = db.prepare(`SELECT s.status, json_extract(s.terminal_json,'$.terminalOutcome') AS outcome
+      FROM flows f JOIN spawns s ON s.owner_key=f.owner_key,
+        json_each(f.state_json,'$.attempts') a
+      WHERE f.flow_id=? AND f.controller_id=? AND f.owner_key=? AND f.origin='plugin'
+        AND (SELECT value FROM meta WHERE key='schema_version')='1'
+        AND f.expires_at>? AND f.ended_at<=? AND f.ended_at>=f.created_at AND f.status IN ('succeeded','failed','cancelled')
+        AND json_extract(f.state_json,'$.version')=1
+        AND json_extract(f.state_json,'$.source.sessionKey')=f.owner_key
+        AND json_extract(f.state_json,'$.source.senderId')=?
+        AND json_extract(f.state_json,'$.source.agentId')=s.owner_agent_id
+        AND json_extract(f.state_json,'$.source.accountId')=?
+        AND json_extract(f.state_json,'$.source.chatId')=?
+        AND json_extract(f.state_json,'$.source.channel')='slack'
+        AND json_extract(f.state_json,'$.source.trigger')='user'
+        AND json_extract(f.requester_origin_json,'$.channel')='slack'
+        AND json_extract(f.requester_origin_json,'$.accountId')=?
+        AND lower(json_extract(f.requester_origin_json,'$.to'))=?
+        AND json_extract(f.requester_origin_json,'$.threadId')=?
+        AND s.run_id=? AND s.owner_agent_id=? AND s.ended_at<=?
+        AND length(s.child_session_key)>0 AND s.ended_at>0 AND s.terminal_json IS NOT NULL
+        AND (json_extract(s.terminal_json,'$.terminalOutcome') IS NULL OR
+             (s.status='succeeded' AND json_extract(s.terminal_json,'$.terminalOutcome')='blocked'))
+        AND s.runtime IN ('acp','subagent') AND s.runtime=json_extract(f.state_json,'$.runtime')
+        AND s.status IN ('succeeded','failed','cancelled','timed_out')
+        AND json_extract(a.value,'$.taskId')=s.run_id AND json_extract(a.value,'$.runId')=s.run_id
+        AND json_extract(a.value,'$.scopeRevision')=json_extract(f.state_json,'$.scopeRevision')
+        AND json_extract(a.value,'$.nativeStatus')=s.status
+        AND json_extract(a.value,'$.childSessionKey')=s.child_session_key
+        AND json_extract(a.value,'$.terminalOutcome') IS json_extract(s.terminal_json,'$.terminalOutcome')
+      LIMIT 2`).all(flowId, FLOW_CONTROLLER, owner, now, now, senderId, accountId, channelId,
+        accountId.toLowerCase(), 'channel:' + channelId.toLowerCase(), thread, runId, agentId, now);
+    if (rows.length === 1) return rows[0].outcome === 'blocked' ? 'blocked' : rows[0].status;
+  } finally { db.close(); }
 }

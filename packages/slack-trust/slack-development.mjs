@@ -44,7 +44,14 @@ export function createPrivateScheduleAuthorizer(options) {
   return membershipAuthorizer(options, false, ctx => scheduleChannelFor(options.config.developmentChannels, ctx));
 }
 
-function membershipAuthorizer({ env = process.env, fetchImpl = globalThis.fetch }, allowPublic, selectChannel) {
+/** Check a complete, explicitly approved private audience, including the authenticated bot. */
+export function createPrivateAudienceAuthorizer(options, audience) {
+  if (!Array.isArray(audience) || audience.length < 2 || audience.length > 64 ||
+      !audience.every(nativeId) || new Set(audience).size !== audience.length) return async () => false;
+  return membershipAuthorizer(options, false, ctx => scheduleChannelFor(options.config.developmentChannels, ctx), [...audience]);
+}
+
+function membershipAuthorizer({ env = process.env, fetchImpl = globalThis.fetch }, allowPublic, selectChannel, audience) {
   return async ctx => {
     const selected = selectChannel(ctx);
     if (!selected) return false;
@@ -76,6 +83,17 @@ function membershipAuthorizer({ env = process.env, fetchImpl = globalThis.fetch 
           (channel.is_private !== true && !(allowPublic && channel.is_private === false && channel.is_channel === true)) || channel.is_member !== true || channel.is_archived !== false ||
           channel.is_im !== false || channel.is_mpim !== false || channel.is_shared === true ||
           channel.is_ext_shared === true || channel.is_org_shared === true || channel.is_pending_ext_shared === true) return false;
+      if (audience) {
+        if (!audience.includes(ctx.senderId) || !audience.includes(auth.user_id) ||
+            auth.user_id === ctx.senderId || channel.is_shared !== false || channel.is_ext_shared !== false ||
+            channel.is_org_shared !== false || channel.is_pending_ext_shared !== false) return false;
+        const result = await api('conversations.members', { channel: selected.channelId, limit: '200' });
+        const members = result.members;
+        return result.response_metadata?.next_cursor === '' && Array.isArray(members) &&
+          (channel.num_members === undefined || channel.num_members === members.length) &&
+          members.length === audience.length && new Set(members).size === members.length &&
+          members.every(id => nativeId(id) && audience.includes(id));
+      }
       let cursor = '', member = false;
       const seen = new Set();
       for (let page = 0; page < 10; page++) {

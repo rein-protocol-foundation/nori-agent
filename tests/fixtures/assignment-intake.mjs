@@ -51,6 +51,7 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
         (k !== 'publishable' || !f.vetoPublication) ? 0.99 : 0.01 }])) } };
   } };
   async function fetchImpl(url, options) {
+    if (url.startsWith('https://slack.com/api/')) return f.slack(url.split('/').at(-1));
     f.requests.push({ url, method: options.method, body: options.body });
     if (url.startsWith('https://api.github.com/') && options.method !== 'GET') f.githubWrites.push(url);
     assert.equal(options.redirect, 'error');
@@ -87,7 +88,7 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
         if (f.commentLost) throw Error('lost response');
         return response({ commentCreate: { success: true, comment: { id } } });
       }
-      if (op === 'AssignmentIssue') {
+      if (op === 'AssignmentIssue' || op === 'AssignmentExecution') {
         f.onRead?.();
         const issue = structuredClone(f.issues.find(i => i.id === variables.id));
         if (f.delay-- > 0) issue.attachments.nodes = [];
@@ -114,6 +115,10 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     host.plugins.entries['rein-acp'].config = structuredClone(settings);
     f.detail = f.listed = { user: { type: 'User', id: Number(authorId), login: 'synthetic' },
       performed_via_github_app: { id: 1658531, slug: 'linear-code' } };
+  };
+  f.setGrants = grants => {
+    settings.assignmentIntake.executionGrants = grants;
+    host.plugins.entries['rein-acp'].config = structuredClone(settings);
   };
   f.enableProgress = () => {
     f.progress = true;

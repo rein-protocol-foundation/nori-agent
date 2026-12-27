@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex. [Authorized execution lookup](acceptance-evidence.md#authorized-slack-execution-lookup) passed synthetic checks. Ordinary Slack acceptance remains open. / 已合成验证跨线程授权查询，普通用户真实验收仍开放。
+
 Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
 
 SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex. [Thread binding and attachment checks](acceptance-evidence.md#slack-thread-attachment-receipt) added. Live acceptance remains open. / 新增线程绑定和附件检查，线上验收仍开放。

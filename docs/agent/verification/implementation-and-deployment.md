@@ -1,5 +1,15 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex · [Synthetic only](acceptance-evidence.md#authorized-slack-execution-lookup).
+Node 24.16.0 with workspace dependency links and cached OpenClaw 2026.11.13. Set `REIN_TEST_SQLITE_SDK`
+to the file URL of its `dist/plugin-sdk/sqlite-runtime.js`. In Bash or zsh run
+`node --test --test-concurrency=3 --test-timeout=20000 tests/{assignment-*,self-status,partnership-workflow,agent-profiles,trusted-slack-guidance,ci-scope,slack-task-loop,slack-trust,flow-store-sqlite,run-control-native,rein-acp-flow-store-selection,foundation-backend,backend-*,router-development,router-foundation-admin,sa-ops-cron-ingress,task-links,task-continuation,task-continuation-native,task-continuation-sqlite,continuation-adapters}.test.mjs`.
+839 passed, 26 backend-specific skips, zero failures. Initial assertions missed the tool's ok flag and
+matched the word thread in a fixed instruction. Corrected both. Linked missing Markdown and Lobster
+dependencies before rerunning. Scaffold and whitespace checks passed. Pinned native checks remain in CI.
+No activation or live verification. Remove executionGrants to revoke access. Keep registration and
+continuation stores unchanged. Real evidence still required.
+
 Refs #154 · AC05–07 · 2026-12-26 PST · Codex · [Partial](acceptance-evidence.md#events-pilot-policy).
 Node 26.13.1 passed 212 synthetic tests with `node --test --test-timeout=15000 tests/{events-pilot,governance,governance-read-tools,governance-write-tools,governance-rehearsal,p0-rehearsal,request-context,vote-tally,ci-scope,foundation-backend,backend-adapter,backend-boundary}.test.mjs` (Bash or zsh), plus scaffold and diff checks. Used local TypeBox 1.3.30 and workspace links. The first context regression sent a vote argument to the result tool. Split the invalid-argument check from the valid context probe. Poll and vote reply guards could not import the absent OpenClaw SDK locally and await CI. No live action. Revert the patch to remove the checker and extra-argument guard. Verify backend snapshots, deadlines and private delivery before any authorized pilot.
 After merging d6433fe8, the cached OpenClaw 2026.11.13 package enabled both reply suites.

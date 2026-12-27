@@ -66,20 +66,32 @@ export function createFoundationAdminAuthorizer({ config, env = process.env, tra
 }
 
 /** Select backend credentials using the host's agent/account tuple in a shared Gateway. */
-export function createProfileAdminAuthorizer({ operationsConfig, env = process.env, transportForProfile, workspaceId, normalize }: Scope & {
+type ProfileOptions = Scope & {
   operationsConfig?: any;
   env?: Record<string, string | undefined>;
   transportForProfile?: (agentId: string) => BackendTransport | undefined;
-}) {
+};
+
+export function createProfileAdminAuthorizer(options: ProfileOptions) {
+  return profileAuthorizer(options, member => member.is_administrator === true);
+}
+
+/** Check the exact operator-approved contact. A role alone never satisfies this grant. */
+export function createProfileContactAuthorizer(options: ProfileOptions, contactId: string) {
+  return profileAuthorizer(options, member => member.contact_id === contactId);
+}
+
+function profileAuthorizer({ operationsConfig, env = process.env, transportForProfile, workspaceId, normalize }: ProfileOptions,
+  accepts: (member: Record<string, unknown>) => boolean) {
   if (operationsConfig?.agentProfiles === undefined) {
     return createFoundationAdminAuthorizer({ workspaceId, normalize, config: operationsConfig?.foundationDb, env,
-      transport: transportForProfile?.('main') });
+      transport: transportForProfile?.('main') }, accepts);
   }
   const profiles = Object.entries(operationsConfig.agentProfiles ?? {}).map(([agentId, raw]) => {
     const profile = raw as any;
     return { agentId, platform: profile?.platform, accountId: profile?.accountId,
       check: createFoundationAdminAuthorizer({ workspaceId, normalize, config: profile?.foundationDb, env, communityOnly: profile?.capabilities === 'community',
-        transport: transportForProfile?.(agentId) }) };
+        transport: transportForProfile?.(agentId) }, accepts) };
   });
   return async (ctx: any): Promise<boolean> => {
     const profile = profiles.find(profile => profile.agentId === ctx?.agentId &&
