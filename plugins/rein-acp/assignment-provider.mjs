@@ -105,6 +105,22 @@ export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
       issue.comments.pageInfo.hasNextPage === false && Array.isArray(issue.comments.nodes));
     return issue;
   }
+  // Read only the approved pair. No project inventory, comment history or description.
+  async function verifyExecutionPair({ issueId, identifier, githubIssue }) {
+    const { issue } = await linear(`query AssignmentExecution($id:String!) { issue(id:$id) {
+      id identifier url createdAt creator { id } team { id key } project { id }
+      attachments(first:100) { nodes { url } pageInfo { hasNextPage } }
+    } }`, { id: issueId });
+    requireEvidence(scoped(issue).id === issueId && issue.identifier === identifier &&
+      issue.creator?.id === policy.linearActorId && issue.attachments.pageInfo.hasNextPage === false);
+    const prefix = 'https://github.com/' + repository + '/issues/';
+    const links = issue.attachments.nodes.filter(a => a.url.startsWith(prefix));
+    requireEvidence(links.length === 1 && links[0].url === prefix + githubIssue);
+    const peer = await request(repo + '/issues/' + githubIssue);
+    requireEvidence(!peer.pull_request && peer.repository_url === repo && peer.number === githubIssue &&
+      peer.html_url === links[0].url && verifiedAuthor(peer, policy) &&
+      Date.parse(peer.created_at) >= Math.floor(Date.parse(issue.createdAt) / 1000) * 1000);
+  }
   async function append(input) {
     const { commentCreate } = await linear(`mutation AssignmentProgress($input:CommentCreateInput!) {
       commentCreate(input:$input) { success comment { id } }
@@ -167,5 +183,5 @@ export function assignmentProvider(policy, { env, fetchImpl, signal, check }) {
     }
     return null;
   }
-  return { authorize, append, inventory, read, discover, create, mirror, repositoryId: policy.repositoryId };
+  return { authorize, verifyExecutionPair, append, inventory, read, discover, create, mirror, repositoryId: policy.repositoryId };
 }

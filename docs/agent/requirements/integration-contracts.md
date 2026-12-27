@@ -279,12 +279,60 @@ undeclared arguments before backend access. Passing an offline plan, a claimed f
 successful report cannot silently fall through to an ordinary operation. Calls with only ordinary
 arguments still use the stored rules. There is no trusted pilot selector on this path.
 
-| Boundary | What Nori checks | Still required before use |
-| --- | --- | --- |
-| Scope and time | The checker rejects other scopes, a missing anchor, off-cycle openings, incorrect cutoff or duration, and submissions after cutoff or after candidate freeze. An exact cutoff match is flagged for review. | Bind one authorized future round and its calendar to the backend. Enforce the submission upper bound. The existing `submittedSince` is a lower bound. Opening now with a future deadline cannot prove the approved schedule. |
-| Eligibility and pool | Reject missing or late freezes, empty pools, the wrong cap or excess candidates. The regular tools require a current director and Board channel and reject caller-supplied caps and candidates. | Freeze eligible directors and candidate versions before opening. Bind both snapshots to the round, derive the cap from the roster and check membership as well as current authority at every write. Counts and creation-time locks cannot prove this. |
-| Ballots and result | Check the single-approval, abstention and no-winner rules. The existing vote path rejects late votes, unknown candidates and approvals over the stored limit. The tally returns a null winner on a tie or no approvals. | Bind the one-approval limit and pilot rule to the stored round. Keep the database clock authoritative. An unscoped finalization cannot establish pilot status or release approval. |
-| Privacy | Reject plans allowing shared ballots or receipts, early results, wider aggregates or unapproved release. The regular result tool withholds counts before close. | Enforce private input and receipts, restrict identifiable ballot reads including `list_ballots`, verify the actual audience for Board aggregates and check approval for the exact result before any wider release. A Board channel or a declared access policy alone is insufficient. |
+### Private Events ingress remains blocked
+
+[Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74)
+shipped a separate, disabled [private endpoint](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/blob/9f270db90e6f77de7345b1d6848f7cea5a1255e6/docs/events-vote.md).
+It enforces cadence, intake cutoff, a pre-open electorate and candidate snapshot, the dynamic cap,
+current eligibility, one approval or abstention, the closing clock, ties and approved release.
+Its ballots are outside the ordinary poll tables. No pilot, anchor or recipient is configured by this change.
+
+**Do not submit votes in Nori DMs.** A private conversation can enter ordinary processing.
+[Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) authenticates a WebSocket.
+The event can contain the full message text, but cannot supply Slack's [original signed HTTP
+bytes and headers](https://docs.slack.dev/authentication/verifying-requests-from-slack/).
+An envelope ID, relay assertion, text called `rawBody`, or reconstructed JSON cannot substitute.
+Never sign events locally. Switching to HTTP alone would still leave the following gap.
+
+The [pinned Slack receiver](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/extensions/slack/src/monitor/ingress.ts#L441-L467)
+admits the parsed event, with optional retry information. The
+[queue serializer](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/extensions/slack/src/monitor/ingress.ts#L237-L273)
+stores that body before acknowledgement and normal dispatch.
+[`before_channel_ingress`](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/src/plugins/hook-message.types.ts#L6-L16)
+can replace an event but exposes neither the signed request nor a terminal consume result.
+`inbound_claim`, `before_dispatch`, reply guards and model hooks cannot undo durable admission.
+No public hook here guarantees exclusion from diagnostics, history, memory and ordinary routing.
+The [native probe](../../../tests/fixtures/slack-events-ingress-native.ts) checks this boundary
+with an invented marker in a disposable queue.
+
+**Prerequisites for any later adapter**
+
+1. Require a supported transport-owned, exclusive interception point before logging, storage,
+   replay, message observers, tools or models. It must verify Slack's original timestamp, signature
+   and exact HTTP bytes, preserve them unchanged, and consume matching messages even on refusal,
+   timeout or exception. Cover edits, threads and later history retrieval. No parallel listener,
+   Socket conversion, re-signing, catch-all DM relay or ordinary poll fallback.
+2. Bind a separately authorized round, account, workspace and dedicated `events.vote` caller.
+   Accept only fresh top-level human IM commands for that round. Verify the bot's workspace,
+   the original open IM and peer, and complete two-party membership immediately before the request
+   and again before private return. Missing, ambiguous, shared, paginated or changed evidence
+   stops the action. Never open a conversation or use a user ID, channel alias or alternate target.
+3. Send only to the configured canonical HTTPS origin at `/api/agent/events-vote`, without redirects.
+   Require exact action-specific projections. Approval and abstention share the same
+   `{"recorded":true}` receipt. Candidates expose frozen titles and versions with limit one.
+   Only current directors after close can get counts, abstentions and decision. Release requires
+   independent approval and exposes only the decision. No error body, raw JSON, message or choice
+   may enter logs or ordinary replies. Render untrusted titles as inert text without mentions.
+4. Require durable single-use admission and delivery evidence across duplicates, concurrency
+   and restart without retaining ballot content. On uncertainty stop silently. Never fall back,
+   replay or resend. Prove isolation, verified return audience and private delivery before enablement.
+
+**当前不可用。** Foundation 已发布独立的试点接口，默认关闭。现有 Socket Mode 私信可能包含完整
+正文，但没有逐请求 HTTP 原文和签名。固定版原生插件在分发前持久化正文，入队前钩子不能独占消费
+原始签名请求。不要在普通私信里投票。仅切换传输方式也不能保证隔离。后续须由上游在记录、重放、
+路由、模型与记忆之前提供可独占处理的公开接口，验证真实签名。请求及回执前均须核实原工作区、
+本人和机器人已有的双人私信，按操作严格限制响应，拒绝、异常、重复或送达不明时静默停止。
+合成检查不代表已接入、已获开票授权或已完成真实受众验收。
 
 ## Activity reminder pilot
 

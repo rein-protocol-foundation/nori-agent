@@ -1,6 +1,8 @@
 # Nori-Agent implementation roadmap
 
-Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. Backend enforcement and release remain pending. / 下一轮 Events 方案检查已通过本地验证，后端执行与放行仍待核实。
+Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex. [Authorized execution lookup](acceptance-evidence.md#authorized-slack-execution-lookup) passed synthetic checks. Ordinary Slack acceptance remains open. / 已合成验证跨线程授权查询，普通用户真实验收仍开放。
+
+Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. [Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74) shipped disabled. [Private ingress](../requirements/integration-contracts.md#private-events-ingress-remains-blocked) and live acceptance remain blocked. / 后端已上线，试点关闭。私信缺原始签名和入队前隔离，真实验收未通过。
 
 v2 / #196 · 2026-12-26 PST · Codex. Scenarios 5–6 remain open. [Native text spending limits](acceptance-evidence.md#slack-text-window) passed synthetic tests. End-to-end cost controls and multilingual Slack evidence pending. / 场景 5–6 仍开放。原生文字调用限额通过合成测试，待补全链费用控制和多语言实测。
 
@@ -34,6 +36,9 @@ SA-M0-05/06/07 · SA-OPS-01 / #56 · December 25, 2026 (PST) · Codex. Partial. 
 SA-S07 / #221 · December 25, 2026 (PST) · Codex. Scoped media admission, late Cron results and model budgets passed [offline regression tests](../../../tests/scoped-router.test.mjs). Keep open for native memory maintenance, permitted media and provider evidence alongside #55, #56 and #67.
 
 SA-ROUTE-01/02 · SA-COST-01 / #67 · December 25, 2026 (PST) · Codex. Flash-only Community and Slack manual selection passed offline checks. Keep open for current channel and independent quota evidence. / Community 仅用 Flash、Slack 手选通过离线验证。仍缺当前渠道及分层额度证据。
+
+NORI-BRANDING / Refs #174 · 2026-12-26 PST · Codex. [Partnership notices](../reference/partnership-workflow.md) passed synthetic checks. Native Slack branding and live recipient evidence remain open.
+合作邮件审批通知已通过合成检查。原生 Slack 拒绝提示与真实收件端验收仍待完成。
 
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. [Project-owned notices](../reference/nori-branding.md) updated. Native Slack refusal and direct task failure copy remain upstream. Real-channel acceptance pending. / 项目自有通知文案已更新，上游直发及真实频道验收仍未完成。
 

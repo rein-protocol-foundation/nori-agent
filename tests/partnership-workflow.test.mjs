@@ -67,7 +67,10 @@ test('real native approval preserves exact material, requires designated approve
   assert.ok(f.previews[0].text.includes(draft.approveCommand));
   assert.ok(f.previews[0].text.includes(`Test recipient: ${draft.material.to}`));
   assert.equal(draft.material.text, args.text + unsubscribeFooter); assert.match(draft.digest, /^[a-f0-9]{64}$/);
-  assert.equal((await f.command(draft.approveCommand, { senderId: 'UBOB0001' })).error, 'partnership_unavailable');
+  const denied = await f.report(draft.approveCommand, { senderId: 'UBOB0001' });
+  assert.deepEqual(denied.details, { status: 'unavailable', error: 'partnership_unavailable' });
+  assert.match(denied.text, /^Nori .*access.*original thread/);
+  for (const value of [draft.taskId, draft.digest, args.to]) assert.ok(!denied.text.includes(value));
   const accepted = await f.command(draft.approveCommand);
   assert.equal(accepted.status, 'accepted'); assert.equal(accepted.receipt.deliveryVerified, false);
   assert.deepEqual(f.posts[0].material, draft.material); assert.match(f.posts[0].key, /^partnership\//);
@@ -75,6 +78,21 @@ test('real native approval preserves exact material, requires designated approve
   const reconciled = await f.command(`/partnership reconcile ${draft.taskId}`);
   assert.equal(reconciled.receipt.deliveryVerified, true); assert.deepEqual(f.gets, ['receipt-1']); assert.equal(f.posts.length, 1);
   assert.equal((await stat(path.join(f.stateDir, `${draft.taskId}.json`))).mode & 0o777, 0o600);
+});
+
+test('Nori signs the preview without rewriting the draft or echoing it in a refusal', async t => {
+  const f = await fixture(t);
+  const subject = 'OpenClaw and Nori', text = 'OpenClaw is quoted here.\nSigned, Nori';
+  const draft = await f.prepare({ subject, text });
+  assert.equal(draft.material.subject, subject);
+  assert.equal(draft.material.text, text + unsubscribeFooter);
+  assert.match(f.previews[0].text, /^Nori · Partnership test draft — /);
+  assert.ok(f.previews[0].text.includes(`Subject: ${subject}\n\n${draft.material.text}\n`));
+  const refusal = await f.report(`/partnership reconcile ${draft.taskId}`);
+  assert.deepEqual(refusal.details, { status: 'unavailable', error: 'partnership_no_receipt' });
+  assert.match(refusal.text, /^Nori .*receipt.*Do not resend/);
+  for (const value of [subject, text, draft.taskId, args.to, 'partnership_']) assert.ok(!refusal.text.includes(value));
+  assert.equal(f.posts.length, 0); assert.equal(f.gets.length, 0);
 });
 
 test('restart recovers the identical native checkpoint and decision association', async t => {
@@ -331,6 +349,7 @@ for (const mode of ['commands', 'buttons']) {
       const report = await f.report(command);
       assert.deepEqual(tool.details, report.details);
       assert.deepEqual(JSON.parse(tool.content[0].text), JSON.parse(JSON.stringify(report.details)));
+      assert.match(report.text, /^Nori · Partnership test draft — /);
       assert.ok(report.text.includes(draft.material.text));
       if (offset < 0) {
         assert.deepEqual(tool.details, draft);
@@ -387,6 +406,8 @@ test('Slack button binding rejects wrong native authority, message, scope, names
     { interaction: { namespace: 'other', kind: 'button', messageTs: card.messageId, payload: `approve:${card.details.taskId}:${card.nonce}` } },
     { interaction: { namespace: 'rein-partnership', kind: 'button', messageTs: card.messageId, payload: `approve:${card.details.taskId}:${randomUUID()}` } }]) {
     const before = f.errors.length; await f.click(card, 'approve', changes); assert.equal(f.errors.length, before + 1);
+    assert.match(f.errors.at(-1).text, /^Nori 未能完成操作/);
+    for (const value of [card.nonce, card.details.taskId, args.to, args.text]) assert.ok(!f.errors.at(-1).text.includes(value));
   }
   f.setMember(false); await f.click(card); assert.match(f.errors.at(-1).text, /未通过审批权限检查/);
   assert.equal(f.posts.length, 0); assert.equal(f.updates.length, 0);
@@ -409,7 +430,7 @@ test('Slack publication failure and UI update failure never authorize a retry', 
   assert.equal(failed.posts.length, 0);
   const f = await buttonFixture(t); await f.prepare();
   await f.click(f.cards[0], 'approve', { respond: { editMessage: async () => { throw Error('transport'); }, reply: async value => f.errors.push(value) } });
-  assert.equal(f.posts.length, 1); assert.match(f.errors.at(-1).text, /操作已记录/);
+  assert.equal(f.posts.length, 1); assert.match(f.errors.at(-1).text, /^Nori · 操作已记录，卡片更新失败。当前状态：邮件服务已接受；发送回执：receipt-1/);
   await f.click(f.cards[0]); assert.equal(f.posts.length, 1);
 });
 
@@ -424,6 +445,9 @@ test('Slack control publisher uses native account/thread, custody hooks and an a
     source: { ...source, threadId: '1000.001' }, current: async () => checks++, assertInvocationCurrent: () => checks++ }), '2000.1');
   assert.equal(checks, 3); assert.equal(sent.threadId, '1000.001'); assert.equal(sent.to, 'channel:CTEST001');
   assert.equal(sent.accountId, 'default'); assert.equal(sent.payload.channelData.slack.blocks.at(-1).type, 'actions');
+  assert.match(sent.text, /^Nori · 合作邮件测试 · 等待审批/);
+  assert.equal(sent.text, sent.payload.text);
+  assert.equal(sent.text, sent.payload.channelData.slack.blocks[0].text.text);
 });
 
 const syntheticConfig = { approverId: 'UALICE01', syntheticDraftThreadId: '1800000000.000123' };
@@ -450,9 +474,15 @@ test('synthetic command is off by default and requires one recipient, a user and
     { isAuthorizedSender: false }, { channel: 'discord' }, { agentId: 'other' },
     { accountId: 'other' }, { to: 'channel:COTHER01' }])
     assert.equal((await f.command(testCommand, { ...syntheticContext, ...change })).status, 'unavailable');
-  assert.equal((await f.command(testCommand + ' other@example.invalid', syntheticContext)).status, 'unavailable');
+  const invalid = await f.report(testCommand + ' other@example.invalid', syntheticContext);
+  assert.deepEqual(invalid.details, { status: 'unavailable', error: 'partnership_command_invalid' });
+  assert.match(invalid.text, /^Nori .*command/);
+  assert.doesNotMatch(invalid.text, /other@example|partnership_/);
   f.setMember(false);
-  assert.equal((await f.command(testCommand, syntheticContext)).status, 'unavailable');
+  const denied = await f.report(testCommand, syntheticContext);
+  assert.deepEqual(denied.details, { status: 'unavailable', error: 'partnership_authority_unavailable' });
+  assert.match(denied.text, /^Nori .*permission.*thread/);
+  assert.doesNotMatch(denied.text, /partnership_|UALICE01|@example/);
   for (const run of [off, noButtons, f]) assert.deepEqual(await readdir(run.stateDir), []);
   assert.equal(f.cards.length, 0);
 });
@@ -464,6 +494,12 @@ test('synthetic command posts the exact fixed draft once across concurrent reque
   assert.equal(f.cards.length, 1);
   const card = f.cards[0], draft = card.details;
   assert.equal(card.threadId, syntheticContext.messageThreadId);
+  assert.match(card.text, /^Nori · 合作邮件测试 · 等待审批/);
+  assert.equal(card.text, card.blocks[0].text.text);
+  assert.equal(draft.material.subject, 'Nori email approval test');
+  assert.equal(draft.material.text, 'This is a synthetic test of the Slack email approval buttons. No reply or action is needed.' + unsubscribeFooter);
+  assert.deepEqual(card.blocks.at(-1).elements.map(b => [b.action_id, b.value]), ['approve', 'cancel'].map(action =>
+    [`openclaw:callback_button:${action}`, `rein-partnership:${action}:${draft.taskId}:${card.nonce}`]));
   assert.equal(draft.status, 'awaiting_approval');
   assert.equal(draft.material.to, args.to);
   for (const value of [base.from, args.to, draft.material.subject, draft.material.text, draft.approverId])
@@ -479,7 +515,7 @@ test('synthetic command posts the exact fixed draft once across concurrent reque
   await assert.rejects(f.prepare({ taskId: draft.taskId, expectedVersion: 1 }, { sessionKey: syntheticContext.sessionKey },
     { deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:CTEST001', threadId: card.threadId } }), /supersession_unavailable/);
   await f.click(card, 'cancel');
-  assert.match(f.updates.at(-1).text, /已取消/);
+  assert.match(f.updates.at(-1).text, /^Nori · 合作邮件测试 · 已取消/);
   await f.click(card);
   assert.deepEqual(f.posts, []);
   assert.equal((await f.command(testCommand, syntheticContext)).error, 'partnership_task_conflict');
@@ -505,7 +541,8 @@ test('synthetic approval and refresh recheck scope, preserve the receipt and nev
   await f.click(card, 'approve', { threadId: '1800000000.000124' });
   assert.equal(f.posts.length, 0);
   await f.click(card);
-  assert.match(f.updates.at(-1).text, /邮件服务已接受/);
+  assert.match(f.updates.at(-1).text, /^Nori · 合作邮件测试 · 邮件服务已接受/);
+  assert.match(f.updates.at(-1).blocks[1].text.text, /receipt-1.*尚未确认送达/s);
   assert.deepEqual(f.posts[0].material, draft.material);
   f.restart({ mail: { send: f.mail.send, async retrieve(id) {
     f.gets.push(id);
@@ -515,7 +552,8 @@ test('synthetic approval and refresh recheck scope, preserve the receipt and nev
   assert.equal((await f.command('/partnership reconcile ' + draft.taskId, syntheticContext)).status, 'unavailable');
   await f.click(card);
   await f.click(card, 'reconcile');
-  assert.match(f.updates.at(-1).text, /已确认送达/);
+  assert.match(f.updates.at(-1).text, /^Nori · 合作邮件测试 · 已确认送达/);
+  assert.match(f.updates.at(-1).blocks[1].text.text, /receipt-1.*不代表收件人已阅读/s);
   assert.deepEqual(f.gets, ['receipt-1']);
   assert.equal(f.posts.length, 1);
 });
@@ -523,9 +561,13 @@ test('synthetic approval and refresh recheck scope, preserve the receipt and nev
 test('missing synthetic card receipt blocks preparation without replaying the card', async t => {
   let attempts = 0;
   const f = await fixture(t, { config: syntheticConfig, publishControls: async () => { attempts++; } });
-  assert.equal((await f.command(testCommand, syntheticContext)).status, 'blocked');
+  const blocked = await f.report(testCommand, syntheticContext);
+  assert.equal(blocked.details.status, 'blocked');
+  assert.match(blocked.text, /^Nori .*已阻止发送/);
   f.restart();
-  assert.equal((await f.command(testCommand, syntheticContext)).error, 'partnership_task_conflict');
+  const duplicate = await f.report(testCommand, syntheticContext);
+  assert.deepEqual(duplicate.details, { status: 'unavailable', error: 'partnership_task_conflict' });
+  assert.match(duplicate.text, /^Nori .*saved status/);
   assert.equal(attempts, 1);
   assert.deepEqual(f.posts, []);
 });

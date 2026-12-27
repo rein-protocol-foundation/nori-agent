@@ -4,7 +4,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createPartnershipStore, taskIdValid } from './store.mjs';
 import { developmentChannelFor } from '@rein-protocol/slack-trust/slack-development';
-import { partnershipControls, partnershipNamespace } from './slack-controls.mjs';
+import { partnershipControls, partnershipNamespace, partnershipStatusLabel } from './slack-controls.mjs';
 
 const nativeId = value => typeof value === 'string' && /^[A-Z][A-Z0-9]{5,31}$/.test(value);
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
@@ -24,8 +24,30 @@ function syntheticTaskId(channel, threadId) {
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-4${id.slice(13, 16)}-8${id.slice(17, 20)}-${id.slice(20, 32)}`;
 }
 
+// Keep command errors structured for callers. Never echo the input or a provider exception.
+function commandRefusal(code) {
+  switch (code) {
+    case 'partnership_authority_unavailable':
+      return 'Nori could not verify your permission in this thread. Check the Slack account and the approved thread.';
+    case 'partnership_command_invalid':
+      return 'Nori could not read that command. Check the command and its arguments.';
+    case 'partnership_task_conflict':
+      return 'Nori already has a draft record for this thread. Check its saved status before taking any further action.';
+    case 'partnership_locked':
+      return 'Nori cannot access this draft while an operation is pending. Ask an administrator to check the saved status. Do not resend.';
+    case 'partnership_approver_changed':
+    case 'partnership_decision_stale':
+      return 'Nori cannot use this approval after a change. Check the latest draft and designated approver in the original thread.';
+    case 'partnership_no_receipt':
+    case 'partnership_provider_evidence_mismatch':
+      return 'Nori could not verify delivery. Ask an administrator to check the provider receipt. Do not resend.';
+    default:
+      return 'Nori could not confirm this request. Check your access and the saved draft status in the original thread before taking any further action.';
+  }
+}
+
 export function formatPartnershipReport(details) {
-  const lines = [`Partnership test draft — ${details.status}`, `Task: ${details.taskId} · version ${details.version}`];
+  const lines = [`Nori · Partnership test draft — ${details.status}`, `Task: ${details.taskId} · version ${details.version}`];
   if (details.material) lines.push(details.status === 'expired' ? 'Saved draft (approval expired):'
     : 'Proposed action: send this exact plain-text draft once to the designated test recipient.',
     `From: ${details.material.from}`, `Test recipient: ${details.material.to}`, `Subject: ${details.material.subject}`,
@@ -197,7 +219,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
       text: 'This is a synthetic test of the Slack email approval buttons. No reply or action is needed.',
     }, source, current, { syntheticDraft: true, assertInvocationCurrent: ctx.assertOwnerCurrent });
     return details.status === 'awaiting_approval' ? { suppressReply: true, details }
-      : { text: '测试草稿未能确认展示，已阻止发送。请核对保存状态。', details };
+      : { text: 'Nori 未能确认测试草稿已展示，已阻止发送。请核对保存状态。', details };
   }
   function requireSyntheticButton(record, source) {
     if (record.syntheticDraft && (!source.buttonMessageId || source.buttonMessageId !== record.controls?.messageId ||
@@ -293,14 +315,14 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
           : await decide([action, taskId, String(record.version), record.digest, record.checkpoint?.approvalId], source);
         // A UI update failure must never retry a decision or the provider POST.
         try { await ctx.respond.editMessage(partnershipControls(details, nonce)); }
-        catch { await ctx.respond.reply({ text: `操作已记录，卡片更新失败。当前状态：${details.status}${details.receipt ? `；发送回执：${details.receipt.id}` : ''}。重复点击不会重复发送。` }); }
+        catch { await ctx.respond.reply({ text: `Nori · 操作已记录，卡片更新失败。当前状态：${partnershipStatusLabel(details)}${details.receipt ? `；发送回执：${details.receipt.id}` : ''}。重复点击不会重复发送。` }); }
       } catch (error) {
         const code = /^partnership_[a-z_]+/.exec(error?.message ?? '')?.[0] ?? 'partnership_unavailable';
         const reason = code === 'partnership_authority_unavailable' ? '当前账号未通过审批权限检查。'
           : code === 'partnership_locked' ? '这份草稿正在处理，或上次处理被中断。请先核对已保存状态，不要重新创建或发送。'
             : code === 'partnership_provider_evidence_mismatch' || code === 'partnership_no_receipt' ? '暂时无法确认邮件送达，请管理员核对发送回执；此次没有重发。'
               : '此卡片不可用，或你不是这份草稿的指定审批人。请回到最新草稿所在的原始线程操作。';
-        await ctx.respond.reply({ text: `未执行操作：${reason}` });
+        await ctx.respond.reply({ text: `Nori 未能完成操作。${reason}` });
       }
       return { handled: true };
     },
@@ -384,7 +406,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
         return { text: formatPartnershipReport(details), details };
       } catch (error) {
         const code = /^partnership_[a-z_]+/.exec(error?.message ?? '')?.[0] ?? 'partnership_unavailable';
-        return { text: `${code}. Inspect saved status before any further action.`, details: { status: 'unavailable', error: code } };
+        return { text: commandRefusal(code), details: { status: 'unavailable', error: code } };
       }
     },
   };

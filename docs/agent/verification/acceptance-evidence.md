@@ -1,5 +1,22 @@
 # Acceptance evidence
 
+## Authorized Slack execution lookup
+
+Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex · Partial.
+[33 synthetic cases](../../../tests/assignment-execution.test.mjs) use an existing paired registration,
+a managed Flow, a native spawn receipt and a private [explicit grant](../reference/assignment-intake.md#execution-records-across-private-threads--私有频道跨线程执行记录).
+After restart, a second thread recovered the same Linear identifier, GitHub link and terminal run
+with paid decisions off. Both databases stayed byte-identical. Other senders, changed rooms, revoked
+identity or grants, stale events, conflicting selections, ambiguous mirrors, missing or expired records
+and changes during lookup failed closed. No real account, ticket or message was used.
+Still open: independently compare the original pair and settled run with a visible ordinary Slack reply
+from a new session, without supplying the run ID. Prior direct Gateway calls and original-thread receipts
+remain separate evidence.
+
+33 项合成用例覆盖重启、同人换线程、跨人跨频道、撤权、过期、冲突及中途变更。关闭付费决策后，
+同一用户可凭工单编号或链接查询获准执行，两份数据库内容不变。未使用真实账号、工单或消息。
+仍需获准用户在新会话不提供运行号，独立比对可见回复与原工单对、原生执行记录。
+
 ## Events pilot policy
 
 Refs #154 · AC05–07 · 2026-12-26 PST · Codex · Partial. The [decision](../requirements/decisions.md#next-events-pilot)
@@ -11,7 +28,19 @@ identity lookup, poll creation, ballot writes or finalization. Ordinary multi-ap
 round tests still pass. No real identities, ballots or schedules were used.
 
 仅下一轮 Events 试点已决。合成测试通过，普通多选轮次及新旧轮次隔离回归通过。
-检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
+检查器不能开票。仍需绑定获授权轮次并验证个人票保密和结果受众。
+
+2026-12-26 PST · Codex · Refs #154 · AC05–07 · Partial.
+[Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74)
+deployed at `9f270db`. An empty POST returned 403 with no body. The
+[private IM examples](../../../tests/events-private-im.test.mjs) specify the audience,
+projections and silence required on duplicate or failure. These are offline comparisons only.
+The ordinary Board tools rejected unlisted synthetic IMs twice without identity or ballot calls.
+The [transport gap](../requirements/integration-contracts.md#private-events-ingress-remains-blocked)
+prevents enabling private voting. No verified receipt delivery, isolation or live acceptance.
+
+后端已发布，空请求被拒绝。合成样例仅校验预期受众、字段和失败行为。普通董事工具重复拒绝未列入
+范围的私信，未查身份或选票。当前无法在持久化前独占原始签名请求，未接入、未投递、未实测。
 The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
 
 ## Slack text window
@@ -136,6 +165,10 @@ SA-ROUTE-01/02 · SA-COST-01 / #67 · 2026-12-25（PST）· Codex · 部分通�
 - Agent、平台、频道三层均拒绝越界首选和回退。合成并发中，一方回退时另一方手选失败，后续自动请求各自恢复首选。Slack 公开 SDK 临时会话库在路由器重建后保留手选，恢复 auto 后重新分类。合成复杂任务的选择不跨轮。未测试真实渠道命令。
 - 每滚动分钟每人 6 次、每会话 30 次，并发按人、会话、Community 分别为 2、4、8。每日 2,000 次模型请求含重试，16:00 PST（夏令时 17:00 PDT）换日。#376 按单次运行限制提示 token。请求数、token 和目录估价均不能证明实际费用。
 - #281 仅证实一次 Bailian 月额度耗尽及 12 月 11 日 08:00 PST 重置。Magpie 冷却另计。仍缺当前供应商每分钟及并发上限、账号额度数值、单位、共享范围和重置时间，以及每把独立 key 的 token、估算费用上限与窗口，不能合并推算。保留开放，待脱敏记录核实上述配置及当前渠道切换、恢复、耗尽和并发隔离。#412 等待自然报警。
+
+NORI-BRANDING / Refs #174 · 2026-12-26 PST · Codex · Partial. The [workflow tests](../../../tests/partnership-workflow.test.mjs) verify Nori in previews, status replies, refusals, card headings and failed edits. The #237 fixture still posts one card, suppresses the extra reply, cancels without sending and refreshes a receipt without another send. A draft quoting both product names retains its exact subject and body. Refusals retain structured error codes and omit private draft details. Native Slack access denials and direct task notices still need separate verification with fresh, authorized recipient evidence.
+
+合作审批的预览、状态、拒绝、卡片和更新失败提示均标明 Nori。#237 合成流程只出一张卡，无额外回复，取消不发送，刷新不重发。含两种产品名的草稿主题和正文保持原样。拒绝回复保留结构化错误码，不展示草稿细节。原生 Slack 准入拒绝与任务直发仍缺获授权的新样本，需在收件端核对显示名、正文、来源及次数。#237 本人点击另验。
 
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. 186 synthetic tests passed on Node 24.16.0 with offline npm OpenClaw 2026.11.13. The registered task and Director dispatch hooks each returned one Nori refusal to an in-memory dispatcher without a token. Tests cover revoked membership, admission limits, wake and resend notices, interrupted reports, bilingual compaction refusals, quotations, recovery details and delivery fields. The local Gateway did not load the synthetic Slack channel. No live sends. Keep open for [native copy and recipient evidence](../reference/nori-branding.md).
 
