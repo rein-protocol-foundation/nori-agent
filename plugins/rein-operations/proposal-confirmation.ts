@@ -53,6 +53,8 @@ export const CONFIRMATION_TOKEN_PREFIX = 'rein_proposal_confirm';
 export const CONFIRMATION_TTL_MS = 15 * 60 * 1000;
 
 export interface ConfirmationPayload {
+  /** Private scope prevents a pilot confirmation crossing windows or being reused in legacy intake. */
+  reviewScope?: string;
   proposerContactId: string;
   title: string;
   summary: string | null;
@@ -124,6 +126,7 @@ export const MAX_CONFIRMATION_DOCUMENT_BYTES = maxDocumentBytesForToken(MAX_CONF
 const canonicalDocument = (payload: ConfirmationPayload): string =>
   JSON.stringify({
     v: DOCUMENT_VERSION,
+    ...(payload.reviewScope === undefined ? {} : { reviewScope: payload.reviewScope }),
     proposerContactId: payload.proposerContactId,
     title: payload.title,
     summary: payload.summary,
@@ -241,7 +244,9 @@ const asConfirmationPayload = (parsed: unknown): ConfirmationPayload | null => {
     doc.currency === null || typeof doc.currency === 'string' ? (doc.currency as string | null) : undefined;
   if (!proposerContactId || !title || !voteType) return null;
   if (summary === undefined || requestedMinor === undefined || currency === undefined) return null;
-  return { proposerContactId, title, summary, voteType, requestedMinor, currency };
+  if (doc.reviewScope !== undefined && typeof doc.reviewScope !== 'string') return null;
+  return { proposerContactId, title, summary, voteType, requestedMinor, currency,
+    ...(typeof doc.reviewScope === 'string' ? { reviewScope: doc.reviewScope } : {}) };
 };
 
 /**

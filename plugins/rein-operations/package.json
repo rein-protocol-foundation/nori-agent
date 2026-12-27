@@ -28,6 +28,7 @@
     "vote-reply-guard.ts",
     "tool-search-dispatch.ts",
     "proposal-confirmation.ts",
+    "proposal-review.ts",
     "proposal-revision-rules.ts",
     "proposal-feedback-tools.ts",
     "openclaw.plugin.json",

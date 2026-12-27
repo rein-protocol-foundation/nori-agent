@@ -1533,7 +1533,7 @@ the current Agent. Local boundary tests do not establish live provider acceptanc
 | --- | --- | --- | --- |
 | AC01 | [#153 isolated identity and route checks](#slack-identity-and-proposal-decisions). Historical proposal/core checks cover refusal of unidentified senders. Current identity uses authenticated backend operations and canonical verified bindings; relevant local coverage is in `backend-runtime.test.mjs`, `backend-adapter.test.mjs` and `identity-tools.test.mjs`. Profile-email resolution has been removed. | The historical case 1 was skipped, not passed; updating configuration does not change that verdict | Isolated end-to-end evidence for unbound, bound, revoked and expired identities, current role checks and cross-workspace refusal, against the approved backend and transport. |
 | AC02 | `proposals.test.mjs` checks fields, versions and reconfirmation; `proposal-tool-bridge.test.mjs` exercises guarded create/revise/confirm/submit calls. | Local tool tested | Real chat conversation that gathers fields across messages and returns the confirmed summary. |
-| AC03 | #155 · `proposals.test.mjs` and `proposal-store.test.mjs` cover explicit authorization, effective time, attendance limits, exception lists and retries after restart. / 合成测试覆盖零预算授权、生效时间、人数上限、例外清单及重启后重试。 | Core tested | Approved policy scope, responsible exception handler and real fast-track rehearsal. |
+| AC03 | #155 · `proposals.test.mjs` and `proposal-store.test.mjs` cover explicit authorization, effective time, attendance limits, exception lists and retries after restart. [Foundation pilot / 试点审批分流](#event-proposal-review) | Synthetic only / 仅合成验证 | Real proposals and reviewer handling / 真实提案与例外处置 |
 | AC04 | `proposals.test.mjs` routes complete funding requests to governance, including small amounts. | Core tested | Live Board round presentation and provider-backed proposal records. |
 | AC05 | `p0-rehearsal.test.mjs` and `governance.test.mjs` freeze versions, roster, weights and rules; `foundation-db-writer.test.mjs` and `governance-rehearsal.test.mjs` assemble a round's candidate pool from stored proposals of the named vote type, re-offering recently unselected ones, bounded by that type's own cap. The round-persistence test moved to a follow-up PR with `governance-store.ts`. The concrete cap values are still unapproved configuration. | Local modules and governance tools tested; plus a synthetic dev run against the linked `dev_*` schema in the rehearsal workspace (type-scoped `rein_poll_candidates` read and candidate-pool opening). No production provider acceptance | Approved per-type cap values, authoritative finance availability and delivered Board briefing. |
 | AC06 | `governance.test.mjs` rejects invalid, ineligible and late ballots; `foundation-db-reader.test.mjs` resolves the member and director role from the database; `governance-write-tools.test.mjs` refuses a late ballot and a choice outside a stored poll's options. The refused-ballot audit, authoritative-registry eligibility and host-bound vote-tool checks moved to a follow-up PR with `governance-store.ts`, `registry-snapshot.ts` and `governance-tool-bridge.ts`. | Local modules tested; database tools registered only under explicit `foundationDb` config | Trusted sender-to-member identity, explicit vote confirmation in Slack, private ballot access, and a real round audit. |
@@ -1855,3 +1855,29 @@ Cases 2–10 predate the current interface. All new observations used local synt
 另从内部 Slack 插件入口调用当前后端路由，模拟鉴权和存储。确认 600 美分后工具回显金额和币种，路由却未传给写入层，两项均为空。开轮成功，读取时客户端发 `id`，后端分别取 `pollId`、`proposalId`。提案查询报标识无效，投票和截止前后查结果均报轮次不可读，零票、零决定。仅在对照实验中补齐读取字段后才有一票、截止前暂定结果和一次结票，金额仍缺失。直连模拟存储通过不能证明接口贯通。
 
 须先对齐读取参数并核对金额、币种落库回读，再经单独授权以新数据联测隔离 Slack 和后端，留存绑定投递、拒绝、角色与频道、原稿确认、候选冻结、选票回执、截止前保密、结果投递与幂等复查证据。社区 Discord 不提供投票入口。#154 规则待定，#155–158 各自验收未齐，获选不授权支出或预留。
+
+## Event proposal review
+
+M1 AC01–04 · #155 · 2026-12-26 PST · Codex · **Synthetic only / 仅合成验证**
+
+The [opt-in pilot](../../../plugins/rein-operations/README.md#event-review-pilot--活动审批分流试点)
+uses Foundation collection and submission. The Slack rehearsal runs the real adapter with synthetic
+HTTP responses. Profile and tool tests check scope, active Contributor status, later confirmation,
+unchanged content, retries, refusal after revocation and rejection of mismatched receipts.
+
+| Input / 条件 | Review only / 仅分流 |
+| --- | --- |
+| Complete routine online exchange, expected and maximum attendance ≤20, all exclusions explicitly clear / 材料齐全的日常线上交流，预计与上限均不超过 20 人，逐项确认无限制因素 | Fast review, no approval / 快速审核，未批准 |
+| Nonroutine, in person, hybrid, over cap, participant fee, sensitive risk, external endorsement or other exception / 非日常、线下、混合、超员、收费、敏感风险、外部背书或其他例外 | Owner or authorized proxy review. Pause without coverage / 用户或授权代理审核，无人接手则暂停 |
+| Missing or invalid facts, hidden costs not ruled out, zero request with reimbursement or contract / 缺项、格式错误、隐性支出未排除、零申请但有报销或合同 | Correct before submitting / 补充后再提交 |
+| Complete funding request, including one minor unit / 完整资助申请，含最小货币单位 | Board review, no spending authority / 董事会审核，不授权支出 |
+| Window elapsed / 窗口已过 | Stop for Board recheck before a new round / 停止接收，董事会复核后另开新轮 |
+
+Declarations and operator coverage are inputs. The plugin does not independently verify their
+truth, deliver a handoff or open a round. Still needed are redacted live identity, confirmation,
+reviewer handling and funded Board presentation receipts. Activity drafts cannot prove proposal intake.
+
+试点接入 Foundation 收集和提交。合成 HTTP 代替线上服务，真实适配器及工具测试覆盖范围、
+当前贡献者身份、跨轮确认、内容一致性、重试、撤权拒绝及回执不符。声明与人员可用性由外部提供，
+插件不独立核实其真实性，不派送审批或开轮。仍需脱敏的线上身份、确认、例外处理和有预算提案
+提交董事会的凭据。活动草稿不能替代提案验收。

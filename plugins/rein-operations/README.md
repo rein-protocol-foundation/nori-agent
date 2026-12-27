@@ -83,3 +83,34 @@ The local `openclaw` development link uses this repository's pinned host; the pe
 New business tools belong here or in additional Nori-Agent-owned packages, never in upstream `src/` or `extensions/`. Use deterministic authorization and durable records, optional tools for side effects, and names prefixed `rein_`. A prompt, manifest declaration or user-supplied actor ID is not an authorization check. See [deployment and ten test cases](../../docs/agent/verification/implementation-and-deployment-zh.md).
 
 See [setup](../../docs/agent/reference/setup.md) and [updating OpenClaw](../../docs/human/upstream.md).
+
+## Event review pilot / 活动审批分流试点
+
+Off by default. For one authorized intake window, the operator may set
+`plugins.entries.rein-operations.config.proposalReviewPilot` alongside `agentProfiles` or `foundationDb`.
+It requires `enabled: true`, the enrolled Slack `workspaceId`, an existing `voteType`,
+and UTC `opensAt` (inclusive) and `closesAt` (exclusive) with a Z suffix. The operator sets
+`exceptionReviewer` to `owner` or `authorized_proxy` only for verified coverage. Absence or
+`unavailable` pauses exceptions. These settings grant no role. Closing blocks further submissions
+of that type in the selected workspace until Board review and a separately configured new window.
+No automatic renewal, messages or payments. Removing the block restores ordinary intake.
+
+The collect and submit tools take `eventMaterials` for that type. Supply audience-safe facts each
+time, including explicit cost, risk and endorsement declarations. Never infer a negative answer
+from silence. Clarify contradictions and keep sensitive details out of the shared summary.
+The draft carries only the ordinary fields. Show the full prepared facts and review destination
+to the author, then repeat the original inputs and token only after explicit confirmation in a
+later turn. The existing summary column carries the confirmed facts and review destination.
+It is descriptive and never proof of authority. A mismatched receipt requires reconciliation
+before retry. The plugin neither dispatches to a reviewer nor controls the Board candidate pool.
+
+默认关闭。在插件配置的 `agentProfiles` 或 `foundationDb` 同级设置 `proposalReviewPilot`。
+仅在获授权的窗口填写 `enabled: true`、已登记的 Slack 工作区、已配置的提案类型及带 Z 的起止时刻，
+含开始、不含结束。仅在已核实负责人或获授权代理可处理时设置 `exceptionReviewer` 为
+`owner` 或 `authorized_proxy`。缺省或 `unavailable` 暂停例外。配置不授予角色。
+逾期停止接收该范围的提案，董事会复核后另配新轮。不会自动续期、通知或付款。移除配置恢复普通提案流程。
+
+收集和提交都需重新提供 `eventMaterials`，草稿只携带常规字段。费用、风险、背书须明确，
+有矛盾先澄清，不从沉默推断，不在共享摘要中写敏感细节。向作者展示完整材料和分流去向，
+待下一轮明确确认后，按原输入及确认凭据提交。原摘要列保存确认的材料与去向，不能据此授予权限。
+回执不符时先核实存储结果。插件不实际派送审批，也不改变董事会候选池。
