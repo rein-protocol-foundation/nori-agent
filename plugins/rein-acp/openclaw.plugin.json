@@ -29,6 +29,30 @@
           "syncLinearAppAuthorId": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 16, "description": "Expected GitHub User ID for mirrors attributed to the official linear-code app (1658531) only."},
           "linearTokenEnv": {"type": "string", "minLength": 1, "maxLength": 160},
           "githubTokenEnv": {"type": "string", "minLength": 1, "maxLength": 160},
+          "executionGrants": {
+            "type": "array", "minItems": 1, "maxItems": 64,
+            "description": "Private, expiring operator bindings for read-only execution recovery in another thread.",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["workspaceId", "channelId", "projectId", "senderId", "contactId", "identifier", "issueId", "flowId", "runId", "thread", "event", "githubIssue", "expiresAt", "audience"],
+              "properties": {
+                "workspaceId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "channelId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "projectId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "senderId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "contactId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "identifier": {"type": "string", "minLength": 1, "maxLength": 128},
+                "issueId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "flowId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "runId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "thread": {"type": "string", "minLength": 1, "maxLength": 128},
+                "event": {"type": "string", "minLength": 1, "maxLength": 128},
+                "githubIssue": {"type": "integer", "minimum": 1},
+                "expiresAt": {"type": "integer", "minimum": 1},
+                "audience": {"type": "array", "minItems": 2, "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "maxLength": 32}}
+              }
+            }
+          },
           "progressComments": {"type": "boolean", "default": false},
           "publicSyncApproved": {"type": "boolean", "const": true},
           "senders": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 32}},

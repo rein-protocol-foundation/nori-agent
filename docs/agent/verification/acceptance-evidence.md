@@ -1,5 +1,22 @@
 # Acceptance evidence
 
+## Authorized Slack execution lookup
+
+Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex · Partial.
+[33 synthetic cases](../../../tests/assignment-execution.test.mjs) use an existing paired registration,
+a managed Flow, a native spawn receipt and a private [explicit grant](../reference/assignment-intake.md#execution-records-across-private-threads--私有频道跨线程执行记录).
+After restart, a second thread recovered the same Linear identifier, GitHub link and terminal run
+with paid decisions off. Both databases stayed byte-identical. Other senders, changed rooms, revoked
+identity or grants, stale events, conflicting selections, ambiguous mirrors, missing or expired records
+and changes during lookup failed closed. No real account, ticket or message was used.
+Still open: independently compare the original pair and settled run with a visible ordinary Slack reply
+from a new session, without supplying the run ID. Prior direct Gateway calls and original-thread receipts
+remain separate evidence.
+
+33 项合成用例覆盖重启、同人换线程、跨人跨频道、撤权、过期、冲突及中途变更。关闭付费决策后，
+同一用户可凭工单编号或链接查询获准执行，两份数据库内容不变。未使用真实账号、工单或消息。
+仍需获准用户在新会话不提供运行号，独立比对可见回复与原工单对、原生执行记录。
+
 ## Events pilot policy
 
 Refs #154 · AC05–07 · 2026-12-26 PST · Codex · Partial. The [decision](../requirements/decisions.md#next-events-pilot)
