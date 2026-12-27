@@ -36,7 +36,7 @@ test('attachment screening never reads unmatched paths or echoes file contents',
   const event = { channel: 'slack', accountId: scope.account, senderId: scope.owner, threadId: scope.thread, messageId: input.source, media: [media] };
   const silent = { handled: true };
   for (const change of [{ messageId: undefined }, { messageId: scope.thread }, { path: '/missing' },
-    { url: 'https://example.invalid/' }, { contentType: 'text/html' }])
+    { url: 'https://example.invalid/' }, { url: file + '.other' }, { contentType: 'text/html' }])
     assert.deepEqual(await receipt(input, owner, { ...event, media: [{ ...media, ...change }] }, 101), silent);
   for (const change of [{ mediaStagingPending: true }, { media: [media, media] }, { senderId: 'UOTHER01' }])
     assert.deepEqual(await receipt(input, owner, { ...event, ...change }, 101), silent);
@@ -47,6 +47,8 @@ test('attachment screening never reads unmatched paths or echoes file contents',
     assert.deepEqual(await receipt(input, owner, event, 101), silent);
   }
   await writeFile(file, sample);
-  assert.deepEqual(await receipt(input, owner, event, 101),
-    { handled: true, reply: { text: 'Received the test attachment.' } });
+  for (const fact of [media, { ...media, url: file }]) {
+    assert.deepEqual(await receipt(input, owner, { ...event, media: [fact] }, 101),
+      { handled: true, reply: { text: 'Received the test attachment.' } });
+  }
 });

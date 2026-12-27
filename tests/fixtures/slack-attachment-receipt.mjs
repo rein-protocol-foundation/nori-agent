@@ -28,8 +28,9 @@ export async function receipt(scope, binding, event, now) {
       event.messageId !== scope.source || event.mediaStagingPending || event.media?.length !== 1) return silent;
   const [file] = event.media;
   // Never infer provenance from the thread, content type, local path or approval alone.
+  // The pinned inbound builder mirrors a local path into url. Never dereference it.
   if (file.messageId !== event.messageId || file.contentType !== 'text/plain' ||
-      file.path !== scope.file || file.url) return silent;
+      file.path !== scope.file || (file.url !== undefined && file.url !== scope.file)) return silent;
   const handle = await open(scope.file, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await handle.stat();
