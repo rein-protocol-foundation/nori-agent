@@ -1,5 +1,10 @@
 # Nori-Agent 开发、验证与部署记录
 
+Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [部分验收](acceptance-evidence.md#event-proposal-review)。
+Node 26.13.1、缓存的 OpenClaw 2026.11.13 和 TypeBox 1.3.30，链接本地 Foundation 包。
+按英文记录的 Bash 命令运行，527 项合成检查、脚手架及差异检查通过。未改线上配置，未操作真实提案、
+通知、投票或资金，未手动部署。固定版本由 CI 验证。停用试点恢复普通登记，保留既有记录。仍待实测。
+
 Refs #197 · SA2 场景 7 · 2026-12-26 PST · Codex。[仅测试交接](acceptance-evidence.md#slack-thread-attachment-receipt)。Node 24.16.0 按英文记录所列文件运行 15 项检查，全部通过，原生测试语法、脚手架和空白检查通过。未初始化子模块，原生执行交 CI。未操作真实 Slack、调用模型或改动运行逻辑。线上试验前仍需保证附件来源、绑定时限及回退安全。回滚只需撤销测试和记录。
 
 Refs #359 · 2026-12-25 PST · Codex · [部分验收](acceptance-evidence.md#task-control-denial)。初次导入缺回复展示和 Querit 的工作区链接。补齐本地包链接后，Node 26.13.1 按英文记录命令运行，15 项合成测试全部通过。未修改运行逻辑或进行线上测试。待负责人决定插件信任策略，如要求独立来源证明，还需确认 SDK 支持。

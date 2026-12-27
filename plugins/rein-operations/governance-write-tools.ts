@@ -65,6 +65,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { Type } from 'typebox';
+import { assessEvent, eventMaterials, parseReviewPilot, scopedReviewPilot } from './proposal-review.ts';
 import {
   createConfiguredTransport,
   createInvocationAdapters,
@@ -147,6 +148,7 @@ export interface GovernanceWriteToolsOptions {
    * credential is ever read from config. Absent or `enabled: false` registers no tools.
    */
   config?: Record<string, unknown>;
+  proposalReviewPilot?: unknown;
   /** Server environment holding the referenced values. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
   /** Injectable backend transport for tests and local rehearsal; skips the env-var lookups. */
@@ -167,6 +169,7 @@ export interface GovernanceWriteToolsOptions {
 }
 
 export interface ResolvedGovernanceWriteConfig {
+  pilot: ReturnType<typeof parseReviewPilot>;
   config: ResolvedBackendConfig;
   proposalChannelIds: string[];
   boardChannelIds: string[];
@@ -220,6 +223,11 @@ const IMPERSONATION_KEYS = Object.freeze([
 // approval limit and the Agent assembles the candidate pool, so an argument that names candidates, a
 // limit or an option label would let a prompt write its own round definition (D08, D09).
 const POLICY_KEYS = Object.freeze([
+  'proposalReviewPilot',
+  'exceptionReviewer',
+  'reviewScope',
+  'reviewRoute',
+  'approved',
   'candidateIds',
   'candidateLimit',
   'candidateProposalIds',
@@ -302,6 +310,7 @@ function resolveGovernanceWriteConfig(options?: GovernanceWriteToolsOptions): Re
   const now = typeof options?.now === 'function' ? options.now : () => new Date();
   return {
     config,
+    pilot: parseReviewPilot(options?.proposalReviewPilot),
     proposalChannelIds,
     boardChannelIds,
     transport,
@@ -466,6 +475,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
   // Trusted platform plus channel pick one approved workspace; the reader and writer for this call
   // are built against the backend with a per-call proof, resolved again on every backend call.
   const workspace = resolveTrustedWorkspace(config.config, ctx);
+  const pilot = scopedReviewPilot(config.pilot, workspace);
   const bound = createInvocationAdapters({
     transport: config.transport,
     identity: workspace,
@@ -867,9 +877,11 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
     {
       name: 'rein_governance_proposal_submit',
       description:
+        (pilot ? 'For the configured event pilot, supply eventMaterials from the author on both turns. Show all prepared facts and the review destination. Repeat the original inputs unchanged. Routing never approves an event. ' : '') +
         'Submit a funding request as your own linked community record, in two steps. Call it once without a confirmation token to prepare: the server writes nothing and returns the canonical proposal text plus a short-lived confirmation token. Then show that text to the proposer and call it again with the token returned unchanged and confirmPronouncedByAuthor set to true only after the proposer explicitly agrees. The caller must be the trusted sender inside an approved proposal channel and their current record must make them an active Contributor; the proposer is never taken from an argument. The request is stored against one configured proposal type, and a requested amount is recorded as a request that no one has approved. A token is bound to the exact payload and the proposer, so changing any field invalidates it, and resubmitting the same confirmed payload is the same record rather than a second proposal.',
       parameters: Type.Object(
         {
+          ...(pilot ? { eventMaterials: Type.Optional(eventMaterials) } : {}),
           voteType: Type.String({
             minLength: 1,
             maxLength: 64,
@@ -926,10 +938,25 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
           // the table does not carry is refused by name here instead of surfacing only as a foreign
           // key violation later. The tool still guesses nothing: the list comes from the table.
           const voteType = requireConfiguredVoteType(args?.voteType, await readConfiguredVoteTypes());
+          // Reassess after the current identity and vote type reads on BOTH turns. An old
+          // token cannot authorize a changed route, a closed window or missing materials.
+          const review = pilot && pilot.voteType === voteType
+            ? assessEvent(pilot, instant(), title, summary, request, args?.eventMaterials)
+            : null;
+          if (!review && args?.eventMaterials !== undefined) {
+            throw new GovernanceWriteToolError('pilot_out_of_scope', 'This event is outside the configured review scope.');
+          }
+          if (review && 'error' in review) {
+            throw new GovernanceWriteToolError(review.error, review.message, {
+              approved: false, recorded: false, authorizesSpending: false,
+            });
+          }
+          const routing = review ? { reviewRoute: review.route, approved: false } : {};
           const payload = {
             proposerContactId: member.contactId,
             title,
-            summary,
+            summary: review ? resolveSummary(review.summary) : summary,
+            ...(review ? { reviewScope: review.scope } : {}),
             voteType,
             requestedMinor: request.requestedMinor,
             currency: request.currency,
@@ -961,6 +988,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
               status: 'prepared' as const,
               reason: 'awaiting_author_confirmation',
               prepared: confirmationPreview(payload),
+              ...routing,
               confirmationToken: issued.token,
               expiresAt: issued.expiresAt,
               recorded: false,
@@ -1018,7 +1046,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
           assertCurrentInvocation(ctx);
           // The vote type is stored as given and the database keeps the foreign key as the final
           // authority, so an unconfigured type is still refused there rather than guessed here.
-          const written = await requireWriter().submitProposal({
+          const submission = {
             id: confirmedId,
             proposerContactId: verified.payload.proposerContactId,
             title: verified.payload.title,
@@ -1026,7 +1054,18 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
             voteType: verified.payload.voteType,
             requestedMinor: verified.payload.requestedMinor,
             currency: verified.payload.currency,
-          });
+          };
+          const written = await requireWriter().submitProposal(submission);
+          // A success envelope alone cannot establish that the review route and budget survived
+          // the backend boundary. The write may have committed, so never suggest a fresh submit.
+          if (review && written.ok && Object.entries(submission).some(([key, value]) =>
+            written.proposal?.[key as keyof typeof submission] !== value)) {
+            throw new GovernanceWriteToolError(
+              'proposal_receipt_unverified',
+              'Check the stored proposal before retrying. The receipt did not match the confirmed request.',
+              { proposalId: confirmedId, recorded: null, approved: false, authorizesSpending: false },
+            );
+          }
           const details = {
             tool: 'rein_governance_proposal_submit',
             ok: written.ok,
@@ -1039,6 +1078,7 @@ function buildTools(config: ResolvedGovernanceWriteConfig, ctx: any) {
             currency: verified.payload.currency,
             authorConfirmed: true as const,
             recorded: written.ok,
+            ...(written.ok ? routing : {}),
             // A stored request is not a funding decision and no tool here approves spending.
             authorizesSpending: false as const,
           };

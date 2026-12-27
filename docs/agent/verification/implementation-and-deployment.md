@@ -1,5 +1,11 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #155 · M1 AC01–04 · 2026-12-26 PST · Codex · [Partial](acceptance-evidence.md#event-proposal-review).
+Node 26.13.1, cached OpenClaw 2026.11.13 and TypeBox 1.3.30, local Foundation package link.
+In Bash, `node --test --test-timeout=15000 tests/{agent-profiles,plugin,proposal-*,proposals,governance*,backend-adapter,backend-boundary,backend-runtime,identity-tools,request-context,p0-rehearsal,vote-tally,poll-reply-guard,vote-reply-guard,ci-scope}.test.mjs` passed 527 synthetic checks. Scaffold and diff checks passed.
+No live configuration, proposal, notification, vote, payment or manual deployment. CI checks the pin.
+Disable the pilot to restore ordinary intake. Retain existing records. Real acceptance remains open.
+
 Refs #197 · SA2 scenario 7 · 2026-12-26 PST · Codex. [Test-only handoff](acceptance-evidence.md#slack-thread-attachment-receipt). Node 24.16.0 passed 15 checks in tests/slack-attachment-receipt.test.mjs and tests/ci-scope.test.mjs, the native fixture syntax check, scaffold and whitespace checks. The submodule is absent locally. Native execution belongs to CI. No live Slack, model call or runtime change. Verify attachment provenance, binding lifetime and fallback safety before any live trial. Revert these tests and notes to roll back.
 
 Refs #359 · 2026-12-25 PST · Codex · [Partial](acceptance-evidence.md#task-control-denial). Initial imports lacked workspace links for reply presentation and Querit. After linking local packages, Node 26.13.1 passed 15/15 synthetic tests with `node --test --test-timeout=5000 --test-name-pattern='task stop is denied|continuation begin is denied|unavailable interactive context|nonmember and revoked member|a queued 11.13 Slack follow-up keeps human continuation|change history and intent share' tests/slack-task-loop.test.mjs tests/task-continuation{,-sqlite,-native}.test.mjs`. No runtime changes or live tests. The owner still needs to decide the plugin trust policy and confirm SDK support if independent origin evidence is required.
