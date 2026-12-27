@@ -105,6 +105,10 @@ test('the original two hooks use the native rubric and consume one durable reser
     else assert.equal(result.handled, true);
     assert.equal(requests.length, 0);
   }
+  const command = event(now - 5000);
+  command.ctx.CommandBody = ' /partnership prepare-test';
+  assert.equal(await dispatch(command), undefined);
+  assert.equal(requests.length, 0);
   const mention = event(now); mention.ctx.WasMentioned = true;
   assert.equal(await dispatch(mention), undefined);
   assert.equal((await dispatch(event(now - 2000), false)).handled, true);

@@ -14,6 +14,12 @@ round tests still pass. No real identities, ballots or schedules were used.
 检查器不能开票。仍需后端绑定获授权轮次与冻结名册、候选及限额，执行提案截止并验证个人票保密和结果受众。
 The [remaining backend checks](../requirements/integration-contracts.md#events-pilot-preflight) and separate authorization block live acceptance.
 
+## Slack text window
+
+v2 / #196 · 2026-12-26 PST · Codex · Partial. [Ten synthetic cases](../../../tests/slack-text-window.test.mjs) exercised the registered router and participation callbacks with a stubbed classifier and transport. A fresh passive Spanish question reached the original rubric once. Missing reservation, other sender, replay, expiry, changed authority and retry exhaustion could not authorize another decision. The scoped worker made no model-routing decision, sent no tool definitions, refused tool calls and stopped at the configured two requests despite simulated 503s. Concurrent unresolved runs blocked attribution until settlement. These are separate hook and worker tests. No Slack delivery, hosted inference, actual price or language judgment was tested. Follow the [activation limits](../reference/slack-participation.md#optional-spending-limits-for-a-private-slack-text-window) before new live help, chatter, clarification and post-admission silence cases.
+
+v2 / #196 · 2026-12-26 PST · Codex · 部分验收。十项合成测试用模拟分类器和传输核对注册回调。新西语求助进入原有判定一次。缺预留、其他发送人、重复、到期、撤权和重试耗尽都无法获得新授权。工作器未调用自动选模、未发送工具定义、拒绝工具执行，模拟 503 后仍受两次请求上限约束。同会话多次运行未结束时拒绝归属。入口和工作器分别测试，未验证真实 Slack 投递、托管推理、账单或语言判断。全链费用可控后，仍需用新消息验收多语言求助、闲聊、澄清和准入后静默。
+
 ## Slack thread attachment receipt
 
 SA2 scenario 7 · Refs #197 · 2026-12-26 PST · Codex · **Open, synthetic coverage only.**
@@ -25,11 +31,11 @@ The pin can substitute thread-starter media for missing direct media in Slack pr
 
 仅限合成验证。b94fd3ab 原生 CI 通过，3,121 项通过，33 项跳过，无失败。原生测试由宿主签发审批选项，模拟点击并核对拒绝、一次批准、处理顺序及撤销。正例显式提供附件来源，未证实真实上传具备该字段。审批等待期、绑定期限、首帖附件继承及常规派发回退仍需保护。未安装插件。待授权新线程逐条核对本人批准、接管、收件端读回和撤销。
 
-## Slack text window
+## Fixed draft command in a Slack test thread
 
-v2 / #196 · 2026-12-26 PST · Codex · Partial. [Ten synthetic cases](../../../tests/slack-text-window.test.mjs) exercised the registered router and participation callbacks with a stubbed classifier and transport. A fresh passive Spanish question reached the original rubric once. Missing reservation, other sender, replay, expiry, changed authority and retry exhaustion could not authorize another decision. The scoped worker made no model-routing decision, sent no tool definitions, refused tool calls and stopped at the configured two requests despite simulated 503s. Concurrent unresolved runs blocked attribution until settlement. These are separate hook and worker tests. No Slack delivery, hosted inference, actual price or language judgment was tested. Follow the [activation limits](../reference/slack-participation.md#optional-spending-limits-for-a-private-slack-text-window) before new live help, chatter, clarification and post-admission silence cases.
+SA-M3 / Refs #237 · 2026-12-26 PST · Codex · Synthetic only. Five new [workflow tests](../../../tests/partnership-workflow.test.mjs) exercise opt-in, exact thread and approver, one recipient, concurrent retries, restart, lost card receipt and membership revocation. A cancelled draft has no send intent or receipt. A second fixture accepts one simulated send and verifies the same receipt with one read. Text decisions, text refresh and tool edits fail. The public SDK smoke check produced one card across two commands. The pinned CI fixture also checks model and provider counts.
 
-v2 / #196 · 2026-12-26 PST · Codex · 部分验收。十项合成测试用模拟分类器和传输核对注册回调。新西语求助进入原有判定一次。缺预留、其他发送人、重复、到期、撤权和重试耗尽都无法获得新授权。工作器未调用自动选模、未发送工具定义、拒绝工具执行，模拟 503 后仍受两次请求上限约束。同会话多次运行未结束时拒绝归属。入口和工作器分别测试，未验证真实 Slack 投递、托管推理、账单或语言判断。全链费用可控后，仍需用新消息验收多语言求助、闲聊、澄清和准入后静默。
+仅合成验证。未启用、收件人不唯一、身份或线程不符时拒绝。并发、重启、丢失卡片回执或撤权均不会重建。取消无发送意图和回执，另一组合成审批仅受理一次，刷新只读同一回执。命令不能替代按钮，工具不能改稿。仍需在两条获准的新线程中由本人先取消，再批准并刷新，分开核对界面、零发送、唯一受理回执、送达事件及无重发。
 
 ## Task control denial
 

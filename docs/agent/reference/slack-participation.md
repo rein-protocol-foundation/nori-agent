@@ -159,8 +159,10 @@ guarantee applies to any of those paths (#197). Native commands and explicit men
 classification. No source proof follows an untagged simple completion, independent ACP execution,
 another session's background work or a plugin's own network calls. Require host enforcement before
 preprocessing and binding, and propagation of the original budget to every provider, tool and
-background dispatch, or independently exclude these paths. This tool-free scope cannot exercise
-assignment or email preparation. A passing synthetic test is insufficient for live acceptance.
+background dispatch, or independently exclude these paths. This tool-free worker cannot perform
+assignment or email preparation. The [fixed draft command](partnership-workflow.md#optional-fixed-draft-in-a-test-thread)
+has independent authorization and bypasses passive classification. It cannot verify ordinary
+Slack participation. A passing synthetic test is insufficient for live acceptance.
 
 ## Private evidence and operator-reviewed replay
 
