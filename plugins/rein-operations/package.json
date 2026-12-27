@@ -6,6 +6,7 @@
   "files": [
     "index.ts",
     "activity-rehearsal.ts",
+    "activity-reminders.mjs",
     "chat-notices.ts",
     "agent-profiles.mjs",
     "proposals.ts",
