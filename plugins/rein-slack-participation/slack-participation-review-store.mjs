@@ -22,6 +22,16 @@ export function oneScopePolicy(raw) {
   return policy;
 }
 
+/** Only the explicitly selected configured tuple can share a release with this store. */
+export function reviewBaseline(raw, reviewScope) {
+  if (reviewScope === undefined) return oneScopePolicy(raw);
+  const policy = validateParticipationPolicy(raw);
+  const key = participationScopeKey(reviewScope);
+  const scope = policy.channels.find(item => participationScopeKey(item) === key);
+  if (!scope) fail();
+  return oneScopePolicy({ ...policy, channels: [scope] });
+}
+
 /** Companion store for feedback, staged policies and their versioned transitions. */
 export function openParticipationReviewStore({ stateDir, readOnly = false }) {
   if (!isAbsolute(stateDir)) fail();
@@ -224,8 +234,8 @@ export function openParticipationReviewStore({ stateDir, readOnly = false }) {
 }
 
 /** Read a single committed release at participation plugin registration. */
-export function readParticipationRelease({ stateDir, baseline }) {
+export function readParticipationRelease({ stateDir, baseline, reviewScope }) {
   const store = openParticipationReviewStore({ stateDir, readOnly: true });
-  try { return store.currentForBaseline(baseline); }
+  try { return store.currentForBaseline(reviewBaseline(baseline, reviewScope)); }
   finally { store.close(); }
 }

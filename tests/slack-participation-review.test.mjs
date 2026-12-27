@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createSlackParticipation } from '../plugins/rein-slack-participation/slack-participation.mjs';
 import { openParticipationEvidence, participationPolicyDigest } from '../plugins/rein-slack-participation/slack-participation-evidence.mjs';
 import { ingestParticipationFeedback, inspectParticipationThread } from '../scripts/slack-participation-feedback.mjs';
+import { readParticipationRelease } from '../plugins/rein-slack-participation/slack-participation-review-store.mjs';
 import { openParticipationReviewStore } from '../scripts/slack-participation-review-store.mjs';
 import { compareParticipationReview, runParticipationReview } from '../scripts/slack-participation-review.mjs';
 
@@ -373,6 +374,82 @@ test('captured feedback stages a candidate and competing processes apply exactly
   assert.equal(statSync(join(stateDir, 'rollback.json')).mode & 0o777, 0o600);
 });
 
+test('project-policy narrows an existing policy to one exact tuple and refuses a foreign store', async t => {
+  const { stateDir } = await fixture(t);
+  const { write, load } = privateFiles(stateDir);
+  const others = [{ ...scope, accountId: 'other' }, { ...scope, workspaceId: 'TOTHER01' },
+    { ...scope, channelId: 'COTHER01' }, { ...scope, agentId: 'other' }];
+  const baseline = { ...policy, channels: [...others, scope] };
+  const full = write('full.json', baseline);
+  const target = join(stateDir, 'projected.json');
+  const project = file => runParticipationReview(['project-policy', '--policy-file', full,
+    '--scope-file', file, '--output', target]);
+  assert.throws(() => project(write('absent.json', { ...scope, agentId: 'absent' })));
+  assert.throws(() => project(write('partial.json', { channelId: scope.channelId })));
+  project(write('target.json', scope));
+  assert.equal(statSync(target).mode & 0o777, 0o600);
+  assert.equal(participationPolicyDigest(load(target)), participationPolicyDigest(policy));
+  runParticipationReview(['init-policy', '--state-dir', stateDir, '--policy-file', target,
+    '--output', join(stateDir, 'initial.json')]);
+  assert.throws(() => readParticipationRelease({ stateDir, baseline }));
+  for (const reviewScope of others)
+    assert.throws(() => readParticipationRelease({ stateDir, baseline, reviewScope }), /policy_stale/);
+  const release = readParticipationRelease({ stateDir, baseline, reviewScope: scope });
+  assert.deepEqual(release, readParticipationRelease({ stateDir, baseline: policy }));
+  assert.deepEqual(load(full), baseline);
+});
+
+test('a scoped registration keeps worker, final and delivery evidence on the correct policy', async t => {
+  const { stateDir, read } = await fixture(t);
+  const other = { ...scope, channelId: 'COTHER01' };
+  const configured = { ...policy, channels: [other, scope] };
+  const digest = participationPolicyDigest(configured);
+  const candidate = { ...policy, version: 'candidate', minProbability: .76 };
+  const registration = { registrationId: 'registration-a', generation: 1, configuredDigest: digest };
+  const ledger = openParticipationEvidence({ stateDir, registration, reviewPolicy: candidate });
+  t.after(() => ledger.close());
+  const sessionKey = payload('1.0', '').ctx.SessionKey;
+  const context = { agentId: scope.agentId, accountId: scope.accountId, channel: 'slack', sessionKey };
+  const rows = (target, active) => read.read({ scope: target, policy: active });
+  for (const [target, active] of [[other, configured], [scope, candidate]]) {
+    const gate = createSlackParticipation({ policy: active, allowPaidJev: true,
+      decisions: { evaluate: async () => ({ status: 'ok', result: { answers: {
+        dutyRelevant: { type: 'boolean', probabilityTrue: .99 }, helpful: { type: 'boolean', probabilityTrue: .99 },
+      } } }) }, writeEvidence: record => ledger.record(record, configured) });
+    try {
+      for (const [messageId, runId] of [['1200.001', target.channelId], ['1200.002', 'collision']]) {
+        const event = payload(messageId, 'question');
+        event.ctx.NativeChannelId = event.ctx.ChatId = target.channelId;
+        await gate.replyDispatch({ ...event, runId }, host);
+      }
+    } finally { gate.close(); }
+  }
+  ledger.observeWorker({ runId: 'collision', resolvedRef: 'mock/ambiguous' }, context, digest);
+  for (const [target, active] of [[other, configured], [scope, candidate]]) {
+    const runId = target.channelId;
+    const ctx = { channelId: 'slack', accountId: scope.accountId, conversationId: runId, runId, sessionKey,
+      messageId: '1200.001', senderId };
+    ledger.observeWorker({ runId, resolvedRef: 'mock/' + runId }, context, digest);
+    ledger.observeFinalPayload({ channel: 'slack', kind: 'final', runId, sessionKey,
+      usageState: { agentId: scope.agentId, resolvedRef: 'mock/' + runId } }, ctx, configured, digest);
+    ledger.observeSent({ success: true, messageId: '1300.001', to: runId }, ctx, digest);
+    const records = rows(target, active);
+    const record = records.find(row => row.messageId === '1200.001');
+    assert.equal(record.actualModel, 'mock/' + runId);
+    assert.equal(record.workerOutputs[0].model, record.actualModel);
+    assert.equal(record.delivery, 'slack-sent');
+    assert.equal(record.registrationId, target === scope ? registration.registrationId : undefined);
+    assert.equal(record.generation, target === scope ? 1 : undefined);
+    assert.equal(records.find(row => row.messageId === '1200.002').workerOutputs, undefined);
+  }
+  assert.deepEqual(rows(scope, configured), []);
+  const restarted = openParticipationEvidence({ stateDir, reviewPolicy: candidate,
+    registration: { ...registration, registrationId: 'registration-b' } });
+  try { restarted.observeWorker({ runId: scope.channelId, resolvedRef: 'mock/late' }, context, digest); }
+  finally { restarted.close(); }
+  assert.equal(rows(scope, candidate).find(row => row.messageId === '1200.001').workerOutputs.length, 1);
+});
+
 test('verify-policy binds a fresh threshold probe to the loaded registration across apply and rollback', async t => {
   const { default: entry } = await import('../plugins/rein-slack-participation/index.ts');
   const { stateDir, read, missed } = await fixture(t);
@@ -421,6 +498,7 @@ test('verify-policy binds a fresh threshold probe to the loaded registration acr
   assert.throws(() => verify(first, missed), /review_invalid/);
   assert.throws(() => verify({ ...first, source: 'config' }, before), /review_invalid/);
   assert.throws(() => verify({ ...first, digest: 'different' }, before), /review_invalid/);
+  assert.throws(() => verify({ ...first, configuredDigest: 'wrong-host' }, before), /review_invalid/);
   assert.throws(() => verify(restart(), before), /review_invalid/);
   const applied = run('apply-policy', '--stage-id', staged.id);
   const stale = await probe('1100.002', policy, true);

@@ -5,7 +5,7 @@ import { participationBelief, validateParticipationPolicy } from '../plugins/rei
 import { isSlackMessageId, isSlackReviewerId, openParticipationEvidence,
   participationPolicyDigest, participationScopeKey } from '../plugins/rein-slack-participation/slack-participation-evidence.mjs';
 import { ingestParticipationFeedback, inspectParticipationThread } from './slack-participation-feedback.mjs';
-import { oneScopePolicy, openParticipationReviewStore } from './slack-participation-review-store.mjs';
+import { oneScopePolicy, openParticipationReviewStore, reviewBaseline } from './slack-participation-review-store.mjs';
 
 const fail = () => { throw new Error('router_participation_review_invalid'); };
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -180,8 +180,12 @@ function verifyPolicy(opts, baseline, evidence) {
     const policy = phase === 'candidate' ? candidate : previous;
     const digest = participationPolicyDigest(policy);
     const row = evidence.readDecision({ policy, scope: policy.channels[0], decisionId });
-    const current = store.currentForBaseline(baseline);
+    // A projected one-room baseline alone cannot attest the surrounding host configuration.
+    const configuredDigest = baseline.channels.length > 1 ? participationPolicyDigest(baseline) : undefined;
+    if (log.configuredDigest !== configuredDigest) fail();
+    const current = store.currentForBaseline(reviewBaseline(baseline, policy.channels[0]));
     const decision = row?.decision;
+    if (decision?.configuredDigest !== configuredDigest) fail();
     if (!decision || generation !== current.generation || digest !== current.digest ||
         log.generation !== generation || log.version !== policy.version || log.digest !== digest ||
         row.policyDigest !== digest || decision.id !== decisionId || decision.registrationId !== log.registrationId ||
@@ -194,12 +198,14 @@ function verifyPolicy(opts, baseline, evidence) {
     if (decision.reason !== (admitted ? 'participate' : 'passive') ||
         decision.route !== (admitted ? 'existing-router' : null) || (!admitted && decision.delivery !== 'gate-silence')) fail();
     return { schemaVersion: 1, source: 'review-store', registrationId: log.registrationId,
+      ...(configuredDigest ? { configuredDigest } : {}),
       stageId, phase, generation, version: policy.version, digest, decisionId, reason: decision.reason,
       minProbability: policy.minProbability, helpfulnessProbability: score };
   } finally { store.close(); }
 }
 
 const commandOptions = {
+  'project-policy': ['--policy-file', '--scope-file'],
   'verify-policy': ['--state-dir', '--policy-file', '--registration-file', '--decision-id', '--stage-id', '--phase'],
   'inspect-thread': ['--state-dir', '--policy-file', '--feedback-config', '--decision-id'],
   inspect: ['--state-dir', '--policy-file', '--scope-file'],
@@ -258,6 +264,10 @@ export function runParticipationReview([command, ...args], { environment = proce
   const stageId = opts['--stage-id'];
   if (stageId !== undefined && !uuid.test(stageId)) fail();
 
+  if (command === 'project-policy') {
+    writePrivateJson(output, reviewBaseline(policy, readPrivateJson(opts['--scope-file'])));
+    return;
+  }
   if (command === 'inspect-thread') {
     const config = readPrivateJson(opts['--feedback-config']);
     const evidence = openParticipationEvidence({ stateDir, readOnly: true });
