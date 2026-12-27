@@ -7,6 +7,7 @@
     "index.ts",
     "activity-rehearsal.ts",
     "activity-reminders.mjs",
+    "activity-delivery.mjs",
     "chat-notices.ts",
     "agent-profiles.mjs",
     "proposals.ts",
@@ -37,6 +38,7 @@
   ],
   "dependencies": {
     "@rein-protocol/foundation-backend": "workspace:*",
+    "@slack/web-api": "8.10.0",
     "typebox": "1.3.30"
   },
   "devDependencies": {

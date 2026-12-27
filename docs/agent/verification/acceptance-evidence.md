@@ -1657,6 +1657,22 @@ rules, authorized chat and website adapters with durable deduplication, and fina
 
 ## Activity reminder service
 
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · Partial. The [delivery suite](../../../tests/activity-delivery-native.test.mjs)
+uses the registered service, SQLite, Slack Web SDK 8.10.0 and intercepted HTTP. It checks
+one bounded write, separate authentication, fixed content, cancellation, expiring permits,
+membership changes, rate limits, lost responses, restart and identical confirmation.
+The SDK marks `is_open` and `num_members` optional. The successful fixture omits both and
+requires a complete roster of the two exact IDs. Incomplete and contradictory evidence
+stops delivery. The [contract](../requirements/integration-contracts.md#optional-private-slack-delivery)
+matches Foundation PR #73. No live Slack response, deployment or delivery was tested.
+Keep disabled pending an authorized private pilot, actual bot metadata, message ID
+retention, timestamps, cancellation and provider readback. No atomic cross-service guarantee.
+
+M3 AC10–11 · #156 · 2026-12-26 PST · Codex · 部分通过。实际服务与 Slack SDK 使用拦截的 HTTP 和临时 SQLite。
+两项可选字段都缺失时，仍须确认既有单人私信及完整的两名成员。名单变化、许可失效、取消或证据冲突时停发。
+响应丢失或重启后只回读或提交原证明。未启用、未发送、未验证线上响应。待授权试点核实实际机器人字段、消息标识、
+时间戳、取消和渠道回执。两端无法原子提交。
+
 M3 AC10–11 · #156 · 2026-12-26 PST · Codex · Partial. The [native entry tests](../../../tests/activity-reminders-native.test.mjs)
 register the operations plugin with an internal Slack profile, a synthetic gateway scheduler
 and intercepted HTTP. Two SQLite connections race for one slot. Reopening the database retains
