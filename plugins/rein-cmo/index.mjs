@@ -204,8 +204,8 @@ function toolRegistration({ name, label, description, select }) {
               ['create_draft', 'update_draft', 'correct_draft'].includes(operation)) {
             raw = await capability.reviewReply(ctx, caller, raw, signal, () => authorize(ctx, action));
           }
-          const result = projectToolResult(operation, raw, args);
-          onAction?.(ctx, operation, result);
+          const projected = projectToolResult(operation, raw, args);
+          const result = onAction?.(ctx, operation, projected) ?? projected;
           if (member) {
             if (operation === 'status' && (!args.section || args.section === 'drafts')) {
               if (!observed.has(scope) && observed.size >= 128) observed.delete(observed.keys().next().value);

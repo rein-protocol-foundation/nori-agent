@@ -50,8 +50,10 @@ export function cmoNativeModel({ messages, tools }, calls) {
     return { content: memberText(result.at(-1)) };
   }
   if (latestInput.includes('Editorial job: planning.')) {
+    // Exercise both the two-part Nori alias and the ID returned by tool_search
+    // when the native fixture uses deferred tools. Direct tools keep their names.
     if (!result.length) {
-      return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls);
+      return toolCall('rein_cmo_editorial', { action: 'status', section: 'drafts' }, available, calls, 'rein-cmo:rein_cmo_editorial');
     }
     if (result.length === 1) {
       const draft = result[0].replaceAll('\\', '');
@@ -60,7 +62,7 @@ export function cmoNativeModel({ messages, tools }, calls) {
       return toolCall('rein_cmo_editorial', {
         action: 'update_draft', draftId: id, expectedVersion: 1,
         body: cmoPlanningDraft, reason: 'Reviewed the previous edition during scheduled planning',
-      }, available, calls);
+      }, available, calls, 'openclaw:rein-cmo:rein_cmo_editorial');
     }
     return { content: 'CMO_PLANNING_COMPLETED' };
   }
@@ -147,14 +149,14 @@ function memberText(toolResult) {
   return (value.result?.content ?? value).map(part => part.text).join('\n');
 }
 
-function toolCall(name, args, available, calls) {
+function toolCall(name, args, available, calls, id = name) {
   const dispatcher = ['dispatch_action', 'tool_call'].find(candidate => available.includes(candidate));
   const direct = available.includes(name);
   if (!direct && !dispatcher) throw new Error(`Native fixture tool missing: ${name}; visible: ${available.join(', ')}`);
   return {
     tool_calls: [{
       index: 0, id: `cmo-native-call-${calls}`, type: 'function',
-      function: { name: direct ? name : dispatcher, arguments: JSON.stringify(direct ? args : { id: name, args }) },
+      function: { name: direct ? name : dispatcher, arguments: JSON.stringify(direct ? args : { id, args }) },
     }],
   };
 }

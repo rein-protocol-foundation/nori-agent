@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+R28 / Discovery · 2026-12-28 PST · Codex. Synthetic checks covered the catalog IDs returned on Dec 26, Nori aliases, foreign IDs, revoked access, stale and fresh runs, bounded revision, queue-only completion, provider failure, empty results and redacted monitor alerts. Node passed 226 with one Linux UID skip. The watchdog suite also passed 19 standalone Python tests. No production searches or messages.
+
 ## Slack assignment limits
 
 Refs #211–217 · v2.1 scenarios 1–7 · 2026-12-28 PST · Codex · Local only, open.
