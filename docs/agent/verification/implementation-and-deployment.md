@@ -1,5 +1,7 @@
 # Nori-Agent development, verification and deployment record
 
+R28 / Discovery · 2026-12-28 PST · Codex. Matched exact CMO catalog IDs, preserved search limits and added a next step on draft reads, a bounded retry where supported and an independent alert for silent incomplete runs. Scaffold and 226 Node tests passed with one Linux UID skip. Native CI pending. Check the next scheduled run against the CMO ledger. The current installed monitor recognizes the generic marker. Separately install the reviewed monitor for specific wording. No historical replay or manual deployment.
+
 SA-OBS-02 · 2026-12-27 PST · Codex · [Daily API estimates](acceptance-evidence.md#daily-api-estimates).
 Node 26.13.1, `node --test tests/{cmo-*,daily-agent-receipt*,nori-usage-sources}.test.mjs`.
 Updated old pricing assertions. Reran synthetic CLI fixtures with a space-free Node path

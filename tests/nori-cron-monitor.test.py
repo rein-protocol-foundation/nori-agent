@@ -282,6 +282,18 @@ class BlockJournalTests(unittest.TestCase):
         self.assertEqual(len(state['outbox']), 2)
         self.assertIn('运行时读取保护', state['outbox'][1]['text'])
 
+    def test_discovery_without_search_cannot_look_like_an_empty_result(self):
+        state = self.state()
+        now = int(monitor.time.time() * 1000)
+        failure = blocked(source='rein-cmo', agentId='cmo-nori', jobId=JOB,
+                          tool='rein_cmo_web_search', rule='discovery_search_incomplete')
+        monitor.advance_blocks(state, 'slack', [entry('c1', now, failure)], {JOB: 'Discovery'})
+        monitor.advance_blocks(state, 'slack', [entry('c2', now + 1, failure)], {JOB: 'Discovery'})
+        notice, = state['outbox']
+        self.assertIn('Discovery 未完成搜索', notice['text'])
+        self.assertIn('网关可能仍显示成功', notice['blocks'][1]['text']['text'])
+        self.assertNotIn('被拒绝', notice['blocks'][1]['text']['text'])
+
     def test_malformed_or_foreign_lines_are_ignored(self):
         state = self.state()
         monitor.advance_blocks(state, 'slack', [

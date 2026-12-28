@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+R28 / Discovery · 2026-12-28 PST · Codex. Resolve CMO tool aliases at dispatch, require a completed search and surface silent failures. Local checks passed. Verify native dispatch in CI and observe the next scheduled run.
+
 SA-OBS-02 · 2026-12-27 PST · Codex. [Daily API estimates](acceptance-evidence.md#daily-api-estimates) validated locally. Live image counters pending. / 日报官方 API 估价已本地验证，待真实生图回执验收。
 
 Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex. [Authorized execution lookup](acceptance-evidence.md#authorized-slack-execution-lookup) passed synthetic checks. Ordinary Slack acceptance remains open. / 已合成验证跨线程授权查询，普通用户真实验收仍开放。

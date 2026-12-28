@@ -63,7 +63,9 @@ def format_notice(profile, job, name, kind, finished, started=None):
 BLOCK_MARK = 'rein_cron_blocked '
 BLOCK_COOLDOWN_MS = 30 * 60 * 1000
 JOB_ID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+DISCOVERY_INCOMPLETE = 'Discovery 未完成搜索'
 RULES = {
+    ('rein-cmo', 'discovery_search_incomplete'): DISCOVERY_INCOMPLETE,
     ('host-guard', 'credential'): '凭据保护',
     ('host-guard', 'runtime-read'): '运行时读取保护',
     ('host-guard', 'deletion'): '删除保护',
@@ -87,7 +89,7 @@ def parse_block(message):
     job = value.get('jobId') if isinstance(value, dict) else None
     if not isinstance(job, str) or not JOB_ID.match(job):
         return None
-    source = value.get('source') if value.get('source') in ('host-guard', 'run-budget') else 'other'
+    source = value.get('source') if value.get('source') in ('host-guard', 'run-budget', 'rein-cmo') else 'other'
     rule = RULES.get((source, value.get('rule')), '其他规则')
     tool = ''.join(c for c in str(value.get('tool') or '') if c.isalnum() or c in '_-.')[:64]
     return {'job': job, 'rule': rule, 'tool': tool}
@@ -181,6 +183,10 @@ def format_block_notice(profile, job, name, item):
     tools = '、'.join(item['tools'][:4]) or '—'
     summary = ('运行中的工具调用被拒绝，这次运行可能没有完成，但执行记录仍可能显示成功。'
                '请查看运行记录；如属正常需要，调整该任务的权限例外或运行预算。')
+    if DISCOVERY_INCOMPLETE in item['rules']:
+        title = '🔴 定时任务未完成搜索'
+        summary = ('本轮没有成功执行搜索，网关可能仍显示成功。请核对 CMO 运行记录、工具权限和搜索服务。'
+                   '成功搜索但没有合适候选时不会触发此提醒。')
     url = automation_url(job)
     plain = lambda value: {'type': 'plain_text', 'text': value, 'emoji': True}
     return {

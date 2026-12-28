@@ -152,6 +152,10 @@ OPENCLAW_CONFIG_PATH="$PWD/active-openclaw.json" openclaw cron list --all --agen
 
 回复调研默认关闭。启用前确认已配置 Firecrawl、独立审稿、营销频道和唯一 Slack 负责人。discovery 仅用 rein_cmo_web_search 搜索最近 72 小时的 X 索引，最多三次，优先考虑 Dwarkesh Patel。禁止直接抓取。无完整上下文则跳过。每轮只保存一条 manual_reply，notes 填写给管理员的简短中文推荐理由，宿主将实际搜索证据写入审稿备注。按原帖 ID 去重。审稿通过后卡片在营销频道提醒负责人手动回复并回填链接。关闭额外的 cron 广播。每次安装都将 discovery 设为关闭，包括已有任务。插件配置 `replyDiscoveryEnabled` 缺省为 false，即使强制运行也会在模型启动前被拒绝。仅在负责人明确恢复后，才可在私有设置中将该字段设为 true，生成并验证网关配置，再单独启用原 discovery 任务。不要新增扫描任务或访问 X。重新安装后核对任务 ID、工具、目标和启用状态。
 
+Discovery 先读草稿队列，再用本轮成功的搜索结果判断是否有合适的目标。工具目录查询和队列读取都不算搜索。使用短名 `rein_cmo_editorial` 和 `rein_cmo_web_search`。CMO 在工具描述和调用时也接受 `rein-cmo:rein_cmo_editorial` 和 `rein-cmo:rein_cmo_web_search`，仅对这两个工具将别名映射到宿主目录完整 ID。现有授权和每轮三次上限仍生效。
+
+网关允许定时任务以 `NO_REPLY` 静默结束，可能跳过结束前的修订钩子。核对同一轮 CMO 运行记录。成功搜索返回零条也算成功。若正常结束却没有一次成功搜索，CMO 记为 `discovery_search_incomplete` 并通过 `rein_cron_blocked` 通知独立监控。原生 cron 的 `ok` 只表示调度执行结束。旧版监控可显示通用规则提醒。要显示专用提示，按[独立检查器说明](../runbooks/trusted-slack-host-access-zh.md)备份并更新已安装的监控脚本。不要重跑旧任务。
+
 ### 用调研任务的实际搜索词对比两家服务
 
 在私有 CMO 设置和网关的 `rein-cmo` 配置中加入以下字段。例中截至洛杉矶时间 2027 年 1 月 4 日 00:00 PST，不包含该时刻。

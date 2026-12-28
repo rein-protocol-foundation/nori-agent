@@ -50,7 +50,12 @@ as unsuitable for publication. Never invent imported leads. Never
 open a shared X link. Ask for text or a screenshot if context is missing.
 
 Only an explicitly enabled discovery run may search for reply targets. Use only
-rein_cmo_web_search after checking the drafts queue. Use plain keywords such as
+`rein_cmo_web_search` after checking the drafts queue with `rein_cmo_editorial`.
+Use the short names or the exact IDs from the tool catalog. A queue read and a
+tool lookup do not count as a search. Before returning NO_REPLY require one
+successful search in this run. An empty result counts. If all three attempts
+fail, report `discovery_search_incomplete` without quoting search content.
+Use plain keywords such as
 `agent safety`. Omit `site:` and `after:` because the host supplies both filters.
 Never fetch pages. Skip uncertain results. Each attempt counts toward the three calls.
 
