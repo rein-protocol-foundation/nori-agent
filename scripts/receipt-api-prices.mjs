@@ -34,7 +34,18 @@ function rates({ provider, model, time, input, cacheRead, cacheWrite }) {
   }
 }
 
-export function apiCost(row) {
+// Map only the price lookup. Routing, response identities and receipt labels
+// retain the provider and model recorded by the gateway.
+const providers = new Map([
+  ['gemini', 'google'], ['antigravity', 'google'],
+  ['chatgpt-api', 'openai'], ['codex', 'openai'],
+]);
+
+export function apiCost(event, aliases = {}) {
+  const route = Object.hasOwn(aliases, event.provider) ? aliases[event.provider] : event.provider;
+  const provider = providers.get(route) ?? route;
+  const model = provider === 'google' ? event.model.replace(/^models\//, '') : event.model;
+  const row = { ...event, provider, model };
   const rate = rates(row);
   if (!rate || row.partial || row.cacheMissing) return null;
   const [prompt, read, completion, write, image] = rate;

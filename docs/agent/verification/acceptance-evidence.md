@@ -9,6 +9,7 @@ Read-only isolated exports recognized standalone calls and the configured day’
 and direct rows matched published rate entries. No inference, backfill or send.
 Verify a fresh [scheduled receipt](../reference/daily-agent-receipt.md) against both image
 providers. A missing CLI tool breakdown must keep the subtotal marked incomplete.
+PR #612 review · 2026-12-27 PST · Codex. Reproduced missing Gemini pricing. Six gateway labels now price correctly, and an unconfigured provider remains unknown.
 
 ## Authorized Slack execution lookup
 

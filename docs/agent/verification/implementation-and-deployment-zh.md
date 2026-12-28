@@ -3,6 +3,7 @@
 SA-OBS-02 · 2026-12-27 PST · Codex · [日报 API 估价](acceptance-evidence.md#daily-api-estimates)。
 Node 26.13.1 按英文记录执行。更新旧计价断言，修正本机 Node 路径含空格导致的合成 CLI 启动失败后重跑。
 268 项通过，1 项 Linux 用户隔离测试在 macOS 上跳过，待原生 CI 和真实生图用量验证。回退时同步还原代码及本机桥接脚本，保留用量库和发送记录。
+PR #612 评审 · 2026-12-27 PST · Codex。修复前复现网关别名漏价，修复后同组测试 269 项通过，1 项仅限 Linux 的测试跳过。脚手架和空白检查通过，待 CI。
 
 Refs #190 · SA2 场景 1 · 2026-12-26 PST · Codex · [仅合成验证](acceptance-evidence.md#authorized-slack-execution-lookup)。
 按英文记录使用 Node 24.16.0、本地依赖和缓存 OpenClaw 2026.11.13 SQLite SDK，839 项通过、26 项按后端差异跳过、零失败。

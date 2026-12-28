@@ -486,3 +486,33 @@ test('standalone CLI is project scoped, priced per call and deduplicated against
   assert.equal(result.coverage.supplemental.sources[0].excludedUnowned, 1);
   assert.doesNotMatch(JSON.stringify(result), /work\/nori/);
 });
+
+test('gateway rate aliases preserve provider and model labels, including served auto and Google model paths', async t => {
+  const root = fixture(t);
+  profile(root, { main: [] });
+  const config = { profiles: [{ id: 'slack', root }], providerAliases: { 'custom-route': 'google' } };
+  const native = nativeService();
+  const routes = [
+    ['gemini', 'gemini-3.8-flash', 0.75],
+    ['chatgpt-api', 'gpt-6.2-sol', 2],
+    ['google', 'models/gemini-3.8-flash', 0.75],
+    ['antigravity', 'gemini-3.8-flash', 0.75],
+    ['codex', 'gpt-6.2-astra', 8],
+    ['custom-route', 'gemini-3.8-flash', 0.75],
+  ];
+  for (const [provider, served] of routes) {
+    native.gateway.push({ t: time, agent: 'openclaw', provider, model: 'auto', served,
+      in: 1000, out: 0, cache_read: 0, cache_write: 0, priced: true, cost: 99, status: 200 });
+  }
+  const receipt = () => collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl: native.fetchImpl });
+  const summary = await receipt();
+  for (const [provider, model, rate] of routes) {
+    const item = summary.models.find(row => row.provider === provider && row.model === model);
+    assert.equal(item.estimatedCostUsd, rate / 1000, provider);
+  }
+  assert.equal(summary.totals.estimatedCostUsd, 0.013);
+  delete config.providerAliases;
+  const unknown = await receipt();
+  assert.equal(unknown.totals.unpricedRequests, 1);
+  assert.equal(unknown.totals.knownCostUsd, 0.01225);
+});

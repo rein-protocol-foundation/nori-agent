@@ -226,10 +226,12 @@ async function collectMagpieUsageAttempt({ date, timeZone = DEFAULT_TIMEZONE, no
       const operations = (supplemental.operations ?? []).map(row => ({
         ...safeRow(row), imageOutput: row.imageOutput, imageInput: row.imageInput,
       }));
-      const priced = [...rows, ...supplemental.rows.map(safeRow), ...partial, ...operations].map(row => {
-        const cost = row.zeroUsageFailure ? 0 : apiCost(row);
+      function price(row, aliases) {
+        const cost = row.zeroUsageFailure ? 0 : apiCost(row, aliases);
         return { ...row, cost: cost ?? 0, priced: cost !== null };
-      });
+      }
+      const direct = [...supplemental.rows.map(safeRow), ...partial, ...operations];
+      const priced = rows.map(row => price(row, config.providerAliases ?? {})).concat(direct.map(row => price(row)));
       const summary = summarizeSafe(priced, bounds);
       summary.priceVersion = priceVersion;
       summary.costBasis = 'Official standard API rates in USD, excluding plan charges';

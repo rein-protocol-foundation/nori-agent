@@ -13,6 +13,10 @@ price. Provider and model totals include each event once. The CMO and CLI rows
 are subtotals. A CLI turn can cover multiple HTTP requests. No subscription
 payments, allowances, search, Firecrawl or local PNG rendering enter the estimate.
 The gateway-only diagnostic without a source config retains native pricing.
+For configured receipts, gateway rate lookup applies `providerAliases` once, then
+maps `gemini` and `antigravity` to Google and `chatgpt-api` and `codex` to OpenAI.
+Google model names may include `models/`. The original gateway labels, authentication,
+routing and deduplication keys stay unchanged.
 
 - [Alibaba Cloud Qwen](https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash)
   and [DeepSeek](https://www.alibabacloud.com/help/en/model-studio/deepseek-v4-1-flash)

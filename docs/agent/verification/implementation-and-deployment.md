@@ -5,6 +5,7 @@ Node 26.13.1, `node --test tests/{cmo-*,daily-agent-receipt*,nori-usage-sources}
 Updated old pricing assertions. Reran synthetic CLI fixtures with a space-free Node path
 after shebang failures. 268 passed, one Linux UID test skipped on macOS. Native CI and fresh image
 metadata pending. Revert the code and attended bridge together, retaining usage and delivery state.
+PR #612 review · 2026-12-27 PST · Codex. Gateway price alias regression failed before the fix and passed after it. Same suite, 269 passed and one Linux-only skip. Scaffold and whitespace checks passed. CI pending.
 
 Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex · [Synthetic only](acceptance-evidence.md#authorized-slack-execution-lookup).
 Node 24.16.0 with workspace dependency links and cached OpenClaw 2026.11.13. Set `REIN_TEST_SQLITE_SDK`
