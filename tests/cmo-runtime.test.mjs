@@ -44,14 +44,14 @@ function hostConfig(settings) {
   }, settings);
 }
 
-function register(config, { media, webSearch, launch = () => assert.fail('Unexpected native launch'), waitForRun, system, session } = {}) {
+function register(config, { media, webSearch, warn = message => assert.fail(message), launch = () => assert.fail('Unexpected native launch'), waitForRun, system, session } = {}) {
   const hooks = new Map();
   const tools = new Map();
   let terminal, service;
   const { config: pluginConfig } = config.plugins.entries[PLUGIN_ID];
   plugin.register({
     config, pluginConfig, lifecycle: { onDispose() {} },
-    logger: { warn: message => assert.fail(message) },
+    logger: { warn },
     runtime: { webSearch, channel: { media }, config: { current: () => config }, events: { onAgentEvent: fn => { terminal = fn; return () => {}; } },
       subagent: { run: launch, waitForRun }, system, agent: { session },
       sandbox: { resolveWorkspaceAuthority: ({ config, agentId }) => ({
@@ -214,6 +214,9 @@ test('disabled reply discovery blocks forced cron runs before queue access and r
     assert.equal(readStatus(settings.dbPath).runs.length, 0);
   }
   plugin.replyDiscoveryEnabled = true;
+  assert.equal((await hooks.get('before_agent_run')({}, ctx)).reason, 'cmo_search_unavailable');
+  assert.equal(readStatus(settings.dbPath).runs.length, 0);
+  config.agents.entries[CMO_ID].tools.allow.push('rein_cmo_web_search');
   assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
   plugin.replyDiscoveryEnabled = false;
   await assert.rejects(tools.get(EDITORIAL_TOOL).create(ctx).execute('status', { action: 'status' }), /authority/);
@@ -1431,6 +1434,113 @@ test('marketing reports route only to an explicitly configured channel with web 
       { mode: 'announce', channel: 'slack', accountId: memberChannel.accountId, to: 'channel:' + memberChannel.channelId } :
       { mode: 'none' });
   }
+});
+
+test('CMO resolves only its two catalog tools and keeps native arguments and access restrictions', t => {
+  const config = hostConfig(fixture(t));
+  const before = register(config).hooks.get('before_tool_call');
+  const ctx = { agentId: CMO_ID };
+  const args = { action: 'status', section: 'drafts' };
+  for (const toolName of ['tool_describe', 'dispatch_action', 'tool_call']) {
+    const invoke = (id, context = ctx) => before({ toolName, params: { id, args } }, context);
+    for (const prefix of ['', 'plugin:rein-cmo:', 'rein-cmo:', 'openclaw:rein-cmo:']) {
+      assert.equal(invoke(prefix + 'rein_cmo_web_search').block, true);
+    }
+    config.agents.entries[CMO_ID].tools.allow.push('rein_cmo_web_search');
+    for (const name of [EDITORIAL_TOOL, 'rein_cmo_web_search']) {
+      const alias = 'rein-cmo:' + name;
+      const id = 'openclaw:' + alias;
+      assert.equal(invoke(name), undefined);
+      assert.equal(invoke(id), undefined);
+      assert.deepEqual(invoke(alias), { params: { id, args } });
+      assert.deepEqual(invoke('plugin:' + alias), { params: { id, args } });
+      assert.equal(invoke(alias, { agentId: 'main' }), undefined);
+      for (const bad of ['openclaw:other:' + name, 'mcp:' + alias, id + ':extra', alias + ' ', 'openclaw:rein-cmo:web_fetch',
+        'rein-cmo:rein_cmo_supervise', 'plugin:rein-cmo:read', [id], null]) assert.equal(invoke(bad).block, true);
+    }
+    config.agents.entries[CMO_ID].tools.allow.pop();
+  }
+});
+
+test('Discovery distinguishes a queue lookup, a failed search and a successful empty search across runs', async t => {
+  const settings = { ...fixture(t), replyDiscoveryEnabled: true };
+  const config = hostConfig(settings);
+  config.agents.entries[CMO_ID].tools.allow.push('rein_cmo_web_search');
+  config.plugins.entries.firecrawl = { enabled: true, config: { webSearch: { apiKey: 'synthetic' } } };
+  const bindings = await installCmoCron(config, cronRegistrar().add);
+  const [jobId] = Object.entries(bindings).find(([, job]) => job === 'discovery');
+  const sessionKey = 'agent:cmo-nori:cron:' + jobId;
+  const warnings = [];
+  let fail = true, calls = 0;
+  const { hooks, tools, terminal } = register(config, { warn: msg => warnings.push(msg), webSearch: {
+    search: async () => {
+      calls++;
+      if (fail) throw Error('synthetic provider failure');
+      return { result: { results: [] } };
+    },
+  } });
+  const finish = hooks.get('before_agent_finalize');
+  const start = async runId => {
+    const ctx = { agentId: CMO_ID, runId, jobId, trigger: 'cron', sessionKey, assertInvocationCurrent() {},
+      inputProvenance: { kind: 'internal_system', sourceTool: 'cron', jobId, sourceSessionKey: sessionKey } };
+    assert.equal(await hooks.get('before_agent_run')({}, ctx), undefined);
+    const dispatch = (name, args) => {
+      const id = 'openclaw:rein-cmo:' + name;
+      const before = hooks.get('before_tool_call');
+      assert.equal(before({ toolName: 'tool_describe', params: { id } }, ctx), undefined);
+      assert.equal(before({ toolName: 'dispatch_action', params: { id, args } }, ctx), undefined);
+      return tools.get(name).create(ctx).execute('fixture', args);
+    };
+    return { ctx, status: () => dispatch(EDITORIAL_TOOL, { action: 'status', section: 'drafts' }),
+      search: () => dispatch('rein_cmo_web_search', { query: 'agent safety' }),
+      settle: async () => {
+        terminal({ stream: 'lifecycle', runId, data: { phase: 'end', executionSettled: true } });
+        await new Promise(resolve => setImmediate(resolve));
+        return readStatus(settings.dbPath).runs.find(row => row.runId === runId);
+      } };
+  };
+  const silent = await start('queue-only');
+  const queue = await silent.status();
+  assert.match(queue.content[0].text, /^\{"discovery":.*rein_cmo_web_search/);
+  assert.equal(queue.details.discovery.remainingAttempts, 3);
+  assert.equal((await silent.settle()).errorCode, 'discovery_search_incomplete');
+  assert.equal(finish({}, silent.ctx), undefined);
+  assert.equal(calls, 0);
+  const failed = await start('exhausted');
+  for (let i = 0; i < 3; i++) await assert.rejects(failed.search(), /CMO web search failed/);
+  assert.equal((await failed.status()).details.discovery.remainingAttempts, 0);
+  assert.equal(finish({}, failed.ctx), undefined);
+  assert.equal((await failed.settle()).outcome, 'failed');
+  assert.equal(warnings.length, 2);
+  for (const warning of warnings) {
+    assert.equal(warning, 'rein_cron_blocked ' + JSON.stringify({ source: 'rein-cmo', agentId: CMO_ID,
+      jobId, tool: 'rein_cmo_web_search', rule: 'discovery_search_incomplete' }));
+  }
+  const fresh = await start('fresh');
+  await fresh.status();
+  assert.equal(finish({}, { ...fresh.ctx, sessionKey: 'unrelated' }), undefined);
+  assert.equal(finish({ stopHookActive: true }, fresh.ctx), undefined);
+  const plugin = config.plugins.entries[PLUGIN_ID].config;
+  plugin.replyDiscoveryEnabled = false;
+  assert.equal(finish({}, fresh.ctx), undefined);
+  plugin.replyDiscoveryEnabled = true;
+  config.agents.entries[CMO_ID].tools.allow.pop();
+  assert.equal(finish({}, fresh.ctx), undefined);
+  assert.equal(hooks.get('before_tool_call')({ toolName: 'dispatch_action',
+    params: { id: 'openclaw:rein-cmo:rein_cmo_web_search' } }, fresh.ctx).block, true);
+  config.agents.entries[CMO_ID].tools.allow.push('rein_cmo_web_search');
+  assert.equal(finish({}, fresh.ctx).action, 'revise');
+  assert.equal(finish({}, fresh.ctx), undefined);
+  fail = false;
+  assert.equal((await fresh.search()).details.count, 0);
+  assert.equal((await fresh.status()).details.discovery, undefined);
+  assert.equal((await fresh.settle()).outcome, 'success');
+  const complete = await start('already-searched');
+  await complete.search();
+  assert.equal(finish({}, complete.ctx), undefined);
+  assert.equal((await complete.settle()).outcome, 'success');
+  assert.equal(calls, 5);
+  assert.equal(warnings.length, 2);
 });
 
 test('discovery accepts only recent Firecrawl results and keeps the target and review bound to one run', async t => {
