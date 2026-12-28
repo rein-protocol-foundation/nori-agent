@@ -183,11 +183,12 @@ def run_receipt(config, *, date=None, send=False, revision=None, run=subprocess.
             raise ValueError('Renderer returned an invalid receipt image')
         if not send:
             return {'status': 'preview', 'date': str(day), 'png': str(png), **revision_result}
-        scope = ('统计配置的 Nori 网关、所有 OpenClaw agents 及已归属的 ACP 用量；'
+        scope = ('统计配置的 Nori 网关、所有 OpenClaw agents 及已归属的 ACP、独立 CLI 和生图用量；'
                  '缺失数据和未定价项目见小票覆盖说明。' if config.get('sourcesConfig') else
                  '统计本机 Magpie 网关请求；未经过网关的 ACP / 其他直接调用不在统计范围内。')
         caption = (f'Nori 每日 AI 用量 · {day} ({zone})\n'
-                   '按 Magpie 目录 API 价格估算，不计算订阅套餐扣费，非实际账单。' + scope)
+                   + ('按官方 API 标准价折算，' if config.get('sourcesConfig') else '按 Magpie 目录 API 价格估算，')
+                   + '不计算订阅套餐扣费，非实际账单。' + scope)
         if revision is not None:
             caption = f'更正 / CORRECTED · {revision}\n' + caption
         command = [node, config['openclawLauncher'], 'message', 'send', '--channel', 'slack',

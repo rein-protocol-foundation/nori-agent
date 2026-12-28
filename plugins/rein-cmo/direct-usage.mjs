@@ -24,7 +24,7 @@ function counters(value) {
   const usage = value?.usageMetadata ?? value?.usage ?? value?.metadata?.usageMetadata ?? {};
   const input = counter(usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokenCount);
   const cache = counter(usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens ??
-    usage.cached_input_tokens ?? usage.cached_tokens ?? usage.cachedContentTokenCount);
+    usage.cached_input_tokens ?? usage.cached_tokens ?? usage.cachedContentTokenCount ?? (usage.promptTokenCount !== undefined ? 0 : null));
   const reasoning = counter(usage.completion_tokens_details?.reasoning_tokens ??
     usage.output_tokens_details?.reasoning_tokens ?? usage.reasoning_output_tokens ?? usage.thoughtsTokenCount);
   const candidates = counter(usage.candidatesTokenCount);
@@ -50,7 +50,11 @@ export function beginUsage(dbPath, operation, provider, model, started = Date.no
       provider TEXT NOT NULL, model TEXT NOT NULL, responseHash TEXT, status INTEGER,
       input INTEGER, output INTEGER, cached INTEGER, reasoning INTEGER, total INTEGER
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS direct_usage_time ON direct_usage(started)`);
+    CREATE INDEX IF NOT EXISTS direct_usage_time ON direct_usage(started);
+    CREATE TABLE IF NOT EXISTS direct_details (
+      attempt TEXT PRIMARY KEY, writes INTEGER, imageModel TEXT, imageInput INTEGER,
+      imagePixels INTEGER, imageOutput INTEGER
+    ) STRICT`);
     db.prepare('INSERT INTO direct_usage(attempt,started,operation,provider,model) VALUES (?,?,?,?,?)')
       .run(attempt, started, operation, provider, model);
   });
@@ -58,8 +62,28 @@ export function beginUsage(dbPath, operation, provider, model, started = Date.no
     const id = value?.responseId ?? value?.id;
     const hash = typeof id === 'string' && id && id.length <= 512
       ? createHash('sha256').update(JSON.stringify(['response', provider, id])).digest('hex') : null;
+    const writes = counter(value?.usage?.cache_write_input_tokens ?? value?.usage?.input_tokens_details?.cache_write_tokens ?? 0);
+    const image = operation === 'codex-image' ? value?.image : null;
+    let imageModel = null, input = null, pixels = null, output = null;
+    if (typeof image?.model === 'string' && /^gpt-image-2\.[56]-(sunburst|flare)$/.test(image.model) &&
+        [image.input, image.pixels, image.output].every(n => counter(n) !== null) && image.pixels <= image.input) {
+      ({ model: imageModel, input, pixels, output } = image);
+    }
+    if (operation === 'gemini-image') {
+      const metadata = value?.usageMetadata ?? value?.metadata?.usageMetadata;
+      const parts = metadata?.candidatesTokensDetails;
+      if (Array.isArray(parts) && parts.length && parts.every(p => ['IMAGE', 'TEXT'].includes(p?.modality) && counter(p.tokenCount) !== null) &&
+          parts.reduce((sum, p) => sum + p.tokenCount, 0) === metadata.candidatesTokenCount) {
+        output = parts.reduce((sum, p) => sum + (p.modality === 'IMAGE' ? p.tokenCount : 0), 0);
+      } else if (parts == null && value?.imageOnly) {
+        output = counter(metadata?.candidatesTokenCount);
+      }
+    }
+    db.exec('BEGIN IMMEDIATE');
+    db.prepare('INSERT INTO direct_details VALUES (?,?,?,?,?,?)').run(attempt, writes, imageModel, input, pixels, output);
     db.prepare(`UPDATE direct_usage SET responseHash=?,status=?,input=?,output=?,cached=?,reasoning=?,total=?
       WHERE attempt=?`).run(hash, counter(status), ...counters(value), attempt);
+    db.exec('COMMIT');
   });
 }
 

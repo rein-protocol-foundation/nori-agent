@@ -272,3 +272,18 @@ test('identified failed attempts with explicit zero usage cost zero without hidi
   }
   assert.equal(summarizeUsage([{...failed, model: 'auto', served: 'deepseek-v4.1-flash'}], bounds).totals.unpricedRequests, 0);
 });
+
+test('official prices account for Beijing hours, holidays, Google cutover, and per-request OpenAI context', async () => {
+  const { apiCost } = await import('../scripts/receipt-api-prices.mjs');
+  const cost = (provider, model, instant, extra) => apiCost({ provider, model, time: Date.parse(instant),
+    input: 100, cacheRead: 0, cacheWrite: 0, output: 0, ...extra });
+  const deepseek = instant => cost('bailian-token-plan', 'deepseek-v4.1-flash', instant);
+  assert.equal(deepseek('2026-12-28T01:00:00Z'), 100 * 0.283 / 1e6);
+  assert.equal(deepseek('2026-12-28T04:00:00Z'), 100 * 0.141 / 1e6);
+  assert.equal(deepseek('2027-01-01T02:00:00Z'), 100 * 0.141 / 1e6);
+  assert.equal(cost('google', 'gemini-3.8-flash', '2026-12-31T23:59:59Z'), 0.000075);
+  assert.equal(cost('google', 'gemini-3.8-flash', '2027-01-01T00:00:00Z'), 0.00015);
+  assert.equal(cost('openai', 'gpt-6.2-astra', bounds.start, { input: 272000 }), 2.176);
+  assert.equal(cost('openai', 'gpt-6.2-astra', bounds.start, { input: 272001 }), 4.352016);
+  assert.equal(cost('openai', 'codex-auto-review', bounds.start), null);
+});

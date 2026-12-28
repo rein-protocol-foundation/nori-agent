@@ -22,11 +22,35 @@ export function turnUsage(stdout) {
   }
   if (turns.length !== 1) return null;
   const usage = {};
-  for (const key of ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens']) {
+  for (const key of ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens']) {
     const n = turns[0]?.[key];
     if (Number.isSafeInteger(n) && n >= 0) usage[key] = n;
   }
   return usage;
+}
+
+// Only separately reported tool counters may be added to a turn's LLM tokens.
+// Metadata is optional and backend-specific. Never guess quality from PNG dimensions.
+export function imageUsage(stdout) {
+  const images = [];
+  for (const line of stdout.split('\n')) {
+    if (!line.trim()) continue;
+    let event;
+    try { event = JSON.parse(line); } catch { return null; }
+    const item = event?.item;
+    if (event?.type !== 'item.completed' || !['image_generation', 'imageGeneration'].includes(item?.type)) continue;
+    const data = item.image_metadata ?? item.imageMetadata ?? item;
+    const usage = data.usage;
+    const input = usage?.input_tokens, output = usage?.output_tokens;
+    const pixels = usage?.input_tokens_details?.image_tokens;
+    const text = usage?.input_tokens_details?.text_tokens;
+    if (typeof data.model !== 'string' || !/^gpt-image-2\.[56]-(sunburst|flare)$/.test(data.model) ||
+        ![input, output, pixels, text].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        pixels + text !== input || usage.input_tokens_details.cached_tokens ||
+        (usage.total_tokens !== undefined && usage.total_tokens !== input + output)) return null;
+    images.push({ model: data.model, input, output, pixels });
+  }
+  return images.length === 1 ? images[0] : null;
 }
 
 async function codex(root, prompt, inputs, review, signal, meter) {
@@ -40,9 +64,13 @@ async function codex(root, prompt, inputs, review, signal, meter) {
   ], { cwd: join(root, 'work'), signal, killSignal: 'SIGKILL', timeout: review ? 45000 : 140000,
     env: { HOME: root, CODEX_HOME: root, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' } });
   child.child.stdin.on('error', () => {}).end(prompt);
-  try { meter.usage = turnUsage((await child).stdout); }
+  function observe(stdout) {
+    meter.usage = turnUsage(stdout);
+    if (!review) meter.image = imageUsage(stdout);
+  }
+  try { observe((await child).stdout); }
   catch (error) {
-    meter.usage = turnUsage(error.stdout ?? '');
+    observe(error.stdout ?? '');
     throw error;
   }
   return (await readFile(output, 'utf8')).trim();

@@ -4,7 +4,7 @@
     {
       "id": "nori-acp-pilot",
       "root": "/var/lib/nori-acp-pilot/codex-home",
-      "originators": ["acpx"],
+      "originators": ["acpx", "codex_exec", "codex_cli_rs", "codex-tui", "nori-policy-check"],
       "providerAliases": { "pilot-openai": "openai" }
     }
   ]

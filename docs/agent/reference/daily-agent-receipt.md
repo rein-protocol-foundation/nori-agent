@@ -4,6 +4,37 @@ Owner: Codex. Date: 2026-11-12, America/Los_Angeles.
 This is the daily receipt slice of #68, not completion of channel attribution,
 Axiom dashboards or allowance alerts. Apply through a dedicated PR.
 
+## Daily API equivalent · December 27, 2026 PST
+
+With `--sources-config`, the receipt recomputes USD at standard published API rates
+per event. The [price snapshot](../../../scripts/receipt-api-prices.mjs) is dated on
+the receipt. Models without a verified rate keep their tokens and an unavailable
+price. Provider and model totals include each event once. The CMO and CLI rows
+are subtotals. A CLI turn can cover multiple HTTP requests. No subscription
+payments, allowances, search, Firecrawl or local PNG rendering enter the estimate.
+The gateway-only diagnostic without a source config retains native pricing.
+
+- [Alibaba Cloud Qwen](https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash)
+  and [DeepSeek](https://www.alibabacloud.com/help/en/model-studio/deepseek-v4-1-flash)
+  use Beijing USD rates. DeepSeek peak windows use Beijing local time and the
+  [2027 holiday calendar](https://www.forestry.gov.cn/lyj/1/szxx/20261105/695102.html).
+  Extend the calendar before 2028. Unverified peak days stay unpriced.
+- [OpenAI standard prices](https://developers.openai.com/api/docs/pricing) cover
+  [6.2 Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra),
+  [6.1 Sol](https://developers.openai.com/api/docs/models/gpt-6.1-sol),
+  6.3 Astra, 6.2 Sol and [5.4 Mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
+  GPT-6 rates assume 30-minute writes. The 272,000 threshold applies to inclusive input
+  per record. When only a CLI turn is available, its context tier is approximate.
+  [Image 2.5](https://developers.openai.com/api/docs/models/gpt-image-2.5-flare)
+  and Image 2.6 require separate tool usage with text and image input counts.
+- [Gemini](https://ai.google.dev/gemini-api/docs/pricing) uses the January 1,
+  2027 UTC rate change for 3.8 Flash. For 3.1 Flash Image, price image output at
+  $60/M and text plus thoughts at $3/M. No explicit cache is requested.
+  The host listens for the native Google HTTP response only within the render
+  invocation. The bounded observer also handles compressed responses and never
+  saves payloads. A transport without diagnostics needs SDK usage metadata.
+  A mixed output without modality counters remains unpriced.
+
 ## CMO direct calls · December 24, 2026 PST
 
 The host creates a private 0600 SQLite file next to the configured editorial
@@ -30,15 +61,16 @@ the current ACP export before selecting the day. This covers the sandbox
 deadline across midnight. A matching immutable native record keeps its original
 timestamp when its counters agree. Otherwise new sandbox rows use dispatch time.
 Conflicting accounting blocks refresh.
-Independent attempts without IDs retain their dispatch UUID. Complete rows
-use existing Magpie pricing. HTTP responses missing counters still count as
-attempts. A known inclusive input without a cache split contributes to tokens
-once and disables the aggregate cache percentage. Such rows stay unpriced.
-Interruptions without a confirmed response, native image generation and Codex
-CLI turns appear separately as operations with unknown cost. The updated
-attended Codex bridge returns generation and visual review turn counters when
-available. An older bridge cannot establish either the counters or the review.
-The CLI cannot establish image tool billing or the number of underlying calls.
+Independent attempts without IDs retain their dispatch UUID. The additive `direct_details` table records cache writes
+and image token splits. Existing rows remain readable. An interrupted request
+or missing usage leaves a visible gap. A partial first day remains partial.
+
+The operator bridge reports the generation and visual review turns independently,
+including rejected drafts. Use the current bridge on the next attended session.
+If the CLI gives an independent image model and usage in a completed image item,
+the host adds a separate tool row. Otherwise the receipt shows a tool gap alongside
+the known language tokens. PNG dimensions alone cannot establish quality or cost.
+Do not replay jobs or rewrite previous receipts. Rollback can retain the new table.
 
 For live acceptance, use a full subsequent Los Angeles day with fresh CMO
 activity. Compare dispatches and each gap against gateway IDs, both ACP exports,
@@ -65,7 +97,7 @@ The OpenAI account screenshot originally compared with the weekly receipt was
 confirmed by the operator to be **local OpenCode usage**, not Nori. Do not import
 account-wide totals or unrelated CLI/development usage into Nori receipts.
 
-The follow-up keeps existing prices and the Provider → model layout. Unknown
+The original follow-up kept the Provider → model layout. Unknown
 items remain explicit; the total displays the known subtotal with a superscript
 `*` and an exclusion footnote. Historical Bailian `auto` rows that contain no
 actual served-model identity cannot be assigned a guessed model or price. A
@@ -85,8 +117,7 @@ usage must not be added a second time. An explicit refresh submits only owned,
 deduplicated direct requests to Magpie's native reported-usage API, omitting
 cost so Magpie applies its own catalog and configuration. Stable opaque request
 IDs make retries idempotent. The report reads only the exact owned request-ID
-set, not all reported/log usage. No prices or duplicate pricer are embedded in
-receipt code. A native offline check confirmed historical GPT-5.4 Mini and Codex
+set, not all reported/log usage. The daily API estimate is independent of native ledger prices. A native offline check confirmed historical GPT-5.4 Mini and Codex
 auto-review price correctly even when absent from the current model picker.
 
 Native aggregate usage APIs do not supply the per-call identity needed for this
@@ -102,8 +133,13 @@ the text records its own provider usage, so they are excluded as placeholders;
 a nonzero one is a coverage gap. Unsupported,
 unreadable or conflicting evidence is a coverage gap, not zero usage.
 
-Codex roots require explicit Nori ownership and the expected `acpx` originator.
-Standalone Codex/OpenCode calls are excluded. The isolated ACP account retains
+Both dedicated Nori Codex account exports now include `acpx`, `codex_exec`,
+`codex_cli_rs`, `codex-tui` and `nori-policy-check` at their exact private home paths.
+No change to the protected exporter files is needed. Other roots retain their
+configured originators (default `acpx`). For a shared Codex home, configure an
+absolute `projectRoot` on the `codexRoots` entry and an explicit `originators`
+list. Only sessions started within that project qualify. Another workstation
+requires a separate trusted export. No personal home is automatically imported. The isolated ACP account retains
 its private transcript permissions. Its exporter emits only usage metadata and
 opaque deduplication keys; no prompts, responses or raw session IDs leave the
 account. See [export configuration](../../../config/nori-codex-usage-export.example.json).
@@ -179,16 +215,13 @@ paginated `GET /v1/magpie/usage/requests` data with `via=through`.
 
 The main body groups **Provider → model IDs**, with provider subtotals, brand icons
 and USD estimates. Only providers/models with requests in the selected day appear.
-Per-model rows contain costs only; total tokens, uncached input, output, cache-hit
+Configured receipts show model tokens and costs. Aggregate total tokens, uncached input, output, cache-hit
 percentage and the number of requests without a matched price appear at the bottom.
 Unknown pricing remains an explicit configuration/data-quality gap, never a zero
-price or an assertion that the model has no published API rate. The report uses
-Magpie's native catalog/configuration prices and contains no hardcoded model rates.
-It says **Magpie catalog estimate, not a bill**; subscription cash charges are excluded.
-Magpie's uncached input, cache reads and cache writes are combined once; reasoning
+price or an assertion that the model has no published API rate. Magpie's uncached input, cache reads and cache writes are combined once; reasoning
 is already within output. Requests forwarded through multiple attempts remain
 individual attempts. Direct session-log/reported usage is excluded so it cannot
-duplicate gateway records. Native ACP calls that bypass Magpie are outside coverage.
+duplicate gateway records. The configured receipt joins owned ACP evidence separately.
 
 Magpie client names do not establish Nori internal Agent or Slack/Discord channel
 attribution. There is no invented per-channel breakdown, streak, daily-average
@@ -196,7 +229,7 @@ comparison, subscription cash charge or missing usage estimate. No account,
 credential, session identifier, request/response ID, prompt or error body is
 written to the report. Only aggregate usage leaves the host.
 
-## Native price mapping
+## Native price mapping for the gateway-only diagnostic
 
 The China `bailian-token-plan` preset in pinned Magpie has no catalog mapping.
 The model `deepseek-v4.1-flash` is available in `alibaba-cn`, while maker fallback
@@ -439,8 +472,7 @@ fields do not identify the actual model and they lie outside November 11.
 The native `priced` flag is also false on observed zero-token failed attempts.
 The footer faithfully reports the flag; it does not assert that a model has no
 published API rate. Unknown mappings/data must not become fabricated zero prices.
-Catalog mappings and verified rate overrides belong in private Magpie configuration,
-never renderer code. No broader SA-OBS-02 milestone is completed by this follow-up.
+Native catalog mappings stay in private Magpie configuration. No broader SA-OBS-02 milestone is completed by this follow-up.
 
 ## Schedule recovery — November 18, 2026
 

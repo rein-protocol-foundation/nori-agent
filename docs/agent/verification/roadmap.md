@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA-OBS-02 · 2026-12-27 PST · Codex. [Daily API estimates](acceptance-evidence.md#daily-api-estimates) validated locally. Live image counters pending. / 日报官方 API 估价已本地验证，待真实生图回执验收。
+
 Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex. [Authorized execution lookup](acceptance-evidence.md#authorized-slack-execution-lookup) passed synthetic checks. Ordinary Slack acceptance remains open. / 已合成验证跨线程授权查询，普通用户真实验收仍开放。
 
 Refs #154 · AC05–07 · 2026-12-26 PST · Codex. [Events pilot preflight](acceptance-evidence.md#events-pilot-policy) passed locally. [Foundation #74](https://github.com/rein-protocol-foundation/ReinProtocolFoundation/pull/74) shipped disabled. [Private ingress](../requirements/integration-contracts.md#private-events-ingress-remains-blocked) and live acceptance remain blocked. / 后端已上线，试点关闭。私信缺原始签名和入队前隔离，真实验收未通过。
