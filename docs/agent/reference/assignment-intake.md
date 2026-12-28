@@ -52,6 +52,52 @@ Without a reference or binding, Jev compares the current message with approved g
 
 无引用和绑定时，Jev 每批最多比较 64 张单，只使用当前消息和词表允许的目标、验收、约束和结果。仅唯一明确匹配（≥0.90）且其余明确无关时复用。否则请用户给出编号，最多列五个已核实候选。登记先查精确草稿，新写入前再核对改写。缺少获准目标或验收字段、含归档单超过五百张、判断存疑时均不能断定无重复。仅在允许追加审核的项目启用。
 
+## Optional decision and worker limits / 可选的决策和主回复限额
+
+Both options default to absent. For new mentioned text in the approved main/default room,
+`assignmentIntake.decisionWindow` accepts exactly `startsAt` and `expiresAt` (epoch milliseconds,
+start inclusive, end exclusive, up to 15 minutes), `model` (the existing hosted
+`typesafe/jev-1.13.0` or `typesafe/jev-1.16.0`) and `maxDecisions` (1–12). Keep the existing paid
+decision switch, project, mirror, private audience and sender checks. Never change a shared model
+to qualify. Registration review, each comparison batch and each progress review spend one slot
+before evaluation. A registration with 65 comparable candidates needs three slots. Exact resolution
+can still skip comparison. The private intent database records operation and policy hashes and
+window times. Overlapping changes, duplicates, missing preflight, expiry and storage failures deny
+the call or result. Unknown outcomes consume their slot. Each slot permits 32 native preflight
+checks including retries. Preserve the database across reloads and rollback.
+
+两个选项默认均不配置。只对获准频道中 main/default 收到的新提及文字使用
+`assignmentIntake.decisionWindow`。起止为毫秒时间戳，含开始不含结束，最长 15 分钟。沿用上述
+固定托管版本、付费决策开关及项目、镜像、私有受众和发送者授权，不切换共享模型。共用
+1–12 次额度，登记审核、每批比较、每次进度审核在调用前各占一次。65 个可比较候选加登记审核
+共需三次，精确定位仍可跳过比较。私有登记库记录操作与策略摘要和窗口时间，重载或回退时保留。
+窗口重叠且策略变动、重复操作、缺少预检、过期或存储异常都会拒绝调用或结果。未知结果不退款，
+每次最多允许 32 次原生预检，含重试。
+
+To restrict the worker too, copy those four fields into `rein-router.config.slackAssignmentWindow`
+and add `workspaceId`, `channelId`, `senderIds` (exact assignment sender list, all in the room's
+explicit users) and `maxGatewayRequestsPerDay` (1–32, shared main UTC day, window within one day).
+Require native mentions, the verified single-model `general` subscription and no fallback.
+Use this instead of `slackTextWindow`. Only a fresh dispatch matched to the native user write can
+start a guarded run. The original task loop still authorizes registration, resolution and enabled
+progress actions. Other tools, nested dispatch and background wakes in scope are blocked.
+A missing assignment tool surface fails closed. Leave both settings in place until runs settle,
+then restore prior settings together and retain both ledgers. Never replay an old event.
+
+若同时约束主回复，在 `rein-router.config.slackAssignmentWindow` 复制以上四项，添加
+`workspaceId`、`channelId`、与派单授权完全一致且列入频道名单的 `senderIds` 及
+`maxGatewayRequestsPerDay`（1–32，main 按 UTC 日共享，窗口不可跨日）。须开启原生提及要求，
+沿用已核验的单模型 general 订阅且无回退。与 `slackTextWindow` 互斥。只接受新入站与原生用户写入
+匹配的请求。登记、定位及已开启的进度动作仍由原任务循环授权。范围内其他工具、嵌套分发和后台
+唤醒均拒绝，派单工具缺失也会拒绝。等运行结束后一起恢复原设置，保留两份账本，不重放旧事件。
+
+These are call limits. Verify [provider terms, dispatch checks and uncovered paths](slack-participation.md)
+independently before any funded trial. Preprocessing, untagged completions, independent plugins,
+execution and subsequent review need separate coverage. A restricted run cannot prove those scenarios.
+
+这是调用次数限制。实测前须另核对[供应商条款、逐次预检与未覆盖路径](slack-participation.md)。
+预处理、无来源补全、独立插件、实际执行及后续审阅均须另有费用保障，不能据此验收这些场景。
+
 ## Evidence and recovery / 证据与恢复
 
 Share the persistent private `assignment-intake/intents.sqlite` across workers. Preserve it on restart and rollback. It stores hashed bindings, source UUIDs, mirror references and reply claims. Until the latest creation is confirmed and visible in the project scan, a different draft cannot create another issue.

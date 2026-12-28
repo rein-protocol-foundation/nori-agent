@@ -1,5 +1,23 @@
 # Acceptance evidence
 
+## Slack assignment limits
+
+Refs #211–217 · v2.1 scenarios 1–7 · 2026-12-28 PST · Codex · Local only, open.
+[Decision tests](../../../tests/assignment-budget.test.mjs) cover pre-call claims, 65 candidates,
+progress, concurrent workers, process death, replay, expiry and revocation. A synthetic veto stopped
+three ordinary requests before tracker access. [Router tests](../../../tests/slack-text-window.test.mjs)
+cover fresh mentions, a singleton worker, direct and compact tool restrictions, disabled progress,
+missing tools and unrelated rooms. No live account, inference, message or ticket. The earlier
+assignment-disabled baseline cannot establish #211. Before live acceptance, verify the
+[remaining cost boundaries](../reference/assignment-intake.md), native hooks and identities.
+With intake available, check reply quality and both tracker counts after each new question,
+progress inquiry and idea. Verify a new explicit assignment separately under #212.
+
+仅本地验证，工单仍开放。合成数据覆盖登记、65 个候选分批比较、进度、并发与中断、重放、
+过期、撤销及工具边界。三种普通请求由模拟审核否决，未访问工单系统。未用真实账号、推理、
+消息或工单。派单关闭时的基线不足以验收 #211。待核实剩余费用边界、原生钩子和身份后，
+在可派单状态下逐条核对新提问、查进度、讨论想法的回复与两端工单数。明确交办另验 #212。
+
 ## Daily API estimates
 
 SA-OBS-02 · 2026-12-27 PST · Codex · Partial.

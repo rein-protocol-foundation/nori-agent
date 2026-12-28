@@ -1,5 +1,11 @@
 # Nori-Agent 开发、验证与部署记录
 
+Refs #211–217 · 2026-12-28 PST · Codex · [仅本地验证](acceptance-evidence.md#slack-assignment-limits)。
+Node 26.13.1 和离线缓存的 OpenClaw 2026.11.13，命令见英文记录。补齐离线 SDK、
+修正并发模拟器缺失的预检并更新精确钩子清单后，321 项通过，无跳过。脚手架和空白检查通过。
+两项配置默认关闭。未部署或实测，回退保留两份账本。仍待原生 CI、供应商硬限、后台调用归属及
+新 Slack 回复和双端工单证据。
+
 SA-OBS-02 · 2026-12-27 PST · Codex · [日报 API 估价](acceptance-evidence.md#daily-api-estimates)。
 Node 26.13.1 按英文记录执行。更新旧计价断言，修正本机 Node 路径含空格导致的合成 CLI 启动失败后重跑。
 268 项通过，1 项 Linux 用户隔离测试在 macOS 上跳过，待原生 CI 和真实生图用量验证。回退时同步还原代码及本机桥接脚本，保留用量库和发送记录。

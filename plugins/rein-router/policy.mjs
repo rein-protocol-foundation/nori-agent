@@ -129,7 +129,7 @@ function freeze(value) {
 /** Validate operator configuration without resolving secrets or contacting services. */
 export function validateRouterConfig(raw = {}) {
   object(raw, 'config', ['enabled', 'gateway', 'routes', 'defaultRoute', 'fallbackRoutes',
-    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'nativeAgentRoutes', 'runBudget', 'contextTokens', 'slackTextWindow']);
+    'allowPaidUsage', 'channels', 'adminSenders', 'developmentChannels', 'larkDevelopmentGroup', 'decision', 'scopedPolicies', 'nativeAgentRoutes', 'runBudget', 'contextTokens', 'slackTextWindow', 'slackAssignmentWindow']);
   const enabled = boolean(raw.enabled, 'enabled', false);
   // Host-owned effective context cap for every generated model (#282): compaction and session
   // budgeting use it instead of the provider's full window, bounding every turn's prompt.
@@ -210,9 +210,12 @@ export function validateRouterConfig(raw = {}) {
   }
   // participation, participationPolicySource, trustedSlackChannels and scheduleInPublicChannels moved to
   // rein-slack-participation and rein-slack-scheduling (#264) and were removed from the router in #354.
-  const slackTextWindow = validateSlackTextWindow(raw.slackTextWindow, {
-    routes, defaultRoute, gateway: normalizedGateway, fallbackRoutes, scopedPolicies, developmentChannels });
-  return freeze({ ...(slackTextWindow ? { slackTextWindow } : {}), ...(contextTokens ? { contextTokens } : {}),
+  const windowConfig = { routes, defaultRoute, gateway: normalizedGateway, fallbackRoutes, scopedPolicies, developmentChannels };
+  const slackTextWindow = validateSlackTextWindow(raw.slackTextWindow, windowConfig);
+  const slackAssignmentWindow = validateSlackTextWindow(raw.slackAssignmentWindow, windowConfig, true);
+  if (slackAssignmentWindow && (slackTextWindow || defaultRoute !== 'general' || !decision.allowPaidJev)) invalid('slackAssignmentWindow');
+  return freeze({ ...(slackAssignmentWindow ? { slackAssignmentWindow } : {}),
+    ...(slackTextWindow ? { slackTextWindow } : {}), ...(contextTokens ? { contextTokens } : {}),
     ...(larkDevelopmentGroup ? { larkDevelopmentGroup } : {}),
     ...(scopedPolicies ? { scopedPolicies } : {}), enabled, gateway: normalizedGateway ?? undefined, routes, defaultRoute: defaultRoute ?? undefined, fallbackRoutes,
     allowPaidUsage, channels, adminSenders, developmentChannels, ...(nativeAgentRoutes ? { nativeAgentRoutes } : {}), decision,

@@ -1,0 +1,59 @@
+import { pinnedSlackDecisionModel } from '@rein-protocol/router-config/host-config';
+
+const deny = () => { throw Error('assignment_decision_unavailable'); };
+
+export function validateDecisionWindow(w, channel) {
+  if (w === undefined) return;
+  if (!w || Object.getPrototypeOf(w) !== Object.prototype ||
+      Object.keys(w).some(key => !['startsAt', 'expiresAt', 'maxDecisions', 'model'].includes(key)) ||
+      channel.agentId !== 'main' || channel.accountId !== 'default' ||
+      !Number.isSafeInteger(w.startsAt) || w.startsAt <= 0 || !Number.isSafeInteger(w.expiresAt) ||
+      w.expiresAt <= w.startsAt || w.expiresAt - w.startsAt > 900000 ||
+      !Number.isSafeInteger(w.maxDecisions) || w.maxDecisions < 1 || w.maxDecisions > 12 ||
+      !['typesafe/jev-1.13.0', 'typesafe/jev-1.16.0'].includes(w.model))
+    throw Error('rein_assignment_policy_invalid');
+}
+
+export function checkDecisionWindow(w, host, eventId, now) {
+  const sent = Number(eventId) * 1000;
+  if (!(now >= w.startsAt && now < w.expiresAt && sent >= w.startsAt && sent <= now) ||
+      pinnedSlackDecisionModel(host) !== w.model) deny();
+}
+
+// One assignment policy per state directory. Bind overlapping windows to the
+// first policy, so changing the start, scope or cap cannot refill a live window.
+// A single SQLite write serializes the limit check and claim across connections.
+function reserve(db, w, policy, operation) {
+  db.exec(`CREATE TABLE IF NOT EXISTS assignment_decisions (
+    operation TEXT PRIMARY KEY, policy TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL)`);
+  const claim = db.prepare(`INSERT INTO assignment_decisions
+    SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM assignment_decisions WHERE policy=?) < ?
+    AND NOT EXISTS (SELECT 1 FROM assignment_decisions WHERE start < ? AND end > ? AND policy <> ?)`);
+  if (!claim.run(operation, policy, w.startsAt, w.expiresAt, policy, w.maxDecisions, w.expiresAt, w.startsAt, policy).changes) deny();
+}
+
+export function boundedDecisions({ decisions, open, check, policy, channel, event, digest }) {
+  const fingerprint = digest(channel, policy);
+  let batch = 0;
+  return { async evaluate(input, options) {
+    const { purpose } = options;
+    if (!['rein-acp.assignment', 'rein-acp.assignment-match', 'rein-acp.assignment-progress'].includes(purpose)) deny();
+    const index = purpose === 'rein-acp.assignment-match' ? batch++ : 0;
+    check();
+    reserve(open(), policy.decisionWindow, fingerprint, digest(event, purpose, index));
+    check();
+    // Like the passive classifier, count every native preflight, including
+    // retries. A failed or late check invalidates the result even if caught.
+    let checks = 0, active = true;
+    const assertCurrent = () => {
+      if (!active || ++checks > 32) { active = false; deny(); }
+      try { check(); } catch (error) { active = false; throw error; }
+    };
+    try {
+      const result = await decisions.evaluate(input, { ...options, assertCurrent });
+      if (!active || !checks) deny();
+      check();
+      return result;
+    } finally { active = false; }
+  } };
+}

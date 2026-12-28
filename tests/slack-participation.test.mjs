@@ -315,7 +315,7 @@ test('the participation plugin ships its modules and owns the policy schema; the
   assert.ok(!routerPkg.files.some(file => file.startsWith('slack-participation')));
   const routerIndex = await readFile(new URL('index.ts', router), 'utf8');
   assert.doesNotMatch(routerIndex, /from '[^']*slack-participation/);
-  // The optional reservation offers a budget only. Participation owns classification.
-  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', (\w+)/g)].map(match => match[1]),
-    ['larkBroadcast', 'offerBoundedSlackDecision', 'createParticipationFallback']);
+  // The assignment observer only binds a mention to a write. Participation owns classification.
+  assert.deepEqual([...routerIndex.matchAll(/api\.on\('reply_dispatch', ([\w.]+)/g)].map(match => match[1]),
+    ['larkBroadcast', 'router.assignmentSources.dispatched', 'offerBoundedSlackDecision', 'createParticipationFallback']);
 });

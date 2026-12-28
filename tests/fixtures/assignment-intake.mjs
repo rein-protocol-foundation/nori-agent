@@ -36,7 +36,14 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     'rein-router': { enabled: true, config: { enabled: true, decision: { allowPaidJev: true } } },
   } } };
   const f = { stateDir, host, requests: [], githubWrites: [], issues: [], posts: [], order: [], replies: [], member: true, trusted: true, reviews: 0 };
-  const decisions = { async evaluate({ state, questions }) {
+  f.setDecisionWindow = window => {
+    settings.assignmentIntake.decisionWindow = window;
+    host.plugins.entries['rein-acp'].config = structuredClone(settings);
+    host.agents = { defaults: { decisionModel: window?.model } };
+    host.plugins.entries.typesafe = { enabled: true };
+  };
+  const decisions = { async evaluate({ state, questions }, options) {
+    if (f.onDecision) await f.onDecision(options, state);
     if (state.candidates) {
       f.comparison = state;
       return { status: 'ok', result: { answers: Object.fromEntries(Object.keys(questions).map((key, i) => {
@@ -128,7 +135,7 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
   };
   f.run = async ({ sender = actor, runId = 'run', dispatch = {}, args = draft, eventId = id, written = eventId, thread = eventId, delivery = thread } = {}) => {
     const config = validateAcpConfig(settings);
-    const clock = () => Number(id) * 1000 + 5000;
+    const clock = () => f.now ?? Number(id) * 1000 + 5000;
     const intake = createAssignmentIntake({ config, stateDir, liveConfig: () => host, decisions, clock,
       transportForProfile: f.transportForProfile, env: { ...f.env, NORI_LINEAR_KEY: 'synthetic', NORI_GITHUB_READ: 'synthetic' }, fetchImpl });
     const runtime = createTaskLoop({ config, intake, clock, authorize: async () => f.member,
@@ -141,7 +148,7 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     const sessionKey = 'agent:main:slack:channel:cdemo001:thread:' + thread;
     const src = { runId, agentId: 'main', sessionKey, trigger: 'user', channel: 'slack',
       accountId: 'default', chatId: channel.channelId, senderId: sender };
-    intake.dispatched({ sessionKey, ctx: { Provider: 'slack', Surface: 'slack', NativeChannelId: channel.channelId,
+    intake.dispatched({ sessionKey, isTailDispatch: f.tail, ctx: { WasMentioned: true, Provider: 'slack', Surface: 'slack', NativeChannelId: channel.channelId,
       ChatId: channel.channelId, GroupSpace: channel.workspaceId, ChatType: 'channel', InboundAccessAuthorized: true,
       SenderId: sender, AgentId: 'main', AccountId: 'default', MessageSid: eventId, MessageThreadId: thread, CommandBody: message, ...dispatch } });
     intake.written({ message: { role: 'user', __openclaw: { transport: { messageId: written } } } }, src);

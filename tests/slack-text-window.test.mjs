@@ -154,7 +154,7 @@ function worker(t, options = {}) {
   const clock = options.clock ?? (() => epoch);
   const { usage } = state(t, clock);
   const attempted = [], routed = [];
-  const router = createRouter({ config: config(), usage, clock, hostConfig: options.hostConfig ?? (() => host()),
+  const router = createRouter({ config: options.config ?? config(), usage, clock, hostConfig: options.hostConfig ?? (() => host()),
     decisions: { evaluate: async () => { routed.push(true); return { status: 'unavailable' }; } },
     environment: options.environment ?? { GENERAL_KEY: 'sk-magpie-key-fixture-general-00000000', SINGLE_KEY: key },
     fetchImpl: options.fetchImpl ?? (async (url, init) => {
@@ -163,7 +163,7 @@ function worker(t, options = {}) {
       return Response.json({ data: [{ id: 'fixture/general' }] });
     }) });
   const invoke = simpleCompletion => router.wrapStreamFn({ agentId: 'main', simpleCompletion, streamFn: async (m, _context, opts) => {
-    const payload = await opts.onPayload({ tools: [{}], functions: [{}], tool_choice: 'auto', max_tokens: 9900 });
+    const payload = await opts.onPayload({ tools: options.tools ?? [{}], functions: [{}], tool_choice: 'auto', max_tokens: 9900 });
     attempted.push({ id: m.id, key: opts.apiKey, payload });
     const message = { role: 'assistant', content: [], stopReason: 'error', status: 503, errorMessage: '503 fixture' };
     return { async *[Symbol.asyncIterator]() { yield { type: 'error', reason: 'error', error: message }; },
@@ -286,4 +286,114 @@ test('locked models still require a real user source and a fresh lease, includin
   assert.equal(attempted.length, 1);
   assert.equal(router.beforeAgentRun({}, { ...locked, senderId: 'UBOB0001' }).outcome, 'block');
   assert.throws(() => call(), /origin_required/);
+});
+
+function assignmentWorker(t, tools) {
+  const h = structuredClone(host());
+  const c = config();
+  const { startsAt, expiresAt, maxDecisions } = c.slackTextWindow;
+  const decisionWindow = { startsAt, expiresAt, maxDecisions, model: h.agents.defaults.decisionModel };
+  c.slackAssignmentWindow = { ...c.slackTextWindow, ...decisionWindow };
+  delete c.slackTextWindow;
+  h.plugins.entries['rein-router'].config = structuredClone(c);
+  delete h.plugins.entries['rein-slack-participation'];
+  h.plugins.entries['rein-acp'] = { enabled: true, config: { enabled: true, taskLoop: true, channel: scope,
+    assignmentIntake: { channelId: scope.channelId, senders: [sender], publicSyncApproved: true, progressComments: true, decisionWindow } } };
+  const room = h.channels.slack.channels[scope.channelId];
+  room.requireMention = true;
+  room.users.push(...Array.from({ length: 6 }, (_, i) => 'UOTHER0' + i));
+  const w = worker(t, { config: c, hostConfig: () => h, tools });
+  function dispatch(patch = {}, written) {
+    const e = event();
+    Object.assign(e.ctx, { WasMentioned: true }, patch);
+    w.router.assignmentSources.dispatched(e);
+    w.router.assignmentSources.written({ message: { role: 'user', __openclaw: { transport: {
+      messageId: written ?? e.ctx.MessageSid } } } }, source());
+  }
+  return { ...w, h, c, room, dispatch };
+}
+
+test('mentioned assignment routes to the singleton with only native assignment actions, including compact dispatch', async t => {
+  const actions = ['register_assignment', 'resolve_assignment', 'record_blocker', 'record_unblock'];
+  const tools = ['rein_task', 'exec', 'dispatch_action', 'decision_evaluate'].map(name => ({ type: 'function', function: {
+    name, parameters: { type: 'object', properties: name === 'dispatch_action' ? { id: {}, args: {} }
+      : { action: { enum: ['stop', ...actions] } } } } }));
+  const { router, attempted, routed, call, dispatch, c, h } = assignmentWorker(t, tools);
+  assert.doesNotThrow(() => assertRuntimeConfig(validateRouterConfig(c), h));
+  dispatch();
+  await admit(router);
+  assert.equal(routed.length, 0);
+  const tool = (toolName, params) => router.beforeToolCall({ toolName, params }, source());
+  for (const action of actions) {
+    assert.equal(await tool('rein_task', { action }), undefined);
+    assert.equal(await tool('dispatch_action', { id: 'openclaw:rein-acp:rein_task', args: { action } }), undefined);
+  }
+  for (const name of ['exec', 'sessions_spawn', 'web_search', 'decision_evaluate', 'cron', 'rein_continuation'])
+    assert.ok((await tool(name, {})).block);
+  for (const params of [{ id: 'rein_task', args: { action: 'change' } },
+    { id: 'rein_task', args: { action: actions[0] }, 'args.action': 'stop' },
+    { id: 'dispatch_action', args: { id: 'rein_task', args: { action: actions[0] } } }])
+    assert.ok((await tool('dispatch_action', params)).block);
+  assert.ok((await tool('rein_task', { action: 'create_agent' })).block);
+  assert.throws(() => call(true), /origin_required/);
+  await drain(call());
+  assert.equal(attempted.length, 1);
+  const payload = attempted[0].payload;
+  assert.equal(attempted[0].key, key);
+  assert.deepEqual(payload.tools.map(t => t.function.name), ['rein_task', 'dispatch_action']);
+  assert.deepEqual(payload.tools[0].function.parameters.properties.action.enum, actions);
+  assert.deepEqual(payload.tools[1].function.parameters.properties.args.properties.action.enum, actions);
+  assert.equal(payload.functions, undefined);
+  assert.equal(tools[0].function.parameters.properties.action.enum[0], 'stop');
+  h.plugins.entries['rein-acp'].config.assignmentIntake.progressComments = false;
+  assert.ok((await tool('rein_task', { action: 'record_blocker' })).block);
+  h.plugins.entries['rein-acp'].config.assignmentIntake.decisionWindow.maxDecisions++;
+  assert.ok((await tool('rein_task', { action: actions[0] })).block);
+  await drain(call());
+  assert.equal(attempted.length, 1);
+});
+
+test('assignment ingress requires a fresh matching write and never reuses a source after settlement', async t => {
+  const { router, dispatch, routed } = assignmentWorker(t);
+  const gate = runId => router.beforeAgentRun({}, { ...source(), runId, modelId: 'general' }).outcome;
+  assert.equal(gate('absent'), 'block');
+  for (const [i, delta] of [{ WasMentioned: false }, { SenderId: 'UOTHER01' }, { MediaPaths: ['private'] },
+    { MessageSid: '1799999989.000000' }, { MessageSid: '1800000001.000001' }].entries()) {
+    dispatch(delta);
+    assert.equal(gate('stale' + i), 'block');
+  }
+  dispatch({}, '1799999998.000001');
+  assert.equal(gate('wrong-write'), 'block');
+  dispatch();
+  await admit(router);
+  router.lifecycleEvent({ stream: 'lifecycle', runId: 'run', data: { phase: 'end', executionSettled: true } });
+  dispatch();
+  assert.equal(gate('replay'), 'block');
+  dispatch({ MessageSid: '1800000000.000000' });
+  assert.equal(gate('fresh'), 'pass');
+  assert.equal(routed.length, 0);
+});
+
+test('assignment windows never replace passive windows or change unrelated Slack routing', async t => {
+  const { c, h, room, router, routed } = assignmentWorker(t);
+  for (const delta of [{ slackTextWindow: trial() }, { fallbackRoutes: ['paid'] }, { decision: { allowPaidJev: false } },
+    { slackAssignmentWindow: { ...c.slackAssignmentWindow, model: 'typesafe/jev-latest' } }])
+    assert.throws(() => validateRouterConfig({ ...c, ...delta }));
+  const other = { ...source(), chatId: 'COTHER01', sessionKey: 'agent:main:slack:channel:cother01' };
+  await router.beforeModelResolve({ prompt: 'ordinary request' }, other);
+  assert.equal(await router.beforeToolCall({ toolName: 'exec' }, other), undefined);
+  assert.equal(routed.length, 1);
+  room.requireMention = false;
+  assert.throws(() => assertRuntimeConfig(validateRouterConfig(c), h));
+});
+
+test('assignment mode cannot silently fall back to a tool-free request or a native wake', async t => {
+  const { router, dispatch, call, attempted } = assignmentWorker(t, [{ type: 'function', function: { name: 'exec' } }]);
+  dispatch();
+  await admit(router);
+  await drain(call());
+  assert.equal(attempted.length, 0);
+  const wake = { ...source(), runId: 'background', trigger: 'cron', senderId: undefined };
+  assert.equal(await router.beforeModelResolve({}, wake), undefined);
+  assert.equal(router.beforeAgentRun({}, { ...wake, modelId: 'general' }).outcome, 'block');
 });

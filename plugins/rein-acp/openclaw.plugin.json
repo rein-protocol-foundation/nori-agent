@@ -53,6 +53,17 @@
               }
             }
           },
+          "decisionWindow": {
+            "type": "object", "additionalProperties": false,
+            "description": "Optional shared Jev call limit for new mentioned Slack assignments, matching and progress. Times in epoch milliseconds, up to 15 minutes.",
+            "required": ["startsAt", "expiresAt", "maxDecisions", "model"],
+            "properties": {
+              "startsAt": { "type": "integer", "minimum": 1 },
+              "expiresAt": { "type": "integer", "minimum": 1 },
+              "maxDecisions": { "type": "integer", "minimum": 1, "maximum": 12 },
+              "model": { "type": "string", "enum": ["typesafe/jev-1.13.0", "typesafe/jev-1.16.0"] }
+            }
+          },
           "progressComments": {"type": "boolean", "default": false},
           "publicSyncApproved": {"type": "boolean", "const": true},
           "senders": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 32}},

@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
+import { assignmentRoutingWindow, matchingAssignmentWindow, routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
 import { createCredentialSafety } from '@rein-protocol/slack-trust/credential-safety';
+import { boundedDecisions, checkDecisionWindow, validateDecisionWindow } from './assignment-budget.mjs';
 import { assignmentReference, boundSources, closed, resolveAssignment } from './assignment-resolution.mjs';
 import { lookupExecution, validExecutionGrants } from './assignment-execution.mjs';
 import { prepareProgress, recordProgress } from './assignment-progress.mjs';
@@ -43,6 +44,7 @@ export function validateAssignmentPolicy(p, config) {
       !valid(p.repository, /^[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/) ||
       !valid(p.linearTokenEnv, /^NORI_LINEAR_[A-Z0-9_]+$/) || !valid(p.githubTokenEnv, /^NORI_GITHUB_[A-Z0-9_]+$/))
     throw Error('rein_assignment_policy_invalid');
+  validateDecisionWindow(p.decisionWindow, config.channel);
   return structuredClone(p);
 }
 
@@ -200,7 +202,7 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
     (!ctx.inputProvenance || ctx.inputProvenance.kind === 'external_user');
   return {
     // Observe only the host-admitted dispatch. Never reconstruct an event from model text or channel history.
-    dispatched({ ctx, sessionKey = ctx?.SessionKey }) {
+    dispatched({ ctx, sessionKey = ctx?.SessionKey, isTailDispatch }) {
       const id = ctx?.MessageSidFull ?? ctx?.MessageSid;
       const thread = ctx?.MessageThreadId ?? /:thread:(\d+\.\d+)$/.exec(sessionKey)?.[1] ?? id;
       if (!fresh(id, clock()) || !timestamp(thread) || ctx.Provider !== 'slack' || ctx.Surface !== 'slack' ||
@@ -212,13 +214,18 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
           (ctx.InboundEventKind && ctx.InboundEventKind !== 'user_request') || ctx.CommandSource === 'native' ||
           (ctx.CommandTurn && ctx.CommandTurn.kind !== 'normal') ||
           !valid(ctx.CommandBody, /^(?!\s*\/)(?=.*\S).{1,1200}$/su) || safety.detected(ctx.CommandBody, 'assignment')) return;
+      if (p.decisionWindow && (isTailDispatch || ctx.WasMentioned !== true ||
+          (ctx.MessageSid !== undefined && ctx.MessageSid !== id) ||
+          ctx.MediaPath || ctx.MediaUrl || ctx.MediaPaths?.length || ctx.MediaUrls?.length)) return;
       const { rest, reference, multiple } = assignmentReference(ctx.CommandBody, p);
       if (multiple || privateText.test(rest)) return;
       for (const [k, value] of events) if (!fresh(value.id, clock())) events.delete(k);
       for (const [session, k] of writes) if (!events.has(k)) writes.delete(session);
       const execution = Boolean(/执行记录|运行记录|\b(?:execution|run) (?:record|history|reference)\b/i.test(rest));
       const lookupOnly = execution || Boolean(reference) || !/^.{4}/su.test(ctx.CommandBody.trim());
-      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody, reference, lookupOnly, execution });
+      const route = p.decisionWindow && assignmentRoutingWindow(liveConfig(), p.channelId);
+      if (events.size < 256) events.set(key(sessionKey, id), { id, thread, sender: ctx.SenderId, message: ctx.CommandBody,
+        reference, lookupOnly, execution, ...(route ? { route: structuredClone(route) } : {}) });
     },
     written(event, ctx) {
       const session = ctx?.sessionKey ?? event?.sessionKey;
@@ -251,6 +258,9 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
         const check = () => {
           assertCurrent();
           const host = liveConfig(), entry = host?.plugins?.entries?.['rein-acp'];
+          const route = assignmentRoutingWindow(host, p.channelId);
+          if ((route || record?.route) && (!record?.route || !matchingAssignmentWindow(host, record.route))) denied();
+          if (p.decisionWindow && !record?.execution) checkDecisionWindow(p.decisionWindow, host, record?.id, clock());
           if (!record || record.sender !== source.senderId || !eligible(source) || !fresh(record.id, clock()) ||
               signal.aborted || entry?.enabled !== true || entry.config?.enabled !== true || entry.config.taskLoop !== true ||
               !isDeepStrictEqual(entry.config.assignmentIntake, p) || !isDeepStrictEqual(entry.config.channel, channel) ||
@@ -279,13 +289,16 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
             !Object.values(draft).every(approved) || safety.detected(draft, 'assignment')) denied();
         await current();
         check();
-        if (!lookup && !writingProgress && !await review(decisions, source.agentId, record.message, draft, signal, check)) denied();
-        check();
-        db = ledger(stateDir);
-        const provider = assignmentProvider(p, { env, fetchImpl, signal, check });
         const id = digest(channel.workspaceId, p.channelId);
-        const context = { db, provider, scope, event: digest('event', id, record.id),
-          thread: digest('thread', id, record.thread), check, current, signal, decisions, approved,
+        const event = digest('event', id, record.id);
+        const evaluator = p.decisionWindow ? boundedDecisions({ decisions, open: () => db ??= ledger(stateDir),
+          check, policy: p, channel, event, digest }) : decisions;
+        if (!lookup && !writingProgress && !await review(evaluator, source.agentId, record.message, draft, signal, check)) denied();
+        check();
+        db ??= ledger(stateDir);
+        const provider = assignmentProvider(p, { env, fetchImpl, signal, check });
+        const context = { db, provider, scope, event,
+          thread: digest('thread', id, record.thread), check, current, signal, decisions: evaluator, approved,
           agentId: source.agentId, message: record.message };
         await provider.authorize();
         await current();
