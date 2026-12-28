@@ -1,5 +1,16 @@
 # Acceptance evidence
 
+## Daily API estimates
+
+SA-OBS-02 · 2026-12-27 PST · Codex · Partial.
+Synthetic checks cover CLI and gateway deduplication, price tiers, cache writes, old ledgers,
+compressed Gemini metadata, rejected images and separate Codex tool evidence.
+Read-only isolated exports recognized standalone calls and the configured day’s gateway
+and direct rows matched published rate entries. No inference, backfill or send.
+Verify a fresh [scheduled receipt](../reference/daily-agent-receipt.md) against both image
+providers. A missing CLI tool breakdown must keep the subtotal marked incomplete.
+PR #612 review · 2026-12-27 PST · Codex. Reproduced missing Gemini pricing. Six gateway labels now price correctly, and an unconfigured provider remains unknown.
+
 ## Authorized Slack execution lookup
 
 Refs #190 · SA2 scenario 1 · 2026-12-26 PST · Codex · Partial.

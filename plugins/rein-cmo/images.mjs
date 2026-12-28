@@ -1,3 +1,4 @@
+import { observeGoogleImage } from './google-image-usage.mjs';
 import { beginUsage, meteredJson } from './direct-usage.mjs';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -47,7 +48,7 @@ export async function renderCodexImage(socketPath, brief, signal, dbPath) {
   // An older or interrupted bridge leaves one unknown operation, never a guessed review.
   let turns;
   try { turns = JSON.parse(Buffer.from(response.headers['x-cmo-turns'], 'base64url')); } catch {}
-  generate(null, { usage: turns?.[0]?.usage });
+  generate(null, { usage: turns?.[0]?.usage, image: turns?.[0]?.image });
   if (Array.isArray(turns) && turns.length === 2) {
     const at = turns[1]?.started;
     const review = beginUsage(dbPath, 'codex-visual', 'openai', 'gpt-6.2-sol',
@@ -91,11 +92,8 @@ export async function renderImage(store, brief, signal, deps = {}) {
   const { generateImage } = deps;
   signal?.throwIfAborted();
   const finish = beginUsage(deps.dbPath, 'gemini-image', 'google', model.split('/')[1]);
-  let output;
-  try {
-    output = await generateImage({ cfg, modelOverride: model, autoProviderFallback: false,
-      inputImages, aspectRatio, count: 1, prompt, signal, timeoutMs: 90000 });
-  } finally { finish(output ? 200 : null, output); }
+  const output = await observeGoogleImage(() => generateImage({ cfg, modelOverride: model, autoProviderFallback: false,
+      inputImages, aspectRatio, count: 1, prompt, signal, timeoutMs: 90000 }), finish);
   const image = output.images[0];
   validate(image);
   const url = baseUrl + '/models/gemini-3.8-flash:generateContent';

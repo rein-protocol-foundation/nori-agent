@@ -1,3 +1,5 @@
+import { channel } from 'node:diagnostics_channel';
+import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +11,7 @@ import { beginUsage } from '../plugins/rein-cmo/direct-usage.mjs';
 import { reviewReply } from '../plugins/rein-cmo/reply-review.mjs';
 import { renderCodexImage, renderImage } from '../plugins/rein-cmo/images.mjs';
 import { meteredResponses } from '../plugins/rein-cmo/work-sandbox.mjs';
-import { illustrate, imageServer, turnUsage } from '../scripts/cmo-codex-images.mjs';
+import { illustrate, imageServer, turnUsage, imageUsage } from '../scripts/cmo-codex-images.mjs';
 import { calendarDayBounds, collectMagpieUsage, renderReceiptSvg } from '../scripts/daily-agent-receipt.mjs';
 import { collectNoriUsageSources, refreshNoriUsage } from '../scripts/nori-usage-sources.mjs';
 
@@ -75,7 +77,7 @@ test('rewrite, independent recheck, missing counters and retries survive refresh
   const summary = await receipt();
   assert.equal(summary.totals.totalTokens, 28);
   assert.equal(summary.totals.cacheReadTokens, 12);
-  assert.equal(summary.totals.knownCostUsd, 0.02);
+  assert.equal(summary.totals.knownCostUsd, 2 * (4 * 0.113 + 6 * 0.014 + 4 * 0.382) / 1e6);
   assert.equal(summary.totals.estimatedCostUsd, null);
   assert.equal(summary.totals.requests, 3);
   assert.equal(summary.totals.errors, 1);
@@ -109,7 +111,7 @@ test('host meters fragmented Responses events and excludes identities from both 
   assert.equal(result.coverage.sources.at(-1).excludedGateway, 1);
 });
 
-test('Codex generation and visual check expose turn totals only, including a rejected image', async t => {
+test('Codex generation and visual check price turn totals once, including a rejected image', async t => {
   const { root, dbPath, receipt } = fixture(t);
   const socket = join(root, 'art.sock');
   const server = imageServer((data, signal, _, meters) => illustrate(data, signal,
@@ -128,12 +130,14 @@ test('Codex generation and visual check expose turn totals only, including a rej
   await assert.rejects(renderCodexImage(socket, { prompt: 'sample' }, undefined, dbPath), { code: 'image_review_failed' });
   const summary = await receipt();
   assert.equal(summary.totals.estimatedCostUsd, null);
-  assert.equal(summary.totals.requests, 0);
-  assert.deepEqual(summary.coverage.cmo.gaps.map(g => [g.operation, g.knownTokens]), [['codex-image', 8], ['codex-visual', 8]]);
+  assert.equal(summary.totals.requests, 2);
+  assert.equal(summary.totals.totalTokens, 16);
+  assert.equal(summary.totals.knownCostUsd, 0.0000564);
+  assert.deepEqual(summary.coverage.cmo.gaps.map(g => [g.operation, g.knownTokens]), [['codex-image-tool', null]]);
   assert.match(renderReceiptSvg(summary), /cost unknown/);
 });
 
-test('Gemini image generation and visual review retain distinct evidence, thoughts and missing cache', async t => {
+test('Gemini image generation and visual review retain distinct evidence, thoughts and omitted zero cache', async t => {
   const { dbPath, store, collect, receipt } = fixture(t);
   await renderImage(store, { prompt: 'sample' }, undefined, { dbPath,
     generateImage: async () => ({ images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] }),
@@ -144,12 +148,13 @@ test('Gemini image generation and visual review retain distinct evidence, though
   beginUsage(dbPath, 'rewrite', 'google', 'gemini-3.8-flash')(200, {
     usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 2, totalTokenCount: 13 } });
   const { rows, coverage } = await collect();
-  assert.deepEqual(rows.map(r => [r.in, r.cache_read, r.out, r.reasoning]), [[7, 4, 5, 3]]);
-  assert.deepEqual(coverage.sources[0].gaps.map(g => g.knownTokens), [null, 13]);
+  assert.deepEqual(rows.map(r => [r.in, r.cache_read, r.out, r.reasoning]), [[7, 4, 5, 3], [11, 0, 2, 0]]);
+  assert.deepEqual(coverage.sources[0].gaps.map(g => g.knownTokens), [null]);
   const { totals } = await receipt();
   assert.equal(totals.totalTokens, 29);
-  assert.equal(totals.unsplitInputTokens, 11);
+  assert.equal(totals.unsplitInputTokens, 0);
   assert.equal(totals.cacheReadPercent, null);
+  assert.equal(totals.unknownTokenRequests, 1);
 });
 
 test('25-hour day uses dispatch instants, deduplicates response IDs and never reconstructs pre-capture history', async t => {
@@ -264,4 +269,68 @@ test('an ACP completion already recorded after midnight keeps its original day w
   assert.equal(again.rows[0].t, completion);
   assert.equal(again.refresh.skipped, 1);
   assert.equal((await collectMagpieUsage({ date: next.date, sourcesConfig: config, fetchImpl })).totals.totalTokens, 14);
+});
+
+test('native Gemini rendering retains compressed response counters without copying content or a concurrent call', async t => {
+  const { dbPath, store, receipt, path } = fixture(t);
+  await renderImage(store, { prompt: 'sample' }, undefined, { dbPath,
+    generateImage: async () => {
+      const request = { origin: 'https://generativelanguage.googleapis.com', method: 'POST',
+        path: '/v1beta/models/gemini-3.1-flash-image:generateContent' };
+      const publish = (name, data) => channel('undici:request:' + name).publish({ request, ...data });
+      publish('create');
+      publish('headers', { response: { statusCode: 200, headers: ['content-encoding', 'gzip'] } });
+      const bytes = gzipSync(JSON.stringify({ secret: 'PRIVATE-MEDIA', usageMetadata: {
+        promptTokenCount: 10, candidatesTokenCount: 1122, thoughtsTokenCount: 3, totalTokenCount: 1135,
+        candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 1120 }, { modality: 'TEXT', tokenCount: 2 }],
+      } }));
+      publish('bodyChunkReceived', { chunk: bytes.subarray(0, 20) });
+      publish('bodyChunkReceived', { request: { ...request }, chunk: Buffer.from('unrelated') });
+      publish('bodyChunkReceived', { chunk: bytes.subarray(20) });
+      return { images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] };
+    },
+    fetch: async () => Response.json({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'PASS' }] } }] }),
+  });
+  const summary = await receipt();
+  assert.equal(summary.totals.totalTokens, 1147);
+  assert.equal(summary.totals.imageOutputTokens, 1120);
+  assert.equal(summary.totals.estimatedCostUsd, 0.067235);
+  assert.match(renderReceiptSvg(summary), /1,120 image output/);
+  assert.doesNotMatch(readFileSync(path, 'latin1') + JSON.stringify(summary), /PRIVATE-MEDIA/);
+});
+
+test('independent Codex tool usage adds only separately evidenced text, pixel input and output', async t => {
+  const { dbPath, receipt } = fixture(t);
+  const metadata = { model: 'gpt-image-2.6-flare', revisedPrompt: 'SECRET',
+    usage: { input_tokens: 30, input_tokens_details: { image_tokens: 20, text_tokens: 10 }, output_tokens: 1000 } };
+  const event = JSON.stringify({ type: 'item.completed', item: { type: 'image_generation', image_metadata: metadata } });
+  assert.equal(imageUsage(event + '\n' + event), null);
+  const image = imageUsage(event);
+  assert.doesNotMatch(JSON.stringify(image), /SECRET/);
+  beginUsage(dbPath, 'codex-image', 'openai', 'gpt-6.2-sol')(null, { image,
+    usage: { input_tokens: 10, cached_input_tokens: 5, cache_write_input_tokens: 2, output_tokens: 2 } });
+  const summary = await receipt();
+  assert.equal(summary.totals.totalTokens, 1042);
+  assert.equal(summary.totals.imageInputTokens, 20);
+  assert.equal(summary.totals.imageOutputTokens, 1000);
+  assert.equal(summary.totals.estimatedCostUsd, 0.0302415);
+  assert.deepEqual(summary.coverage.cmo.gaps, []);
+});
+
+test('upgrading a legacy ledger preserves existing rows and never prices an unknown image split as text', async t => {
+  const { path, dbPath, receipt } = fixture(t);
+  beginUsage(dbPath, 'rewrite', provider, model)(200, { usage });
+  const db = new DatabaseSync(path);
+  db.exec('DROP TABLE direct_details');
+  db.close();
+  assert.equal((await receipt()).totals.totalTokens, 14);
+  beginUsage(dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, {
+    usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 100, totalTokenCount: 111 },
+  });
+  const result = await receipt();
+  assert.equal(result.totals.totalTokens, 125);
+  assert.equal(result.totals.unpricedRequests, 1);
+  assert.equal(result.totals.estimatedCostUsd, null);
+  assert.equal(result.coverage.cmo.gaps[0].operation, 'gemini-image-split');
 });

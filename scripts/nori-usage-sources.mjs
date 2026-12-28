@@ -356,19 +356,51 @@ function subtractCounters(current, previous) {
 }
 async function collectCodex(source, config, bounds, accept) {
   const entry = sourceEntry(source, 'codex-owned');
+  // These two private homes are isolated by Unix account. Shared homes must
+  // explicitly opt in and can restrict ownership to a canonical project tree.
+  const dedicated = ['nori-acp-pilot', 'nori-codex-development'].includes(config.sourceId) &&
+    source.id === config.sourceId &&
+    source.root === '/var/lib/' + config.sourceId + '/codex-home';
   if (source.originators !== undefined && (!Array.isArray(source.originators) || !source.originators.length || source.originators.length > 32 || !source.originators.every(value => safeName(value) && value))) throw new Error('Explicit Codex originators must be a bounded list');
+  const allowed = new Set(source.originators ?? ['acpx']);
+  if (dedicated) {
+    for (const name of ['codex_exec', 'codex_cli_rs', 'codex-tui', 'nori-policy-check']) allowed.add(name);
+  }
+  if (source.projectRoot && !isAbsolute(source.projectRoot)) throw Error('Expected absolute CLI project root');
   const map = aliases(config, source), gateways = gatewaySet(config, source);
   const threads = new Map();
   try {
-    const root = await realpath(resolve(source.root)); let files = [], scannedBytes = 0, scannedEvents = 0;
+    const root = await realpath(resolve(source.root));
+    if (dedicated && root !== source.root) throw Error('Unexpected dedicated CLI root');
+    let files = [], scannedBytes = 0, scannedEvents = 0;
     for (const folder of ['sessions', 'archived_sessions']) {
-      try { files.push(...await codexFiles(join(root, folder))); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      try {
+        const path = join(root, folder);
+        if (await realpath(path) !== path) throw Error('Unexpected CLI journal path');
+        files.push(...await codexFiles(path));
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
     entry.files = files.length;
     for (const file of files.sort()) {
       try {
-        const info = await stat(file); scannedBytes += info.size; if (info.size > MAX_FILE || scannedBytes > 256 * 1024 * 1024) throw new Error('Codex journal exceeds bound');
-        const content = await readFile(file, 'utf8');
+        const info = await stat(file);
+        if (source.projectRoot) {
+          // Filter on the bounded header before loading any shared-home journal.
+          const handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+          try {
+            const header = Buffer.alloc(65536);
+            const { bytesRead } = await handle.read(header, 0, header.length, 0);
+            const end = header.subarray(0, bytesRead).indexOf(10);
+            const first = JSON.parse(header.toString('utf8', 0, end < 0 ? bytesRead : end));
+            if (first.type !== 'session_meta' || !allowed.has(first.payload?.originator) ||
+                !isAbsolute(first.payload?.cwd ?? '') || !within(first.payload.cwd, source.projectRoot)) {
+              entry.excludedUnowned++;
+              continue;
+            }
+          } finally { await handle.close(); }
+        }
+        scannedBytes += info.size; if (info.size > MAX_FILE || scannedBytes > 256 * 1024 * 1024) throw new Error('Codex journal exceeds bound');
+        const content = (await stableFile(file)).toString('utf8');
         let meta, turn, model, previous, sequence = 0;
         const records = [], legacy = [], contexts = new Map();
         for (const line of content.split('\n')) {
@@ -385,13 +417,14 @@ async function collectCodex(source, config, bounds, accept) {
             legacy.push({ t: event.timestamp, usage: delta, turn, model });
           }
         }
-        if (!meta || !idPattern.test(source.id) || !(source.originators ?? ['acpx']).includes(meta.originator)) { entry.excludedUnowned++; continue; }
+        if (!meta || !idPattern.test(source.id) || !allowed.has(meta.originator) ||
+            (source.projectRoot && (!isAbsolute(meta.cwd ?? '') || !within(meta.cwd, source.projectRoot)))) { entry.excludedUnowned++; continue; }
         const threadId = boundedName(meta.id ?? meta.thread_id), provider = meta.model_provider;
         if (gateways.has(provider)) { entry.excludedGateway += records.length || legacy.length; continue; }
         let thread = threads.get(threadId);
         if (!thread) { thread = { records: [], legacy: [] }; threads.set(threadId, thread); }
-        for (const record of records) thread.records.push({ ...record, model: record.p.model ?? record.model ?? contexts.get(record.turn), provider, threadId });
-        for (const record of legacy) thread.legacy.push({ ...record, model: record.model ?? contexts.get(record.turn), provider, threadId });
+        for (const record of records) thread.records.push({ ...record, model: record.p.model ?? record.model ?? contexts.get(record.turn), provider, threadId, cli: meta.originator !== 'acpx' });
+        for (const record of legacy) thread.legacy.push({ ...record, model: record.model ?? contexts.get(record.turn), provider, threadId, cli: meta.originator !== 'acpx' });
       } catch { issue(entry, 'Owned Codex journal unavailable or malformed'); }
     }
     for (const thread of threads.values()) {
@@ -414,7 +447,7 @@ async function collectCodex(source, config, bounds, accept) {
           const raw = item.p?.usage ?? item.usage;
           if (Object.values(raw).every(value => !value)) continue;
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
-            usage: normalizeUsage(raw, true), agent: `nori:${source.id}:codex`, aliases: map,
+            usage: normalizeUsage(raw, true), agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity: JSON.stringify(['codex', item.threadId, item.turn, item.t, raw]) });
           if (accept(row, entry)) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
@@ -450,7 +483,7 @@ async function collectImport(source, bounds, now, accept) {
 
 // A private, metadata-only sidecar. Never scan editorial history or infer usage
 // from drafts. The isolated ACP exporter runs this file standalone over stdin.
-async function collectCmo(source, bounds, { accept, identities, gatewayIds, partialRequests, dispatches }) {
+async function collectCmo(source, bounds, { accept, identities, gatewayIds, partialRequests, operations, dispatches }) {
   const entry = sourceEntry({ id: 'cmo-direct' }, 'cmo-direct');
   entry.gaps = [];
   const routes = {
@@ -469,13 +502,15 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
     db.exec('PRAGMA trusted_schema=OFF; BEGIN');
     const first = db.prepare('SELECT MIN(started) AS t FROM direct_usage').get().t;
     entry.partialDay = first === null || first > bounds.start;
+    const details = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_details'").get();
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
-      FROM direct_usage WHERE started >= ? AND started < ?
+      ${details ? ',writes,imageModel,imageInput,imagePixels,imageOutput' : ''}
+      FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''} WHERE started >= ? AND started < ?
       AND (started >= ? OR (operation='sandbox' AND responseHash IS NOT NULL))
       ORDER BY started LIMIT ?`).all(bounds.start - SANDBOX_WINDOW, bounds.end, bounds.start, MAX_ROWS + 1);
     if (records.length > MAX_ROWS) throw Error();
     // Prefer complete evidence to an earlier fragment of the same response.
-    const pending = new Map();
+    const pending = new Map(), observed = new Set();
     for (const item of records) {
       const { attempt, started, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } = item;
       const route = routes[model];
@@ -489,14 +524,38 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       if (gatewayIds.has(rid)) { entry.excludedGateway++; continue; }
       if (operation === 'sandbox' && responseHash && !dispatches.has(rid)) dispatches.set(rid, started);
 
-      // CLI turn aggregates and SDK image operations have no reliable HTTP count or image price.
-      if (operation.startsWith('codex-') || operation === 'gemini-image' ||
-          input === null || cached === null || status === null) {
-        if (started >= bounds.start) pending.set(rid, item);
+      const cli = operation.startsWith('codex-');
+      const image = operation === 'gemini-image';
+      const writes = whole(item.writes ?? 0);
+      if (input === null || cached === null || (!cli && status === null)) {
+        if (started >= bounds.start && !observed.has(rid)) pending.set(rid, item);
         continue;
       }
-      const usage = normalizeUsage({ input_tokens: input, output_tokens: output,
+      const usage = normalizeUsage({ input_tokens: input, output_tokens: output, cache_write_input_tokens: writes,
         cached_input_tokens: cached, reasoning_output_tokens: reasoning ?? 0 }, true);
+      // Keep non-HTTP turns and modality metadata local to the receipt. They
+      // must not become invented requests or lose their rate split in Magpie.
+      if (cli || image) {
+        if (identities.has(rid) || observed.has(rid)) { entry.duplicates++; continue; }
+        observed.add(rid);
+        pending.delete(rid);
+        const base = { provider, t: new Date(started).toISOString(), agent: 'nori:cmo:' + operation,
+          status: status ?? 0, cost: 0, priced: false };
+        const imageOutput = item.imageOutput == null ? null : whole(item.imageOutput);
+        operations.push({ ...base, ...usage, model, ...(image && { imageOutput }) });
+        entry.records++;
+        if (operation === 'codex-image' && item.imageModel) {
+          if (!/^gpt-image-2\.[56]-(sunburst|flare)$/.test(item.imageModel) ||
+              imageOutput === null || whole(item.imagePixels) > whole(item.imageInput)) throw Error();
+          operations.push({ ...base, agent: 'nori:cmo:codex-tool', model: item.imageModel,
+            in: item.imageInput, imageInput: item.imagePixels, out: imageOutput, imageOutput,
+            cache_read: 0, cache_write: 0, reasoning: 0 });
+        } else if (operation === 'codex-image' || (image && imageOutput === null)) {
+          pending.set(rid, { ...item, operation: image ? 'gemini-image-split' : 'codex-image-tool',
+            total: image ? total : null, status: null });
+        }
+        continue;
+      }
       const row = makeRow({ timestamp: started, provider, model, usage, status,
         agent: 'nori:cmo:direct', aliases: {}, identity: attempt });
       if (accept({ ...row, rid }, entry)) entry.records++;
@@ -505,8 +564,10 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       if (identities.has(rid)) continue;
       // A received HTTP response proves one attempt, even if cache or token
       // counters are absent. Keep those attempts out of native pricing.
-      const http = status !== null && !operation.startsWith('codex-') && operation !== 'gemini-image';
-      if (http) partialRequests.push({ provider, model, started, status, input, output, total });
+      const http = status !== null && !operation.startsWith('codex-');
+      if (http || (total !== null && operation !== 'gemini-image-split')) {
+        partialRequests.push({ provider, model, started, status, input, output, total });
+      }
       let gap = entry.gaps.find(g => g.operation === operation && g.model === model && g.http === http);
       if (!gap) {
         gap = { operation, model, http, operations: 0, failures: 0, unknownTokens: 0, knownTokens: null };
@@ -553,8 +614,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
-  const partialRequests = [], dispatches = new Map();
-  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, { accept, identities, gatewayIds, partialRequests, dispatches }));
+  const partialRequests = [], operations = [], dispatches = new Map();
+  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, { accept, identities, gatewayIds, partialRequests, operations, dispatches }));
   // An adjacent day's ACP file need not be available. Reconcile its current
   // rows against the host's bounded lookback before assigning a reporting day.
   for (const row of rows) {
@@ -580,8 +641,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   const selected = rows.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
   native ??= { matched: 0, pending: selected.length };
   const complete = readable && !sources.some(entry => entry.partialDay || entry.gaps?.length);
-  return { rows: selected.map(exportedRow), ...(partialRequests.length && { partialRequests }), coverage: { complete, readable,
-    sources, pricing, native, identityConflicts: conflicts, ownership: 'Explicit configured Nori profiles, CMO usage and isolated ACP roots only; standalone CLI excluded' } };
+  return { rows: selected.map(exportedRow), ...(operations.length && { operations }), ...(partialRequests.length && { partialRequests }), coverage: { complete, readable,
+    sources, pricing, native, identityConflicts: conflicts, ownership: 'Configured Nori profiles, CMO, isolated ACP and owned CLI journals' } };
 }
 
 export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, now = new Date() }) {
@@ -591,7 +652,7 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
     interval: { start: new Date(bounds.start).toISOString(), end: new Date(bounds.end).toISOString() }, ...result };
 }
 /** Explicit accounting refresh only: append owned direct usage through Magpie's native ingest API.
- * Reads/previews never call this. Native Magpie, not this module, calculates every cost.
+ * Reads/previews never call this. Magpie prices the native ledger independently of receipt display rates.
  */
 export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = globalThis.fetch, now = new Date() }) {
   const gateway = await readNativeUsageRows({ bounds, magpieUrl, fetchImpl, via: 'through' });

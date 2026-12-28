@@ -141,9 +141,9 @@ test('missing roots, corrupt compressed payloads and no configured scopes never 
   }
 });
 
-function codexJournal(root, file, { thread = 'owned-thread', originator = 'acpx', model = 'gpt-5.4-mini', events = [] } = {}) {
+function codexJournal(root, file, { cwd, thread = 'owned-thread', originator = 'acpx', model = 'gpt-5.4-mini', events = [] } = {}) {
   mkdirSync(join(root, 'sessions/2026/11/05'), { recursive: true });
-  const header = { type: 'session_meta', timestamp: time, payload: { id: thread, originator, model_provider: 'pilot-openai', source: originator === 'acpx' ? 'vscode' : 'cli' } };
+  const header = { type: 'session_meta', timestamp: time, payload: { cwd, id: thread, originator, model_provider: 'pilot-openai', source: originator === 'acpx' ? 'vscode' : 'cli' } };
   const context = { type: 'turn_context', timestamp: time, payload: { turn_id: 'turn-1', model } };
   writeFileSync(join(root, 'sessions/2026/11/05', file), [header, context, ...events].map(value => JSON.stringify(value)).join('\n') + '\n');
 }
@@ -428,7 +428,7 @@ test('receipt opt-in combines only native-owned supplement and gateway; served a
   native.gateway.push({ t: time, agent: 'openclaw', provider: 'bailian', model: 'auto', served: 'deepseek-v4.1-flash',
     in: 5, out: 2, cache_read: 0, cache_write: 0, priced: true, cost: 0.1, status: 200 });
   const result = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl: native.fetchImpl });
-  assert.equal(result.totals.requests, 2); assert.equal(result.totals.estimatedCostUsd, 0.52);
+  assert.equal(result.totals.requests, 2); assert.equal(result.totals.estimatedCostUsd, 0.000003976);
   assert.equal(result.coverage.supplemental.complete, true);
   assert.equal(result.models.some(row => row.model === 'deepseek-v4.1-flash'), true);
   assert.doesNotMatch(JSON.stringify(result), /nori-usage:|SENSITIVE-BODY|stable-session/);
@@ -466,4 +466,53 @@ test('failure text names only fixed messages, source ids, statuses and reasons',
   assert.equal(safeFailure(new Error('ENOENT: /home/ubuntu/secret.json')), 'Nori usage export failed; inspect source configuration and coverage.');
   assert.equal(coverageSummary({ sources: [{ id: 'ok', status: 'complete' }, { id: 'a/../b c', status: 'partial', reason: 'Invalid usage metadata' }] }),
     'a..bc=partial (Invalid usage metadata)');
+});
+
+test('standalone CLI is project scoped, priced per call and deduplicated against the gateway', async t => {
+  const root = fixture(t), originator = 'codex_exec';
+  const events = [record('a', counters(100, 80, 10)), record('b', counters(300000, 10000, 20))];
+  codexJournal(root, 'my.jsonl', { cwd: '/work/nori/sub', originator, events, model: 'gpt-6.2-sol' });
+  codexJournal(root, 'other.jsonl', { cwd: '/work/nori-other', originator, events: [record('c', counters(99, 9, 9))] });
+  const config = { codexRoots: [{ id: 'standalone', root, projectRoot: '/work/nori', originators: [originator],
+    providerAliases: { 'pilot-openai': 'openai' } }] };
+  const native = nativeService();
+  native.gateway.push({ t: time, response_id: 'a', agent: 'openclaw', provider: 'openai', model: 'gpt-6.2-sol',
+    in: 20, out: 10, cache_read: 80, cache_write: 0, priced: true, cost: 10, status: 200 });
+  const result = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl: native.fetchImpl });
+  assert.equal(result.totals.totalTokens, 300130);
+  assert.equal(result.totals.estimatedCostUsd, 1.162448);
+  assert.equal(result.activities[0].agent, 'nori:standalone:cli');
+  assert.equal(result.activities[0].totalTokens, 300020);
+  assert.equal(result.coverage.supplemental.sources[0].excludedUnowned, 1);
+  assert.doesNotMatch(JSON.stringify(result), /work\/nori/);
+});
+
+test('gateway rate aliases preserve provider and model labels, including served auto and Google model paths', async t => {
+  const root = fixture(t);
+  profile(root, { main: [] });
+  const config = { profiles: [{ id: 'slack', root }], providerAliases: { 'custom-route': 'google' } };
+  const native = nativeService();
+  const routes = [
+    ['gemini', 'gemini-3.8-flash', 0.75],
+    ['chatgpt-api', 'gpt-6.2-sol', 2],
+    ['google', 'models/gemini-3.8-flash', 0.75],
+    ['antigravity', 'gemini-3.8-flash', 0.75],
+    ['codex', 'gpt-6.2-astra', 8],
+    ['custom-route', 'gemini-3.8-flash', 0.75],
+  ];
+  for (const [provider, served] of routes) {
+    native.gateway.push({ t: time, agent: 'openclaw', provider, model: 'auto', served,
+      in: 1000, out: 0, cache_read: 0, cache_write: 0, priced: true, cost: 99, status: 200 });
+  }
+  const receipt = () => collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl: native.fetchImpl });
+  const summary = await receipt();
+  for (const [provider, model, rate] of routes) {
+    const item = summary.models.find(row => row.provider === provider && row.model === model);
+    assert.equal(item.estimatedCostUsd, rate / 1000, provider);
+  }
+  assert.equal(summary.totals.estimatedCostUsd, 0.013);
+  delete config.providerAliases;
+  const unknown = await receipt();
+  assert.equal(unknown.totals.unpricedRequests, 1);
+  assert.equal(unknown.totals.knownCostUsd, 0.01225);
 });
