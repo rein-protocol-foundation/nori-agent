@@ -96,6 +96,8 @@ export function assertRuntimeConfig(config, host) {
   const window = config.slackTextWindow ?? assignment;
   if (assignment && !matchingAssignmentWindow(host, assignment))
     throw new Error('rein_router_runtime_invalid: assignment window requires a matching task loop and mentioned Slack room');
+  if (config.slackTextWindow?.reviewAgentId && !matchingSlackWindow(host, window))
+    throw new Error('rein_router_runtime_invalid: dedicated participation owner or direct window unavailable');
   if (config.slackTextWindow && !exclusiveSlackRoom(host, window))
     throw new Error('rein_router_runtime_invalid: Slack window requires an exclusive room with explicit users');
   for (const agentId of [...Object.keys(config.scopedPolicies ?? {}), ...(window ? ['main'] : [])]) {

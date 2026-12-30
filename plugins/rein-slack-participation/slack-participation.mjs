@@ -1,3 +1,4 @@
+import { isParticipationGrant } from '@rein-protocol/router-config/split-presence';
 import { slackStatusQuestion } from '@rein-protocol/slack-trust/status-question';
 
 /** Optional policy. Native reply_dispatch is not an always-run admission hook. */
@@ -175,14 +176,16 @@ export function createSlackParticipation({ policy: raw, reviewPolicy, decisions,
       const starts = (startsByScope.get(scopeKey) ?? []).filter(started => now - started < 60000);
       if (starts.length >= 12) return decided('silence', 'rate-limit');
       const authorization = authorizeDecision ? authorizeDecision(event, context) : true;
-      if (authorization !== true && typeof authorization !== 'function')
+      const owner = isParticipationGrant(authorization) ? authorization : undefined;
+      if (!owner && authorization !== true && typeof authorization !== 'function')
         return decided('silence', 'decision-unavailable', { failure: 'unavailable' });
       starts.push(now);
       startsByScope.set(scopeKey, starts);
       const recentConversation = conversationWindow(ctx, messageId);
       const started = performance.now();
+      let classifierCalls = 0;
       const completed = (action, reason, extra = {}, dutyProbability = null, helpfulnessProbability = null) =>
-        decided(action, reason, { classifierCalls: 1, contextMessages: recentConversation.length, elapsedMs: Math.round(performance.now() - started), ...extra },
+        decided(action, reason, { classifierCalls, contextMessages: recentConversation.length, elapsedMs: Math.round(performance.now() - started), ...extra },
           dutyProbability, helpfulnessProbability);
       const controller = new AbortController();
       let timer, onAbort;
@@ -192,7 +195,13 @@ export function createSlackParticipation({ policy: raw, reviewPolicy, decisions,
         pending.add(onAbort);
         signal?.addEventListener('abort', onAbort, { once: true });
       });
-      const request = Promise.resolve().then(() => decisions.evaluate({
+      const request = Promise.resolve().then(() => {
+        if (owner) {
+          controller.signal.throwIfAborted();
+          owner.check();
+        }
+        classifierCalls++;
+        return decisions.evaluate({
           state: { currentMessage: message, recentConversation, mentionsAnotherUser: Boolean(ctx.ChannelContext?.chat?.mentionStripPatterns?.length), duties: policy.duties },
           questions: {
             dutyRelevant: { type: 'boolean',
@@ -204,16 +213,22 @@ export function createSlackParticipation({ policy: raw, reviewPolicy, decisions,
               criteria: { true: 'The current speaker asks Nori to act, continues a conversation with Nori, or seeks concrete help from the room that Nori can provide.',
                 false: 'The message belongs to a human-to-human exchange that needs no help, is chatter or acknowledgement, or is visibly resolved.' } },
           },
-        }, { agentId: scope.agentId, purpose: 'rein-router.participation', rubricVersion: PARTICIPATION_RUBRIC_VERSION,
-          ...(typeof authorization === 'function' ? { assertCurrent: authorization } : {}),
-          timeoutMs: policy.timeoutMs, signal: controller.signal })).catch(() => ({ status: 'error' }));
+        }, { agentId: owner?.agentId ?? scope.agentId, purpose: 'rein-router.participation', rubricVersion: PARTICIPATION_RUBRIC_VERSION,
+          ...(owner ? { assertCurrent: owner.assertCurrent } :
+            typeof authorization === 'function' ? { assertCurrent: authorization } : {}),
+          timeoutMs: policy.timeoutMs, signal: controller.signal });
+      }).catch(() => ({ status: 'error' }));
       inFlight.add(request);
       // A timed-out call may still be consuming provider resources. Release only when it settles.
       void request.then(() => inFlight.delete(request));
       let result;
       try {
         result = await Promise.race([interrupted, request]);
+        if (result?.status === 'ok') owner?.finish();
+      } catch {
+        result = { status: 'error' };
       } finally {
+        owner?.retire();
         clearTimeout(timer);
         pending.delete(onAbort);
         signal?.removeEventListener('abort', onAbort);

@@ -42,12 +42,31 @@ export function requiresSlackDecisionReservation(host, channelId) {
     entries?.[ROUTER_CONFIG_PLUGIN_ID]?.config?.slackTextWindow?.channelId === channelId);
 }
 
+export const PARTICIPATION_REVIEW_AGENT = 'nori-participation-review';
+export const PARTICIPATION_REVIEW_MODEL = 'typesafe/jev-1.13.0';
 export const ASSIGNMENT_REVIEW_AGENT = 'nori-assignment-review';
 const canonicalAgent = id => typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
 
 // The trial price ceiling covers only the built-in hosted transport and fixed
 // published versions, never a floating alias or operator-supplied HTTP route.
 export function pinnedSlackDecisionModel(host, reviewAgentId) {
+  return pinnedDecisionModel(host, reviewAgentId, ASSIGNMENT_REVIEW_AGENT);
+}
+
+// The role only owns passive judgments. Never use an assignment reviewer or
+// inherit a floating model when the operator requested a dedicated owner.
+export function pinnedParticipationModel(host, window) {
+  const id = window.reviewAgentId;
+  if (id === undefined) return window.model === undefined ? pinnedSlackDecisionModel(host) : undefined;
+  if (id !== PARTICIPATION_REVIEW_AGENT || window.model !== PARTICIPATION_REVIEW_MODEL) return;
+  const ambient = host?.agents?.defaults?.systemAgent?.agentId;
+  if (ambient !== undefined && (!canonicalAgent(ambient) || ambient === id)) return;
+  const entry = host?.agents?.entries?.[id];
+  if (!isDeepStrictEqual(entry, { decisionModel: window.model, skills: [], tools: { deny: ['*'] } })) return;
+  return pinnedDecisionModel(host, id, PARTICIPATION_REVIEW_AGENT);
+}
+
+function pinnedDecisionModel(host, reviewAgentId, expectedOwner) {
   const plugin = host?.plugins?.entries?.typesafe;
   const agents = host?.agents?.list?.filter(a => a.id === 'main') ?? [];
   if (agents.length > 1 || (agents.length && host?.agents?.entries?.main)) return;
@@ -57,7 +76,7 @@ export function pinnedSlackDecisionModel(host, reviewAgentId) {
     // Native owner lookup normalizes IDs and inherits the global decision role
     // on a miss. Require an unambiguous, unbound entry with its own selection.
     const roster = host?.agents?.entries;
-    if (reviewAgentId !== ASSIGNMENT_REVIEW_AGENT || !roster?.main || host.agents.list ||
+    if (reviewAgentId !== expectedOwner || !roster?.main || host.agents.list ||
         host.agents.ownership !== 'explicit' || !Object.hasOwn(roster, reviewAgentId) ||
         !Object.keys(roster).every(canonicalAgent) ||
         host.bindings?.some(binding => !canonicalAgent(binding.agentId) || binding.agentId === reviewAgentId)) return;
@@ -85,6 +104,11 @@ export function matchingSlackWindow(host, window) {
   const participation = entries?.[PARTICIPATION_CONFIG_PLUGIN_ID];
   return routing?.enabled === true && routing.config?.enabled === true &&
     isDeepStrictEqual(routing.config.slackTextWindow, window) &&
+    (window.reviewAgentId === undefined ? window.model === undefined :
+      !routing.config.slackAssignmentWindow && !routing.config.scopedPolicies?.main &&
+      !routing.config.developmentChannels?.some(scope => scope.channelId === window.channelId) &&
+      !participation?.config?.reviewScope && routerAllowsPaidJev(host) &&
+      pinnedParticipationModel(host, window) === PARTICIPATION_REVIEW_MODEL) &&
     participation?.enabled === true && participation.config?.boundedChannelId === window.channelId &&
     configuredParticipationScopes(host).some(scope => scope?.accountId === 'default' && scope.agentId === 'main' &&
       scope.workspaceId === window.workspaceId && scope.channelId === window.channelId) &&

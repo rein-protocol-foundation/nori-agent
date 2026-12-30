@@ -106,7 +106,12 @@
         "type": "object", "additionalProperties": false,
         "description": "Time-limited restrictions on main/default Slack text turns. Requires a singleton subscription default, no fallback, separately authorized Jev and a matching participation guard.",
         "required": ["workspaceId", "channelId", "senderIds", "startsAt", "expiresAt", "maxDecisions", "maxGatewayRequestsPerDay"],
+        "if": { "required": ["reviewAgentId"] },
+        "then": { "required": ["model"] },
+        "else": { "not": { "required": ["model"] } },
         "properties": {
+          "reviewAgentId": { "type": "string", "const": "nori-participation-review" },
+          "model": { "type": "string", "const": "typesafe/jev-1.13.0", "description": "Required only with the dedicated passive review owner." },
           "workspaceId": { "type": "string", "pattern": "^T[A-Z0-9]{5,31}$" },
           "channelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$" },
           "senderIds": { "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 5, "items": { "type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$" } },

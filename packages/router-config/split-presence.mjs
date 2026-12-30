@@ -19,6 +19,8 @@
 // Plugins run in one JavaScript realm in the gateway process (OpenClaw loads them in-process with jiti,
 // src/plugins/plugin-instance-module-loader.ts), so a registry keyed by a registered symbol is shared.
 
+import { PARTICIPATION_REVIEW_AGENT } from './host-config.mjs';
+
 const KEY = Symbol.for('rein-protocol.router-split.gate-pass');
 const passes = () => (globalThis[KEY] ??= new WeakMap());
 const valid = ctx => ctx !== null && typeof ctx === 'object';
@@ -54,13 +56,17 @@ function reservationKey(event) {
 export function offerSlackReservation(context, event, reserve) {
   (globalThis[RESERVATIONS] ??= new WeakMap()).set(context, { key: reservationKey(event), reserve });
 }
+export function isParticipationGrant(grant) {
+  return valid(grant) && Object.isFrozen(grant) && grant.agentId === PARTICIPATION_REVIEW_AGENT &&
+    ['check', 'assertCurrent', 'finish', 'retire'].every(k => typeof grant[k] === 'function');
+}
 export function reserveSlackClassification(context, event) {
   const reservation = globalThis[RESERVATIONS]?.get(context);
   if (!reservation) return false;
   globalThis[RESERVATIONS].delete(context);
   if (reservation.key !== reservationKey(event)) return false;
   try {
-    const check = reservation.reserve();
-    return typeof check === 'function' ? check : false;
+    const grant = reservation.reserve();
+    return typeof grant === 'function' || isParticipationGrant(grant) ? grant : false;
   } catch { return false; }
 }
