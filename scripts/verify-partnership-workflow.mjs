@@ -1,4 +1,4 @@
-import { unsubscribeFooter } from '../plugins/rein-partnership/mail.mjs';
+import { adminTestMailbox, unsubscribeFooter } from '../plugins/rein-partnership/mail.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createServer as socketServer } from 'node:net';
@@ -51,7 +51,7 @@ const config = buildOpenClawFragment(router, join(root, 'plugins/rein-router'));
 addSplitPlugin(config, SCHEDULING_PLUGIN_ID, join(root, 'plugins/rein-slack-scheduling'), { enabled: true, trustedSlackChannels });
 Object.assign(config, { gateway: { mode: 'local', bind: 'loopback', port: gatewayPort, auth: { mode: 'token', token: 'partnership-synthetic-gateway' } },
   channels: { slack: { enabled: true } }, session: { dmScope: 'per-account-channel-peer', groupScope: 'per-group' },
-  commands: { text: true, allowFrom: { slack: ['UALICE01', 'UBOB0001'] } },
+  commands: { text: true, ownerAllowFrom: ['slack:UALICE01'], allowFrom: { slack: ['UALICE01', 'UBOB0001'] } },
   // 11.13: entry `default` markers and agents.defaults.heartbeat are retired (vendor/openclaw/src/commands/doctor/shared/legacy-config-migrations.runtime.entries.ts:91-107);
   // explicit ownership + systemAgent is what Doctor materializes for the old default (src/config/legacy.default-agent-roles.ts:151).
   agents: { ownership: 'explicit', defaults: { workspace: join(temp, 'workspace'), skipBootstrap: true, systemAgent: { agentId: 'main' }, model: { primary: 'rein-magpie/standard', fallbacks: [] }, compaction: { memoryFlush: { enabled: false } } },
@@ -64,7 +64,7 @@ config.plugins.entries['partnership-fixture'] = { enabled: true, hooks: { allowC
 config.plugins.entries['rein-partnership'] = { enabled: true, hooks: { allowConversationAccess: true }, config: { enabled: true,
   channel: { agentId: 'main', accountId: 'default', workspaceId: 'TFIXTURE1', channelId: 'CFIXTURE1', botTokenEnvVar: 'PARTNERSHIP_SLACK' },
   from: 'nori@example.invalid', testRecipients: ['test@example.invalid'], apiKeyEnvVar: 'PARTNERSHIP_RESEND_KEY',
-  approverId: 'UALICE01', syntheticDraftThreadId: '1800000000.000123' } };
+  approverId: 'UALICE01', syntheticDraftThreadId: '1800000000.000123', syntheticAdminDraftThreadId: '1800000000.000124' } };
 config.plugins.entries.slack = { enabled: false }; config.plugins.entries['rein-router'].hooks = { allowConversationAccess: true };
 const configPath = join(temp, 'openclaw.json'); writeFileSync(configPath, JSON.stringify(config));
 const env = { PATH: process.env.PATH, HOME: join(temp, 'home'), TMPDIR: join(temp, 'tmp'), OPENCLAW_STATE_DIR: join(temp, 'state'), OPENCLAW_CONFIG_PATH: configPath,
@@ -147,6 +147,8 @@ try {
     { text: cancelled.cancelCommand }, { text: cancelled.approveCommand },
     ...['UBOB0001', 'UALICE01', 'UALICE01'].map(sender => ({ text: '/partnership prepare-test',
       options: { sender, thread: '1800000000.000123', threaded: true } })),
+    ...['UBOB0001', 'UALICE01', 'UALICE01'].map(sender => ({ text: '/partnership prepare-test',
+      options: { sender, thread: '1800000000.000124', threaded: true } })),
   ]));
   await phase('decision');
   const e = evidence();
@@ -154,12 +156,15 @@ try {
   assert.equal(modelCalls, callsBefore, 'approval commands must bypass the model');
   assert.equal(e.mail.length, 1, 'unauthorized/foreign-thread/duplicate approvals must not send');
   const commands = e.dispatches.filter(d => d.text.startsWith('/partnership'));
-  assert.equal(commands.length, 10);
+  assert.equal(commands.length, 13);
   assert.ok(commands.every(d => d.mailAfter === d.mailBefore));
   const testCards = e.sent.filter(s => s.threadId === '1800000000.000123' && s.blocks?.some(b => b.type === 'actions'));
   assert.equal(testCards.length, 1, 'one fixed card per configured thread');
   assert.match(testCards[0].blocks[0].text.text, /^Nori · 合作邮件测试 · 等待审批/);
   assert.ok(testCards[0].text.includes(draft.to) && testCards[0].text.includes('synthetic test of the Slack email approval buttons'));
+  const adminCards = e.sent.filter(s => s.threadId === '1800000000.000124' && s.blocks?.some(b => b.type === 'actions'));
+  assert.equal(adminCards.length, 1);
+  assert.ok(adminCards[0].text.includes('测试收件人：' + adminTestMailbox) && !adminCards[0].text.includes(draft.to));
   assert.deepEqual(e.mail[0].body.to, [draft.to]); assert.equal(e.mail[0].body.text, draft.text + unsubscribeFooter); assert.equal(e.mail[0].body.subject, draft.subject); assert.ok(e.mail[0].key);
   const replies = e.sent.filter(s => s.request?.startsWith('/partnership'));
   assert.ok(replies.some(s => s.text.includes('Nori · Partnership test draft — accepted') && s.text.includes('fixture-receipt-1')));

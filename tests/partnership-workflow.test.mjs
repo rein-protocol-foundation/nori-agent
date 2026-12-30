@@ -1,4 +1,4 @@
-import { unsubscribeFooter } from '../plugins/rein-partnership/mail.mjs';
+import { adminTestMailbox, unsubscribeFooter } from '../plugins/rein-partnership/mail.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises';
@@ -586,5 +586,131 @@ test('synthetic draft interrupted after checkpoint cannot publish or restart', a
   assert.equal((await f.command(testCommand, syntheticContext)).error, 'partnership_task_conflict');
   assert.equal(prepare.mock.callCount(), 1);
   assert.deepEqual(f.cards, []);
+  assert.deepEqual(f.posts, []);
+});
+
+const adminContext = { ...syntheticContext, messageThreadId: '1800000000.000124',
+  sessionKey: 'agent:main:slack:channel:ctest001:thread:1800000000.000124' };
+const adminConfig = { approverId: source.senderId, syntheticAdminDraftThreadId: adminContext.messageThreadId };
+function adminHost(config) {
+  return { commands: { ownerAllowFrom: ['slack:' + source.senderId] },
+    agents: { entries: { [config.channel.agentId]: { sandbox: { mode: 'off' } } } },
+    plugins: { entries: { 'rein-partnership': { enabled: true, hooks: { allowConversationAccess: true }, config: structuredClone(config) } } } };
+}
+
+test('administrator pin requires a distinct thread, live owner, exact approver and current channel', async t => {
+  for (const change of [{ approverId: undefined }, { syntheticAdminDraftThreadId: '*' },
+    { syntheticDraftThreadId: adminConfig.syntheticAdminDraftThreadId }])
+    assert.throws(() => validatePartnershipConfig({ ...base, ...adminConfig, ...change }), /config_invalid/);
+  const f = await buttonFixture(t, adminConfig);
+  assert.equal((await f.command(testCommand, adminContext)).status, 'unavailable');
+  const host = adminHost(f.config);
+  f.restart({ liveConfig: () => host });
+  for (const ctx of [syntheticContext, { ...adminContext, senderId: 'UBOB0001' }, { ...adminContext, isAuthorizedSender: false }])
+    assert.equal((await f.command(testCommand, ctx)).status, 'unavailable');
+  assert.equal((await f.command(testCommand + ' other@example.invalid', adminContext)).status, 'unavailable');
+  host.commands.ownerAllowFrom = ['*'];
+  assert.equal((await f.command(testCommand, adminContext)).status, 'unavailable');
+  host.commands.ownerAllowFrom = ['slack:' + source.senderId];
+  host.plugins.entries['rein-partnership'].config.channel.accountId = 'other';
+  assert.equal((await f.command(testCommand, adminContext)).status, 'unavailable');
+  assert.deepEqual(await readdir(f.stateDir), []);
+  assert.deepEqual(f.cards, []);
+});
+
+test('administrator thread does not change tool or existing draft recipients, including during rollback', async t => {
+  const f = await buttonFixture(t, syntheticConfig);
+  const existing = await f.prepare();
+  const pinned = validatePartnershipConfig({ ...f.config, ...adminConfig });
+  const host = adminHost(pinned);
+  const runtime = f.restart({ config: pinned, liveConfig: () => host });
+  assert.deepEqual(runtime.toolFactory.create({ ...source, sandboxed: false }).parameters.properties.to.enum, [args.to]);
+  await assert.rejects(f.prepare({ to: adminTestMailbox }), /material_invalid/);
+  await assert.rejects(f.prepare({ to: adminTestMailbox }, { sessionKey: adminContext.sessionKey },
+    { deliveryContext: { channel: 'slack', accountId: 'default', to: 'channel:CTEST001', threadId: adminContext.messageThreadId } }), /material_invalid/);
+  assert.equal((await f.command(testCommand, syntheticContext)).material.to, args.to);
+  const admin = await f.command(testCommand, adminContext);
+  assert.ok(admin.material.to === adminTestMailbox);
+  const adminCard = f.cards[2];
+  await f.click(f.cards[0]);
+  assert.deepEqual(f.posts.map(p => p.material), [existing.material]);
+  delete host.plugins.entries['rein-partnership'].config.syntheticAdminDraftThreadId;
+  await f.click(adminCard);
+  f.restart({ config: { ...f.config, syntheticDraftThreadId: adminCard.threadId, testRecipients: [adminTestMailbox] },
+    liveConfig: () => host });
+  await f.click(adminCard);
+  assert.equal((await createPartnershipStore(f.stateDir).read(admin.taskId)).status, 'awaiting_approval');
+  f.restart();
+  await f.click(f.cards[1]);
+  assert.deepEqual(f.posts.map(p => p.material.to), [args.to, args.to]);
+  assert.deepEqual(f.config.testRecipients, [args.to]);
+});
+
+test('two fresh administrator threads restore independently after cancellation and single-send refresh', async t => {
+  const f = await buttonFixture(t, { approverId: source.senderId, testRecipients: [args.to, 'second@example.invalid'] });
+  const saved = structuredClone(f.config);
+  const pin = context => {
+    const config = validatePartnershipConfig({ ...saved, syntheticAdminDraftThreadId: context.messageThreadId });
+    const host = adminHost(config);
+    f.restart({ config, liveConfig: () => host, mail: { send: f.mail.send, async retrieve(id) {
+      f.gets.push(id);
+      const { from, to, subject, text } = f.posts[0].material;
+      return { id, from, to: [to], subject, text, last_event: 'delivered' };
+    } } });
+    return host;
+  };
+  pin(syntheticContext);
+  const first = await f.command(testCommand, syntheticContext);
+  await f.click(f.cards[0], 'cancel');
+  assert.equal((await createPartnershipStore(f.stateDir).read(first.taskId)).status, 'cancelled');
+  f.restart();
+  assert.equal((await f.command(testCommand, syntheticContext)).status, 'unavailable');
+  assert.deepEqual(f.posts, []);
+  pin(adminContext);
+  const second = await f.command(testCommand, adminContext);
+  assert.ok(first.material.to === adminTestMailbox && second.material.to === adminTestMailbox);
+  const card = f.cards[1];
+  await f.click(card, 'approve', { senderId: 'UBOB0001' });
+  await f.click(card, 'approve', { threadId: syntheticContext.messageThreadId });
+  assert.deepEqual(f.posts, []);
+  await f.click(card);
+  pin(adminContext);
+  await f.click(card);
+  await f.click(card, 'reconcile');
+  assert.match(f.updates.at(-1).text, /已确认送达/);
+  f.restart();
+  await f.click(card, 'reconcile');
+  assert.equal((await f.command(testCommand, adminContext)).status, 'unavailable');
+  assert.deepEqual(f.gets, ['receipt-1']);
+  assert.equal(f.posts.length, 1);
+  assert.ok(f.posts[0].material.to === adminTestMailbox);
+  assert.deepEqual(f.config, saved);
+});
+
+test('revoking owner or runtime permission blocks an existing administrator card', async t => {
+  const f = await buttonFixture(t, adminConfig);
+  const host = adminHost(f.config);
+  f.restart({ liveConfig: () => host });
+  const draft = await f.command(testCommand, adminContext);
+  host.commands.ownerAllowFrom = [];
+  await f.click(f.cards[0]);
+  host.commands.ownerAllowFrom = ['slack:' + source.senderId];
+  host.plugins.entries['rein-partnership'].hooks.allowConversationAccess = false;
+  await f.click(f.cards[0], 'cancel');
+  assert.equal((await createPartnershipStore(f.stateDir).read(draft.taskId)).status, 'awaiting_approval');
+  assert.deepEqual(f.posts, []);
+});
+
+test('removing the administrator pin during checkpoint resume prevents dispatch', async t => {
+  const f = await buttonFixture(t, adminConfig);
+  const host = adminHost(f.config);
+  f.restart({ liveConfig: () => host, lobster: { ...f.lobster, async resume(input) {
+    const resumed = await f.lobster.resume(input);
+    delete host.plugins.entries['rein-partnership'].config.syntheticAdminDraftThreadId;
+    return resumed;
+  } } });
+  const draft = await f.command(testCommand, adminContext);
+  await f.click(f.cards[0]);
+  assert.equal((await createPartnershipStore(f.stateDir).read(draft.taskId)).status, 'blocked');
   assert.deepEqual(f.posts, []);
 });
