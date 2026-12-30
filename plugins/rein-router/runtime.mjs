@@ -1,4 +1,5 @@
-import { exclusiveSlackRoom, matchingSlackWindow } from '@rein-protocol/router-config/host-config';
+import { assignmentSources, assignmentTool, assignmentTools } from './slack-assignment-window.mjs';
+import { exclusiveSlackRoom, matchingAssignmentWindow, matchingSlackWindow } from '@rein-protocol/router-config/host-config';
 import { windowPolicy, windowTarget, windowSession, windowSource, windowOpen } from './slack-text-window.mjs';
 import { slackThreadContext } from './slack-thread-context.mjs';
 import { DISCORD_RETRY_NOTICE } from './discord-policy.mjs';
@@ -91,8 +92,11 @@ export function assertRuntimeConfig(config, host) {
     throw new Error('rein_router_runtime_invalid: adminSenders require a high effort route');
   if (config.routes.find(route => route.id === config.defaultRoute)?.billingMode === 'coding-plan')
     throw new Error('rein_router_runtime_invalid: general default cannot use a coding-only plan');
-  const window = config.slackTextWindow;
-  if (window && !exclusiveSlackRoom(host, window))
+  const assignment = config.slackAssignmentWindow;
+  const window = config.slackTextWindow ?? assignment;
+  if (assignment && !matchingAssignmentWindow(host, assignment))
+    throw new Error('rein_router_runtime_invalid: assignment window requires a matching task loop and mentioned Slack room');
+  if (config.slackTextWindow && !exclusiveSlackRoom(host, window))
     throw new Error('rein_router_runtime_invalid: Slack window requires an exclusive room with explicit users');
   for (const agentId of [...Object.keys(config.scopedPolicies ?? {}), ...(window ? ['main'] : [])]) {
     const agent = host.agents?.entries?.[agentId] ?? host.agents?.list?.find(agent => agent.id === agentId);
@@ -159,13 +163,17 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
   fetchImpl = globalThis.fetch, gatewayReady, authorizeAdmin, authorizeDevelopment, usage, hostConfig = () => ({}),
   observe = () => {}, onBudgetExhausted = () => {} }) {
   const config = validateRouterConfig(raw);
-  const window = config.slackTextWindow;
+  const assignment = config.slackAssignmentWindow;
+  const window = config.slackTextWindow ?? assignment;
+  const sources = assignment && assignmentSources(assignment, clock);
   const textPolicy = windowPolicy(config);
   // Keep tombstones for delayed callbacks, even after execution settlement.
   const windowSessions = new Set();
   const windowCurrent = () => {
-    try { return windowOpen(window, clock()) && matchingSlackWindow(hostConfig(), window); }
-    catch { return false; }
+    try {
+      return windowOpen(window, clock()) && (assignment
+        ? matchingAssignmentWindow(hostConfig(), assignment) : matchingSlackWindow(hostConfig(), window));
+    } catch { return false; }
   };
   if (config.enabled && (window || Object.values(config.scopedPolicies ?? {}).some(policy => policy.usageLimits)) && !usage)
     throw new Error('rein_router_usage_required');
@@ -321,7 +329,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     return { ...selected, codingEligible, restrictedEligible };
   }
   const router = {
-    config,
+    config, assignmentSources: sources,
     async beforeModelResolve(event, ctx) {
       if (ctx.modelProviderId !== PROVIDER_ID) return;
       markRun(ctx);
@@ -338,7 +346,7 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           { hasAttachments: Boolean(event.attachments?.length) });
         if (!bounded.scopedPlan) return;
         bounded.requested = bounded.scopedPlan.primary;
-        remember(ctx, { selection: 'slack-text-window', configured: describeRoute(config, bounded.requested) });
+        remember(ctx, { selection: assignment ? 'slack-assignment-window' : 'slack-text-window', configured: describeRoute(config, bounded.requested) });
         return { providerOverride: PROVIDER_ID, modelOverride: bounded.requested };
       }
       const native = nativeTurn(ctx);
@@ -512,7 +520,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
           try {
             run.usageIdentity = run.native ? nativeUsageIdentity(ctx) :
               usageIdentity(source, run.scopedPlan.workspaceId, photonDirectPeer(ctx) ?? resolveLarkGroupTurn(ctx));
-            usage.admit(run.usageIdentity, limits);
+            if (bounded && sources) run.assignmentEvent ??= sources.take(source);
+            usage.admit(run.usageIdentity, limits, run.assignmentEvent);
           } catch {
             return { outcome: 'block', reason: 'rein_router_usage_limit',
               message: 'The configured request or usage limit is currently unavailable. Try again later or ask an operator to check the limits.' };
@@ -553,8 +562,16 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
     },
     async beforeToolCall(event, ctx) {
       if (window && (runs.get(ctx.runId)?.bounded || runs.get(event.runId)?.bounded ||
-          (!runs.has(ctx.runId ?? event.runId) && windowSession(window, ctx.sessionKey))))
-        return { block: true, blockReason: 'Tools are disabled in the bounded Slack text window.' };
+          (!runs.has(ctx.runId ?? event.runId) && windowSession(window, ctx.sessionKey)))) {
+        if (!assignment) return { block: true, blockReason: 'Tools are disabled in the bounded Slack text window.' };
+        const run = runs.get(ctx.runId);
+        try {
+          if (!run?.bounded || !run.admitted || !run.assignmentEvent || run.sessionKey !== ctx.sessionKey ||
+              (event.runId && event.runId !== ctx.runId) || !windowCurrent() || !assignmentTool(event, hostConfig()))
+            return { block: true, blockReason: 'Tool unavailable in this bounded Slack window.' };
+          usage.assertCurrent(run.usageIdentity);
+        } catch { return { block: true, blockReason: 'The assignment request is no longer active.' }; }
+      }
       const budgetBlock = runBudget.beforeToolCall(runs.get(ctx.runId), event);
       if (budgetBlock) return budgetBlock;
       if (larkGroup) {
@@ -691,7 +708,8 @@ export function createRouter({ config: raw, decisions, clock = () => Date.now(),
             if (scoped) {
               if (run.bounded) {
                 scoped.assertCurrent();
-                delete finalPayload.tools;
+                if (assignment) finalPayload.tools = assignmentTools(finalPayload.tools, hostConfig());
+                else delete finalPayload.tools;
                 delete finalPayload.tool_choice;
                 delete finalPayload.parallel_tool_calls;
                 delete finalPayload.functions;

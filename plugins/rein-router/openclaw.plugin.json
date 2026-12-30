@@ -116,6 +116,21 @@
           "maxGatewayRequestsPerDay": { "type": "integer", "minimum": 1, "maximum": 32 }
         }
       },
+      "slackAssignmentWindow": {
+        "type": "object", "additionalProperties": false,
+        "description": "Restrict new mentioned main/default Slack turns to general and the authorized rein_task assignment actions. Requires a matching assignmentIntake.decisionWindow.",
+        "required": ["model", "workspaceId", "channelId", "senderIds", "startsAt", "expiresAt", "maxDecisions", "maxGatewayRequestsPerDay"],
+        "properties": {
+          "model": { "type": "string", "enum": ["typesafe/jev-1.13.0", "typesafe/jev-1.16.0"] },
+          "workspaceId": { "type": "string", "pattern": "^T[A-Z0-9]{5,31}$" },
+          "channelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$" },
+          "senderIds": { "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 64, "items": { "type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$" } },
+          "startsAt": { "type": "integer", "minimum": 1 },
+          "expiresAt": { "type": "integer", "minimum": 1 },
+          "maxDecisions": { "type": "integer", "minimum": 1, "maximum": 12 },
+          "maxGatewayRequestsPerDay": { "type": "integer", "minimum": 1, "maximum": 32 }
+        }
+      },
       "scopedPolicies": {
         "type": "object",
         "minProperties": 1,

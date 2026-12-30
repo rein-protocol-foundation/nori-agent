@@ -38,6 +38,7 @@ export function configuredParticipationScopes(host) {
 export function requiresSlackDecisionReservation(host, channelId) {
   const entries = host?.plugins?.entries;
   return !!channelId && (entries?.[PARTICIPATION_CONFIG_PLUGIN_ID]?.config?.boundedChannelId === channelId ||
+    entries?.[ROUTER_CONFIG_PLUGIN_ID]?.config?.slackAssignmentWindow?.channelId === channelId ||
     entries?.[ROUTER_CONFIG_PLUGIN_ID]?.config?.slackTextWindow?.channelId === channelId);
 }
 
@@ -74,4 +75,38 @@ export function matchingSlackWindow(host, window) {
       scope.workspaceId === window.workspaceId && scope.channelId === window.channelId) &&
     participation.config.policy.recordEvidence === true && !participation.config.policySource &&
     exclusiveSlackRoom(host, window);
+}
+
+export function assignmentProgressEnabled(host) {
+  return host?.plugins?.entries?.['rein-acp']?.config?.assignmentIntake?.progressComments === true;
+}
+
+export function assignmentRoutingWindow(host, channelId) {
+  const window = host?.plugins?.entries?.[ROUTER_CONFIG_PLUGIN_ID]?.config?.slackAssignmentWindow;
+  return window?.channelId === channelId ? window : undefined;
+}
+
+// Assignment routing narrows an existing private task-loop grant. It never
+// enrolls other members of the room or opts a room into passive classification.
+export function matchingAssignmentWindow(host, w) {
+  const entries = host?.plugins?.entries;
+  const router = entries?.[ROUTER_CONFIG_PLUGIN_ID]?.config;
+  const acp = entries?.['rein-acp'];
+  const config = acp?.config, p = config?.assignmentIntake;
+  const slack = host?.channels?.slack, room = slack?.channels?.[w.channelId];
+  const main = host?.agents?.entries?.main ?? host?.agents?.list?.find(a => a.id === 'main');
+  const { startsAt, expiresAt, model, maxDecisions } = w;
+  return !!main && routerAllowsPaidJev(host) && !router.slackTextWindow &&
+    router.defaultRoute === 'general' && isDeepStrictEqual(router.fallbackRoutes ?? [], []) &&
+    isDeepStrictEqual(router.slackAssignmentWindow, w) && pinnedSlackDecisionModel(host) === model &&
+    isDeepStrictEqual(main.model?.fallbacks ?? host.agents.defaults?.model?.fallbacks, []) &&
+    slack?.enabled === true && !slack.accounts && room?.enabled === true &&
+    (room.requireMention ?? slack.requireMention) === true && Array.isArray(room.users) &&
+    w.senderIds.every(id => room.users.includes(id)) &&
+    acp?.enabled === true && config?.enabled === true && config.taskLoop === true &&
+    config.channel?.agentId === 'main' && config.channel.accountId === 'default' &&
+    config.channel.workspaceId === w.workspaceId && p?.channelId === w.channelId &&
+    (config.channel.channelId === w.channelId || config.additionalChannelIds?.includes(w.channelId)) &&
+    p.publicSyncApproved === true && isDeepStrictEqual(p.senders, w.senderIds) &&
+    isDeepStrictEqual(p.decisionWindow, { startsAt, expiresAt, model, maxDecisions });
 }

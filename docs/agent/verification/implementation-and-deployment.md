@@ -2,6 +2,13 @@
 
 R28 / Discovery · 2026-12-28 PST · Codex. Matched exact CMO catalog IDs, preserved search limits and added a next step on draft reads, a bounded retry where supported and an independent alert for silent incomplete runs. Scaffold and 226 Node tests passed with one Linux UID skip. Native CI pending. Check the next scheduled run against the CMO ledger. The current installed monitor recognizes the generic marker. Separately install the reviewed monitor for specific wording. No historical replay or manual deployment.
 
+Refs #211–217 · 2026-12-28 PST · Codex · [Local verification only](acceptance-evidence.md#slack-assignment-limits).
+Node 26.13.1 with cached OpenClaw 2026.11.13, `REIN_TEST_SQLITE_SDK=openclaw/plugin-sdk/sqlite-runtime node --test tests/{assignment-*,slack-text-window,slack-task-loop,scoped-router,usage-limits,plugin-boundaries,router-split,subscription-router,slack-participation,slack-participation-review,subscription-policy,router-tool-call-guard,router-internal-turns}.test.mjs`.
+After supplying the offline SDK, fixing a missing simulated preflight and updating the exact dispatch-hook list,
+321 passed, zero skipped. Scaffold and whitespace checks passed. Both options default off.
+No deployment or live acceptance. Preserve both ledgers on rollback. Native CI, provider limits,
+attribution of background calls and fresh Slack plus tracker evidence remain pending.
+
 SA-OBS-02 · 2026-12-27 PST · Codex · [Daily API estimates](acceptance-evidence.md#daily-api-estimates).
 Node 26.13.1, `node --test tests/{cmo-*,daily-agent-receipt*,nori-usage-sources}.test.mjs`.
 Updated old pricing assertions. Reran synthetic CLI fixtures with a space-free Node path

@@ -93,8 +93,15 @@ export function createUsageLedger({ stateDir, clock = () => Date.now(), pid = pr
         if (!db.prepare('INSERT OR IGNORE INTO slack_decisions VALUES (?,?,?)').run(source, scope, now).changes) fail();
       });
     },
-    admit(identity, limits) {
+    admit(identity, limits, assignmentEvent) {
       return transaction(now => {
+        if (assignmentEvent !== undefined) {
+          const source = hash(['assignment', identity.conversation, assignmentEvent]);
+          db.exec('CREATE TABLE IF NOT EXISTS assignment_sources(source TEXT PRIMARY KEY, run TEXT UNIQUE, started INTEGER NOT NULL)');
+          db.prepare('DELETE FROM assignment_sources WHERE started<?').run(now - 2 * DAY);
+          db.prepare('INSERT OR IGNORE INTO assignment_sources VALUES (?,?,?)').run(source, identity.run, now);
+          if (db.prepare('SELECT run FROM assignment_sources WHERE source=?').get(source)?.run !== identity.run) fail();
+        }
         const previous = selectRun.get(identity.run);
         if (previous) {
           rowFor(identity);

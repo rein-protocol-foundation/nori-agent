@@ -9,13 +9,14 @@ const fail = () => { throw new Error('rein_router_slack_window_invalid'); };
 const positive = (v, max) => Number.isSafeInteger(v) && v > 0 && v <= max;
 export const windowOpen = (w, now) => now >= w.startsAt && now < w.expiresAt;
 
-export function validateSlackTextWindow(w, { routes, defaultRoute, gateway, fallbackRoutes, scopedPolicies, developmentChannels }) {
+export function validateSlackTextWindow(w, { routes, defaultRoute, gateway, fallbackRoutes, scopedPolicies, developmentChannels }, assignment = false) {
   if (w === undefined) return;
   if (!w || Object.getPrototypeOf(w) !== Object.prototype || Object.keys(w).some(k =>
-    !['workspaceId', 'channelId', 'senderIds', 'startsAt', 'expiresAt', 'maxDecisions', 'maxGatewayRequestsPerDay'].includes(k)) ||
+    !(assignment && k === 'model') && !['workspaceId', 'channelId', 'senderIds', 'startsAt', 'expiresAt', 'maxDecisions', 'maxGatewayRequestsPerDay'].includes(k)) ||
+    (assignment && !['typesafe/jev-1.13.0', 'typesafe/jev-1.16.0'].includes(w.model)) ||
     typeof w.workspaceId !== 'string' || !/^T[A-Z0-9]{5,31}$/.test(w.workspaceId) ||
     typeof w.channelId !== 'string' || !/^[CG][A-Z0-9]{5,31}$/.test(w.channelId) ||
-    !Array.isArray(w.senderIds) || !positive(w.senderIds.length, 5) || new Set(w.senderIds).size !== w.senderIds.length ||
+    !Array.isArray(w.senderIds) || !positive(w.senderIds.length, assignment ? 64 : 5) || new Set(w.senderIds).size !== w.senderIds.length ||
     ![...w.senderIds].every(id => typeof id === 'string' && /^[UW][A-Z0-9]{5,31}$/.test(id)) ||
     !Number.isSafeInteger(w.startsAt) || w.startsAt <= 0 || !Number.isSafeInteger(w.expiresAt) ||
     !positive(w.expiresAt - w.startsAt, 15 * 60_000) || !positive(w.maxDecisions, 12) ||
@@ -30,7 +31,7 @@ export function validateSlackTextWindow(w, { routes, defaultRoute, gateway, fall
 }
 
 export function windowPolicy(config) {
-  const w = config.slackTextWindow;
+  const w = config.slackTextWindow ?? config.slackAssignmentWindow;
   if (!w) return;
   return validateScopedPolicies({ main: {
     origins: [{ platform: 'slack', accountId: 'default', workspaceId: w.workspaceId, channelIds: [w.channelId] }],
