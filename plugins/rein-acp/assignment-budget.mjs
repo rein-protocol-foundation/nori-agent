@@ -1,11 +1,12 @@
-import { pinnedSlackDecisionModel } from '@rein-protocol/router-config/host-config';
+import { ASSIGNMENT_REVIEW_AGENT, pinnedSlackDecisionModel } from '@rein-protocol/router-config/host-config';
 
 const deny = () => { throw Error('assignment_decision_unavailable'); };
 
 export function validateDecisionWindow(w, channel) {
   if (w === undefined) return;
   if (!w || Object.getPrototypeOf(w) !== Object.prototype ||
-      Object.keys(w).some(key => !['startsAt', 'expiresAt', 'maxDecisions', 'model'].includes(key)) ||
+      Object.keys(w).some(key => !['startsAt', 'expiresAt', 'maxDecisions', 'model', 'reviewAgentId'].includes(key)) ||
+      (w.reviewAgentId !== undefined && w.reviewAgentId !== ASSIGNMENT_REVIEW_AGENT) ||
       channel.agentId !== 'main' || channel.accountId !== 'default' ||
       !Number.isSafeInteger(w.startsAt) || w.startsAt <= 0 || !Number.isSafeInteger(w.expiresAt) ||
       w.expiresAt <= w.startsAt || w.expiresAt - w.startsAt > 900000 ||
@@ -17,7 +18,7 @@ export function validateDecisionWindow(w, channel) {
 export function checkDecisionWindow(w, host, eventId, now) {
   const sent = Number(eventId) * 1000;
   if (!(now >= w.startsAt && now < w.expiresAt && sent >= w.startsAt && sent <= now) ||
-      pinnedSlackDecisionModel(host) !== w.model) deny();
+      pinnedSlackDecisionModel(host, w.reviewAgentId) !== w.model) deny();
 }
 
 // One assignment policy per state directory. Bind overlapping windows to the
@@ -50,7 +51,10 @@ export function boundedDecisions({ decisions, open, check, policy, channel, even
       try { check(); } catch (error) { active = false; throw error; }
     };
     try {
-      const result = await decisions.evaluate(input, { ...options, assertCurrent });
+      // Only the native decision belongs to this role. The Slack run, project
+      // authorization, ledger and reply still belong to the original main turn.
+      const agentId = policy.decisionWindow.reviewAgentId ?? options.agentId;
+      const result = await decisions.evaluate(input, { ...options, agentId, assertCurrent });
       if (!active || !checks) deny();
       check();
       return result;

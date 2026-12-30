@@ -397,3 +397,32 @@ test('assignment mode cannot silently fall back to a tool-free request or a nati
   assert.equal(await router.beforeModelResolve({}, wake), undefined);
   assert.equal(router.beforeAgentRun({}, { ...wake, modelId: 'general' }).outcome, 'block');
 });
+
+test('a paired assignment window uses a distinct native decision role without changing main or passive routing', async t => {
+  const { createRequire } = await import('node:module');
+  const sdk = createRequire(new URL('../plugins/rein-router/package.json', import.meta.url));
+  const { resolveAgentConfig } = await import(sdk.resolve('openclaw/plugin-sdk/agent-scope-runtime'));
+  const { h, c } = assignmentWorker(t);
+  const reviewAgentId = 'nori-assignment-review';
+  const model = c.slackAssignmentWindow.model;
+  delete h.agents.list;
+  h.agents.ownership = 'explicit';
+  h.agents.entries = { main: {}, [reviewAgentId]: { decisionModel: model, tools: { deny: ['*'] }, skills: [] } };
+  h.agents.defaults.decisionModel = 'typesafe/jev-latest';
+  const entries = h.plugins.entries;
+  const decision = entries['rein-acp'].config.assignmentIntake.decisionWindow;
+  c.slackAssignmentWindow.reviewAgentId = reviewAgentId;
+  entries['rein-router'].config = structuredClone(c);
+  assert.throws(() => assertRuntimeConfig(validateRouterConfig(c), h));
+  decision.reviewAgentId = reviewAgentId;
+  assert.doesNotThrow(() => assertRuntimeConfig(validateRouterConfig(c), h));
+  assert.equal(resolveAgentConfig(h, reviewAgentId).decisionModel, model);
+  assert.equal(resolveAgentConfig(h, 'main').decisionModel ?? h.agents.defaults.decisionModel, 'typesafe/jev-latest');
+  delete h.agents.entries[reviewAgentId].decisionModel;
+  assert.throws(() => assertRuntimeConfig(validateRouterConfig(c), h));
+  c.slackAssignmentWindow.reviewAgentId = 'main';
+  assert.throws(() => validateRouterConfig(c));
+  const passive = config();
+  passive.slackTextWindow.reviewAgentId = reviewAgentId;
+  assert.throws(() => validateRouterConfig(passive));
+});

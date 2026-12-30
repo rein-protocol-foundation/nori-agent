@@ -36,6 +36,10 @@ export function openIntake(stateDir, teamKey = policy.teamKey) {
     'rein-router': { enabled: true, config: { enabled: true, decision: { allowPaidJev: true } } },
   } } };
   const f = { stateDir, host, requests: [], githubWrites: [], issues: [], posts: [], order: [], replies: [], member: true, trusted: true, reviews: 0 };
+  f.setPublicTerms = terms => {
+    settings.assignmentIntake.publicTerms = terms;
+    host.plugins.entries['rein-acp'].config = structuredClone(settings);
+  };
   f.setDecisionWindow = window => {
     settings.assignmentIntake.decisionWindow = window;
     host.plugins.entries['rein-acp'].config = structuredClone(settings);

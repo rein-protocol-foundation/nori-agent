@@ -259,7 +259,7 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
           assertCurrent();
           const host = liveConfig(), entry = host?.plugins?.entries?.['rein-acp'];
           const route = assignmentRoutingWindow(host, p.channelId);
-          if ((route || record?.route) && (!record?.route || !matchingAssignmentWindow(host, record.route))) denied();
+          if ((route || record?.route || p.decisionWindow?.reviewAgentId) && (!record?.route || !matchingAssignmentWindow(host, record.route))) denied();
           if (p.decisionWindow && !record?.execution) checkDecisionWindow(p.decisionWindow, host, record?.id, clock());
           if (!record || record.sender !== source.senderId || !eligible(source) || !fresh(record.id, clock()) ||
               signal.aborted || entry?.enabled !== true || entry.config?.enabled !== true || entry.config.taskLoop !== true ||

@@ -121,6 +121,7 @@
         "description": "Restrict new mentioned main/default Slack turns to general and the authorized rein_task assignment actions. Requires a matching assignmentIntake.decisionWindow.",
         "required": ["model", "workspaceId", "channelId", "senderIds", "startsAt", "expiresAt", "maxDecisions", "maxGatewayRequestsPerDay"],
         "properties": {
+          "reviewAgentId": { "type": "string", "const": "nori-assignment-review", "description": "Optional dedicated decision owner. Requires matching assignment windows and an explicit hosted decision model." },
           "model": { "type": "string", "enum": ["typesafe/jev-1.13.0", "typesafe/jev-1.16.0"] },
           "workspaceId": { "type": "string", "pattern": "^T[A-Z0-9]{5,31}$" },
           "channelId": { "type": "string", "pattern": "^[CG][A-Z0-9]{5,31}$" },

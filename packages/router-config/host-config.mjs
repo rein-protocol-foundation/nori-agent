@@ -42,14 +42,29 @@ export function requiresSlackDecisionReservation(host, channelId) {
     entries?.[ROUTER_CONFIG_PLUGIN_ID]?.config?.slackTextWindow?.channelId === channelId);
 }
 
+export const ASSIGNMENT_REVIEW_AGENT = 'nori-assignment-review';
+const canonicalAgent = id => typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
+
 // The trial price ceiling covers only the built-in hosted transport and fixed
 // published versions, never a floating alias or operator-supplied HTTP route.
-export function pinnedSlackDecisionModel(host) {
+export function pinnedSlackDecisionModel(host, reviewAgentId) {
   const plugin = host?.plugins?.entries?.typesafe;
   const agents = host?.agents?.list?.filter(a => a.id === 'main') ?? [];
   if (agents.length > 1 || (agents.length && host?.agents?.entries?.main)) return;
   const agent = host?.agents?.entries?.main ?? agents[0];
-  const model = agent?.decisionModel ?? host?.agents?.defaults?.decisionModel;
+  let model = agent?.decisionModel ?? host?.agents?.defaults?.decisionModel;
+  if (reviewAgentId !== undefined) {
+    // Native owner lookup normalizes IDs and inherits the global decision role
+    // on a miss. Require an unambiguous, unbound entry with its own selection.
+    const roster = host?.agents?.entries;
+    if (reviewAgentId !== ASSIGNMENT_REVIEW_AGENT || !roster?.main || host.agents.list ||
+        host.agents.ownership !== 'explicit' || !Object.hasOwn(roster, reviewAgentId) ||
+        !Object.keys(roster).every(canonicalAgent) ||
+        host.bindings?.some(binding => !canonicalAgent(binding.agentId) || binding.agentId === reviewAgentId)) return;
+    const reviewer = roster[reviewAgentId];
+    if (!isDeepStrictEqual(reviewer?.tools?.deny, ['*']) || !isDeepStrictEqual(reviewer?.skills, [])) return;
+    model = reviewer.decisionModel;
+  }
   if (plugin?.enabled !== true || plugin.config?.baseUrl ||
       Object.keys(host.models?.providers ?? {}).some(k => k.trim().toLowerCase() === 'typesafe') ||
       !['typesafe/jev-1.13.0', 'typesafe/jev-1.16.0'].includes(model)) return;
@@ -95,10 +110,12 @@ export function matchingAssignmentWindow(host, w) {
   const config = acp?.config, p = config?.assignmentIntake;
   const slack = host?.channels?.slack, room = slack?.channels?.[w.channelId];
   const main = host?.agents?.entries?.main ?? host?.agents?.list?.find(a => a.id === 'main');
-  const { startsAt, expiresAt, model, maxDecisions } = w;
+  const { startsAt, expiresAt, model, maxDecisions, reviewAgentId } = w;
+  const decision = { startsAt, expiresAt, model, maxDecisions };
+  if (reviewAgentId !== undefined) decision.reviewAgentId = reviewAgentId;
   return !!main && routerAllowsPaidJev(host) && !router.slackTextWindow &&
     router.defaultRoute === 'general' && isDeepStrictEqual(router.fallbackRoutes ?? [], []) &&
-    isDeepStrictEqual(router.slackAssignmentWindow, w) && pinnedSlackDecisionModel(host) === model &&
+    isDeepStrictEqual(router.slackAssignmentWindow, w) && pinnedSlackDecisionModel(host, reviewAgentId) === model &&
     isDeepStrictEqual(main.model?.fallbacks ?? host.agents.defaults?.model?.fallbacks, []) &&
     slack?.enabled === true && !slack.accounts && room?.enabled === true &&
     (room.requireMention ?? slack.requireMention) === true && Array.isArray(room.users) &&
@@ -108,5 +125,5 @@ export function matchingAssignmentWindow(host, w) {
     config.channel.workspaceId === w.workspaceId && p?.channelId === w.channelId &&
     (config.channel.channelId === w.channelId || config.additionalChannelIds?.includes(w.channelId)) &&
     p.publicSyncApproved === true && isDeepStrictEqual(p.senders, w.senderIds) &&
-    isDeepStrictEqual(p.decisionWindow, { startsAt, expiresAt, model, maxDecisions });
+    isDeepStrictEqual(p.decisionWindow, decision);
 }
