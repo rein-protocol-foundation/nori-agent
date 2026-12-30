@@ -14,7 +14,7 @@ export default definePluginEntry({
     if (!config.enabled) return;
     assertPartnershipRuntimeConfig(config, api.config);
     const stateDir = path.join(api.runtime.state.resolveStateDir(), 'rein-partnership');
-    const runtime = createPartnershipWorkflow({ config, stateDir,
+    const runtime = createPartnershipWorkflow({ config, stateDir, liveConfig: () => api.runtime.config.current(),
       authorize: createSlackDevelopmentAuthorizer({ config: { developmentChannels: [config.channel] } }),
       lobster: createNativeLobster({ stateDir: path.join(stateDir, 'lobster') }),
       mail: createResendMail({ apiKey: process.env[config.apiKeyEnvVar] }),

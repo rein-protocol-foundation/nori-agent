@@ -1,4 +1,5 @@
-export const unsubscribeFooter = '\n\nUnsubscribe from partnership emails: mailto:admin@rein-protocol.org?subject=Unsubscribe%20partnership';
+export const adminTestMailbox = 'admin@rein-protocol.org';
+export const unsubscribeFooter = `\n\nUnsubscribe from partnership emails: mailto:${adminTestMailbox}?subject=Unsubscribe%20partnership`;
 const emailId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 
 /** One HTTP POST per durable intent; errors after dispatch are deliberately uncertain. */

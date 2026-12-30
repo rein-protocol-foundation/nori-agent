@@ -112,7 +112,8 @@ the same protected state and reviewed configuration. Do not delete/merge histori
 
 ## Optional fixed draft in a test thread
 
-Leave `syntheticDraftThreadId` absent to keep preparation by command off. To opt in,
+Leave both thread settings absent to keep preparation by command off. For the
+ordinary test address, use `syntheticDraftThreadId`. To opt in,
 set it to the exact Slack root timestamp of a fresh, approved private test thread
 (for example `1800000000.000123`). Use the existing channel binding, one explicit
 human `approverId` and exactly one `testRecipients` address. Verify the audience first.
@@ -134,6 +135,42 @@ request. Finish cancellation in one thread before pinning a second fresh thread
 for approval and read-only refresh. Keep the opt-in and recipient in place until
 verification is complete. Removing the setting blocks these buttons, including
 refresh, without deleting records. Resolve pending work before reverting code.
+
+### Isolated administrator test
+
+For the fixed administrator mailbox, use only `syntheticAdminDraftThreadId`.
+It selects the mailbox already named in the partnership footer. Verify that
+destination privately before enabling. The designated approver must already be
+an explicit Slack owner in `commands.ownerAllowFrom` and authorized in this
+channel. Stop on any mismatch. Keep `testRecipients`, the tool permissions and
+any ordinary pin unchanged. The two pins must refer to different threads.
+
+For an authorized window, start with the administrator key absent. Confirm the
+running schema supports it and the gateway can apply the change safely. Use a
+fresh `config.get` hash for each `config.patch`. This example builds the RPC
+parameters locally. Supply the approved root timestamp as a string to enable,
+or `null` to remove the key after that round.
+
+```js
+function adminPatch(baseHash, thread) {
+  if (!baseHash || (thread !== null && (typeof thread !== 'string' || !/^[1-9]\d{9}\.\d{6}$/.test(thread)))) {
+    throw Error('Missing hash or invalid thread')
+  }
+  const config = { syntheticAdminDraftThreadId: thread }
+  return { baseHash, response: 'summary', raw: JSON.stringify({ plugins: { entries: { 'rein-partnership': { config } } } }) }
+}
+```
+
+Read back the saved and running settings after every patch. Stop on drift,
+pending reload or uncertain outcome. Remove only a pin matching this round.
+
+1. In fresh thread A the approver runs the command above, checks the card and
+   cancels. Verify visible cancellation, no send intent and no provider send.
+   Remove the pin and confirm the original settings.
+2. In fresh thread B repeat setup and preparation. With separate send authorization,
+   the approver approves once and refreshes on the same card. Match acceptance
+   and delivery to one receipt and verify no second send. Remove the pin and
+   confirm the original settings again. Removing a pin cannot recall mail.
 
 ## Verification and remaining acceptance
 

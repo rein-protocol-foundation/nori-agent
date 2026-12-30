@@ -1,4 +1,4 @@
-import { unsubscribeFooter } from './mail.mjs';
+import { adminTestMailbox, unsubscribeFooter } from './mail.mjs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -67,17 +67,20 @@ export function formatPartnershipReport(details) {
 export function validatePartnershipConfig(raw = {}) {
   if (raw.enabled !== true) return { enabled: false };
   const channel = raw.channel;
+  const pins = [raw.syntheticDraftThreadId, raw.syntheticAdminDraftThreadId].filter(id => id !== undefined);
   if (!channel || !text(channel.accountId, 128) || !nativeId(channel.workspaceId) || !nativeId(channel.channelId) ||
       !/^[a-z0-9][a-z0-9_-]*$/.test(channel.agentId ?? '') || !/^[A-Z][A-Z0-9_]*$/.test(channel.botTokenEnvVar ?? '') ||
       !email(raw.from) || !Array.isArray(raw.testRecipients) || !raw.testRecipients.length || raw.testRecipients.length > 10 ||
       raw.testRecipients.some(value => !email(value)) || (raw.approverId !== undefined && !nativeId(raw.approverId)) ||
-      (raw.syntheticDraftThreadId !== undefined && (typeof raw.syntheticDraftThreadId !== 'string' ||
-        !/^[1-9]\d{9}\.\d{6}$/.test(raw.syntheticDraftThreadId) || raw.testRecipients.length !== 1 ||
+      (raw.syntheticDraftThreadId !== undefined && raw.testRecipients.length !== 1) ||
+      new Set(pins).size !== pins.length ||
+      (pins.length && (pins.some(id => typeof id !== 'string' || !/^[1-9]\d{9}\.\d{6}$/.test(id)) ||
         !/^[UW][A-Z0-9]{5,31}$/.test(raw.approverId ?? '') || !/^[CG]/.test(channel.channelId))) ||
       (raw.approvalTtlMs !== undefined && (!Number.isSafeInteger(raw.approvalTtlMs) || raw.approvalTtlMs < 1000 || raw.approvalTtlMs > 86_400_000)) ||
       !/^[A-Z][A-Z0-9_]*$/.test(raw.apiKeyEnvVar ?? 'RESEND_API_KEY')) throw Error('partnership_config_invalid');
   return { enabled: true, channel: { ...channel }, from: raw.from, testRecipients: [...new Set(raw.testRecipients)],
     syntheticDraftThreadId: raw.syntheticDraftThreadId,
+    syntheticAdminDraftThreadId: raw.syntheticAdminDraftThreadId,
     approverId: raw.approverId, approvalTtlMs: raw.approvalTtlMs ?? 3_600_000, apiKeyEnvVar: raw.apiKeyEnvVar ?? 'RESEND_API_KEY' };
 }
 
@@ -91,7 +94,7 @@ export function assertPartnershipRuntimeConfig(config, host) {
 }
 
 /** A fixed action association and receipt ledger, not a replacement task scheduler. */
-export function createPartnershipWorkflow({ config, authorize, stateDir, lobster, mail, publishControls, clock = Date.now, store = createPartnershipStore(stateDir) }) {
+export function createPartnershipWorkflow({ config, liveConfig, authorize, stateDir, lobster, mail, publishControls, clock = Date.now, store = createPartnershipStore(stateDir) }) {
   const turns = new Map(), calls = new Map();
   const scopeOf = source => ({ agentId: source.agentId, accountId: source.accountId, workspaceId: config.channel.workspaceId, channelId: config.channel.channelId,
     sessionKey: source.sessionKey, threadId: source.threadId == null ? null : String(source.threadId) });
@@ -100,6 +103,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
   };
   const requireScope = (record, source, decision = false) => {
     if (!record || !isDeepStrictEqual(record.scope, scopeOf(source)) ||
+        (record.adminDraft && (!record.syntheticDraft || !adminThreadCurrent(source))) ||
         !(decision ? [record.approverId] : [record.initiator, record.approverId]).includes(source.senderId))
       throw Error('partnership_unavailable');
   };
@@ -126,8 +130,26 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
       return publicRecord({ ...record, status: 'expired', blocker: 'Approval expired; no send attempted.' });
     return publicRecord(record);
   };
-  async function prepare(args, source, current, { preview, syntheticDraft = false, ...controlsContext }) {
-    if (!text(args.sourceTaskId, 512) || !text(args.entry, 4000) || !config.testRecipients.includes(args.to) ||
+  // Only the native command selects this route. Never add its address to the tool enum.
+  // Persist the route so an old card cannot fall back to a different pin after rollback.
+  function adminThreadCurrent(source) {
+    try {
+      const host = liveConfig();
+      assertPartnershipRuntimeConfig(config, host);
+      const entry = host.plugins?.entries?.['rein-partnership'];
+      const current = entry?.config;
+      return Boolean(config.syntheticAdminDraftThreadId && source.threadId === config.syntheticAdminDraftThreadId &&
+        config.approverId === source.senderId && host.plugins.enabled !== false && entry.enabled === true && current.enabled === true &&
+        current.syntheticAdminDraftThreadId === source.threadId && current.approverId === source.senderId &&
+        current.from === config.from && isDeepStrictEqual(current.channel, config.channel) &&
+        Array.isArray(host.commands?.ownerAllowFrom) && host.commands.ownerAllowFrom.includes('slack:' + source.senderId));
+    } catch { return false; }
+  }
+  function allowedRecipient(to, source, adminDraft) {
+    return adminDraft ? to === adminTestMailbox && adminThreadCurrent(source) : config.testRecipients.includes(to);
+  }
+  async function prepare(args, source, current, { preview, syntheticDraft = false, adminDraft = false, ...controlsContext }) {
+    if (!text(args.sourceTaskId, 512) || !text(args.entry, 4000) || !allowedRecipient(args.to, source, adminDraft) ||
         !text(args.subject, 500) || /[\r\n]/.test(args.subject) || !text(args.text, 32_000) ||
         Object.keys(args).some(key => !['action', 'sourceTaskId', 'entry', 'to', 'subject', 'text', 'taskId', 'expectedVersion'].includes(key)) ||
         (args.taskId !== undefined && (!taskIdValid(args.taskId) || !Number.isSafeInteger(args.expectedVersion))) ||
@@ -145,6 +167,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
       const material = { sourceTaskId: args.sourceTaskId, entry: args.entry, from: config.from, to: args.to, subject: args.subject, text: args.text + unsubscribeFooter };
       const record = { taskId, version: (old?.version ?? 0) + 1, scope: scopeOf(source), initiator: source.senderId,
         ...(syntheticDraft ? { syntheticDraft: true } : {}),
+        ...(adminDraft ? { adminDraft: true } : {}),
         approverId: config.approverId ?? source.senderId, material, materialHash: hash(material), status: 'preparing',
         createdAt: clock(), expiresAt: clock() + config.approvalTtlMs };
       await current(); await store.write(record);
@@ -199,32 +222,38 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
       runId: `partnership-command:${randomUUID()}`, trigger: 'user', messageProvider: 'slack' };
   }
   async function prepareTest(ctx, source) {
-    const thread = config.syntheticDraftThreadId;
+    const thread = source.threadId;
+    const adminDraft = thread === config.syntheticAdminDraftThreadId;
     const { agentId, accountId, channelId } = config.channel;
     const suffix = `channel:${channelId.toLowerCase()}:thread:${thread}`;
     const prefix = `agent:${agentId}:slack:`;
-    if (!thread || source.threadId !== thread || source.senderId !== config.approverId ||
+    if (!thread || source.senderId !== config.approverId ||
+        (adminDraft ? !adminThreadCurrent(source) : thread !== config.syntheticDraftThreadId || config.testRecipients.length !== 1) ||
         (ctx.channelId !== undefined && ctx.channelId !== 'slack') ||
         (ctx.threadParentId !== undefined && ctx.threadParentId !== channelId) ||
-        ctx.gatewayClientScopes !== undefined || !publishControls || config.testRecipients.length !== 1 ||
+        ctx.gatewayClientScopes !== undefined || !publishControls ||
         ![prefix + suffix, prefix + accountId.toLowerCase() + ':' + suffix].includes(source.sessionKey))
       throw Error('partnership_authority_unavailable');
+    const assertCurrent = () => {
+      ctx.assertOwnerCurrent?.();
+      if (adminDraft && !adminThreadCurrent(source)) throw Error('partnership_authority_unavailable');
+    };
     const current = async () => {
       if (!await membership(source)) throw Error('partnership_authority_unavailable');
-      ctx.assertOwnerCurrent?.();
+      assertCurrent();
     };
     const details = await prepare({
       sourceTaskId: 'slack-synthetic-draft', entry: 'Synthetic test only. No partner outreach.',
-      to: config.testRecipients[0], subject: 'Nori email approval test',
+      to: adminDraft ? adminTestMailbox : config.testRecipients[0], subject: 'Nori email approval test',
       text: 'This is a synthetic test of the Slack email approval buttons. No reply or action is needed.',
-    }, source, current, { syntheticDraft: true, assertInvocationCurrent: ctx.assertOwnerCurrent });
+    }, source, current, { syntheticDraft: true, adminDraft, assertInvocationCurrent: assertCurrent });
     return details.status === 'awaiting_approval' ? { suppressReply: true, details }
       : { text: 'Nori 未能确认测试草稿已展示，已阻止发送。请核对保存状态。', details };
   }
   function requireSyntheticButton(record, source) {
     if (record.syntheticDraft && (!source.buttonMessageId || source.buttonMessageId !== record.controls?.messageId ||
-        config.syntheticDraftThreadId !== source.threadId || config.approverId !== source.senderId ||
-        config.testRecipients.length !== 1 || config.testRecipients[0] !== record.material.to))
+        config.approverId !== source.senderId || !allowedRecipient(record.material.to, source, record.adminDraft) ||
+        (!record.adminDraft && (config.syntheticDraftThreadId !== source.threadId || config.testRecipients.length !== 1))))
       throw Error('partnership_unavailable');
   }
   async function decide(parts, source) {
@@ -240,6 +269,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
       if (finalStates.has(record.status)) return publicRecord(record);
       if (record.status !== 'awaiting_approval') throw Error('partnership_checkpoint_unavailable');
       if (!await membership(source)) throw Error('partnership_authority_unavailable');
+      requireSyntheticButton(record, source);
       if (clock() >= record.expiresAt) {
         record.status = 'expired'; record.blocker = 'Approval expired; no send attempted.'; await store.write(record); return publicRecord(record);
       }
@@ -257,7 +287,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
         record.status = 'blocked'; record.blocker = 'Native checkpoint missing, invalid, or resumed material mismatch; no send attempted.';
         await store.write(record); return publicRecord(record);
       }
-      if (!await membership(source) || clock() >= record.expiresAt || !config.testRecipients.includes(record.material.to) || record.material.from !== config.from) {
+      if (!await membership(source) || clock() >= record.expiresAt || !allowedRecipient(record.material.to, source, record.adminDraft) || record.material.from !== config.from) {
         record.status = 'blocked'; record.blocker = 'Authority, test-recipient configuration, or approval expiry changed before dispatch; no send attempted.';
         await store.write(record); return publicRecord(record);
       }
@@ -265,6 +295,10 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
       record.status = 'dispatching';
       record.intent = { idempotencyKey: `partnership/${taskId}/${record.version}/${record.materialHash}`, at: clock(), materialHash: record.materialHash };
       await store.write(record);
+      if (record.adminDraft && !adminThreadCurrent(source)) {
+        record.status = 'blocked'; record.blocker = 'Administrator thread authorization expired before dispatch. No send attempted.';
+        await store.write(record); return publicRecord(record);
+      }
       try {
         const receipt = await mail.send(resumed.output[0], record.intent.idempotencyKey);
         if (!receipt || receipt.provider !== 'resend' || receipt.accepted !== true || !/^[A-Za-z0-9_-]{1,128}$/.test(receipt.id ?? '')) throw Error('invalid_receipt');
@@ -282,6 +316,7 @@ export function createPartnershipWorkflow({ config, authorize, stateDir, lobster
       if (!record.receipt?.id) throw Error('partnership_no_receipt: unknown sends require operator evidence; no retry');
       const evidence = await mail.retrieve(record.receipt.id);
       if (!await membership(source)) throw Error('partnership_authority_unavailable');
+      requireSyntheticButton(record, source);
       if (evidence.id !== record.receipt.id || evidence.from !== record.material.from || !isDeepStrictEqual(evidence.to, [record.material.to]) ||
           evidence.subject !== record.material.subject || evidence.text !== record.material.text) throw Error('partnership_provider_evidence_mismatch');
       record.providerEvidence = { id: evidence.id, lastEvent: evidence.last_event, checkedAt: clock() };
