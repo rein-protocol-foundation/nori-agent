@@ -1,5 +1,18 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #196 #199 · 2026-12-30 PST · Codex · [Local verification](acceptance-evidence.md#passive-slack-decision-owner).
+Node 26.13.1 with cached OpenClaw 2026.11.13, Bash or zsh.
+
+```sh
+REIN_TEST_SQLITE_SDK=openclaw/plugin-sdk/sqlite-runtime node --test --test-concurrency=3 --test-timeout=30000 tests/{slack-text-window,slack-participation,slack-participation-review,router-split,scoped-router,plugin-boundaries,router-internal-turns,router-tool-call-guard,subscription-policy,router-development,assignment-budget,subscription-router,subscription-config,subscription-provenance,subscription-quota,ci-scope,usage-limits}.test.mjs
+```
+
+360 passed, zero failures or skips. Ten router manifest cases, scaffold and whitespace checks passed.
+The public SDK resolved the fixed reviewer while main retained its floating model. Tested removal
+without restoring a spent slot. No deployment, paid calls or Slack traffic. Independent review,
+native CI, cost verification and live acceptance remain pending. Restore the mention gate, wait for
+settlement, restore the original plugin settings and remove the temporary role. Retain both ledgers.
+
 Refs #212 · 2026-12-29 PST · Codex · [Offline verification](acceptance-evidence.md#assignment-review-owner).
 The initial four dedicated role tests reproduced rejection. After adding the paired opt-in, Node 26.13.1
 and cached OpenClaw 2026.11.13 passed 328 tests in the Dec 28 assignment suite below with zero skips.

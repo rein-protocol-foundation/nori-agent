@@ -72,28 +72,39 @@ test('opt-in requires one exact reviewed room, explicit senders, expiry and one 
   assert.throws(() => validateParticipationConfig({ ...entry, policySource: 'review-store' }));
 });
 
-test('the original two hooks use the native rubric and consume one durable reservation only on a fresh passive dispatch', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: epoch });
-  const now = Date.now(), h = host(now), { dir } = state(t);
-  const handlers = [], dispose = [], requests = [];
-  t.after(() => dispose.reverse().forEach(f => f()));
+function registeredPassive(t, h, dir, evaluate, evidence = {}) {
+  const handlers = new Map(), dispose = [];
+  t.after(() => dispose.reverse().forEach(fn => fn()));
   for (const entry of [routerEntry, participationEntry]) entry.register({
     config: h, pluginConfig: h.plugins.entries[entry.id].config, logger: { warn() {}, info() {} },
     runtime: { config: { current: () => h }, state: { resolveStateDir: () => dir },
-      events: { onAgentEvent: () => () => {} }, decisions: { evaluate: async (batch, options) => {
-        requests.push({ batch, options }); options.assertCurrent();
-        const yes = { type: 'boolean', probabilityTrue: .97 };
-        return { status: 'ok', result: { answers: { dutyRelevant: yes, helpful: yes } } };
-      } } },
-    lifecycle: { onDispose: f => dispose.push(f) }, registerProvider() {}, registerTool() {},
-    on(name, fn, opts) { if (name === 'reply_dispatch') handlers.push([opts.priority, fn]); },
+      events: { onAgentEvent: () => () => {} }, decisions: { evaluate } },
+    lifecycle: { onDispose: fn => dispose.push(fn) }, registerProvider() {}, registerTool() {},
+    on(name, fn, opts) {
+      if (name === 'reply_dispatch') handlers.set(opts.priority, fn);
+      else if (entry === participationEntry) evidence[name] = fn;
+    },
   });
-  const hook = priority => handlers.find(([n]) => n === priority)[1];
-  const dispatch = async (e, includeRouter = true) => {
+  return async (e, includeRouter = true) => {
     const ctx = context();
-    if (includeRouter) await hook(201)(e, ctx);
-    return await hook(200)(e, ctx) ?? await hook(199)(e, ctx);
+    if (includeRouter) handlers.get(201)(e, ctx);
+    return await handlers.get(200)(e, ctx) ?? await handlers.get(199)(e, ctx);
   };
+}
+const positive = () => {
+  const yes = { type: 'boolean', probabilityTrue: .97 };
+  return { status: 'ok', result: { answers: { dutyRelevant: yes, helpful: yes } } };
+};
+
+test('the original two hooks use the native rubric and consume one durable reservation only on a fresh passive dispatch', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: epoch });
+  const now = Date.now(), h = host(now), { dir } = state(t);
+  const requests = [];
+  const dispatch = registeredPassive(t, h, dir, async (batch, options) => {
+    requests.push({ batch, options });
+    options.assertCurrent();
+    return positive();
+  });
   // A missing or detached binding can leave a receipt request to native dispatch.
   // Explicit intent stays native. A passive attachment cannot spend the text slot.
   for (const mentioned of [true, false]) {
@@ -117,6 +128,7 @@ test('the original two hooks use the native rubric and consume one durable reser
   assert.equal(requests.length, 0);
   assert.equal(await dispatch(event(now)), undefined);
   assert.equal(requests.length, 1);
+  assert.equal(requests[0].options.agentId, 'main');
   assert.equal(requests[0].options.purpose, 'rein-router.participation');
   assert.equal(requests[0].batch.state.currentMessage, event(now).ctx.CommandBody);
   assert.equal((await dispatch(event(now + 100))).handled, true);
@@ -398,10 +410,14 @@ test('assignment mode cannot silently fall back to a tool-free request or a nati
   assert.equal(router.beforeAgentRun({}, { ...wake, modelId: 'general' }).outcome, 'block');
 });
 
-test('a paired assignment window uses a distinct native decision role without changing main or passive routing', async t => {
+async function agentScope() {
   const { createRequire } = await import('node:module');
   const sdk = createRequire(new URL('../plugins/rein-router/package.json', import.meta.url));
-  const { resolveAgentConfig } = await import(sdk.resolve('openclaw/plugin-sdk/agent-scope-runtime'));
+  return import(sdk.resolve('openclaw/plugin-sdk/agent-scope-runtime'));
+}
+
+test('a paired assignment window uses a distinct native decision role without changing main or passive routing', async t => {
+  const { resolveAgentConfig } = await agentScope();
   const { h, c } = assignmentWorker(t);
   const reviewAgentId = 'nori-assignment-review';
   const model = c.slackAssignmentWindow.model;
@@ -425,4 +441,235 @@ test('a paired assignment window uses a distinct native decision role without ch
   const passive = config();
   passive.slackTextWindow.reviewAgentId = reviewAgentId;
   assert.throws(() => validateRouterConfig(passive));
+});
+
+const reviewer = 'nori-participation-review';
+const pin = 'typesafe/jev-1.13.0';
+function dedicated() {
+  const h = structuredClone(host());
+  delete h.agents.list;
+  h.agents.ownership = 'explicit';
+  h.agents.defaults.decisionModel = 'typesafe/jev-latest';
+  h.agents.entries = { main: {}, [reviewer]: { decisionModel: pin, skills: [], tools: { deny: ['*'] } } };
+  const c = h.plugins.entries['rein-router'].config;
+  const w = Object.assign(c.slackTextWindow, { reviewAgentId: reviewer, model: pin });
+  return { h, c, w };
+}
+
+test('only an isolated passive decision owner can opt in, with no assignment role or shared fallback', async t => {
+  const { resolveAgentConfig } = await agentScope();
+  const { h, c } = dedicated();
+  assert.doesNotThrow(() => assertRuntimeConfig(validateRouterConfig(c), h));
+  assert.equal(resolveAgentConfig(h, reviewer).decisionModel, pin);
+  assert.equal(resolveAgentConfig(h, 'main').decisionModel ?? h.agents.defaults.decisionModel, 'typesafe/jev-latest');
+  for (const bad of [{ reviewAgentId: reviewer }, { model: pin }, { model: pin, reviewAgentId: 'main' },
+    { model: pin, reviewAgentId: 'nori-assignment-review' }, { model: 'typesafe/jev-latest', reviewAgentId: reviewer },
+    { model: 'typesafe/jev-1.16.0', reviewAgentId: reviewer }])
+    assert.throws(() => validateRouterConfig({ ...config(), slackTextWindow: { ...trial(), ...bad } }));
+  const { usage } = state(t);
+  const full = dedicated();
+  const five = [sender, 'UOTHER01', 'UOTHER02', 'UOTHER03', 'UOTHER04'];
+  full.w.senderIds = five;
+  full.h.channels.slack.channels[scope.channelId].users = five.toReversed();
+  assert.doesNotThrow(() => assertRuntimeConfig(validateRouterConfig(full.c), full.h));
+  assert.throws(() => validateRouterConfig({ ...full.c, developmentChannels: [scope] }));
+  full.h.channels.slack.channels[scope.channelId].users[0] = 'UOTHER05';
+  assert.throws(() => assertRuntimeConfig(validateRouterConfig(full.c), full.h));
+  for (const alter of [
+    x => { delete x.agents.entries[reviewer]; },
+    x => { x.agents.entries[reviewer].decisionModel = 'typesafe/jev-latest'; },
+    x => { x.agents.entries[reviewer].skills = ['extra']; },
+    x => { x.agents.entries[reviewer].tools.allow = ['exec']; },
+    x => { x.agents.entries[reviewer].default = true; },
+    x => { x.agents.defaults.systemAgent = { agentId: reviewer }; },
+    x => { x.agents.entries[reviewer.toUpperCase()] = {}; },
+    x => { x.agents.list = []; },
+    x => { x.agents.ownership = 'implicit'; },
+    x => { x.bindings = [{ agentId: reviewer }]; },
+    x => { x.plugins.entries['rein-slack-participation'].config.policySource = 'review-store'; },
+    x => { x.plugins.entries['rein-slack-participation'].config.reviewScope = scope; },
+    x => { x.plugins.entries['rein-router'].config.developmentChannels = [scope]; },
+    x => { x.plugins.entries['rein-router'].config.scopedPolicies = { main: {} }; },
+    x => { x.plugins.entries['rein-router'].config.decision.allowPaidJev = false; },
+    x => { x.plugins.entries['rein-router'].config.slackAssignmentWindow = {}; },
+    x => { x.channels.slack.channels = { '*': { enabled: true, users: [sender] } }; },
+    x => { x.channels.slack.channels[scope.channelId].users.push('UOTHER01'); },
+  ]) {
+    const { h, c, w } = dedicated();
+    const registered = validateRouterConfig(c);
+    h.agents.defaults.decisionModel = pin; // A failed owner must not fall back even to pinned main.
+    alter(h);
+    assert.throws(() => assertRuntimeConfig(registered, h));
+    assert.equal(reserveSlackDecision(w, event(), context(), usage, () => h, () => epoch), undefined);
+  }
+});
+
+test('concurrent registries share one slot, only the decision changes owner and ordinary scopes stay on main', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: epoch });
+  const { h, c } = dedicated(), { dir } = state(t);
+  const other = 'COTHER01';
+  h.plugins.entries['rein-slack-participation'].config.policy.channels.push({ ...scope, channelId: other });
+  const calls = [];
+  const evaluate = async (input, options) => {
+    calls.push(options);
+    options.assertCurrent?.();
+    return positive();
+  };
+  const first = registeredPassive(t, h, dir, evaluate), next = registeredPassive(t, h, dir, evaluate);
+  const e = event(), copy = structuredClone(e);
+  const results = await Promise.all([first(e), next(event(epoch - 200))]);
+  assert.equal(results.filter(result => result === undefined).length, 1);
+  assert.equal(results.filter(result => result?.handled).length, 1);
+  assert.deepEqual(e, copy);
+  assert.deepEqual(calls.map(o => [o.agentId, o.purpose]), [[reviewer, 'rein-router.participation']]);
+  assert.throws(calls[0].assertCurrent);
+  const dev = event();
+  Object.assign(dev.ctx, { NativeChannelId: other, ChatId: other, SessionKey: 'agent:main:slack:channel:cother01' });
+  assert.equal(await first(dev), undefined);
+  assert.deepEqual(calls.map(o => o.agentId), [reviewer, 'main']);
+  const { router, routed, call, attempted } = worker(t, { config: c, hostConfig: () => h });
+  await admit(router);
+  assert.equal((await router.beforeToolCall({ toolName: 'exec' }, source())).block, true);
+  await drain(call());
+  assert.equal(attempted.length, 1);
+  assert.equal(attempted[0].key, key);
+  assert.equal(routed.length, 0);
+});
+
+test('removing the owner restores the main pin requirement without resetting the spent window', t => {
+  const { h, w } = dedicated(), { usage } = state(t);
+  const reserve = (window, e) => reserveSlackDecision(window, e, context(), usage, () => h, () => epoch);
+  const grant = reserve(w, event());
+  grant.assertCurrent();
+  const legacy = trial();
+  h.plugins.entries['rein-router'].config.slackTextWindow = legacy;
+  delete h.agents.entries[reviewer];
+  assert.throws(grant.finish);
+  assert.equal(reserve(legacy, event(epoch - 100)), undefined);
+  h.agents.defaults.decisionModel = pin;
+  assert.throws(() => reserve(legacy, event(epoch - 100)));
+});
+
+test('discard positive decisions after expiry, omitted checks, exhausted checks or revoked authority', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: epoch });
+  for (const fault of ['omitted', 'revoked', 'drift', 'exhausted', 'expired']) {
+    const { h } = dedicated(), { dir } = state(t);
+    let calls = 0, guard;
+    const dispatch = registeredPassive(t, h, dir, async (_input, options) => {
+      calls++;
+      guard = options.assertCurrent;
+      if (fault !== 'omitted') guard();
+      if (fault === 'expired') t.mock.timers.tick(60000);
+      if (fault === 'drift') delete h.agents.entries[reviewer];
+      if (fault === 'revoked') {
+        h.bindings = [{ agentId: reviewer }];
+        try { guard(); } catch { /* provider swallowed revocation */ }
+        delete h.bindings;
+      }
+      if (fault === 'exhausted') {
+        for (let i = 1; i < 32; i++) guard();
+        try { guard(); } catch { /* provider swallowed the retry limit */ }
+      }
+      return positive();
+    });
+    assert.equal((await dispatch(event())).handled, true, fault);
+    assert.equal(calls, 1);
+    assert.throws(guard);
+  }
+});
+
+async function evidenceFor(t, h, dir, e) {
+  const { openParticipationEvidence } = await import('../plugins/rein-slack-participation/slack-participation-evidence.mjs');
+  const ledger = openParticipationEvidence({ stateDir: dir });
+  t.after(() => ledger.close());
+  const policy = h.plugins.entries['rein-slack-participation'].config.policy;
+  return () => ledger.read({ policy, scope }).find(row => row.messageId === e.ctx.MessageSid);
+}
+
+test('the original evidence distinguishes revocation before inference from a negative passive decision', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: epoch });
+  for (const revoke of [true, false]) {
+    const { h, c } = dedicated(), { dir } = state(t);
+    const e = event();
+    e.ctx.CommandBody = 'Ya quedó resuelto, gracias.';
+    let calls = 0;
+    const evaluate = async (input, options) => {
+      calls++;
+      assert.equal(input.state.currentMessage, e.ctx.CommandBody);
+      assert.equal(options.agentId, reviewer);
+      options.assertCurrent();
+      const answer = positive();
+      answer.result.answers.helpful = { type: 'boolean', probabilityTrue: .01 };
+      return answer;
+    };
+    const dispatch = registeredPassive(t, h, dir, evaluate);
+    const read = await evidenceFor(t, h, dir, e);
+    const result = dispatch(e);
+    // The synchronous claim precedes the microtask that would invoke the SDK.
+    if (revoke) c.decision.allowPaidJev = false;
+    assert.equal((await result).handled, true);
+    const row = read();
+    assert.equal(row.reason, revoke ? 'decision-unavailable' : 'passive');
+    assert.equal(row.classifierCalls, revoke ? 0 : 1);
+    assert.equal(row.delivery, 'gate-silence');
+    assert.equal(row.actualModel, null);
+    c.decision.allowPaidJev = true;
+    const reloaded = registeredPassive(t, h, dir, evaluate);
+    assert.equal((await reloaded(event(epoch + 100))).handled, true);
+    assert.equal(calls, revoke ? 0 : 1);
+  }
+});
+
+test('the passive timeout retires the grant before an uncooperative SDK finishes', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: epoch });
+  const { h } = dedicated(), { dir } = state(t), e = event();
+  const late = Promise.withResolvers(), started = Promise.withResolvers();
+  const dispatch = registeredPassive(t, h, dir, (_input, options) => {
+    options.assertCurrent();
+    started.resolve(options);
+    return late.promise;
+  });
+  const read = await evidenceFor(t, h, dir, e);
+  const result = dispatch(e);
+  const options = await started.promise;
+  t.mock.timers.tick(options.timeoutMs);
+  assert.equal((await result).handled, true);
+  assert.equal(options.signal.aborted, true);
+  assert.throws(options.assertCurrent);
+  late.resolve(positive());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(read().failure, 'timeout');
+  assert.equal(read().delivery, 'gate-silence');
+});
+
+test('synthetic final and sent hooks bind only the main worker, never the passive reviewer', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: epoch });
+  const { h } = dedicated(), { dir } = state(t), hooks = {};
+  const dispatch = registeredPassive(t, h, dir, async (_input, options) => {
+    assert.equal(options.agentId, reviewer);
+    options.assertCurrent();
+    return positive();
+  }, hooks);
+  const e = event(), runId = 'worker-one', messageId = e.ctx.MessageSid;
+  const read = await evidenceFor(t, h, dir, e);
+  assert.equal(await dispatch(e), undefined);
+  const ctx = { runId, sessionKey, messageId, channelId: 'slack', accountId: 'default',
+    senderId: sender, conversationId: scope.channelId };
+  const final = agentId => hooks.reply_payload_sending({ kind: 'final', channel: 'slack', sessionKey, runId,
+    usageState: { agentId, resolvedRef: 'mock/general' } }, ctx);
+  final(reviewer);
+  assert.equal(read().actualModel, null);
+  final('main');
+  const sent = { runId, messageId: '1800000000.002000', to: scope.channelId, success: true };
+  hooks.message_sent({ ...sent, runId: 'other' }, ctx);
+  assert.equal(read().delivery, 'unobserved');
+  hooks.message_sent(sent, ctx);
+  hooks.message_sent(sent, ctx);
+  const row = read();
+  assert.equal(row.workerAgentId, 'main');
+  assert.equal(row.workerRunId, runId);
+  assert.equal(row.actualModel, 'mock/general');
+  assert.equal(row.classifierCalls, 1);
+  assert.deepEqual(row.replyMessageIds, [sent.messageId]);
+  assert.equal(row.delivery, 'slack-sent');
 });

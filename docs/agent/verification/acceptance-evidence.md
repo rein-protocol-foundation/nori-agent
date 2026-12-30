@@ -1,5 +1,23 @@
 # Acceptance evidence
 
+## Passive Slack decision owner
+
+Refs #196 #199 · v2 scenarios 5–6, 9 · 2026-12-30 PST · Codex · Open, synthetic only.
+[Registered hook tests](../../../tests/slack-text-window.test.mjs) exercised an optional fixed
+decision owner on the existing passive Slack path. Two registrations shared one reservation.
+Revocation before evaluation recorded zero calls. A negative answer recorded one call and gate
+silence. Late, unchecked and over-limit results could not admit a worker. Only the original main
+worker and matching run could attach a simulated final payload and a deduplicated delivery receipt.
+The [operator checks](../reference/slack-participation.md#optional-spending-limits-for-a-private-slack-text-window)
+remain mandatory before activation. Verify all chargeable paths, then collect fresh multilingual
+requests, clarification, chatter and silence after admission. Match real source, decision, worker
+and delivery with an independent Slack read.
+
+Refs #196 #199 · 2026-12-30 PST · Codex · 开放，仅合成验证。原参与链路可选独立分类角色，默认关闭。
+两次注册共享一次预留。调用前撤权记录零次，分类后拒绝记录一次并在入口静默。
+过期、未校验和超限结果均未放行工作器。只有原 main 工作器及对应运行可关联模拟最终回复和去重后的投递回执。
+启用前仍须核对私有受众和所有费用路径。真实多语求助、澄清、闲聊、放行后静默以及独立回读的同源投递证据均待验收。
+
 ## Assignment review owner
 
 Refs #212 · v2.1 scenario 2 · 2026-12-29 PST · Codex · Open, synthetic only.

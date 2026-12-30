@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Refs #196 #199 · 2026-12-30 PST · Codex. [Passive Slack decision owner](acceptance-evidence.md#passive-slack-decision-owner) passed synthetic checks. Cost and live delivery remain open. / 被动参与独立分类角色已通过合成验证，费用和真实投递仍待核实。
+
 SA2.1 / #212 · 2026-12-29 PST · Codex. [Window-scoped review owner](acceptance-evidence.md#assignment-review-owner) passed synthetic checks. Live cost and assignment evidence pending. / 派单窗口独立审核角色通过合成验证，待实测费用与派单链路。
 
 R28 / Discovery · 2026-12-28 PST · Codex. Resolve CMO tool aliases at dispatch, require a completed search and surface silent failures. Local checks passed. Verify native dispatch in CI and observe the next scheduled run.

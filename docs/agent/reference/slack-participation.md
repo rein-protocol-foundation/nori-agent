@@ -122,9 +122,17 @@ It creates no listener, sender grant, provider, alternate reply or permission to
    hashed source and window keys plus reservation time. Unknown results still consume a slot.
    Never reset the ledger, move the start or increase limits to retry. Up to 12 slots per window.
 4. The existing decision authorization must already permit paid Jev. Require an independently
-   verified hosted TypeSafe transport and fixed main decision model (`typesafe/jev-1.13.0` or
-   `typesafe/jev-1.16.0`, only if supported by the installed provider). A floating alias is refused.
-   The SDK has no per-dispatch decision model override. Do not change a shared model to qualify.
+   verified hosted TypeSafe transport and a fixed decision model. By default the main decision model
+   must be `typesafe/jev-1.13.0` or `typesafe/jev-1.16.0`, if supported by the installed provider.
+   For a floating main model, set both `reviewAgentId: "nori-participation-review"` and
+   `model: "typesafe/jev-1.13.0"` in the same `slackTextWindow`. Use an existing explicit agent
+   roster (`agents.ownership: "explicit"`). Check that Slack and ambient services already have
+   explicit owners. Adding a second agent can invalidate implicit single-agent selection.
+   Add just `{"decisionModel":"typesafe/jev-1.13.0","skills":[],"tools":{"deny":["*"]}}`
+   under that new ID in `agents.entries`. Keep it unbound and free of schedules and other work.
+   Only the passive decision receives this owner. The Slack source, worker and evidence keep
+   the original main identity. Missing or changed authority stops classification without fallback.
+   Keep the assignment window off. After settlement restore both guards before removing the role.
    On OpenClaw 2026.11.13 the caller's `assertCurrent` runs at each physical dispatch and retry.
    The grant permits at most 32 checks, including preparation and completion. Revocation, drift or
    expiry rejects further checks. Verify that no proxy, provider or retry bypasses that contract.
