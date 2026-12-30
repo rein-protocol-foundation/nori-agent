@@ -55,7 +55,7 @@ Without a reference or binding, Jev compares the current message with approved g
 ## Optional decision and worker limits / 可选的决策和主回复限额
 
 Both options default to absent. For new mentioned text in the approved main/default room,
-`assignmentIntake.decisionWindow` accepts exactly `startsAt` and `expiresAt` (epoch milliseconds,
+`assignmentIntake.decisionWindow` requires `startsAt` and `expiresAt` (epoch milliseconds,
 start inclusive, end exclusive, up to 15 minutes), `model` (the existing hosted
 `typesafe/jev-1.13.0` or `typesafe/jev-1.16.0`) and `maxDecisions` (1–12). Keep the existing paid
 decision switch, project, mirror, private audience and sender checks. Never change a shared model
@@ -97,6 +97,57 @@ execution and subsequent review need separate coverage. A restricted run cannot 
 
 这是调用次数限制。实测前须另核对[供应商条款、逐次预检与未覆盖路径](slack-participation.md)。
 预处理、无来源补全、独立插件、实际执行及后续审阅均须另有费用保障，不能据此验收这些场景。
+
+### Dedicated review during a trial / 测试窗口独立审核
+
+If main uses a floating model, opt in with the same `reviewAgentId` in **both** assignment
+windows. OpenClaw resolves the decision owner's `decisionModel` through the public
+`decisions.evaluate` API. Only registration, comparison and enabled progress reviews use this
+owner. Slack identity, execution authority, tool calls and replies stay with main. Omit the field
+from both windows to keep the original main pin check. Passive classification is unchanged.
+
+For an existing explicit `agents.entries` roster with canonical IDs, merge the synthetic entry below
+alongside main. Leave it unbound with no skills, tools, schedules or other work. Do not repurpose
+another agent. In the first example remove `syncBotId` and merge the example intake fields under
+`rein-acp.config.assignmentIntake`. Put the worker window under `rein-router.config.slackAssignmentWindow`.
+Replace both expired intervals together. Verify the installed provider supports the pin.
+A missing role, model drift or a lost paired window stops review without retrying on main.
+After settlement restore both plugins and remove only the trial entry. Keep both ledgers.
+
+共享模型为浮动版本时，可在两个派单窗口同时指定下列专用审核代理。仅登记、候选比较和已授权的
+进度审核使用该代理。Slack 身份、执行权限、工具调用及回复仍归 main。不填该字段时沿用 main
+的定版检查，不影响被动分类。角色缺失、版本变化或配对失效时拒绝审核，不回退到 main。
+
+以下为合成增量。仅在已有显式归属且 ID 规范的 `agents.entries` 中追加专用条目，不替换 main，
+不绑定频道、不启用技能、工具、定时任务或其他工作。首例去掉 `syncBotId`，将同名字段分别并入
+ACP 的交办设置与路由器的派单窗口。同步替换两处已过期的时间，核对已安装提供方的固定版本。
+待调用结束后恢复两项配置、移除本次专用条目并保留账本。
+
+```json
+{
+  "agents": { "entries": {
+    "nori-assignment-review": { "decisionModel": "typesafe/jev-1.13.0", "skills": [], "tools": { "deny": ["*"] } }
+  } },
+  "assignmentIntake": {
+    "syncLinearAppAuthorId": "56",
+    "publicTerms": ["add","date","column","to","weekly","report","export","sample","includes","by","Friday","prepare","a","Test","assignment","links","One","matching","issue","for","Nori","only","Check"],
+    "decisionWindow": {
+      "startsAt": 1780000000000, "expiresAt": 1780000060000,
+      "model": "typesafe/jev-1.13.0", "maxDecisions": 2, "reviewAgentId": "nori-assignment-review"
+    }
+  },
+  "slackAssignmentWindow": {
+    "startsAt": 1780000000000, "expiresAt": 1780000060000,
+    "model": "typesafe/jev-1.13.0", "maxDecisions": 2, "reviewAgentId": "nori-assignment-review",
+    "workspaceId": "TSAMPLE1", "channelId": "CDEMO001", "senderIds": ["UDEMO001"], "maxGatewayRequestsPerDay": 3
+  }
+}
+```
+
+Two slots cover one draft review and one comparison batch. The vocabulary must cover the goal and
+acceptance of closed candidates too. Missing approved evidence requires clarification.
+两次额度可供一次拟单审核和一批比较。公开词表还要覆盖已关闭候选的目标和验收条件。
+若缺少获准证据，须先澄清。
 
 ## Evidence and recovery / 证据与恢复
 

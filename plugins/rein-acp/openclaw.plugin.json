@@ -61,6 +61,7 @@
               "startsAt": { "type": "integer", "minimum": 1 },
               "expiresAt": { "type": "integer", "minimum": 1 },
               "maxDecisions": { "type": "integer", "minimum": 1, "maximum": 12 },
+              "reviewAgentId": { "type": "string", "const": "nori-assignment-review", "description": "Optional dedicated decision owner. Requires matching assignment windows and an explicit hosted decision model." },
               "model": { "type": "string", "enum": ["typesafe/jev-1.13.0", "typesafe/jev-1.16.0"] }
             }
           },

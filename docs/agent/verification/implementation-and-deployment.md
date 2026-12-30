@@ -1,5 +1,13 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #212 · 2026-12-29 PST · Codex · [Offline verification](acceptance-evidence.md#assignment-review-owner).
+The initial four dedicated role tests reproduced rejection. After adding the paired opt-in, Node 26.13.1
+and cached OpenClaw 2026.11.13 passed 328 tests in the Dec 28 assignment suite below with zero skips.
+The first run lacked the Darwin ACL module for the cron store. Restored it offline and reran the suite.
+Native roster validation, eight plugin schema cases, scaffold and whitespace checks passed.
+No release, provider inference or live assignment. Await CI, independent review and separate acceptance.
+Restore both plugin settings and remove the trial role after settlement without deleting either ledger.
+
 R28 / Discovery · 2026-12-28 PST · Codex. Matched exact CMO catalog IDs, preserved search limits and added a next step on draft reads, a bounded retry where supported and an independent alert for silent incomplete runs. Scaffold and 226 Node tests passed with one Linux UID skip. Native CI pending. Check the next scheduled run against the CMO ledger. The current installed monitor recognizes the generic marker. Separately install the reviewed monitor for specific wording. No historical replay or manual deployment.
 
 Refs #211–217 · 2026-12-28 PST · Codex · [Local verification only](acceptance-evidence.md#slack-assignment-limits).

@@ -1,6 +1,6 @@
 // Additional restrictions on one existing route. Never grants membership, a model
 // preference, a new origin or an exception to an agent's existing scoped policy.
-import { matchingSlackWindow, pinnedSlackDecisionModel, routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
+import { ASSIGNMENT_REVIEW_AGENT, matchingSlackWindow, pinnedSlackDecisionModel, routerAllowsPaidJev } from '@rein-protocol/router-config/host-config';
 import { offerSlackReservation } from '@rein-protocol/router-config/split-presence';
 import { normalizeQueuedSlackChat } from '@rein-protocol/slack-trust/slack-queued-turn';
 import { validateScopedPolicies } from './scoped-policy.mjs';
@@ -12,7 +12,8 @@ export const windowOpen = (w, now) => now >= w.startsAt && now < w.expiresAt;
 export function validateSlackTextWindow(w, { routes, defaultRoute, gateway, fallbackRoutes, scopedPolicies, developmentChannels }, assignment = false) {
   if (w === undefined) return;
   if (!w || Object.getPrototypeOf(w) !== Object.prototype || Object.keys(w).some(k =>
-    !(assignment && k === 'model') && !['workspaceId', 'channelId', 'senderIds', 'startsAt', 'expiresAt', 'maxDecisions', 'maxGatewayRequestsPerDay'].includes(k)) ||
+    !(assignment && (k === 'model' || k === 'reviewAgentId')) && !['workspaceId', 'channelId', 'senderIds', 'startsAt', 'expiresAt', 'maxDecisions', 'maxGatewayRequestsPerDay'].includes(k)) ||
+    (w.reviewAgentId !== undefined && w.reviewAgentId !== ASSIGNMENT_REVIEW_AGENT) ||
     (assignment && !['typesafe/jev-1.13.0', 'typesafe/jev-1.16.0'].includes(w.model)) ||
     typeof w.workspaceId !== 'string' || !/^T[A-Z0-9]{5,31}$/.test(w.workspaceId) ||
     typeof w.channelId !== 'string' || !/^[CG][A-Z0-9]{5,31}$/.test(w.channelId) ||

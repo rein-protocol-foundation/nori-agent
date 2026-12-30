@@ -1,5 +1,20 @@
 # Acceptance evidence
 
+## Assignment review owner
+
+Refs #212 · v2.1 scenario 2 · 2026-12-29 PST · Codex · Open, synthetic only.
+[Decision tests](../../../tests/assignment-budget.test.mjs) exercise an explicit owner for registration,
+closed candidate comparison and progress. Missing vocabulary, ambiguity, a duplicate, revocation,
+a changed owner or a timeout prevented creation. [Router tests](../../../tests/slack-text-window.test.mjs)
+resolve the separate pin via the public SDK with a floating main role and reject a mismatched pair.
+Check the [trial configuration](../reference/assignment-intake.md), spending boundaries and actual
+native dispatch before a fresh authorized assignment. Verify one Linear source, one official GitHub
+mirror and the original thread's link, goal, acceptance and next step. No live acceptance yet.
+
+仅合成验证。独立角色覆盖登记、已关闭候选比较及进度审核。词表不全、歧义、重复、撤销、角色漂移或超时
+均未新建。通过公开 SDK 核对独立定版和主角色浮动选模。待核实费用、原生分发及新授权交办的唯一源单、
+唯一官方镜像、原线程链接、目标、验收条件和下一步。
+
 R28 / Discovery · 2026-12-28 PST · Codex. Synthetic checks covered the catalog IDs returned on Dec 26, Nori aliases, foreign IDs, revoked access, stale and fresh runs, bounded revision, queue-only completion, provider failure, empty results and redacted monitor alerts. Node passed 226 with one Linux UID skip. The watchdog suite also passed 19 standalone Python tests. No production searches or messages.
 
 ## Slack assignment limits

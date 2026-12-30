@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { actor, channel, fixture, id, openIntake, pageInfo, project, team } from './fixtures/assignment-intake.mjs';
+import { channel, fixture, id, openIntake, pageInfo, project, team } from './fixtures/assignment-intake.mjs';
 
 const startsAt = 1780000000000;
 const model = 'typesafe/jev-1.13.0';
@@ -142,18 +142,23 @@ test('process death during evaluation does not restore the last slot or prevent 
   assert.equal(f.calls.length, 1);
 });
 
-test('losing a matched subscription window during an assignment cancels further checks and writes', async t => {
-  const f = limit(fixture(t));
+function pairWindow(f) {
   const entries = f.host.plugins.entries;
   const routing = entries['rein-router'].config;
-  const decision = entries['rein-acp'].config.assignmentIntake.decisionWindow;
-  f.host.agents.list = [{ id: 'main', model: { primary: 'rein-magpie/auto', fallbacks: [] } }];
+  const { decisionWindow, senders } = entries['rein-acp'].config.assignmentIntake;
+  f.host.agents.entries = { main: { model: { primary: 'rein-magpie/auto', fallbacks: [] } } };
   f.host.channels = { slack: { enabled: true, channels: {
-    [channel.channelId]: { enabled: true, users: [actor], requireMention: true },
+    [channel.channelId]: { enabled: true, users: [...senders], requireMention: true },
   } } };
   routing.defaultRoute = 'general';
-  routing.slackAssignmentWindow = { ...decision, channelId: channel.channelId, workspaceId: channel.workspaceId,
-    senderIds: [actor], maxGatewayRequestsPerDay: 3 };
+  routing.slackAssignmentWindow = { ...decisionWindow, channelId: channel.channelId, workspaceId: channel.workspaceId,
+    senderIds: [...senders], maxGatewayRequestsPerDay: 3 };
+  return routing;
+}
+
+test('losing a matched subscription window during an assignment cancels further checks and writes', async t => {
+  const f = limit(fixture(t));
+  const routing = pairWindow(f);
   let entered = false;
   f.onDecision = ({ assertCurrent }) => {
     assertCurrent();
@@ -183,4 +188,115 @@ test('a decision response without the native preflight cannot authorize a write 
   assert.equal((await f.run({ eventId: next })).status, 'unavailable');
   assert.equal(f.reviews, 1);
   assert.equal(f.requests.length, 0);
+});
+
+const reviewAgentId = 'nori-assignment-review';
+const terms = 'add date column to weekly report export sample includes by Friday prepare a Test assignment links One matching issue for Nori only Check'.split(' ');
+function dedicated(f, publicTerms = terms) {
+  f.useLinearApp();
+  f.setPublicTerms(publicTerms);
+  limit(f, 2, { reviewAgentId });
+  pairWindow(f);
+  f.host.agents.defaults.decisionModel = 'typesafe/jev-latest';
+  f.host.agents.ownership = 'explicit';
+  f.host.agents.entries[reviewAgentId] = { decisionModel: model, tools: { deny: ['*'] }, skills: [] };
+  f.issues.push({ team, project, state: { type: 'completed' }, identifier: 'DEM-8',
+    id: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000008', url: 'https://linear.app/demo/issue/DEM-8/other',
+    title: 'Test assignment links', createdAt: '2026-05-27T10:00:00Z',
+    description: 'Goal: Test assignment links\nAcceptance: One matching issue for Nori only\nNext: Check links',
+    attachments: { nodes: [], pageInfo } });
+  f.owners = [];
+  f.onDecision = ({ purpose, agentId, assertCurrent }) => { assertCurrent(); f.owners.push([purpose, agentId]); };
+  return f;
+}
+
+test('a dedicated decision owner reviews and compares a closed candidate before one new registration', async t => {
+  const f = dedicated(fixture(t));
+  f.matches = ['different'];
+  const original = structuredClone(f.host.agents);
+  assert.equal((await f.run()).status, 'paired');
+  assert.deepEqual(f.owners, [['rein-acp.assignment', reviewAgentId], ['rein-acp.assignment-match', reviewAgentId]]);
+  assert.deepEqual(f.comparison.candidates, [{ goal: 'Test assignment links', acceptance: 'One matching issue for Nori only' }]);
+  assert.deepEqual(f.host.agents, original);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.replies[0].thread, id);
+  assert.deepEqual(f.githubWrites, []);
+  assert.equal((await f.run({ eventId: next })).status, 'unavailable');
+  assert.equal(f.owners.length, 2);
+});
+
+test('withheld history, uncertain matches and a confirmed closed match never authorize another write', async t => {
+  for (const match of ['withheld', 'possible', 'same']) {
+    const f = dedicated(fixture(t), match === 'withheld' ? terms.filter(word => word !== 'matching') : terms);
+    f.matches = [match];
+    assert.equal((await f.run()).status, match === 'same' ? 'closed' : 'clarify');
+    assert.equal(f.owners.length, match === 'withheld' ? 1 : 2);
+    assert.equal(f.posts.length, 0);
+  }
+});
+
+test('the review owner cannot inherit main, alias a role, use a channel binding or outlive its paired window', async t => {
+  for (const change of [
+    f => { delete f.host.agents.entries[reviewAgentId]; },
+    f => { delete f.host.agents.entries[reviewAgentId].decisionModel; },
+    f => { f.host.agents.entries[reviewAgentId].decisionModel = 'typesafe/jev-latest'; },
+    f => { f.host.agents.entries[reviewAgentId.toUpperCase()] = {}; },
+    f => { f.host.agents.entries[reviewAgentId].tools.deny = []; },
+    f => { f.host.agents.entries[reviewAgentId].skills = ['other']; },
+    f => { f.host.bindings = [{ agentId: reviewAgentId }]; },
+    f => { f.host.models = { providers: { typesafe: {} } }; },
+    f => { delete f.host.plugins.entries['rein-router'].config.slackAssignmentWindow; },
+    f => { delete f.host.plugins.entries['rein-router'].config.slackAssignmentWindow.reviewAgentId; },
+  ]) {
+    const f = dedicated(fixture(t));
+    f.host.agents.defaults.decisionModel = model;
+    change(f);
+    assert.equal((await f.run()).status, 'unavailable');
+    assert.equal(f.owners.length + f.requests.length, 0);
+  }
+  await assert.rejects(limit(fixture(t), 1, { reviewAgentId: 'main' }).run(), /assignment_policy_invalid/);
+});
+
+test('revoking a dedicated reviewer blocks retry without switching to main or refunding the claim', async t => {
+  const f = dedicated(fixture(t));
+  f.onDecision = ({ assertCurrent }) => {
+    assertCurrent();
+    delete f.host.agents.entries[reviewAgentId];
+    assert.throws(assertCurrent);
+  };
+  assert.equal((await f.run()).status, 'unavailable');
+  assert.equal(f.reviews, 1);
+  assert.equal(f.requests.length, 0);
+  const again = dedicated(openIntake(f.stateDir));
+  assert.equal((await again.run()).status, 'unavailable');
+  assert.deepEqual(again.owners, []);
+});
+
+test('only the bounded decision calls change owner, including an authorized progress review', async t => {
+  const f = fixture(t);
+  f.enableProgress();
+  dedicated(f, [...terms, 'group']);
+  f.issues.length = 0;
+  assert.equal((await f.run()).status, 'paired');
+  assert.equal((await f.call(blocker)).status, 'blocked');
+  assert.deepEqual(f.owners, [['rein-acp.assignment', reviewAgentId], ['rein-acp.assignment-progress', reviewAgentId]]);
+  const regular = fixture(t);
+  let owner;
+  regular.onDecision = options => { owner = options.agentId; };
+  assert.equal((await regular.run()).status, 'paired');
+  assert.equal(owner, 'main');
+});
+
+test('a provider failure during comparison never falls back to the shared model or permits creation', async t => {
+  const f = dedicated(fixture(t));
+  const owners = [];
+  f.onDecision = ({ agentId, purpose, assertCurrent }) => {
+    assertCurrent();
+    owners.push(agentId);
+    if (purpose === 'rein-acp.assignment-match') throw Error('synthetic timeout');
+  };
+  assert.equal((await f.run()).status, 'unavailable');
+  assert.equal((await f.run({ eventId: next })).status, 'unavailable');
+  assert.deepEqual(owners, [reviewAgentId, reviewAgentId]);
+  assert.deepEqual([f.posts, f.githubWrites, f.replies], [[], [], []]);
 });

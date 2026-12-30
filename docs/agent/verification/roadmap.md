@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+SA2.1 / #212 · 2026-12-29 PST · Codex. [Window-scoped review owner](acceptance-evidence.md#assignment-review-owner) passed synthetic checks. Live cost and assignment evidence pending. / 派单窗口独立审核角色通过合成验证，待实测费用与派单链路。
+
 R28 / Discovery · 2026-12-28 PST · Codex. Resolve CMO tool aliases at dispatch, require a completed search and surface silent failures. Local checks passed. Verify native dispatch in CI and observe the next scheduled run.
 
 SA-OBS-02 · 2026-12-27 PST · Codex. [Daily API estimates](acceptance-evidence.md#daily-api-estimates) validated locally. Live image counters pending. / 日报官方 API 估价已本地验证，待真实生图回执验收。
