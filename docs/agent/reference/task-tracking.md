@@ -69,11 +69,43 @@ sides and only writes when the original source snapshot is unchanged and the pee
 already at the desired state. Already observed source success is not replayed. Conflicts require
 review and a new intended operation; never blindly repair the peer while native sync is running.
 
-Writes across two services are not transactional. Snapshot comparison detects observed races; it
-cannot provide remote compare-and-swap or prove an unobservable concurrent edit did not occur. A
-same-state request does not force native sync to re-emit an event; if the peer remains stale the
-receipt stays pending and the operator should inspect Linear's sync-error banner. There is no hidden
-daemon or unbounded retry. Native authorized Cron may call reconcile if recurring checks are desired.
+## Concurrent edits and missing evidence
+
+Status operations require GitHub GraphQL issue timeline access and Linear issue history access.
+Before writing, the tracker records a fingerprint of the latest event on each side or an explicitly
+empty history. Every subsequent sample checks the same issue pair and walks back to those markers.
+GitHub closed and reopened events include the closing reason where available. Linear rows carry
+the previous and next workflow state IDs. A single second can contain several different events.
+For each provider, rows strictly older than that provider's original issue revision cannot
+establish a new change or conflict. Equal timestamps remain eligible. The reader still checks
+continuity back to the original marker. The private receipt retains workflow changes and event
+fingerprints without actor or comment data.
+
+A conflicting transition takes precedence over matching final values. For a changed pair the first
+matching sample remains `sync_pending`. A second sample must confirm the same changes. A failed sample clears the first confirmation and preserves the record
+of any observed source success. The observer takes one sample per check, so allow another tick. The CLI can use the next poll or a later
+`reconcile`. An unreadable baseline blocks a new write. Missing transitions, unknown reasons, lost
+markers and incomplete pages prevent success. Check again later with the same operation ID.
+Historical operations that lack markers cannot be certified by a fresh snapshot. Repeating an old
+snapshot-only success returns `unverified` and leaves the stored receipt intact.
+
+If history remains unavailable, review both provider histories, the original intent and any
+outstanding native sync before releasing the task. Only for an `observation_unavailable` receipt,
+an authorized operator can explicitly end the local wait after that review.
+
+```sh
+node scripts/task-tracking.mjs retire --config /private/path/tracking.json --task example-task --operation task-start-1 --apply
+```
+
+This checks both identities and the linked pair again, saves current values privately and ends
+the operation as `unverified` (exit 2). It makes no remote write. It preserves the old evidence
+and allows a separately authorized new intent. Never use retirement to replay an uncertain write.
+
+Native sync may overwrite a competing edit before Nori reads it. The tracker reports evidence
+available during its observation window. It cannot prevent overwrites, identify the editor from
+status data or rule out events omitted or published after terminal settlement. It never repairs
+the peer. A same-state request does not force another native sync. If the peer remains stale,
+inspect Linear's sync-error banner. No background process is installed.
 
 The SQLite writer lock rejects overlapping CLI processes and the OS releases it when the holder dies. Each receipt update flushes a new file and its parent directory before returning. During migration, stop the preview CLI. A pre-existing preview `.writer-lock` requires checking the old owner and preserving the receipts before resuming. Do not delete receipts or create a fresh operation ID to evade uncertainty.
 Rollback disables the caller/schedule and keeps receipts, tasks, native records and external issues.
@@ -101,7 +133,7 @@ Use a private output sink with the same audience as the receipt. For example, in
 ```bash
 observer=(node scripts/task-sync-observer.mjs)
 scope=(--config /private/path/tracking.json --task example-task --operation task-start-1)
-"${observer[@]}" subscribe "${scope[@]}" --transitions conflict,synchronized,observation_unavailable,sync_pending --expires-at 2027-01-01T12:00:00-08:00
+"${observer[@]}" subscribe "${scope[@]}" --transitions conflict,synchronized,observation_unavailable,sync_pending,unverified --expires-at 2027-01-01T12:00:00-08:00
 # Use the subscription ID returned above. Schedule only the check invocation.
 scope+=(--subscription "$SUBSCRIPTION_ID")
 "${observer[@]}" check "${scope[@]}"
@@ -111,7 +143,7 @@ scope+=(--subscription "$SUBSCRIPTION_ID")
 "${observer[@]}" cancel "${scope[@]}"
 ```
 
-Choose a future ISO timestamp with an explicit zone and a nonempty subset of the four destination
+Choose a future ISO timestamp with an explicit zone and a nonempty subset of the five destination
 states above. One immutable subscription per operation starts at the current receipt, skipping all
 earlier history. Repeating the identical subscription recovers its ID. Changes to the task pair,
 accounts, actor, grant, audience or mapping invalidate the binding. A new binding cannot adopt
@@ -124,12 +156,17 @@ or per-provider match flags. The writer lock serializes checks. One private rece
 commits the sample, fingerprint, history cursor and events together. A crash before replacement
 leaves the prior cursor. After replacement, recover lost stdout with replay. Check returns new events
 only. Replay returns all unacknowledged events in order, including after terminal settlement.
-Deduplicate by ID and acknowledge the oldest after durable local processing. Repeated ack is safe.
+An unacknowledged legacy synchronization event without a history baseline replays as
+`unverified` with `available: false`, even for an older subscription that selected synchronization.
+The stored event, ID, timestamp and queue position are preserved. Deduplicate by ID and
+acknowledge the oldest after durable local processing. Repeated ack is safe.
 Acknowledge before expiry or cancellation. No acknowledgement implies external delivery.
 
-A check uses up to four requests (two identity reads, then GitHub GET and a Linear GraphQL query),
+A check normally uses four requests and at most eight (two identity reads and up to three GraphQL
+pages per provider, each with up to 100 entries),
 each bounded by timeoutMs. Subscribe, replay and ack use two identity reads each. Cancel and checks
-already stopped use none. Stop checks on conflict or synchronization, even when filtered out.
+already stopped use none. Stop on conflict, synchronization or unverified retirement, even when
+filtered out. Both current match flags may be true for a conflict found in history.
 On lock contention skip this tick. For transport errors, HTTP 429 or 5xx, have the scheduler double
 the interval from one minute up to one hour with jitter, respecting provider limits and expiry.
 Issue read outages yield observation_unavailable. Identity outages fail without advancing. Reset

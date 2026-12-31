@@ -32,6 +32,9 @@ content outside synchronized issues.
 4. Report success **only** when the result is `synchronized`. `sync_pending`, `write_unknown` and
    `observation_unavailable` mean incomplete/uncertain, not done. Repeating an operation ID observes
    it without blindly replaying a write. A missing response is not evidence of failure before effect.
+   Report `conflict` even when both current values match. A competing edit may have been overwritten.
+   Treat `unverified` as unresolved. Only the authorized operator may retire a missing-history case
+   after reviewing both sides. Never retire automatically or repair the other side.
 5. Recover with `reconcile --config <private-config> --task <id> --operation <same-id>`; it performs
    no remote writes. Only an explicitly intended retry uses `retry ... --apply`, which rechecks the
    original snapshots and refuses observed conflicts. Do not rotate operation IDs to evade pending work.

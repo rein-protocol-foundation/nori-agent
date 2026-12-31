@@ -1,3 +1,5 @@
+import { sampleStatus, statusReader } from './task-status-history.mjs';
+
 // Narrow, status-only adapter. Linear's native GitHub integration owns mirroring.
 export function createTrackingClient(config, options) {
   return client(config, options, false);
@@ -9,7 +11,14 @@ export function createReviewClient(config, options) {
   return client(config, options, true);
 }
 
-function client(config, { fetchImpl = fetch, env = process.env, checkAuthority = () => {} } = {}, review) {
+function client(config, { fetchImpl = fetch, env = process.env, checkAuthority: checkConfig = () => {} } = {}, review) {
+  function checkAuthority() {
+    checkConfig();
+    if (config.actor.mode === 'delegated') {
+      if (config.actor.revoked) throw Error('tracking_delegation_revoked');
+      if (Date.parse(config.actor.expiresAt) <= Date.now()) throw Error('tracking_delegation_expired');
+    }
+  }
   const credential = provider => {
     const value = env[config[provider].tokenEnv];
     if (!value?.trim()) throw Error(`tracking_${provider}_credential_missing`);
@@ -43,21 +52,27 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority =
   const graphql = (query, variables = {}) => request('linear', '', { query, variables });
   const issuePath = task => `/repos/${config.github.repository}/issues/${task.githubIssue}`;
   async function authorize() {
-    if (config.actor.mode === 'delegated' && Date.parse(config.actor.expiresAt) <= Date.now())
-      throw Error('tracking_delegation_expired');
     const [github, linear] = await Promise.all([
       request('github', '/user'), graphql('query TrackingActor { viewer { id } }'),
     ]);
     if (String(github.id) !== config.github.actorId || linear.viewer?.id !== config.linear.actorId)
       throw Error('tracking_actor_mismatch');
   }
-  async function read(task, { allowUnavailable = false } = {}) {
+  async function read(task, { allowUnavailable = false, withHistory = false, baseline } = {}) {
     // An outage on one side must not hide a refusal or pair mismatch on the other.
     const unavailable = Symbol('unavailable');
     function classify(error) {
       if (allowUnavailable && /^tracking_(github|linear)_(transport_unavailable|http_(429|5\d\d))$/.test(error.message))
         return unavailable;
       throw error;
+    }
+    if (withHistory && !review) {
+      const readers = statusReader(config, task, request);
+      const [github, linear] = await Promise.all(['github', 'linear'].map(provider =>
+        sampleStatus(provider, readers[provider], baseline).catch(classify)));
+      if (github === unavailable || linear === unavailable) return null;
+      return { github: github.snapshot, linear: linear.snapshot,
+        activity: { github: github.activity, linear: linear.activity } };
     }
     const history = review ? 'archivedAt trashed comments(first:100) { nodes { id body user { id } } pageInfo { hasNextPage } }' : '';
     const [github, linear] = await Promise.all([
@@ -93,8 +108,6 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority =
       throw Error('tracking_delegation_source_denied');
     await authorize();
     checkAuthority();
-    if (config.actor.mode === 'delegated' && Date.parse(config.actor.expiresAt) <= Date.now())
-      throw Error('tracking_delegation_expired');
     if (source === 'github') {
       await request('github', issuePath(task), { state: target.github.state,
         state_reason: target.github.state === 'open' ? 'reopened' : target.github.reason }, 'PATCH');
@@ -110,5 +123,5 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority =
     }`, { input: { id, issueId: task.linearIssue, body } });
     if (!commentCreate?.success || commentCreate.comment?.id !== id) throw Error('tracking_review_unconfirmed');
   }
-  return review ? { authorize, read, append } : { authorize, read, write };
+  return review ? { authorize, read, append } : { authorize, read, write, checkAuthority };
 }

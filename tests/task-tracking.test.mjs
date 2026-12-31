@@ -18,7 +18,16 @@ function fixture() {
     tasks: [{ id: 'task-1', githubIssue: 1, linearIssue: id(7), audienceApproved: true }], pollAttempts: 2, pollIntervalMs: 0 });
   let observed = { linear: { state: id(3), revision: '1' }, github: { state: 'open', reason: null, revision: '1' } };
   let writes = [], mirror = true, throwAfterWrite = false;
-  const client = { authorize: async () => {}, read: async () => structuredClone(observed),
+  let initial;
+  const client = { authorize: async () => {}, read: async (_, { baseline } = {}) => {
+    if (!baseline) initial = structuredClone(observed);
+    const activity = {};
+    for (const key of ['linear', 'github']) {
+      const changes = initial[key].state === observed[key].state ? [] : [{ ...observed[key], from: initial[key].state }];
+      activity[key] = { head: null, complete: true, changes };
+    }
+    return { ...structuredClone(observed), activity };
+  },
     write: async (_task, source, desired) => {
       writes.push(source);
       observed[source] = { ...desired[source], revision: '2' };
@@ -269,4 +278,266 @@ test('process death releases the writer lock and preserves the uncertain receipt
     try { assert.equal(recovered.records['remote-call'].status, 'write_unknown'); }
     finally { recovered.close(); }
   } finally { child.kill(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+// The two provider writes overlap. The losing close reason is visible only in
+// GitHub's timeline, even though updatedAt and both final snapshots agree.
+function syncedPair(t) {
+  const f = fixture();
+  t.after(() => f.close());
+  const at = '2025-03-01T12:00:01Z';
+  const closed = (key, stateReason) => ({ __typename: 'ClosedEvent', id: key, createdAt: at, stateReason });
+  const transition = (key, from, to) => ({ id: key, createdAt: at, fromStateId: id(from), toStateId: id(to) });
+  const api = { github: [closed('a', 'NOT_PLANNED'), closed('b', 'COMPLETED')],
+    linear: [transition('c', 3, 5)], writes: 0, closed, transition };
+  const fetchImpl = async (url, init) => {
+    const { query, variables } = JSON.parse(init.body ?? '{}');
+    const changed = api.writes > 0;
+    const updatedAt = changed ? at : '2025-03-01T12:00:00Z';
+    const result = value => ({ ok: true, json: async () => value });
+    if (url.endsWith('/user')) return result({ id: 123 });
+    if (query?.includes('TrackingActor')) return result({ data: { viewer: { id: id(2) } } });
+    if (query?.includes('mutation')) {
+      api.writes++;
+      return result({ data: { issueUpdate: { success: true } } });
+    }
+    const link = 'https://github.com/example/repo/issues/1';
+    if (url === 'https://api.github.com/graphql') {
+      api.onHistory?.();
+      if (api.outage) return { ok: false, status: 503 };
+      const timelineItems = api.page?.(variables) ?? { nodes: changed ? api.github : [], pageInfo: { hasPreviousPage: false } };
+      return result({ data: { repository: { issue: { url: link, number: 1, updatedAt: api.githubRevision ?? updatedAt,
+        state: changed ? 'CLOSED' : 'OPEN', stateReason: changed ? 'COMPLETED' : null, timelineItems } } } });
+    }
+    if (url.startsWith('https://api.github.com/')) return result({ number: 1, updated_at: updatedAt,
+      repository_url: 'https://api.github.com/repos/example/repo', state: changed ? 'closed' : 'open', state_reason: changed ? 'completed' : null });
+    return result({ data: { issue: { id: id(7), team: { id: id(1) }, state: { id: changed ? id(5) : id(3) },
+      updatedAt, attachments: { nodes: [{ url: link }] },
+      history: api.linearPage?.(variables) ?? { nodes: changed ? api.linear : [], pageInfo: { hasNextPage: false } } } } });
+  };
+  Object.assign(f.client, createTrackingClient(f.config, { fetchImpl, env: { GH_TOKEN: 'github', LINEAR_TOKEN: 'linear' },
+    checkAuthority() { if (api.revoked) throw Error('tracking_authority_changed'); } }));
+  return { ...f, api };
+}
+
+test('same-second competing closures survive convergence even with delayed Linear history', async t => {
+  const { run, api } = syncedPair(t);
+  api.linear = [];
+  const receipt = await run();
+  assert.equal(receipt.status, 'conflict');
+  assert.equal(receipt.observed.github.reason, 'completed');
+  assert.match(JSON.stringify(receipt.observed), /not_planned/);
+  assert.equal((await run()).status, 'conflict');
+  assert.equal((await run({ action: 'retry' })).status, 'conflict');
+  assert.equal(api.writes, 1);
+});
+
+test('late evidence is checked on every poll, including after apparent convergence', async t => {
+  const { run, api } = syncedPair(t);
+  const both = api.github;
+  api.github = both.slice(1);
+  let polls = 0;
+  api.onHistory = () => { if (api.writes && ++polls === 2) api.github = both; };
+  assert.equal((await run()).status, 'conflict');
+  assert.equal(polls, 2);
+  assert.equal(api.writes, 1);
+});
+
+test('missing Linear history stays uncertain until a duplicate intent sees both transitions', async t => {
+  const { run, api } = syncedPair(t);
+  api.github.shift();
+  api.linear = [];
+  assert.equal((await run()).status, 'observation_unavailable');
+  api.linear = [api.transition('d', 6, 5), api.transition('c', 3, 6)];
+  assert.equal((await run()).status, 'conflict');
+  assert.equal(api.writes, 1);
+});
+
+test('a fresh reconcile confirms delayed matching history without repeating either write', async t => {
+  const { run, api } = syncedPair(t);
+  api.github = [];
+  assert.equal((await run()).status, 'observation_unavailable');
+  api.github.push(api.closed('b', 'COMPLETED'));
+  assert.equal((await run({ action: 'reconcile' })).status, 'synchronized');
+  assert.equal(api.writes, 1);
+});
+
+test('history pages stop at the original event, even when entries share its timestamp', async t => {
+  const { run, api } = syncedPair(t);
+  const old = { __typename: 'ReopenedEvent', id: 'old', createdAt: api.github[0].createdAt };
+  const visited = [];
+  api.page = ({ cursor }) => {
+    visited.push(cursor);
+    if (!api.writes) return { nodes: [old], pageInfo: { hasPreviousPage: true, startCursor: 'unused' } };
+    if (!cursor) return { nodes: api.github.slice(1), pageInfo: { hasPreviousPage: true, startCursor: 'older' } };
+    return { nodes: [old, api.github[0]], pageInfo: { hasPreviousPage: false } };
+  };
+  assert.equal((await run()).status, 'conflict');
+  assert.deepEqual(visited, [undefined, undefined, undefined, 'older']);
+});
+
+test('lost anchor, null close reason, broken chain and repeated cursor cannot certify success', async t => {
+  for (const kind of ['missing', 'null', 'gap', 'cursor']) {
+    const { run, api } = syncedPair(t);
+    api.github.shift();
+    if (kind === 'null') api.github[0].stateReason = null;
+    if (kind === 'gap') api.linear = [api.transition('c', 6, 5)];
+    if (kind === 'missing') api.page = () => ({ nodes: api.writes ? api.github : [
+      { __typename: 'ReopenedEvent', id: 'gone', createdAt: api.github[0].createdAt }], pageInfo: { hasPreviousPage: false } });
+    if (kind === 'cursor') api.page = ({ cursor }) => ({ nodes: api.writes ? [api.closed(cursor ?? 'one', 'COMPLETED')] : [],
+      pageInfo: { hasPreviousPage: !!api.writes, startCursor: 'older' } });
+    assert.equal((await run()).status, 'observation_unavailable', kind);
+    assert.equal((await run({ action: 'retry' })).status, 'observation_unavailable', kind);
+    assert.equal(api.writes, 1);
+  }
+});
+
+test('missing baseline blocks a new mutation and revocation during history cannot commit success', async t => {
+  const f = syncedPair(t);
+  f.api.page = () => ({ nodes: [] });
+  await assert.rejects(f.run(), /history_baseline_unavailable/);
+  assert.equal(f.api.writes, 0);
+  const g = syncedPair(t);
+  g.api.onHistory = () => { if (g.api.writes) g.api.revoked = true; };
+  await assert.rejects(g.run(), /authority_changed/);
+  assert.equal(g.store.records['op-1'].status, 'write_unknown');
+});
+
+test('legacy pending receipt cannot retry or claim success, explicit retirement releases only that intent', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  f.mirror = false;
+  await f.run();
+  const old = structuredClone(f.store.records['op-1']);
+  delete old.before.activity;
+  f.store.save(old);
+  await assert.rejects(f.run({ action: 'retire' }), /review_required/);
+  f.observed.github = { state: 'closed', reason: 'completed', revision: '3' };
+  assert.equal((await f.run({ action: 'retry' })).status, 'observation_unavailable');
+  await assert.rejects(f.run({ operationId: 'fresh' }), /pending_operation_exists/);
+  assert.equal((await f.run({ action: 'retire' })).status, 'unverified');
+  assert.equal((await f.run()).status, 'unverified');
+  assert.equal((await f.run({ operationId: 'fresh' })).status, 'synchronized');
+  assert.equal(f.store.records['op-1'].status, 'unverified');
+  assert.equal(f.writes.length, 1);
+});
+
+test('a legacy terminal snapshot is retained without certifying or resending it', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  await f.run();
+  const old = structuredClone(f.store.records['op-1']);
+  delete old.before.activity;
+  f.store.save(old);
+  const previous = structuredClone(f.store.records);
+  assert.equal((await f.run()).status, 'unverified');
+  assert.deepEqual(structuredClone(f.store.records), previous);
+  assert.equal(f.writes.length, 1);
+});
+
+test('a changed row at the same baseline ID cannot disappear into the anchor', async t => {
+  const { api, run } = syncedPair(t);
+  api.page = () => ({ nodes: api.writes ? api.github : [
+    { __typename: 'ReopenedEvent', id: 'a', createdAt: api.github[0].createdAt }], pageInfo: { hasPreviousPage: false } });
+  assert.equal((await run()).status, 'observation_unavailable');
+});
+
+test('history outage before writing does not authorize a retry across a competing edit', async t => {
+  const { api, run } = syncedPair(t);
+  let reads = 0;
+  api.page = () => ({ nodes: ++reads === 1 ? [] : reads === 2 ? null : api.github, pageInfo: { hasPreviousPage: false } });
+  assert.equal((await run()).status, 'observation_unavailable');
+  assert.equal((await run({ action: 'retry' })).status, 'conflict');
+  assert.equal(api.writes, 0);
+});
+
+test('Linear scans past non-state entries and checks older pages for overwritten transitions', async t => {
+  const { api, run } = syncedPair(t);
+  const extra = { id: 'other', createdAt: api.github[0].createdAt, fromStateId: null, toStateId: null };
+  api.github.shift();
+  api.linearPage = ({ cursor }) => {
+    if (!api.writes) return { nodes: [], pageInfo: { hasNextPage: false } };
+    if (!cursor) return { nodes: [extra, api.transition('later', 6, 5)], pageInfo: { hasNextPage: true, endCursor: 'earlier' } };
+    return { nodes: [api.transition('first', 3, 6)], pageInfo: { hasNextPage: false } };
+  };
+  const result = await run();
+  assert.equal(result.status, 'conflict');
+  assert.deepEqual(result.observed.activity.linear.changes.map(c => c.state), [id(6), id(5)]);
+});
+
+test('exhausted history window returns uncertainty even when every visible close agrees', async t => {
+  const { api, run, config } = syncedPair(t);
+  let pages = 0;
+  api.page = () => api.writes ? { nodes: [api.closed('close-' + ++pages, 'COMPLETED')],
+    pageInfo: { hasPreviousPage: true, startCursor: 'page-' + pages } } : { nodes: [], pageInfo: { hasPreviousPage: false } };
+  assert.equal((await run()).status, 'observation_unavailable');
+  assert.equal(pages, config.pollAttempts * 3);
+  assert.equal(api.writes, 1);
+});
+
+test('late Linear history older than its own baseline does not block the first write', async t => {
+  const { run, api } = syncedPair(t);
+  api.github.shift();
+  const earlier = { ...api.transition('old', 4, 3), createdAt: '2025-03-01T11:59:59Z' };
+  let reads = 0;
+  api.linearPage = () => ({ nodes: ++reads === 1 ? [] : [...(api.writes ? api.linear : []), earlier],
+    pageInfo: { hasNextPage: false } });
+  const result = await run();
+  assert.equal(result.status, 'synchronized');
+  assert.equal(api.writes, 1);
+  assert.equal(result.observed.activity.linear.changes.length, 1);
+});
+
+test('late GitHub rows use the GitHub baseline and keep competing closures at equal time', async t => {
+  const { run, api } = syncedPair(t);
+  api.githubRevision = '2025-03-01T12:00:01Z';
+  const earlier = { ...api.closed('older', 'NOT_PLANNED'), createdAt: '2025-03-01T12:00:00Z' };
+  let reads = 0;
+  api.page = () => ({ nodes: ++reads === 1 ? [] : [earlier, ...(api.writes ? api.github : [])],
+    pageInfo: { hasPreviousPage: false } });
+  const result = await run();
+  assert.equal(api.writes, 1);
+  assert.equal(result.status, 'conflict');
+  assert.deepEqual(result.observed.activity.github.changes.map(c => c.reason), ['not_planned', 'completed']);
+});
+
+test('an outage breaks consecutive tracker confirmation and cannot rearm a source write', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  f.config.pollAttempts = 1;
+  assert.ok((await f.run()).confirming);
+  const read = f.client.read;
+  f.client.read = async () => { throw Error('offline'); };
+  const unavailable = await f.run();
+  assert.equal(unavailable.confirming, undefined);
+  assert.equal(unavailable.sourceObserved, true);
+  f.client.read = read;
+  assert.equal((await f.run()).status, 'sync_pending');
+  f.observed = structuredClone(unavailable.before);
+  assert.equal((await f.run({ action: 'retry' })).status, 'conflict');
+  assert.equal(f.writes.length, 1);
+});
+
+test('an unavailable retry preflight cannot carry confirmation across a failed sample', async t => {
+  const { run, config, api } = syncedPair(t);
+  config.pollAttempts = 1;
+  api.github.shift();
+  assert.ok((await run()).confirming);
+  api.outage = true;
+  const gap = await run({ action: 'retry' });
+  assert.equal(gap.status, 'observation_unavailable');
+  assert.equal(gap.confirming, undefined);
+  assert.equal(gap.sourceObserved, true);
+  api.outage = false;
+  assert.equal((await run()).status, 'sync_pending');
+  assert.equal((await run()).status, 'synchronized');
+  assert.equal(api.writes, 1);
+});
+
+test('a matching transition older than the baseline cannot verify a new change', async t => {
+  const { run, api } = syncedPair(t);
+  api.github.shift();
+  api.linear[0].createdAt = '2025-03-01T11:59:59.999Z';
+  assert.equal((await run()).status, 'observation_unavailable');
+  assert.equal(api.writes, 1);
 });

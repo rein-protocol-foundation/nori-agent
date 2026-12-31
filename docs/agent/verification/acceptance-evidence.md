@@ -1,5 +1,33 @@
 # Acceptance evidence
 
+## Concurrent edits on a linked pair
+
+Refs #193 · SA2-TASK scenario 4 · 2026-12-30 PST · Codex · Open, live failure reproduced.
+At 20:47:57 PST two independent Codex contexts edited one new synthetic [test issue](https://github.com/rein-protocol-foundation/nori-agent/issues/620)
+and its official Linear peer under linked Nori accounts. An independent Mac mini Codex agent
+performed the test review for Admin and the GitHub edit. This exercise establishes no independent
+human identities. From Backlog and Open, the Linear Done request on `92d94333` and the GitHub
+`not_planned` close overlapped for 158 ms. Both succeeded. The GitHub response confirmed
+`not_planned`. Its next observed reason was `completed` with the same second-level revision.
+The tracker reported `synchronized`. Both sides stayed closed without further edits.
+
+GitHub GraphQL exposed two distinct close events in the same second, first `NOT_PLANNED` and
+then `COMPLETED`. REST events omitted the second reason. The new reader independently read
+both reasons on the existing closed pair. Linear returned Done with an empty history on the
+initial readbacks. These observations establish neither the second writer nor a complete audit trail.
+The new [regression](../../../tests/task-tracking.test.mjs) failed on the old implementation
+and reports conflict locally with delayed Linear history. Upgrade checks retain legacy event IDs
+and acknowledgement order while presenting unsupported success as unverified. Late rows strictly
+before each provider's baseline neither trigger a conflict nor prove a new change. An outage
+requires fresh confirmation without another source write. Scope refusals on #131 remain separate.
+Repeat on a newly authorized pair after review and deployment. Capture both initial versions,
+requests, histories and the receipt before any intervention. Verify preservation independently
+of detection. Never reopen the original test pair.
+
+测试审核由独立 Mac mini Codex Agent 代 Admin 完成。两次编辑由独立执行上下文操作关联的
+Nori 账号。GitHub 已接受的关闭原因随后被覆盖，旧版漏报。新读取器在已关闭测试单上只读核实
+两条原因，本地回归通过。待另行授权新测试对，分别验证冲突报告和双方改动保留情况。
+
 ## Passive Slack decision owner
 
 Refs #196 #199 · v2 scenarios 5–6, 9 · 2026-12-30 PST · Codex · Open, synthetic only.
