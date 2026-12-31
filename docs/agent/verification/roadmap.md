@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Refs #193 · SA2-TASK · 2026-12-30 PST · Codex. [Concurrent edits](acceptance-evidence.md#concurrent-edits-on-a-linked-pair) exposed a missed conflict. Local regression passed. Fresh acceptance remains open. / 实测发现并发冲突漏报，本地回归通过，待新测试对验收。
+
 Refs #196 #199 · 2026-12-30 PST · Codex. [Passive Slack decision owner](acceptance-evidence.md#passive-slack-decision-owner) passed synthetic checks. Cost and live delivery remain open. / 被动参与独立分类角色已通过合成验证，费用和真实投递仍待核实。
 
 SA2.1 / #212 · 2026-12-29 PST · Codex. [Window-scoped review owner](acceptance-evidence.md#assignment-review-owner) passed synthetic checks. Live cost and assignment evidence pending. / 派单窗口独立审核角色通过合成验证，待实测费用与派单链路。

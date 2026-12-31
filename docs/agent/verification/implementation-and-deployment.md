@@ -1,5 +1,21 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #193 · SA2-TASK · 2026-12-30 PST · Codex · [Live failure and local fix](acceptance-evidence.md#concurrent-edits-on-a-linked-pair).
+Node 26.13.1, Bash or zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/task-{tracking,sync-observer,links,pair}.test.mjs tests/ci-scope.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+80 passed, none skipped. Scaffold and whitespace checks passed. The status writer and read-only
+observer use the same bounded history checks. Delayed or incomplete evidence prevents success.
+[Operator retirement](../reference/task-tracking.md#concurrent-edits-and-missing-evidence) releases a reviewed
+unknown without another remote write. No deployment. Independent review, native CI and a new live
+test remain pending. For rollback stop the caller and observer, retain all receipts and avoid
+submitting new-format operations to older writers.
+
 Refs #196 #199 · 2026-12-30 PST · Codex · [Local verification](acceptance-evidence.md#passive-slack-decision-owner).
 Node 26.13.1 with cached OpenClaw 2026.11.13, Bash or zsh.
 

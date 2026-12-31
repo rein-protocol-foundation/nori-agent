@@ -3,11 +3,11 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createTrackingClient } from './task-tracking-client.mjs';
-import { matchesTrackingStatus, observedReceipt, openTrackingStore, readTrackingConfig, terminal, trackingBinding } from './task-tracking.mjs';
+import { completeBaseline, matchesTrackingStatus, observedReceipt, openTrackingStore, readTrackingConfig, terminal, trackingBinding } from './task-tracking.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = code => { throw Error(`tracking_observer_${code}`); };
-const destinations = ['sync_pending', 'observation_unavailable', 'conflict', 'synchronized'];
+const destinations = ['unverified', 'sync_pending', 'observation_unavailable', 'conflict', 'synchronized'];
 const fingerprint = status => hash(['task-sync', status]);
 
 function optionsFor(args) {
@@ -45,13 +45,14 @@ function advance(receipt) {
   if (observer.cursor > snapshots.length) fail('history_truncated');
   while (observer.cursor < snapshots.length) {
     const snapshot = snapshots[observer.cursor++];
-    const after = snapshot.status;
+    const after = snapshot.status === 'synchronized' && !completeBaseline(receipt.before)
+      ? 'unverified' : snapshot.status;
     const next = fingerprint(after);
     if (observer.fingerprint === next) continue;
     const before = observer.status;
     if (observer.transitions.includes(after)) {
       const id = hash([observer.id, observer.binding, receipt.operationId, observer.cursor, before, after]);
-      const evidence = after === 'observation_unavailable' ? { available: false } : {
+      const evidence = ['observation_unavailable', 'unverified'].includes(after) ? { available: false } : {
         available: true,
         githubMatches: matchesTrackingStatus(snapshot.observed.github, receipt.desired.github),
         linearMatches: matchesTrackingStatus(snapshot.observed.linear, receipt.desired.linear),
@@ -112,7 +113,7 @@ export async function runSyncObserver(args, { fetchImpl, env } = {}) {
     }
 
     if (!terminal(receipt)) {
-      const observed = await read(task, { allowUnavailable: true });
+      const observed = await read(task, { allowUnavailable: true, withHistory: true, baseline: receipt.before.activity });
       const now = new Date().toISOString();
       receipt = observed ? observedReceipt(receipt, observed, now)
         : { ...receipt, status: 'observation_unavailable', updatedAt: now };

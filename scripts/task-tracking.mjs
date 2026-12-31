@@ -10,17 +10,64 @@ const text = (v, max = 200) => typeof v === 'string' && v.trim() === v && v.leng
 const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const terminal = receipt => ['synchronized', 'conflict'].includes(receipt.status);
+export const terminal = receipt => ['synchronized', 'conflict', 'unverified'].includes(receipt.status);
 
 export function trackingBinding(config, task) {
   return digest({ task, github: config.github, linear: config.linear, actor: config.actor, statuses: config.statuses });
 }
 
+const providers = ['linear', 'github'];
+export function completeBaseline(before) {
+  return providers.every(p => before?.activity?.[p]?.complete === true);
+}
+
+// A converged pair may have lost another edit between reads. Only compare the
+// changes following this intent's original anchors, including on recovery.
+function observationStatus({ before, desired }, observed) {
+  let gap = !completeBaseline(before);
+  let done = true;
+  for (const p of providers) {
+    const current = observed[p];
+    const wanted = desired[p];
+    if (!matches(current, wanted)) {
+      if (!unchanged(current, before[p])) return 'conflict';
+      done = false;
+    }
+    const activity = observed.activity?.[p];
+    if (!activity?.complete || !before.activity?.[p]?.complete) {
+      gap = true;
+      continue;
+    }
+    if (activity.unknown) gap = true;
+    let last = before[p];
+    for (const change of activity.changes) {
+      if (!matches(change, wanted)) return 'conflict';
+      if (p === 'linear' && change.from !== last.state) gap = true;
+      last = change;
+    }
+    // Changed values without their corresponding events are not evidence of
+    // clean synchronization. Wait for the provider to publish its history.
+    if (!matches(current, last)) gap = true;
+  }
+  return gap ? 'observation_unavailable' : done ? 'synchronized' : 'sync_pending';
+}
+
 export function observedReceipt(receipt, observed, updatedAt) {
-  const done = matches(observed.linear, receipt.desired.linear) && matches(observed.github, receipt.desired.github);
-  const conflict = ['linear', 'github'].some(p => !matches(observed[p], receipt.desired[p]) && !unchanged(observed[p], receipt.before[p]));
-  const next = { ...receipt, observed, status: done ? 'synchronized' : conflict ? 'conflict' : 'sync_pending', updatedAt };
-  delete next.error;
+  const status = observationStatus(receipt, observed);
+  const next = { ...receipt, observed, status, updatedAt };
+  if (matches(observed[receipt.source], receipt.desired[receipt.source])) next.sourceObserved = true;
+  // Don't seal the first matching sample. Require a second independent read
+  // of the same transitions, including across observer ticks and restarts.
+  delete next.confirming;
+  if (status === 'synchronized' && providers.some(p => !matches(receipt.before[p], receipt.desired[p]))) {
+    const fingerprint = digest(providers.map(p => observed.activity[p].changes));
+    if (receipt.status !== 'sync_pending' || receipt.confirming !== fingerprint) {
+      next.confirming = fingerprint;
+      next.status = 'sync_pending';
+    }
+  }
+  if (status === 'observation_unavailable') next.error = 'tracking_history_incomplete';
+  else delete next.error;
   return next;
 }
 
@@ -144,9 +191,10 @@ export function openTrackingStore(directory) {
 
 export async function trackTask({ config, client, store, action, taskId, status, projection, source = 'linear', operationId,
   sleep = ms => new Promise(r => setTimeout(r, ms)), clock = () => new Date().toISOString() }) {
-  if (!['inspect', 'set', 'reconcile', 'retry'].includes(action) || !['linear', 'github'].includes(source)) fail('action_invalid');
+  if (!['inspect', 'set', 'reconcile', 'retry', 'retire'].includes(action) || !['linear', 'github'].includes(source)) fail('action_invalid');
   const task = config.tasks.find(t => t.id === taskId);
   if (!task) fail('unknown_task');
+  const save = value => store.save(value, { checkAuthority: client.checkAuthority });
   await client.authorize();
   const binding = trackingBinding(config, task);
   if (action === 'inspect') {
@@ -176,7 +224,8 @@ export async function trackTask({ config, client, store, action, taskId, status,
       action = 'reconcile';
     } else {
       if (Object.values(store.records).some(r => r.taskId === taskId && !terminal(r))) fail('pending_operation_exists');
-      const before = await client.read(task);
+      const before = await client.read(task, { withHistory: true });
+      if (!completeBaseline(before)) fail('history_baseline_unavailable');
       const current = Object.keys(config.statuses).find(k => config.statuses[k].linearStateId === before.linear.state);
       const aligned = current && matches(before.github, desiredStatus(config, current).github);
       receipt = { operationId, taskId, binding, source, statusName: status, projection, desired,
@@ -187,35 +236,61 @@ export async function trackTask({ config, client, store, action, taskId, status,
           costAttribution: config.actor.costAttribution ?? 'unknown', outputAudience: config.actor.outputAudience ?? 'private-operator',
           mode: config.actor.mode, grantId: config.actor.grantId, expiresAt: config.actor.expiresAt },
         before, status: aligned ? 'prepared' : 'conflict', createdAt: clock(), updatedAt: clock() };
-      store.save(receipt);
+      save(receipt);
     }
   } else if (!receipt || receipt.binding !== binding || receipt.taskId !== taskId) fail('receipt_scope_mismatch');
-  if (terminal(receipt)) return receipt;
+  if (terminal(receipt)) {
+    // Leave historical files untouched. Never present a legacy snapshot as
+    // a newly history-verified operation when an old intent is repeated.
+    if (receipt.status === 'synchronized' && !completeBaseline(receipt.before))
+      return { ...receipt, status: 'unverified', error: 'tracking_legacy_snapshot' };
+    return receipt;
+  }
+  if (action === 'retire') {
+    if (receipt.status !== 'observation_unavailable') fail('review_required');
+    // Explicit local release after operator review. Preserve the uncertainty,
+    // including the original snapshots, without making a provider mutation.
+    const reviewed = await client.read(task);
+    receipt = { ...receipt, status: 'unverified', reviewed, updatedAt: clock() };
+    save(receipt);
+    return receipt;
+  }
+  const sample = () => client.read(task, { withHistory: true, baseline: receipt.before.activity });
   if (action === 'set' || action === 'retry') {
-    const now = await client.read(task);
-    const opposite = receipt.source === 'linear' ? 'github' : 'linear';
-    if ((!matches(now[receipt.source], receipt.desired[receipt.source]) && !unchanged(now[receipt.source], receipt.before[receipt.source])) ||
-        (!matches(now[opposite], receipt.desired[opposite]) && !unchanged(now[opposite], receipt.before[opposite]))) {
-      receipt = { ...receipt, status: 'conflict', observed: now, updatedAt: clock() }; store.save(receipt); return receipt;
+    const now = await sample();
+    const checked = observedReceipt(receipt, now, clock());
+    if (checked.status !== 'sync_pending' || checked.confirming) {
+      save(checked);
+      return checked;
     }
-    if (!matches(now[receipt.source], receipt.desired[receipt.source])) {
+    if (matches(now[receipt.source], receipt.desired[receipt.source])) {
+      // Even if a subsequent poll loses the row, never replay an observed effect.
+      receipt = checked;
+      save(receipt);
+    } else {
+      if (receipt.sourceObserved) {
+        receipt = { ...checked, status: 'conflict' };
+        save(receipt);
+        return receipt;
+      }
       // Save intent before networking so crashes/timeouts can be reconciled without blind replay.
-      receipt = { ...receipt, status: 'write_unknown', updatedAt: clock() }; store.save(receipt);
+      receipt = { ...receipt, status: 'write_unknown', updatedAt: clock() }; save(receipt);
       try { await client.write(task, receipt.source, receipt.desired); }
       catch (error) {
         receipt = { ...receipt, error: /^tracking_[a-z0-9_]+$/.test(error.message) ? error.message : 'tracking_write_unconfirmed' };
-        store.save(receipt); return receipt;
+        save(receipt); return receipt;
       }
     }
   }
   for (let i = 0; i < config.pollAttempts; i++) {
     let observed;
-    try { observed = await client.read(task); }
-    catch {
-      receipt = { ...receipt, status: 'observation_unavailable', updatedAt: clock() }; store.save(receipt); return receipt;
+    try { observed = await sample(); }
+    catch (error) {
+      if (/^tracking_(authority|delegation|pair|actor|config)_/.test(error.message)) throw error;
+      receipt = { ...receipt, status: 'observation_unavailable', updatedAt: clock() }; save(receipt); return receipt;
     }
     receipt = observedReceipt(receipt, observed, clock());
-    store.save(receipt);
+    save(receipt);
     if (terminal(receipt)) return receipt;
     if (i + 1 < config.pollAttempts) await sleep(config.pollIntervalMs);
   }
@@ -236,7 +311,7 @@ export function readTrackingConfig(path) {
 
 export async function main(args = process.argv.slice(2)) {
   if (args.includes('--help')) {
-    console.log('task-tracking <inspect|set|reconcile|retry> --config PRIVATE.json --task ID [--status NAME --source linear|github --operation ID --apply]\nset/retry require --apply. reconcile only reads remote state. Native Linear/GitHub Issue Sync must already be configured.');
+    console.log('task-tracking <inspect|set|reconcile|retry|retire> --config PRIVATE.json --task ID [--status NAME --source linear|github --operation ID --apply]\nset/retry/retire require --apply. reconcile only reads remote state. Native Linear/GitHub Issue Sync must already be configured.');
     return;
   }
   const action = args.shift(), options = {};
@@ -252,7 +327,7 @@ export async function main(args = process.argv.slice(2)) {
   const checkAuthority = () => {
     if (digest(readTrackingConfig(path)) !== digest(config)) fail('authority_changed');
   };
-  if (['set', 'retry'].includes(action) && options['--apply'] !== true) fail('apply_required');
+  if (['set', 'retry', 'retire'].includes(action) && options['--apply'] !== true) fail('apply_required');
   const store = openTrackingStore(config.stateDir);
   try {
     const result = await trackTask({ config, client: createTrackingClient(config, { checkAuthority }), store, action,

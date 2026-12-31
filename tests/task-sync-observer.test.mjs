@@ -22,7 +22,11 @@ async function fixture(t, transitions = 'sync_pending,observation_unavailable,co
     linear: { state: config.statuses.todo.linearStateId, revision: '1' } };
   const client = {
     authorize: async () => {},
-    read: async () => structuredClone(snapshot),
+    read: async () => ({ ...structuredClone(snapshot), activity: {
+      github: { head: null, complete: true, changes: snapshot.github.state === 'open' ? [] : [snapshot.github] },
+      linear: { head: null, complete: true, changes: snapshot.linear.state === config.statuses.todo.linearStateId
+        ? [] : [{ ...snapshot.linear, from: config.statuses.todo.linearStateId }] },
+    } }),
     write: async () => { snapshot.linear = { state: config.statuses.done.linearStateId, revision: '2' }; },
   };
   async function track(action) {
@@ -40,18 +44,24 @@ async function fixture(t, transitions = 'sync_pending,observation_unavailable,co
     const query = init.body && JSON.parse(init.body).query;
     calls.push({ url, method: init.method, query });
     let data;
+    const createdAt = '2025-01-01T00:00:00Z';
     if (url.endsWith('/user')) data = { id: api.githubActor };
     else if (query?.includes('TrackingActor')) data = { data: { viewer: { id: config.linear.actorId } } };
     else if (query?.includes('TrackingIssue')) {
       if (api.linearOutage) return { ok: false, status: api.linearOutage };
       data = { data: { issue: { id: task.linearIssue, team: { id: api.team }, state: { id: snapshot.linear.state },
+        history: { nodes: api.linear ?? [{ id: 'linear', createdAt, fromStateId: config.statuses.todo.linearStateId,
+          toStateId: snapshot.linear.state }], pageInfo: { hasNextPage: false } },
         updatedAt: snapshot.linear.revision, attachments: { nodes: [{ url: `https://github.com/${config.github.repository}/issues/1` }] } } } };
     } else {
       await api.onRead?.();
       if (api.outage) return { ok: false, status: api.outage };
-      data = { number: 1, repository_url: `https://api.github.com/repos/${config.github.repository}`,
-        state: snapshot.github.state, state_reason: snapshot.github.reason, updated_at: snapshot.github.revision,
-        body: 'sensitive body' };
+      const nodes = api.github ?? (snapshot.github.state === 'open' ? [] : [
+        { __typename: 'ClosedEvent', id: 'github', createdAt, stateReason: snapshot.github.reason.toUpperCase() }]);
+      data = { data: { repository: { issue: { url: `https://github.com/${config.github.repository}/issues/1`,
+        number: 1, updatedAt: snapshot.github.revision, state: snapshot.github.state.toUpperCase(),
+        stateReason: snapshot.github.reason?.toUpperCase(), timelineItems: { nodes, pageInfo: { hasPreviousPage: false } },
+        body: 'sensitive body' } } } };
     }
     return { ok: true, json: async () => data };
   }
@@ -64,11 +74,15 @@ async function fixture(t, transitions = 'sync_pending,observation_unavailable,co
   const run = (action = 'check', ...args) => runSyncObserver([action, ...base, '--subscription', subscription, ...args], deps);
   t.after(() => {
     for (const { url, method, query } of calls) {
-      if (url.startsWith('https://api.github.com/')) assert.equal(method, 'GET');
+      if (url === 'https://api.github.com/graphql') {
+        assert.equal(method, 'POST');
+        assert.match(query, /^query TrackingTimeline/);
+        assert.doesNotMatch(query, /mutation|body|actor/);
+      } else if (url.startsWith('https://api.github.com/')) assert.equal(method, 'GET');
       else {
         assert.equal(url, 'https://api.linear.app/graphql');
         assert.equal(method, 'POST');
-        assert.match(query, /^query Tracking(Actor|Issue)\b/);
+        assert.match(query, /^query Tracking(Actor|IssueHistory)\b/);
         assert.doesNotMatch(query, /mutation/);
       }
     }
@@ -103,10 +117,11 @@ test('concurrent checks serialize and synchronized is final', async t => {
   f.snapshot.github = { state: 'closed', reason: 'completed', revision: '2' };
   const first = f.run();
   await assert.rejects(f.run(), /store_locked/);
-  const result = await first;
+  assert.equal((await first).status, 'sync_pending');
+  const result = await f.run();
   assert.equal(result.events[0].after, 'synchronized');
   assert.equal((await f.run()).stopped, 'terminal');
-  assert.equal(f.calls.length, 4);
+  assert.equal(f.calls.length, 8);
   assert.deepEqual(f.receipt().observer.events, result.events);
 });
 
@@ -127,8 +142,9 @@ test('outage recurrence after recovery has its own ID and acknowledgement cannot
 
 test('interrupted atomic replacement leaves old cursor and resumes with the same event ID', async t => {
   const f = await fixture(t);
-  const before = f.receipt();
   f.snapshot.github = { state: 'closed', reason: 'completed', revision: '2' };
+  assert.equal((await f.run()).status, 'sync_pending');
+  const before = f.receipt();
   let staged;
   const rename = t.mock.method(fs, 'renameSync', temp => {
     staged = JSON.parse(fs.readFileSync(temp)).op;
@@ -240,4 +256,33 @@ test('delegation revoked after the temporary file is flushed prevents replacemen
   assert.deepEqual(f.receipt(), before);
   await assert.rejects(f.run('replay'), /delegation_revoked/);
   assert.equal(f.calls.length, 4);
+});
+
+test('observer reports a superseded close even when both snapshots match and Linear evidence is late', async t => {
+  const f = await fixture(t);
+  f.snapshot.github = { state: 'closed', reason: 'completed', revision: '2' };
+  f.api.linear = [];
+  assert.equal((await f.run()).status, 'observation_unavailable');
+  f.api.github = ['NOT_PLANNED', 'COMPLETED'].map(stateReason => ({
+    __typename: 'ClosedEvent', id: 'private-' + stateReason, createdAt: '2025-01-01T00:00:00Z', stateReason,
+  }));
+  const { events, stopped } = await f.run();
+  assert.equal(stopped, 'terminal');
+  assert.equal(events[0].after, 'conflict');
+  assert.deepEqual(events[0].evidence, { available: true, githubMatches: true, linearMatches: true });
+  assert.doesNotMatch(JSON.stringify(events), /private|NOT_PLANNED|example/);
+  assert.deepEqual((await f.run()).events, []);
+  assert.equal(f.receipt().observed.activity.github.changes[0].reason, 'not_planned');
+});
+
+test('operator retirement stops the observer and emits no success or additional issue reads', async t => {
+  const f = await fixture(t, 'unverified,synchronized');
+  f.api.linear = [];
+  assert.equal((await f.run()).status, 'observation_unavailable');
+  assert.equal((await f.track('retire')).status, 'unverified');
+  const result = await f.run();
+  assert.equal(result.stopped, 'terminal');
+  assert.deepEqual(result.events.map(e => e.after), ['unverified']);
+  assert.deepEqual(result.events[0].evidence, { available: false });
+  assert.equal(f.calls.length, 6);
 });

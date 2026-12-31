@@ -1,5 +1,12 @@
 # Nori-Agent 开发、验证与部署记录
 
+Refs #193 · SA2-TASK · 2026-12-30 PST · Codex · [实测失败与本地修复](acceptance-evidence.md#concurrent-edits-on-a-linked-pair)。
+测试审核由独立 Mac mini Codex Agent 代 Admin 完成。旧版在双方状态收敛时漏报已覆盖的关闭原因。
+跟踪命令和只读观察器现共用有界历史核查。证据不足时暂不报成功，操作员复核后可在本地将
+无法核实的操作标为 unverified，保留凭据以外的必要证据，不反写远端。Node 26.13.1，命令见同日英文记录。
+80 项通过，无跳过，脚手架及空白检查通过。未部署。待独立复审、原生 CI 和新测试对验收。
+回退前停用调用方与观察器，保留回执，禁止旧版重试新格式操作。
+
 Refs #196 #199 · 2026-12-30 PST · Codex · [本地验证](acceptance-evidence.md#passive-slack-decision-owner)。
 使用 Node 26.13.1 和离线缓存的 OpenClaw 2026.11.13，命令见同日英文记录。
 360 项通过，零失败、零跳过。十项路由插件清单校验、脚手架和空白检查均通过。
