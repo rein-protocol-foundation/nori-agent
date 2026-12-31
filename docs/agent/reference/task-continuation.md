@@ -723,6 +723,14 @@ after the requester has lost access. It closes the Flow without another send. Th
 `unconfirmed_closed`. A report awaiting its receipt never wakes the owner's model
 on gateway start.
 
+An explicit `stop` skips receipt recovery, including a due retry, a channel
+fallback or the next page. An in-flight send still prevents closure. If the
+deadline passed while access was unavailable, the stop takes precedence over
+creating a deadline report in that call. The controller still checks native
+settlement and records a late success or failure without claiming cancellation.
+A separate status request or recovery sweep can still deliver eligible work
+before the stop is saved. A pending cancellation still needs native evidence.
+
 The bot token needs `chat:write`, plus `channels:history` for public channels or
 `groups:history` for private channels. Recovery uses `auth.test`, and
 `conversations.replies` or `conversations.history`. A missing history scope keeps

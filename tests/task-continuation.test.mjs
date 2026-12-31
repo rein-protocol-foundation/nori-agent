@@ -2209,6 +2209,85 @@ test('another authorized member can inspect and close a report after the request
   assert.equal(sends.length, 1);
 });
 
+test('stop after access returns closes a due Slack retry without posting it', async t => {
+  const sends = [];
+  const { f, review } = await reviewedSlackFlow({ post: async args => {
+    sends.push(args);
+    return sends.length === 1 ? { retryAfter: 60 } : { ts: '17.234' };
+  } });
+  const waiting = await f.call(review);
+  f.dependencies.clock = () => waiting.slackReport.retryAt + 1;
+  f.setMember(false);
+  await f.restart();
+  await f.runtime.gatewayStart({}, {});
+  t.after(() => f.runtime.gatewayStop());
+  assert.equal(sends.length, 1);
+  f.setMember(true);
+  Object.assign(f.context, { runId: 'bob-run', senderId: 'UBOB0001', requesterSenderId: 'UBOB0001' });
+  await f.runtime.beforeAgentRun({}, f.context);
+  const closed = await f.call({ action: 'stop', flow: review.flow });
+  assert.equal(sends.length, 1);
+  assert.equal(closed.delivery, 'unconfirmed_closed');
+  assert.equal(closed.slackReport.id, waiting.slackReport.id);
+  await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+  assert.equal((await f.call({ action: 'status', flow: review.flow })).phase, 'report_unconfirmed');
+  assert.equal(sends.length, 1);
+});
+
+test('stop after access returns closes expired work before delegation without a deadline post', async () => {
+  const f = fixture(), sends = [];
+  let now = 1000;
+  f.dependencies.clock = () => now;
+  f.dependencies.reportTransport = { post: async args => { sends.push(args); return { ts: '17.236' }; } };
+  await f.restart();
+  const flow = await f.call({ action: 'begin', goal: 'Compare tools', criteria: 'Three sources', runtime: 'acp' });
+  f.setMember(false);
+  now = flow.deadlineAt + 1;
+  await f.runtime.checkDeadlines();
+  f.setMember(true);
+  f.context.runId = 'stop-before-delegation';
+  await f.runtime.beforeAgentRun({}, f.context);
+  const stopped = await f.call({ action: 'stop', flow: flow.flowId });
+  assert.equal(sends.length, 0);
+  assert.equal(stopped.phase, 'stopped');
+  assert.equal(stopped.stopRequested.reason, 'stop');
+  assert.equal(stopped.attempts.length, 0);
+});
+
+for (const status of ['succeeded', 'failed']) {
+  test(`stop after access returns suppresses the deadline report for a late ACP run that ${status}`, async t => {
+    const sends = [], wakes = [];
+    let now = 1000;
+    const { f, begun, task } = await acpEventFixture(t, {
+      clock: () => now,
+      system: { enqueueSystemEvent: text => wakes.push(text), requestHeartbeat() {} },
+      reportTransport: { post: async args => { sends.push(args); return { ts: '17.235' }; } },
+    });
+    f.setMember(false);
+    now = begun.deadlineAt + 1;
+    Object.assign(task, { status, endedAt: now, terminalSummary: 'Late work' });
+    f.dependencies.subagent.waitForRun = async () => ({
+      runId: task.runId, status: status === 'succeeded' ? 'ok' : 'error', endedAt: task.endedAt,
+    });
+    await f.runtime.checkDeadlines();
+    assert.equal(sends.length, 0);
+    f.setMember(true);
+    f.context.runId = 'stop-after-restore';
+    await f.runtime.beforeAgentRun({}, f.context);
+    const stopped = await f.call({ action: 'stop', flow: begun.flowId });
+    assert.equal(sends.length, 0);
+    assert.equal(stopped.stopRequested.reason, 'stop');
+    assert.equal(stopped.phase, 'stopped');
+    assert.equal(stopped.attempts.length, 1);
+    assert.equal(stopped.attempts[0].nativeStatus, status);
+    assert.equal(stopped.attempts[0].cancellation.status, 'not_needed');
+    await f.runtime.gatewayStop(); await f.restart(); await f.runtime.gatewayStart({}, {});
+    await f.runtime.checkDeadlines();
+    assert.equal(sends.length, 0);
+    assert.equal(wakes.length, 0);
+  });
+}
+
 test('a Slack receipt survives a concurrent write to the same Flow', async () => {
   let f;
   const { f: fx, review } = await reviewedSlackFlow({ post: async () => {

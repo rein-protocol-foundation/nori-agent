@@ -889,7 +889,11 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
       return true;
     } catch { return false; }
   };
-  async function reconcile(flow, cfg) {
+  async function reconcile(flow, cfg, { beforeStop = false } = {}) {
+    // A stop must withdraw a pending replacement or close a waiting report
+    // before reconciliation can apply the change or retry a Slack post.
+    if (beforeStop && !terminalFlow(flow) &&
+        (flow.stateJson.pendingChange || flow.stateJson.phase === 'awaiting_slack_receipt')) return flow;
     if (reportTransport && flow.stateJson.phase === 'awaiting_slack_receipt') {
       try { return await settleReport(flow); }
       catch (error) {
@@ -927,7 +931,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
         attempt.linked = true; delete attempt.linkage;
         flow = await flowsFor(flow.ownerKey).get(flow.flowId);
         // Linking can change native revision; keep the durable stop/scope observed by another turn.
-        if (digest(flow.stateJson) !== originalState) return reconcile(flow, cfg);
+        if (digest(flow.stateJson) !== originalState) return reconcile(flow, cfg, { beforeStop });
       }
       if (state.notice === missingBackingNotice) {
         // Only the exact owner/run/child/runtime backing checked by nativeTask
@@ -941,6 +945,9 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
       attempt.evidence = { progress: task.progressSummary ?? null, result: task.terminalSummary ?? null, error: task.error ?? task.evidenceError ?? null,
         deliveryStatus: task.deliveryStatus };
       if (state.stopRequested || clock() >= state.deadlineAt) {
+        // Let the caller persist the human stop first. A deadline may have
+        // passed during the native lookup, even if it was fresh on admission.
+        if (beforeStop && !wasTerminal) return flow;
         state.stopRequested ||= { at: clock(), reason: 'deadline' };
         if (!terminalRun(task.status)) {
           await requestCancellation(flow, task, attempt, cfg);
@@ -981,7 +988,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
       if (state.pendingChange && state.phase === 'ready') applyPendingChange(state, clock());
     } else if (boundReason(state) && !attempt) state.phase = 'limited';
     if (!wasTerminal && (state.phase === 'limited' || (state.stopRequested?.reason === 'deadline' &&
-        ['stopped', 'outcome_unknown'].includes(state.phase)))) return reportLimit(flow, state, task);
+        ['stopped', 'outcome_unknown'].includes(state.phase)))) return beforeStop ? flow : reportLimit(flow, state, task);
     if (state.phase === 'stopped' || wasTerminal) return persist(flow, state, 'fail', task);
     return digest(state) === digest(flow.stateJson) ? flow : persist(flow, state, 'setWaiting', task);
   }
@@ -1560,11 +1567,8 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
             request = changeRequest(flow, turn.source, toolCallId, args);
             if (!request) return output({ ...view(flow), operation: 'change_replay' });
           }
-          // A stop observing a pending change withdraws it in the fenced write
-          // below, before reconciliation can apply a newly settled replacement.
-          if (!(args.action === 'stop' && flow.stateJson.pendingChange && !terminalFlow(flow))) {
-            flow = await reconcile(flow, config.hostConfig); await assert(flow);
-          }
+          flow = await reconcile(flow, config.hostConfig, { beforeStop: args.action === 'stop' });
+          await assert(flow);
           const awaitingReport = reportTransport && !terminalFlow(flow) && flow.stateJson.phase === 'awaiting_slack_receipt';
           if (args.action === 'retry_delivery') {
             // A human may resend after a confirmed rejection, or after recovery could not

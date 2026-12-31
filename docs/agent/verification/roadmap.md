@@ -54,6 +54,8 @@ NORI-BRANDING / Refs #174 · 2026-12-26 PST · Codex. [Partnership notices](../r
 
 NORI-BRANDING / #174 · December 25, 2026 (PST) · Codex. [Project-owned notices](../reference/nori-branding.md) updated. Native Slack refusal and direct task failure copy remain upstream. Real-channel acceptance pending. / 项目自有通知文案已更新，上游直发及真实频道验收仍未完成。
 
+SA-M1/M2 / #235 · December 30, 2026 (PST) · Codex. An explicit stop after access returns passed [offline checks](../../../tests/task-continuation.test.mjs) for due retries and deadline reports. Keep open for two-account acceptance with bounded native cancellation. / 恢复权限后明确停止的重试和超时报告用例已通过离线验证。仍需可限时取消的原生路径及双账号实测。
+
 SA-M1/M2 / #235 · December 25, 2026 (PST) · Codex. [ACP recovery](../../../tests/acp-recovery.test.mjs) passed isolated crash and legacy checks. Second-account revocation with a late result remains open. / ACP 强停恢复和旧运行边界通过隔离验证，第二个真实账号撤权后结果迟到仍待验收。
 
 SA-M1 / #236 · December 25, 2026 (PST) · Codex. [Isolated tool reuse](../../../tests/fixtures/combined-tools.mjs) passed across three continuation modes. Tool choice was scripted. / 三种任务续接配置均通过隔离工具复用验收。测试脚本指定工具，不评估模型自主选用。
