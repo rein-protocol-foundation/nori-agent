@@ -206,13 +206,13 @@ const config = { channel: { agentId: 'main', accountId: 'default', workspaceId: 
   continuation: { maxActiveFlows: 16, maxRuntimeMs: 3600000, maxAttempts: 4, maxNoProgress: 2 }, harnessAgentId: 'codex', cwd: '/tmp/continuation' };
 const human = { runId: 'human-run', agentId: 'main', sessionKey: ownerA, sessionId: 'source-session', channel: 'slack', accountId: 'default',
   chatId: 'CFIXTURE1', senderId: 'UALICE01', trigger: 'user', deliveryContext: origin, requesterSenderId: 'UALICE01', assertInvocationCurrent() {} };
-function continuation(t, { waker = { wake() {} } } = {}) {
+function continuation(t, { waker = { wake() {} }, reportTransport } = {}) {
   let now = 1000, wait = { status: 'timeout' }, calls = 0;
   const clock = () => now;
   const sqlite = sqliteFlowBinding({ owner: ownerA, origin, clock });
   const runControl = createNativeRunControl({ ledger: sqlite.flowStore.spawns, clock,
     subagent: { waitForRun: async args => typeof wait === 'function' ? wait(args) : wait } });
-  const make = () => createTaskContinuation({ config, flowStore: sqlite.flowStore, runControl, clock, waker,
+  const make = () => createTaskContinuation({ config, flowStore: sqlite.flowStore, runControl, clock, waker, reportTransport,
     session: { listSessionEntries: () => [{ sessionKey: ownerA, entry: { sessionId: 'source-session' } }] },
     authorize: async () => true, isNativeChild: () => false });
   let runtime = make();
@@ -515,6 +515,152 @@ test('a stop on a run whose wait record is gone ends as outcome_unknown after th
     ['outcome_unknown', 'failed', 'lost', 'unconfirmed']);
   assert.equal((await f.gate('subagents', { action: 'cancel', runId: 'run-1' })).block, true);
   assert.equal((await f.call({ action: 'status', flow: flowId })).phase, 'outcome_unknown', 'stable on later status');
+});
+
+async function missingWaitFlow(t, { priorStop = false, direct = true, firstPost } = {}) {
+  const posts = [], wakes = [];
+  const f = continuation(t, {
+    waker: { wake: wake => wakes.push(wake), wakeOf: runId => runId === 'recovery' ? wakes.at(-1) : undefined },
+    reportTransport: direct ? { post: async args => {
+      posts.push(args);
+      return posts.length === 1 && firstPost ? firstPost : { ts: '17.001' };
+    } } : undefined,
+  });
+  t.after(() => f.runtime.gatewayStop());
+  await f.runtime.beforeAgentRun({}, human);
+  const flow = await f.launch();
+  f.setWait(() => { throw Error('agent run was not found'); });
+  const { deadlineAt } = await f.call({ action: priorStop ? 'stop' : 'status', flow });
+  const restart = async () => {
+    await f.runtime.gatewayStop();
+    await f.restart();
+    await f.runtime.gatewayStart({}, {});
+  };
+  return { f, flow, deadlineAt, restart, posts, wakes };
+}
+
+for (const priorStop of [false, true]) {
+  const kind = priorStop ? 'repeated' : 'first';
+  test(`missing native wait after grace: ${kind} human stop records uncertainty without sending`, async t => {
+    const { f, flow, deadlineAt, restart, posts, wakes } = await missingWaitFlow(t, { priorStop });
+    f.setNow(deadlineAt + 15 * 60_000);
+    await restart();
+    const stopped = await f.call({ action: 'stop', flow });
+    assert.deepEqual([stopped.stopRequested.reason, stopped.phase, stopped.nativeStatus,
+      stopped.attempts[0].nativeStatus, stopped.attempts[0].cancellation.status],
+      ['stop', 'outcome_unknown', 'failed', 'lost', 'unconfirmed']);
+    assert.equal(posts.length, 0);
+    assert.equal(stopped.slackReport, undefined);
+    await restart();
+    await f.runtime.checkDeadlines();
+    assert.equal((await f.call({ action: 'status', flow })).phase, 'outcome_unknown');
+    assert.equal(posts.length, 0);
+    assert.equal(wakes.length, 0);
+  });
+
+  test(`missing native wait at expiry: ${kind} human stop keeps cancellation available without a timeout report`, async t => {
+    const { f, flow, deadlineAt, restart, posts, wakes } = await missingWaitFlow(t, { priorStop });
+    f.setNow(deadlineAt + 1);
+    await restart();
+    const pending = await f.call({ action: 'stop', flow });
+    assert.equal(pending.phase, 'cancellation_pending');
+    assert.equal(pending.stopRequested.reason, 'stop');
+    await f.runtime.checkDeadlines();
+    await restart();
+    await f.runtime.checkDeadlines();
+    assert.equal(wakes.length, 0);
+    assert.equal(f.sqlite.flows.get(flow).stateJson.deadlineNotice, undefined);
+    assert.equal(await f.gate('subagents', { action: 'cancel', runId: 'run-1' }), undefined);
+    assert.equal((await f.call({ action: 'status', flow })).phase, 'cancellation_pending');
+    f.setNow(deadlineAt + 15 * 60_000);
+    await f.runtime.checkDeadlines();
+    assert.equal((await f.call({ action: 'status', flow })).phase, 'outcome_unknown');
+    assert.equal(posts.length, 0);
+    assert.equal(wakes.length, 0);
+  });
+}
+
+test('missing native wait without a human stop keeps the deadline notice and final uncertainty report', async t => {
+  const { f, flow, deadlineAt, restart, posts, wakes } = await missingWaitFlow(t);
+  const sibling = await f.launch('run-2', 'agent:research:subagent:child-2');
+  await f.call({ action: 'stop', flow: sibling });
+  f.setNow(deadlineAt + 1);
+  await restart();
+  await f.runtime.checkDeadlines();
+  await f.runtime.checkDeadlines();
+  assert.deepEqual(wakes.map(wake => wake.contextKey), ['rein-continuation-timeout']);
+  assert.deepEqual(wakes[0].flowIds, [flow]);
+  assert.match(wakes[0].message, /Report the available work/);
+  assert.ok(wakes[0].message.includes(flow));
+  assert.ok(!wakes[0].message.includes(sibling));
+  assert.ok(f.sqlite.flows.get(flow).stateJson.deadlineNotice);
+  assert.equal(posts.length, 0);
+  f.setNow(deadlineAt + 15 * 60_000);
+  await f.runtime.checkDeadlines();
+  await restart();
+  const ended = await f.call({ action: 'status', flow });
+  assert.equal(ended.stopRequested.reason, 'deadline');
+  assert.equal(ended.phase, 'outcome_unknown');
+  assert.equal(ended.slackReport.receipt.ts, '17.001');
+  assert.equal(posts.length, 1);
+  assert.equal(wakes.length, 1);
+});
+
+for (const retry of [false, true]) {
+  test(`missing native wait on upgrade: a legacy human-stop report waits for explicit ${retry ? 'retry' : 'closure'}`, async t => {
+    const { f, flow, deadlineAt, restart, posts } = await missingWaitFlow(t, {
+      firstPost: retry ? { rejected: 'channel_not_found' } : { retryAfter: 60 },
+    });
+    f.setNow(deadlineAt + 15 * 60_000);
+    await restart();
+    await f.runtime.checkDeadlines();
+    const state = f.sqlite.flows.get(flow).stateJson;
+    assert.equal(state.slackReport.terminalPhase, 'outcome_unknown');
+    // The old controller queued this same report even when the stop came from a human.
+    state.stopRequested.reason = 'stop';
+    f.setNow(deadlineAt + 17 * 60_000);
+    await restart();
+    const waiting = await f.call({ action: 'status', flow });
+    assert.equal(waiting.phase, 'awaiting_slack_receipt');
+    assert.equal(posts.length, 1);
+    const result = await f.call({ action: retry ? 'retry_delivery' : 'stop', flow });
+    assert.equal(posts.length, retry ? 2 : 1);
+    assert.equal(retry ? result.delivery.ts : result.delivery, retry ? '17.001' : 'unconfirmed_closed');
+  });
+}
+
+test('restart hint for a human stop only asks for private cancellation checks, even without direct delivery', async t => {
+  const { f, flow, deadlineAt, restart, wakes } = await missingWaitFlow(t, { priorStop: true, direct: false });
+  f.setNow(deadlineAt + 1);
+  await restart();
+  await restart();
+  assert.equal(wakes.length, 1);
+  assert.deepEqual(wakes[0].flowIds, [flow]);
+  assert.match(wakes[0].message, /rein_continuation status/);
+  assert.match(wakes[0].message, /cancellation/);
+  assert.doesNotMatch(wakes[0].message, /Report available results/);
+  assert.match(wakes[0].message, /NO_REPLY/);
+  assert.equal(await f.gate('subagents', { action: 'cancel', runId: 'run-1' }), undefined);
+});
+
+test('mixed restart hint keeps a pending human stop separate from reportable work', async t => {
+  const { f, flow, restart, wakes, posts } = await missingWaitFlow(t, { priorStop: true });
+  const ordinary = await f.launch('run-2', 'agent:research:subagent:child-2');
+  await restart();
+  assert.equal(wakes.length, 1);
+  const wake = wakes[0];
+  assert.deepEqual(new Set(wake.flowIds), new Set([flow, ordinary]));
+  assert.ok(wake.message.includes('Check cancellation privately for flows ' + flow + '.'));
+  assert.ok(wake.message.includes('Report available results only for flows ' + ordinary + '.'));
+  assert.equal(await f.gate('subagents', { action: 'cancel', runId: 'run-1' }), undefined);
+  assert.equal((await f.gate('subagents', { action: 'cancel', runId: 'run-2' })).block, true);
+  // A silent development wake can otherwise post the stopped child's PR through its fallback.
+  f.setWait(({ runId }) => ({ runId, status: 'ok', endedAt: 1500,
+    terminalReply: { disposition: 'visible', text: 'https://github.com/example/repo/pull/' + (runId === 'run-1' ? 1 : 2) } }));
+  assert.equal((await f.call({ action: 'status', flow })).phase, 'stopped');
+  assert.equal((await f.call({ action: 'status', flow: ordinary })).phase, 'review');
+  assert.deepEqual(await f.runtime.unreportedChildLinks('recovery', ownerA), ['https://github.com/example/repo/pull/2']);
+  assert.equal(posts.length, 0);
 });
 
 test('an attempt accepted under 2026.9.5 resolves natively: an old pinned task id and no ledger row', async t => {

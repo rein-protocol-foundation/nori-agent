@@ -3,12 +3,20 @@
 ## Upgrades and missed replies
 
 Restart preserves the original 24-hour recovery window after the task deadline.
-For a recent deadline missed during downtime, the Slack deadline checker returns
+When a task expires during downtime, the Slack deadline checker normally returns
 available results to the original thread and records the receipt. If settlement
 is still pending it can wake the owner once to report uncertainty. Without direct
 delivery the owner keeps the existing recovery wake. Recovery never extends the
 execution budget. Beyond the window, settlement checks and authorized status reads
 remain available without originating a new timeout reply or investigation.
+
+A human `stop` keeps native cancellation and settlement checks active but
+suppresses the timeout notice and automatic Slack report. If the wait record
+is still missing 15 minutes after the deadline, the Flow fails with
+`outcome_unknown`, the attempt is `lost` and cancellation is `unconfirmed`.
+A restart hint that covers only human stops asks for private checks and
+`NO_REPLY`. A shared hint lists the other Flows eligible for reporting separately.
+The development fallback also excludes links from Flows a human asked to stop.
 
 An existing Slack report has a 24-hour automatic recovery window from creation or the
 latest explicit retry. After that, automatic lookup and posting stop. An authorized
@@ -722,6 +730,17 @@ after the requester has lost access. It closes the Flow without another send. Th
 `report_unconfirmed`, keeps the reviewed text and shows delivery
 `unconfirmed_closed`. A report awaiting its receipt never wakes the owner's model
 on gateway start.
+
+An explicit `stop` skips receipt recovery, including a due retry, a channel
+fallback or the next page. An in-flight send still prevents closure. If the
+deadline passed while access was unavailable, the stop takes precedence over
+creating a deadline report in that call. The controller still checks native
+settlement and records a late success or failure without claiming cancellation.
+A separate status request or recovery sweep can still deliver eligible work
+before the stop is saved. A pending cancellation still needs native evidence.
+An older controller may have queued a report despite a human stop. Automatic
+recovery holds it for inspection or closure unless a human has since requested
+an eligible `retry_delivery`.
 
 The bot token needs `chat:write`, plus `channels:history` for public channels or
 `groups:history` for private channels. Recovery uses `auth.test`, and
