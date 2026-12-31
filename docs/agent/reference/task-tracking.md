@@ -76,11 +76,14 @@ Before writing, the tracker records a fingerprint of the latest event on each si
 empty history. Every subsequent sample checks the same issue pair and walks back to those markers.
 GitHub closed and reopened events include the closing reason where available. Linear rows carry
 the previous and next workflow state IDs. A single second can contain several different events.
-The private receipt retains workflow changes and event fingerprints without actor or comment data.
+For each provider, rows strictly older than that provider's original issue revision cannot
+establish a new change or conflict. Equal timestamps remain eligible. The reader still checks
+continuity back to the original marker. The private receipt retains workflow changes and event
+fingerprints without actor or comment data.
 
 A conflicting transition takes precedence over matching final values. For a changed pair the first
-matching sample remains `sync_pending`. A second sample must confirm the same changes. The observer
-takes one sample per check, so allow another tick. The CLI can use the next poll or a later
+matching sample remains `sync_pending`. A second sample must confirm the same changes. A failed sample clears the first confirmation and preserves the record
+of any observed source success. The observer takes one sample per check, so allow another tick. The CLI can use the next poll or a later
 `reconcile`. An unreadable baseline blocks a new write. Missing transitions, unknown reasons, lost
 markers and incomplete pages prevent success. Check again later with the same operation ID.
 Historical operations that lack markers cannot be certified by a fresh snapshot. Repeating an old
@@ -153,7 +156,10 @@ or per-provider match flags. The writer lock serializes checks. One private rece
 commits the sample, fingerprint, history cursor and events together. A crash before replacement
 leaves the prior cursor. After replacement, recover lost stdout with replay. Check returns new events
 only. Replay returns all unacknowledged events in order, including after terminal settlement.
-Deduplicate by ID and acknowledge the oldest after durable local processing. Repeated ack is safe.
+An unacknowledged legacy synchronization event without a history baseline replays as
+`unverified` with `available: false`, even for an older subscription that selected synchronization.
+The stored event, ID, timestamp and queue position are preserved. Deduplicate by ID and
+acknowledge the oldest after durable local processing. Repeated ack is safe.
 Acknowledge before expiry or cancellation. No acknowledgement implies external delivery.
 
 A check normally uses four requests and at most eight (two identity reads and up to three GraphQL

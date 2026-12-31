@@ -69,7 +69,7 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority: 
     if (withHistory && !review) {
       const readers = statusReader(config, task, request);
       const [github, linear] = await Promise.all(['github', 'linear'].map(provider =>
-        sampleStatus(provider, readers[provider], baseline?.[provider]).catch(classify)));
+        sampleStatus(provider, readers[provider], baseline).catch(classify)));
       if (github === unavailable || linear === unavailable) return null;
       return { github: github.snapshot, linear: linear.snapshot,
         activity: { github: github.activity, linear: linear.activity } };

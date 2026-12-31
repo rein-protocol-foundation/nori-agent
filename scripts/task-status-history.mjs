@@ -66,7 +66,9 @@ function transition(provider, node) {
 
 // Both readers return newest first. A null anchor means a verified empty
 // connection. Missing anchors and exhausted bounds never prove continuity.
-export async function sampleStatus(provider, read, baseline) {
+export async function sampleStatus(provider, read, before) {
+  const baseline = before?.activity?.[provider];
+  const revision = Date.parse(before?.[provider]?.revision);
   let cursor, snapshot;
   const seen = new Set();
   const activity = { head: null, complete: false, changes: [] };
@@ -90,6 +92,10 @@ export async function sampleStatus(provider, read, baseline) {
         activity.complete = true;
         return result();
       }
+      // A row published late can predate even an empty baseline. Ignore
+      // only strictly older rows on this provider's clock. Keep ties and
+      // continue walking to the original anchor, even across older rows.
+      if (Date.parse(node.createdAt) < revision) continue;
       if (change === undefined) activity.unknown = true;
       if (change) activity.changes.unshift({ ...change, at: node.createdAt, key });
     }

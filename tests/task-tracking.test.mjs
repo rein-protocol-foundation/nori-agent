@@ -304,8 +304,9 @@ function syncedPair(t) {
     const link = 'https://github.com/example/repo/issues/1';
     if (url === 'https://api.github.com/graphql') {
       api.onHistory?.();
+      if (api.outage) return { ok: false, status: 503 };
       const timelineItems = api.page?.(variables) ?? { nodes: changed ? api.github : [], pageInfo: { hasPreviousPage: false } };
-      return result({ data: { repository: { issue: { url: link, number: 1, updatedAt,
+      return result({ data: { repository: { issue: { url: link, number: 1, updatedAt: api.githubRevision ?? updatedAt,
         state: changed ? 'CLOSED' : 'OPEN', stateReason: changed ? 'COMPLETED' : null, timelineItems } } } });
     }
     if (url.startsWith('https://api.github.com/')) return result({ number: 1, updated_at: updatedAt,
@@ -471,5 +472,72 @@ test('exhausted history window returns uncertainty even when every visible close
     pageInfo: { hasPreviousPage: true, startCursor: 'page-' + pages } } : { nodes: [], pageInfo: { hasPreviousPage: false } };
   assert.equal((await run()).status, 'observation_unavailable');
   assert.equal(pages, config.pollAttempts * 3);
+  assert.equal(api.writes, 1);
+});
+
+test('late Linear history older than its own baseline does not block the first write', async t => {
+  const { run, api } = syncedPair(t);
+  api.github.shift();
+  const earlier = { ...api.transition('old', 4, 3), createdAt: '2025-03-01T11:59:59Z' };
+  let reads = 0;
+  api.linearPage = () => ({ nodes: ++reads === 1 ? [] : [...(api.writes ? api.linear : []), earlier],
+    pageInfo: { hasNextPage: false } });
+  const result = await run();
+  assert.equal(result.status, 'synchronized');
+  assert.equal(api.writes, 1);
+  assert.equal(result.observed.activity.linear.changes.length, 1);
+});
+
+test('late GitHub rows use the GitHub baseline and keep competing closures at equal time', async t => {
+  const { run, api } = syncedPair(t);
+  api.githubRevision = '2025-03-01T12:00:01Z';
+  const earlier = { ...api.closed('older', 'NOT_PLANNED'), createdAt: '2025-03-01T12:00:00Z' };
+  let reads = 0;
+  api.page = () => ({ nodes: ++reads === 1 ? [] : [earlier, ...(api.writes ? api.github : [])],
+    pageInfo: { hasPreviousPage: false } });
+  const result = await run();
+  assert.equal(api.writes, 1);
+  assert.equal(result.status, 'conflict');
+  assert.deepEqual(result.observed.activity.github.changes.map(c => c.reason), ['not_planned', 'completed']);
+});
+
+test('an outage breaks consecutive tracker confirmation and cannot rearm a source write', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  f.config.pollAttempts = 1;
+  assert.ok((await f.run()).confirming);
+  const read = f.client.read;
+  f.client.read = async () => { throw Error('offline'); };
+  const unavailable = await f.run();
+  assert.equal(unavailable.confirming, undefined);
+  assert.equal(unavailable.sourceObserved, true);
+  f.client.read = read;
+  assert.equal((await f.run()).status, 'sync_pending');
+  f.observed = structuredClone(unavailable.before);
+  assert.equal((await f.run({ action: 'retry' })).status, 'conflict');
+  assert.equal(f.writes.length, 1);
+});
+
+test('an unavailable retry preflight cannot carry confirmation across a failed sample', async t => {
+  const { run, config, api } = syncedPair(t);
+  config.pollAttempts = 1;
+  api.github.shift();
+  assert.ok((await run()).confirming);
+  api.outage = true;
+  const gap = await run({ action: 'retry' });
+  assert.equal(gap.status, 'observation_unavailable');
+  assert.equal(gap.confirming, undefined);
+  assert.equal(gap.sourceObserved, true);
+  api.outage = false;
+  assert.equal((await run()).status, 'sync_pending');
+  assert.equal((await run()).status, 'synchronized');
+  assert.equal(api.writes, 1);
+});
+
+test('a matching transition older than the baseline cannot verify a new change', async t => {
+  const { run, api } = syncedPair(t);
+  api.github.shift();
+  api.linear[0].createdAt = '2025-03-01T11:59:59.999Z';
+  assert.equal((await run()).status, 'observation_unavailable');
   assert.equal(api.writes, 1);
 });

@@ -9,7 +9,9 @@ node scripts/check.mjs
 git diff --check
 ```
 
-80 passed, none skipped. Scaffold and whitespace checks passed. The status writer and read-only
+87 passed, none skipped. Review regressions reproduced legacy replay success and false conflicts
+from late rows before the baseline on the previous head. The fixes preserve ordered acknowledgement,
+keep same-second conflicts visible and reset confirmation across an outage. Scaffold and whitespace checks passed. The status writer and read-only
 observer use the same bounded history checks. Delayed or incomplete evidence prevents success.
 [Operator retirement](../reference/task-tracking.md#concurrent-edits-and-missing-evidence) releases a reviewed
 unknown without another remote write. No deployment. Independent review, native CI and a new live

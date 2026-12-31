@@ -53,6 +53,13 @@ function observationStatus({ before, desired }, observed) {
 }
 
 export function observedReceipt(receipt, observed, updatedAt) {
+  if (!observed) {
+    // An outage breaks consecutive confirmation. Preserve the last evidence
+    // and sourceObserved so recovery can never rearm an observed write.
+    const next = { ...receipt, status: 'observation_unavailable', updatedAt };
+    delete next.confirming;
+    return next;
+  }
   const status = observationStatus(receipt, observed);
   const next = { ...receipt, observed, status, updatedAt };
   if (matches(observed[receipt.source], receipt.desired[receipt.source])) next.sourceObserved = true;
@@ -255,7 +262,7 @@ export async function trackTask({ config, client, store, action, taskId, status,
     save(receipt);
     return receipt;
   }
-  const sample = () => client.read(task, { withHistory: true, baseline: receipt.before.activity });
+  const sample = () => client.read(task, { allowUnavailable: true, withHistory: true, baseline: receipt.before });
   if (action === 'set' || action === 'retry') {
     const now = await sample();
     const checked = observedReceipt(receipt, now, clock());
@@ -287,11 +294,11 @@ export async function trackTask({ config, client, store, action, taskId, status,
     try { observed = await sample(); }
     catch (error) {
       if (/^tracking_(authority|delegation|pair|actor|config)_/.test(error.message)) throw error;
-      receipt = { ...receipt, status: 'observation_unavailable', updatedAt: clock() }; save(receipt); return receipt;
+      observed = null;
     }
     receipt = observedReceipt(receipt, observed, clock());
     save(receipt);
-    if (terminal(receipt)) return receipt;
+    if (!observed || terminal(receipt)) return receipt;
     if (i + 1 < config.pollAttempts) await sleep(config.pollIntervalMs);
   }
   return receipt;

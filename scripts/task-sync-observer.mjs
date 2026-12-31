@@ -101,7 +101,14 @@ export async function runSyncObserver(args, { fetchImpl, env } = {}) {
       if (!receipt.observer) store.save({ ...receipt, observer }, { checkAuthority });
       return { subscription: observer.id, expiresAt: observer.expiresAt };
     }
-    if (action === 'replay') return { events: observer.events.slice(observer.acknowledged) };
+    if (action === 'replay') {
+      // Already queued events bypass advance(). Keep the original ID and
+      // position for ack without rewriting a legacy queue or its subscription.
+      const events = observer.events.slice(observer.acknowledged);
+      if (completeBaseline(receipt.before)) return { events };
+      return { events: events.map(event => event.after === 'synchronized'
+        ? { ...event, after: 'unverified', evidence: { available: false } } : event) };
+    }
     if (action === 'ack') {
       const index = observer.events.findIndex(event => event.id === options.event);
       if (index < 0 || index > observer.acknowledged) fail('ack_out_of_order');
@@ -113,10 +120,8 @@ export async function runSyncObserver(args, { fetchImpl, env } = {}) {
     }
 
     if (!terminal(receipt)) {
-      const observed = await read(task, { allowUnavailable: true, withHistory: true, baseline: receipt.before.activity });
-      const now = new Date().toISOString();
-      receipt = observed ? observedReceipt(receipt, observed, now)
-        : { ...receipt, status: 'observation_unavailable', updatedAt: now };
+      const observed = await read(task, { allowUnavailable: true, withHistory: true, baseline: receipt.before });
+      receipt = observedReceipt(receipt, observed, new Date().toISOString());
     }
     checkAuthority();
     const start = observer.events.length;

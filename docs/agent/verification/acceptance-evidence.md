@@ -16,7 +16,10 @@ then `COMPLETED`. REST events omitted the second reason. The new reader independ
 both reasons on the existing closed pair. Linear returned Done with an empty history on the
 initial readbacks. These observations establish neither the second writer nor a complete audit trail.
 The new [regression](../../../tests/task-tracking.test.mjs) failed on the old implementation
-and reports conflict locally with delayed Linear history. Scope refusals on #131 remain separate.
+and reports conflict locally with delayed Linear history. Upgrade checks retain legacy event IDs
+and acknowledgement order while presenting unsupported success as unverified. Late rows strictly
+before each provider's baseline neither trigger a conflict nor prove a new change. An outage
+requires fresh confirmation without another source write. Scope refusals on #131 remain separate.
 Repeat on a newly authorized pair after review and deployment. Capture both initial versions,
 requests, histories and the receipt before any intervention. Verify preservation independently
 of detection. Never reopen the original test pair.

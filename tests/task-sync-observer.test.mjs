@@ -286,3 +286,56 @@ test('operator retirement stops the observer and emits no success or additional 
   assert.deepEqual(result.events[0].evidence, { available: false });
   assert.equal(f.calls.length, 6);
 });
+
+test('legacy replay downgrades only unverified success, retaining the immutable queue and ordered ack', async t => {
+  const f = await fixture(t);
+  f.api.outage = 503;
+  await f.run();
+  f.api.outage = null;
+  f.snapshot.github = { state: 'closed', reason: 'completed', revision: '2' };
+  await f.run();
+  await f.run();
+  const old = f.receipt();
+  const [outage, pending, success] = old.observer.events;
+  assert.equal(success.after, 'synchronized');
+  assert.equal(success.evidence.available, true);
+  // Simulate the on-disk queue left by the snapshot-only writer on upgrade.
+  delete old.before.activity;
+  delete old.observed.activity;
+  delete old.sourceObserved;
+  old.observer.acknowledged = 1;
+  const file = join(f.config.stateDir, 'receipts.json');
+  fs.writeFileSync(file, JSON.stringify({ op: old }));
+  const bytes = fs.readFileSync(file);
+  const downgraded = { ...success, after: 'unverified', evidence: { available: false } };
+  const start = f.calls.length;
+  assert.deepEqual((await f.run('replay')).events, [pending, downgraded]);
+  assert.deepEqual((await f.run('replay')).events, [pending, downgraded]);
+  assert.equal(f.calls.length - start, 4);
+  assert.equal((await f.run()).stopped, 'terminal');
+  await assert.rejects(f.run('ack', '--event', success.id), /out_of_order/);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.equal((await f.run('ack', '--event', outage.id)).acknowledged, 1);
+  await f.run('ack', '--event', pending.id);
+  assert.deepEqual((await f.run('replay')).events, [downgraded]);
+  f.api.githubActor++;
+  await assert.rejects(f.run('replay'), /actor_mismatch/);
+  f.api.githubActor--;
+  await f.run('ack', '--event', success.id);
+  assert.deepEqual((await f.run('replay')).events, []);
+  assert.deepEqual(f.receipt().observer.events, old.observer.events);
+});
+
+test('observer outage resets confirmation without losing prior source success', async t => {
+  const f = await fixture(t);
+  f.snapshot.github = { state: 'closed', reason: 'completed', revision: '2' };
+  await f.run();
+  assert.ok(f.receipt().confirming);
+  f.api.linearOutage = 503;
+  assert.equal((await f.run()).status, 'observation_unavailable');
+  assert.equal(f.receipt().confirming, undefined);
+  assert.equal(f.receipt().sourceObserved, true);
+  f.api.linearOutage = null;
+  assert.equal((await f.run()).status, 'sync_pending');
+  assert.equal((await f.run()).status, 'synchronized');
+});
