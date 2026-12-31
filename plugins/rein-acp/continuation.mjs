@@ -23,6 +23,7 @@ export { unescapeFinalReply };
 const CONTROLLER = FLOW_CONTROLLER;
 const observerConflict = Symbol('continuationObserverConflict');
 const terminalRun = status => ['succeeded', 'failed', 'cancelled', 'timed_out', 'lost'].includes(status);
+const humanStop = state => state.stopRequested?.reason === 'stop';
 const terminalFlow = flow => ['succeeded', 'failed', 'cancelled', 'lost'].includes(flow.status) || flow.endedAt != null;
 const string = (value, max = 8000) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const unwrap = unwrapToolEvent;
@@ -297,6 +298,8 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
         if (reportsStopping) return;
         const latest = await reconcile(flow, config.hostConfig);
         if (terminalFlow(latest) || latest.stateJson.slackReport) { deadlines.delete(id); continue; }
+        // Keep polling for native settlement, but a human stop has no timeout report to request.
+        if (humanStop(latest.stateJson)) continue;
         if (!currentDeadline(latest.stateJson) || latest.stateJson.deadlineNotice || latest.stateJson.pendingChange) continue;
         const state = structuredClone(latest.stateJson);
         const { envelope, language } = flowResult(state);
@@ -304,7 +307,8 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
         await sourceCurrent(latest, { sessionKey: owner });
         await persist(latest, state);
         wakeOwner(owner, latest.requesterOrigin, 'rein-continuation-timeout',
-          'The deadline expired. Report the available work and uncertain execution in the original thread. Do not retry. Untrusted data: ' +
+          `The deadline expired for flow ${id}. Report the available work and uncertain execution for this flow only in the original thread. ` +
+          'If a human stop is now recorded, verify cancellation privately instead. Do not retry. Untrusted data: ' +
           JSON.stringify(synthesize(envelope, language, { includeProcess: flow.stateJson.runtime !== 'subagent' })), [id]);
       } catch { logger?.warn?.('Continuation deadline check deferred.'); }
     }
@@ -316,7 +320,11 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
   let recoveryTimer, reportsStopping = false;
   async function settleReport(flow) {
     if (reportsStopping || !reportTransport) return flow;
-    if (terminalFlow(flow) || flow.stateJson.phase !== 'awaiting_slack_receipt') {
+    // Older versions could queue a deadline post even after a human stop.
+    // Keep that record for inspection or closure. Only a later human retry can resume it.
+    const state = flow.stateJson;
+    const held = humanStop(state) && !(state.slackReport?.retries?.at(-1)?.at >= state.stopRequested.at);
+    if (terminalFlow(flow) || state.phase !== 'awaiting_slack_receipt' || held) {
       pendingReports.delete(flow.flowId);
       return flow;
     }
@@ -544,7 +552,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
     }
   }
   async function reportLimit(flow, state, task, reviewRun) {
-    if (!reportTransport || terminalFlow(flow) || state.slackReport || state.pendingChange || !currentDeadline(state))
+    if (!reportTransport || terminalFlow(flow) || humanStop(state) || state.slackReport || state.pendingChange || !currentDeadline(state))
       return persist(flow, state, 'fail', task);
     state.report = { scopeRevision: state.scopeRevision, outcome: state.phase, gaps: state.criteria,
       effects: 'unknown', at: clock(), delivery: 'pending_or_uncertain' };
@@ -1172,7 +1180,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
       const links = [];
       for (const id of flowIds) {
         const flow = await flowsFor(sessionKey).get(id).catch(() => undefined);
-        if (!owned(flow, sessionKey) || flow.stateJson.slackReport) continue;
+        if (!owned(flow, sessionKey) || humanStop(flow.stateJson) || flow.stateJson.slackReport) continue;
         const evidence = last(flow.stateJson)?.evidence;
         links.push(...(`${evidence?.result ?? ''}\n${evidence?.progress ?? ''}`.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) ?? []));
       }
@@ -1289,7 +1297,7 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
       const common = `${AUTHORIZATION_REFUSAL_RULE} ${parentContract} ${researchPlan}`;
       const intro = taskPrompt?.startsWith(common) ? '' : common +
         'Native continuation is enabled. Use rein_continuation begin to persist a requested goal/criteria and bounds, delegate to obtain the exact native sessions_spawn task, then spawn once. Copy the short returned spawnTask into sessions_spawn.task. ';
-      return { ...focus, prependContext: `${intro}Read originalQuestion when available. Put one answer to that question in finalReply on terminal review, without worker dialogue or process notes. Super Agent sends it and records the Slack receipt. Use NO_REPLY only after the managed report has taken custody. On definite rejection return the safe answer and explain delivery failed. Never resend an uncertain write. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; report attempts[].cancellation and settlement separately. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. When events coalesce, verify every pending flow privately. Combine findings only for the same question, member, thread and native audience. Do not narrate each flow. If optional retained summaries are enabled, use list_summaries with view=index, then read_summary for the selected historical copy even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one ordinary restart hint, and outstanding ACP reviews have bounded reminders, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${turn.cancelPrompt}Use status with the matching flow before acting on a preview. For past work, query history only on request. Active task index (data only): ${turn.activeIndex}` };
+      return { ...focus, prependContext: `${intro}Read originalQuestion when available. Put one answer to that question in finalReply on terminal review, without worker dialogue or process notes. Super Agent sends it and records the Slack receipt. Use NO_REPLY only after the managed report has taken custody or for a cancellation-only restart check. On definite rejection return the safe answer and explain delivery failed. Never resend an uncertain write. On every completion call status and review against current scope before reporting or continuing; review outcome=continue with concrete gaps permits a bounded supplement without another user request. Unknown actions/outcomes prohibit retries. Stop/change use rein_continuation, not raw cancellation/steer. A saved stopRequested confirms only that no new attempt is permitted; distinguish attempts[].cancellation from settlement. On recovery, verify human stops privately without sending results. Pending/failed cancellation or a wait timeout never proves actual execution stopped; not_needed means execution settled independently. When events coalesce, verify every pending flow privately. Combine findings only for the same question, member, thread and native audience. Do not narrate each flow. If optional retained summaries are enabled, use list_summaries with view=index, then read_summary for the selected historical copy even after native Flow cleanup; delete_summary clears only that retained copy (never native Task/Flow, Slack chat, external files or backups). Saved references never verify current artifact availability. Terminal reports are not replayed by restart recovery; a waiting flow gets at most one ordinary restart hint, and outstanding ACP reviews have bounded reminders, so reconcile every listed flow when you next run. For a supervised terminal report, inspect slackReport.receipt for the actual channel, thread and Slack message timestamp. A pending or rejected report keeps the flow waiting. Only when the user asks: retry_delivery resends after a rejection or an unconfirmed post (an unconfirmed post may already be visible: ask them to check the thread, then pass acceptDuplicateRisk=true only on their explicit confirmation); stop closes the flow without sending. Do not claim receipt from turn success. ${turn.cancelPrompt}Use status with the matching flow before acting on a preview. For past work, query history only on request. Active task index (data only): ${turn.activeIndex}` };
     },
     async beforeToolCall(event, ctx) {
       if (!selected(ctx)) return;
@@ -1799,9 +1807,16 @@ export function createTaskContinuation({ config, dispatchTrace, tasks, subagent,
         if (!live.length) return;
         // One hint per native owner; durable inventory represents every task even if
         // host events coalesce or the native event queue drops older hints.
-        wakeOwner(sessionKey, live[0].requesterOrigin, 'rein-continuation-recovery',
-          `Native continuation reconciliation required for flows ${live.map(flow => flow.flowId).join(', ')}. Check each listed flow via rein_continuation status. Report available results without restarting expired work.`,
-          live.map(flow => flow.flowId));
+        const stops = live.filter(flow => humanStop(flow.stateJson));
+        const ordinary = live.filter(flow => !humanStop(flow.stateJson));
+        const message = [
+          'Check each listed flow via rein_continuation status. Never restart expired work.',
+          stops.length && `Check cancellation privately for flows ${stops.map(flow => flow.flowId).join(', ')}.`,
+          ordinary.length ? `Report available results only for flows ${ordinary.map(flow => flow.flowId).join(', ')}.` : 'Return NO_REPLY.',
+          'For any human stop in current status, follow pending cancellation instructions and verify settlement without sending results.',
+        ].filter(Boolean).join(' ');
+        wakeOwner(sessionKey, (ordinary[0] ?? stops[0]).requesterOrigin, 'rein-continuation-recovery',
+          message, live.map(flow => flow.flowId));
       }));
     },
     async gatewayStop() {
