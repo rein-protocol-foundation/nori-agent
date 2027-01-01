@@ -68,24 +68,29 @@ function operationEvidence(http, sdk) {
       numeric('output_tokens', usage.output_tokens, usage.completion_tokens);
       numeric('candidatesTokenCount', usage.candidatesTokenCount);
       const parts = usage.candidatesTokensDetails;
-      if (Array.isArray(parts) && parts.length && parts.every(p =>
-        ['IMAGE', 'TEXT'].includes(p?.modality) && counter(p.tokenCount) !== null)) {
-        const sum = parts.reduce((n, p) => n + p.tokenCount, 0);
-        if (!Number.isSafeInteger(sum)) conflict = true;
-        else {
-          add('splitTotal', sum);
-          add('pixels', parts.reduce((n, p) => n + (p.modality === 'IMAGE' ? p.tokenCount : 0), 0));
-        }
+      if (parts == null) continue;
+      // A missing count in one modality must not erase a known count in
+      // another. Within a partially counted modality only a lower bound holds.
+      const list = Array.isArray(parts) ? parts : [];
+      const known = list.every(p => p?.modality === 'IMAGE' || p?.modality === 'TEXT');
+      const complete = list.length > 0 && known && list.every(p => counter(p.tokenCount) != null);
+      const sum = rows => rows.reduce((n, p) => n + (counter(p?.tokenCount) ?? 0), 0);
+      const total = sum(list);
+      if (!Number.isSafeInteger(total)) { conflict = true; continue; }
+      if (complete) add('splitTotal', total);
+      else merged.minSplit = Math.max(merged.minSplit ?? 0, total);
+      for (const [kind, key, minimum] of [['IMAGE', 'splitImage', 'minImage'], ['TEXT', 'splitText', 'minText']]) {
+        const rows = list.filter(p => p?.modality === kind);
+        const count = sum(rows);
+        if (complete || (known && rows.length && rows.every(p => counter(p.tokenCount) != null))) add(key, count);
+        else if (count) merged[minimum] = Math.max(merged[minimum] ?? 0, count);
       }
     }
   }
   if ([http, sdk].some(value => value?.hasImage === true || (Array.isArray(value?.images) &&
     value.images.some(image => image?.buffer?.length && image.mimeType?.startsWith('image/'))))) merged.hasImage = 1;
   if (http?.hasText === true || sdk?.hasText === true) merged.hasText = 1;
-  if (http?.imageOnly === true || sdk?.imageOnly === true) {
-    merged.imageOnly = 1;
-    add('pixels', merged.candidatesTokenCount ?? merged.splitTotal);
-  }
+  if (http?.imageOnly === true || sdk?.imageOnly === true) merged.imageOnly = 1;
   return { responseId: merged.id, usageMetadata: merged, conflict };
 }
 
@@ -127,17 +132,20 @@ export function beginUsage(dbPath, operation, provider, model, started = Date.no
     db.exec('BEGIN IMMEDIATE');
     if (evidence) {
       const metadata = evidence.usageMetadata;
-      if (isGoogleImage) output = metadata.pixels ?? null;
+      if (isGoogleImage && metadata.splitTotal != null) output = metadata.splitImage;
       db.exec(`CREATE TABLE IF NOT EXISTS operation_counters (
         attempt TEXT PRIMARY KEY, candidates INTEGER, promptTokens INTEGER, thoughts INTEGER,
         cacheRead INTEGER, outputTokens INTEGER, totalTokens INTEGER, splitTotal INTEGER, imageOnly INTEGER,
-        hasImage INTEGER, hasText INTEGER, writes1h INTEGER, conflict INTEGER NOT NULL
+        hasImage INTEGER, hasText INTEGER, writes1h INTEGER, splitImage INTEGER, splitText INTEGER,
+        minSplit INTEGER, minImage INTEGER, minText INTEGER, conflict INTEGER NOT NULL
       ) STRICT`);
-      db.prepare('INSERT INTO operation_counters VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(attempt,
+      db.prepare('INSERT INTO operation_counters VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(attempt,
         metadata.candidatesTokenCount ?? null, metadata.promptTokenCount ?? null,
         metadata.thoughtsTokenCount ?? null, metadata.cachedContentTokenCount ?? null,
         metadata.output_tokens ?? null, metadata.totalTokenCount ?? null, metadata.splitTotal ?? null, metadata.imageOnly ?? null,
-        metadata.hasImage ?? null, metadata.hasText ?? null, metadata.writes1h ?? null, Number(evidence.conflict));
+        metadata.hasImage ?? null, metadata.hasText ?? null, metadata.writes1h ?? null,
+        metadata.splitImage ?? null, metadata.splitText ?? null, metadata.minSplit ?? null,
+        metadata.minImage ?? null, metadata.minText ?? null, Number(evidence.conflict));
     }
     db.prepare('INSERT INTO direct_details VALUES (?,?,?,?,?,?)').run(attempt, writes, imageModel, input, pixels, output);
     db.prepare(`UPDATE direct_usage SET responseHash=?,status=?,input=?,output=?,cached=?,reasoning=?,total=?

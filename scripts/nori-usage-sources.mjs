@@ -522,14 +522,20 @@ function resolveOperation(row) {
   if (disagree(row.input, exactInput)) return false;
   const input = row.input ?? exactInput;
   const image = row.operation === 'gemini-image';
-  const candidates = row.candidates ?? row.splitTotal;
-  const pixels = image ? row.imageOutput : null;
+  const split = image && row.splitImage != null && row.splitText != null ? row.splitImage + row.splitText : null;
+  if (disagree(split, row.candidates ?? row.splitTotal)) return false;
+  const candidates = row.candidates ?? row.splitTotal ?? split;
+  const pixels = image ? row.imageOutput ?? row.splitImage : null;
+  if (image && disagree(row.imageOutput, row.splitImage)) return false;
   // A visible part needs room in the candidate budget, including in old
   // ledgers that record output but lack an independent candidate count.
   const hasImage = image && (row.hasImage || row.imageOnly);
   const hasText = image && row.hasText;
-  if ((hasImage && pixels === 0) || (hasText && row.imageOnly)) return false;
-  const minCandidates = (pixels ?? (hasImage ? 1 : 0)) + (hasText ? 1 : 0);
+  const minImage = Math.max(row.minImage ?? 0, hasImage ? 1 : 0);
+  const minText = Math.max(row.minText ?? 0, hasText ? 1 : 0);
+  if ((pixels != null && pixels < minImage) || (row.splitText != null && row.splitText < minText) ||
+      (row.imageOnly && (minText || row.splitText))) return false;
+  const minCandidates = Math.max(row.minSplit ?? 0, (pixels ?? minImage) + (row.splitText ?? minText));
   const minOutput = (candidates ?? minCandidates) + (reasoning ?? 0);
   if ((candidates != null && minCandidates > candidates) || (input != null && input < minInput) ||
       (output != null && output < minOutput)) return false;
@@ -560,18 +566,25 @@ function resolveOperation(row) {
       else row.unsplit = true;
     } else if (image) row.cached ??= 0;
   }
-  if (row.imageOnly && image) {
+  if (image) {
     const size = candidates ?? (knownOutput != null && reasoning != null ? knownOutput - reasoning : null);
-    if (disagree(pixels, size)) return false;
-    row.imageOutput ??= size;
+    if (pixels != null && row.splitText != null && disagree(pixels + row.splitText, size)) return false;
+    if (row.imageOnly && disagree(pixels, size)) return false;
+    // Explicit but incomplete provider details prevent an image-only fallback.
+    // A separate complete breakdown can still establish an exact price.
+    if (split != null) row.imageOutput = row.splitImage;
+    else if (row.imageOnly && row.minSplit == null) row.imageOutput ??= size;
   }
   return true;
 }
 
 const operationFields = ['operation', 'provider', 'model', 'status', 'input', 'output', 'cached', 'writes', 'uncached', 'writes1h',
-  'reasoning', 'total', 'candidates', 'splitTotal', 'imageOnly', 'hasImage', 'hasText', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
+  'reasoning', 'total', 'candidates', 'splitTotal', 'splitImage', 'splitText', 'imageOnly', 'hasImage', 'hasText', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
 
 function mergeEvidence(first, next) {
+  for (const key of ['minSplit', 'minImage', 'minText']) {
+    if (next[key] != null) first[key] = Math.max(first[key] ?? 0, next[key]);
+  }
   for (const key of operationFields) {
     if (next[key] == null) continue;
     if (first[key] != null && first[key] !== next[key]) return false;
@@ -649,7 +662,7 @@ async function readCmo(source, bounds) {
     const counters = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_counters'").get();
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
       ${details ? ',writes,imageModel,imageInput,imagePixels,imageOutput' : ''}
-      ${counters ? ',operation_counters.attempt AS rawAttempt,candidates,promptTokens,thoughts,cacheRead,outputTokens,totalTokens,splitTotal,imageOnly,hasImage,hasText,writes1h,conflict' : ''}
+      ${counters ? ',operation_counters.attempt AS rawAttempt,candidates,promptTokens,thoughts,cacheRead,outputTokens,totalTokens,splitTotal,imageOnly,hasImage,hasText,writes1h,splitImage,splitText,minSplit,minImage,minText,conflict' : ''}
       FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''}
       ${counters ? 'LEFT JOIN operation_counters USING(attempt)' : ''}
       WHERE started >= ? AND started < ?

@@ -38,7 +38,12 @@ shared identity conflict. Two orders failed before the fix. All three orders
 now reject refresh before any write. Two more tests cover a pre-existing
 Codex cache subset without input, which can corroborate or contradict a
 matching operation but remains incomplete on its own.
-362 passed. Two opt-in native integrations and one Linux UID case skipped.
+Review ten found that an incomplete image count could hide a known text
+count. Thirteen tests failed before the fix. Preserve each exact modality
+and check partial sums as lower bounds. Incomplete details cannot trigger
+image-only pricing. Five further cases cover compatible repeats, complementary
+counts and lower bounds.
+380 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin

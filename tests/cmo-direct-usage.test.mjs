@@ -958,3 +958,77 @@ for (const imageIndex of [0, 1, 2]) {
     assert.equal(totals.knownCostUsd, 0);
   });
 }
+
+function partialSplit(image, text) {
+  const value = imageEvidence('same', null);
+  value.usageMetadata.candidatesTokensDetails = [
+    { modality: 'IMAGE', tokenCount: image }, { modality: 'TEXT', tokenCount: text },
+  ];
+  return value;
+}
+
+test('an uncounted image does not erase known text in an image-only Google response', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => googlePost(200, { ...onlyImage('same'), ...partialSplit(undefined, 10) })());
+  assert.equal((await assertConflict(f)).totals.totalTokens, 12);
+});
+
+for (const parts of [[], [{ modality: 'IMAGE' }], [{ modality: 'IMAGE', tokenCount: 100 }, { modality: 'TEXT' }]]) {
+  test('incomplete provider details prevent image-only fallback, parts=' + parts.length, async t => {
+    const f = fixture(t);
+    const value = { ...onlyImage('same'), ...imageEvidence('same', null) };
+    value.usageMetadata.candidatesTokensDetails = parts;
+    await renderObserved(f, () => googlePost(200, value)());
+    const { totals, coverage } = await f.receipt();
+    assert.equal(coverage.supplemental.identityConflicts, 0);
+    assert.equal(coverage.supplemental.complete, false);
+    assert.equal(totals.estimatedCostUsd, null);
+    assert.equal(totals.imageOutputTokens, undefined);
+  });
+}
+
+for (const reverse of [false, true]) {
+  for (const [image, text] of [[undefined, 11], [undefined, 9], [91, undefined], [89, undefined], [90, undefined]]) {
+    test(`partial split constrains a repeated response, image=${image}, text=${text}, reverse=${reverse}`, async t => {
+      const f = fixture(t);
+      const events = [partialSplit(image, text), imageEvidence('same', 90)];
+      for (const item of reverse ? events.reverse() : events) googleRecord(f, item);
+      if (image !== 90) await assertConflict(f);
+      else {
+        const { totals, coverage } = await f.receipt();
+        assert.equal(coverage.supplemental.complete, true);
+        assert.equal(totals.imageOutputTokens, 90);
+        assert.equal(totals.totalTokens, 111);
+      }
+    });
+  }
+}
+
+test('a matching SDK split must respect a partial HTTP count even when combined in one attempt', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => googlePost(200, partialSplit(undefined, 9))(), imageEvidence('same', 90));
+  await assertConflict(f);
+});
+
+test('complementary exact modality counts complete one split without pricing a lower bound', async t => {
+  const f = fixture(t);
+  googleRecord(f, partialSplit(90, undefined));
+  assert.equal((await f.receipt()).totals.estimatedCostUsd, null);
+  googleRecord(f, partialSplit(undefined, 10));
+  const { totals, coverage } = await f.receipt();
+  assert.equal(coverage.supplemental.complete, true);
+  assert.equal(totals.imageOutputTokens, 90);
+  assert.equal(totals.totalTokens, 111);
+});
+
+for (const bound of [80, 91]) {
+  test('one missing image count preserves other image counts as a lower bound of ' + bound, async t => {
+    const f = fixture(t);
+    const value = partialSplit(undefined, 10);
+    value.usageMetadata.candidatesTokensDetails.push({ modality: 'IMAGE', tokenCount: bound });
+    googleRecord(f, value);
+    googleRecord(f, imageEvidence('same', 90));
+    if (bound > 90) await assertConflict(f);
+    else assert.equal((await f.receipt()).totals.imageOutputTokens, 90);
+  });
+}
