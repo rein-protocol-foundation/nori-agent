@@ -1367,7 +1367,7 @@ function boundaryComponents(field, spans, byTurn, free, target) {
 // Apply exact differences only to the checkpoint itself. A mixed turn
 // retains the difference as a constraint, not an inferred per-call split.
 function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, evidenceFor, reject) {
-  const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], subsetSteps: [] };
+  const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], subsetSteps: [], invalidTurns: new Set() };
   const selected = new Set(endpoints.map(([step]) => step));
   const byStep = new Map(), byTurn = new Map();
   for (const [turn, kind, id] of turnKeys) {
@@ -1376,16 +1376,23 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
     byTurn.get(turn).add(id);
   }
   function dispute(item) {
-    if (!selected.has(item.step)) return;
+    if (!selected.has(item.step)) {
+      // Copies can expose contradictory endpoints only after the join.
+      // Select the affected calls after all neighboring owners are known.
+      joined.invalidTurns.add(item.turn);
+      return;
+    }
     if (identities.has(item.rid)) reject(item.rid);
     else for (const id of byTurn.get(item.turn) ?? []) reject(id);
   }
-  function combine(item, target, source) {
+  function combine(target, source) {
+    let conflict = false;
     for (const [i, count] of source.entries()) {
       if (count == null) continue;
-      if (target[i] != null && target[i] !== count) item.invalid = true;
-      target[i] = count;
+      if (target[i] != null && target[i] !== count) conflict = true;
+      else target[i] = count;
     }
+    return conflict;
   }
   for (const [step, turn, prior, input, output, start, end] of [...endpoints, ...contextSteps]) {
     if (!byStep.has(step)) byStep.set(step, { step, turn, prior, input, output, start: [], end: [], rid: 'nori-usage:' + step });
@@ -1393,8 +1400,8 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
     if (turn !== item.turn || input !== item.input || output !== item.output ||
         (prior && item.prior && prior !== item.prior)) item.invalid = true;
     item.prior ??= prior;
-    combine(item, item.start, start);
-    combine(item, item.end, end);
+    if (combine(item.start, start)) item.invalid = item.invalidStart = true;
+    if (combine(item.end, end)) item.invalid = item.invalidEnd = true;
   }
   // A repeated snapshot can report a previously absent subset. Attach it
   // after the last increment, keeping the same successor when another
@@ -1416,7 +1423,12 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
   for (const item of byStep.values()) {
     const prior = byStep.get(item.prior);
     if (!prior) continue;
-    combine(item, prior.end, item.start);
+    // The same endpoint closes one step and opens the next. A prefix
+    // copy may dispute that endpoint without containing the next step.
+    // Invalidate both uses, regardless of which copy was read first.
+    if (combine(prior.end, item.start) || prior.invalidEnd || item.invalidStart) {
+      prior.invalid = item.invalid = true;
+    }
     item.start = prior.end;
   }
   // A known endpoint may be several increments away from its baseline.
@@ -1453,7 +1465,7 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
           const delta = value(item.end) - baseline;
           const inside = span.filter(part => selected.has(part.step));
           if (!Number.isSafeInteger(capacity) || delta < 0 || delta > capacity || span.some(part => part.invalid)) {
-            inside.forEach(dispute);
+            span.forEach(dispute);
           } else {
             if (capacity) {
               const interval = { amount: delta }, parts = new Map();
@@ -1706,7 +1718,7 @@ function feasibleSubsets(upper, constraints) {
 }
 
 function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, exporting) {
-  if (!ranges.boundaries.length && !joined.subsetSteps.length && !joined.boundaries.length) return;
+  if (!ranges.boundaries.length && !joined.subsetSteps.length && !joined.boundaries.length && !joined.invalidTurns.size) return;
   const turns = new Map(), adjacent = new Map(), incomplete = new Set();
   for (const [turn, kind, key] of turnKeys) {
     if (kind === 'incomplete') incomplete.add(turn);
@@ -1768,14 +1780,20 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
   }
   // The selected side may contain only calls. In that direction a
   // neighboring step is still evidence for a selected turn, never a row.
+  function selectedCallsOnly(turn) {
+    const group = turns.get(turn);
+    return group?.call.size && !group.outsideCall;
+  }
+  for (const turn of joined.invalidTurns) {
+    if (selectedCallsOnly(turn)) for (const id of turns.get(turn).call) reject(id);
+  }
   const linkedCalls = new Map(), adjacentSteps = new Set();
   const steps = joined.subsetSteps.map(step => {
     if (step.selected) return step;
     adjacentSteps.add(step.turn);
     // If an outside call also exists, its own step need not cover a
     // different selected response. Only a linked interval can connect them.
-    const group = turns.get(step.turn);
-    return group?.call.size && !group.outsideCall ? { ...step, selected: true } : step;
+    return selectedCallsOnly(step.turn) ? { ...step, selected: true } : step;
   });
   checkSubsetSteps(steps, turnBounds, reject);
   for (const [turn, { call }] of turns) {
@@ -1791,7 +1809,11 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
     }));
   }
   if (linkedCalls.size) checkSubsetSteps(steps, turnBounds, reject, linkedCalls);
+  const relevant = new Set(steps.filter(step => step.selected).map(step => step.turn));
   for (const source of [ranges.boundaries, joined.boundaries]) for (const [field, limits, members] of source) {
+    // Narrowing a wider export can move a whole interval and its calls
+    // outside the receipt. Do not apply it to an independent response.
+    if (source === ranges.boundaries && members.every(([turn]) => adjacentSteps.has(turn) && !relevant.has(turn))) continue;
     const selected = new Set(), outside = new Set(), groups = new Map();
     const capacity = new Map(members);
     for (const [, parts] of limits) for (const [turn, n] of parts) capacity.set(turn, capacity.get(turn) + n);

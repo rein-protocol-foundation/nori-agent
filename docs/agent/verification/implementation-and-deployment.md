@@ -175,7 +175,16 @@ its own step from a different selected response while retaining the ledger
 guard. Of 74 initial cases, 54 failed. Two of four further cases retained
 a duplicate of a disputed call. The fix excludes both copies while preserving
 independent deltas. All 78 additions passed.
-The wider suite passed 1,685 tests. Two opt-in integrations and a Linux UID test
+The twenty-ninth review found that neighboring copies could expose an
+invalid delta only after import. The reader now rejects associated calls
+and keeps an independent neighboring interval outside a narrowed export.
+Of 96 initial cases, 52 failed. Two of eight additional prefix cases
+depended on source order. A disputed endpoint now invalidates both uses
+of that endpoint. All 104 additions passed. A separate pre-existing
+limitation remains when a root pairs a selected call with a neighboring
+step and only another root contains that step's own call. The first root
+can still reject the selected call before the sources are joined.
+The wider suite passed 1,789 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

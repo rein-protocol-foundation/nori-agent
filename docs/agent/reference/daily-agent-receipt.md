@@ -179,8 +179,11 @@ pre-upgrade IDs. An `invalidStep` entry preserves only the opaque turn
 and checkpoint IDs when the exporter cannot validate a delta. It invalidates
 linked calls and their fallback copies across roots. Without a selected
 call, a conflicting copy invalidates only the matching step. Independent
-deltas after recovery remain visible. Neighboring calls never become rows
-in the selected day.
+deltas after recovery remain visible. When copies reveal a contradiction
+only after import, the reader checks the affected interval against linked
+calls on the selected day. A disputed endpoint cannot serve as the next
+step's baseline, even if the conflicting copy stops at that endpoint.
+Neighboring calls never become rows in the selected day.
 An omitted reasoning field remains unknown across the protected boundary.
 The optional `inclusiveInputs` list identifies Codex rows whose original
 prompt count included cache reads and writes. Omitted cache subsets stay

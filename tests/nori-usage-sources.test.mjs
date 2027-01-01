@@ -2527,3 +2527,57 @@ for (const isolated of [false, true]) {
     assert.equal(reported.size, 1);
   });
 }
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const side of ['before', 'after']) {
+  const offset = side === 'before' ? Date.parse(bounds.start) - 2000 : Date.parse(bounds.end);
+  const first = new Date(offset).toISOString(), second = new Date(offset + 1000).toISOString();
+  const period = mode !== 'wide' ? bounds : side === 'before' ? { start: first, end: bounds.end } :
+    { start: bounds.start, end: new Date(offset + 2000).toISOString() };
+  for (const reverse of [false, true]) {
+    for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+      const capacity = key === 'reasoning_output_tokens' ? 1 : 11;
+      for (const valid of [false, true]) {
+        test('a joined adjacent delta must fit, ' + mode + ', ' + side + ', ' + key + ', reverse=' + reverse + ', valid=' + valid, async t => {
+          const copy = (start, end) => checkpointFixture(t, [
+            { type: 'turn_context', timestamp: first, payload: { turn_id: 'earlier' } },
+            cumulative({ ...snapshot(11, 1), [key]: start }, first),
+            { type: 'turn_context', timestamp: second, payload: { turn_id: 'turn-1' } },
+            cumulative({ ...snapshot(22, 2), [key]: end }, second),
+          ]);
+          const roots = [checkpointFixture(t, [record('selected', { ...snapshot(11, 1), [key]: 1 })]),
+            copy(0, undefined), copy(undefined, valid ? 1 : capacity + 1)];
+          const expected = key === 'reasoning_output_tokens' ? [11, 0, 0, 1, 1] :
+            key === 'cached_input_tokens' ? [10, 1, 0, 1, 0] : [10, 0, 1, 1, 0];
+          await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period), valid ? expected : undefined);
+        });
+      }
+    }
+    for (const independent of [false, true]) {
+      test('adjacent copies disagree on a single step, ' + mode + ', ' + side + ', reverse=' + reverse +
+        ', independent=' + independent, async t => {
+        const roots = [[record('selected', snapshot(11, 2, 0))],
+          [cumulative(snapshot(11, 2, 1), first)], [cumulative(snapshot(11, 2, 2), first)]];
+        if (independent) roots.push([{ ...record('outside', snapshot(11, 2, 1)), timestamp: first }]);
+        const config = await readRoots(t, (reverse ? roots.reverse() : roots).map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+        await checkNative(config, independent ? [11, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  for (const valid of [false, true]) {
+    test('conflicting adjacent prefix cannot supply a baseline, isolated=' + isolated + ', reverse=' + reverse +
+      ', valid=' + valid, async t => {
+      const first = new Date(Date.parse(bounds.start) - 2000).toISOString();
+      const second = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const prefix = { type: 'turn_context', timestamp: first, payload: { turn_id: 'earlier' } };
+      const roots = [checkpointFixture(t, [record('selected', snapshot(11, 1, 1))]),
+        checkpointFixture(t, [prefix, cumulative(snapshot(11, 1, 0), first),
+          { type: 'turn_context', timestamp: second, payload: { turn_id: 'turn-1' } },
+          cumulative(snapshot(22, 2, 1), second)]),
+        checkpointFixture(t, [prefix, cumulative(snapshot(11, 1, valid ? 0 : 1), first)])];
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 1] : undefined);
+    });
+  }
+}
