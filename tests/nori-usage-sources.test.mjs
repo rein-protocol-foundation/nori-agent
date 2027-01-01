@@ -2009,3 +2009,73 @@ test('protected interval groups validate capacities, membership and step referen
     await checkNative(config);
   }
 });
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const split of ['separate', 'supplement']) {
+      for (const valid of [false, true]) {
+        test('join adjacent subset capacity by response, ' + mode + ', ' + key + ', ' + split + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], ['a'], ['c']]);
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+          const capacity = key === 'reasoning_output_tokens' ? 1 : 11;
+          events[7].payload.usage[key] = 0;
+          events[8].payload.info.total_token_usage[key] = capacity + (valid ? 0 : 1);
+          const first = structuredClone(events.slice(0, 2));
+          first[1].payload.usage[key] = 0;
+          const sources = [events.filter(e => e.type !== 'token_usage_record'), first,
+            events.slice(split === 'separate' ? 3 : 0).filter(e => e.type !== 'event_msg')];
+          const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+          await checkNative(await readRoots(t, sources.map(e => checkpointFixture(t, e)), mode !== 'direct', period),
+            valid ? [11, 0, 0, 1, 0] : undefined);
+        });
+      }
+    }
+    for (const reverse of [false, true]) {
+      for (const scenario of ['valid', 'invalid', 'disputed']) {
+        test('complementary endpoints across midnight, ' + mode + ', ' + key + ', reverse=' + reverse + ', ' + scenario, async t => {
+          const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+          const cap = key === 'reasoning_output_tokens' ? 1 : 11;
+          const roots = [[0, undefined], [undefined, scenario === 'invalid' ? cap + 1 : 1]].map(([a, b]) =>
+            checkpointFixture(t, [cumulative({ ...snapshot(11, 1), [key]: a }, before), cumulative({ ...snapshot(22, 2), [key]: b })]));
+          if (scenario === 'disputed') roots.push(checkpointFixture(t, [record('current', { ...snapshot(11, 1), [key]: 0 })]));
+          const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+          const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+          const expected = key === 'reasoning_output_tokens' ? [11, 0, 0, 1, 1] :
+            key === 'cached_input_tokens' ? [10, 1, 0, 1, 0] : [10, 0, 1, 1, 0];
+          await checkNative(config, scenario === 'valid' ? expected : undefined);
+        });
+      }
+    }
+  }
+}
+
+test('protected endpoint evidence is bounded and scoped to a physical step', async t => {
+  const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  const root = checkpointFixture(t, [cumulative(snapshot(11, 1, 0), before), cumulative(snapshot(22, 2))]);
+  const config = await journalReader(t, root, true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  const [step, turn, field, size, start, end] = JSON.parse(body).endpoints[0];
+  assert.match(step, /^[0-9a-f]{64}$/);
+  assert.match(turn, /^[0-9a-f]{64}$/);
+  assert.deepEqual([field, size, start, end], ['reasoning', 1, 0, null]);
+  assert.ok(!body.includes(before));
+  for (const [index, bad] of ['bad', 'bad', 'other', -1, null, 0.5, 'extra'].entries()) {
+    const data = JSON.parse(body);
+    data.endpoints[0][index] = bad;
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    test('incompatible baseline counts on matching transitions, ' + mode + ', ' + key, async t => {
+      const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const roots = [0, 1].map(n => checkpointFixture(t, [
+        cumulative({ ...snapshot(11, 1), [key]: n }, before), cumulative({ ...snapshot(22, 2), [key]: n + 1 }),
+      ]));
+      const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots, mode !== 'direct', period));
+    });
+  }
+}

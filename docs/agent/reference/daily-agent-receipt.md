@@ -195,9 +195,16 @@ longer copy may add responses and increments together. Conflicting assignments
 block refresh. For a closed interval spanning a receipt boundary, `boundaries`
 preserves the connected intervals and the contribution each participating
 turn can make to each interval. A turn cannot reuse the same allowance
-in two intervals. For a mix of explicit and missing counts, `turnLimits`
-bounds the subset for the exact set of neighboring calls. Only calls
-without that subset can use their remaining capacity.
+in two intervals. For each explicitly reported subset, `turnLimits`
+binds the remaining capacity to the individual opaque call ID. Copies
+in separate roots reserve this capacity once, even if a different call
+in the same turn lacks the subset. The bounds can reveal the corresponding
+token capacity and stay inside the protected export.
+Optional `endpoints` preserve the known start and end counts for a subset
+on the same primary counter transition. Missing endpoints remain null.
+Only two explicit endpoints or a verified reset can establish the difference.
+A mixed turn uses that difference to validate the group of calls without
+assigning it to any one response.
 The protected `adjacent` list binds explicitly reported cache reads, cache
 writes and reasoning to opaque call IDs in the same bounded window. These
 numbers constrain the interval only. They are never priced, posted to Magpie
