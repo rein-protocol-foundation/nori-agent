@@ -1044,8 +1044,8 @@ for (const copy of ['a.jsonl', 'z.jsonl']) {
 function journalReader(t, config, isolated) {
   if (!isolated) return async () => config;
   const path = join(fixture(t), 'owned.json');
-  return async () => {
-    const value = await exportNoriUsage({ config: { ...config, sourceId: 'acp' }, bounds, now });
+  return async (period = bounds) => {
+    const value = await exportNoriUsage({ config: { ...config, sourceId: 'acp' }, bounds: period, now });
     const body = JSON.stringify(value);
     assert.doesNotMatch(body, /owned-thread|turn-1|jsonl/);
     writeFileSync(path, body, { mode: 0o600 });
@@ -1219,3 +1219,77 @@ for (const isolated of [false, true]) {
     });
   }
 }
+
+const legacyShape = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+
+for (const isolated of [false, true]) {
+  for (const reverse of [false, true]) {
+    for (const response of [undefined, 'late']) {
+      test('separate roots agree on one cumulative and late call, isolated=' + isolated + ', reverse=' + reverse + ', id=' + response, async t => {
+        const first = checkpointFixture(t, [cumulative(legacyShape)]);
+        const second = checkpointFixture(t, [cumulative(legacyShape), record(response, legacyShape)]);
+        const key = isolated ? 'imports' : 'codexRoots';
+        const sources = [];
+        for (const source of [first, second]) sources.push(...(await journalReader(t, source, isolated)())[key]);
+        const config = { [key]: reverse ? sources.reverse() : sources };
+        await checkNative(config, [11, 0, 0, 100, 0]);
+        const { fetchImpl, reported } = nativeService();
+        const refresh = () => refreshNoriUsage({ config, bounds, now, fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 1);
+        sources.reverse();
+        assert.equal((await refresh()).refresh.skipped, 1);
+        assert.equal(reported.size, 1);
+      });
+    }
+  }
+  for (const response of [undefined, 'late']) {
+    test('cross-midnight late calls cannot duplicate a prior receipt, isolated=' + isolated + ', id=' + response, async t => {
+      const before = new Date(Date.parse(bounds.end) - 1000).toISOString();
+      const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+      const nextDay = calendarDayBounds({ date: '2026-11-06' });
+      const events = [cumulative(legacyShape, before)];
+      const config = checkpointFixture(t, events);
+      const read = journalReader(t, config, isolated);
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = async period => refreshNoriUsage({ config: await read(period), bounds: period, now, fetchImpl });
+      assert.equal((await refresh(bounds)).refresh.accepted, 1);
+      events.push({ ...record(response, legacyShape), timestamp: after });
+      codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events });
+      await assert.rejects(refresh(nextDay), /Conflicting native reported/);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+      assert.equal(reported.size, 1);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const reverse of [true, false]) {
+    test('conflicting aliases across roots cannot keep a subtotal, isolated=' + isolated + ', reverse=' + reverse, async t => {
+      const step = cumulative(legacyShape);
+      const first = checkpointFixture(t, [step]);
+      const second = checkpointFixture(t, [step, record('late', { ...legacyShape, output_tokens: 99 })]);
+      const key = isolated ? 'imports' : 'codexRoots';
+      const sources = [];
+      for (const source of [first, second]) sources.push(...(await journalReader(t, source, isolated)())[key]);
+      // An incomplete protected export deliberately omits disputed rows.
+      // Its status still prevents any refresh of the independently visible copy.
+      const config = { [key]: reverse ? sources.reverse() : sources };
+      if (!isolated) return checkNative(config);
+      const { fetchImpl, requests } = nativeService();
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+}
+
+test('matching CMO evidence survives a cumulative copy in another root', async t => {
+  const model = 'gpt-6.2-sol';
+  const first = realpathSync(fixture(t)), second = realpathSync(fixture(t));
+  const db = join(first, 'editorial.sqlite');
+  codexJournal(first, 'snapshot.jsonl', { model, events: [cumulative(legacyShape)] });
+  codexJournal(second, 'late.jsonl', { model, events: [cumulative(legacyShape), record('same', legacyShape)] });
+  const config = { codexRoots: [{ root: first, id: 'first' }, { root: second, id: 'second' }],
+    providerAliases: { 'pilot-openai': 'openai' }, cmoUsage: { path: db + '.usage.sqlite', expectedUid: process.getuid() } };
+  beginUsage(db, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, { id: 'same', usage: legacyShape });
+  await checkNative(config, [11, 0, 0, 100, 0]);
+});

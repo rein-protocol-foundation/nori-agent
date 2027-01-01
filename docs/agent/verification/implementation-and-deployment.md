@@ -47,7 +47,13 @@ per-call evidence. Ten new cases failed before correction and now pass.
 Four further probes with the old collector confirmed that missing input or
 output cannot lead to a second write. Late calls with or without a response
 ID reuse an identical reported step. An ambiguous match stops the refresh.
-The wider suite passed 560 tests. Two opt-in integrations and a Linux UID test
+The ninth review found duplicate or missing charges across roots and a
+second charge for a late call across Los Angeles midnight. Ten of the first
+twelve cases failed before correction. All 17 now pass, including conflicting
+copies and matching CMO evidence. Adjacent dates in the existing query
+are checked only for known checkpoint keys. A timestamp disagreement
+prevents another write.
+The wider suite passed 577 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

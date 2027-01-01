@@ -169,7 +169,7 @@ function nativePeriod(bounds) {
   const end = new Date(bounds.end + 86_400_000).toISOString().slice(0, 10);
   return `${start}..${end}`;
 }
-export async function readNativeUsageRows({ bounds, via, magpieUrl, fetchImpl = globalThis.fetch }) {
+export async function readNativeUsageRows({ bounds, via, magpieUrl, fetchImpl = globalThis.fetch, checkpointKeys }) {
   const interval = validateBounds(bounds), rows = []; let total;
   const origin = nativeOrigin(magpieUrl);
   for (let page = 0; page < 200; page++) {
@@ -179,7 +179,11 @@ export async function readNativeUsageRows({ bounds, via, magpieUrl, fetchImpl = 
     if (!value || !Array.isArray(value.rows) || value.rows.length > 500 || value.offset !== rows.length || !Number.isSafeInteger(value.total) || value.total < 0 || value.total > MAX_ROWS || (total !== undefined && total !== value.total) || rows.length + value.rows.length > value.total) throw new Error('Native usage pagination invalid or changed');
     total = value.total;
     rows.push(...value.rows.map(row => ({ ...Object.fromEntries(rowKeys.map(key => [key, row[key]])), source: row.source, served: row.served, rejected: row.rejected, response_id: row.response_id })));
-    if (rows.length === total) return rows.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
+    // nativePeriod already includes adjacent dates. Keep a reported step
+    // across midnight only for a known checkpoint key, never for totals.
+    if (rows.length === total) return rows.filter(row =>
+      (Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end) ||
+      (via === 'reported' && checkpointKeys?.has(row.rid)));
     if (!value.rows.length) throw new Error('Native usage pagination truncated');
   }
   throw new Error('Native usage page limit exceeded');
@@ -197,7 +201,7 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     end: new Date(interval.end + SANDBOX_WINDOW).toISOString(),
   } : options.bounds;
   let matched = 0; const seen = new Set();
-  for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported' })) {
+  for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported', checkpointKeys: priorKeys })) {
     let row = owned.get(actual.rid);
     // Before stable transition IDs, the append-only ledger hashed optional
     // counters too. Only reuse an unambiguous, accounting-identical old row.
@@ -849,6 +853,69 @@ function rememberCheckpoint(priorKeys, legacy, current) {
   }
   priorKeys.get(legacy).add(current);
 }
+
+// A journal and a protected copy can expose both IDs of one step, in
+// either order. Resolve observed IDs before considering hypothetical old
+// keys. A shared possible old key alone does not join independent steps.
+function reconcileCheckpointKeys(priorKeys, identities, conflict, cmo) {
+  const links = new Map();
+  for (const [legacy, targets] of priorKeys) {
+    if (!identities.has(legacy)) continue;
+    for (const rid of targets) {
+      if (!identities.has(rid)) continue;
+      if (!links.has(legacy)) links.set(legacy, new Set());
+      if (!links.has(rid)) links.set(rid, new Set());
+      links.get(legacy).add(rid);
+      links.get(rid).add(legacy);
+    }
+  }
+  const owners = new Map();
+  if (!links.size) return owners;
+  for (const id of links.keys()) {
+    if (owners.has(id)) continue;
+    const group = new Set([id]);
+    for (const key of group) for (const neighbor of links.get(key)) group.add(neighbor);
+    const keys = [...group].sort();
+    const ends = keys.filter(key => !priorKeys.has(key));
+    // A five-counter call without a response ID can itself have exactly
+    // the old checkpoint ID. Break that reciprocal pair deterministically
+    // only if the accounting evidence also agrees.
+    const reciprocal = !ends.length && keys.length === 2 &&
+      keys.every(key => priorKeys.get(key).size === 1);
+    const owner = ends[0] ?? keys[0], current = identities.get(owner);
+    const evidence = cmo?.byRid.get(owner) ?? current.evidence;
+    let valid = (ends.length === 1 || reciprocal) && !!evidence;
+    for (const key of keys) {
+      owners.set(key, owner);
+      if (key === owner) continue;
+      const other = identities.get(key);
+      const timestamp = current.row?.t ?? current.gateway?.[0]?.row.t;
+      if (!valid || !other.evidence || other.evidence.conflict || other.row.t !== timestamp ||
+          !mergeEvidence(evidence, other.evidence)) valid = false;
+      other.disputed = true;
+      if (other.entry) { other.entry.records--; other.entry.duplicates++; }
+    }
+    if (!valid) {
+      current.disputed = true;
+      if (evidence) evidence.conflict = true;
+      const entry = keys.map(key => identities.get(key).entry).find(Boolean);
+      if (entry) conflict(entry);
+    }
+  }
+  // Preserve lookups under every prior key, including the losing side of
+  // a reciprocal pair. Never export a self-reference or a chain of aliases.
+  for (const [legacy, targets] of priorKeys) {
+    const resolved = new Set();
+    for (const target of targets) {
+      const owner = owners.get(target) ?? target;
+      if (owner !== legacy) resolved.add(owner);
+    }
+    if (resolved.size) priorKeys.set(legacy, resolved);
+    else priorKeys.delete(legacy);
+  }
+  return owners;
+}
+
 async function collectImport(source, bounds, now, accept, priorKeys) {
   const entry = sourceEntry(source, 'protected-export');
   try {
@@ -1223,31 +1290,21 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   const comparisons = [], priorKeys = new Map();
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons, priorKeys));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, priorKeys));
-  // During an upgrade, overlapping exports can describe a step under both
-  // IDs. Reconcile after all imports so file order cannot choose the winner.
-  for (const [legacy, targets] of priorKeys) {
-    const previous = identities.get(legacy);
-    if (previous?.entry?.type !== 'protected-export' || !previous.evidence) continue;
-    previous.disputed = true;
-    previous.entry.records--;
-    previous.entry.duplicates++;
-    for (const rid of targets) {
-      const current = identities.get(rid);
-      if (!current?.evidence) { conflict(previous.entry); continue; }
-      if (targets.size !== 1 || previous.evidence.conflict || previous.row.t !== current.row.t ||
-          !mergeEvidence(current.evidence, previous.evidence)) current.evidence.conflict = true;
-    }
-  }
+  const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.
-  const evidenceFor = rid => cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
+  const evidenceFor = key => {
+    const rid = owners.get(key) ?? key;
+    return cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
+  };
   for (const { turns, entry } of comparisons) {
     reconcileTurns(turns, evidenceFor);
     for (const { relevant, disputed, calls } of turns.values()) {
       if (!relevant || !disputed) continue;
       issue(entry, 'Modern and cumulative Codex evidence do not reconcile');
       entry.invalid++;
-      for (const { rid } of calls) {
+      for (const call of calls) {
+        const rid = owners.get(call.rid) ?? call.rid;
         const identity = identities.get(rid);
         if (identity) identity.disputed = true;
         const operation = cmo?.byRid.get(rid);
