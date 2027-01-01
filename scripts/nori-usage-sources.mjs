@@ -50,7 +50,28 @@ function normalizeUsage(raw, codex = false) {
   return { in: codex ? input - cacheRead - cacheWrite : input, out: output, cache_read: cacheRead,
     cache_write: cacheWrite, cache_write_1h: whole(raw.cache_write_1h ?? raw.cacheWrite1h), reasoning };
 }
+// A total without a split or a cache subset without its inclusive prompt
+// can constrain a matching CMO response but cannot stand alone.
+function nativeUsage(raw, codex = false) {
+  const input = codex ? raw.input_tokens : raw.input ?? raw.inputTokens;
+  const output = codex ? raw.output_tokens : raw.output ?? raw.outputTokens;
+  if (input == null && ((output == null && (raw.total_tokens ?? raw.totalTokens) != null) ||
+      (codex && (raw.cached_input_tokens > 0 || raw.cache_write_input_tokens > 0)))) return { fragment: true };
+  return normalizeUsage(raw, codex);
+}
 function responseIdentity(provider, responseId) { return hash(JSON.stringify(['response', provider, responseId])); }
+// Keep cross-check fields ephemeral. Never copy gateway sessions or bodies.
+export function servedModel(row) {
+  const auto = /^(?:auto|.*\/auto)$/i;
+  return auto.test(row.model ?? '') && typeof row.served === 'string' && !auto.test(row.served) ? row.served : row.model;
+}
+export function eligibleGateway(row) {
+  return !row.source && !row.rejected && !(row.provider === '' && row.status >= 400);
+}
+export function gatewayEvidence(row) {
+  const { provider, response_id: responseId, status, in: input, out, cache_read, cache_write, cache_write_1h, reasoning } = row;
+  return { provider, responseId, row: { t: row.t, provider, model: servedModel(row), status, in: input, out, cache_read, cache_write, cache_write_1h, reasoning } };
+}
 function makeRow({ timestamp, provider, model, usage, agent, identity, responseId, aliases: providerAliases, status = 200 }) {
   provider = boundedName(providerAliases[provider] ?? provider);
   model = boundedName(model || 'Unknown model');
@@ -116,7 +137,7 @@ export async function readNativeUsageRows({ bounds, via, magpieUrl, fetchImpl = 
     const value = await nativeRequest(url, fetchImpl, { headers: { accept: 'application/json' } });
     if (!value || !Array.isArray(value.rows) || value.rows.length > 500 || value.offset !== rows.length || !Number.isSafeInteger(value.total) || value.total < 0 || value.total > MAX_ROWS || (total !== undefined && total !== value.total) || rows.length + value.rows.length > value.total) throw new Error('Native usage pagination invalid or changed');
     total = value.total;
-    rows.push(...value.rows.map(row => ({ ...Object.fromEntries(rowKeys.map(key => [key, row[key]])), source: row.source, response_id: row.response_id })));
+    rows.push(...value.rows.map(row => ({ ...Object.fromEntries(rowKeys.map(key => [key, row[key]])), source: row.source, served: row.served, rejected: row.rejected, response_id: row.response_id })));
     if (rows.length === total) return rows.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
     if (!value.rows.length) throw new Error('Native usage pagination truncated');
   }
@@ -194,10 +215,14 @@ function acceptProfileMetadata(item, { source, config, agentId, entry, bounds, a
       issue(entry, 'Nonzero OpenClaw transcript artifact lacks concrete inference identity'); entry.invalid++; return;
     }
     if (gatewaySet(config, source).has(item.provider)) { entry.excludedGateway++; return; }
-    const row = makeRow({ ...item, usage: item.usage ? normalizeUsage(item.usage) : { in: 0, out: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0, reasoning: 0 }, agent: `nori:${source.id}:${agentId}`,
+    const row = makeRow({ ...item, usage: item.usage ? nativeUsage(item.usage) : { in: 0, out: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0, reasoning: 0 }, agent: `nori:${source.id}:${agentId}`,
       aliases: aliases(config, source), identity: JSON.stringify(['openclaw', item.sessionId, item.eventId ?? item.seq, item.provider]), responseId: item.responseId });
     if (!item.usage) row.unmetered = true;
-    if (accept(row, entry)) entry.records++;
+    const u = item.usage;
+    if (accept(row, entry, u && { in: u.input ?? u.inputTokens, out: u.output ?? u.outputTokens,
+      cache_read: u.cacheRead ?? u.cache_read, cache_write: u.cacheWrite ?? u.cache_write,
+      cache_write_1h: u.cache_write_1h ?? u.cacheWrite1h, total: u.totalTokens ?? u.total_tokens,
+      reasoning: u.reasoning_output_tokens ?? u.reasoning ?? u.reasoningTokens })) entry.records++;
   } catch { entry.invalid++; issue(entry, 'Invalid usage metadata'); }
 }
 async function stableFile(path, { expectedUid, privateMode = false } = {}) {
@@ -445,11 +470,15 @@ async function collectCodex(source, config, bounds, accept) {
         try {
           const ms = Date.parse(item.t); if (ms < bounds.start || ms >= bounds.end) continue;
           const raw = item.p?.usage ?? item.usage;
-          if (Object.values(raw).every(value => !value)) continue;
+          const empty = Object.values(raw).every(value => !value);
+          if (empty && !item.p?.response_id) continue;
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
-            usage: normalizeUsage(raw, true), agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
+            usage: empty ? { empty: true } : nativeUsage(raw, true), agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity: JSON.stringify(['codex', item.threadId, item.turn, item.t, raw]) });
-          if (accept(row, entry)) entry.records++;
+          if (accept(row, entry, { inclusive: raw.input_tokens, out: raw.output_tokens,
+            cache_read: raw.cached_input_tokens, cache_write: raw.cache_write_input_tokens,
+            cache_write_1h: raw.cache_write_1h ?? raw.cacheWrite1h, total: raw.total_tokens ?? raw.totalTokens,
+            reasoning: raw.reasoning_output_tokens ?? raw.reasoning })) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
     }
@@ -474,16 +503,143 @@ async function collectImport(source, bounds, now, accept) {
         const usage = normalizeUsage({ input: candidate.in, output: candidate.out, cacheRead: candidate.cache_read, cacheWrite: candidate.cache_write, cache_write_1h: candidate.cache_write_1h, reasoning: candidate.reasoning });
         const row = { ...exportedRow(candidate), ...usage, provider: boundedName(candidate.provider), model: boundedName(candidate.model), agent: boundedName(candidate.agent), priced: false, cost: 0 };
         const ms = Date.parse(row.t); if (!Number.isFinite(ms) || !Number.isSafeInteger(row.status) || row.status < 100 || row.status > 599) throw new Error('Invalid exported timestamp');
-        if (ms >= bounds.start && ms < bounds.end && accept(row, entry)) entry.records++;
+        if (ms >= bounds.start && ms < bounds.end && accept(row, entry, candidate)) entry.records++;
       } catch { entry.invalid++; issue(entry, 'Invalid exported usage row'); }
     }
   } catch { issue(entry, 'Protected source export unavailable, stale or unsafe'); }
   return entry;
 }
 
+// Validate the union of old ledger columns and sparse counters. A lower bound
+// can disprove a total, but never supplies a missing counter for pricing.
+function resolveOperation(row) {
+  const disagree = (a, b) => a != null && b != null && a !== b;
+  if (disagree(row.candidates, row.splitTotal)) return false;
+  const { output, cached, reasoning, total, uncached, writes } = row;
+  if (writes != null && row.writes1h > writes) return false;
+  const minInput = (uncached ?? 0) + (cached ?? 0) + (writes ?? row.writes1h ?? 0);
+  const exactInput = uncached != null && cached != null && writes != null ? minInput : null;
+  if (disagree(row.input, exactInput)) return false;
+  const input = row.input ?? exactInput;
+  const image = row.operation === 'gemini-image';
+  const split = image && row.splitImage != null && row.splitText != null ? row.splitImage + row.splitText : null;
+  if (disagree(split, row.candidates ?? row.splitTotal)) return false;
+  const candidates = row.candidates ?? row.splitTotal ?? split;
+  const pixels = image ? row.imageOutput ?? row.splitImage : null;
+  if (image && disagree(row.imageOutput, row.splitImage)) return false;
+  // A visible part needs room in the candidate budget, including in old
+  // ledgers that record output but lack an independent candidate count.
+  const hasImage = image && (row.hasImage || row.imageOnly);
+  const hasText = image && row.hasText;
+  const minImage = Math.max(row.minImage ?? 0, hasImage ? 1 : 0);
+  const minText = Math.max(row.minText ?? 0, hasText ? 1 : 0);
+  if ((pixels != null && pixels < minImage) || (row.splitText != null && row.splitText < minText) ||
+      (row.imageOnly && (minText || row.splitText))) return false;
+  const minCandidates = Math.max(row.minSplit ?? 0, (pixels ?? minImage) + (row.splitText ?? minText));
+  const minOutput = (candidates ?? minCandidates) + (reasoning ?? 0);
+  if ((candidates != null && minCandidates > candidates) || (input != null && input < minInput) ||
+      (output != null && output < minOutput)) return false;
+  if (candidates != null && reasoning != null && disagree(output, minOutput)) return false;
+  if (total != null && (input ?? minInput) + (output ?? minOutput) > total) return false;
+
+  // Apply the native Google defaults only after all fragments have joined.
+  // A larger explicit total can still indicate missing thought counters.
+  const knownOutput = output ?? (candidates != null && (reasoning != null ||
+    (row.candidates != null && input != null && (total == null || input + minOutput === total))) ? minOutput : null);
+  if (input != null && knownOutput != null) {
+    const sum = input + knownOutput;
+    if (!Number.isSafeInteger(sum) || disagree(sum, total)) return false;
+    row.input = input;
+    row.total = sum;
+    row.output = knownOutput;
+    if (uncached != null) {
+      // A complete prompt and two components determine the third exactly.
+      const rest = input - minInput;
+      if (cached == null && writes == null && rest > 0) row.unsplit = true;
+      else {
+        row.cached ??= rest;
+        row.writes ??= rest + (row.writes1h ?? 0);
+      }
+    } else if (writes == null && row.writes1h > 0) {
+      // One-hour writes alone do not establish all cache writes.
+      if (input === minInput) row.writes = row.writes1h;
+      else row.unsplit = true;
+    } else if (image) row.cached ??= 0;
+  }
+  if (image) {
+    const size = candidates ?? (knownOutput != null && reasoning != null ? knownOutput - reasoning : null);
+    if (pixels != null && row.splitText != null && disagree(pixels + row.splitText, size)) return false;
+    if (row.imageOnly && disagree(pixels, size)) return false;
+    // Explicit but incomplete provider details prevent an image-only fallback.
+    // A separate complete breakdown can still establish an exact price.
+    if (split != null) row.imageOutput = row.splitImage;
+    else if (row.imageOnly && row.minSplit == null) row.imageOutput ??= size;
+  }
+  return true;
+}
+
+const operationFields = ['operation', 'provider', 'model', 'status', 'input', 'output', 'cached', 'writes', 'uncached', 'writes1h',
+  'reasoning', 'total', 'candidates', 'splitTotal', 'splitImage', 'splitText', 'imageOnly', 'hasImage', 'hasText', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
+
+function mergeEvidence(first, next) {
+  for (const key of ['minSplit', 'minImage', 'minText']) {
+    if (next[key] != null) first[key] = Math.max(first[key] ?? 0, next[key]);
+  }
+  for (const key of operationFields) {
+    if (next[key] == null) continue;
+    if (first[key] != null && first[key] !== next[key]) return false;
+    first[key] = next[key];
+  }
+  return true;
+}
+
+// Image and CLI evidence stays local. Resolve every matching response
+// before pricing either a turn or its image tool, including sparse evidence.
+function groupOperations(records, entry) {
+  const groups = new Map();
+  for (const row of records) {
+    if (row.operation === 'gemini-image' || row.operation.startsWith('codex-')) {
+      groups.set(row.responseHash ?? row.attempt, null);
+    }
+  }
+  for (const row of records) {
+    const key = row.responseHash ?? row.attempt;
+    if (!groups.has(key)) continue;
+    // The original ledger exposes derived totals for compatibility. New
+    // observations also retain which counters the provider actually supplied.
+    if (row.rawAttempt) Object.assign(row, { input: row.promptTokens, output: row.outputTokens,
+      cached: row.cacheRead, reasoning: row.thoughts, total: row.totalTokens });
+    const first = groups.get(key);
+    if (!first) groups.set(key, row);
+    else if (row.conflict || !mergeEvidence(first, row)) first.conflict = true;
+    else entry.duplicates++;
+  }
+  const byRid = new Map();
+  for (const row of groups.values()) {
+    if (row.responseHash) byRid.set('nori-usage:' + row.responseHash, row);
+  }
+  return { byRid, records: records.filter(row => {
+    const group = groups.get(row.responseHash ?? row.attempt);
+    return !group || group === row;
+  }) };
+}
+
+// Register every matching source before deciding which one owns the receipt
+// row. Keep missing counters distinct from explicit zero until resolution.
+function observeNative(operation, row, raw) {
+  const model = row.provider === 'google' ? row.model?.replace(/^models\//, '') : row.model;
+  const evidence = { provider: row.provider, model, status: row.status,
+    input: raw.inclusive, uncached: raw.in, output: raw.out, cached: raw.cache_read, writes: raw.cache_write,
+    writes1h: raw.cache_write_1h, reasoning: raw.reasoning, total: raw.total };
+  for (const key of ['input', 'uncached', 'output', 'cached', 'writes', 'writes1h', 'reasoning', 'total']) {
+    if (evidence[key] != null) whole(evidence[key]);
+  }
+  if (!mergeEvidence(operation, evidence)) operation.conflict = true;
+}
+
 // A private, metadata-only sidecar. Never scan editorial history or infer usage
 // from drafts. The isolated ACP exporter runs this file standalone over stdin.
-async function collectCmo(source, bounds, { accept, identities, gatewayIds, partialRequests, operations, dispatches }) {
+async function readCmo(source, bounds) {
   const entry = sourceEntry({ id: 'cmo-direct' }, 'cmo-direct');
   entry.gaps = [];
   const routes = {
@@ -503,32 +659,72 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
     const first = db.prepare('SELECT MIN(started) AS t FROM direct_usage').get().t;
     entry.partialDay = first === null || first > bounds.start;
     const details = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_details'").get();
+    const counters = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_counters'").get();
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
       ${details ? ',writes,imageModel,imageInput,imagePixels,imageOutput' : ''}
-      FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''} WHERE started >= ? AND started < ?
+      ${counters ? ',operation_counters.attempt AS rawAttempt,candidates,promptTokens,thoughts,cacheRead,outputTokens,totalTokens,splitTotal,imageOnly,hasImage,hasText,writes1h,splitImage,splitText,minSplit,minImage,minText,conflict' : ''}
+      FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''}
+      ${counters ? 'LEFT JOIN operation_counters USING(attempt)' : ''}
+      WHERE started >= ? AND started < ?
       AND (started >= ? OR (operation='sandbox' AND responseHash IS NOT NULL))
       ORDER BY started LIMIT ?`).all(bounds.start - SANDBOX_WINDOW, bounds.end, bounds.start, MAX_ROWS + 1);
     if (records.length > MAX_ROWS) throw Error();
-    // Prefer complete evidence to an earlier fragment of the same response.
-    const pending = new Map(), observed = new Set();
-    for (const item of records) {
-      const { attempt, started, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } = item;
+    for (const { attempt, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } of records) {
       const route = routes[model];
       if (!Array.isArray(route) || route[0] !== provider || !route.slice(1).includes(operation) ||
           !/^[a-f0-9-]{36}$/.test(attempt) || (responseHash !== null && !/^[a-f0-9]{64}$/.test(responseHash)) ||
           (status !== null && (status < 100 || status > 599)) ||
           [input, output, cached, reasoning, total].some(n => n !== null && (!Number.isSafeInteger(n) || n < 0)) ||
           (input !== null && (output === null || input + output !== total || cached > input || reasoning > output))) throw Error();
+    }
+    return { entry, ...groupOperations(records, entry) };
+  } catch {
+    issue(entry, 'Private CMO usage unavailable or invalid');
+    return { entry, records: [], byRid: new Map() };
+  } finally { db?.close(); }
+}
+
+function collectCmo({ entry, records }, bounds, { accept, conflict, identities, gatewayIds, partialRequests, operations, dispatches, receiptImages }) {
+  try {
+    const pending = new Map();
+    for (const item of records) {
+      const identity = identities.get('nori-usage:' + item.responseHash);
+      const local = item.operation.startsWith('codex-') || item.operation === 'gemini-image';
+      // A group may start with a review or sandbox row sharing an image ID.
+      // Reject the entire disputed group before selecting its accounting path.
+      if (item.conflict || (local && !resolveOperation(item))) {
+        if (identity) identity.disputed = true;
+        conflict(entry);
+        continue;
+      }
+      if (local) {
+        if (identity && (item.unsplit || item.input == null || item.output == null || item.cached == null)) {
+          // A sparse native row must not turn absent splits into priced zeros.
+          identity.incomplete = true;
+        } else if (identity?.row) {
+          const native = identity.row;
+          native.reasoning = item.reasoning ?? native.reasoning;
+          native.cache_read = item.cached ?? native.cache_read;
+          native.cache_write = item.writes ?? native.cache_write;
+          native.in = item.uncached ?? item.input - native.cache_read - native.cache_write;
+          native.cache_write_1h = item.writes1h ?? native.cache_write_1h;
+          native.out = item.output ?? native.out;
+        }
+      }
+      const { attempt, started, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } = item;
       const rid = 'nori-usage:' + (responseHash ?? hash('cmo:' + attempt));
       if (started < bounds.start && !identities.has(rid)) continue;
-      if (gatewayIds.has(rid)) { entry.excludedGateway++; continue; }
+      if (gatewayIds.has(rid)) {
+        entry.excludedGateway++;
+        if (!identities.has(rid) || !local) continue;
+      }
       if (operation === 'sandbox' && responseHash && !dispatches.has(rid)) dispatches.set(rid, started);
 
       const cli = operation.startsWith('codex-');
       const image = operation === 'gemini-image';
       const writes = whole(item.writes ?? 0);
-      if (input === null || cached === null || (!cli && status === null)) {
-        if (started >= bounds.start && !observed.has(rid)) pending.set(rid, item);
+      if (item.unsplit || input === null || output === null || cached === null || (!cli && status === null)) {
+        if (started >= bounds.start) pending.set(rid, item);
         continue;
       }
       const usage = normalizeUsage({ input_tokens: input, output_tokens: output, cache_write_input_tokens: writes,
@@ -536,14 +732,16 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       // Keep non-HTTP turns and modality metadata local to the receipt. They
       // must not become invented requests or lose their rate split in Magpie.
       if (cli || image) {
-        if (identities.has(rid) || observed.has(rid)) { entry.duplicates++; continue; }
-        observed.add(rid);
-        pending.delete(rid);
         const base = { provider, t: new Date(started).toISOString(), agent: 'nori:cmo:' + operation,
           status: status ?? 0, cost: 0, priced: false };
         const imageOutput = item.imageOutput == null ? null : whole(item.imageOutput);
-        operations.push({ ...base, ...usage, model, ...(image && { imageOutput }) });
-        entry.records++;
+        if (identities.has(rid)) {
+          if (!gatewayIds.has(rid)) entry.duplicates++;
+          if (image) receiptImages?.set(rid, imageOutput);
+        } else {
+          operations.push({ ...base, ...usage, model, ...(image && { imageOutput }) });
+          entry.records++;
+        }
         if (operation === 'codex-image' && item.imageModel) {
           if (!/^gpt-image-2\.[56]-(sunburst|flare)$/.test(item.imageModel) ||
               imageOutput === null || whole(item.imagePixels) > whole(item.imageInput)) throw Error();
@@ -561,7 +759,8 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       if (accept({ ...row, rid }, entry)) entry.records++;
     }
     for (const [rid, { operation, provider, model, started, total, status, input, output }] of pending) {
-      if (identities.has(rid)) continue;
+      if (identities.has(rid) && !identities.get(rid).incomplete &&
+          !['gemini-image-split', 'codex-image-tool'].includes(operation)) continue;
       // A received HTTP response proves one attempt, even if cache or token
       // counters are absent. Keep those attempts out of native pricing.
       const http = status !== null && !operation.startsWith('codex-');
@@ -579,43 +778,68 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       else gap.knownTokens = whole((gap.knownTokens ?? 0) + total);
     }
   } catch { issue(entry, 'Private CMO usage unavailable or invalid'); }
-  finally { db?.close(); }
   return entry;
 }
 
 /** Collect sanitized inference rows; identity hashes stay local and never become report dimensions. */
-export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds = [], readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
+export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Explicit Nori usage source configuration required');
   for (const key of ['profiles', 'codexRoots', 'imports']) if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].length > 32)) throw new Error('Invalid usage source configuration');
   const rows = [], sources = [], identities = new Map(), unmetered = new Map(), seenFiles = new Set();
+  const cmo = config.cmoUsage ? await readCmo(config.cmoUsage, interval) : null;
   const gatewayIds = new Set();
-  for (const entry of gatewayResponseIds) gatewayIds.add(`nori-usage:${responseIdentity(entry.provider, entry.responseId)}`);
+  for (const entry of gatewayResponseIds) {
+    const rid = 'nori-usage:' + responseIdentity(entry.provider, entry.responseId);
+    const operation = cmo?.byRid.get(rid);
+    if (operation && entry.row) {
+      const time = Date.parse(entry.row.t);
+      if (time < interval.start || time >= interval.end) continue;
+      observeNative(operation, entry.row, entry.row);
+      if (!identities.has(rid)) identities.set(rid, { gateway: [] });
+      identities.get(rid).gateway.push(entry);
+    }
+    gatewayIds.add(rid);
+  }
   let conflicts = 0;
-  const accept = (row, entry) => {
+  function conflict(entry) { conflicts++; issue(entry, 'Conflicting stable usage identity'); }
+  const accept = (row, entry, raw = row) => {
     if (row.unmetered) {
       if (!unmetered.has(row.rid)) unmetered.set(row.rid, new Set());
       unmetered.get(row.rid).add(entry); return false;
     }
     if (rows.length >= MAX_ROWS) throw new Error('Supplemental row limit exceeded');
+    const operation = cmo?.byRid.get(row.rid);
+    if (operation) observeNative(operation, row, raw);
+    if (row.empty) return false;
+    if (row.fragment) {
+      if (!operation) throw new Error('Missing usage counters');
+      entry.duplicates++;
+      return false;
+    }
     if (gatewayIds.has(row.rid)) { entry.excludedGateway++; return false; }
     const previous = identities.get(row.rid);
+    if (operation && previous) {
+      if (Date.parse(row.t) < Date.parse(previous.row.t)) previous.row.t = row.t;
+      entry.duplicates++;
+      return false;
+    }
     const fingerprint = JSON.stringify([row.provider, row.model, row.in, row.out, row.cache_read, row.cache_write, row.cache_write_1h, row.reasoning, row.status]);
     if (previous) {
       // The host records dispatch time. An ACP export can timestamp the same
       // provider response at completion. Resolve the day after joining both.
       if (previous.fingerprint !== fingerprint || (entry.type !== 'cmo-direct' && previous.t !== row.t)) {
-        conflicts++; issue(entry, 'Conflicting stable usage identity');
+        conflict(entry);
       } else entry.duplicates++;
       return false;
     }
-    identities.set(row.rid, { t: row.t, fingerprint }); rows.push(row); return true;
+    identities.set(row.rid, { t: row.t, fingerprint, row }); rows.push(row); return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
   const partialRequests = [], operations = [], dispatches = new Map();
-  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, { accept, identities, gatewayIds, partialRequests, operations, dispatches }));
+  if (cmo) sources.push(collectCmo(cmo, interval, { accept, conflict, identities, gatewayIds, partialRequests, operations, dispatches, receiptImages }));
   // An adjacent day's ACP file need not be available. Reconcile its current
   // rows against the host's bounded lookback before assigning a reporting day.
   for (const row of rows) {
@@ -629,16 +853,30 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   const readable = sources.length > 0 && sources.every(entry => entry.status === 'complete') && conflicts === 0;
   if (requireNativePrices && !readable) throw Object.assign(new Error('Incomplete owned usage coverage; refresh refused'),
     { safeSummary: coverageSummary({ sources }) });
+  for (const [rid, identity] of identities) {
+    if (!identity.gateway) continue;
+    const operation = cmo.byRid.get(rid);
+    identity.gateway.sort((a, b) => Date.parse(a.row.t) - Date.parse(b.row.t));
+    for (const [i, gateway] of identity.gateway.entries()) {
+      if (identity.disputed || identity.incomplete || i > 0) gateway.excluded = true;
+      else gateway.details = { imageOutput: receiptImages?.get(rid), reasoning: operation.reasoning,
+        cacheRead: operation.cached, cacheWrite: operation.writes };
+    }
+  }
+  const undisputed = rows.filter(row => {
+    const identity = identities.get(row.rid);
+    return !identity.disputed && !identity.incomplete;
+  });
   let pricing = 'not-refreshed', native;
   if (requireNativePrices || readNativePrices) {
-    try { native = await applyNativeReported(rows, { bounds, magpieUrl, fetchImpl }, dispatches); pricing = 'native-reported'; }
+    try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches); pricing = 'native-reported'; }
     catch (error) {
       // Conflicting identities must fail rather than silently displaying one payload.
       if (requireNativePrices || /^(?:Conflicting|Duplicate) native reported usage identity$/.test(error.message)) throw error;
       pricing = 'unavailable';
     }
   }
-  const selected = rows.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
+  const selected = undisputed.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
   native ??= { matched: 0, pending: selected.length };
   const complete = readable && !sources.some(entry => entry.partialDay || entry.gaps?.length);
   return { rows: selected.map(exportedRow), ...(operations.length && { operations }), ...(partialRequests.length && { partialRequests }), coverage: { complete, readable,
@@ -656,7 +894,7 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
  */
 export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = globalThis.fetch, now = new Date() }) {
   const gateway = await readNativeUsageRows({ bounds, magpieUrl, fetchImpl, via: 'through' });
-  const gatewayResponseIds = gateway.filter(row => row.response_id && !row.source).map(row => ({ provider: row.provider, responseId: row.response_id }));
+  const gatewayResponseIds = gateway.filter(row => row.response_id && eligibleGateway(row)).map(gatewayEvidence);
   // Resolve immutable ledger timestamps and reject conflicts before any POST.
   const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, requireNativePrices: true, now });
   const origin = nativeOrigin(magpieUrl);

@@ -1,5 +1,56 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Image usage conflicts](acceptance-evidence.md#image-usage-conflicts).
+Node 24.16.0, Bash or zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+Independent review found that merged image and reasoning counts could exceed
+output and empty HTTP metadata could mask SDK usage. Both orders of the
+conflict and the SDK fallback failed before the correction.
+A second review exposed missing SDK identity and counter reconciliation and
+a text versus reasoning conflict. Seven additional cases failed before the fix.
+The third review found lost standalone modality and output counters and
+incomplete validation against legacy totals. Six cases reproduced these
+failures. The collector checks lower bounds without pricing from them.
+The fourth review found a lost image-only constraint and a missing thought
+subtotal. Four order-sensitive tests failed before the collector started
+using the same reconciled evidence for validation and display.
+Review five reproduced six failures around sparse and complete imported
+conflicts and premature defaults. Matching gateway, CLI and imported image
+cases also check the price split and independent tool count.
+Review six found that a gateway match could mask a second source.
+Eight tests reproduced multi-source, repeated gateway, missing counter and
+served model failures. An ambiguous cache split stays unpriced.
+Review seven reproduced six failures involving mixed text and image output,
+rejected gateway attempts, one-hour cache writes and missing native reasoning.
+A partial cache write count alone still leaves an explicit gap.
+Review eight exposed mixed output that could not fit the reported image split
+and missed native totals. Ten tests reproduced failures, including total-only
+records and an SDK image without transport diagnostics. Three compatible
+cases still count once. Only the presence of a visible image is retained.
+Review nine found that a review row preceding an image could conceal their
+shared identity conflict. Two orders failed before the fix. All three orders
+now reject refresh before any write. Two more tests cover a pre-existing
+Codex cache subset without input, which can corroborate or contradict a
+matching operation but remains incomplete on its own.
+Review ten found that an incomplete image count could hide a known text
+count. Thirteen tests failed before the fix. Preserve each exact modality
+and check partial sums as lower bounds. Incomplete details cannot trigger
+image-only pricing. Five further cases cover compatible repeats, complementary
+counts and lower bounds.
+380 passed. Two opt-in native integrations and one Linux UID case skipped.
+The restored tree needed local dependency links. A space in the Node executable
+path broke the synthetic CLI shebang. Rerunning with the same version at a
+space-free path passed. Scaffold and whitespace checks passed. Native plugin
+loading stays in CI. No deployment or live calls. See the PR for independent
+review and CI. Revert observer, caller and collector together if needed.
+Keep existing evidence and sent receipts. Live image and retry acceptance remains open.
+
 Refs #193 · SA2-TASK · 2027-01-01 PST · Codex · [Linked issue attachment changes](acceptance-evidence.md#linked-issue-attachment-changes).
 Node 26.13.1, Bash or zsh.
 

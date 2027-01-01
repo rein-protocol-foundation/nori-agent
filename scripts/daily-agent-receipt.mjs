@@ -6,7 +6,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { apiCost, priceVersion } from './receipt-api-prices.mjs';
-import { collectNoriUsageSources } from './nori-usage-sources.mjs';
+import { collectNoriUsageSources, gatewayEvidence, servedModel, eligibleGateway } from './nori-usage-sources.mjs';
 import { receiptIcon, providerIconName, modelIconName } from './daily-agent-receipt-icons.mjs';
 
 const DAY = 86_400_000;
@@ -71,7 +71,7 @@ function safeRow(row) {
       (row.err !== undefined && typeof row.err !== 'string')) throw new Error('Malformed Magpie pricing or status');
   if ((row.source !== undefined && !['', 'log', 'reported'].includes(row.source)) ||
       (row.rejected !== undefined && typeof row.rejected !== 'boolean')) throw new Error('Malformed Magpie source');
-  const model = label(/^(?:auto|.*\/auto)$/i.test(row.model ?? '') && typeof row.served === 'string' && !/^(?:auto|.*\/auto)$/i.test(row.served) ? row.served : row.model, 'Unknown model');
+  const model = label(servedModel(row), 'Unknown model');
   // Reporting policy: failed, explicitly zero-usage attempts for an identified
   // model count as $0 even when the native ledger did not invoke its pricer.
   // Keep unresolved models, missing counters and nonzero usage unpriced.
@@ -83,7 +83,7 @@ function safeRow(row) {
     model, input, output, cacheRead, cacheWrite, reasoning, zeroUsageFailure,
     cacheMissing: row.cache_read === undefined || row.cache_write === undefined,
     error: status >= 400 || Boolean(row.err), priced: row.priced || zeroUsageFailure, cost: row.cost,
-    gateway: !row.source && !row.rejected && !(row.provider === '' && status >= 400) };
+    gateway: eligibleGateway(row) };
 }
 function emptyTotals() {
   return { requests: 0, errors: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
@@ -205,8 +205,10 @@ async function collectMagpieUsageAttempt({ date, timeZone = DEFAULT_TIMEZONE, no
     total = page.total;
     if (total > maxRows || rows.length + page.rows.length > total) throw new Error('Magpie usage exceeds row bound or total');
     // Detect repeated pages using ephemeral identities; never export these fields.
-    for (const row of page.rows) {
-      if (row && typeof row.response_id === 'string' && row.response_id && !row.source) gatewayResponseIds.push({ provider: row.provider, responseId: row.response_id });
+    for (const [index, row] of page.rows.entries()) {
+      if (row && typeof row.response_id === 'string' && row.response_id && eligibleGateway(row)) {
+        gatewayResponseIds.push({ ...gatewayEvidence(row), index: rows.length + index });
+      }
       if (row && typeof row.rid === 'string' && row.rid) {
         const identity = JSON.stringify([row.rid, row.t, row.provider, row.model, row.status, row.tries, row.handed_on]);
         if (identities.has(identity)) throw new Error('Magpie usage pagination contains duplicate attempts');
@@ -218,7 +220,10 @@ async function collectMagpieUsageAttempt({ date, timeZone = DEFAULT_TIMEZONE, no
     if (rows.length === total) {
       if (!sourcesConfig) return summarizeSafe(rows, bounds);
       const config = typeof sourcesConfig === 'string' ? JSON.parse(await readFile(resolve(sourcesConfig), 'utf8')) : sourcesConfig;
-      const supplemental = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, now });
+      // Imported rows retain the native wire schema. Only receipt pricing
+      // needs a matching CMO image split.
+      const receiptImages = new Map();
+      const supplemental = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, receiptImages, now });
       const partial = (supplemental.partialRequests ?? []).map(row => ({
         ...row, time: row.started, agent: 'nori:cmo:direct', gateway: true, partial: true,
         cacheMissing: true, priced: false, error: row.status >= 400,
@@ -230,7 +235,19 @@ async function collectMagpieUsageAttempt({ date, timeZone = DEFAULT_TIMEZONE, no
         const cost = row.zeroUsageFailure ? 0 : apiCost(row, aliases);
         return { ...row, cost: cost ?? 0, priced: cost !== null };
       }
-      const direct = [...supplemental.rows.map(safeRow), ...partial, ...operations];
+      const direct = [...supplemental.rows.map(row => ({ ...safeRow(row), imageOutput: receiptImages.get(row.rid) })),
+        ...partial, ...operations];
+      for (const { index, excluded, details } of gatewayResponseIds) {
+        if (excluded) rows[index].gateway = false;
+        else if (details) {
+          const row = rows[index];
+          row.imageOutput = details.imageOutput;
+          row.reasoning = details.reasoning ?? row.reasoning;
+          row.cacheRead = details.cacheRead ?? row.cacheRead;
+          row.cacheWrite = details.cacheWrite ?? row.cacheWrite;
+          row.cacheMissing = details.cacheRead == null || details.cacheWrite == null;
+        }
+      }
       const priced = rows.map(row => price(row, config.providerAliases ?? {})).concat(direct.map(row => price(row)));
       const summary = summarizeSafe(priced, bounds);
       summary.priceVersion = priceVersion;

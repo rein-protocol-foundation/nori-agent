@@ -1,3 +1,4 @@
+import { beginUsage } from '../plugins/rein-cmo/direct-usage.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -516,3 +517,80 @@ test('gateway rate aliases preserve provider and model labels, including served 
   assert.equal(unknown.totals.unpricedRequests, 1);
   assert.equal(unknown.totals.knownCostUsd, 0.01225);
 });
+
+for (const journal of [false, true]) {
+  test('missing native reasoning accepts explicit CMO evidence, journal=' + journal, async t => {
+    const root = realpathSync(fixture(t)), dbPath = join(root, 'editorial.sqlite');
+    const config = { cmoUsage: { path: dbPath + '.usage.sqlite', expectedUid: process.getuid() } };
+    const model = 'gpt-6.2-sol';
+    const usage = { input_tokens: 11, cached_input_tokens: 0, output_tokens: 100 };
+    if (journal) {
+      codexJournal(root, 'one.jsonl', { model, events: [record('same', usage)] });
+      config.codexRoots = [{ id: 'owned', root, originators: ['acpx'], providerAliases: { 'pilot-openai': 'openai' } }];
+    } else {
+      profile(root, { main: [event('turn', 'openai', { responseId: 'same', model, usage: {
+        input: 11, output: 100, cacheRead: 0, cacheWrite: 0 } })] });
+      config.profiles = [{ id: 'main', root }];
+    }
+    beginUsage(dbPath, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, {
+      id: 'same', usage: { ...usage, reasoning_output_tokens: 10 } });
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.identityConflicts, 0);
+    assert.deepEqual(result.rows.map(row => row.reasoning), [10]);
+    assert.equal(result.operations, undefined);
+  });
+}
+
+for (const journal of [true, false]) {
+  for (const [input, total] of [[11, 111], [11, 112], [undefined, 111], [undefined, 112]]) {
+    test(`native total cross-checks the CMO turn without output, journal=${journal}, input=${input}, total=${total}`, async t => {
+      const root = realpathSync(fixture(t)), dbPath = join(root, 'editorial.sqlite');
+      const config = { cmoUsage: { path: dbPath + '.usage.sqlite', expectedUid: process.getuid() } };
+      const model = 'gpt-6.2-sol';
+      if (journal) {
+        codexJournal(root, 'one.jsonl', { model, events: [record('same', { input_tokens: input, total_tokens: total })] });
+        config.codexRoots = [{ id: 'owned', root, originators: ['acpx'], providerAliases: { 'pilot-openai': 'openai' } }];
+      } else {
+        profile(root, { main: [event('turn', 'openai', { responseId: 'same', model, usage: { input, totalTokens: total } })] });
+        config.profiles = [{ id: 'main', root }];
+      }
+      beginUsage(dbPath, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, {
+        id: 'same', usage: { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0 } });
+      const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+      if (total === 111) {
+        assert.equal(result.coverage.complete, true);
+        assert.deepEqual([...result.rows, ...(result.operations ?? [])].map(row => row.out), [100]);
+      } else {
+        assert.equal(result.coverage.identityConflicts, 1);
+        assert.equal(result.coverage.complete, false);
+        assert.deepEqual(result.rows, []);
+        const { fetchImpl, requests } = nativeService();
+        await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+        assert.ok(requests.every(r => r.method !== 'POST'));
+      }
+    });
+  }
+}
+
+for (const total_tokens of [111, 112]) {
+  test('a Codex cache subset without input constrains a matched CMO response, total=' + total_tokens, async t => {
+    const root = realpathSync(fixture(t)), dbPath = join(root, 'editorial.sqlite');
+    const model = 'gpt-6.2-sol';
+    const config = {
+      cmoUsage: { path: dbPath + '.usage.sqlite', expectedUid: process.getuid() },
+      codexRoots: [{ id: 'owned', root, originators: ['acpx'], providerAliases: { 'pilot-openai': 'openai' } }],
+    };
+    const usage = { cached_input_tokens: 4, output_tokens: 100, total_tokens };
+    codexJournal(root, 'one.jsonl', { model, events: [record('same', usage)] });
+    beginUsage(dbPath, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, {
+      id: 'same', usage: { input_tokens: 11, output_tokens: 100, cached_input_tokens: 4 } });
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, total_tokens === 111);
+    assert.equal(result.coverage.identityConflicts, Number(total_tokens !== 111));
+    assert.deepEqual(result.rows, []);
+    assert.deepEqual((result.operations ?? []).map(r => [r.in, r.cache_read, r.out]), total_tokens === 111 ? [[7, 4, 100]] : []);
+    const standalone = await collectNoriUsageSources({ config: { codexRoots: config.codexRoots }, bounds, now, readNativePrices: false });
+    assert.equal(standalone.coverage.complete, false);
+    assert.deepEqual(standalone.rows, []);
+  });
+}
