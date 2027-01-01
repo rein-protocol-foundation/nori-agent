@@ -57,7 +57,12 @@ The tenth review found inconsistent reset origins and missed joins when
 separate roots or adjacent dates exposed different evidence. Eighteen of
 20 cases failed initially. Both tests for an ambiguous pair of steps also
 failed before correction. All 23 pass, including the metadata boundary test.
-The wider suite passed 600 tests. Two opt-in integrations and a Linux UID test
+The eleventh review found that a step could supply absent primary counters
+across roots, missing reasoning became zero and adjacent old keys were lost.
+Ten new probes failed before correction. All 14 pass, including explicit
+zeros and a valid call the next day. Four additional cross-midnight probes
+with the baseline collector confirmed no second write.
+The wider suite passed 614 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

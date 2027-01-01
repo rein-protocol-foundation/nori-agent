@@ -446,10 +446,10 @@ function subtractCounters(current, previous) {
   // Optional subsets can disappear between snapshots. Only the primary
   // counters can establish a reset. A falling cache subset cannot be priced.
   if (resetsCounters(current, previous)) {
-    return { ...current, reasoning_output_tokens: current.reasoning_output_tokens ?? 0 };
+    return { ...current };
   }
   const delta = Object.fromEntries(codexKeys.map(key => [key, (current[key] ?? 0) - (previous[key] ?? 0)]));
-  if (current.reasoning_output_tokens == null || previous.reasoning_output_tokens == null) delta.reasoning_output_tokens = 0;
+  if (current.reasoning_output_tokens == null || previous.reasoning_output_tokens == null) delta.reasoning_output_tokens = undefined;
   if (codexKeys.some(key => delta[key] < 0) || delta.cached_input_tokens + delta.cache_write_input_tokens > delta.input_tokens ||
       delta.reasoning_output_tokens > delta.output_tokens) return null;
   return delta;
@@ -809,7 +809,10 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
               if (id != null && !validIdentity(id)) continue;
               rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
                 : responseIdentity(map[item.provider] ?? item.provider, id);
-            } else if (item.usage && Object.values(item.usage).some(Boolean)) rid = hash(checkpointIdentity(item));
+            } else if (item.usage && Object.values(item.usage).some(Boolean)) {
+              rid = hash(checkpointIdentity(item));
+              for (const alias of checkpointAliases(item)) rememberTurn(turnKeys, item, alias, 'prior');
+            }
             if (rid) rememberTurn(turnKeys, item, 'nori-usage:' + rid);
             continue;
           }
@@ -873,22 +876,28 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 
 // Matching turns may be split between isolated roots. Link opposite
 // representations only. Distinct per-call IDs never join on a turn alone.
-function rememberTurn(keys, item, rid) {
+function rememberTurn(keys, item, rid, kind = item.p ? 'call' : 'step') {
   const key = hash(JSON.stringify(['codex-turn', item.threadId, item.turn]));
-  keys.push([key, item.p ? 'call' : 'step', rid]);
+  keys.push([key, kind, rid]);
 }
 
 function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
   const turns = new Map();
   for (const [key, kind, rid] of keys) {
-    if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set() });
+    if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set() });
     turns.get(key)[kind].add(rid);
   }
-  for (const { call, step } of turns.values()) {
-    if (!call.size || !step.size) continue;
+  for (const { call, step, prior, incomplete } of turns.values()) {
+    if ((!call.size || !step.size) && !incomplete.size) continue;
     const calls = [...call].filter(id => identities.has(id));
     const steps = [...step].filter(id => identities.has(id));
-    if (calls.length && steps.length && (calls.length > 1 || steps.length > 1)) {
+    // A cumulative total may check a complete response but cannot supply a
+    // missing side of one. Only fragments joined on the call's own ID can.
+    const incompleteCall = calls.some(id => {
+      const evidence = cmo?.byRid.get(id) ?? identities.get(id).evidence;
+      return !evidence || resolveNative(evidence, {});
+    });
+    if (incomplete.size || (calls.length && steps.length && (incompleteCall || calls.length > 1 || steps.length > 1))) {
       // Equal counts are not enough to collapse several distinct charges.
       for (const id of [...calls, ...steps]) {
         const identity = identities.get(id);
@@ -902,7 +911,7 @@ function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
     // Two candidates suffice to mark a neighboring key as ambiguous.
     calls.length = Math.min(calls.length, 2);
     steps.length = Math.min(steps.length, 2);
-    for (const id of step) for (const target of calls) rememberCheckpoint(priorKeys, id, target);
+    for (const id of [...step, ...prior]) for (const target of calls) rememberCheckpoint(priorKeys, id, target);
     for (const id of call) {
       if (!identities.has(id)) for (const target of steps) rememberCheckpoint(priorKeys, id, target);
     }
@@ -985,16 +994,19 @@ async function collectImport(source, bounds, now, accept, priorKeys, turnKeys) {
     const turns = value.turnKeys === undefined ? [] : value.turnKeys;
     if (!Array.isArray(turns) || turns.length > MAX_ROWS || !turns.every(pair =>
       Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && /^[a-f0-9]{64}$/.test(pair[0]) &&
-      ['call', 'step'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
+      ['call', 'step', 'prior', 'incomplete'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
       throw new Error('Invalid turn inventory');
     }
-    for (const pair of turns) turnKeys.push(pair);
     const pairs = value.checkpointKeys === undefined ? [] : value.checkpointKeys;
     if (!Array.isArray(pairs) || pairs.length > MAX_ROWS * 2) throw new Error('Invalid checkpoint inventory');
     const current = new Set();
     for (const candidate of value.rows) {
       const ms = Date.parse(candidate?.t);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
+    }
+    for (const [turn, kind, rid] of turns) {
+      const missing = !value.coverage?.complete && kind === 'call' && !current.has(rid);
+      turnKeys.push([turn, missing ? 'incomplete' : kind, rid]);
     }
     for (const pair of pairs) {
       if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
@@ -1430,6 +1442,11 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   }
   const selected = undisputed.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
   if (checkpointKeys) {
+    // The protected reader can distinguish an omitted optional counter
+    // from a provider-confirmed zero. Native receipt rows keep their shape.
+    for (const row of selected) {
+      if (identities.get(row.rid)?.evidence?.reasoning == null && !cmo?.byRid.has(row.rid)) delete row.reasoning;
+    }
     const ids = new Set(selected.map(row => row.rid));
     for (const [legacy, targets] of priorKeys) {
       for (const rid of targets) if (ids.has(rid)) checkpointKeys.push([legacy, rid]);

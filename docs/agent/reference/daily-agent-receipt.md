@@ -174,9 +174,11 @@ reader with the updated exporter so the old IDs are checked before writing.
 The optional `turnKeys` list links a hashed thread and turn to an opaque
 call or step ID when the two formats live in separate roots. To check either
 order of adjacent receipts it includes keys up to 25 hours on each side,
-covering a Los Angeles daylight-saving transition. Neighboring counts and
-timestamps stay out of the export. A shared turn alone cannot identify
-several calls as one step. Ambiguous matches block refresh.
+covering a Los Angeles daylight-saving transition. These include possible
+pre-upgrade IDs. Neighboring counts and timestamps stay out of the export.
+An omitted reasoning field remains unknown across the protected boundary.
+A shared turn alone cannot identify several calls as one step or supply
+missing input or output for an individual call. Ambiguous matches block refresh.
 
 Both dedicated Nori Codex account exports now include `acpx`, `codex_exec`,
 `codex_cli_rs`, `codex-tui` and `nori-policy-check` at their exact private home paths.

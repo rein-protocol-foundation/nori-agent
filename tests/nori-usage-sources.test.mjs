@@ -1373,3 +1373,53 @@ test('adjacent turn metadata carries only opaque keys and rejects malformed refe
   writeFileSync(path, JSON.stringify(exported));
   await checkNative(source);
 });
+
+for (const isolated of [false, true]) {
+  for (const [kind, usage, expected] of [
+    ['input only', { input_tokens: 11 }],
+    ['output only', { output_tokens: 100 }],
+    ['empty', {}],
+    ['reported reasoning', snapshot(11, 100, 4), [11, 0, 0, 100, 4]],
+  ]) {
+    test('split roots require independent call evidence, isolated=' + isolated + ', ' + kind, async t => {
+      const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100))]),
+        checkpointFixture(t, [record('call', usage)])];
+      await checkNative(await readRoots(t, sources, isolated), expected);
+    });
+  }
+  test('pre-upgrade reported step across midnight in a separate root, isolated=' + isolated, async t => {
+    const before = new Date(Date.parse(bounds.end) - 1000).toISOString();
+    const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+    const day = calendarDayBounds({ date: '2026-11-06' });
+    const sources = [checkpointFixture(t, [cumulative(legacyShape, before)]),
+      checkpointFixture(t, [{ ...record('one', legacyShape), timestamp: after }])];
+    const { fetchImpl, requests, reported } = nativeService();
+    const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', before, legacyShape])).digest('hex');
+    reported.set(rid, { rid, t: before, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+      in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+    const config = await readRoots(t, sources, isolated, day);
+    await assert.rejects(refreshNoriUsage({ config, bounds: day, now, fetchImpl }), /Conflicting native reported/);
+    assert.equal(reported.size, 1);
+    assert.ok(requests.every(r => r.method !== 'POST'));
+  });
+}
+
+for (const isolated of [false, true]) {
+  test('explicit cumulative zero reasoning still contradicts a split call, isolated=' + isolated, async t => {
+    const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100, 0))]),
+      checkpointFixture(t, [record('one', snapshot(11, 100, 4))])];
+    await checkNative(await readRoots(t, sources, isolated));
+  });
+
+  test('another day cannot complete an input-only call, isolated=' + isolated, async t => {
+    const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+    const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100))]),
+      checkpointFixture(t, [record('one', { input_tokens: 11 }), { ...record('two', snapshot(11, 100)), timestamp: after }])];
+    const { fetchImpl, requests, reported } = nativeService();
+    const refresh = async period => refreshNoriUsage({ config: await readRoots(t, sources, isolated, period), bounds: period, now, fetchImpl });
+    await assert.rejects(refresh(bounds), /refresh refused/);
+    assert.equal((await refresh(calendarDayBounds({ date: '2026-11-06' }))).refresh.accepted, 1);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    assert.equal(reported.size, 1);
+  });
+}
