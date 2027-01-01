@@ -141,7 +141,16 @@ Thirty-two of 60 new cases initially failed. Six more failed for all-zero
 calls and six for narrowed exports. The reader retains the closing step,
 checks neighboring totals and preserves linked conflicts without charging
 a repeat. All 84 additions passed.
-The wider suite passed 1,343 tests. Two opt-in integrations and a Linux UID test
+The twenty-fifth review found that a partial neighboring total left the
+missing side unconstrained. Thirty-two of 64 initial probes failed. The
+reader now bounds that side and checks calls sharing a total against the
+same cache and reasoning allocation. All 76 additions passed. Exhaustive
+checks agreed on 10,000 small cases with totals and 10,000 with optional
+totals. An initial mixed probe required the fragments to exhaust both
+primary counters. Two of 1,600 cases remained feasible only with unused
+capacity. The final comparison allows unused neighboring capacity and
+checks that no call exceeds its own limits. No inferred amount is priced.
+The wider suite passed 1,419 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

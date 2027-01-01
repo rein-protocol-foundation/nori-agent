@@ -2319,3 +2319,52 @@ for (const mode of ['direct', 'isolated', 'wide']) for (const split of [false, t
     });
   }
 }
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  for (const [name, prior, read, write, reason, needed] of [
+    ['input only', { input_tokens: 11 }, 0, 0, 1, 12],
+    ['output only read', { output_tokens: 1 }, 1, 0, 0, 2],
+    ['output only write', { output_tokens: 1 }, 0, 1, 0, 2],
+    ['output only both caches', { output_tokens: 1 }, 1, 1, 0, 3],
+    ['total only', {}, 1, 1, 1, 3],
+    ['total only with read', { cached_input_tokens: 1 }, 1, 1, 1, 3],
+    ['total only with reasoning', { reasoning_output_tokens: 1 }, 1, 1, 1, 3],
+    ['total only with write', { cache_write_input_tokens: 1 }, 1, 1, 1, 3],
+  ]) for (const valid of [false, true]) {
+    test('neighboring partial total limits ' + name + ', isolated=' + isolated + ', reverse=' + reverse + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a'], ['b', 0, reason]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+      events[1].payload.usage = { ...prior, total_tokens: needed - Number(!valid) };
+      Object.assign(events[4].payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+      Object.assign(events[5].payload.info.total_token_usage, { cached_input_tokens: read, cache_write_input_tokens: write });
+      const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+      const config = await readRoots(t, (reverse ? roots.reverse() : roots).map(e => checkpointFixture(t, e)), isolated);
+      await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const valid of [false, true]) {
+  for (const [name, a, b, prompt, output, read, write, reason] of [
+    ['shared total and zero write', { total_tokens: 2 }, { total_tokens: 1, output_tokens: 0, cache_write_input_tokens: 0 },
+      1, 2, 0, valid ? 0 : 1, 1],
+    ['partial call and sibling cache', { input_tokens: 1, total_tokens: 1, cached_input_tokens: 0 },
+      { output_tokens: 0, cache_write_input_tokens: 1 }, 3, 0, valid ? 1 : 2, 1, 0],
+    ['sparse total cannot borrow output', { total_tokens: 2, cached_input_tokens: 0 },
+      { output_tokens: 2, cache_write_input_tokens: 0, reasoning_output_tokens: 2 }, 2, 4, 0, 1, valid ? 3 : 4],
+  ]) {
+    test('sibling budget ' + name + ', isolated=' + isolated + ', valid=' + valid, async t => {
+      const events = sharedSpan([['prior'], ['prior'], ['today', 0]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      events[1].payload.usage = a;
+      events[4].payload.usage = b;
+      events[2].payload.info.total_token_usage = snapshot(1, 0);
+      events[5].payload.info.total_token_usage = snapshot(prompt, output);
+      Object.assign(events[7].payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+      events[8].payload.info.total_token_usage = { ...snapshot(prompt + 11, output + 1, reason),
+        cached_input_tokens: read, cache_write_input_tokens: write };
+      const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+      await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}

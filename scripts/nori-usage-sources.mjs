@@ -1337,7 +1337,7 @@ function boundaryComponents(field, spans, byTurn, free, target) {
 // Apply exact differences only to the checkpoint itself. A mixed turn
 // retains the difference as a constraint, not an inferred per-call split.
 function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, evidenceFor, reject) {
-  const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], cacheSteps: [] };
+  const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], subsetSteps: [] };
   const selected = new Set(endpoints.map(([step]) => step));
   const byStep = new Map(), byTurn = new Map();
   for (const [turn, kind, id] of turnKeys) {
@@ -1407,8 +1407,8 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
       chain.push(item);
       // A zero increment can close a nonempty interval. It must connect
       // the selected turn to its predecessors without adding capacity.
-      item.cacheStep = { turn: item.turn, input: item.input, selected: selected.has(item.step) };
-      joined.cacheSteps.push(item.cacheStep);
+      item.subsetStep = { turn: item.turn, input: item.input, output: item.output, selected: selected.has(item.step) };
+      joined.subsetSteps.push(item.subsetStep);
       if (item.invalid) dispute(item);
     }
     for (const { field, value, size, spans, byTurn, free } of constraints) {
@@ -1428,7 +1428,7 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
             if (capacity) {
               const interval = { amount: delta }, parts = new Map();
               for (const part of span) {
-                if (field !== 'reasoning') part.cacheStep[field] = interval;
+                part.subsetStep[field] = interval;
                 parts.set(part.turn, (parts.get(part.turn) ?? 0) + part[size]);
                 if (!byTurn.has(part.turn)) byTurn.set(part.turn, new Set());
                 byTurn.get(part.turn).add(interval);
@@ -1501,16 +1501,48 @@ function boundaryBounds(evidence, field, size, unknownAllowed) {
   return [0, unknownAllowed || field === 'reasoning' ? Math.max(0, (size ?? Infinity) - other) : 0];
 }
 
-// Each physical increment has two nonnegative integer variables. A
-// checkpoint constrains one column across steps, a turn constrains both
-// columns across its calls, and each step can spend its prompt only once.
+// A neighboring call without either primary count may spend its total
+// on either side, but only once. Keep the five disjoint portions local
+// to validation. A turn's calls and steps must agree on each subset sum.
+// The same slack on both sides expresses equality using nonnegative sums.
+function constrainSparseCalls(records, { read, write, reasoning, capacity, output }, upper, constraints) {
+  const inputs = [], outputs = [], columns = [[], [], []];
+  for (const call of records) {
+    const r = upper.length, w = r + 1, t = r + 2, net = r + 3, other = r + 4;
+    const prompt = call.input ?? capacity, generated = call.output ?? output;
+    upper.push(prompt, prompt, generated, prompt, generated);
+    inputs.push(r, w, net);
+    outputs.push(t, other);
+    for (const [i, value] of [call.cached, call.writes, call.reasoning].entries()) {
+      columns[i].push(r + i);
+      if (value != null) constraints.push([[r + i], value, value]);
+    }
+    if (call.input != null) constraints.push([[r, w, net], prompt, prompt]);
+    if (call.output != null) constraints.push([[t, other], generated, generated]);
+    if (call.total != null) constraints.push([[r, w, net, t, other], call.total, call.total]);
+  }
+  constraints.push([inputs, 0, capacity], [outputs, 0, output]);
+  for (const [i, steps] of [read, write, reasoning].entries()) {
+    const size = i === 2 ? output : capacity;
+    const slack = upper.push(size) - 1;
+    constraints.push([[...columns[i], slack], size, size], [[...steps, slack], size, size]);
+  }
+}
+
+// Each physical increment has a variable per subset. A checkpoint
+// constrains one column across steps, and a turn constrains its calls.
+// Normally the two cache columns share the prompt. If a call reports only
+// a total, also check the connected reasoning intervals against that budget.
 // The reader needs a feasibility proof, never an inferred billable split.
-function checkCacheSteps(steps, turnBounds, reject) {
+function checkSubsetSteps(steps, turnBounds, reject, sharedTotals) {
+  const joint = !!sharedTotals;
+  const fields = joint ? ['cached', 'writes', 'reasoning'] : ['cached', 'writes'];
   const byTurn = new Map(), byInterval = new Map();
   for (const step of steps) {
     if (!byTurn.has(step.turn)) byTurn.set(step.turn, []);
     byTurn.get(step.turn).push(step);
-    for (const interval of [step.cached, step.writes]) {
+    for (const field of fields) {
+      const interval = step[field];
       if (!interval) continue;
       if (!byInterval.has(interval)) byInterval.set(interval, new Set());
       byInterval.get(interval).add(step.turn);
@@ -1524,8 +1556,8 @@ function checkCacheSteps(steps, turnBounds, reject) {
     const calls = new Map();
     for (const turn of component) {
       seen.add(turn);
-      const read = [], write = [];
-      let capacity = 0;
+      const read = [], write = [], reasoning = [];
+      let capacity = 0, output = 0;
       for (const step of byTurn.get(turn)) {
         const r = upper.length, w = r + 1;
         upper.push(step.input, step.input);
@@ -1533,7 +1565,13 @@ function checkCacheSteps(steps, turnBounds, reject) {
         read.push(r);
         write.push(w);
         constraints.push([[r, w], 0, step.input]);
-        for (const [span, variable] of [[step.cached, r], [step.writes, w]]) {
+        if (joint) {
+          reasoning.push(upper.length);
+          upper.push(step.output);
+          output += step.output;
+        }
+        for (const [index, field] of fields.entries()) {
+          const span = step[field], variable = r + index;
           if (!span) continue;
           if (!intervals.has(span)) {
             for (const other of byInterval.get(span)) component.add(other);
@@ -1542,23 +1580,26 @@ function checkCacheSteps(steps, turnBounds, reject) {
           intervals.get(span).push(variable);
         }
       }
-      calls.set(turn, { read, write, capacity });
+      calls.set(turn, { read, write, reasoning, capacity, output });
     }
-    if (!intervals.size) continue;
+    if (!intervals.size || (joint && ![...component].some(turn => sharedTotals.has(turn)))) continue;
     for (const [span, terms] of intervals) constraints.push([terms, span.amount, span.amount]);
-    for (const [turn, { read, write, capacity }] of calls) {
+    for (const [turn, { read, write, reasoning, capacity, output }] of calls) {
       constraints.push([read, ...turnBounds(turn, 'cached', capacity, new Set(), new Set())],
         [write, ...turnBounds(turn, 'writes', capacity, new Set(), new Set())],
         [[...read, ...write], ...turnBounds(turn, 'cache', capacity, selected, outside)]);
+      if (!joint) continue;
+      constraints.push([reasoning, ...turnBounds(turn, 'reasoning', output)]);
+      if (sharedTotals.has(turn)) constrainSparseCalls(sharedTotals.get(turn), calls.get(turn), upper, constraints);
     }
-    if (selected.size && !feasibleCache(upper, constraints)) for (const id of selected) reject(id);
+    if (selected.size && !feasibleSubsets(upper, constraints)) for (const id of selected) reject(id);
   }
 }
 
 // Narrow every variable against the remaining capacity of its peers.
 // If several assignments survive, split one undecided range and recheck.
 // Bound work on ambiguous or hostile inputs and refuse an unproven refresh.
-function feasibleCache(upper, constraints) {
+function feasibleSubsets(upper, constraints) {
   let budget = Math.max(16384, upper.length * 512);
   // Large intervals often have many interchangeable prompts. Try to
   // satisfy every deficit in one pass before considering alternatives.
@@ -1620,7 +1661,7 @@ function feasibleCache(upper, constraints) {
 }
 
 function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, exporting) {
-  if (!ranges.boundaries.length && !joined.cacheSteps.length && !joined.boundaries.length) return;
+  if (!ranges.boundaries.length && !joined.subsetSteps.length && !joined.boundaries.length) return;
   const turns = new Map(), adjacent = new Map(), incomplete = new Set();
   for (const [turn, kind, key] of turnKeys) {
     if (kind === 'incomplete') incomplete.add(turn);
@@ -1645,7 +1686,7 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
     if (resolveNative(evidence, {}) === 'conflict' ||
         (evidence.total != null && minimum > evidence.total)) evidence.conflict = true;
   }
-  function turnBounds(turn, field, capacity, selected, outside) {
+  function turnBounds(turn, field, capacity, selected = new Set(), outside = new Set()) {
     const group = turns.get(turn);
     const ids = group?.call.size ? group.call : group?.step;
     let min = 0, max = ids ? 0 : Infinity, unavailable = 0;
@@ -1655,17 +1696,43 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
       if (target.has(id)) { max = -Infinity; continue; }
       target.add(id);
       const evidence = (current ? evidenceFor(id) : adjacent.get(id)) ?? {};
-      const size = field === 'reasoning' ? evidence.output : evidence.input ??
-        (evidence.uncached == null ? null : evidence.uncached + (evidence.cached ?? 0) + (evidence.writes ?? 0));
+      const { input, output, total, uncached, cached = 0, writes = 0, reasoning = 0 } = evidence;
+      const prompt = input ?? (uncached == null ? null : uncached + cached + writes);
+      // An explicit total bounds a missing side. Never supply an inferred
+      // primary count to the receipt, identity join or pricing path.
+      const inputLimit = prompt ?? (total == null ? null : total - (output ?? reasoning));
+      const outputLimit = output ?? (total == null ? null : total - (prompt ?? cached + writes));
+      const size = field === 'reasoning' ? outputLimit : inputLimit;
       const [low, high] = boundaryBounds(evidence, field, size, !current || exporting);
       if (!current && evidence.conflict) max = -Infinity;
       min += low;
       if (max !== -Infinity) max += high;
-      if (size != null) unavailable += Math.max(0, size - high);
+      // When either side is explicit, a stated total fixes the capacity
+      // unavailable to sibling calls. A total alone fixes only the sum.
+      if ((prompt != null || output != null) && size != null) unavailable += Math.max(0, size - high);
+      else if (field === 'cached') unavailable += writes;
+      else if (field === 'writes') unavailable += cached;
     }
     return incomplete.has(turn) ? [1, 0] : [min, Math.min(max, capacity - unavailable)];
   }
-  checkCacheSteps(joined.cacheSteps, turnBounds, reject);
+  checkSubsetSteps(joined.subsetSteps, turnBounds, reject);
+  const sharedTotals = new Map();
+  for (const [turn, { call }] of turns) {
+    const ids = [...call];
+    if (!ids.some(id => {
+      const prior = adjacent.get(id);
+      return prior?.total != null && prior.input == null && prior.output == null;
+    })) continue;
+    sharedTotals.set(turn, ids.map(id => {
+      if (!identities.has(id)) return adjacent.get(id) ?? {};
+      const record = evidenceFor(id) ?? {};
+      const cached = record.cached ?? (exporting ? undefined : 0);
+      const writes = record.writes ?? (exporting ? undefined : 0);
+      const input = record.input ?? (record.uncached == null ? null : record.uncached + (cached ?? 0) + (writes ?? 0));
+      return { ...record, input, cached, writes };
+    }));
+  }
+  if (sharedTotals.size) checkSubsetSteps(joined.subsetSteps, turnBounds, reject, sharedTotals);
   for (const source of [ranges.boundaries, joined.boundaries]) for (const [field, limits, members] of source) {
     const selected = new Set(), outside = new Set(), groups = new Map();
     const capacity = new Map(members);
