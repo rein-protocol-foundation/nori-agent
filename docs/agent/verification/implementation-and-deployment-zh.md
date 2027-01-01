@@ -1,5 +1,10 @@
 # Nori-Agent 开发、验证与部署记录
 
+Refs #216 · SA2.1 · 2026-12-31 PST · Codex · [Linear 验收读取](acceptance-evidence.md#linear-review-reads)。
+新增测试修复前报 tracking_review_history_unavailable。回收站标记仅显式 null 或 false 可通过。
+缺失、畸形、已删除、已归档和分页不完整仍阻止写入。Node 24.16.0 按同日英文记录命令运行，
+91 项测试、脚手架及差异检查通过。回退时还原该判断。待 CI 与实际验收。OCI 已停机，部署和回执待恢复。
+
 Refs #193 · SA2-TASK · 2026-12-30 PST · Codex · [实测失败与本地修复](acceptance-evidence.md#concurrent-edits-on-a-linked-pair)。
 测试审核由独立 Mac mini Codex Agent 代 Admin 完成。旧版在双方状态收敛时漏报已覆盖的关闭原因。
 跟踪命令和只读观察器现共用有界历史核查。证据不足时暂不报成功，操作员复核后可在本地将

@@ -1,5 +1,22 @@
 # Acceptance evidence
 
+## Linear review reads
+
+Refs #216 · SA2.1 · 2026-12-31 PST · Codex · Scenario 6 open. On `97372b98` the review client rejected an explicit null Linear trash flag.
+The corrected candidate matched the patched client byte for byte. The operator verified both actors and
+read four synthetic pairs with unique issue attachments, complete pages, Linear Done and GitHub
+closed as completed. An independent Mac mini Codex agent reviewed the test for Admin. It returned
+round one because workflow mappings alone did not prove coverage, then signed acceptance of the
+four-pair readback in round two. Only coverage was retested. These receipts cover the candidate
+read test only. Live Slack assignment, reviewer exchange, access boundaries and the original
+ticket's two-round history still need verification.
+
+场景 6 未关闭。原主线拒绝 Linear 的显式 null 回收站标记。修复文件与测试候选逐字节一致。
+操作员核对双方身份，只读验证四组合成工单的唯一关联、分页完整性及双端完成状态。
+测试审核由独立 Mac mini Codex Agent 代 Admin 完成。首轮仅有状态映射，因缺逐单证据退回。
+第二轮只复测覆盖范围，核对四组读回并签收。签名仅覆盖候选客户端只读测试。
+仍需验证真实 Slack 派单、验收互动、报告权限边界与原单两轮记录。
+
 ## Concurrent edits on a linked pair
 
 Refs #193 · SA2-TASK scenario 4 · 2026-12-30 PST · Codex · Open, live failure reproduced.

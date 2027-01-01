@@ -426,6 +426,33 @@ function reviewFixture(t) {
   return { ...f, reportId, review, attach, approval, issue, github, remote, save, run };
 }
 
+test('Linear review accepts only explicit null or false trash flags with complete history', async t => {
+  const { run, issue, remote } = reviewFixture(t);
+  for (const trashed of [false, null]) {
+    issue.trashed = trashed;
+    assert.equal((await run(false)).projection, 'awaiting_acceptance');
+  }
+  const denied = () => assert.rejects(run(), /tracking_review_history_unavailable/);
+  delete issue.trashed;
+  await denied();
+  for (const trashed of [true, 0, '', 'false', 'null', {}, []]) {
+    issue.trashed = trashed;
+    await denied();
+  }
+  issue.trashed = null;
+  issue.archivedAt = '2026-12-31T12:00:00Z';
+  await denied();
+  issue.archivedAt = null;
+  for (const connection of [issue.attachments, issue.comments]) {
+    for (const pageInfo of [{ hasNextPage: true }, { hasNextPage: null }, {}, null]) {
+      connection.pageInfo = pageInfo;
+      await denied();
+    }
+    connection.pageInfo = { hasNextPage: false };
+  }
+  assert.equal(remote.writes.length, 0);
+});
+
 test('original Linear pair retains both signed rounds and observes only supported GitHub closure', async t => {
   const { run, remote, approval, review, accept, parse, reportId, issue, github, attach, raw } = reviewFixture(t);
   assert.equal((await run(false)).comment, 'absent');
