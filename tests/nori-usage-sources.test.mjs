@@ -956,7 +956,8 @@ for (const [label, acp, total, valid] of [
   ['reasoning supplied', snapshot(11, 1), snapshot(11, 1, 0), true],
   ['prompt mismatch', { output_tokens: 1 }, snapshot(0, 1, 0), false],
   ['prompt supplied', { output_tokens: 1 }, snapshot(11, 1, 0), true],
-  ['cache mismatch', snapshot(11, 1), snapshot(11, 1, 0), false],
+  ['cache mismatch', snapshot(11, 1), { ...snapshot(11, 1, 0), cached_input_tokens: 0 }, false],
+  ['cache omitted', snapshot(11, 1), snapshot(11, 1, 0), true],
   ['cache supplied', snapshot(11, 1), { ...snapshot(11, 1, 0), cached_input_tokens: 4 }, true],
 ]) {
   test('validate the joined OpenClaw and ACP response against checkpoints: ' + label, async t => {
@@ -1498,3 +1499,59 @@ test('a narrower import keeps only the selected share of an exported reasoning r
   assert.equal(result.refresh.accepted, 1);
   assert.equal(result.rows[0].out, 1);
 });
+
+for (const isolated of [false, true]) {
+  for (const [label, first, second, valid] of [
+    ['incompatible totals', [undefined, 0], [undefined, 2], false],
+    ['agreeing totals', [undefined, 1], [undefined, 1], true],
+    ['overlapping bounds', [undefined, 0, undefined], [0, undefined, 2], false],
+    ['overlapping feasible bounds', [undefined, 1, undefined], [0, undefined, 2], true],
+  ]) {
+    test('shared step constraints across roots, isolated=' + isolated + ', ' + label, async t => {
+      const roots = [first, second].map(totals => checkpointFixture(t, totals.map((count, i) =>
+        cumulative(snapshot(11 * (i + 1), i + 1, count), new Date(Date.parse(time) + i * 1000).toISOString()))));
+      const config = await readRoots(t, roots, isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, first.length);
+    });
+  }
+
+  for (const closing of [false, true]) {
+    test('single step bound survives cross-root enrichment, isolated=' + isolated + ', closing=' + closing, async t => {
+      const a = snapshot(11, 1);
+      const roots = closing
+        ? [checkpointFixture(t, [cumulative(a), cumulative(snapshot(22, 1, 0))]),
+          checkpointFixture(t, [cumulative(snapshot(11, 1, 1))])]
+        : [checkpointFixture(t, [record('same', a), cumulative(snapshot(11, 1, 0))]),
+          checkpointFixture(t, [record('same', snapshot(11, 1, 1))])];
+      const config = await readRoots(t, roots, isolated);
+      const { fetchImpl, requests } = nativeService();
+      const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+      assert.equal(result.coverage.complete, false);
+      assert.ok(result.rows.every(r => r.out === 0));
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const sparse of [undefined, 0]) {
+      test('optional cumulative cache across roots, isolated=' + isolated + ', key=' + key + ', sparse=' + sparse, async t => {
+        const roots = [sparse, 4].map(n => checkpointFixture(t, [cumulative({ ...snapshot(11, 1), [key]: n })]));
+        await checkNative(await readRoots(t, roots, isolated), sparse === 0 ? undefined :
+          key === 'cached_input_tokens' ? [7, 4, 0, 1, 0] : [7, 0, 4, 1, 0]);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('a shared checkpoint still bounds two calls after enrichment, isolated=' + isolated, async t => {
+    const sources = [
+      checkpointFixture(t, [record('first', snapshot(11, 1)), record('second', snapshot(11, 1)), cumulative(snapshot(22, 2, 0))]),
+      checkpointFixture(t, [record('first', snapshot(11, 1, 1))]),
+    ];
+    await checkNative(await readRoots(t, sources, isolated));
+  });
+}

@@ -432,8 +432,8 @@ const codexKeys = ['input_tokens', 'output_tokens', 'cached_input_tokens', 'cach
 function checkpointCounters(evidence) {
   const row = {};
   if (resolveNative(evidence, row)) return null;
-  return { input_tokens: evidence.input, output_tokens: row.out, cached_input_tokens: row.cache_read,
-    cache_write_input_tokens: row.cache_write, reasoning_output_tokens: evidence.reasoning };
+  return { input_tokens: evidence.input, output_tokens: row.out, cached_input_tokens: evidence.cached,
+    cache_write_input_tokens: evidence.writes, reasoning_output_tokens: evidence.reasoning };
 }
 function resetsCounters(current, previous) {
   return !previous || (previous.input_tokens === 0 && previous.output_tokens === 0) ||
@@ -449,8 +449,11 @@ function subtractCounters(current, previous) {
     return { ...current };
   }
   const delta = Object.fromEntries(codexKeys.map(key => [key, (current[key] ?? 0) - (previous[key] ?? 0)]));
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+    if (current[key] == null && !previous[key]) delta[key] = undefined;
+  }
   if (current.reasoning_output_tokens == null || previous.reasoning_output_tokens == null) delta.reasoning_output_tokens = undefined;
-  if (codexKeys.some(key => delta[key] < 0) || delta.cached_input_tokens + delta.cache_write_input_tokens > delta.input_tokens ||
+  if (codexKeys.some(key => delta[key] < 0) || (delta.cached_input_tokens ?? 0) + (delta.cache_write_input_tokens ?? 0) > delta.input_tokens ||
       delta.reasoning_output_tokens > delta.output_tokens) return null;
   return delta;
 }
@@ -493,7 +496,7 @@ function journalDeltas(journals) {
           else span.reasoning = reasoning;
         }
       }
-      deltas.push({ ...item, usage, span, previous, total });
+      deltas.push({ ...item, order: deltas.length, usage, span, previous, total });
       if (!usage || total.reasoning_output_tokens != null) {
         span = { start: total?.reasoning_output_tokens, output: 0 };
       }
@@ -566,8 +569,13 @@ function checkpointBounds(records, checkpoints, evidenceFor) {
   for (const [i, field] of fields.entries()) {
     let explicit = 0, cumulative = 0;
     for (const call of calls.values()) explicit += call[field] ?? 0;
-    for (const delta of deltas.values()) cumulative += delta.usage[codexKeys[i]];
-    if (!Number.isSafeInteger(explicit) || explicit !== cumulative) return false;
+    let missing = false;
+    for (const delta of deltas.values()) {
+      const count = delta.usage[codexKeys[i]];
+      if (count == null) missing = true;
+      else cumulative += count;
+    }
+    if (!Number.isSafeInteger(explicit) || (missing ? explicit < cumulative : explicit !== cumulative)) return false;
   }
   // Only calls without a reasoning count have spare capacity for unknown
   // reasoning. An explicit zero commits the entire output to other tokens.
@@ -829,7 +837,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (!item.p) {
             if (item.span.reasoning != null && raw.output_tokens) {
               if (!intervals.has(item.span)) intervals.set(item.span, new Map());
-              intervals.get(item.span).set(row.rid, raw.output_tokens);
+              intervals.get(item.span).set(row.rid, item);
             }
             for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, alias, row.rid);
           }
@@ -862,11 +870,11 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // A closed interval can have local calls for some steps and only
         // cumulative evidence for others. Keep each unambiguous local
         // replacement in the same range for subsequent cross-root checks.
-        if (ids.size === 1 && seen.size === 1) {
+        if (seen.size === 1 && group.calls.every(item => item.rid)) {
           for (const item of group.checkpoints) {
             if (item.usage?.output_tokens && item.span.reasoning != null) {
               if (!intervals.has(item.span)) intervals.set(item.span, new Map());
-              intervals.get(item.span).set(candidates[0], item.usage.output_tokens);
+              for (const rid of ids) intervals.get(item.span).set(rid, item);
             }
           }
         }
@@ -874,13 +882,14 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           checkpoints: group.checkpoints.map(({ checkpoint, span, usage }) => ({ checkpoint, span, usage })) });
       }
       for (const [span, steps] of intervals) {
-        const output = [...steps.values()].reduce((sum, n) => sum + n, 0);
+        const ordered = [...steps.keys()].sort((a, b) => steps.get(a).order - steps.get(b).order);
+        // Several calls can share a checkpoint. Its output contributes once.
+        const output = [...new Set(steps.values())].reduce((sum, item) => sum + item.usage.output_tokens, 0);
         // Outside steps can absorb at most their own output. Export only
         // constraints on the selected rows, never the other day's counts.
-        if (steps.size > 1 || output < span.output) {
-          ranges.push([Math.max(0, span.reasoning - (span.output - output)),
-            Math.min(output, span.reasoning), [...steps.keys()]]);
-        }
+        // Even one step can be constrained by a later zero-output checkpoint.
+        ranges.push([Math.max(0, span.reasoning - (span.output - output)),
+          Math.min(output, span.reasoning), ordered]);
       }
       if (mixed.size) comparisons.push({ turns: mixed, entry });
     }
@@ -1034,25 +1043,73 @@ function importRanges(input = [], ranges, rows, selected) {
   }
 }
 
-// A step can acquire reasoning evidence from another root after the
-// per-journal checks. Validate the entire closed interval once more.
+// Express every interval as bounds on the difference between cumulative
+// reasoning before and after it. Copies share both endpoints of a step.
+// The resulting difference constraints are feasible iff there is no
+// negative cycle. No implied value is ever written to an accounting row.
 function checkRanges(ranges, owners, identities, evidenceFor, conflict) {
-  for (const [low, high, keys] of ranges) {
-    const ids = new Set(keys.map(key => owners.get(key) ?? key));
-    let min = 0, max = 0;
-    for (const id of ids) {
-      const evidence = evidenceFor(id);
-      min += evidence?.reasoning ?? 0;
-      max += evidence?.reasoning ?? evidence?.output ?? 0;
+  const steps = new Map();
+  function constrain(from, to, low, high) {
+    from.edges.push([to, high]);
+    to.edges.push([from, -low]);
+  }
+  function step(key) {
+    const id = owners.get(key) ?? key;
+    if (!steps.has(id)) {
+      const { reasoning, output } = evidenceFor(id) ?? {};
+      const rank = steps.size * 2;
+      const before = { id, rank, edges: [] }, after = { id, rank: rank + 1, edges: [] };
+      constrain(before, after, reasoning ?? 0, reasoning ?? output ?? 0);
+      steps.set(id, { before, after });
     }
-    if (ids.size === keys.length && low <= high && min <= high && low <= max) continue;
-    for (const id of ids) {
+    return steps.get(id);
+  }
+  for (const [low, high, keys] of ranges) {
+    const ordered = keys.map(step);
+    for (let i = 1; i < ordered.length; i++) {
+      constrain(ordered[i - 1].after, ordered[i].before, 0, 0);
+    }
+    constrain(ordered[0].before, ordered.at(-1).after, low,
+      new Set(ordered).size === ordered.length ? high : -1);
+  }
+  // Isolate failures to the connected steps and keep unrelated calls visible.
+  const seen = new Set();
+  for (const { before } of steps.values()) {
+    if (seen.has(before)) continue;
+    const component = new Set([before]);
+    for (const node of component) {
+      seen.add(node);
+      for (const [next] of node.edges) component.add(next);
+    }
+    if (feasibleRanges(component)) continue;
+    for (const id of new Set([...component].map(node => node.id))) {
       const identity = identities.get(id);
       if (!identity) continue;
       identity.disputed = true;
       if (identity.entry) conflict(identity.entry);
     }
   }
+}
+
+// Queue-based Bellman-Ford with an implicit zero-cost source. Keep the
+// work bounded for untrusted imports and fail closed on arithmetic overflow.
+function feasibleRanges(nodes) {
+  // Lower bounds propagate toward the beginning of a journal. Visit the
+  // newest endpoints first to avoid replaying long, fully reported spans.
+  const queue = new Set([...nodes].sort((a, b) => b.rank - a.rank));
+  let remaining = Math.max(1000, nodes.size * 128);
+  for (const node of queue) {
+    queue.delete(node);
+    for (const [next, weight] of node.edges) {
+      const distance = (node.distance ?? 0) + weight;
+      if (distance >= (next.distance ?? 0)) continue;
+      next.depth = (node.depth ?? 0) + 1;
+      if (next.depth >= nodes.size || !Number.isSafeInteger(distance) || --remaining < 0) return false;
+      next.distance = distance;
+      queue.add(next);
+    }
+  }
+  return true;
 }
 
 async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys, ranges }) {

@@ -66,7 +66,14 @@ The twelfth review found that split roots lost shared reasoning constraints,
 wide exports lost neighboring legacy keys and missing cache counts became
 zero. Seven of 17 initial tests and four partial-overlap cases failed before
 correction. All 23 now pass, including malformed and narrowed ranges.
-The wider suite passed 637 tests. Two opt-in integrations and a Linux UID test
+The thirteenth review found incompatible overlapping intervals, lost single
+steps and missing cumulative cache counts treated as zero. Eleven of 20
+initial cases and one of two multi-call cases failed before correction.
+The old cache conflict fixture now uses explicit zero, with a separate
+compatible omission case. All 23 pass. Joint validation matched exhaustive
+assignment on 10,000 small samples. Reversing the initial traversal fixed
+a false rejection at 5,000 steps and the 10,000-step check passed.
+The wider suite passed 660 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll
