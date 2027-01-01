@@ -1555,3 +1555,120 @@ for (const isolated of [false, true]) {
     await checkNative(await readRoots(t, sources, isolated));
   });
 }
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const last of [0, 4]) {
+      test('cumulative cache gap binds both calls, isolated=' + isolated + ', ' + key + ', last=' + last, async t => {
+        const config = checkpointFixture(t, [
+          record('first', { ...snapshot(11, 1), [key]: 4 }), cumulative(snapshot(11, 1)),
+          record('last', { ...snapshot(11, 1), [key]: last }), cumulative({ ...snapshot(22, 2), [key]: 4 }),
+        ]);
+        const source = await journalReader(t, config, isolated)();
+        if (last) return checkNative(source);
+        const { fetchImpl, reported } = nativeService();
+        assert.equal((await refreshNoriUsage({ config: source, bounds, now, fetchImpl })).refresh.accepted, 2);
+        assert.deepEqual([...reported.values()].map(row => row.in), [7, 11]);
+      });
+    }
+    test('a cumulative cache gap cannot charge the ending subset twice, isolated=' + isolated + ', ' + key, async t => {
+      const sources = [checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative({ ...snapshot(22, 2), [key]: 4 })]),
+        checkpointFixture(t, [cumulative({ ...snapshot(11, 1), [key]: 4 })])];
+      const config = await readRoots(t, sources, isolated);
+      const { fetchImpl, reported } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+      assert.deepEqual([...reported.values()].map(row => row.in), [7, 11]);
+    });
+    test('a cumulative cache gap cannot price an unknown allocation, isolated=' + isolated + ', ' + key, async t => {
+      const config = checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative({ ...snapshot(22, 2), [key]: 4 })]);
+      await checkNative(await journalReader(t, config, isolated)());
+    });
+  }
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const count of [1, 2]) {
+      test('explicit cumulative zero after enrichment, isolated=' + isolated + ', ' + key + ', steps=' + count, async t => {
+        const events = [];
+        for (let i = 1; i <= count; i++) {
+          events.push(record('call-' + i, snapshot(11, 1)), cumulative({ ...snapshot(i * 11, i), [key]: 0 }));
+        }
+        const roots = [checkpointFixture(t, events), checkpointFixture(t, [record('call-1', { ...snapshot(11, 1), [key]: 1 })])];
+        await checkNative(await readRoots(t, roots, isolated));
+      });
+    }
+  }
+  for (const totalTokens of [undefined, 5]) {
+    test('explicit OpenClaw total survives cache enrichment, isolated=' + isolated + ', total=' + totalTokens, async t => {
+      const openclaw = nativeFixture(t, false, [{ input: 4, output: 1, totalTokens }]);
+      const acp = nativeFixture(t, true, [{ input_tokens: 10, output_tokens: 1, cached_input_tokens: 6, total_tokens: 11 }]);
+      const source = await journalReader(t, openclaw, isolated)();
+      await checkNative({ ...source, ...acp }, totalTokens ? undefined : [4, 6, 0, 1, 0]);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const valid of [false, true]) {
+    test('interleaved shared limits after enrichment, isolated=' + isolated + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a'], ['b', undefined, 1], ['a'], ['b', undefined, 2]]);
+      const copy = sharedSpan([['a', 0], ['b', valid ? 1 : 0], ['a', 0], ['b', valid ? 1 : 0]]);
+      const config = await readRoots(t, [checkpointFixture(t, events),
+        checkpointFixture(t, copy.filter(e => e.type !== 'event_msg'))], isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+    });
+  }
+}
+
+for (const cached of [0, 4]) {
+  test('narrow cache range keeps known excluded share, selected=' + cached, async t => {
+    const later = new Date(Date.parse(time) + 1000).toISOString();
+    const events = [record('a', { ...snapshot(11, 1), cached_input_tokens: 4 }), cumulative(snapshot(11, 1)),
+      { ...record('b', snapshot(11, 1)), timestamp: later }, cumulative({ ...snapshot(22, 2), cached_input_tokens: 4 }, later)];
+    const copy = [{ ...record('b', { ...snapshot(11, 1), cached_input_tokens: cached }), timestamp: later }];
+    const config = await readRoots(t, [checkpointFixture(t, events), checkpointFixture(t, copy)], true);
+    const { fetchImpl, requests } = nativeService();
+    const refresh = refreshNoriUsage({ config, bounds: { start: later, end: bounds.end }, now, fetchImpl });
+    if (cached) {
+      await assert.rejects(refresh, /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    } else assert.equal((await refresh).refresh.accepted, 1);
+  });
+}
+
+for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+  test('a matching protected call can confirm a missing cache subset, ' + key, async t => {
+    const complete = { ...snapshot(11, 1), [key]: 4 };
+    const sources = [checkpointFixture(t, [record('one', snapshot(11, 1)), cumulative(complete)]),
+      checkpointFixture(t, [record('one', complete)])];
+    await checkNative(await readRoots(t, sources, true), key === 'cached_input_tokens' ? [7, 4, 0, 1, 0] : [7, 0, 4, 1, 0]);
+  });
+}
+
+test('a narrowed shared limit still accounts for explicit reasoning outside the receipt', async t => {
+  const events = sharedSpan([['a', 0], ['b', 0, 1], ['a'], ['b', undefined, 2]]);
+  const copy = sharedSpan([['a'], ['b'], ['a', 0], ['b', 0]]);
+  const config = await readRoots(t, [checkpointFixture(t, events),
+    checkpointFixture(t, copy.filter(e => e.type !== 'event_msg'))], true);
+  const { fetchImpl, requests } = nativeService();
+  const start = new Date(Date.parse(time) + 1500).toISOString();
+  await assert.rejects(refreshNoriUsage({ config, bounds: { start, end: bounds.end }, now, fetchImpl }), /refresh refused/);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
+
+test('malformed protected shared bounds and totals cannot authorize a write', async t => {
+  const events = sharedSpan([['a'], ['b', undefined, 1], ['a'], ['b', undefined, 2]]);
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  for (const change of [
+    data => { data.sharedLimits[0][2][0][2][0][0] = -1; },
+    data => { data.sharedLimits[0][1][0][0][0] = 'invalid'; },
+    data => { data.explicitTotals = [[data.rows[0].rid, -1]]; },
+    data => { data.cacheReadRanges = [[1, 0, [data.rows[0].rid]]]; },
+  ]) {
+    const data = JSON.parse(body);
+    change(data);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});

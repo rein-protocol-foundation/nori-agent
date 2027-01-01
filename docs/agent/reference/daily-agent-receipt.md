@@ -179,10 +179,15 @@ pre-upgrade IDs. Neighboring counts and timestamps stay out of the export.
 An omitted reasoning field remains unknown across the protected boundary.
 The optional `inclusiveInputs` list identifies Codex rows whose original
 prompt count included cache reads and writes. Omitted cache subsets stay
-unknown until the reader joins copies. The optional `reasoningRanges` list
-holds lower and upper bounds with the opaque IDs of the steps they constrain.
-The reader checks those bounds after joining sources, including when a
-receipt covers only part of an export. Neither list is sent to Magpie.
+unknown until the reader joins copies. The optional `explicitTotals` pairs
+preserve the total or the equivalent constraint when both prompt conventions
+are known. The optional `reasoningRanges`, `cacheReadRanges` and
+`cacheWriteRanges` lists hold bounds with the opaque IDs they constrain.
+When turns share several intervals, `sharedLimits` keeps their joint bounds
+using local indices and capacities. The reader rechecks the bounds after
+joining sources, including when a receipt covers only part of an export.
+An unallocated cache total cannot be charged to the final step. These
+checks stay inside the protected reader and exporter.
 A shared turn alone cannot identify several calls as one step or supply
 missing input or output for an individual call. Ambiguous matches block refresh.
 

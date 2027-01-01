@@ -429,6 +429,11 @@ async function codexFiles(root, depth = 0, found = []) {
   return found;
 }
 const codexKeys = ['input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens'];
+const subsets = [
+  { field: 'reasoning', key: 'reasoning_output_tokens', capacity: 'output_tokens', property: 'reasoningRanges' },
+  { field: 'cached', key: 'cached_input_tokens', capacity: 'input_tokens', property: 'cacheReadRanges' },
+  { field: 'writes', key: 'cache_write_input_tokens', capacity: 'input_tokens', property: 'cacheWriteRanges' },
+];
 function checkpointCounters(evidence) {
   const row = {};
   if (resolveNative(evidence, row)) return null;
@@ -450,7 +455,8 @@ function subtractCounters(current, previous) {
   }
   const delta = Object.fromEntries(codexKeys.map(key => [key, (current[key] ?? 0) - (previous[key] ?? 0)]));
   for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
-    if (current[key] == null && !previous[key]) delta[key] = undefined;
+    if (current[key] == null && previous[key] > 0) return null;
+    if (current[key] == null || previous[key] == null) delta[key] = undefined;
   }
   if (current.reasoning_output_tokens == null || previous.reasoning_output_tokens == null) delta.reasoning_output_tokens = undefined;
   if (codexKeys.some(key => delta[key] < 0) || (delta.cached_input_tokens ?? 0) + (delta.cache_write_input_tokens ?? 0) > delta.input_tokens ||
@@ -482,23 +488,26 @@ function journalDeltas(journals) {
   }
   const deltas = [];
   for (const journal of journals) {
-    let previous, span;
+    let previous, spans;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
       let usage = subtractCounters(total, previous);
       if (usage) {
-        if (resetsCounters(total, previous)) span = { start: 0, output: 0 };
-        span.output += usage.output_tokens;
-        if (total.reasoning_output_tokens != null && span.start != null) {
-          const reasoning = total.reasoning_output_tokens - span.start;
-          if (reasoning < 0 || reasoning > span.output) usage = null;
-          else span.reasoning = reasoning;
+        if (resetsCounters(total, previous)) spans = {};
+        for (const { field, key, capacity } of subsets) {
+          const span = spans[field] ??= { start: 0, capacity: 0 };
+          span.capacity += usage[capacity];
+          if (total[key] == null || span.start == null) continue;
+          const amount = total[key] - span.start;
+          if (amount < 0 || amount > span.capacity) { usage = null; break; }
+          span.amount = amount;
         }
       }
-      deltas.push({ ...item, order: deltas.length, usage, span, previous, total });
-      if (!usage || total.reasoning_output_tokens != null) {
-        span = { start: total?.reasoning_output_tokens, output: 0 };
+      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total });
+      spans = { ...spans };
+      for (const { field, key } of subsets) {
+        if (!usage || total[key] != null) spans[field] = { start: total?.[key], capacity: 0 };
       }
       previous = !usage && previous !== null ? null : total;
     }
@@ -544,7 +553,7 @@ function checkpointCall(item) {
 
 // Reconcile per-call fragments before comparing them with a turn aggregate.
 // Copied journals can repeat both the responses and the checkpoints.
-function checkpointBounds(records, checkpoints, evidenceFor) {
+function checkpointBounds(records, checkpoints, evidenceFor, exporting) {
   const calls = new Map(), deltas = new Map();
   for (const { rid, key, evidence } of records) {
     const call = calls.get(key) ?? {};
@@ -558,7 +567,7 @@ function checkpointBounds(records, checkpoints, evidenceFor) {
     // A prefix copy may end before the next explicit reasoning count.
     // Prefer the closed interval and keep a single copy of each transition.
     const prior = deltas.get(item.checkpoint);
-    if (!prior || (prior.span.reasoning == null && item.span.reasoning != null)) deltas.set(item.checkpoint, item);
+    if (!prior || (prior.span.amount == null && item.span.amount != null)) deltas.set(item.checkpoint, item);
   }
   for (const call of calls.values()) {
     const row = {};
@@ -567,15 +576,19 @@ function checkpointBounds(records, checkpoints, evidenceFor) {
   }
   const fields = ['input', 'output', 'cached', 'writes'];
   for (const [i, field] of fields.entries()) {
-    let explicit = 0, cumulative = 0;
-    for (const call of calls.values()) explicit += call[field] ?? 0;
+    let explicit = 0, ceiling = 0, cumulative = 0;
+    for (const call of calls.values()) {
+      explicit += call[field] ?? 0;
+      ceiling += i < 2 ? call[field] : subsetBounds(call, field, exporting)[1];
+    }
     let missing = false;
     for (const delta of deltas.values()) {
       const count = delta.usage[codexKeys[i]];
       if (count == null) missing = true;
       else cumulative += count;
     }
-    if (!Number.isSafeInteger(explicit) || (missing ? explicit < cumulative : explicit !== cumulative)) return false;
+    if (!Number.isSafeInteger(ceiling) || !Number.isSafeInteger(cumulative) ||
+        ceiling < cumulative || (!missing && explicit > cumulative)) return false;
   }
   // Only calls without a reasoning count have spare capacity for unknown
   // reasoning. An explicit zero commits the entire output to other tokens.
@@ -594,7 +607,7 @@ function checkpointBounds(records, checkpoints, evidenceFor) {
 // A checkpoint interval can cross several turns, and a turn can straddle
 // intervals. Check each connected set together. Flow is only a feasibility
 // test: never attribute an inferred reasoning count to an individual call.
-function fitsReasoning(groups, intervals) {
+function fitsSubsets(groups, intervals) {
   const source = [], sink = [];
   function edge(from, to, capacity) {
     const forward = { to, capacity }, back = { to: from, capacity: 0 };
@@ -644,8 +657,8 @@ function fitsReasoning(groups, intervals) {
   const ports = new Map(), supplies = [], demands = [];
   for (const span of intervals) {
     const port = [];
-    ports.set(span, { port, outside: span.output });
-    supplies.push(edge(source, port, span.reasoning));
+    ports.set(span, { port, outside: span.capacity });
+    supplies.push(edge(source, port, span.amount));
   }
   // First satisfy every turn's lower bound. Output outside a closed
   // interval can accommodate reasoning without drawing on its total.
@@ -655,7 +668,7 @@ function fitsReasoning(groups, intervals) {
     let free = 0;
     for (const [span, output] of spans) {
       if (!output) continue;
-      if (span.reasoning == null) free += output;
+      if (span.amount == null) free += output;
       else {
         const interval = ports.get(span);
         interval.outside -= output;
@@ -676,14 +689,14 @@ function fitsReasoning(groups, intervals) {
   return saturate(supplies);
 }
 
-function reconcileTurns(turns, evidenceFor) {
+function reconcileTurns(turns, evidenceFor, exporting) {
   const owners = new Map();
   for (const group of turns.values()) {
     if (!group.calls.length || !group.checkpoints.length) continue;
-    group.bounds = checkpointBounds(group.calls, group.checkpoints, evidenceFor);
+    group.bounds = checkpointBounds(group.calls, group.checkpoints, evidenceFor, exporting);
     if (!group.bounds) { group.disputed = true; continue; }
     for (const [span, output] of group.bounds.spans) {
-      if (span.reasoning == null || !output) continue;
+      if (span.amount == null || !output) continue;
       if (!owners.has(span)) owners.set(span, []);
       owners.get(span).push(group);
     }
@@ -695,14 +708,101 @@ function reconcileTurns(turns, evidenceFor) {
     for (const current of connected) {
       seen.add(current);
       for (const [span, output] of current.bounds.spans) {
-        if (span.reasoning == null || !output || intervals.has(span)) continue;
+        if (span.amount == null || !output || intervals.has(span)) continue;
         intervals.add(span);
         for (const owner of owners.get(span)) connected.add(owner);
       }
     }
-    if (!fitsReasoning([...connected], intervals)) {
+    if (!fitsSubsets([...connected], intervals)) {
       for (const current of connected) current.disputed = true;
     }
+  }
+}
+
+// A turn may report several checkpoints for several calls without saying
+// which call owns each increment. Compare their sums, never pair by index.
+// Preserve bounds through export so later copies cannot change a validated sum.
+function collectRanges(turns, { field, capacity }, ranges, shared) {
+  const intervals = new Map(), groups = [], links = new Map();
+  function link(span, group, size) {
+    if (!links.has(span)) links.set(span, []);
+    links.get(span).push([group, size]);
+  }
+  function add(span, order, size, ids) {
+    if (!intervals.has(span)) intervals.set(span, []);
+    intervals.get(span).push({ order, size, ids });
+  }
+  for (const { calls, checkpoints } of turns.values()) {
+    const active = checkpoints.filter(item => item.usage?.[capacity] && item.spans[field].amount != null);
+    if (!calls.length) {
+      for (const item of active) {
+        if (!item.rid) continue;
+        const ids = [item.rid], size = item.usage[capacity];
+        add(item.spans[field], item.order, size, ids);
+        link(item.spans[field], groups.push([ids, size]) - 1, size);
+      }
+      continue;
+    }
+    if (!active.length || !calls.every(item => item.rid)) continue;
+    const ids = [...new Set(calls.map(item => item.rid))].sort();
+    const all = new Map(checkpoints.filter(item => item.usage?.[capacity]).map(item => [item.checkpoint, item]));
+    const bySpan = new Map();
+    for (const item of active) {
+      const span = item.spans[field];
+      if (!bySpan.has(span)) bySpan.set(span, new Map());
+      bySpan.get(span).set(item.checkpoint, item);
+    }
+    const total = [...all.values()].reduce((n, item) => n + item.usage[capacity], 0);
+    const index = groups.push([ids, total]) - 1;
+    const covered = new Set();
+    let min = 0, max = total;
+    for (const [span, steps] of bySpan) {
+      const size = [...steps.values()].reduce((n, item) => n + item.usage[capacity], 0);
+      if (steps.size === all.size) add(span, steps.values().next().value.order, size, ids);
+      if ([...steps.keys()].some(key => covered.has(key))) continue;
+      for (const key of steps.keys()) covered.add(key);
+      link(span, index, size);
+      if (steps.size !== all.size) {
+        min += Math.max(0, span.amount - (span.capacity - size));
+        max -= Math.max(0, size - span.amount);
+      }
+    }
+    if (min || max < total) ranges.push([min, max, ids]);
+  }
+  // When a turn straddles multiple shared intervals, separate bounds
+  // alone lose the fact that its spare capacity can be used only once.
+  // Keep just the connected groups for this additional joint check.
+  const adjacent = new Map();
+  for (const [span, edges] of links) for (const [i] of edges) {
+    if (!adjacent.has(i)) adjacent.set(i, []);
+    adjacent.get(i).push(span);
+  }
+  const seen = new Set();
+  for (const [span, edges] of links) {
+    if (seen.has(span) || edges.length < 2 || edges.every(([i, n]) => groups[i][1] === n)) continue;
+    const spans = new Set([span]), local = new Map(), constraints = [];
+    for (const part of spans) {
+      seen.add(part);
+      let size = 0;
+      const portions = [];
+      for (const [i, n] of links.get(part)) {
+        if (!local.has(i)) {
+          local.set(i, local.size);
+          for (const other of adjacent.get(i)) spans.add(other);
+        }
+        size += n;
+        portions.push([local.get(i), n]);
+      }
+      constraints.push([Math.max(0, part.amount - (part.capacity - size)), Math.min(size, part.amount), portions]);
+    }
+    shared.push([field, [...local.keys()].map(i => groups[i]), constraints]);
+  }
+  for (const [span, parts] of intervals) {
+    const keys = parts.sort((a, b) => a.order - b.order).flatMap(part => part.ids);
+    const size = parts.reduce((n, part) => n + part.size, 0);
+    // Other days can absorb at most their own capacity. Their counters and
+    // timestamps never leave the journal.
+    ranges.push([Math.max(0, span.amount - (span.capacity - size)), Math.min(size, span.amount), keys]);
   }
 }
 
@@ -798,7 +898,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
-      const observations = [], intervals = new Map();
+      const observations = [];
       for (const { calls, checkpoints } of turns.values()) {
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
@@ -835,10 +935,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity });
           if (!item.p) {
-            if (item.span.reasoning != null && raw.output_tokens) {
-              if (!intervals.has(item.span)) intervals.set(item.span, new Map());
-              intervals.get(item.span).set(row.rid, item);
-            }
             for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, alias, row.rid);
           }
           item.rid = row.rid;
@@ -867,30 +963,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             for (const rid of candidates) rememberCheckpoint(priorKeys, alias, rid);
           }
         }
-        // A closed interval can have local calls for some steps and only
-        // cumulative evidence for others. Keep each unambiguous local
-        // replacement in the same range for subsequent cross-root checks.
-        if (seen.size === 1 && group.calls.every(item => item.rid)) {
-          for (const item of group.checkpoints) {
-            if (item.usage?.output_tokens && item.span.reasoning != null) {
-              if (!intervals.has(item.span)) intervals.set(item.span, new Map());
-              for (const rid of ids) intervals.get(item.span).set(rid, item);
-            }
-          }
-        }
         mixed.set(turn, { relevant: group.relevant, calls: group.calls.map(checkpointCall),
-          checkpoints: group.checkpoints.map(({ checkpoint, span, usage }) => ({ checkpoint, span, usage })) });
+          checkpoints: group.checkpoints.map(({ checkpoint, spans, usage }) => ({ checkpoint, span: spans?.reasoning, usage })) });
       }
-      for (const [span, steps] of intervals) {
-        const ordered = [...steps.keys()].sort((a, b) => steps.get(a).order - steps.get(b).order);
-        // Several calls can share a checkpoint. Its output contributes once.
-        const output = [...new Set(steps.values())].reduce((sum, item) => sum + item.usage.output_tokens, 0);
-        // Outside steps can absorb at most their own output. Export only
-        // constraints on the selected rows, never the other day's counts.
-        // Even one step can be constrained by a later zero-output checkpoint.
-        ranges.push([Math.max(0, span.reasoning - (span.output - output)),
-          Math.min(output, span.reasoning), ordered]);
-      }
+      for (const subset of subsets) collectRanges(turns, subset, ranges[subset.field], ranges.shared);
       if (mixed.size) comparisons.push({ turns: mixed, entry });
     }
   } catch { issue(entry, 'Owned Codex root unavailable'); }
@@ -1017,9 +1093,15 @@ function isUsageKey(key) {
   return typeof key === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(key);
 }
 
-// Restrict an exported interval to a narrower receipt. Only unknown
-// reasoning can vary between zero and the corresponding output count.
-function importRanges(input = [], ranges, rows, selected) {
+function exportedSubset(row, field) {
+  const count = field === 'reasoning' ? row.reasoning : field === 'cached' ? row.cache_read : row.cache_write;
+  const capacity = field === 'reasoning' ? whole(row.out) : whole(whole(row.in) + whole(row.cache_read) + whole(row.cache_write));
+  return { low: whole(count), high: whole(count ?? (field === 'reasoning' ? row.out : row.in)), capacity };
+}
+
+// Restrict an exported interval to a narrower receipt. Preserve the part
+// already consumed by excluded rows without importing those rows.
+function importRanges(input = [], ranges, rows, selected, field) {
   if (!Array.isArray(input) || input.length > MAX_ROWS) throw Error();
   let remaining = MAX_ROWS;
   for (const range of input) {
@@ -1035,19 +1117,97 @@ function importRanges(input = [], ranges, rows, selected) {
       if (!isUsageKey(id) || !row) throw Error();
       if (selected.has(id)) kept.push(id);
       else {
-        min -= whole(row.reasoning ?? row.out);
-        max -= whole(row.reasoning);
+        const outside = exportedSubset(row, field);
+        min -= outside.high;
+        max -= outside.low;
       }
     }
     if (kept.length) ranges.push([Math.max(0, min), max, kept]);
   }
 }
 
+// Cache changes the price. A protected exporter can defer an unknown
+// allocation until all sources have been joined, but the reader cannot
+// charge for a split inconsistent with the cumulative evidence.
+function subsetBounds(evidence, field, exporting) {
+  const count = evidence[field];
+  if (count != null) return [count, count];
+  if (field === 'reasoning') return [0, evidence.output ?? 0];
+  const other = field === 'cached' ? evidence.writes : evidence.cached;
+  return [0, exporting ? Math.max(0, (evidence.input ?? evidence.uncached ?? 0) - (other ?? 0)) : 0];
+}
+
+// The protected form contains opaque row IDs, capacities and local indices.
+// A narrowed receipt retains only the remaining bounds for each group.
+function sharedLimits(input = [], rows, selected, target) {
+  if (!Array.isArray(input) || input.length > MAX_ROWS) throw Error();
+  let remaining = MAX_ROWS * 9;
+  for (const [field, groups, constraints] of input) {
+    if (!subsets.some(s => s.field === field) || !Array.isArray(groups) || !groups.length ||
+        !Array.isArray(constraints) || !constraints.length) throw Error();
+    const kept = groups.map(([keys, capacity, min = 0, max = capacity]) => {
+      if (!Array.isArray(keys) || (remaining -= keys.length + 1) < 0 ||
+          !Number.isSafeInteger(capacity) || whole(min) > whole(max) || max > capacity) throw Error();
+      const ids = keys.filter(id => {
+        if (!isUsageKey(id) || !rows.has(id)) throw Error();
+        if (selected.has(id)) return true;
+        const outside = exportedSubset(rows.get(id), field);
+        min += outside.low;
+        max -= outside.capacity - outside.high;
+        return false;
+      });
+      if (min > max) throw Error();
+      return [ids, capacity, min, max];
+    });
+    const free = kept.map(([, size]) => size);
+    const limits = constraints.map(([low, high, parts]) => {
+      if (whole(low) > whole(high) || !Array.isArray(parts) || !parts.length || (remaining -= parts.length) < 0) throw Error();
+      let size = 0;
+      const edges = parts.map(([i, n]) => {
+        if (whole(i) >= kept.length || (free[i] -= whole(n)) < 0) throw Error();
+        size = whole(size + n);
+        return [i, n];
+      });
+      if (high > size) throw Error();
+      return [low, high, edges];
+    });
+    if (kept.some(([ids]) => ids.length)) target.push([field, kept, limits]);
+  }
+}
+
+function checkShared([field, groups, constraints], evidenceFor, exporting) {
+  const bounds = groups.map(([ids, capacity, min = 0, max = capacity]) => {
+    for (const id of ids) {
+      const evidence = evidenceFor(id) ?? {};
+      const [low, high] = subsetBounds(evidence, field, exporting);
+      min += low;
+      const row = {};
+      if (!resolveNative(evidence, row)) {
+        const size = field === 'reasoning' ? row.out : row.in + row.cache_read + row.cache_write;
+        max -= size - high;
+      }
+    }
+    return { bounds: { min, max, spans: new Map() }, free: capacity };
+  });
+  const spans = constraints.map(([low, high, parts]) => {
+    const span = { amount: high, capacity: high - low };
+    for (const [i, n] of parts) {
+      const group = bounds[i];
+      group.free -= n;
+      span.capacity += n;
+      group.bounds.spans.set(span, (group.bounds.spans.get(span) ?? 0) + n);
+    }
+    return span;
+  });
+  for (const group of bounds) if (group.free) group.bounds.spans.set({}, group.free);
+  return fitsSubsets(bounds, spans);
+}
+
 // Express every interval as bounds on the difference between cumulative
 // reasoning before and after it. Copies share both endpoints of a step.
 // The resulting difference constraints are feasible iff there is no
 // negative cycle. No implied value is ever written to an accounting row.
-function checkRanges(ranges, owners, identities, evidenceFor, conflict) {
+function checkRanges(ranges, owners, identities, evidenceFor, conflict, field = 'reasoning', exporting = false) {
   const steps = new Map();
   function constrain(from, to, low, high) {
     from.edges.push([to, high]);
@@ -1056,10 +1216,11 @@ function checkRanges(ranges, owners, identities, evidenceFor, conflict) {
   function step(key) {
     const id = owners.get(key) ?? key;
     if (!steps.has(id)) {
-      const { reasoning, output } = evidenceFor(id) ?? {};
+      const evidence = evidenceFor(id) ?? {};
+      const [min, max] = subsetBounds(evidence, field, exporting);
       const rank = steps.size * 2;
       const before = { id, rank, edges: [] }, after = { id, rank: rank + 1, edges: [] };
-      constrain(before, after, reasoning ?? 0, reasoning ?? output ?? 0);
+      constrain(before, after, min, max);
       steps.set(id, { before, after });
     }
     return steps.get(id);
@@ -1153,7 +1314,17 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       if (current.has(pair[1])) rememberCheckpoint(priorKeys, pair[0], pair[1]);
       else if (neighbors.has(pair[1])) turnKeys.push([neighbors.get(pair[1]), 'prior', pair[0]]);
     }
-    importRanges(value.reasoningRanges, ranges, exportedRows, current);
+    for (const { field, property } of subsets) importRanges(value[property], ranges[field], exportedRows, current, field);
+    sharedLimits(value.sharedLimits, exportedRows, current, ranges.shared);
+    const totals = new Map();
+    if (value.explicitTotals !== undefined) {
+      if (!Array.isArray(value.explicitTotals) || value.explicitTotals.length > MAX_ROWS) throw Error();
+      for (const pair of value.explicitTotals) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !isUsageKey(pair[0]) ||
+            !exportedRows.has(pair[0]) || totals.has(pair[0])) throw Error();
+        totals.set(pair[0], whole(pair[1]));
+      }
+    }
     for (const candidate of value.rows) {
       try {
         if (!candidate || Object.keys(candidate).some(key => !rowKeys.includes(key)) || !/^nori-usage:[a-f0-9]{64}$/.test(candidate.rid)) throw new Error('Invalid exported usage identity');
@@ -1165,7 +1336,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         const raw = inclusive.has(row.rid) && candidate.in != null
           ? { ...candidate, in: undefined, inclusive: whole(candidate.in + usage.cache_read + usage.cache_write) }
           : candidate;
-        if (ms >= bounds.start && ms < bounds.end && accept(row, entry, raw)) entry.records++;
+        if (ms >= bounds.start && ms < bounds.end && accept(row, entry, { ...raw, total: totals.get(row.rid) })) entry.records++;
       } catch { entry.invalid++; issue(entry, 'Invalid exported usage row'); }
     }
   } catch { issue(entry, 'Protected source export unavailable, stale or unsafe'); }
@@ -1505,7 +1676,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
-  const comparisons = [], priorKeys = new Map(), turnKeys = [], ranges = [];
+  const comparisons = [], priorKeys = new Map(), turnKeys = [];
+  const ranges = { reasoning: [], cached: [], writes: [], shared: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
@@ -1517,9 +1689,18 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const rid = owners.get(key) ?? key;
     return cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
   };
-  checkRanges(ranges, owners, identities, evidenceFor, conflict);
+  for (const { field } of subsets) checkRanges(ranges[field], owners, identities, evidenceFor, conflict, field, !!exportMetadata);
+  for (const limit of ranges.shared) {
+    if (checkShared(limit, evidenceFor, !!exportMetadata)) continue;
+    for (const [ids] of limit[1]) for (const id of ids) {
+      const identity = identities.get(owners.get(id) ?? id);
+      if (!identity) continue;
+      identity.disputed = true;
+      if (identity.entry) conflict(identity.entry);
+    }
+  }
   for (const { turns, entry } of comparisons) {
-    reconcileTurns(turns, evidenceFor);
+    reconcileTurns(turns, evidenceFor, !!exportMetadata);
     for (const { relevant, disputed, calls } of turns.values()) {
       if (!relevant || !disputed) continue;
       issue(entry, 'Modern and cumulative Codex evidence do not reconcile');
@@ -1588,12 +1769,18 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   }
   const selected = undisputed.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
   if (exportMetadata) {
-    const inclusiveInputs = [], checkpointKeys = [];
+    const inclusiveInputs = [], checkpointKeys = [], explicitTotals = [];
     // The protected reader can distinguish an omitted optional counter
     // from a provider-confirmed zero. Native receipt rows keep their shape.
     for (const row of selected) {
       const evidence = identities.get(row.rid)?.evidence;
       if (!evidence) continue;
+      if (evidence.total != null) explicitTotals.push([row.rid, evidence.total]);
+      else if (evidence.input != null && evidence.uncached != null) {
+        // This row has both prompt conventions. Preserve the independently
+        // reported inclusive input even if later copies add cache evidence.
+        explicitTotals.push([row.rid, evidence.input + evidence.output]);
+      }
       if (evidence.reasoning == null) delete row.reasoning;
       if (evidence.cached == null) delete row.cache_read;
       if (evidence.writes == null) delete row.cache_write;
@@ -1604,14 +1791,21 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     for (const [legacy, targets] of priorKeys) {
       for (const rid of targets) if (ids.has(rid)) checkpointKeys.push([legacy, rid]);
     }
-    const reasoningRanges = ranges.map(([min, max, keys]) =>
-      [min, max, keys.map(id => owners.get(id) ?? id)]).filter(([, , keys]) => keys.every(id => ids.has(id)));
-    if (checkpointKeys.length > MAX_ROWS * 2 || turnKeys.length > MAX_ROWS ||
-        reasoningRanges.reduce((n, range) => n + range[2].length, 0) > MAX_ROWS) throw new Error('Checkpoint inventory exceeds bound');
+    for (const { field, property } of subsets) {
+      const selectedRanges = ranges[field].map(([min, max, keys]) =>
+        [min, max, keys.map(id => owners.get(id) ?? id)]).filter(([, , keys]) => keys.every(id => ids.has(id)));
+      if (selectedRanges.reduce((n, range) => n + range[2].length, 0) > MAX_ROWS) throw new Error('Range inventory exceeds bound');
+      if (selectedRanges.length) exportMetadata[property] = selectedRanges;
+    }
+    if (checkpointKeys.length > MAX_ROWS * 2 || turnKeys.length > MAX_ROWS) throw new Error('Checkpoint inventory exceeds bound');
+    const limits = ranges.shared.map(([field, groups, spans]) => [field,
+      groups.map(([keys, ...counts]) => [keys.map(key => owners.get(key) ?? key), ...counts]), spans])
+      .filter(([, groups]) => groups.every(([keys]) => keys.every(key => ids.has(key))));
+    if (limits.length) exportMetadata.sharedLimits = limits;
+    if (explicitTotals.length) exportMetadata.explicitTotals = explicitTotals;
     if (checkpointKeys.length) exportMetadata.checkpointKeys = checkpointKeys;
     if (turnKeys.length) exportMetadata.turnKeys = turnKeys;
     if (inclusiveInputs.length) exportMetadata.inclusiveInputs = inclusiveInputs;
-    if (reasoningRanges.length) exportMetadata.reasoningRanges = reasoningRanges;
   }
   native ??= { matched: 0, pending: selected.length };
   const complete = readable && !sources.some(entry => entry.partialDay || entry.gaps?.length);
