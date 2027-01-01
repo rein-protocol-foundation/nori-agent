@@ -509,6 +509,17 @@ function reconcileOperations(records, entry, conflict) {
       }
     }
   }
+  // Complementary fragments can contradict each other without disagreeing
+  // on a single field. Thoughts are already part of the output, never pixels.
+  for (const row of groups.values()) {
+    if (row.disputed) continue;
+    const images = row.operation === 'gemini-image' ? row.imageOutput ?? 0 : 0;
+    if ((row.output != null && images + (row.reasoning ?? 0) > row.output) ||
+        (row.input != null && (row.cached ?? 0) + (row.writes ?? 0) > row.input)) {
+      row.disputed = true;
+      conflict(entry);
+    }
+  }
   return records.filter(row => !groups.has(row.responseHash) ||
     (groups.get(row.responseHash) === row && !row.disputed));
 }

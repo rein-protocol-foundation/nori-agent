@@ -87,7 +87,8 @@ export async function observeGoogleImage(invoke, begin) {
       const sdkId = output?.responseId ?? output?.id;
       const fallback = candidates.length === 1 && candidates[0] === attempt &&
         !(data?.responseId && sdkId && data.responseId !== sdkId) ? output : undefined;
-      const result = data?.usageMetadata || !fallback ? data : {
+      const hasMetadata = data?.usageMetadata && Object.keys(data.usageMetadata).length > 0;
+      const result = hasMetadata || !fallback ? data : {
         usageMetadata: fallback.usageMetadata ?? fallback.metadata?.usageMetadata,
         usage: fallback.usage, responseId: data?.responseId ?? fallback.responseId ?? fallback.id,
         imageOnly: data?.imageOnly ?? fallback.imageOnly,

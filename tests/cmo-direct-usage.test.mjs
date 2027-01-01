@@ -501,7 +501,7 @@ test('SDK counters after throttling belong only to a unique successful POST', as
   const f = fixture(t);
   const generateImage = async () => {
     googlePost(429, {})();
-    googlePost(200, { responseId: 'retry' })();
+    googlePost(200, { responseId: 'retry', usageMetadata: {} })();
     return { ...imageEvidence('retry', 100), images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] };
   };
   await renderImage(f.store, { prompt: 'sample' }, undefined, { dbPath: f.dbPath, generateImage,
@@ -512,3 +512,18 @@ test('SDK counters after throttling belong only to a unique successful POST', as
   assert.deepEqual(operations.map(row => row.imageOutput), [100]);
   assert.deepEqual(partialRequests.map(row => [row.status, row.total]), [[429, null]]);
 });
+
+for (const reverse of [false, true]) {
+  test('image and reasoning counts must fit the combined output, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    const split = imageEvidence('same', 100);
+    delete split.usageMetadata.promptTokenCount;
+    const counted = imageEvidence('same', null, 90);
+    counted.usageMetadata.thoughtsTokenCount = 10;
+    counted.usageMetadata.totalTokenCount = 111;
+    for (const value of reverse ? [counted, split] : [split, counted]) {
+      beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+    }
+    assert.equal((await assertConflict(f)).totals.knownCostUsd, 0);
+  });
+}
