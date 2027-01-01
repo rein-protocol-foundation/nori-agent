@@ -423,13 +423,16 @@ function checkpointCounters(current) {
   return { input_tokens: raw.inclusive, output_tokens: row.out, cached_input_tokens: row.cache_read,
     cache_write_input_tokens: row.cache_write, reasoning_output_tokens: raw.reasoning };
 }
+function resetsCounters(current, previous) {
+  return !previous || current.input_tokens < previous.input_tokens || current.output_tokens < previous.output_tokens;
+}
 function subtractCounters(current, previous) {
   // A broken checkpoint also invalidates the next delta. Do not count the
   // entire cumulative value as new usage after losing its baseline.
   if (!current || previous === null) return null;
   // Optional subsets can disappear between snapshots. Only the primary
   // counters can establish a reset. A falling cache subset cannot be priced.
-  if (!previous || current.input_tokens < previous.input_tokens || current.output_tokens < previous.output_tokens) {
+  if (resetsCounters(current, previous)) {
     return { ...current, reasoning_output_tokens: current.reasoning_output_tokens ?? 0 };
   }
   const delta = Object.fromEntries(codexKeys.map(key => [key, (current[key] ?? 0) - (previous[key] ?? 0)]));
@@ -437,6 +440,15 @@ function subtractCounters(current, previous) {
   if (codexKeys.some(key => delta[key] < 0) || delta.cached_input_tokens + delta.cache_write_input_tokens > delta.input_tokens ||
       delta.reasoning_output_tokens > delta.output_tokens) return null;
   return delta;
+}
+
+// The append-only ledger already hashes this original five-counter shape.
+// Keep it solely for identity, so corrected arithmetic cannot bypass an
+// existing reported row. Never use these values to price or validate usage.
+function legacyIdentityCounters(current, previous) {
+  const values = Object.fromEntries(codexKeys.map(key => [key, current[key] ?? 0]));
+  if (!previous || codexKeys.some(key => values[key] < (previous[key] ?? 0))) return values;
+  return Object.fromEntries(codexKeys.map(key => [key, values[key] - (previous[key] ?? 0)]));
 }
 
 function codexIdentity(item, usage) {
@@ -461,22 +473,35 @@ function matchesCheckpoints(records, checkpoints) {
     if (!item.usage) return false;
     deltas.set(item.checkpoint, item);
   }
-  const fields = ['input', 'output', 'cached', 'writes', 'reasoning'];
-  return fields.every((field, i) => {
-    let explicit = 0, cumulative = 0, explicitKnown = true, cumulativeKnown = true;
-    for (const call of calls.values()) {
-      if (field === 'reasoning' && call.reasoning == null) explicitKnown = false;
-      explicit += call[field] ?? 0;
-    }
-    for (const delta of deltas.values()) {
-      if (field === 'reasoning' && !delta.reasoningKnown) cumulativeKnown = false;
-      cumulative += delta.usage[codexKeys[i]];
-    }
-    // Partial reasoning sums still bound the total from below.
-    return Number.isSafeInteger(explicit) && Number.isSafeInteger(cumulative) &&
-      (!explicitKnown || cumulative <= explicit) && (!cumulativeKnown || explicit <= cumulative);
-  });
+  const fields = ['input', 'output', 'cached', 'writes'];
+  for (const [i, field] of fields.entries()) {
+    let explicit = 0, cumulative = 0;
+    for (const call of calls.values()) explicit += call[field] ?? 0;
+    for (const delta of deltas.values()) cumulative += delta.usage[codexKeys[i]];
+    if (!Number.isSafeInteger(explicit) || explicit !== cumulative) return false;
+  }
+  // Only calls without a reasoning count have spare capacity for unknown
+  // reasoning. An explicit zero commits the entire output to other tokens.
+  let callMin = 0, callMax = 0;
+  for (const call of calls.values()) {
+    callMin += call.reasoning ?? 0;
+    callMax += call.reasoning ?? call.output ?? 0;
+  }
+  const spans = new Map();
+  for (const delta of deltas.values()) {
+    spans.set(delta.span, (spans.get(delta.span) ?? 0) + delta.usage.output_tokens);
+  }
+  let min = 0, max = 0;
+  for (const [span, output] of spans) {
+    // A span between explicit cumulative counts can cross turns. Only the
+    // output in other turns can absorb reasoning outside this turn.
+    const outside = span.output - output;
+    min += Math.max(0, (span.reasoning ?? 0) - outside);
+    max += Math.min(output, span.reasoning ?? output);
+  }
+  return callMin <= max && min <= callMax;
 }
+
 async function collectCodex(source, config, bounds, accept) {
   const entry = sourceEntry(source, 'codex-owned');
   // These two private homes are isolated by Unix account. Shared homes must
@@ -524,7 +549,7 @@ async function collectCodex(source, config, bounds, accept) {
         }
         scannedBytes += info.size; if (info.size > MAX_FILE || scannedBytes > 256 * 1024 * 1024) throw new Error('Codex journal exceeds bound');
         const content = (await stableFile(file)).toString('utf8');
-        let meta, turn, model, previous, sequence = 0;
+        let meta, turn, model, previous, previousRaw, span, sequence = 0;
         const records = [], legacy = [], contexts = new Map();
         for (const line of content.split('\n')) {
           if (!line.trim()) continue;
@@ -539,13 +564,25 @@ async function collectCodex(source, config, bounds, accept) {
           }
           if (event.type === 'event_msg' && p.type === 'token_count' && p.info?.total_token_usage) {
             const total = checkpointCounters(p.info.total_token_usage);
-            const usage = subtractCounters(total, previous);
+            let usage = subtractCounters(total, previous);
+            if (usage) {
+              if (resetsCounters(total, previous)) span = { start: 0, output: 0 };
+              span.output += usage.output_tokens;
+              if (total.reasoning_output_tokens != null && span.start != null) {
+                const reasoning = total.reasoning_output_tokens - span.start;
+                if (reasoning < 0 || reasoning > span.output) usage = null;
+                else span.reasoning = reasoning;
+              }
+            }
             // Equal deltas at the same instant can still be separate calls.
             // Only copies of the same cumulative transition are duplicates.
-            legacy.push({ t: event.timestamp, usage, turn, model,
-              checkpoint: hash(JSON.stringify([event.timestamp, previous, total])),
-              reasoningKnown: total?.reasoning_output_tokens != null &&
-                (previous === undefined || previous?.reasoning_output_tokens != null) });
+            const keyCounters = usage && legacyIdentityCounters(p.info.total_token_usage, previousRaw);
+            previousRaw = p.info.total_token_usage;
+            legacy.push({ t: event.timestamp, usage, turn, model, span, keyCounters,
+              checkpoint: hash(JSON.stringify([event.timestamp, previous, total])) });
+            if (!usage || total.reasoning_output_tokens != null) {
+              span = { start: total?.reasoning_output_tokens, output: 0 };
+            }
             previous = !usage && previous !== null ? null : total;
           }
         }
@@ -577,6 +614,7 @@ async function collectCodex(source, config, bounds, accept) {
         }
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
+      const legacyIds = new Map();
       for (const item of observations) {
         try {
           const ms = Date.parse(item.t); if (ms < bounds.start || ms >= bounds.end) continue;
@@ -585,9 +623,17 @@ async function collectCodex(source, config, bounds, accept) {
           // A repeated cumulative checkpoint has no new call. A per-call
           // record can legitimately report explicit zero input and output.
           if (!item.p && Object.values(raw).every(value => !value)) continue;
+          let identity = codexIdentity(item, item.keyCounters ?? raw);
+          if (!item.p) {
+            // Retain existing IDs for ordinary deltas. Disambiguate a second
+            // distinct transition without charging a copied journal again.
+            const key = hash(identity);
+            if (!legacyIds.has(key)) legacyIds.set(key, item.checkpoint);
+            else if (legacyIds.get(key) !== item.checkpoint) identity = JSON.stringify([key, item.checkpoint]);
+          }
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
-            responseId: item.p?.response_id, identity: codexIdentity(item, raw) });
+            responseId: item.p?.response_id, identity });
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }

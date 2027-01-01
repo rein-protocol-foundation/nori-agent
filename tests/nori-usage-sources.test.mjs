@@ -824,3 +824,68 @@ test('a falling cache subset cannot reset the primary counters or become a fresh
   assert.equal(result.coverage.complete, false);
   assert.deepEqual(result.rows.map(r => [r.in, r.cache_read, r.out]), [[7, 4, 100]]);
 });
+
+function snapshot(input_tokens, output_tokens, reasoning_output_tokens) {
+  return { input_tokens, output_tokens, reasoning_output_tokens };
+}
+
+for (const reasoning of [0, 1, 2, 90]) {
+  test('missing reasoning fits only its own output, cumulative reasoning=' + reasoning, async t => {
+    const config = checkpointFixture(t, [
+      record('one', snapshot(11, 100, 0)), record('two', snapshot(11, 1)),
+      cumulative(snapshot(22, 101, reasoning)),
+    ]);
+    const { fetchImpl, requests } = nativeService();
+    if (reasoning <= 1) {
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+      assert.equal(result.refresh.accepted, 2);
+    } else {
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    }
+  });
+}
+
+for (const last of [2, 3, 90]) {
+  test('reasoning across an omitted checkpoint is bounded by intervening output, last=' + last, async t => {
+    const config = checkpointFixture(t, [
+      cumulative(snapshot(11, 100, 0)),
+      cumulative(snapshot(22, 101), '2026-11-05T10:00:01Z'),
+      cumulative(snapshot(33, 102, last), '2026-11-05T10:00:02Z'),
+    ]);
+    const { fetchImpl, requests } = nativeService();
+    if (last === 2) {
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+      assert.equal(result.refresh.accepted, 3);
+    } else {
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    }
+  });
+}
+
+for (const last of [undefined, 4]) {
+  test('legacy-only equal deltas at one instant retain both transitions across copies, last=' + last, async t => {
+    const events = [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200, last))];
+    const config = checkpointFixture(t, events);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events });
+    const { fetchImpl } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.refresh.accepted, 2);
+    assert.equal(new Set(result.rows.map(row => row.rid)).size, 2);
+    assert.equal(result.rows.reduce((n, r) => n + r.in + r.out, 0), 222);
+    assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.skipped, 2);
+  });
+}
+
+test('a changed reasoning split retains the prior reported key and refuses a second charge', async t => {
+  const later = '2026-11-05T10:00:01Z';
+  const config = checkpointFixture(t, [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200, 4), later)]);
+  const { reported, fetchImpl, requests } = nativeService();
+  const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 4 };
+  const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', later, old])).digest('hex');
+  reported.set(rid, { rid, t: later, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+    in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 4, priced: false, cost: 0, status: 200 });
+  await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /Conflicting native reported/);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
