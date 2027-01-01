@@ -11,7 +11,11 @@ git diff --check
 
 The baseline failed 14 of 26 independent native and cache probes. The candidate
 passed all 26 and the four overlapping CMO probe groups (5, 6, 6 and 6).
-The wider suite passed 436 tests. Two opt-in integrations and a Linux UID test
+The first review reproduced invalid identity joins, cumulative overcounting,
+unrelated historical failures and duplicated fragments during reconciliation.
+All 16 added tests failed before correction and passed afterwards. A missing
+reasoning count now leaves the two 111-token deltas at 222 tokens.
+The wider suite passed 452 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

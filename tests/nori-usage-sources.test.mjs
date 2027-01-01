@@ -744,3 +744,83 @@ test('missing reported output cannot confirm an explicit zero output', async t =
   await assert.rejects(refreshNoriUsage({ config, bounds, fetchImpl: native.fetchImpl }), /Conflicting native reported/);
   assert.ok(native.requests.every(r => r.method !== 'POST'));
 });
+
+for (const journal of [false, true]) {
+  for (const id of ['   ', {}, 'bad\nkey', 'x'.repeat(513)]) {
+    test('invalid response ID cannot join fragments, journal=' + journal + ', id=' + JSON.stringify(id).slice(0, 12), t => {
+      const parts = journal ? [{ id, input_tokens: 11 }, { id, output_tokens: 100 }]
+        : [{ id, input: 11 }, { id, output: 100 }];
+      return checkNative(nativeFixture(t, journal, parts));
+    });
+  }
+}
+
+function checkpointFixture(t, events) {
+  const root = fixture(t);
+  codexJournal(root, 'checkpoints.jsonl', { events });
+  return { codexRoots: [{ id: 'acp', root }] };
+}
+
+for (const key of ['reasoningTokens', 'reasoning_output_tokens']) {
+  test('an omitted ' + key + ' cannot reset the cumulative prompt and output', async t => {
+    const config = checkpointFixture(t, [
+      cumulative({ input_tokens: 11, cached_input_tokens: 4, output_tokens: 100, [key]: 1 }),
+      cumulative({ input_tokens: 22, cached_input_tokens: 8, output_tokens: 200 }, '2026-11-05T10:00:01Z'),
+    ]);
+    const { fetchImpl, reported } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.coverage.complete, true);
+    assert.deepEqual([...reported.values()].map(r => [r.in, r.cache_read, r.out]), [[7, 4, 100], [7, 4, 100]]);
+  });
+}
+
+test('an unrelated historical checkpoint conflict ends once the baseline is restored', async t => {
+  const old = '2026-11-03T10:00:00Z';
+  const config = checkpointFixture(t, [
+    { ...record('old', counters(11, 4, 100)), timestamp: old },
+    cumulative({ ...counters(11, 4, 100), total_tokens: 112 }, old),
+    cumulative(counters(22, 8, 200), '2026-11-03T10:00:01Z'),
+    { type: 'turn_context', timestamp: time, payload: { turn_id: 'today', model: 'gpt-5.4-mini' } },
+    cumulative(counters(33, 12, 300)),
+  ]);
+  await checkNative(config, [7, 4, 0, 100, 0]);
+});
+
+for (const reverse of [false, true]) {
+  test('cumulative comparison uses each response once after joining sparse copies, reverse=' + reverse, async t => {
+    const usage = counters(11, 4, 100);
+    const records = [record('same', { input_tokens: 11 }), record('same', usage)];
+    const config = checkpointFixture(t, [...(reverse ? records.reverse() : records), cumulative(usage)]);
+    await checkNative(config, [7, 4, 0, 100, 1]);
+  });
+}
+
+test('distinct cumulative checkpoints with the same delta and timestamp corroborate two calls', async t => {
+  const config = checkpointFixture(t, [record('one', counters(11, 4, 100)), cumulative(counters(11, 4, 100)),
+    record('two', counters(11, 4, 100)), cumulative({ ...counters(22, 8, 200), reasoning_output_tokens: 2 })]);
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.rows.length, 2);
+});
+
+test('missing cumulative reasoning cannot contradict known per-call reasoning', async t => {
+  const config = checkpointFixture(t, [
+    record('one', counters(11, 4, 100)), cumulative(counters(11, 4, 100)),
+    record('two', counters(11, 4, 100)), cumulative({ input_tokens: 22, cached_input_tokens: 8, output_tokens: 200 },
+      '2026-11-05T10:00:01Z'),
+  ]);
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, true);
+  assert.deepEqual(result.rows.map(r => r.reasoning), [1, 1]);
+});
+
+test('a falling cache subset cannot reset the primary counters or become a fresh baseline', async t => {
+  const config = checkpointFixture(t, [
+    cumulative(counters(11, 4, 100)),
+    cumulative({ input_tokens: 22, output_tokens: 200 }, '2026-11-05T10:00:01Z'),
+    cumulative(counters(33, 8, 300), '2026-11-05T10:00:02Z'),
+  ]);
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, false);
+  assert.deepEqual(result.rows.map(r => [r.in, r.cache_read, r.out]), [[7, 4, 100]]);
+});
