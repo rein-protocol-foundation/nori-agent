@@ -65,8 +65,12 @@ the current ACP export before selecting the day. This covers the sandbox
 deadline across midnight. A matching immutable native record keeps its original
 timestamp when its counters agree. Otherwise new sandbox rows use dispatch time.
 Within one Google render, each matching POST retains its own HTTP status and
-counters. The SDK result can supply missing counters for a single unambiguous
-success. Independent retries count separately. For image and CLI operations,
+counters. The SDK result can supply missing IDs and counters for a single
+unambiguous success or supplement a matching successful response by ID.
+The optional `google_image_usage` table preserves numeric candidate, prompt,
+cache and thought counts plus a conflict flag. This distinguishes text from
+reasoning even when both totals and image counts agree. Older ledgers need
+no backfill. Independent retries count separately. For image and CLI operations,
 matching response evidence can fill missing details. Disagreement on a known
 counter, modality split or tool model excludes the disputed operation from
 the known subtotal and marks coverage incomplete. Conflicting accounting

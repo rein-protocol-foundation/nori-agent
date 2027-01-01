@@ -357,11 +357,11 @@ function googlePost(status, body, compress = false) {
   };
 }
 
-function renderObserved({ dbPath, store }, dispatch) {
+function renderObserved({ dbPath, store }, dispatch, sdk = {}) {
   return renderImage(store, { prompt: 'sample' }, undefined, { dbPath,
     generateImage: async () => {
       await dispatch();
-      return { images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] };
+      return { ...sdk, images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] };
     },
     fetch: async () => Response.json({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
       candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'PASS' }] } }] }),
@@ -527,3 +527,57 @@ for (const reverse of [false, true]) {
     assert.equal((await assertConflict(f)).totals.knownCostUsd, 0);
   });
 }
+
+for (const reverse of [false, true]) {
+  for (const partial of [false, true]) {
+    test(`text cannot become reasoning for one response, reverse=${reverse}, partial=${partial}`, async t => {
+      const f = fixture(t);
+      const text = imageEvidence('same', 90);
+      if (partial) delete text.usageMetadata.promptTokenCount;
+      const thought = imageEvidence('same', 90, 90);
+      thought.usageMetadata.thoughtsTokenCount = 10;
+      thought.usageMetadata.totalTokenCount = 111;
+      for (const value of reverse ? [thought, text] : [text, thought]) {
+        beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+      }
+      beginUsage(f.dbPath, 'rewrite', provider, model)(200, { usage });
+      await assertConflict(f);
+    });
+  }
+}
+
+test('Google SDK identity fills a missing HTTP ID even with full HTTP counters', async t => {
+  const f = fixture(t);
+  for (let i = 0; i < 2; i++) {
+    await renderObserved(f, () => googlePost(200, imageEvidence(undefined, 100))(), imageEvidence('one', 100));
+  }
+  const receipt = await f.receipt();
+  assert.equal(receipt.totals.totalTokens, 135);
+  assert.equal(receipt.coverage.cmo.duplicates, 1);
+});
+
+test('Google SDK complements sparse HTTP metadata but cannot override a known split', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => googlePost(200, { responseId: 'one', usageMetadata: { totalTokenCount: 111 } })(),
+    imageEvidence('one', 100));
+  assert.equal((await f.receipt()).totals.totalTokens, 123);
+  await renderObserved(f, () => googlePost(200, imageEvidence('one', 90))(), imageEvidence('one', 100));
+  await assertConflict(f);
+});
+
+test('a conflict within one Google response blocks refresh without any stable ID', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => googlePost(200, imageEvidence(undefined, 90))(), imageEvidence(undefined, 100));
+  await assertConflict(f);
+});
+
+test('only an exact SDK identity can supplement one of two successful Google POSTs', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => {
+    googlePost(200, { responseId: 'other' })();
+    googlePost(200, { responseId: 'matched' })();
+  }, imageEvidence('matched', 90));
+  const { operations, partialRequests } = await f.collect();
+  assert.deepEqual(operations.map(row => row.imageOutput), [90]);
+  assert.deepEqual(partialRequests.map(row => row.total), [null]);
+});

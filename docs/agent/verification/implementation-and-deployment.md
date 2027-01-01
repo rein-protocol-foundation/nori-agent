@@ -12,7 +12,9 @@ git diff --check
 Independent review found that merged image and reasoning counts could exceed
 output and empty HTTP metadata could mask SDK usage. Both orders of the
 conflict and the SDK fallback failed before the correction.
-299 passed. Two opt-in native integrations and one Linux UID case skipped.
+A second review exposed missing SDK identity and counter reconciliation and
+a text versus reasoning conflict. Seven additional cases failed before the fix.
+307 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin

@@ -487,19 +487,22 @@ async function collectImport(source, bounds, now, accept) {
 function reconcileOperations(records, entry, conflict) {
   const groups = new Map();
   for (const row of records) {
-    if (row.responseHash && (row.operation === 'gemini-image' || row.operation.startsWith('codex-'))) {
-      groups.set(row.responseHash, null);
+    if (row.operation === 'gemini-image' || row.operation.startsWith('codex-')) {
+      groups.set(row.responseHash ?? row.attempt, null);
     }
   }
   const fields = ['operation', 'provider', 'model', 'status', 'input', 'output', 'cached', 'writes',
-    'reasoning', 'total', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
+    'reasoning', 'total', 'candidates', 'promptTokens', 'thoughts', 'cacheRead', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
   for (const row of records) {
-    const key = row.responseHash;
+    const key = row.responseHash ?? row.attempt;
     if (!groups.has(key)) continue;
     const first = groups.get(key);
-    if (!first) {
-      groups.set(key, row);
-    } else if (!first.disputed) {
+    if (!first) groups.set(key, row);
+    if (row.conflict) {
+      const group = first ?? row;
+      if (!group.disputed) conflict(entry);
+      group.disputed = true;
+    } else if (first && !first.disputed) {
       if (fields.some(k => first[k] != null && row[k] != null && first[k] !== row[k])) {
         first.disputed = true;
         conflict(entry);
@@ -514,14 +517,20 @@ function reconcileOperations(records, entry, conflict) {
   for (const row of groups.values()) {
     if (row.disputed) continue;
     const images = row.operation === 'gemini-image' ? row.imageOutput ?? 0 : 0;
-    if ((row.output != null && images + (row.reasoning ?? 0) > row.output) ||
+    if ((row.promptTokens != null && row.input != null && row.promptTokens !== row.input) ||
+        (row.cacheRead != null && row.cached != null && row.cacheRead !== row.cached) ||
+        (row.thoughts != null && row.reasoning != null && row.thoughts !== row.reasoning) ||
+        (row.candidates != null && row.output != null && row.candidates + (row.thoughts ?? row.reasoning ?? 0) !== row.output) ||
+        (row.output != null && images + (row.reasoning ?? 0) > row.output) ||
         (row.input != null && (row.cached ?? 0) + (row.writes ?? 0) > row.input)) {
       row.disputed = true;
       conflict(entry);
     }
   }
-  return records.filter(row => !groups.has(row.responseHash) ||
-    (groups.get(row.responseHash) === row && !row.disputed));
+  return records.filter(row => {
+    const group = groups.get(row.responseHash ?? row.attempt);
+    return !group || (group === row && !group.disputed);
+  });
 }
 
 // A private, metadata-only sidecar. Never scan editorial history or infer usage
@@ -546,9 +555,13 @@ async function collectCmo(source, bounds, { accept, conflict, identities, gatewa
     const first = db.prepare('SELECT MIN(started) AS t FROM direct_usage').get().t;
     entry.partialDay = first === null || first > bounds.start;
     const details = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_details'").get();
+    const google = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='google_image_usage'").get();
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
       ${details ? ',writes,imageModel,imageInput,imagePixels,imageOutput' : ''}
-      FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''} WHERE started >= ? AND started < ?
+      ${google ? ',candidates,promptTokens,thoughts,cacheRead,conflict' : ''}
+      FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''}
+      ${google ? 'LEFT JOIN google_image_usage USING(attempt)' : ''}
+      WHERE started >= ? AND started < ?
       AND (started >= ? OR (operation='sandbox' AND responseHash IS NOT NULL))
       ORDER BY started LIMIT ?`).all(bounds.start - SANDBOX_WINDOW, bounds.end, bounds.start, MAX_ROWS + 1);
     if (records.length > MAX_ROWS) throw Error();

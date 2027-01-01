@@ -85,15 +85,10 @@ export async function observeGoogleImage(invoke, begin) {
       // Never attribute the SDK's overall result to a failed or ambiguous POST.
       const data = attempt.chunks.length ? evidence(attempt) : attempt.data;
       const sdkId = output?.responseId ?? output?.id;
-      const fallback = candidates.length === 1 && candidates[0] === attempt &&
-        !(data?.responseId && sdkId && data.responseId !== sdkId) ? output : undefined;
-      const hasMetadata = data?.usageMetadata && Object.keys(data.usageMetadata).length > 0;
-      const result = hasMetadata || !fallback ? data : {
-        usageMetadata: fallback.usageMetadata ?? fallback.metadata?.usageMetadata,
-        usage: fallback.usage, responseId: data?.responseId ?? fallback.responseId ?? fallback.id,
-        imageOnly: data?.imageOnly ?? fallback.imageOnly,
-      };
-      attempt.finish(attempt.status ?? (fallback ? 200 : null), result);
+      const identified = typeof sdkId === 'string' && sdkId.length > 0 && data?.responseId === sdkId;
+      const sdk = ((candidates.length === 1 && candidates[0] === attempt) ||
+        (identified && attempt.status >= 200 && attempt.status < 300)) ? output : undefined;
+      attempt.finish(attempt.status ?? (sdk ? 200 : null), data, sdk);
     }
   }
 }
