@@ -1,5 +1,18 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #216 · SA2.1 · 2026-12-31 PST · Codex · [Linear review reads](acceptance-evidence.md#linear-review-reads).
+The new test failed with `tracking_review_history_unavailable` before the fix. Only explicit null
+and false now pass the trash check. Missing or malformed flags, trashed or archived issues and
+incomplete pagination still block writes. Node 24.16.0 in Bash or zsh passed 91 tests, scaffold
+and diff checks. Revert the guard change to roll back. CI and live acceptance pending. OCI stopped,
+deployment and receipt pending recovery.
+
+```sh
+node --test tests/{nori-acceptance,task-links,task-tracking,task-sync-observer,task-pair,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
 Refs #193 · SA2-TASK · 2026-12-30 PST · Codex · [Live failure and local fix](acceptance-evidence.md#concurrent-edits-on-a-linked-pair).
 Node 26.13.1, Bash or zsh.
 

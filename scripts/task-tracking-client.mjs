@@ -91,7 +91,7 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority: 
         !issue?.id || issue.id !== task.linearIssue || issue.team?.id !== config.linear.teamId || !issue.state?.id ||
         !issue.updatedAt)) throw Error('tracking_pair_mismatch');
     if (github === unavailable || linear === unavailable) return null;
-    if (review && (issue.archivedAt !== null || issue.trashed !== false ||
+    if (review && (issue.archivedAt !== null || (issue.trashed !== null && issue.trashed !== false) ||
         issue.attachments.pageInfo?.hasNextPage !== false ||
         issue.attachments.nodes.filter(a => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\//i.test(a.url)).length !== 1 ||
         issue.comments?.pageInfo?.hasNextPage !== false || !Array.isArray(issue.comments.nodes)))
