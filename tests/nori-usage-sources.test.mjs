@@ -1423,3 +1423,78 @@ for (const isolated of [false, true]) {
     assert.equal(reported.size, 1);
   });
 }
+
+for (const isolated of [false, true]) {
+  for (const [first, total, valid] of [[0, 2, false], [1, 0, false], [0, 1, true], [1, 2, true]]) {
+    test('split reasoning range across roots, isolated=' + isolated + ', first=' + first + ', total=' + total, async t => {
+      const events = sharedSpan([['a', first], ['b', undefined, total]]);
+      const sources = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const config = await readRoots(t, sources, isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+    });
+  }
+
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const sparse of [undefined, 0]) {
+      test('optional cache across roots, isolated=' + isolated + ', key=' + key + ', sparse=' + sparse, async t => {
+        const sources = [sparse, 4].map(value => checkpointFixture(t, [record('same', { ...snapshot(11, 100), [key]: value })]));
+        const config = await readRoots(t, sources, isolated);
+        await checkNative(config, sparse === 0 ? undefined : key === 'cached_input_tokens' ? [7, 4, 0, 100, 0] : [7, 0, 4, 100, 0]);
+      });
+    }
+  }
+}
+
+test('wider protected exports keep preceding legacy IDs when reading only the second day', async t => {
+  const before = new Date(Date.parse(bounds.end) - 1000).toISOString();
+  const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+  const day = calendarDayBounds({ date: '2026-11-06' });
+  const sources = [checkpointFixture(t, [cumulative(legacyShape, before)]),
+    checkpointFixture(t, [{ ...record('one', legacyShape), timestamp: after }])];
+  const { fetchImpl, requests, reported } = nativeService();
+  const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', before, legacyShape])).digest('hex');
+  reported.set(rid, { rid, t: before, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+    in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+  const config = await readRoots(t, sources, true, { start: bounds.start, end: day.end });
+  await assert.rejects(refreshNoriUsage({ config, bounds: day, now, fetchImpl }), /Conflicting native reported/);
+  assert.equal(reported.size, 1);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
+
+for (const isolated of [false, true]) {
+  for (const local of ['a', 'b']) {
+    test('partly overlapping reasoning interval, isolated=' + isolated + ', local=' + local, async t => {
+      const events = sharedSpan([['a', 0], ['b', undefined, 2]]);
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record' || e.payload.turn_id === local)),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg' && e.payload.turn_id !== local))];
+      await checkNative(await readRoots(t, roots, isolated));
+    });
+  }
+}
+
+test('a malformed protected reasoning interval blocks refresh before any write', async t => {
+  const events = sharedSpan([['a', 0], ['b', undefined, 1]]).filter(e => e.type !== 'token_usage_record');
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path;
+  const data = JSON.parse(readFileSync(path));
+  assert.equal(data.reasoningRanges.length, 1);
+  const ids = data.reasoningRanges[0][2];
+  ids[1] = ids[0];
+  writeFileSync(path, JSON.stringify(data));
+  await checkNative(config);
+});
+
+test('a narrower import keeps only the selected share of an exported reasoning range', async t => {
+  const events = sharedSpan([['a', 0], ['b', undefined, 1]]);
+  const sources = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+    checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+  const config = await readRoots(t, sources, true);
+  const { fetchImpl } = nativeService();
+  const interval = { start: new Date(Date.parse(time) + 500).toISOString(), end: bounds.end };
+  const result = await refreshNoriUsage({ config, bounds: interval, now, fetchImpl });
+  assert.equal(result.refresh.accepted, 1);
+  assert.equal(result.rows[0].out, 1);
+});

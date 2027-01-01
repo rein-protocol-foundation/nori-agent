@@ -62,7 +62,11 @@ across roots, missing reasoning became zero and adjacent old keys were lost.
 Ten new probes failed before correction. All 14 pass, including explicit
 zeros and a valid call the next day. Four additional cross-midnight probes
 with the baseline collector confirmed no second write.
-The wider suite passed 614 tests. Two opt-in integrations and a Linux UID test
+The twelfth review found that split roots lost shared reasoning constraints,
+wide exports lost neighboring legacy keys and missing cache counts became
+zero. Seven of 17 initial tests and four partial-overlap cases failed before
+correction. All 23 now pass, including malformed and narrowed ranges.
+The wider suite passed 637 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

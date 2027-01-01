@@ -698,7 +698,7 @@ function reconcileTurns(turns, evidenceFor) {
   }
 }
 
-async function collectCodex(source, config, bounds, accept, comparisons, priorKeys, turnKeys) {
+async function collectCodex(source, config, bounds, accept, { comparisons, priorKeys, turnKeys, ranges }) {
   const entry = sourceEntry(source, 'codex-owned');
   // These two private homes are isolated by Unix account. Shared homes must
   // explicitly opt in and can restrict ownership to a canonical project tree.
@@ -790,7 +790,7 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
-      const observations = [];
+      const observations = [], intervals = new Map();
       for (const { calls, checkpoints } of turns.values()) {
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
@@ -827,6 +827,10 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity });
           if (!item.p) {
+            if (item.span.reasoning != null && raw.output_tokens) {
+              if (!intervals.has(item.span)) intervals.set(item.span, new Map());
+              intervals.get(item.span).set(row.rid, raw.output_tokens);
+            }
             for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, alias, row.rid);
           }
           item.rid = row.rid;
@@ -855,8 +859,28 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
             for (const rid of candidates) rememberCheckpoint(priorKeys, alias, rid);
           }
         }
+        // A closed interval can have local calls for some steps and only
+        // cumulative evidence for others. Keep each unambiguous local
+        // replacement in the same range for subsequent cross-root checks.
+        if (ids.size === 1 && seen.size === 1) {
+          for (const item of group.checkpoints) {
+            if (item.usage?.output_tokens && item.span.reasoning != null) {
+              if (!intervals.has(item.span)) intervals.set(item.span, new Map());
+              intervals.get(item.span).set(candidates[0], item.usage.output_tokens);
+            }
+          }
+        }
         mixed.set(turn, { relevant: group.relevant, calls: group.calls.map(checkpointCall),
           checkpoints: group.checkpoints.map(({ checkpoint, span, usage }) => ({ checkpoint, span, usage })) });
+      }
+      for (const [span, steps] of intervals) {
+        const output = [...steps.values()].reduce((sum, n) => sum + n, 0);
+        // Outside steps can absorb at most their own output. Export only
+        // constraints on the selected rows, never the other day's counts.
+        if (steps.size > 1 || output < span.output) {
+          ranges.push([Math.max(0, span.reasoning - (span.output - output)),
+            Math.min(output, span.reasoning), [...steps.keys()]]);
+        }
       }
       if (mixed.size) comparisons.push({ turns: mixed, entry });
     }
@@ -980,7 +1004,58 @@ function reconcileCheckpointKeys(priorKeys, identities, conflict, cmo) {
   return owners;
 }
 
-async function collectImport(source, bounds, now, accept, priorKeys, turnKeys) {
+function isUsageKey(key) {
+  return typeof key === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(key);
+}
+
+// Restrict an exported interval to a narrower receipt. Only unknown
+// reasoning can vary between zero and the corresponding output count.
+function importRanges(input = [], ranges, rows, selected) {
+  if (!Array.isArray(input) || input.length > MAX_ROWS) throw Error();
+  let remaining = MAX_ROWS;
+  for (const range of input) {
+    if (!Array.isArray(range) || range.length !== 3) throw Error();
+    const [low, high, keys] = range;
+    if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low < 0 || low > high ||
+        !Array.isArray(keys) || !keys.length || keys.length > remaining || new Set(keys).size !== keys.length) throw Error();
+    remaining -= keys.length;
+    const kept = [];
+    let min = low, max = high;
+    for (const id of keys) {
+      const row = rows.get(id);
+      if (!isUsageKey(id) || !row) throw Error();
+      if (selected.has(id)) kept.push(id);
+      else {
+        min -= whole(row.reasoning ?? row.out);
+        max -= whole(row.reasoning);
+      }
+    }
+    if (kept.length) ranges.push([Math.max(0, min), max, kept]);
+  }
+}
+
+// A step can acquire reasoning evidence from another root after the
+// per-journal checks. Validate the entire closed interval once more.
+function checkRanges(ranges, owners, identities, evidenceFor, conflict) {
+  for (const [low, high, keys] of ranges) {
+    const ids = new Set(keys.map(key => owners.get(key) ?? key));
+    let min = 0, max = 0;
+    for (const id of ids) {
+      const evidence = evidenceFor(id);
+      min += evidence?.reasoning ?? 0;
+      max += evidence?.reasoning ?? evidence?.output ?? 0;
+    }
+    if (ids.size === keys.length && low <= high && min <= high && low <= max) continue;
+    for (const id of ids) {
+      const identity = identities.get(id);
+      if (!identity) continue;
+      identity.disputed = true;
+      if (identity.entry) conflict(identity.entry);
+    }
+  }
+}
+
+async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys, ranges }) {
   const entry = sourceEntry(source, 'protected-export');
   try {
     if (!Number.isSafeInteger(source.expectedUid) || !Number.isFinite(source.maxAgeHours) || source.maxAgeHours <= 0) throw new Error('Import requires owner and freshness bounds');
@@ -999,13 +1074,18 @@ async function collectImport(source, bounds, now, accept, priorKeys, turnKeys) {
     }
     const pairs = value.checkpointKeys === undefined ? [] : value.checkpointKeys;
     if (!Array.isArray(pairs) || pairs.length > MAX_ROWS * 2) throw new Error('Invalid checkpoint inventory');
-    const current = new Set();
+    const current = new Set(), neighbors = new Map(), exportedRows = new Map();
+    if (value.inclusiveInputs !== undefined && (!Array.isArray(value.inclusiveInputs) ||
+        value.inclusiveInputs.length > MAX_ROWS || !value.inclusiveInputs.every(isUsageKey))) throw Error();
+    const inclusive = new Set(value.inclusiveInputs ?? []);
     for (const candidate of value.rows) {
       const ms = Date.parse(candidate?.t);
+      exportedRows.set(candidate.rid, candidate);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
     }
     for (const [turn, kind, rid] of turns) {
-      const missing = !value.coverage?.complete && kind === 'call' && !current.has(rid);
+      const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
+      if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
       turnKeys.push([turn, missing ? 'incomplete' : kind, rid]);
     }
     for (const pair of pairs) {
@@ -1014,14 +1094,21 @@ async function collectImport(source, bounds, now, accept, priorKeys, turnKeys) {
         throw new Error('Invalid checkpoint identity');
       }
       if (current.has(pair[1])) rememberCheckpoint(priorKeys, pair[0], pair[1]);
+      else if (neighbors.has(pair[1])) turnKeys.push([neighbors.get(pair[1]), 'prior', pair[0]]);
     }
+    importRanges(value.reasoningRanges, ranges, exportedRows, current);
     for (const candidate of value.rows) {
       try {
         if (!candidate || Object.keys(candidate).some(key => !rowKeys.includes(key)) || !/^nori-usage:[a-f0-9]{64}$/.test(candidate.rid)) throw new Error('Invalid exported usage identity');
         const usage = normalizeUsage({ input: candidate.in, output: candidate.out, cacheRead: candidate.cache_read, cacheWrite: candidate.cache_write, cache_write_1h: candidate.cache_write_1h, reasoning: candidate.reasoning });
         const row = { ...exportedRow(candidate), ...usage, provider: boundedName(candidate.provider), model: boundedName(candidate.model), agent: boundedName(candidate.agent), priced: false, cost: 0 };
         const ms = Date.parse(row.t); if (!Number.isFinite(ms) || !Number.isSafeInteger(row.status) || row.status < 100 || row.status > 599) throw new Error('Invalid exported timestamp');
-        if (ms >= bounds.start && ms < bounds.end && accept(row, entry, candidate)) entry.records++;
+        // An exported net input is provisional when a Codex cache subset
+        // was absent. Rebuild the known inclusive prompt before joining.
+        const raw = inclusive.has(row.rid) && candidate.in != null
+          ? { ...candidate, in: undefined, inclusive: whole(candidate.in + usage.cache_read + usage.cache_write) }
+          : candidate;
+        if (ms >= bounds.start && ms < bounds.end && accept(row, entry, raw)) entry.records++;
       } catch { entry.invalid++; issue(entry, 'Invalid exported usage row'); }
     }
   } catch { issue(entry, 'Protected source export unavailable, stale or unsafe'); }
@@ -1307,7 +1394,7 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
 }
 
 /** Collect sanitized inference rows; identity hashes stay local and never become report dimensions. */
-export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, checkpointKeys, turnKeys = [], gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
+export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, exportMetadata, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Explicit Nori usage source configuration required');
   for (const key of ['profiles', 'codexRoots', 'imports']) if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].length > 32)) throw new Error('Invalid usage source configuration');
@@ -1361,9 +1448,10 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
-  const comparisons = [], priorKeys = new Map();
-  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons, priorKeys, turnKeys));
-  for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, priorKeys, turnKeys));
+  const comparisons = [], priorKeys = new Map(), turnKeys = [], ranges = [];
+  const metadata = { comparisons, priorKeys, turnKeys, ranges };
+  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
+  for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
   linkTurnKeys(turnKeys, identities, priorKeys, conflict, cmo);
   const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
@@ -1372,6 +1460,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const rid = owners.get(key) ?? key;
     return cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
   };
+  checkRanges(ranges, owners, identities, evidenceFor, conflict);
   for (const { turns, entry } of comparisons) {
     reconcileTurns(turns, evidenceFor);
     for (const { relevant, disputed, calls } of turns.values()) {
@@ -1441,17 +1530,31 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     }
   }
   const selected = undisputed.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
-  if (checkpointKeys) {
+  if (exportMetadata) {
+    const inclusiveInputs = [], checkpointKeys = [];
     // The protected reader can distinguish an omitted optional counter
     // from a provider-confirmed zero. Native receipt rows keep their shape.
     for (const row of selected) {
-      if (identities.get(row.rid)?.evidence?.reasoning == null && !cmo?.byRid.has(row.rid)) delete row.reasoning;
+      const evidence = identities.get(row.rid)?.evidence;
+      if (!evidence) continue;
+      if (evidence.reasoning == null) delete row.reasoning;
+      if (evidence.cached == null) delete row.cache_read;
+      if (evidence.writes == null) delete row.cache_write;
+      if (evidence.writes1h == null) delete row.cache_write_1h;
+      if (evidence.input != null && evidence.uncached == null) inclusiveInputs.push(row.rid);
     }
     const ids = new Set(selected.map(row => row.rid));
     for (const [legacy, targets] of priorKeys) {
       for (const rid of targets) if (ids.has(rid)) checkpointKeys.push([legacy, rid]);
     }
-    if (checkpointKeys.length > MAX_ROWS * 2) throw new Error('Checkpoint inventory exceeds bound');
+    const reasoningRanges = ranges.map(([min, max, keys]) =>
+      [min, max, keys.map(id => owners.get(id) ?? id)]).filter(([, , keys]) => keys.every(id => ids.has(id)));
+    if (checkpointKeys.length > MAX_ROWS * 2 || turnKeys.length > MAX_ROWS ||
+        reasoningRanges.reduce((n, range) => n + range[2].length, 0) > MAX_ROWS) throw new Error('Checkpoint inventory exceeds bound');
+    if (checkpointKeys.length) exportMetadata.checkpointKeys = checkpointKeys;
+    if (turnKeys.length) exportMetadata.turnKeys = turnKeys;
+    if (inclusiveInputs.length) exportMetadata.inclusiveInputs = inclusiveInputs;
+    if (reasoningRanges.length) exportMetadata.reasoningRanges = reasoningRanges;
   }
   native ??= { matched: 0, pending: selected.length };
   const complete = readable && !sources.some(entry => entry.partialDay || entry.gaps?.length);
@@ -1461,10 +1564,9 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
 
 export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, now = new Date() }) {
   if (!idPattern.test(config.sourceId ?? '')) throw new Error('Export requires sourceId');
-  const checkpointKeys = [], turnKeys = [];
-  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, checkpointKeys, turnKeys, readNativePrices: false });
-  if (turnKeys.length > MAX_ROWS) throw new Error('Turn inventory exceeds bound');
-  return { schemaVersion: 1, ...(turnKeys.length && { turnKeys }), ...(checkpointKeys.length && { checkpointKeys }), sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
+  const exportMetadata = {};
+  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false });
+  return { schemaVersion: 1, ...exportMetadata, sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
     interval: { start: new Date(bounds.start).toISOString(), end: new Date(bounds.end).toISOString() }, ...result };
 }
 /** Explicit accounting refresh only: append owned direct usage through Magpie's native ingest API.
