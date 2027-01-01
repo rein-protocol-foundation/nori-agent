@@ -6,7 +6,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { apiCost, priceVersion } from './receipt-api-prices.mjs';
-import { collectNoriUsageSources, gatewayEvidence } from './nori-usage-sources.mjs';
+import { collectNoriUsageSources, gatewayEvidence, servedModel } from './nori-usage-sources.mjs';
 import { receiptIcon, providerIconName, modelIconName } from './daily-agent-receipt-icons.mjs';
 
 const DAY = 86_400_000;
@@ -71,7 +71,7 @@ function safeRow(row) {
       (row.err !== undefined && typeof row.err !== 'string')) throw new Error('Malformed Magpie pricing or status');
   if ((row.source !== undefined && !['', 'log', 'reported'].includes(row.source)) ||
       (row.rejected !== undefined && typeof row.rejected !== 'boolean')) throw new Error('Malformed Magpie source');
-  const model = label(/^(?:auto|.*\/auto)$/i.test(row.model ?? '') && typeof row.served === 'string' && !/^(?:auto|.*\/auto)$/i.test(row.served) ? row.served : row.model, 'Unknown model');
+  const model = label(servedModel(row), 'Unknown model');
   // Reporting policy: failed, explicitly zero-usage attempts for an identified
   // model count as $0 even when the native ledger did not invoke its pricer.
   // Keep unresolved models, missing counters and nonzero usage unpriced.
@@ -237,9 +237,16 @@ async function collectMagpieUsageAttempt({ date, timeZone = DEFAULT_TIMEZONE, no
       }
       const direct = [...supplemental.rows.map(row => ({ ...safeRow(row), imageOutput: receiptImages.get(row.rid) })),
         ...partial, ...operations];
-      for (const { index, disputed, imageOutput } of gatewayResponseIds) {
-        if (disputed) rows[index].gateway = false;
-        else if (imageOutput != null) rows[index].imageOutput = imageOutput;
+      for (const { index, excluded, details } of gatewayResponseIds) {
+        if (excluded) rows[index].gateway = false;
+        else if (details) {
+          const row = rows[index];
+          row.imageOutput = details.imageOutput;
+          row.reasoning = details.reasoning ?? row.reasoning;
+          row.cacheRead = details.cacheRead ?? row.cacheRead;
+          row.cacheWrite = details.cacheWrite ?? row.cacheWrite;
+          row.cacheMissing = details.cacheRead == null || details.cacheWrite == null;
+        }
       }
       const priced = rows.map(row => price(row, config.providerAliases ?? {})).concat(direct.map(row => price(row)));
       const summary = summarizeSafe(priced, bounds);

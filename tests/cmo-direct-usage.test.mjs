@@ -765,3 +765,100 @@ test('gateway matches count once with local image details and exclude disputed u
   assert.equal(disputed.totals.totalTokens, 0);
   await assert.rejects(refreshNoriUsage({ config: f.config, bounds, fetchImpl }), /refresh refused/);
 });
+
+function withGateway(f, overrides) {
+  const rows = overrides.map((extra, i) => ({ t: bounds.start, response_id: 'same', rid: 'attempt-' + i,
+    agent: 'gateway', provider: 'google', model: 'gemini-3.1-flash-image', in: 11, out: 100, status: 200,
+    priced: false, cache_read: 0, cache_write: 0, cost: 0, ...extra }));
+  const fetchImpl = async (url, options) => {
+    if (options.method === 'POST') throw Error('unexpected POST');
+    const page = url.searchParams.get('via') === 'through' ? rows : [];
+    return Response.json({ offset: 0, total: page.length, rows: page });
+  };
+  return { ...f, fetchImpl, receipt: () => collectMagpieUsage({ date, sourcesConfig: f.config, fetchImpl }) };
+}
+
+function googleRecord(f, value = imageEvidence('same', 90)) {
+  beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+}
+
+test('a matching gateway cannot hide an imported conflict', async t => {
+  const f = withGateway(fixture(t), [{}]);
+  importResponse(f, 'google', 'gemini-3.1-flash-image', 99);
+  googleRecord(f);
+  const result = await f.receipt();
+  assert.equal(result.totals.totalTokens, 0);
+  assert.equal(result.coverage.supplemental.identityConflicts, 1);
+  await assert.rejects(refreshNoriUsage({ config: f.config, bounds, fetchImpl: f.fetchImpl }), /refresh refused/);
+});
+
+for (const reverse of [false, true]) {
+  test('all conflicting imports are excluded, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    googleRecord(f);
+    importResponse(f, 'google', 'gemini-3.1-flash-image', 100);
+    const source = f.config.imports[0];
+    const payload = JSON.parse(readFileSync(source.path));
+    payload.sourceId = 'second';
+    payload.rows[0].out = 99;
+    const path = join(f.root, 'second.json');
+    writeFileSync(path, JSON.stringify(payload), { mode: 0o600 });
+    f.config.imports.push({ ...source, id: 'second', path });
+    if (reverse) f.config.imports.reverse();
+    assert.equal((await assertConflict(f)).totals.knownCostUsd, 0);
+  });
+}
+
+test('matching gateway attempts with one response count only once', async t => {
+  const f = withGateway(fixture(t), [{}, {}]);
+  googleRecord(f);
+  const { totals } = await f.receipt();
+  assert.equal(totals.totalTokens, 111);
+  assert.equal(totals.imageOutputTokens, 90);
+  assert.equal(totals.estimatedCostUsd, 0.0054355);
+});
+
+test('a missing gateway cache counter does not erase an input lower bound', async t => {
+  const f = withGateway(fixture(t), [{ in: 55, cache_write: undefined }]);
+  googleRecord(f);
+  assert.equal((await f.receipt()).coverage.supplemental.identityConflicts, 1);
+  await assert.rejects(refreshNoriUsage({ config: f.config, bounds, fetchImpl: f.fetchImpl }), /refresh refused/);
+});
+
+for (const imported of [true, false]) {
+  test('missing native reasoning accepts observed thoughts, imported=' + imported, async t => {
+    const f = withGateway(fixture(t), imported ? [] : [{}]);
+    if (imported) {
+      importResponse(f, 'google', 'gemini-3.1-flash-image', 100);
+      const path = f.config.imports[0].path;
+      const payload = JSON.parse(readFileSync(path));
+      delete payload.rows[0].reasoning;
+      writeFileSync(path, JSON.stringify(payload));
+    }
+    const value = imageEvidence('same', 90, 90);
+    value.usageMetadata.thoughtsTokenCount = 10;
+    value.usageMetadata.totalTokenCount = 111;
+    googleRecord(f, value);
+    const { totals, coverage } = await f.receipt();
+    assert.equal(coverage.supplemental.complete, true);
+    assert.equal(totals.reasoningTokens, 10);
+    assert.equal(totals.totalTokens, 111);
+  });
+}
+
+test('served model replaces auto for both receipt and refresh', async t => {
+  const f = withGateway(fixture(t), [{ model: 'auto', served: 'gemini-3.1-flash-image' }]);
+  googleRecord(f);
+  assert.equal((await f.receipt()).totals.estimatedCostUsd, 0.0054355);
+  assert.equal((await refreshNoriUsage({ config: f.config, bounds, fetchImpl: f.fetchImpl })).refresh.accepted, 0);
+});
+
+test('ambiguous gateway cache components keep the known total without a price', async t => {
+  const f = withGateway(fixture(t), [{ in: 7, cache_read: undefined, cache_write: undefined }]);
+  googleRecord(f);
+  const { totals, coverage } = await f.receipt();
+  assert.equal(totals.totalTokens, 111);
+  assert.equal(totals.estimatedCostUsd, null);
+  assert.equal(coverage.supplemental.complete, false);
+  assert.equal(coverage.supplemental.identityConflicts, 0);
+});

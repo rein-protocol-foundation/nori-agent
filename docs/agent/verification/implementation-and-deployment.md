@@ -23,7 +23,10 @@ using the same reconciled evidence for validation and display.
 Review five reproduced six failures around sparse and complete imported
 conflicts and premature defaults. Matching gateway, CLI and imported image
 cases also check the price split and independent tool count.
-327 passed. Two opt-in native integrations and one Linux UID case skipped.
+Review six found that a gateway match could mask a second source.
+Eight tests reproduced multi-source, repeated gateway, missing counter and
+served model failures. An ambiguous cache split stays unpriced.
+336 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin
