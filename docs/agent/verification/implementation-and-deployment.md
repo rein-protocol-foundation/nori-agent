@@ -18,7 +18,11 @@ reasoning count now leaves the two 111-token deltas at 222 tokens.
 The second review found missing reasoning bounds and equal legacy deltas
 colliding at one timestamp. Seven of ten added tests failed before correction.
 The suite now checks both ends of each range, copied journals and compatibility
-with previously reported IDs. The wider suite passed 462 tests. Two opt-in integrations and a Linux UID test
+with previously reported IDs. The third review found that separate turns could
+reuse the same reasoning allowance. Four of the first seven new cases failed
+before correction. All nine now pass, including two interleaved cases. Joint
+validation agreed with exhaustive enumeration on 14,826 small allocations.
+The wider suite passed 471 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

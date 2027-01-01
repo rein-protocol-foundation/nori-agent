@@ -457,12 +457,13 @@ function codexIdentity(item, usage) {
 
 // Reconcile per-call fragments before comparing them with a turn aggregate.
 // Copied journals can repeat both the responses and the checkpoints.
-function matchesCheckpoints(records, checkpoints) {
+function checkpointBounds(records, checkpoints) {
   const calls = new Map(), deltas = new Map();
   for (const item of records) {
     const id = item.p.response_id;
     if (id != null && !validIdentity(id)) return false;
     const raw = item.p.usage ?? {};
+    if (typeof raw !== 'object' || Array.isArray(raw)) return false;
     const key = id == null ? hash(codexIdentity(item, raw)) : responseIdentity(item.provider, id);
     const call = calls.get(key) ?? {};
     const evidence = counterEvidence(nativeCounters(raw, true));
@@ -491,15 +492,122 @@ function matchesCheckpoints(records, checkpoints) {
   for (const delta of deltas.values()) {
     spans.set(delta.span, (spans.get(delta.span) ?? 0) + delta.usage.output_tokens);
   }
-  let min = 0, max = 0;
-  for (const [span, output] of spans) {
-    // A span between explicit cumulative counts can cross turns. Only the
-    // output in other turns can absorb reasoning outside this turn.
-    const outside = span.output - output;
-    min += Math.max(0, (span.reasoning ?? 0) - outside);
-    max += Math.min(output, span.reasoning ?? output);
+  return { min: callMin, max: callMax, spans };
+}
+
+// A checkpoint interval can cross several turns, and a turn can straddle
+// intervals. Check each connected set together. Flow is only a feasibility
+// test: never attribute an inferred reasoning count to an individual call.
+function fitsReasoning(groups, intervals) {
+  const source = [], sink = [];
+  function edge(from, to, capacity) {
+    const forward = { to, capacity }, back = { to: from, capacity: 0 };
+    forward.reverse = back; back.reverse = forward;
+    from.push(forward); to.push(back);
+    return forward;
   }
-  return callMin <= max && min <= callMax;
+  // Augment along shortest paths. Reverse edges let a later turn use room
+  // in a shared interval by moving earlier assignments to another interval.
+  function saturate(edges) {
+    for (;;) {
+      const levels = new Map([[source, 0]]), queue = [source];
+      for (const node of queue) {
+        if (node === sink) break;
+        for (const link of node) {
+          if (!link.capacity || levels.has(link.to)) continue;
+          levels.set(link.to, levels.get(node) + 1);
+          queue.push(link.to);
+        }
+      }
+      if (!levels.has(sink)) return edges.every(link => link.capacity === 0);
+      const next = new Map(), path = [];
+      let node = source;
+      while (node) {
+        if (node === sink) {
+          let amount = Infinity;
+          for (const link of path) amount = Math.min(amount, link.capacity);
+          for (const link of path) { link.capacity -= amount; link.reverse.capacity += amount; }
+          path.length = 0;
+          node = source;
+          continue;
+        }
+        let i = next.get(node) ?? 0;
+        while (i < node.length && (!node[i].capacity || levels.get(node[i].to) !== levels.get(node) + 1)) i++;
+        next.set(node, i);
+        if (i < node.length) {
+          path.push(node[i]);
+          node = node[i].to;
+        } else {
+          levels.delete(node);
+          node = path.pop()?.reverse.to;
+        }
+      }
+    }
+  }
+
+  const ports = new Map(), supplies = [], demands = [];
+  for (const span of intervals) {
+    const port = [];
+    ports.set(span, { port, outside: span.output });
+    supplies.push(edge(source, port, span.reasoning));
+  }
+  // First satisfy every turn's lower bound. Output outside a closed
+  // interval can accommodate reasoning without drawing on its total.
+  for (const group of groups) {
+    const { min, max, spans } = group.bounds;
+    const port = [];
+    let free = 0;
+    for (const [span, output] of spans) {
+      if (!output) continue;
+      if (span.reasoning == null) free += output;
+      else {
+        const interval = ports.get(span);
+        interval.outside -= output;
+        edge(interval.port, port, output);
+      }
+    }
+    demands.push(edge(port, sink, Math.max(0, min - free)));
+    if (max < min) return false;
+  }
+  if (!saturate(demands)) return false;
+  // Then account for the rest of each known interval total. Legacy-only
+  // turns have no per-call restrictions beyond their available output.
+  for (const [i, group] of groups.entries()) demands[i].capacity = group.bounds.max - demands[i].reverse.capacity;
+  for (const { port, outside } of ports.values()) {
+    if (outside < 0) return false;
+    edge(port, sink, outside);
+  }
+  return saturate(supplies);
+}
+
+function reconcileTurns(turns) {
+  const owners = new Map();
+  for (const group of turns.values()) {
+    if (!group.calls.length || !group.checkpoints.length) continue;
+    group.bounds = checkpointBounds(group.calls, group.checkpoints);
+    if (!group.bounds) { group.disputed = true; continue; }
+    for (const [span, output] of group.bounds.spans) {
+      if (span.reasoning == null || !output) continue;
+      if (!owners.has(span)) owners.set(span, []);
+      owners.get(span).push(group);
+    }
+  }
+  const seen = new Set();
+  for (const group of turns.values()) {
+    if (!group.relevant || !group.bounds || seen.has(group)) continue;
+    const connected = new Set([group]), intervals = new Set();
+    for (const current of connected) {
+      seen.add(current);
+      for (const [span, output] of current.bounds.spans) {
+        if (span.reasoning == null || !output || intervals.has(span)) continue;
+        intervals.add(span);
+        for (const owner of owners.get(span)) connected.add(owner);
+      }
+    }
+    if (!fitsReasoning([...connected], intervals)) {
+      for (const current of connected) current.disputed = true;
+    }
+  }
 }
 
 async function collectCodex(source, config, bounds, accept) {
@@ -607,10 +715,13 @@ async function collectCodex(source, config, bounds, accept) {
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
+      reconcileTurns(turns);
       const observations = [];
-      for (const { calls, checkpoints, relevant } of turns.values()) {
-        if (relevant && calls.length && checkpoints.length && !matchesCheckpoints(calls, checkpoints)) {
+      for (const { calls, checkpoints, relevant, disputed } of turns.values()) {
+        if (!relevant) continue;
+        if (disputed) {
           issue(entry, 'Modern and cumulative Codex evidence do not reconcile'); entry.invalid++;
+          continue;
         }
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }

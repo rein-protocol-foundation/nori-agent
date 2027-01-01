@@ -889,3 +889,49 @@ test('a changed reasoning split retains the prior reported key and refuses a sec
   await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /Conflicting native reported/);
   assert.ok(requests.every(r => r.method !== 'POST'));
 });
+
+function sharedSpan(observations) {
+  return observations.flatMap(([turn, reasoning, total], i) => {
+    const timestamp = new Date(Date.parse(time) + i * 1000).toISOString();
+    const call = record('step-' + i, snapshot(11, 1, reasoning));
+    call.timestamp = timestamp;
+    call.payload.turn_id = turn;
+    return [{ type: 'turn_context', timestamp, payload: { turn_id: turn, model: 'gpt-5.4-mini' } }, call,
+      cumulative(snapshot((i + 1) * 11, i + 1, total), timestamp)];
+  });
+}
+
+for (const [a, b, valid] of [[0, 0, false], [1, 1, false], [0, 1, true], [1, 0, true], [undefined, 1, true]]) {
+  test(`two turns must jointly fit shared cumulative reasoning, a=${a}, b=${b}`, async t => {
+    const events = sharedSpan([['a', a], ['b', b, 1]]);
+    const config = checkpointFixture(t, events);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events });
+    if (!valid) return checkNative(config);
+    const { fetchImpl } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.refresh.accepted, 2);
+  });
+}
+
+test('a turn bridging two shared intervals cannot allocate the same output twice', async t => {
+  const config = checkpointFixture(t, sharedSpan([['a', 0], ['b', 1, 1], ['b', 0], ['c', 0, 2]]));
+  await checkNative(config);
+});
+
+test('a disputed checkpoint leaves an unrelated turn visible without retaining the disputed subtotal', async t => {
+  const config = checkpointFixture(t, sharedSpan([['a', 0, 1], ['b', 0, 1]]));
+  const { fetchImpl } = nativeService();
+  const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl, now });
+  assert.equal(receipt.coverage.supplemental.complete, false);
+  assert.equal(receipt.totals.totalTokens, 12);
+  assert.equal(receipt.totals.requests, 1);
+});
+
+for (const [first, valid] of [[1, true], [0, false]]) {
+  test('interleaved turns respect each span even with matching grand totals, first=' + first, async t => {
+    const config = checkpointFixture(t, sharedSpan([['a', 1], ['b', 0, first], ['a', 1], ['b', 0, 2]]));
+    if (!valid) return checkNative(config);
+    const { fetchImpl } = nativeService();
+    assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+  });
+}
