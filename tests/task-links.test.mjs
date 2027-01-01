@@ -507,9 +507,11 @@ test('review requires current audience, private storage, unambiguous pair and un
   await assert.rejects(run(), /owner-only/);
   chmodSync(config.taskLinks.acceptanceStore, 0o700);
   assert.equal(remote.calls, 0);
-  issue.attachments.nodes.push({ url: 'https://github.com/example/nori-agent/issues/2' });
-  await assert.rejects(run(), /history_unavailable/);
-  issue.attachments.nodes.pop();
+  for (const suffix of ['2', 'new/choose']) {
+    issue.attachments.nodes.push({ url: 'https://github.com/example/nori-agent/issues/' + suffix });
+    await assert.rejects(run(), /history_unavailable/);
+    issue.attachments.nodes.pop();
+  }
   issue.comments.pageInfo.hasNextPage = true;
   await assert.rejects(run(), /history_unavailable/);
   issue.comments.pageInfo.hasNextPage = false;

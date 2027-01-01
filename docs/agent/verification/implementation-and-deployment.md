@@ -9,7 +9,9 @@ node scripts/check.mjs
 git diff --check
 ```
 
-104 passed, none skipped. Scaffold and whitespace checks passed. The first failure report
+106 passed, none skipped. Independent review of `788b1a57` found a false refusal for issue
+lists and new issue forms. A second test exposed a missed issue link with repeated slashes.
+Both failed before correction and passed afterward. Review still rejects extra issue routes. Scaffold and whitespace checks passed. The first failure report
 was cut short by a closed output pipe. An untruncated rerun confirmed ten regression failures
 before the fix. No deployment or live acceptance. Keep the previous receipts. Roll back the
 reader and client together with the shared attachment check, and pause status writes if reverted.

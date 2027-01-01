@@ -122,8 +122,9 @@ The [task tracking skill](../../../workspace/skills/nori-task-tracking/SKILL.md)
 Inspect, history reads, the observer and the last account check before a status write require
 exactly one canonical GitHub issue URL on the configured Linear issue. The first 100 attachments
 must be the complete list with an explicit false `hasNextPage`. A repeated URL, a second GitHub
-issue in any repository or malformed evidence blocks the operation. Ordinary reference and pull
-request links can coexist. A refusal during readback cannot undo a write already sent. Preserve
+issue in any repository or malformed evidence blocks the operation. Reference links, pull requests,
+issue lists and new issue forms can coexist during status tracking. Review still rejects
+additional paths under `/issues/`. A refusal during readback cannot undo a write already sent. Preserve
 the receipt, review the pairing and reconcile before considering a new write. Native sync can
 still change the pair between the final check and a provider mutation.
 

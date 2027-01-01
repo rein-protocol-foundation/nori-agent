@@ -24,6 +24,9 @@ export function requireIssuePair(config, task, issue, { review = false } = {}) {
     if (!/^(?:www\.)?github\.com\.?$/i.test(url.hostname)) continue;
     let path;
     try { path = decodeURIComponent(url.pathname); } catch { unavailable(); }
-    if (/^\/[^/]+\/[^/]+\/issues\//i.test(path)) unavailable();
+    const route = /^\/[^/]+\/[^/]+\/issues\/(.*)$/is.exec(path.replace(/\/+/g, '/'));
+    // Status references can include the list and creation forms. Keep the
+    // stricter review rule for any additional path under /issues/.
+    if (route && (review || !/^(?:new(?:\/choose)?\/?)?$/i.test(route[1]))) unavailable();
   }
 }

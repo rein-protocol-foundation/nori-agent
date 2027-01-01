@@ -11,11 +11,12 @@ or incomplete evidence before set and retry, including a change at the last iden
 A later history page with a changed pair cannot settle an earlier write or trigger a second one.
 The [observer tests](../../../tests/task-sync-observer.test.mjs) preserve the receipt and cursor
 even during a simultaneous peer outage. No external pair was read or changed.
-The prior loss of a competing choice remains open pending a new environment.
+The revised status check accepts issue lists and creation forms, while repeated slashes
+in a competing issue URL cannot bypass the check. The prior loss of a competing choice remains open pending a new environment.
 
 初值唯一时，旧版仍会在写前出现第二个工单链接、重复链接或附件分页不完整后写入。
-本地回归确认写前拒绝，写后读回不能误报成功，观察器不推进游标。普通参考链接及
-拉取请求可保留。未操作真实工单对，外部同步覆盖问题仍待新环境验收。
+本地回归确认写前拒绝，写后读回不能误报成功，观察器不推进游标。普通参考链接、
+拉取请求、列表和新建入口可保留，重复斜杠不能绕过检查。未操作真实工单对，外部同步覆盖问题仍待新环境验收。
 
 ## Linear review reads
 

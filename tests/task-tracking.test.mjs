@@ -554,6 +554,7 @@ test('a matching transition older than the baseline cannot verify a new change',
 
 const uncertainLinks = {
   duplicate: attachments(issueLink, issueLink),
+  repeatedSlash: attachments(issueLink, 'https://github.com/example//repo/issues/2'),
   alternate: attachments(issueLink, 'https://GitHub.com/example/repo/%69ssues/2#event'),
   second: attachments(issueLink, issueLink + '2'),
   unrelatedRepository: attachments(issueLink, 'https://github.com/other/repo/issues/9'),
@@ -592,6 +593,16 @@ test('an unrelated attachment and a pull request leave the single canonical issu
   const { api, run } = syncedPair(t);
   api.github.shift();
   api.links = () => attachments('https://example.org/reference', issueLink, 'https://github.com/example/repo/pull/1');
+  assert.equal((await run()).status, 'synchronized');
+  assert.equal(api.writes, 1);
+});
+
+test('GitHub issue lists and creation forms are references during status tracking', async t => {
+  const { api, run } = syncedPair(t);
+  api.github.shift();
+  const root = 'https://github.com/example/repo/issues/';
+  api.atWrite = attachments(issueLink, root, root + 'new?template=bug.yml', root + 'new/choose');
+  api.links = () => api.atWrite;
   assert.equal((await run()).status, 'synchronized');
   assert.equal(api.writes, 1);
 });
