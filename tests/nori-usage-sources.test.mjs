@@ -1,3 +1,4 @@
+import { beginUsage } from '../plugins/rein-cmo/direct-usage.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -516,3 +517,26 @@ test('gateway rate aliases preserve provider and model labels, including served 
   assert.equal(unknown.totals.unpricedRequests, 1);
   assert.equal(unknown.totals.knownCostUsd, 0.01225);
 });
+
+for (const journal of [false, true]) {
+  test('missing native reasoning accepts explicit CMO evidence, journal=' + journal, async t => {
+    const root = realpathSync(fixture(t)), dbPath = join(root, 'editorial.sqlite');
+    const config = { cmoUsage: { path: dbPath + '.usage.sqlite', expectedUid: process.getuid() } };
+    const model = 'gpt-6.2-sol';
+    const usage = { input_tokens: 11, cached_input_tokens: 0, output_tokens: 100 };
+    if (journal) {
+      codexJournal(root, 'one.jsonl', { model, events: [record('same', usage)] });
+      config.codexRoots = [{ id: 'owned', root, originators: ['acpx'], providerAliases: { 'pilot-openai': 'openai' } }];
+    } else {
+      profile(root, { main: [event('turn', 'openai', { responseId: 'same', model, usage: {
+        input: 11, output: 100, cacheRead: 0, cacheWrite: 0 } })] });
+      config.profiles = [{ id: 'main', root }];
+    }
+    beginUsage(dbPath, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, {
+      id: 'same', usage: { ...usage, reasoning_output_tokens: 10 } });
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.identityConflicts, 0);
+    assert.deepEqual(result.rows.map(row => row.reasoning), [10]);
+    assert.equal(result.operations, undefined);
+  });
+}

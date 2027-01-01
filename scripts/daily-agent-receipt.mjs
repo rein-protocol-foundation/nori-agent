@@ -6,7 +6,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { apiCost, priceVersion } from './receipt-api-prices.mjs';
-import { collectNoriUsageSources, gatewayEvidence, servedModel } from './nori-usage-sources.mjs';
+import { collectNoriUsageSources, gatewayEvidence, servedModel, eligibleGateway } from './nori-usage-sources.mjs';
 import { receiptIcon, providerIconName, modelIconName } from './daily-agent-receipt-icons.mjs';
 
 const DAY = 86_400_000;
@@ -83,7 +83,7 @@ function safeRow(row) {
     model, input, output, cacheRead, cacheWrite, reasoning, zeroUsageFailure,
     cacheMissing: row.cache_read === undefined || row.cache_write === undefined,
     error: status >= 400 || Boolean(row.err), priced: row.priced || zeroUsageFailure, cost: row.cost,
-    gateway: !row.source && !row.rejected && !(row.provider === '' && status >= 400) };
+    gateway: eligibleGateway(row) };
 }
 function emptyTotals() {
   return { requests: 0, errors: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
@@ -206,7 +206,7 @@ async function collectMagpieUsageAttempt({ date, timeZone = DEFAULT_TIMEZONE, no
     if (total > maxRows || rows.length + page.rows.length > total) throw new Error('Magpie usage exceeds row bound or total');
     // Detect repeated pages using ephemeral identities; never export these fields.
     for (const [index, row] of page.rows.entries()) {
-      if (row && typeof row.response_id === 'string' && row.response_id && !row.source) {
+      if (row && typeof row.response_id === 'string' && row.response_id && eligibleGateway(row)) {
         gatewayResponseIds.push({ ...gatewayEvidence(row), index: rows.length + index });
       }
       if (row && typeof row.rid === 'string' && row.rid) {

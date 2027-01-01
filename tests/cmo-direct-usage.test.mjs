@@ -862,3 +862,45 @@ test('ambiguous gateway cache components keep the known total without a price', 
   assert.equal(coverage.supplemental.complete, false);
   assert.equal(coverage.supplemental.identityConflicts, 0);
 });
+
+for (const reverse of [false, true]) {
+  test('an explicit mixed response contradicts image-only evidence even without a split, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    const mixed = { ...onlyImage('same'), ...imageEvidence('same', null) };
+    mixed.candidates[0].content.parts.push({ text: 'PRIVATE-MIXED' });
+    const events = [onlyImage('same'), mixed];
+    await renderObserved(f, () => {
+      for (const event of reverse ? events.reverse() : events) googlePost(200, event)();
+    });
+    await assertConflict(f);
+    assert.doesNotMatch(readFileSync(f.path, 'latin1'), /PRIVATE-MIXED/);
+  });
+
+  test('rejected gateway rows cannot own a charge, reverse=' + reverse, async t => {
+    const rows = [{ rejected: true }, {}];
+    const f = withGateway(fixture(t), reverse ? rows.reverse() : rows);
+    googleRecord(f);
+    const { totals } = await f.receipt();
+    assert.equal(totals.totalTokens, 111);
+    assert.equal(totals.estimatedCostUsd, 0.0054355);
+  });
+}
+
+test('conflicting one-hour cache writes cannot hide behind equal write totals', async t => {
+  const f = withGateway(fixture(t), [0, 2].map(cache_write_1h => ({
+    model: 'gpt-6.2-sol', provider: 'openai', in: 9, cache_write: 2, cache_write_1h,
+  })));
+  beginUsage(f.dbPath, 'codex-visual', 'openai', 'gpt-6.2-sol')(null, { id: 'same',
+    usage: { input_tokens: 11, cached_input_tokens: 0, cache_write_input_tokens: 2, output_tokens: 100 } });
+  assert.equal((await f.receipt()).coverage.supplemental.identityConflicts, 1);
+  await assert.rejects(refreshNoriUsage({ config: f.config, bounds, fetchImpl: f.fetchImpl }), /refresh refused/);
+});
+
+test('a one-hour subset alone cannot establish the price of a Codex turn', async t => {
+  const f = fixture(t);
+  beginUsage(f.dbPath, 'codex-visual', 'openai', 'gpt-6.2-sol')(null, { id: 'same',
+    usage: { input_tokens: 11, cached_input_tokens: 0, cache_write_1h: 2, output_tokens: 100 } });
+  const { totals } = await f.receipt();
+  assert.equal(totals.totalTokens, 111);
+  assert.equal(totals.estimatedCostUsd, null);
+});

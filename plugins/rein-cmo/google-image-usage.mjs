@@ -18,7 +18,8 @@ function evidence({ chunks, encoding, size }) {
     const parts = data.candidates?.flatMap(c => c.content?.parts ?? []);
     const imageOnly = parts?.length > 0 && parts.every(part =>
       part.inlineData?.mimeType?.startsWith('image/') && !part.text && !part.thought);
-    return { usageMetadata: data.usageMetadata, responseId: data.responseId, imageOnly };
+    const hasText = parts?.some(part => !part.thought && typeof part.text === 'string' && part.text.length > 0);
+    return { usageMetadata: data.usageMetadata, responseId: data.responseId, imageOnly, hasText };
   } catch { /* Unsupported transport or missing metadata stays visible as a gap. */ }
 }
 

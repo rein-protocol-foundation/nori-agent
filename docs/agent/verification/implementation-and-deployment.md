@@ -26,7 +26,10 @@ cases also check the price split and independent tool count.
 Review six found that a gateway match could mask a second source.
 Eight tests reproduced multi-source, repeated gateway, missing counter and
 served model failures. An ambiguous cache split stays unpriced.
-336 passed. Two opt-in native integrations and one Linux UID case skipped.
+Review seven reproduced six failures involving mixed text and image output,
+rejected gateway attempts, one-hour cache writes and missing native reasoning.
+A partial cache write count alone still leaves an explicit gap.
+344 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin
