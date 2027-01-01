@@ -150,6 +150,18 @@ the text records its own provider usage, so they are excluded as placeholders;
 a nonzero one is a coverage gap. Unsupported,
 unreadable or conflicting evidence is a coverage gap, not zero usage.
 
+### Native counter checks
+
+For a standalone call, both input and output must be reported. Explicit zeros
+are valid. Copies with the same stable identity and compatible metadata can
+supply missing counters. A total alone cannot establish either side. OpenClaw
+reports uncached input, so add cache reads and writes once. Codex includes
+both in its prompt. For example, 4 uncached tokens, 6 cache reads, 1 cache
+write and 100 output tokens total 111 in either format. Reasoning is part of
+output. A missing side, conflicting total or impossible subset leaves coverage
+incomplete, excludes the row from known charges and stops refresh before any
+write. A broken cumulative checkpoint cannot serve as the next delta's baseline.
+
 Both dedicated Nori Codex account exports now include `acpx`, `codex_exec`,
 `codex_cli_rs`, `codex-tui` and `nori-policy-check` at their exact private home paths.
 No change to the protected exporter files is needed. Other roots retain their

@@ -1,5 +1,23 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Native usage counters](acceptance-evidence.md#native-usage-counters).
+Node 24.16.0 with existing local dependencies, Bash or zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+The baseline failed 14 of 26 independent native and cache probes. The candidate
+passed all 26 and the four overlapping CMO probe groups (5, 6, 6 and 6).
+The wider suite passed 436 tests. Two opt-in integrations and a Linux UID test
+skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
+the first disputed row. It now verifies that the collector excludes both copies.
+See the PR for independent review and CI. Revert the collector change to roll
+back. No data migration, replay, deployment or live call. Still awaiting
+a complete day of live evidence and the next receipt.
+
 Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Image usage conflicts](acceptance-evidence.md#image-usage-conflicts).
 Node 24.16.0, Bash or zsh.
 

@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex. [Native usage counters](acceptance-evidence.md#native-usage-counters) passed offline checks. Live acceptance remains open. / 原生用量缺项及冲突的离线验证通过，真实验收仍开放。
+
 Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex. [Image usage conflicts](acceptance-evidence.md#image-usage-conflicts) passed synthetic checks. Live image and retry evidence remains open. / 图片计量冲突通过合成验证，真实图片和重试仍待验收。
 
 Refs #193 · SA2-TASK · 2027-01-01 PST · Codex. [Pair changes](acceptance-evidence.md#linked-issue-attachment-changes) now block ambiguous status writes in synthetic tests. Preservation awaits a new environment. / 配对变化的合成回归通过，双方状态保留仍待新环境验收。

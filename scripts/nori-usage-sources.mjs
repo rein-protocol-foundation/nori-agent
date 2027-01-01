@@ -50,15 +50,51 @@ function normalizeUsage(raw, codex = false) {
   return { in: codex ? input - cacheRead - cacheWrite : input, out: output, cache_read: cacheRead,
     cache_write: cacheWrite, cache_write_1h: whole(raw.cache_write_1h ?? raw.cacheWrite1h), reasoning };
 }
-// A total without a split or a cache subset without its inclusive prompt
-// can constrain a matching CMO response but cannot stand alone.
-function nativeUsage(raw, codex = false) {
-  const input = codex ? raw.input_tokens : raw.input ?? raw.inputTokens;
-  const output = codex ? raw.output_tokens : raw.output ?? raw.outputTokens;
-  if (input == null && ((output == null && (raw.total_tokens ?? raw.totalTokens) != null) ||
-      (codex && (raw.cached_input_tokens > 0 || raw.cache_write_input_tokens > 0)))) return { fragment: true };
-  return normalizeUsage(raw, codex);
+// Project only accounting fields. An absent counter remains absent until all
+// copies of the same response have been checked, including explicit zeros.
+function nativeCounters(raw, codex = false) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid usage');
+  const evidence = {};
+  function read(key, ...values) {
+    for (const value of values) {
+      if (value == null) continue;
+      if (!Number.isSafeInteger(value) || value < 0 ||
+          (evidence[key] != null && evidence[key] !== value)) evidence.conflict = true;
+      else evidence[key] = value;
+    }
+  }
+  if (codex) {
+    read('inclusive', raw.input_tokens);
+    read('out', raw.output_tokens);
+    read('cache_read', raw.cached_input_tokens);
+    read('cache_write', raw.cache_write_input_tokens);
+  } else {
+    read('in', raw.input, raw.inputTokens);
+    read('out', raw.output, raw.outputTokens);
+    read('cache_read', raw.cacheRead, raw.cache_read);
+    read('cache_write', raw.cacheWrite, raw.cache_write);
+  }
+  read('cache_write_1h', raw.cache_write_1h, raw.cacheWrite1h);
+  read('total', raw.totalTokens, raw.total_tokens);
+  read('reasoning', raw.reasoning_output_tokens, raw.reasoning, raw.reasoningTokens);
+  return evidence;
 }
+
+// OpenClaw input excludes cache reads and writes. Codex input includes both.
+// Totals and reasoning constrain the split, but cannot supply a missing side.
+function resolveNative(evidence, row) {
+  const { uncached, input, output, total, cached = 0, writes = 0, writes1h = 0, reasoning = 0 } = evidence;
+  if (evidence.conflict || writes1h > writes || (output != null && reasoning > output)) return 'conflict';
+  const cache = cached + writes;
+  const prompt = input ?? (uncached == null ? null : uncached + cache);
+  if ((prompt != null && prompt < cache) || (uncached != null && prompt !== uncached + cache)) return 'conflict';
+  if (prompt == null || output == null) return 'missing';
+  const sum = prompt + output;
+  if (!Number.isSafeInteger(sum) || (total != null && total !== sum)) return 'conflict';
+  Object.assign(row, { in: prompt - cache, out: output, cache_read: cached, cache_write: writes,
+    cache_write_1h: writes1h, reasoning });
+}
+
 function responseIdentity(provider, responseId) { return hash(JSON.stringify(['response', provider, responseId])); }
 // Keep cross-check fields ephemeral. Never copy gateway sessions or bodies.
 export function servedModel(row) {
@@ -72,12 +108,12 @@ export function gatewayEvidence(row) {
   const { provider, response_id: responseId, status, in: input, out, cache_read, cache_write, cache_write_1h, reasoning } = row;
   return { provider, responseId, row: { t: row.t, provider, model: servedModel(row), status, in: input, out, cache_read, cache_write, cache_write_1h, reasoning } };
 }
-function makeRow({ timestamp, provider, model, usage, agent, identity, responseId, aliases: providerAliases, status = 200 }) {
+function makeRow({ timestamp, provider, model, agent, identity, responseId, aliases: providerAliases, status = 200 }) {
   provider = boundedName(providerAliases[provider] ?? provider);
   model = boundedName(model || 'Unknown model');
   const ms = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
   if (!Number.isFinite(ms)) throw new Error('Missing usage timestamp');
-  return { t: new Date(ms).toISOString(), agent, provider, model, ...usage, status,
+  return { t: new Date(ms).toISOString(), agent, provider, model, status,
     rid: `nori-usage:${responseId ? responseIdentity(provider, responseId) : hash(identity)}`,
     priced: false, cost: 0 };
 }
@@ -144,7 +180,7 @@ export async function readNativeUsageRows({ bounds, via, magpieUrl, fetchImpl = 
   throw new Error('Native usage page limit exceeded');
 }
 function sameAccounting(expected, actual) {
-  return Date.parse(expected.t) === Date.parse(actual.t) && expected.provider === actual.provider && expected.model === actual.model &&
+  return actual.in != null && actual.out != null && Date.parse(expected.t) === Date.parse(actual.t) && expected.provider === actual.provider && expected.model === actual.model &&
     ['in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status'].every(key => whole(expected[key]) === whole(actual[key]));
 }
 async function applyNativeReported(rows, options, dispatches = new Map()) {
@@ -215,14 +251,10 @@ function acceptProfileMetadata(item, { source, config, agentId, entry, bounds, a
       issue(entry, 'Nonzero OpenClaw transcript artifact lacks concrete inference identity'); entry.invalid++; return;
     }
     if (gatewaySet(config, source).has(item.provider)) { entry.excludedGateway++; return; }
-    const row = makeRow({ ...item, usage: item.usage ? nativeUsage(item.usage) : { in: 0, out: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0, reasoning: 0 }, agent: `nori:${source.id}:${agentId}`,
+    const row = makeRow({ ...item, agent: `nori:${source.id}:${agentId}`,
       aliases: aliases(config, source), identity: JSON.stringify(['openclaw', item.sessionId, item.eventId ?? item.seq, item.provider]), responseId: item.responseId });
     if (!item.usage) row.unmetered = true;
-    const u = item.usage;
-    if (accept(row, entry, u && { in: u.input ?? u.inputTokens, out: u.output ?? u.outputTokens,
-      cache_read: u.cacheRead ?? u.cache_read, cache_write: u.cacheWrite ?? u.cache_write,
-      cache_write_1h: u.cache_write_1h ?? u.cacheWrite1h, total: u.totalTokens ?? u.total_tokens,
-      reasoning: u.reasoning_output_tokens ?? u.reasoning ?? u.reasoningTokens })) entry.records++;
+    if (accept(row, entry, item.usage && nativeCounters(item.usage))) entry.records++;
   } catch { entry.invalid++; issue(entry, 'Invalid usage metadata'); }
 }
 async function stableFile(path, { expectedUid, privateMode = false } = {}) {
@@ -373,11 +405,20 @@ async function codexFiles(root, depth = 0, found = []) {
   }
   return found;
 }
+const codexKeys = ['input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens'];
+function checkpointCounters(current) {
+  const raw = nativeCounters(current, true);
+  const row = {};
+  if (resolveNative(counterEvidence(raw), row)) return null;
+  return { input_tokens: raw.inclusive, output_tokens: row.out, cached_input_tokens: row.cache_read,
+    cache_write_input_tokens: row.cache_write, reasoning_output_tokens: row.reasoning };
+}
 function subtractCounters(current, previous) {
-  const keys = ['input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens'];
-  const next = Object.fromEntries(keys.map(key => [key, whole(current[key])]));
-  if (!previous || keys.some(key => next[key] < previous[key])) return next;
-  return Object.fromEntries(keys.map(key => [key, next[key] - previous[key]]));
+  // A broken checkpoint also invalidates the next delta. Do not count the
+  // entire cumulative value as new usage after losing its baseline.
+  if (!current || previous === null) return null;
+  if (!previous || codexKeys.some(key => current[key] < previous[key])) return current;
+  return Object.fromEntries(codexKeys.map(key => [key, current[key] - previous[key]]));
 }
 async function collectCodex(source, config, bounds, accept) {
   const entry = sourceEntry(source, 'codex-owned');
@@ -436,10 +477,13 @@ async function collectCodex(source, config, bounds, accept) {
           const p = event.payload ?? {};
           if (event.type === 'session_meta') meta ??= p;
           if (event.type === 'turn_context') { turn = p.turn_id ?? turn; model = p.model ?? model; if (turn && model) contexts.set(turn, model); }
-          if (event.type === 'token_usage_record' && p.usage) records.push({ t: event.timestamp, p, turn: p.turn_id ?? turn, model });
+          if (event.type === 'token_usage_record' && (p.usage != null || p.response_id)) {
+            records.push({ t: event.timestamp, p, turn: p.turn_id ?? turn, model });
+          }
           if (event.type === 'event_msg' && p.type === 'token_count' && p.info?.total_token_usage) {
-            const total = p.info.total_token_usage, delta = subtractCounters(total, previous); previous = Object.fromEntries(Object.keys(delta).map(key => [key, whole(total[key])]));
-            legacy.push({ t: event.timestamp, usage: delta, turn, model });
+            const total = checkpointCounters(p.info.total_token_usage);
+            legacy.push({ t: event.timestamp, usage: subtractCounters(total, previous), turn, model });
+            previous = total;
           }
         }
         if (!meta || !idPattern.test(source.id) || !allowed.has(meta.originator) ||
@@ -460,8 +504,8 @@ async function collectCodex(source, config, bounds, accept) {
         const explicit = thread.records.filter(record => (record.turn ?? '__unknown__') === turn);
         const legacy = thread.legacy.filter(record => (record.turn ?? '__unknown__') === turn);
         if (!legacy.length) continue;
-        const counters = ['input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens'];
-        if (counters.some(key => explicit.reduce((n, record) => n + whole(record.p.usage[key]), 0) !== legacy.reduce((n, record) => n + whole(record.usage[key]), 0))) {
+        if (legacy.some(record => !record.usage) || codexKeys.some(key =>
+          explicit.reduce((n, record) => n + whole(record.p.usage?.[key]), 0) !== legacy.reduce((n, record) => n + whole(record.usage[key]), 0))) {
           issue(entry, 'Modern and cumulative Codex evidence do not reconcile'); entry.invalid++;
         }
       }
@@ -469,16 +513,15 @@ async function collectCodex(source, config, bounds, accept) {
       for (const item of observations) {
         try {
           const ms = Date.parse(item.t); if (ms < bounds.start || ms >= bounds.end) continue;
-          const raw = item.p?.usage ?? item.usage;
-          const empty = Object.values(raw).every(value => !value);
-          if (empty && !item.p?.response_id) continue;
+          const raw = item.p ? item.p.usage ?? {} : item.usage;
+          if (!raw) throw new Error('Invalid cumulative usage');
+          // A repeated cumulative checkpoint has no new call. A per-call
+          // record can legitimately report explicit zero input and output.
+          if (!item.p && Object.values(raw).every(value => !value)) continue;
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
-            usage: empty ? { empty: true } : nativeUsage(raw, true), agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
+            agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity: JSON.stringify(['codex', item.threadId, item.turn, item.t, raw]) });
-          if (accept(row, entry, { inclusive: raw.input_tokens, out: raw.output_tokens,
-            cache_read: raw.cached_input_tokens, cache_write: raw.cache_write_input_tokens,
-            cache_write_1h: raw.cache_write_1h ?? raw.cacheWrite1h, total: raw.total_tokens ?? raw.totalTokens,
-            reasoning: raw.reasoning_output_tokens ?? raw.reasoning })) entry.records++;
+          if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
     }
@@ -624,17 +667,24 @@ function groupOperations(records, entry) {
   }) };
 }
 
+function counterEvidence(raw) {
+  const evidence = { input: raw.inclusive, uncached: raw.in, output: raw.out, cached: raw.cache_read,
+    writes: raw.cache_write, writes1h: raw.cache_write_1h, reasoning: raw.reasoning, total: raw.total };
+  for (const count of Object.values(evidence)) {
+    if (count != null) whole(count);
+  }
+  if (raw.conflict) evidence.conflict = true;
+  return evidence;
+}
+
 // Register every matching source before deciding which one owns the receipt
 // row. Keep missing counters distinct from explicit zero until resolution.
 function observeNative(operation, row, raw) {
   const model = row.provider === 'google' ? row.model?.replace(/^models\//, '') : row.model;
-  const evidence = { provider: row.provider, model, status: row.status,
-    input: raw.inclusive, uncached: raw.in, output: raw.out, cached: raw.cache_read, writes: raw.cache_write,
-    writes1h: raw.cache_write_1h, reasoning: raw.reasoning, total: raw.total };
-  for (const key of ['input', 'uncached', 'output', 'cached', 'writes', 'writes1h', 'reasoning', 'total']) {
-    if (evidence[key] != null) whole(evidence[key]);
+  const evidence = counterEvidence(raw);
+  if (evidence.conflict || !mergeEvidence(operation, { provider: row.provider, model, status: row.status, ...evidence })) {
+    operation.conflict = true;
   }
-  if (!mergeEvidence(operation, evidence)) operation.conflict = true;
 }
 
 // A private, metadata-only sidecar. Never scan editorial history or infer usage
@@ -703,11 +753,11 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
           identity.incomplete = true;
         } else if (identity?.row) {
           const native = identity.row;
-          native.reasoning = item.reasoning ?? native.reasoning;
+          native.reasoning = item.reasoning ?? 0;
           native.cache_read = item.cached ?? native.cache_read;
-          native.cache_write = item.writes ?? native.cache_write;
+          native.cache_write = item.writes ?? 0;
           native.in = item.uncached ?? item.input - native.cache_read - native.cache_write;
-          native.cache_write_1h = item.writes1h ?? native.cache_write_1h;
+          native.cache_write_1h = item.writes1h ?? 0;
           native.out = item.output ?? native.out;
         }
       }
@@ -754,9 +804,9 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
         }
         continue;
       }
-      const row = makeRow({ timestamp: started, provider, model, usage, status,
+      const row = makeRow({ timestamp: started, provider, model, status,
         agent: 'nori:cmo:direct', aliases: {}, identity: attempt });
-      if (accept({ ...row, rid }, entry)) entry.records++;
+      if (accept({ ...row, ...usage, rid }, entry)) entry.records++;
     }
     for (const [rid, { operation, provider, model, started, total, status, input, output }] of pending) {
       if (identities.has(rid) && !identities.get(rid).incomplete &&
@@ -811,9 +861,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     if (rows.length >= MAX_ROWS) throw new Error('Supplemental row limit exceeded');
     const operation = cmo?.byRid.get(row.rid);
     if (operation) observeNative(operation, row, raw);
-    if (row.empty) return false;
-    if (row.fragment) {
-      if (!operation) throw new Error('Missing usage counters');
+    if (operation && raw.in == null && raw.inclusive == null &&
+        (raw.out == null || raw.cache_read > 0 || raw.cache_write > 0)) {
       entry.duplicates++;
       return false;
     }
@@ -824,22 +873,38 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
       entry.duplicates++;
       return false;
     }
-    const fingerprint = JSON.stringify([row.provider, row.model, row.in, row.out, row.cache_read, row.cache_write, row.cache_write_1h, row.reasoning, row.status]);
-    if (previous) {
-      // The host records dispatch time. An ACP export can timestamp the same
-      // provider response at completion. Resolve the day after joining both.
-      if (previous.fingerprint !== fingerprint || (entry.type !== 'cmo-direct' && previous.t !== row.t)) {
-        conflict(entry);
-      } else entry.duplicates++;
-      return false;
+    const identity = previous ?? { row, entry, evidence: operation ? null : {} };
+    if (!operation) {
+      observeNative(identity.evidence, row, raw);
+      // Only the CMO host can supply a distinct dispatch timestamp for a
+      // response already recorded at completion by the local ACP exporter.
+      if (previous && entry.type !== 'cmo-direct' && previous.row.t !== row.t) identity.evidence.conflict = true;
     }
-    identities.set(row.rid, { t: row.t, fingerprint, row }); rows.push(row); return true;
+    if (previous) { entry.duplicates++; return false; }
+    identities.set(row.rid, identity);
+    rows.push(row);
+    return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
   const partialRequests = [], operations = [], dispatches = new Map();
   if (cmo) sources.push(collectCmo(cmo, interval, { accept, conflict, identities, gatewayIds, partialRequests, operations, dispatches, receiptImages }));
+  // Perform this check after every source has contributed and before any
+  // native price lookup, export or refresh can see a partial or disputed row.
+  for (const identity of identities.values()) {
+    if (!identity.evidence) continue;
+    const failure = resolveNative(identity.evidence, identity.row);
+    if (!failure) continue;
+    const { entry } = identity;
+    entry.records--;
+    identity.incomplete = true;
+    if (failure === 'conflict') conflict(entry);
+    else {
+      entry.invalid++;
+      issue(entry, 'Missing native input or output');
+    }
+  }
   // An adjacent day's ACP file need not be available. Reconcile its current
   // rows against the host's bounded lookback before assigning a reporting day.
   for (const row of rows) {

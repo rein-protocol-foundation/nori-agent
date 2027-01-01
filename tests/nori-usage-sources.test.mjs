@@ -119,7 +119,8 @@ test('shared stable identity with conflicting accounting flags incomplete and bl
   profile(second, { main: [event('same-id', 'bailian', { usage: { input: 99, output: 2 } })] });
   const config = { profiles: [{ id: 'first', root: first }, { id: 'second', root: second }] };
   const result = await collectNoriUsageSources({ config, bounds, readNativePrices: false });
-  assert.equal(result.rows.length, 1); assert.equal(result.coverage.identityConflicts, 1); assert.equal(result.coverage.complete, false);
+  // Do not retain the first disputed copy as a known charge.
+  assert.equal(result.rows.length, 0); assert.equal(result.coverage.identityConflicts, 1); assert.equal(result.coverage.complete, false);
   const native = nativeService();
   await assert.rejects(refreshNoriUsage({ config, bounds, fetchImpl: native.fetchImpl }), /Incomplete owned usage coverage/);
   assert.equal(native.requests.filter(request => request.method === 'POST').length, 0);
@@ -594,3 +595,152 @@ for (const total_tokens of [111, 112]) {
     assert.deepEqual(standalone.rows, []);
   });
 }
+
+// OpenClaw reports uncached input. Codex includes cache reads and writes in
+// input_tokens. Neither format adds reasoning to output a second time.
+function nativeFixture(t, journal, observations) {
+  const root = realpathSync(fixture(t)), model = 'gpt-6.2-sol';
+  if (journal) {
+    codexJournal(root, 'calls.jsonl', { model, events: observations.map(({ id = 'same', ...usage }) => record(id, usage)) });
+    return { codexRoots: [{ id: 'owned', root, originators: ['acpx'], providerAliases: { 'pilot-openai': 'openai' } }] };
+  }
+  profile(root, { main: observations.map(({ id = 'same', ...usage }, i) =>
+    event(String(i), 'openai', { responseId: id, model, usage })) });
+  return { profiles: [{ id: 'main', root }] };
+}
+
+async function checkNative(config, expected) {
+  const { fetchImpl, requests } = nativeService();
+  const options = { config, bounds, now, fetchImpl };
+  const result = await collectNoriUsageSources({ ...options, readNativePrices: false });
+  const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl, now });
+  assert.equal(receipt.coverage.supplemental.complete, !!expected);
+  assert.equal(result.coverage.complete, !!expected);
+  if (expected) {
+    assert.deepEqual(result.rows.map(r => [r.in, r.cache_read, r.cache_write, r.out, r.reasoning]), [expected]);
+    assert.equal(receipt.totals.totalTokens, expected.slice(0, 4).reduce((n, x) => n + x));
+    assert.equal((await refreshNoriUsage(options)).refresh.accepted, 1);
+  } else {
+    assert.deepEqual(result.rows, []);
+    assert.equal(receipt.totals.estimatedCostUsd, null);
+    assert.equal(receipt.totals.knownCostUsd, 0);
+    await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+  }
+  assert.equal(requests.filter(r => r.method === 'POST').length, expected ? 1 : 0);
+}
+
+for (const journal of [false, true]) {
+  const name = journal ? 'Codex' : 'OpenClaw';
+  const usage = (input, output, total, reasoning, cache = false) => journal
+    ? { input_tokens: input, output_tokens: output, total_tokens: total, reasoning_output_tokens: reasoning,
+        ...(cache && { cached_input_tokens: 6, cache_write_input_tokens: 1 }) }
+    : { input, output, totalTokens: total, reasoning, ...(cache && { cacheRead: 6, cacheWrite: 1 }) };
+  const prompt = journal ? 11 : 4;
+  for (const [label, observation, expected] of [
+    ['complete', usage(11, 100, 111, 4), [11, 0, 0, 100, 4]],
+    ['explicit zero', usage(11, 0, 11, 0), [11, 0, 0, 0, 0]],
+    ['zero input', usage(0, 100, 100, 0), [0, 0, 0, 100, 0]],
+    ['all explicit zero', usage(0, 0, 0, 0), [0, 0, 0, 0, 0]],
+    ['input only', usage(11, undefined, 111)],
+    ['output only', usage(undefined, 100, 111, 4)],
+    ['missing even if total matches input', usage(11, undefined, 11)],
+    ['missing even without total', usage(undefined, 100)],
+    ['reasoning only', usage(undefined, undefined, undefined, 4)],
+    ['total only', usage(undefined, undefined, 111)],
+    ['total mismatch', usage(11, 100, 112, 4)],
+    ['reasoning exceeds output', usage(11, 100, 111, 101)],
+    ['unsafe sum', usage(Number.MAX_SAFE_INTEGER, 1)],
+    ['cache counted once', usage(prompt, 100, 111, 4, true), [4, 6, 1, 100, 4]],
+    ['cache with zero output', usage(prompt, 0, 11, 0, true), [4, 6, 1, 0, 0]],
+    ['cache counted twice', usage(prompt, 100, 118, 4, true)],
+    ['cache omitted from total', usage(prompt, 100, 104, 4, true)],
+    ['cached with excessive reasoning', usage(prompt, 100, 111, 101, true)],
+  ]) test(name + ' standalone ' + label, t => checkNative(nativeFixture(t, journal, [observation]), expected));
+
+  for (const reverse of [false, true]) {
+    test(name + ' joins only compatible counters before applying defaults, reverse=' + reverse, async t => {
+      const parts = [usage(prompt, undefined, 111), usage(undefined, 100, undefined, 4, true)];
+      await checkNative(nativeFixture(t, journal, reverse ? parts.reverse() : parts), [4, 6, 1, 100, 4]);
+    });
+    test(name + ' conflicting sparse fragment removes disputed charge, reverse=' + reverse, async t => {
+      const parts = [usage(11, 100, 111), usage(undefined, undefined, 112)];
+      await checkNative(nativeFixture(t, journal, reverse ? parts.reverse() : parts));
+    });
+  }
+  test(name + ' different identities cannot supply each other’s missing counters', t =>
+    checkNative(nativeFixture(t, journal, [usage(11), { ...usage(undefined, 100), id: 'another' }])));
+}
+
+test('compatible OpenClaw and ACP records share one inclusive prompt, without counting cache twice', async t => {
+  const config = {
+    ...nativeFixture(t, false, [{ input: 4, cacheRead: 6, cacheWrite: 1, totalTokens: 111 }]),
+    ...nativeFixture(t, true, [{ input_tokens: 11, output_tokens: 100, reasoning_output_tokens: 4 }]),
+  };
+  await checkNative(config, [4, 6, 1, 100, 4]);
+});
+
+test('OpenClaw aliases preserve reasoning and reject contradictory counters', async t => {
+  const values = { inputTokens: 4, cache_read: 6, cache_write: 1, outputTokens: 100, reasoningTokens: 4, totalTokens: 111 };
+  await checkNative(nativeFixture(t, false, [values]), [4, 6, 1, 100, 4]);
+  for (const conflict of [{ reasoning: 0 }, { input: 0 }, { total_tokens: 110 }, { cacheWrite1h: 2 }]) {
+    await checkNative(nativeFixture(t, false, [{ ...values, ...conflict }]));
+  }
+});
+
+test('a gap leaves unrelated complete usage visible but blocks the entire import', async t => {
+  const config = nativeFixture(t, false, [{ input: 11, totalTokens: 111 }, { id: 'other', input: 2, output: 1 }]);
+  const native = nativeService();
+  const result = await exportNoriUsage({ config: { ...config, sourceId: 'owned' }, bounds, now });
+  assert.deepEqual(result.rows.map(row => [row.in, row.out]), [[2, 1]]);
+  assert.equal(result.coverage.complete, false);
+  assert.equal(result.coverage.sources[0].records, 1);
+  assert.doesNotMatch(JSON.stringify(result), /SENSITIVE-BODY|stable-session|responseId/);
+  await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: native.fetchImpl }), /refresh refused/);
+  assert.ok(native.requests.every(r => r.method !== 'POST'));
+});
+
+for (const [kind, usage] of [
+  ['missing output', { input_tokens: 11, total_tokens: 111 }],
+  ['total mismatch', { ...counters(11, 4, 100), total_tokens: 112 }],
+  ['excessive reasoning', { ...counters(11, 4, 100), reasoning_output_tokens: 101 }],
+]) test('legacy Codex checkpoint rejects ' + kind + ' before deriving a delta', async t => {
+  const root = fixture(t);
+  codexJournal(root, 'legacy.jsonl', { events: [cumulative(usage)] });
+  await checkNative({ codexRoots: [{ id: 'acp', root }] });
+});
+
+test('an identified Codex call without usage cannot silently disappear', async t => {
+  const root = fixture(t);
+  codexJournal(root, 'one.jsonl', { events: [record('same', undefined)] });
+  await checkNative({ codexRoots: [{ id: 'acp', root }] });
+});
+
+test('profile usage cannot override trusted dimensions or inject fields into the export', async t => {
+  const config = nativeFixture(t, false, [{ input: 2, output: 3, model: 'PRIVATE', agent: 'PRIVATE',
+    t: 'PRIVATE', provider: 'PRIVATE', unmetered: true, payload: 'PRIVATE' }]);
+  const result = await exportNoriUsage({ config: { ...config, sourceId: 'owned' }, bounds, now });
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.rows.length, 1);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
+});
+
+test('a broken checkpoint cannot turn the next snapshot into an extra full charge', async t => {
+  const root = fixture(t);
+  codexJournal(root, 'legacy.jsonl', { events: [
+    cumulative(counters(10, 2, 1)), cumulative({ input_tokens: 20 }, '2026-11-05T10:00:01Z'),
+    cumulative(counters(30, 5, 3), '2026-11-05T10:00:02Z'),
+    cumulative(counters(40, 9, 5), '2026-11-05T10:00:03Z'),
+  ] });
+  const result = await collectNoriUsageSources({ config: { codexRoots: [{ id: 'acp', root }] }, bounds, readNativePrices: false });
+  assert.equal(result.coverage.complete, false);
+  assert.deepEqual(result.rows.map(r => [r.in, r.cache_read, r.out]), [[8, 2, 1], [6, 4, 2]]);
+});
+
+test('missing reported output cannot confirm an explicit zero output', async t => {
+  const config = nativeFixture(t, true, [{ input_tokens: 11, output_tokens: 0 }]);
+  const native = nativeService();
+  const [row] = (await collectNoriUsageSources({ config, bounds, readNativePrices: false })).rows;
+  native.reported.set(row.rid, { ...row, out: undefined, source: 'reported' });
+  await assert.rejects(refreshNoriUsage({ config, bounds, fetchImpl: native.fetchImpl }), /Conflicting native reported/);
+  assert.ok(native.requests.every(r => r.method !== 'POST'));
+});
