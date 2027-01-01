@@ -570,25 +570,34 @@ function checkpointBounds(records, checkpoints, evidenceFor, exporting, { field,
     const prior = deltas.get(item.checkpoint);
     if (!prior || (prior.spans[field].amount == null && item.spans[field].amount != null)) deltas.set(item.checkpoint, item);
   }
-  for (const call of calls.values()) {
-    const row = {};
-    if (resolveNative(call, row)) return false;
-    call.input = row.in + row.cache_read + row.cache_write;
-  }
-  const fields = ['input', 'output'];
-  for (const [i, field] of fields.entries()) {
-    let explicit = 0, cumulative = 0;
-    for (const call of calls.values()) explicit += call[field];
-    for (const delta of deltas.values()) cumulative += delta.usage[codexKeys[i]];
-    if (!Number.isSafeInteger(explicit) || explicit !== cumulative) return false;
-  }
-  // An explicit zero leaves no capacity for the subset. Keep optional
-  // evidence outside the receipt unknown until the interval is checked.
-  let callMin = 0, callMax = 0;
+  // Selected calls need both primary counts. A neighboring call only
+  // constrains this turn. Its fragments need not exhaust the checkpoints.
+  const adjacent = [...calls.keys()].some(key => !isUsageKey(key));
+  let callMin = 0, callMax = 0, input = 0, output = 0;
   for (const [key, call] of calls) {
-    const [min, max] = subsetBounds(call, field, exporting || !isUsageKey(key));
+    const row = {}, outside = !isUsageKey(key);
+    const failure = resolveNative(call, row);
+    if (failure === 'conflict' || (failure && !outside)) return false;
+    if (!failure) call.input = row.in + row.cache_read + row.cache_write;
+    const prompt = call.input ?? (call.total != null && call.output != null ? call.total - call.output : null);
+    const generated = call.output ?? (call.total != null && call.input != null ? call.total - call.input : null);
+    const cache = (call.cached ?? 0) + (call.writes ?? 0);
+    const minimumInput = prompt ?? cache, minimumOutput = generated ?? call.reasoning ?? 0;
+    if (minimumInput < cache || minimumOutput < (call.reasoning ?? 0) ||
+        (call.total != null && minimumInput + minimumOutput > call.total)) return false;
+    input += minimumInput;
+    output += minimumOutput;
+    const size = field === 'reasoning' ? generated : prompt;
+    const [min, max] = boundaryBounds(call, field, size, exporting || outside);
     callMin += min;
     callMax += max;
+  }
+  for (const [i, explicit] of [input, output].entries()) {
+    let cumulative = 0;
+    for (const delta of deltas.values()) cumulative += delta.usage[codexKeys[i]];
+    if (!Number.isSafeInteger(explicit) || !Number.isSafeInteger(cumulative) ||
+        (adjacent ? explicit > cumulative : explicit !== cumulative)) return false;
+    if (capacity === codexKeys[i]) callMax = Math.min(callMax, cumulative);
   }
   const spans = new Map();
   for (const delta of deltas.values()) {
@@ -1682,7 +1691,9 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
     if (kind === 'incomplete') incomplete.add(turn);
     if (kind !== 'call' && kind !== 'step') continue;
     if (!turns.has(turn)) turns.set(turn, { call: new Set(), step: new Set() });
-    turns.get(turn)[kind].add(owners.get(key) ?? key);
+    const id = owners.get(key) ?? key;
+    turns.get(turn)[kind].add(id);
+    if (kind === 'call' && !identities.has(id)) turns.get(turn).outsideCall = true;
   }
   function observe(id, fragment) {
     if (!adjacent.has(id)) adjacent.set(id, {});
@@ -1728,13 +1739,27 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
       else if (field === 'cached') unavailable += writes;
       else if (field === 'writes') unavailable += cached;
     }
+    // Calls supply constraints even when every one belongs to another
+    // day. Keep this day's fallback steps as rejection targets without
+    // adding their counts to those calls a second time.
+    if (group?.call.size) for (const id of group.step) if (identities.has(id)) selected.add(id);
     return incomplete.has(turn) ? [1, 0] : [min, Math.min(max, capacity - unavailable)];
   }
-  checkSubsetSteps(joined.subsetSteps, turnBounds, reject);
-  const linkedCalls = new Map();
+  // The selected side may contain only calls. In that direction a
+  // neighboring step is still evidence for a selected turn, never a row.
+  const linkedCalls = new Map(), adjacentSteps = new Set();
+  const steps = joined.subsetSteps.map(step => {
+    if (step.selected) return step;
+    adjacentSteps.add(step.turn);
+    // If an outside call also exists, its own step need not cover a
+    // different selected response. Only a linked interval can connect them.
+    const group = turns.get(step.turn);
+    return group?.call.size && !group.outsideCall ? { ...step, selected: true } : step;
+  });
+  checkSubsetSteps(steps, turnBounds, reject);
   for (const [turn, { call }] of turns) {
     const ids = [...call];
-    if (!ids.some(id => adjacent.has(id))) continue;
+    if (!ids.length || (!adjacentSteps.has(turn) && !ids.some(id => adjacent.has(id)))) continue;
     linkedCalls.set(turn, ids.map(id => {
       if (!identities.has(id)) return adjacent.get(id) ?? {};
       const record = evidenceFor(id) ?? {};
@@ -1744,7 +1769,7 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
       return { ...record, input, cached, writes };
     }));
   }
-  if (linkedCalls.size) checkSubsetSteps(joined.subsetSteps, turnBounds, reject, linkedCalls);
+  if (linkedCalls.size) checkSubsetSteps(steps, turnBounds, reject, linkedCalls);
   for (const source of [ranges.boundaries, joined.boundaries]) for (const [field, limits, members] of source) {
     const selected = new Set(), outside = new Set(), groups = new Map();
     const capacity = new Map(members);

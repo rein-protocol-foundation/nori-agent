@@ -159,7 +159,16 @@ directly. Two wide-export controls also lacked required primary counts on
 a selected day. Those exports still fail closed, and their complete controls
 pass. All 80 additions passed. Another 25,000 cases with varying capacities
 agreed with exhaustive checks.
-The wider suite passed 1,499 tests. Two opt-in integrations and a Linux UID test
+The twenty-seventh review found that a selected step escaped rejection
+when every call in its turn was outside the receipt. A mixed journal also
+required neighboring calls to exhaust the cumulative counts. The reader
+now keeps the selected step as a rejection target and applies capacity
+bounds to neighboring fragments in the same journal. Of 76 initial cases,
+38 failed. Reversing the dates exposed 12 failures in 32 more cases. Two
+existing controls then showed that a neighboring step can belong to a
+separate neighboring call. That step alone cannot constrain a different
+selected response. All 108 additions and both controls passed.
+The wider suite passed 1,607 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

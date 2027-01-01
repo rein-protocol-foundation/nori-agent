@@ -206,7 +206,11 @@ limits the other side. With neither side known, cache reads, writes and
 reasoning share the total. The reader checks that the fragments fit within
 the turn's input and output capacities separately, including the sum of
 all linked calls with only one primary count. They need not account for every
-token of the neighboring turn. These bounds cannot fill in missing primary
+token of the neighboring turn. When a selected day has only a cumulative
+step and the related calls fall outside it, a conflict excludes that step.
+A selected call can likewise be checked against an adjacent step. A step
+that may belong to a different call outside the day cannot, on its own,
+constrain the selected call. These bounds cannot fill in missing primary
 counts or establish prices.
 Neither list includes the model, timestamp, raw identifiers or text.
 Neighboring calls stay out of the receipt, pricing and Magpie writes.

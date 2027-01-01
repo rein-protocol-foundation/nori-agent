@@ -2409,3 +2409,51 @@ for (const mode of ['direct', 'isolated', 'wide', 'wide-incomplete']) {
     });
   }
 }
+
+for (const isolated of [false, true]) {
+  for (const side of ['before', 'after']) for (const reverse of [false, true]) {
+    for (const [input, output, total, reasoning, valid] of [
+      [11, undefined, 13, undefined, false], [11, 1, 13, undefined, false], [11, 1, 12, 2, false],
+      [11, 1, 12, 1, false], [11, 1, 12, 0, true], [11, undefined, 12, 0, true],
+    ]) {
+      test('selected step with only adjacent calls, isolated=' + isolated + ', ' + side + ', reverse=' + reverse +
+        ', output=' + output + ', total=' + total + ', reasoning=' + reasoning, async t => {
+        const timestamp = new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+        const call = { ...record('adjacent', { input_tokens: input, output_tokens: output, total_tokens: total,
+          reasoning_output_tokens: reasoning }), timestamp };
+        const roots = [checkpointFixture(t, [call]), checkpointFixture(t, [cumulative(snapshot(11, 1, 0))])];
+        await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+  for (const split of [false, true]) {
+    for (const [input, output, total, valid] of [[10, 1, 11, true], [10, undefined, 11, true], [undefined, 1, 11, true],
+      [11, 1, 12, true], [12, 1, 13, false], [11, undefined, 13, false], [10, 1, 12, false]]) {
+      test('mixed turn allows unused neighboring capacity, isolated=' + isolated + ', split=' + split +
+        ', input=' + input + ', output=' + output + ', total=' + total, async t => {
+        const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+        const prior = { ...record('before', { input_tokens: input, output_tokens: output, total_tokens: total,
+          reasoning_output_tokens: 1 }), timestamp: before };
+        const calls = [prior, record('after', snapshot(11, 1, 0))];
+        const steps = [cumulative(snapshot(11, 1), before), cumulative(snapshot(22, 2, 1))];
+        const roots = split ? [calls, steps] : [[prior, steps[0], calls[1], steps[1]]];
+        await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const split of [false, true]) {
+  for (const side of ['before', 'after']) {
+    for (const [input, output, reasoning, valid] of [[11, 1, 0, true], [11, 1, 1, false], [12, 1, 0, false], [11, 2, 0, false]]) {
+      test('selected call with only adjacent steps, isolated=' + isolated + ', split=' + split + ', ' + side +
+        ', input=' + input + ', output=' + output + ', reasoning=' + reasoning, async t => {
+        const timestamp = new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+        const step = cumulative(snapshot(11, 1, 0), timestamp);
+        const call = record('current', snapshot(input, output, reasoning));
+        const roots = split ? [[call], [step]] : [[call, step]];
+        await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
