@@ -1293,3 +1293,83 @@ test('matching CMO evidence survives a cumulative copy in another root', async t
   beginUsage(db, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, { id: 'same', usage: legacyShape });
   await checkNative(config, [11, 0, 0, 100, 0]);
 });
+
+async function readRoots(t, configs, isolated, boundsForDay = bounds) {
+  const key = isolated ? 'imports' : 'codexRoots';
+  const list = [];
+  for (const config of configs) list.push(...(await journalReader(t, config, isolated)(boundsForDay))[key]);
+  return { [key]: list };
+}
+
+for (const isolated of [false, true]) {
+  for (const reverse of [false, true]) {
+    test('reset with and without an explicit origin, isolated=' + isolated + ', reverse=' + reverse, async t => {
+      const a = [cumulative(snapshot(22, 200)), cumulative(snapshot(11, 100))];
+      const b = [a[0], cumulative(snapshot(0, 0)), a[1]];
+      const config = checkpointFixture(t, reverse ? b : a);
+      const read = journalReader(t, config, isolated);
+      const { fetchImpl, reported } = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(), bounds, now, fetchImpl });
+      assert.equal((await refresh()).refresh.accepted, 2);
+      codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events: reverse ? a : b });
+      assert.equal((await refresh()).refresh.skipped, 2);
+      codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: reverse ? b : a });
+      const result = await refresh();
+      assert.equal(result.refresh.skipped, 2);
+      assert.equal(result.rows.reduce((s, r) => s + r.in + r.out, 0), 333);
+      assert.equal(reported.size, 2);
+    });
+
+    for (const response of [undefined, 'one']) {
+      test('disjoint step and call sources, isolated=' + isolated + ', reverse=' + reverse + ', response=' + response, async t => {
+        const sources = [checkpointFixture(t, [cumulative(legacyShape)]),
+          checkpointFixture(t, [record(response, snapshot(11, 100, 0))])];
+        await checkNative(await readRoots(t, reverse ? sources.reverse() : sources, isolated), [11, 0, 0, 100, 0]);
+      });
+    }
+
+    for (const mixed of [false, true]) {
+      test('neighboring receipts in either order, isolated=' + isolated + ', reverse=' + reverse + ', mixed=' + mixed, async t => {
+        const first = new Date(Date.parse(bounds.end) - 1000).toISOString();
+        const second = new Date(Date.parse(bounds.end) + 1000).toISOString();
+        const step = cumulative(legacyShape, first);
+        const call = { ...record('one', legacyShape), timestamp: second };
+        const sources = [checkpointFixture(t, [step]), checkpointFixture(t, mixed ? [step, call] : [call])];
+        const { fetchImpl, requests, reported } = nativeService();
+        const refresh = async period => refreshNoriUsage({ config: await readRoots(t, sources, isolated, period), bounds: period, now, fetchImpl });
+        const days = [bounds, calendarDayBounds({ date: '2026-11-06' })];
+        if (reverse) days.reverse();
+        assert.equal((await refresh(days[0])).refresh.accepted, 1);
+        await assert.rejects(refresh(days[1]), /Conflicting native reported/);
+        assert.equal(reported.size, 1);
+        assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('a single call cannot consume two equal steps from a different root, isolated=' + isolated, async t => {
+    const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200))]),
+      checkpointFixture(t, [record('one', snapshot(11, 100))])];
+    await checkNative(await readRoots(t, sources, isolated));
+  });
+}
+
+test('adjacent turn metadata carries only opaque keys and rejects malformed references', async t => {
+  const timestamp = new Date(Date.parse(bounds.end) + 1000).toISOString();
+  const config = checkpointFixture(t, [{ ...record('private-id', snapshot(31415, 92653)), timestamp }]);
+  const source = await journalReader(t, config, true)();
+  const path = source.imports[0].path;
+  const exported = JSON.parse(readFileSync(path));
+  assert.deepEqual(exported.rows, []);
+  assert.equal(exported.turnKeys.length, 1);
+  const [[turn, kind, rid]] = exported.turnKeys;
+  assert.match(turn, /^[0-9a-f]{64}$/);
+  assert.equal(kind, 'call');
+  assert.match(rid, /^nori-usage:[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(exported), /private-id|:31415|:92653|owned-thread|turn-1/);
+  exported.turnKeys[0][0] = 'invalid';
+  writeFileSync(path, JSON.stringify(exported));
+  await checkNative(source);
+});

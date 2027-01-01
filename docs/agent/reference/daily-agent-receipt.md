@@ -171,6 +171,13 @@ only when it identifies one step and the accounting matches. Ambiguity or a
 changed amount blocks refresh. No mapping is sent to Magpie. Use the updated
 reader with the updated exporter so the old IDs are checked before writing.
 
+The optional `turnKeys` list links a hashed thread and turn to an opaque
+call or step ID when the two formats live in separate roots. To check either
+order of adjacent receipts it includes keys up to 25 hours on each side,
+covering a Los Angeles daylight-saving transition. Neighboring counts and
+timestamps stay out of the export. A shared turn alone cannot identify
+several calls as one step. Ambiguous matches block refresh.
+
 Both dedicated Nori Codex account exports now include `acpx`, `codex_exec`,
 `codex_cli_rs`, `codex-tui` and `nori-policy-check` at their exact private home paths.
 No change to the protected exporter files is needed. Other roots retain their

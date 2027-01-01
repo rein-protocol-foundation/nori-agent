@@ -466,7 +466,8 @@ function journalDeltas(journals) {
     for (const item of journal) {
       const { input, output } = item.evidence;
       const primary = [input, output];
-      item.checkpoint = hash(JSON.stringify([item.turn, item.t, previous, primary]));
+      const start = input < previous[0] || output < previous[1] ? [0, 0] : previous;
+      item.checkpoint = hash(JSON.stringify([item.turn, item.t, start, primary]));
       previous = primary;
       const prior = transitions.get(item.checkpoint);
       if (!prior) transitions.set(item.checkpoint, item);
@@ -697,7 +698,7 @@ function reconcileTurns(turns, evidenceFor) {
   }
 }
 
-async function collectCodex(source, config, bounds, accept, comparisons, priorKeys) {
+async function collectCodex(source, config, bounds, accept, comparisons, priorKeys, turnKeys) {
   const entry = sourceEntry(source, 'codex-owned');
   // These two private homes are isolated by Unix account. Shared homes must
   // explicitly opt in and can restrict ownership to a canonical project tree.
@@ -790,13 +791,28 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
         turns.set(item.turn, group);
       }
       const observations = [];
-      for (const { calls, checkpoints, relevant } of turns.values()) {
-        if (!relevant) continue;
+      for (const { calls, checkpoints } of turns.values()) {
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
       for (const item of observations) {
         try {
-          const ms = Date.parse(item.t); if (ms < bounds.start || ms >= bounds.end) continue;
+          const ms = Date.parse(item.t);
+          const adjacent = ms < bounds.start || ms >= bounds.end;
+          if (adjacent) {
+            // Only a deduplication key may cross a receipt boundary. No
+            // adjacent usage, dimensions or timestamps enter this receipt.
+            if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000 ||
+                !validIdentity(item.turn) || !validIdentity(item.threadId)) continue;
+            let rid;
+            if (item.p) {
+              const id = item.p.response_id;
+              if (id != null && !validIdentity(id)) continue;
+              rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
+                : responseIdentity(map[item.provider] ?? item.provider, id);
+            } else if (item.usage && Object.values(item.usage).some(Boolean)) rid = hash(checkpointIdentity(item));
+            if (rid) rememberTurn(turnKeys, item, 'nori-usage:' + rid);
+            continue;
+          }
           const raw = item.p ? item.p.usage ?? {} : item.usage;
           if (!raw) throw new Error('Invalid cumulative usage');
           // A repeated cumulative checkpoint has no new call. A per-call
@@ -811,6 +827,7 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
             for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, alias, row.rid);
           }
           item.rid = row.rid;
+          if (validIdentity(item.turn) && validIdentity(item.threadId)) rememberTurn(turnKeys, item, row.rid);
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
@@ -852,6 +869,44 @@ function rememberCheckpoint(priorKeys, legacy, current) {
     priorKeys.set(legacy, new Set());
   }
   priorKeys.get(legacy).add(current);
+}
+
+// Matching turns may be split between isolated roots. Link opposite
+// representations only. Distinct per-call IDs never join on a turn alone.
+function rememberTurn(keys, item, rid) {
+  const key = hash(JSON.stringify(['codex-turn', item.threadId, item.turn]));
+  keys.push([key, item.p ? 'call' : 'step', rid]);
+}
+
+function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
+  const turns = new Map();
+  for (const [key, kind, rid] of keys) {
+    if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set() });
+    turns.get(key)[kind].add(rid);
+  }
+  for (const { call, step } of turns.values()) {
+    if (!call.size || !step.size) continue;
+    const calls = [...call].filter(id => identities.has(id));
+    const steps = [...step].filter(id => identities.has(id));
+    if (calls.length && steps.length && (calls.length > 1 || steps.length > 1)) {
+      // Equal counts are not enough to collapse several distinct charges.
+      for (const id of [...calls, ...steps]) {
+        const identity = identities.get(id);
+        identity.disputed = true;
+        if (identity.entry) conflict(identity.entry);
+        const operation = cmo?.byRid.get(id);
+        if (operation) operation.conflict = true;
+      }
+      continue;
+    }
+    // Two candidates suffice to mark a neighboring key as ambiguous.
+    calls.length = Math.min(calls.length, 2);
+    steps.length = Math.min(steps.length, 2);
+    for (const id of step) for (const target of calls) rememberCheckpoint(priorKeys, id, target);
+    for (const id of call) {
+      if (!identities.has(id)) for (const target of steps) rememberCheckpoint(priorKeys, id, target);
+    }
+  }
 }
 
 // A journal and a protected copy can expose both IDs of one step, in
@@ -916,7 +971,7 @@ function reconcileCheckpointKeys(priorKeys, identities, conflict, cmo) {
   return owners;
 }
 
-async function collectImport(source, bounds, now, accept, priorKeys) {
+async function collectImport(source, bounds, now, accept, priorKeys, turnKeys) {
   const entry = sourceEntry(source, 'protected-export');
   try {
     if (!Number.isSafeInteger(source.expectedUid) || !Number.isFinite(source.maxAgeHours) || source.maxAgeHours <= 0) throw new Error('Import requires owner and freshness bounds');
@@ -927,6 +982,13 @@ async function collectImport(source, bounds, now, accept, priorKeys) {
     if (!value.coverage?.complete) issue(entry, 'Exporter reported incomplete coverage');
     // Optional version-one metadata. Old exports have no aliases. Neither
     // the ledger nor an individual exported row receives extra fields.
+    const turns = value.turnKeys === undefined ? [] : value.turnKeys;
+    if (!Array.isArray(turns) || turns.length > MAX_ROWS || !turns.every(pair =>
+      Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && /^[a-f0-9]{64}$/.test(pair[0]) &&
+      ['call', 'step'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
+      throw new Error('Invalid turn inventory');
+    }
+    for (const pair of turns) turnKeys.push(pair);
     const pairs = value.checkpointKeys === undefined ? [] : value.checkpointKeys;
     if (!Array.isArray(pairs) || pairs.length > MAX_ROWS * 2) throw new Error('Invalid checkpoint inventory');
     const current = new Set();
@@ -1233,7 +1295,7 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
 }
 
 /** Collect sanitized inference rows; identity hashes stay local and never become report dimensions. */
-export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, checkpointKeys, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
+export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, checkpointKeys, turnKeys = [], gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Explicit Nori usage source configuration required');
   for (const key of ['profiles', 'codexRoots', 'imports']) if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].length > 32)) throw new Error('Invalid usage source configuration');
@@ -1288,8 +1350,9 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map();
-  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons, priorKeys));
-  for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, priorKeys));
+  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons, priorKeys, turnKeys));
+  for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, priorKeys, turnKeys));
+  linkTurnKeys(turnKeys, identities, priorKeys, conflict, cmo);
   const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.
@@ -1381,9 +1444,10 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
 
 export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, now = new Date() }) {
   if (!idPattern.test(config.sourceId ?? '')) throw new Error('Export requires sourceId');
-  const checkpointKeys = [];
-  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, checkpointKeys, readNativePrices: false });
-  return { schemaVersion: 1, ...(checkpointKeys.length && { checkpointKeys }), sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
+  const checkpointKeys = [], turnKeys = [];
+  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, checkpointKeys, turnKeys, readNativePrices: false });
+  if (turnKeys.length > MAX_ROWS) throw new Error('Turn inventory exceeds bound');
+  return { schemaVersion: 1, ...(turnKeys.length && { turnKeys }), ...(checkpointKeys.length && { checkpointKeys }), sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
     interval: { start: new Date(bounds.start).toISOString(), end: new Date(bounds.end).toISOString() }, ...result };
 }
 /** Explicit accounting refresh only: append owned direct usage through Magpie's native ingest API.
