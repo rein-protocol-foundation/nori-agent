@@ -1730,3 +1730,61 @@ test('protected physical intervals validate opaque step IDs and capacities befor
     await checkNative(config);
   }
 });
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const [current, total, valid] of [[1, 1, false], [0, 1, true], [1, 2, true]]) {
+      test('two turns across midnight, isolated=' + isolated + ', ' + key + ', current=' + current + ', total=' + total, async t => {
+        const events = sharedSpan([['a'], ['b']]);
+        for (const [i, item] of events.entries()) item.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+        events[1].payload.usage[key] = 1;
+        events[4].payload.usage[key] = current;
+        events[5].payload.info.total_token_usage[key] = total;
+        const config = await journalReader(t, checkpointFixture(t, events), isolated)();
+        const expected = key === 'cached_input_tokens' ? [11 - current, current, 0, 1, 0] :
+          key === 'cache_write_input_tokens' ? [11 - current, 0, current, 1, 0] : [11, 0, 0, 1, current];
+        await checkNative(config, valid ? expected : undefined);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) {
+    for (const [a, b, last, total, valid] of [[0, 0, 1, 1, false], [0, 0, 1, 0, true], [1, 1, 0, 0, false], [1, 1, 0, 1, true]]) {
+      test('joint physical and per-turn limits, isolated=' + isolated + ', reverse=' + reverse + ', a=' + a + ', b=' + b + ', total=' + total, async t => {
+        const roots = [[0, undefined], [undefined, total]].map(([start, end]) =>
+          checkpointFixture(t, sharedSpan([['a', a, start], ['b', b, end], ['a', last]])));
+        const config = await readRoots(t, reverse ? roots.reverse() : roots, isolated);
+        if (!valid) return checkNative(config);
+        const { fetchImpl } = nativeService();
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 3);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const value of [0, 1]) {
+      test('earlier turn consumes allowance before later enrichment, isolated=' + isolated + ', ' + key + ', value=' + value, async t => {
+        const events = sharedSpan([['a'], ['b']]);
+        for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+        events[1].payload.usage[key] = 1;
+        events[5].payload.info.total_token_usage[key] = 1;
+        const copy = structuredClone(events.slice(3, 5));
+        copy[1].payload.usage[key] = value;
+        const config = await readRoots(t, [checkpointFixture(t, events), checkpointFixture(t, copy)], isolated);
+        await checkNative(config, value ? undefined : [11, 0, 0, 1, 0]);
+      });
+    }
+  }
+  for (const total of [1, 2]) {
+    test('the earlier endpoint limits what a second turn can use, isolated=' + isolated + ', total=' + total, async t => {
+      const roots = [[1, undefined], [undefined, total]].map(([start, end]) =>
+        checkpointFixture(t, sharedSpan([['a', 0, start], ['b', 1, end], ['a', 1]])));
+      const config = await readRoots(t, roots, isolated);
+      if (total === 1) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 3);
+    });
+  }
+}

@@ -85,7 +85,13 @@ failed 18 of 34 cases before correction. Four more failures involved copies
 reporting different endpoints. All 41 additions pass, including malformed
 metadata, reverse ordering and valid controls. A separate baseline limitation
 remains when a truncated log contains only the final cumulative snapshot.
-The wider suite passed 743 tests. Two opt-in integrations and a Linux UID test
+The sixteenth review found a missed contribution from a separate turn
+before midnight and incompatible allocations between checkpoints and calls.
+Eight of the first 34 tests failed initially. All 50 additions pass after
+checking both cache subsets and reasoning against shared allowances, including
+later enrichment. The joint check matched exhaustive enumeration on 10,000
+small two-copy examples (3,891 feasible and 6,109 infeasible).
+The wider suite passed 793 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

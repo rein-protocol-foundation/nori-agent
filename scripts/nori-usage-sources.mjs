@@ -553,7 +553,7 @@ function checkpointCall(item) {
 
 // Reconcile per-call fragments before comparing them with a turn aggregate.
 // Copied journals can repeat both the responses and the checkpoints.
-function checkpointBounds(records, checkpoints, evidenceFor, exporting) {
+function checkpointBounds(records, checkpoints, evidenceFor, exporting, { field, capacity }) {
   const calls = new Map(), deltas = new Map();
   for (const { rid, key, evidence } of records) {
     const call = calls.get(key) ?? {};
@@ -564,42 +564,34 @@ function checkpointBounds(records, checkpoints, evidenceFor, exporting) {
   }
   for (const item of checkpoints) {
     if (!item.usage) return false;
-    // A prefix copy may end before the next explicit reasoning count.
-    // Prefer the closed interval and keep a single copy of each transition.
+    // A prefix copy may stop before this particular subset is known.
     const prior = deltas.get(item.checkpoint);
-    if (!prior || (prior.span.amount == null && item.span.amount != null)) deltas.set(item.checkpoint, item);
+    if (!prior || (prior.spans[field].amount == null && item.spans[field].amount != null)) deltas.set(item.checkpoint, item);
   }
   for (const call of calls.values()) {
     const row = {};
     if (resolveNative(call, row)) return false;
     call.input = row.in + row.cache_read + row.cache_write;
   }
-  const fields = ['input', 'output', 'cached', 'writes'];
+  const fields = ['input', 'output'];
   for (const [i, field] of fields.entries()) {
-    let explicit = 0, ceiling = 0, cumulative = 0;
-    for (const call of calls.values()) {
-      explicit += call[field] ?? 0;
-      ceiling += i < 2 ? call[field] : subsetBounds(call, field, exporting)[1];
-    }
-    let missing = false;
-    for (const delta of deltas.values()) {
-      const count = delta.usage[codexKeys[i]];
-      if (count == null) missing = true;
-      else cumulative += count;
-    }
-    if (!Number.isSafeInteger(ceiling) || !Number.isSafeInteger(cumulative) ||
-        ceiling < cumulative || (!missing && explicit > cumulative)) return false;
+    let explicit = 0, cumulative = 0;
+    for (const call of calls.values()) explicit += call[field];
+    for (const delta of deltas.values()) cumulative += delta.usage[codexKeys[i]];
+    if (!Number.isSafeInteger(explicit) || explicit !== cumulative) return false;
   }
-  // Only calls without a reasoning count have spare capacity for unknown
-  // reasoning. An explicit zero commits the entire output to other tokens.
+  // An explicit zero leaves no capacity for the subset. Keep optional
+  // evidence outside the receipt unknown until the interval is checked.
   let callMin = 0, callMax = 0;
-  for (const call of calls.values()) {
-    callMin += call.reasoning ?? 0;
-    callMax += call.reasoning ?? call.output ?? 0;
+  for (const [key, call] of calls) {
+    const [min, max] = subsetBounds(call, field, exporting || !isUsageKey(key));
+    callMin += min;
+    callMax += max;
   }
   const spans = new Map();
   for (const delta of deltas.values()) {
-    spans.set(delta.span, (spans.get(delta.span) ?? 0) + delta.usage.output_tokens);
+    const span = delta.spans[field];
+    spans.set(span, (spans.get(span) ?? 0) + delta.usage[capacity]);
   }
   return { min: callMin, max: callMax, spans };
 }
@@ -690,11 +682,19 @@ function fitsSubsets(groups, intervals) {
 }
 
 function reconcileTurns(turns, evidenceFor, exporting) {
+  for (const subset of subsets) {
+    for (const group of turns.values()) {
+      group.bounds = checkpointBounds(group.calls, group.checkpoints, evidenceFor, exporting, subset);
+      if (!group.bounds) group.disputed = true;
+    }
+    reconcileGroups(turns);
+  }
+}
+
+function reconcileGroups(turns) {
   const owners = new Map();
   for (const group of turns.values()) {
-    if (!group.calls.length || !group.checkpoints.length) continue;
-    group.bounds = checkpointBounds(group.calls, group.checkpoints, evidenceFor, exporting);
-    if (!group.bounds) { group.disputed = true; continue; }
+    if (!group.bounds) continue;
     for (const [span, output] of group.bounds.spans) {
       if (span.amount == null || !output) continue;
       if (!owners.has(span)) owners.set(span, []);
@@ -767,7 +767,6 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
     }
     if (!active.length) continue;
     const ids = [...new Set(calls.map(item => item.rid).filter(Boolean))].sort();
-    if (!ids.length) continue;
     const outside = outsideBounds(calls, field);
     // Reconciliation marks malformed calls disputed. Do not abandon the
     // remaining turns or lose the affected call IDs on this path.
@@ -780,6 +779,15 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
       bySpan.get(span).set(item.checkpoint, item);
     }
     const total = [...all.values()].reduce((n, item) => n + item.usage[capacity], 0);
+    if (!ids.length) {
+      // A turn wholly outside the receipt may still consume a shared
+      // allowance. Keep its contribution local to the projection.
+      for (const [span, steps] of bySpan) {
+        const size = [...steps.values()].reduce((n, item) => n + item.usage[capacity], 0);
+        add(span, 0, size, [], { size, low: Math.max(0, outside.low - (total - size)), high: Math.min(size, outside.high) });
+      }
+      continue;
+    }
     const index = groups.push([ids, total, outside.low, total - outside.size + outside.high]) - 1;
     const covered = new Set();
     let min = 0, max = total;
@@ -827,6 +835,7 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
   }
   for (const [span, parts] of intervals) {
     const keys = parts.sort((a, b) => a.order - b.order).flatMap(part => part.ids);
+    if (!keys.length) continue;
     const size = parts.reduce((n, part) => n + part.size, 0);
     // Other days can absorb at most their own capacity. Their counters and
     // timestamps never leave the journal.
@@ -999,7 +1008,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           }
         }
         mixed.set(turn, { relevant: group.relevant, calls: group.calls.map(checkpointCall),
-          checkpoints: group.checkpoints.map(({ checkpoint, spans, usage }) => ({ checkpoint, span: spans?.reasoning, usage })) });
+          checkpoints: group.checkpoints.map(({ checkpoint, spans, usage }) => ({ checkpoint, spans, usage })) });
       }
       for (const subset of subsets) {
         collectRanges(turns, subset, ranges[subset.field], ranges.shared);
@@ -1264,10 +1273,90 @@ function checkpointRanges(turns, { field, capacity }, bounds, target) {
   }
 }
 
+// Copies can close the same cumulative sequence at different positions.
+// Split it at the union of reported endpoints before allocating any subset
+// to turns. For example, totals at [A] and [A,B] fix B's contribution.
+// A turn may span several such intervals, so check them in one flow.
+function jointCheckpoints(steps, limits, affected, evidenceFor, field, exporting, disputed) {
+  for (const [low, high, keys] of limits) {
+    const first = steps.get(keys[0]);
+    (first.ends ??= []).push({ last: steps.get(keys.at(-1)), low, high });
+    for (let i = 1; i < keys.length; i++) {
+      const left = steps.get(keys[i - 1]), right = steps.get(keys[i]);
+      if ((left.next && left.next !== right) || (right.prev && right.prev !== left)) {
+        disputed.add(left.turn);
+        disputed.add(right.turn);
+      }
+      left.next = right;
+      right.prev = left;
+    }
+  }
+  const groups = new Map(), chains = [], visited = new Set();
+  for (const first of steps.values()) {
+    if (first.prev) continue;
+    const chain = [];
+    for (let step = first; step && !visited.has(step); step = step.next) {
+      visited.add(step);
+      chain.push(step);
+    }
+    chains.push(chain);
+    let start = 0, lower = 0, upper = 0;
+    for (const [i, step] of chain.entries()) {
+      for (const { last, low, high } of step.ends ?? []) {
+        // Only a known boundary gives an absolute prefix. Windows clipped
+        // by the receipt can have a range of starting offsets.
+        if (start !== i) continue;
+        last.low = Math.max(last.low ?? 0, lower + low);
+        last.high = Math.min(last.high ?? Infinity, upper + high);
+      }
+      if (step.low == null) continue;
+      const min = Math.max(0, step.low - upper), max = step.high - lower;
+      if (max < min || !Number.isSafeInteger(step.high)) {
+        disputed.add(step.turn);
+        break;
+      }
+      const span = { amount: max, capacity: max - min };
+      for (let j = start; j <= i; j++) {
+        const { output, turn } = chain[j];
+        span.capacity += output;
+        if (!groups.has(turn)) groups.set(turn, { relevant: true, size: 0, bounds: { min: 0, max: 0, spans: new Map() } });
+        const group = groups.get(turn), spans = group.bounds.spans;
+        group.size += output;
+        spans.set(span, (spans.get(span) ?? 0) + output);
+      }
+      start = i + 1;
+      lower = step.low;
+      upper = step.high;
+    }
+  }
+  for (const step of steps.values()) if (!visited.has(step)) disputed.add(step.turn);
+  for (const [turn, group] of groups) {
+    let size = 0;
+    for (const id of affected.get(turn) ?? []) {
+      const evidence = evidenceFor(id) ?? {}, row = {};
+      if (resolveNative(evidence, row)) continue;
+      const [min, max] = subsetBounds(evidence, field, exporting);
+      group.bounds.min += min;
+      group.bounds.max += max;
+      size += field === 'reasoning' ? row.out : row.in + row.cache_read + row.cache_write;
+    }
+    // Unconstrained steps in this turn can satisfy part of its minimum.
+    // If the calls and checkpoints straddle a receipt boundary, leave room
+    // for the excluded calls. The projected receipt ranges constrain them.
+    if (size > group.size) group.bounds.spans.set({}, size - group.size);
+    else group.bounds.max += group.size - size;
+  }
+  reconcileGroups(groups);
+  for (const [turn, group] of groups) if (group.disputed) disputed.add(turn);
+  for (const chain of chains) {
+    if (chain.some(item => disputed.has(item.turn))) for (const item of chain) disputed.add(item.turn);
+  }
+}
+
 // Reuse the interval solver on physical steps. Counts from one copy can
 // bound a different copy even when neither reports the other's endpoint.
 // A disputed step invalidates the turns in its connected interval only.
-function checkCheckpoints(checkpoints, turnKeys, owners, identities, conflict) {
+function checkCheckpoints(checkpoints, turnKeys, owners, identities, conflict, evidenceFor, exporting) {
   if (!checkpoints.length) return;
   const affected = new Map();
   for (const [turn, kind, key] of turnKeys) {
@@ -1297,6 +1386,7 @@ function checkCheckpoints(checkpoints, turnKeys, owners, identities, conflict) {
     // individual call is assigned an inferred count by this check.
     checkRanges(limits, new Map(), steps, key => steps.get(key), conflict);
     for (const step of steps.values()) if (step.disputed) disputed.add(step.turn);
+    jointCheckpoints(steps, limits, affected, evidenceFor, field, exporting, disputed);
     for (const turn of disputed) for (const id of affected.get(turn) ?? []) {
       const identity = identities.get(id);
       identity.disputed = true;
@@ -1813,7 +1903,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const rid = owners.get(key) ?? key;
     return cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
   };
-  checkCheckpoints(ranges.checkpoints, turnKeys, owners, identities, conflict);
+  checkCheckpoints(ranges.checkpoints, turnKeys, owners, identities, conflict, evidenceFor, !!exportMetadata);
   for (const { field } of subsets) checkRanges(ranges[field], owners, identities, evidenceFor, conflict, field, !!exportMetadata);
   for (const limit of ranges.shared) {
     if (checkShared(limit, evidenceFor, !!exportMetadata)) continue;

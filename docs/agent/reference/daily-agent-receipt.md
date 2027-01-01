@@ -186,9 +186,11 @@ are known. The optional `reasoningRanges`, `cacheReadRanges` and
 When turns share several intervals, `sharedLimits` keeps their joint bounds
 using local indices and capacities. Optional `checkpointRanges` preserve
 the order of the selected increments with opaque step and turn IDs so
-interleaved copies must also agree on intermediate checkpoints. For a turn
-crossing midnight, count outside calls once when calculating how much of
-the total can belong to the selected day. The reader rechecks the bounds after
+interleaved copies must also agree on intermediate checkpoints. The reader
+combines the endpoints across copies and checks that the resulting increments
+can satisfy the per-turn counts together. Across midnight, contributions
+from earlier turns also reduce the allowance for the selected day.
+The reader rechecks the bounds after
 joining sources, including when a receipt covers only part of an export.
 An unallocated cache total cannot be charged to the final step. These
 checks stay inside the protected reader and exporter.
