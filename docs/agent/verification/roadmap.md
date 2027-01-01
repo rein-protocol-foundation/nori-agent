@@ -1,5 +1,7 @@
 # Nori-Agent implementation roadmap
 
+Refs #193 · SA2-TASK · 2027-01-01 PST · Codex. [Pair changes](acceptance-evidence.md#linked-issue-attachment-changes) now block ambiguous status writes in synthetic tests. Preservation awaits a new environment. / 配对变化的合成回归通过，双方状态保留仍待新环境验收。
+
 Refs #216 · SA2.1 · 2026-12-31 PST · Codex · [Linear review reads](acceptance-evidence.md#linear-review-reads) passed on four synthetic pairs with the corrected candidate. Scenario 6 remains open. / 修正后的候选客户端通过四组合成工单只读核验。场景 6 仍开放。
 
 Refs #193 · SA2-TASK · 2026-12-30 PST · Codex. [Concurrent edits](acceptance-evidence.md#concurrent-edits-on-a-linked-pair) exposed a missed conflict. Local regression passed. Fresh acceptance remains open. / 实测发现并发冲突漏报，本地回归通过，待新测试对验收。

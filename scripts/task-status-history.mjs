@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { pairFields, requireIssuePair } from './task-issue-attachment.mjs';
 
 // Read only workflow transitions. GitHub REST events can omit a close reason,
 // and two separate ClosedEvents can share the same second and final revision.
@@ -13,7 +14,7 @@ const githubQuery = `query TrackingTimeline($owner:String!, $name:String!, $numb
 }`;
 const linearQuery = `query TrackingIssueHistory($id:String!, $cursor:String) {
   issue(id:$id) {
-    id updatedAt team { id } state { id } attachments(first:100) { nodes { url } }
+    ${pairFields} updatedAt state { id }
     history(first:100, orderBy:createdAt, after:$cursor) {
       nodes { id createdAt fromStateId toStateId }
       pageInfo { hasNextPage endCursor }
@@ -44,8 +45,8 @@ export function statusReader(config, task, request) {
   }
   async function linear(cursor) {
     const { issue } = await request('linear', '', { query: linearQuery, variables: { id: task.linearIssue, cursor } });
-    if (issue?.id !== task.linearIssue || issue.team?.id !== config.linear.teamId || !valid(issue.state?.id) ||
-        !valid(issue.updatedAt) || !issue.attachments?.nodes?.some(item => item?.url === url)) mismatch();
+    requireIssuePair(config, task, issue);
+    if (!valid(issue.state?.id) || !valid(issue.updatedAt)) mismatch();
     return {
       snapshot: { state: issue.state.id, revision: issue.updatedAt },
       nodes: issue.history?.nodes, more: issue.history?.pageInfo?.hasNextPage, cursor: issue.history?.pageInfo?.endCursor,

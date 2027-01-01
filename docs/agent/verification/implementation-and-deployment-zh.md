@@ -1,5 +1,10 @@
 # Nori-Agent 开发、验证与部署记录
 
+Refs #193 · SA2-TASK · 2027-01-01 PST · Codex · [工单配对变化](acceptance-evidence.md#linked-issue-attachment-changes)。
+首次输出管道提前关闭，重新完整运行确认修复前十项失败。Node 26.13.1 按同日英文记录命令运行，
+104 项通过，无跳过，脚手架及空白检查通过。未部署或操作真实工单。回退时同时还原历史读取器、
+客户端和共享附件检查，保留回执并暂停状态写入。独立审阅及 CI 见 PR，实际验收待新环境。
+
 Refs #216 · SA2.1 · 2026-12-31 PST · Codex · [Linear 验收读取](acceptance-evidence.md#linear-review-reads)。
 新增测试修复前报 tracking_review_history_unavailable。回收站标记仅显式 null 或 false 可通过。
 缺失、畸形、已删除、已归档和分页不完整仍阻止写入。Node 24.16.0 按同日英文记录命令运行，

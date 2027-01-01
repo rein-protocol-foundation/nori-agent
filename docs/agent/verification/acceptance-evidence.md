@@ -1,5 +1,22 @@
 # Acceptance evidence
 
+## Linked issue attachment changes
+
+Refs #193 · SA2-TASK · 2027-01-01 PST · Codex · Open, synthetic coverage only.
+At `ec279cc8` a second GitHub issue link, a duplicate or an incomplete attachment page
+after a unique baseline allowed a simulated status write and a synchronized result.
+Ten of the first eleven focused cases failed. A reference link and a pull request remained valid.
+The [tracker tests](../../../tests/task-tracking.test.mjs) now require zero mutations on changed
+or incomplete evidence before set and retry, including a change at the last identity check.
+A later history page with a changed pair cannot settle an earlier write or trigger a second one.
+The [observer tests](../../../tests/task-sync-observer.test.mjs) preserve the receipt and cursor
+even during a simultaneous peer outage. No external pair was read or changed.
+The prior loss of a competing choice remains open pending a new environment.
+
+初值唯一时，旧版仍会在写前出现第二个工单链接、重复链接或附件分页不完整后写入。
+本地回归确认写前拒绝，写后读回不能误报成功，观察器不推进游标。普通参考链接及
+拉取请求可保留。未操作真实工单对，外部同步覆盖问题仍待新环境验收。
+
 ## Linear review reads
 
 Refs #216 · SA2.1 · 2026-12-31 PST · Codex · Scenario 6 open. On `97372b98` the review client rejected an explicit null Linear trash flag.

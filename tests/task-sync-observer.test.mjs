@@ -52,7 +52,8 @@ async function fixture(t, transitions = 'sync_pending,observation_unavailable,co
       data = { data: { issue: { id: task.linearIssue, team: { id: api.team }, state: { id: snapshot.linear.state },
         history: { nodes: api.linear ?? [{ id: 'linear', createdAt, fromStateId: config.statuses.todo.linearStateId,
           toStateId: snapshot.linear.state }], pageInfo: { hasNextPage: false } },
-        updatedAt: snapshot.linear.revision, attachments: { nodes: [{ url: `https://github.com/${config.github.repository}/issues/1` }] } } } };
+        updatedAt: snapshot.linear.revision, attachments: api.attachments ?? {
+          nodes: [{ url: `https://github.com/${config.github.repository}/issues/1` }], pageInfo: { hasNextPage: false } } } } };
     } else {
       await api.onRead?.();
       if (api.outage) return { ok: false, status: api.outage };
@@ -338,4 +339,23 @@ test('observer outage resets confirmation without losing prior source success', 
   f.api.linearOutage = null;
   assert.equal((await f.run()).status, 'sync_pending');
   assert.equal((await f.run()).status, 'synchronized');
+});
+
+test('ambiguous or incomplete issue links cannot advance an observer, even during a peer outage', async t => {
+  const f = await fixture(t);
+  const before = f.receipt();
+  const expected = { url: 'https://github.com/example/nori-agent/issues/1' };
+  for (const outage of [null, 503]) {
+    f.api.outage = outage;
+    for (const attachments of [
+      { nodes: [expected, expected], pageInfo: { hasNextPage: false } },
+      { nodes: [expected, { url: expected.url + '2' }], pageInfo: { hasNextPage: false } },
+      { nodes: [expected], pageInfo: { hasNextPage: true } },
+      { nodes: [expected] },
+    ]) {
+      f.api.attachments = attachments;
+      await assert.rejects(f.run(), /tracking_pair_mismatch/);
+      assert.deepEqual(f.receipt(), before);
+    }
+  }
 });
