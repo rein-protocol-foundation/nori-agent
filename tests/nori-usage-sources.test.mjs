@@ -1136,6 +1136,7 @@ for (const reverse of [true, false]) {
     old.sourceId = 'previous';
     old.rows[0].rid = old.checkpointKeys[0][0];
     delete old.checkpointKeys;
+    delete old.endpoints; // Pre-upgrade exports did not carry physical transitions.
     const path = join(fixture(t), 'previous.json');
     writeFileSync(path, JSON.stringify(old), { mode: 0o600 });
     config.imports.push({ ...config.imports[0], path, id: old.sourceId });
@@ -1357,7 +1358,7 @@ for (const isolated of [false, true]) {
   });
 }
 
-test('adjacent turn metadata carries only opaque keys and rejects malformed references', async t => {
+test('adjacent limits use opaque keys, omit rows and reject malformed references', async t => {
   const timestamp = new Date(Date.parse(bounds.end) + 1000).toISOString();
   const config = checkpointFixture(t, [{ ...record('private-id', snapshot(31415, 92653)), timestamp }]);
   const source = await journalReader(t, config, true)();
@@ -1369,7 +1370,9 @@ test('adjacent turn metadata carries only opaque keys and rejects malformed refe
   assert.match(turn, /^[0-9a-f]{64}$/);
   assert.equal(kind, 'call');
   assert.match(rid, /^nori-usage:[0-9a-f]{64}$/);
-  assert.doesNotMatch(JSON.stringify(exported), /private-id|:31415|:92653|owned-thread|turn-1/);
+  const { turnLimits, ...metadata } = exported;
+  assert.deepEqual(turnLimits, [[rid, 31415, 92653]]);
+  assert.doesNotMatch(JSON.stringify(metadata), /private-id|31415|92653|owned-thread|turn-1/);
   exported.turnKeys[0][0] = 'invalid';
   writeFileSync(path, JSON.stringify(exported));
   await checkNative(source);
@@ -1999,7 +2002,7 @@ test('protected interval groups validate capacities, membership and step referen
   assert.equal(JSON.parse(body).turnLimits[0][2], 1);
   for (const change of [
     data => { data.turnLimits[0][2] = -1; },
-    data => { data.turnLimits[0][1][0] = data.rows[0].rid; },
+    data => { data.turnLimits[0][0] = data.rows[0].rid; },
     data => { data.boundaries[0][1][0][1][0][0] = '0'.repeat(64); },
     data => { data.boundaries[0][2][0][1] = -1; },
   ]) {
@@ -2054,12 +2057,13 @@ test('protected endpoint evidence is bounded and scoped to a physical step', asy
   const root = checkpointFixture(t, [cumulative(snapshot(11, 1, 0), before), cumulative(snapshot(22, 2))]);
   const config = await journalReader(t, root, true)();
   const path = config.imports[0].path, body = readFileSync(path, 'utf8');
-  const [step, turn, field, size, start, end] = JSON.parse(body).endpoints[0];
+  const [step, turn, prior, input, output, start, end] = JSON.parse(body).endpoints[0];
   assert.match(step, /^[0-9a-f]{64}$/);
   assert.match(turn, /^[0-9a-f]{64}$/);
-  assert.deepEqual([field, size, start, end], ['reasoning', 1, 0, null]);
+  assert.match(prior, /^[0-9a-f]{64}$/);
+  assert.deepEqual([input, output, start, end], [11, 1, [0, null, null], [null, null, null]]);
   assert.ok(!body.includes(before));
-  for (const [index, bad] of ['bad', 'bad', 'other', -1, null, 0.5, 'extra'].entries()) {
+  for (const [index, bad] of ['bad', 'bad', 'other', -1, null, [0.5, null, null], [], 'extra'].entries()) {
     const data = JSON.parse(body);
     data.endpoints[0][index] = bad;
     writeFileSync(path, JSON.stringify(data));
@@ -2078,4 +2082,63 @@ for (const mode of ['direct', 'isolated', 'wide']) {
       await checkNative(await readRoots(t, roots, mode !== 'direct', period));
     });
   }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+  for (const reverse of [false, true]) {
+    for (const length of [2, 4]) for (const valid of [false, true]) {
+      test('split multi-step endpoints, ' + mode + ', ' + length + ', reverse=' + reverse + ', valid=' + valid, async t => {
+        const roots = [true, false].map(first => checkpointFixture(t, Array.from({ length: length + 1 }, (_, i) =>
+          cumulative(snapshot(11 * (i + 1), i + 1, first ? (i ? undefined : 0) : (i === length ? length + Number(!valid) : undefined)),
+            new Date(Date.parse(before) + i * 1000).toISOString()))));
+        const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+        if (!valid) return checkNative(config);
+        const { fetchImpl } = nativeService();
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, length);
+      });
+    }
+    if (mode === 'wide') continue; // A wide export requires complete primary counters on both days.
+    for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+      for (const valid of [false, true]) {
+        test('join neighboring capacity with sparse counts, ' + key + ', ' + mode + ', reverse=' + reverse + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], ['a'], ['c']]);
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(before) + (Math.floor(i / 3) - 1) * 1000).toISOString();
+          events[7].payload.usage[key] = 0;
+          events[8].payload.info.total_token_usage[key] = (key === 'reasoning_output_tokens' ? 1 : 11) + Number(!valid);
+          const sparse = structuredClone(events.slice(0, 2));
+          sparse[1].payload.usage = { [key]: 0 };
+          const roots = [sparse, events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')]
+            .map(events => checkpointFixture(t, events));
+          await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct'), valid ? [11, 0, 0, 1, 0] : undefined);
+        });
+      }
+    }
+  }
+  if (mode !== 'wide') for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    test('unrelated invalid neighboring counts stay local, ' + mode + ', ' + key, async t => {
+      const events = sharedSpan([['old'], ['new', 1]]).filter(e => e.type !== 'event_msg');
+      events[1].timestamp = before;
+      events[1].payload.usage[key] = 12;
+      await checkNative(await readRoots(t, [checkpointFixture(t, events)], mode !== 'direct'), [11, 0, 0, 1, 1]);
+    });
+  }
+}
+
+test('a cycle in the protected primary transitions blocks refresh', async t => {
+  const config = await journalReader(t, checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative(snapshot(22, 2))]), true)();
+  const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+  data.endpoints[0][2] = data.endpoints[1][0];
+  writeFileSync(path, JSON.stringify(data));
+  await checkNative(config);
+});
+
+for (const isolated of [false, true]) {
+  test('a contradictory neighbor linked to the selected interval is not ignored, isolated=' + isolated, async t => {
+    const events = sharedSpan([['a', 2], ['b', 0, 2]]);
+    for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+    const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+    await checkNative(await readRoots(t, roots.map(events => checkpointFixture(t, events)), isolated));
+  });
 }

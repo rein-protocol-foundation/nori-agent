@@ -114,7 +114,15 @@ capacity per opaque call ID and joins explicit endpoints on the same primary
 transition. Protected bounds can reveal token capacities. They never add
 neighboring rows to the receipt. All 100 additions passed, including malformed
 exports and incompatible baselines.
-The wider suite passed 1,030 tests. Two opt-in integrations and a Linux UID test
+The twenty-first review found a multi-step gap between split endpoints,
+a capacity supplied separately from a subset and an unrelated invalid
+neighbor blocking the day. Thirty of 54 new cases failed initially. The
+reader now links increments across sparse steps, joins neighboring counts
+by opaque ID and checks only participating calls. This supersedes the
+earlier projection. The protected export includes neighboring input and
+output counts as bounds, without timestamps, models or text. All 57 additions
+passed, including a cyclic chain and related invalid neighbors.
+The wider suite passed 1,087 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

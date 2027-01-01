@@ -488,7 +488,7 @@ function journalDeltas(journals) {
   }
   const deltas = [];
   for (const journal of journals) {
-    let previous, spans;
+    let previous, spans, predecessor;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
@@ -504,7 +504,9 @@ function journalDeltas(journals) {
           span.amount = amount;
         }
       }
-      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total });
+      if (!usage || resetsCounters(total, previous)) predecessor = null;
+      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor });
+      if (usage && (usage.input_tokens || usage.output_tokens)) predecessor = hash(checkpointIdentity(item));
       spans = { ...spans };
       for (const { field, key } of subsets) {
         if (!usage || total[key] != null) spans[field] = { start: total?.[key], capacity: 0 };
@@ -941,22 +943,19 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ms >= bounds.start && ms < bounds.end) {
           group.relevant = true;
           if (item.usage && Object.values(item.usage).some(Boolean)) {
-            const step = hash(checkpointIdentity(item));
-            for (const { key, field, capacity } of subsets) {
-              const end = item.total[key];
-              const reset = resetsCounters(item.total, item.previous);
-              if (reset && end == null) continue;
-              const start = reset ? 0 : item.previous[key];
-              if (start != null || end != null) {
-                ranges.endpoints.push([step, turnKey(item), field, item.usage[capacity], start ?? null, end ?? null]);
-              }
-            }
+            // Retain links through entirely sparse steps. Only a primary
+            // reset or a broken baseline breaks the cumulative sequence.
+            const reset = resetsCounters(item.total, item.previous);
+            ranges.endpoints.push([hash(checkpointIdentity(item)), turnKey(item), item.predecessor,
+              item.usage.input_tokens, item.usage.output_tokens,
+              subsets.map(({ key }) => reset ? 0 : item.previous[key] ?? null),
+              subsets.map(({ key }) => item.total[key] ?? null)]);
           }
         }
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
-      const observations = [], neighboring = new Map();
+      const observations = [];
       for (const { calls, checkpoints } of turns.values()) {
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
@@ -965,7 +964,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           const ms = Date.parse(item.t);
           const adjacent = ms < bounds.start || ms >= bounds.end;
           if (adjacent) {
-            // Only an opaque ID and explicitly reported subset constraints
+            // Only an opaque ID and numeric validation constraints
             // can cross the boundary. No neighboring row enters the receipt.
             if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000 ||
                 !validIdentity(item.turn) || !validIdentity(item.threadId)) continue;
@@ -975,7 +974,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               if (id != null && !validIdentity(id)) continue;
               rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
                 : responseIdentity(map[item.provider] ?? item.provider, id);
-              rememberAdjacent(ranges, neighboring, turnKey(item), 'nori-usage:' + rid, checkpointCall(item).evidence);
+              rememberAdjacent(ranges, 'nori-usage:' + rid, checkpointCall(item).evidence);
             } else if (item.usage && Object.values(item.usage).some(Boolean)) {
               rid = hash(checkpointIdentity(item));
               for (const alias of checkpointAliases(item)) rememberTurn(turnKeys, item, alias, 'prior');
@@ -1001,7 +1000,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
-      saveTurnLimits(ranges, neighboring);
       const mixed = new Map();
       for (const [turn, group] of turns) {
         if (!group.calls.length || !group.checkpoints.length) continue;
@@ -1273,32 +1271,16 @@ function checkShared([field, groups, constraints], evidenceFor, exporting) {
   return fitsSubsets(bounds, spans);
 }
 
-// The protected reader needs an actual lower bound even if another call
-// is missing a subset. Keep only these three optional constraints, keyed
-// by opaque response ID. Never project an adjacent call into a usage row.
-function rememberAdjacent(ranges, neighboring, turn, id, evidence) {
+// A different root may supply the subset or its capacity. Carry these
+// independently under the same opaque call ID. Validate only if the call
+// actually participates in an interval that touches this receipt.
+function rememberAdjacent(ranges, id, evidence) {
   for (const { field } of subsets) {
     if (evidence[field] != null) ranges.adjacent.push([id, field, evidence[field]]);
   }
-  if (!neighboring.has(turn)) neighboring.set(turn, new Map());
-  const calls = neighboring.get(turn);
-  if (!calls.has(id)) calls.set(id, {});
-  if (!mergeEvidence(calls.get(id), evidence)) calls.get(id).conflict = true;
-}
-
-// An explicit subset reserves the rest of that call's capacity for other
-// tokens. Bind the reservation to the call so copies split across roots
-// cannot spend it on a different call with an unknown subset.
-function saveTurnLimits(ranges, neighboring) {
-  for (const calls of neighboring.values()) for (const [id, evidence] of calls) {
-    for (const { field } of subsets) {
-      const capacity = field === 'reasoning' ? evidence.output : evidence.input ??
-        (evidence.uncached == null ? null : evidence.uncached + (evidence.cached ?? 0) + (evidence.writes ?? 0));
-      if (capacity != null && evidence[field] != null) {
-        ranges.turnLimits.push([field, [id], whole(capacity - evidence[field])]);
-      }
-    }
-  }
+  const input = evidence.input ?? (evidence.uncached == null ? null :
+    evidence.uncached + (evidence.cached ?? 0) + (evidence.writes ?? 0));
+  if (input != null || evidence.output != null) ranges.turnLimits.push([id, input, evidence.output ?? null]);
 }
 
 // Keep each connected set of closed intervals, including earlier intervals
@@ -1345,36 +1327,81 @@ function boundaryRanges(turns, { field, capacity }, bounds, target) {
 // alone. A copy may supply the missing baseline for another copy's end.
 // Apply exact differences only to the checkpoint itself. A mixed turn
 // retains the difference as a constraint, not an inferred per-call split.
-function reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject) {
+function reconcileEndpoints(endpoints, turnKeys, identities, evidenceFor, reject) {
+  const joined = { reasoning: [], cached: [], writes: [], checkpoints: [] };
   const byStep = new Map(), byTurn = new Map();
   for (const [turn, kind, id] of turnKeys) {
     if (kind !== 'call' && kind !== 'step') continue;
     if (!byTurn.has(turn)) byTurn.set(turn, new Set());
     byTurn.get(turn).add(id);
   }
-  for (const [step, turn, field, size, start, end] of ranges.endpoints) {
-    const key = step + field;
-    if (!byStep.has(key)) byStep.set(key, { step, turn, field, size, start, end });
-    const pair = byStep.get(key);
-    if (turn !== pair.turn || size !== pair.size ||
-        (start != null && pair.start != null && pair.start !== start) ||
-        (end != null && pair.end != null && pair.end !== end)) pair.invalid = true;
-    pair.start ??= start;
-    pair.end ??= end;
+  function dispute(item) {
+    if (identities.has(item.rid)) reject(item.rid);
+    else for (const id of byTurn.get(item.turn) ?? []) reject(id);
   }
-  for (const { step, turn, field, size, start, end, invalid } of byStep.values()) {
-    const rid = 'nori-usage:' + step;
-    const delta = start != null && end != null ? end - start : null;
-    if (invalid || (delta != null && (delta < 0 || delta > size))) {
-      if (identities.has(rid)) reject(rid);
-      else for (const id of byTurn.get(turn) ?? []) reject(id);
-    } else if (delta != null && identities.has(rid)) {
-      const evidence = evidenceFor(rid);
-      if (!evidence || !mergeEvidence(evidence, { [field]: delta }) || resolveNative(evidence, {})) reject(rid);
-    } else if (delta != null && size) {
-      ranges.checkpoints.push([field, delta, delta, [[step, size, turn]]]);
+  function combine(item, target, source) {
+    for (const [i, count] of source.entries()) {
+      if (count == null) continue;
+      if (target[i] != null && target[i] !== count) item.invalid = true;
+      target[i] = count;
     }
   }
+  for (const [step, turn, prior, input, output, start, end] of endpoints) {
+    if (!byStep.has(step)) byStep.set(step, { step, turn, prior, input, output, start: [], end: [], rid: 'nori-usage:' + step });
+    const item = byStep.get(step);
+    if (turn !== item.turn || input !== item.input || output !== item.output ||
+        (prior && item.prior && prior !== item.prior)) item.invalid = true;
+    item.prior ??= prior;
+    combine(item, item.start, start);
+    combine(item, item.end, end);
+  }
+  for (const item of byStep.values()) {
+    const prior = byStep.get(item.prior);
+    if (!prior) continue;
+    if (prior.next && prior.next !== item) prior.invalid = item.invalid = prior.next.invalid = true;
+    prior.next = item;
+    combine(item, prior.end, item.start);
+    item.start = prior.end;
+  }
+  // A known endpoint may be several increments away from its baseline.
+  // Partition each sequence at the union of all known endpoints, once
+  // per subset. Missing intermediate values never become priced counts.
+  const visited = new Set();
+  for (const first of byStep.values()) {
+    if (byStep.has(first.prior)) continue;
+    const chain = [];
+    for (let item = first; item && !visited.has(item); item = item.next) {
+      visited.add(item);
+      chain.push(item);
+      if (item.invalid) dispute(item);
+    }
+    for (const [i, { field }] of subsets.entries()) {
+      const size = field === 'reasoning' ? 'output' : 'input';
+      let begin = 0, capacity = 0;
+      for (const [j, item] of chain.entries()) {
+        capacity += item[size];
+        if (item.end[i] == null) continue;
+        const baseline = chain[begin].start[i];
+        if (baseline != null) {
+          const delta = item.end[i] - baseline, span = chain.slice(begin, j + 1);
+          if (!Number.isSafeInteger(capacity) || delta < 0 || delta > capacity) {
+            span.forEach(dispute);
+          } else if (span.every(part => identities.has(part.rid))) {
+            if (span.length === 1) {
+              const evidence = evidenceFor(item.rid);
+              if (!evidence || !mergeEvidence(evidence, { [field]: delta }) || resolveNative(evidence, {})) dispute(item);
+            } else joined[field].push([delta, delta, span.map(part => part.rid)]);
+          } else if (capacity) {
+            joined.checkpoints.push([field, delta, delta, span.filter(part => part[size]).map(part => [part.step, part[size], part.turn])]);
+          }
+        }
+        begin = j + 1;
+        capacity = 0;
+      }
+    }
+  }
+  for (const item of byStep.values()) if (!visited.has(item)) dispute(item);
+  return joined;
 }
 
 function checkAllocations(allocations, reject) {
@@ -1421,11 +1448,11 @@ function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reje
     if (!counts.has(key)) counts.set(key, count);
     else if (counts.get(key) !== count) counts.set(key, null);
   }
-  const reserved = new Map();
-  for (const [field, [id], amount] of ranges.turnLimits) {
-    const key = id + field;
-    if (!reserved.has(key)) reserved.set(key, amount);
-    else if (reserved.get(key) !== amount) reserved.set(key, null);
+  const capacities = new Map();
+  for (const [id, input, output] of ranges.turnLimits) {
+    if (!capacities.has(id)) capacities.set(id, {});
+    const prior = capacities.get(id);
+    if (!mergeEvidence(prior, { input, output })) prior.conflict = true;
   }
   for (const [field, limits, members] of ranges.boundaries) {
     const selected = new Set(), outside = new Set(), groups = new Map();
@@ -1449,12 +1476,15 @@ function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reje
           unavailable += Math.max(0, (size ?? 0) - high);
         } else {
           outside.add(id);
-          const count = counts.get(id + field), used = reserved.get(id + field);
-          if (count === null || used === null) invalid = true;
-          min += count ?? 0;
-          max += count ?? Infinity;
+          const count = counts.get(id + field), cap = capacities.get(id);
+          const size = field === 'reasoning' ? cap?.output : cap?.input;
           const other = field === 'reasoning' ? 0 : counts.get(id + (field === 'cached' ? 'writes' : 'cached'));
-          unavailable += Math.max(used ?? 0, other ?? 0);
+          if (count === null || other === null || cap?.conflict ||
+              (size != null && (count ?? 0) + (other ?? 0) > size)) invalid = true;
+          min += count ?? 0;
+          const upper = count ?? (size == null ? Infinity : size - (other ?? 0));
+          max += upper;
+          unavailable += size == null ? other ?? 0 : size - upper;
         }
       }
       const spans = new Map();
@@ -1715,16 +1745,17 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       exportedRows.set(candidate.rid, candidate);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
     }
-    const neighboring = new Map();
     for (const [turn, kind, rid] of turns) {
       if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
-        rememberAdjacent(ranges, neighboring, turn, rid, counterEvidence(exportedRows.get(rid)));
+        const row = exportedRows.get(rid), ms = Date.parse(row.t);
+        if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
+          rememberAdjacent(ranges, rid, counterEvidence(row));
+        }
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
       turnKeys.push([turn, missing ? 'incomplete' : kind, rid]);
     }
-    saveTurnLimits(ranges, neighboring);
     for (const pair of pairs) {
       if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
           !pair.every(key => typeof key === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(key))) {
@@ -1758,19 +1789,21 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const mixedSteps = new Set((value.allocations ?? []).flatMap(([steps]) => steps));
     const stepTurns = new Map(turns.filter(([, kind]) => kind === 'step').map(([turn, , rid]) => [rid, turn]));
     for (const tuple of value.endpoints ?? []) {
-      if (!Array.isArray(tuple) || tuple.length !== 6) throw Error();
-      const [step, turn, field, size, start, end] = tuple;
-      if (!opaque(step) || !opaque(turn) || !subsets.some(s => s.field === field) ||
-          !counter(size) || (start === null && end === null) ||
-          (start !== null && !counter(start)) || (end !== null && !counter(end))) throw Error();
+      if (!Array.isArray(tuple) || tuple.length !== 7) throw Error();
+      const [step, turn, prior, input, output, start, end] = tuple;
+      if (!opaque(step) || !opaque(turn) || (prior !== null && !opaque(prior)) ||
+          !counter(input) || !counter(output) || ![start, end].every(counts => Array.isArray(counts) &&
+            counts.length === subsets.length && counts.every(n => n === null || counter(n)))) throw Error();
       const rid = 'nori-usage:' + step;
       if ((!exportedRows.has(rid) && !mixedSteps.has(step)) || (stepTurns.has(rid) && stepTurns.get(rid) !== turn)) throw Error();
       if (current.has(rid) || (mixedSteps.has(step) && selectedTurns.has(turn))) ranges.endpoints.push(tuple);
     }
-    for (const [field, ids, amount] of value.turnLimits ?? []) {
-      if (!subsets.some(s => s.field === field) || !counter(amount) || !Array.isArray(ids) ||
-          (budget -= ids.length) < 0 || ids.length !== 1 || !ids.every(id => outsideCalls.has(id))) throw Error();
-      ranges.turnLimits.push([field, ids, amount]);
+    for (const tuple of value.turnLimits ?? []) {
+      if (!Array.isArray(tuple) || tuple.length !== 3) throw Error();
+      const [id, input, output] = tuple;
+      if (!outsideCalls.has(id) || (input === null && output === null) ||
+          (input !== null && !counter(input)) || (output !== null && !counter(output))) throw Error();
+      ranges.turnLimits.push(tuple);
     }
     for (const [field, limits, members] of value.boundaries ?? []) {
       if (!subsets.some(s => s.field === field) || !Array.isArray(limits) || !limits.length ||
@@ -2192,11 +2225,15 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const operation = cmo?.byRid.get(rid);
     if (operation) operation.conflict = true;
   }
-  reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject);
+  // Derived intervals are local to this selection. The protected reader
+  // rebuilds them from the endpoints after it narrows the export.
+  const joined = reconcileEndpoints(ranges.endpoints, turnKeys, identities, evidenceFor, reject);
   checkAllocations(ranges.allocations, reject);
   checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
-  checkCheckpoints(ranges.checkpoints, turnKeys, owners, identities, conflict, evidenceFor, !!exportMetadata);
-  for (const { field } of subsets) checkRanges(ranges[field], owners, identities, evidenceFor, conflict, field, !!exportMetadata);
+  checkCheckpoints([...ranges.checkpoints, ...joined.checkpoints], turnKeys, owners, identities, conflict, evidenceFor, !!exportMetadata);
+  for (const { field } of subsets) {
+    checkRanges([...ranges[field], ...joined[field]], owners, identities, evidenceFor, conflict, field, !!exportMetadata);
+  }
   for (const limit of ranges.shared) {
     if (checkShared(limit, evidenceFor, !!exportMetadata)) continue;
     for (const [ids] of limit[1]) for (const id of ids) {
@@ -2314,7 +2351,6 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const allocations = ranges.allocations.map(([steps, keys]) => [steps, keys.map(id => owners.get(id) ?? id)])
       .filter(([, keys]) => keys.every(key => ids.has(key)));
     if (allocations.reduce((n, [steps, keys]) => n + steps.length + keys.length, 0) +
-        ranges.turnLimits.reduce((n, [, keys]) => n + keys.length, 0) +
         ranges.boundaries.reduce((n, [, limits, members]) =>
           n + members.length + limits.reduce((m, [, parts]) => m + 1 + parts.length, 0), 0) > MAX_ROWS * 8 ||
         [allocations, ranges.boundaries, ranges.adjacent, ranges.turnLimits, ranges.endpoints].some(list => list.length > MAX_ROWS * 3)) throw Error();

@@ -195,22 +195,22 @@ longer copy may add responses and increments together. Conflicting assignments
 block refresh. For a closed interval spanning a receipt boundary, `boundaries`
 preserves the connected intervals and the contribution each participating
 turn can make to each interval. A turn cannot reuse the same allowance
-in two intervals. For each explicitly reported subset, `turnLimits`
-binds the remaining capacity to the individual opaque call ID. Copies
-in separate roots reserve this capacity once, even if a different call
-in the same turn lacks the subset. The bounds can reveal the corresponding
-token capacity and stay inside the protected export.
-Optional `endpoints` preserve the known start and end counts for a subset
-on the same primary counter transition. Missing endpoints remain null.
-Only two explicit endpoints or a verified reset can establish the difference.
-A mixed turn uses that difference to validate the group of calls without
-assigning it to any one response.
-The protected `adjacent` list binds explicitly reported cache reads, cache
-writes and reasoning to opaque call IDs in the same bounded window. These
-numbers constrain the interval only. They are never priced, posted to Magpie
-or shown as separate calls. The list omits neighboring input and output
-totals, model, timestamp, raw identifiers and text. Missing subsets leave
-room only within the corresponding turn. Unrelated calls have no effect.
+in two intervals. Within the 25-hour window on each side, `turnLimits`
+carries the known input and output token counts of neighboring calls as
+upper bounds. The `adjacent` list carries explicit cache reads, cache writes
+and reasoning counts. They use the same opaque call IDs so the reader can
+combine fragments from different roots before checking a related interval.
+Neither list includes the model, timestamp, raw identifiers or text.
+Neighboring calls stay out of the receipt, pricing and Magpie writes.
+An unrelated neighboring error does not invalidate the selected day.
+
+The optional `endpoints` list links primary counter transitions by opaque predecessor
+ID, preserving input and output increments and the reported start and end
+counts for each subset. Missing endpoints remain null. Each reset starts
+a new sequence. Explicit endpoints across several increments constrain
+the whole interval. They cannot allocate the difference to an individual
+response. Only matching endpoints of a single increment or its verified
+reset can establish that increment's subset count.
 The reader rechecks the bounds after joining sources, including when a
 receipt covers only part of an export.
 An unallocated cache total cannot be charged to the final step. These
