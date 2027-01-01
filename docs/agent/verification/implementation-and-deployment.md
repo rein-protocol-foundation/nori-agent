@@ -1,5 +1,22 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #193 · SA2-TASK · 2027-01-01 PST · Codex · [Linked issue attachment changes](acceptance-evidence.md#linked-issue-attachment-changes).
+Node 26.13.1, Bash or zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{nori-acceptance,task-links,task-tracking,task-sync-observer,task-pair,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+106 passed, none skipped. Independent review of `788b1a57` found a false refusal for issue
+lists and new issue forms. A second test exposed a missed issue link with repeated slashes.
+Both failed before correction and passed afterward. Review still rejects extra issue routes. Scaffold and whitespace checks passed. The first failure report
+was cut short by a closed output pipe. An untruncated rerun confirmed ten regression failures
+before the fix. No deployment or live acceptance. Keep the previous receipts. Roll back the
+reader and client together with the shared attachment check, and pause status writes if reverted.
+Independent review and CI are recorded on the PR. Fresh acceptance awaits a new environment.
+
 Refs #216 · SA2.1 · 2026-12-31 PST · Codex · [Linear review reads](acceptance-evidence.md#linear-review-reads).
 The new test failed with `tracking_review_history_unavailable` before the fix. Only explicit null
 and false now pass the trash check. Missing or malformed flags, trashed or archived issues and

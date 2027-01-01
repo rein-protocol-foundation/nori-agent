@@ -142,6 +142,9 @@ test('store excludes simultaneous writers and uses private file modes', async ()
   } finally { f.close(); }
 });
 
+const issueLink = 'https://github.com/example/repo/issues/1';
+const attachments = (...urls) => ({ nodes: urls.map(url => ({ url })), pageInfo: { hasNextPage: false } });
+
 function apiFixture(config, change = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
@@ -151,9 +154,11 @@ function apiFixture(config, change = {}) {
     else if (url.includes('api.github.com')) data = { number: 1, repository_url: 'https://api.github.com/repos/example/repo', state: 'open', state_reason: null, updated_at: '1', ...change.github };
     else {
       const body = JSON.parse(init.body);
-      if (body.query.includes('TrackingActor')) data = { data: { viewer: { id: id(2) } } };
+      const issue = { id: id(7), team: { id: id(1) }, attachments: attachments(issueLink),
+        state: { id: id(3) }, updatedAt: '1', ...change.linear };
+      if (body.query.includes('TrackingActor')) data = { data: { viewer: { id: id(2) }, issue } };
       else if (body.query.includes('mutation')) data = change.mutation ?? { data: { issueUpdate: { success: true } } };
-      else data = { data: { issue: { id: id(7), team: { id: id(1) }, attachments: { nodes: [{ url: 'https://github.com/example/repo/issues/1' }] }, state: { id: id(3) }, updatedAt: '1', ...change.linear } } };
+      else data = { data: { issue } };
     }
     return { ok: true, json: async () => data };
   };
@@ -296,7 +301,12 @@ function syncedPair(t) {
     const updatedAt = changed ? at : '2025-03-01T12:00:00Z';
     const result = value => ({ ok: true, json: async () => value });
     if (url.endsWith('/user')) return result({ id: 123 });
-    if (query?.includes('TrackingActor')) return result({ data: { viewer: { id: id(2) } } });
+    if (query?.includes('TrackingIssueHistory') || (query?.includes('TrackingActor') && variables?.id)) {
+      api.queries ??= [];
+      api.queries.push(query);
+    }
+    if (query?.includes('TrackingActor')) return result({ data: { viewer: { id: id(2) },
+      issue: { id: id(7), team: { id: id(1) }, attachments: api.atWrite ?? attachments(issueLink) } } });
     if (query?.includes('mutation')) {
       api.writes++;
       return result({ data: { issueUpdate: { success: true } } });
@@ -312,7 +322,7 @@ function syncedPair(t) {
     if (url.startsWith('https://api.github.com/')) return result({ number: 1, updated_at: updatedAt,
       repository_url: 'https://api.github.com/repos/example/repo', state: changed ? 'closed' : 'open', state_reason: changed ? 'completed' : null });
     return result({ data: { issue: { id: id(7), team: { id: id(1) }, state: { id: changed ? id(5) : id(3) },
-      updatedAt, attachments: { nodes: [{ url: link }] },
+      updatedAt, attachments: api.links ? api.links() : attachments(link),
       history: api.linearPage?.(variables) ?? { nodes: changed ? api.linear : [], pageInfo: { hasNextPage: false } } } } });
   };
   Object.assign(f.client, createTrackingClient(f.config, { fetchImpl, env: { GH_TOKEN: 'github', LINEAR_TOKEN: 'linear' },
@@ -540,4 +550,85 @@ test('a matching transition older than the baseline cannot verify a new change',
   api.linear[0].createdAt = '2025-03-01T11:59:59.999Z';
   assert.equal((await run()).status, 'observation_unavailable');
   assert.equal(api.writes, 1);
+});
+
+const uncertainLinks = {
+  duplicate: attachments(issueLink, issueLink),
+  repeatedSlash: attachments(issueLink, 'https://github.com/example//repo/issues/2'),
+  alternate: attachments(issueLink, 'https://GitHub.com/example/repo/%69ssues/2#event'),
+  second: attachments(issueLink, issueLink + '2'),
+  unrelatedRepository: attachments(issueLink, 'https://github.com/other/repo/issues/9'),
+  truncated: { ...attachments(issueLink), pageInfo: { hasNextPage: true } },
+  missingPage: { nodes: [{ url: issueLink }] },
+  malformedPage: { ...attachments(issueLink), pageInfo: { hasNextPage: 'false' } },
+  malformedNode: attachments(issueLink, null),
+};
+
+for (const [name, links] of Object.entries(uncertainLinks)) {
+  test('changed Linear attachments deny set and retry before either can write: ' + name, async t => {
+    const { api, run, store } = syncedPair(t);
+    let reads = 0;
+    api.links = () => ++reads === 1 ? attachments(issueLink) : links;
+    await assert.rejects(run(), /tracking_pair_mismatch/);
+    assert.equal(store.records['op-1'].status, 'prepared');
+    await assert.rejects(run({ action: 'retry' }), /tracking_pair_mismatch/);
+    assert.equal(api.writes, 0);
+  });
+}
+
+test('inspect and direct status writes require complete, unique evidence for both sources', async t => {
+  const f = fixture();
+  t.after(() => f.close());
+  for (const links of Object.values(uncertainLinks)) {
+    const { client, calls } = apiFixture(f.config, { linear: { attachments: links } });
+    const task = f.config.tasks[0];
+    await assert.rejects(client.read(task), /tracking_pair_mismatch/);
+    for (const source of ['linear', 'github'])
+      await assert.rejects(client.write(task, source, desiredStatus(f.config, 'done')), /tracking_pair_mismatch/);
+    assert.ok(calls.every(c => c.init.method !== 'PATCH' && !c.init.body?.includes('mutation')));
+  }
+});
+
+test('an unrelated attachment and a pull request leave the single canonical issue usable', async t => {
+  const { api, run } = syncedPair(t);
+  api.github.shift();
+  api.links = () => attachments('https://example.org/reference', issueLink, 'https://github.com/example/repo/pull/1');
+  assert.equal((await run()).status, 'synchronized');
+  assert.equal(api.writes, 1);
+});
+
+test('GitHub issue lists and creation forms are references during status tracking', async t => {
+  const { api, run } = syncedPair(t);
+  api.github.shift();
+  const root = 'https://github.com/example/repo/issues/';
+  api.atWrite = attachments(issueLink, root, root + 'new?template=bug.yml', root + 'new/choose');
+  api.links = () => api.atWrite;
+  assert.equal((await run()).status, 'synchronized');
+  assert.equal(api.writes, 1);
+});
+
+test('ambiguous post-write readback cannot settle or replay a write after a later history page', async t => {
+  const { api, run, store } = syncedPair(t);
+  api.github.shift();
+  let page = 0;
+  api.links = () => api.writes && ++page > 1 ? uncertainLinks.second : attachments(issueLink);
+  api.linearPage = ({ cursor }) => api.writes && !cursor
+    ? { nodes: api.linear, pageInfo: { hasNextPage: true, endCursor: 'older' } }
+    : { nodes: [], pageInfo: { hasNextPage: false } };
+  await assert.rejects(run(), /tracking_pair_mismatch/);
+  assert.equal(store.records['op-1'].status, 'write_unknown');
+  await assert.rejects(run({ action: 'reconcile' }), /tracking_pair_mismatch/);
+  await assert.rejects(run({ action: 'retry' }), /tracking_pair_mismatch/);
+  assert.equal(api.writes, 1);
+});
+
+test('final account check catches a second issue added after a valid preflight', async t => {
+  const { api, run } = syncedPair(t);
+  api.atWrite = uncertainLinks.second;
+  const result = await run();
+  assert.equal(result.error, 'tracking_pair_mismatch');
+  assert.equal(api.writes, 0);
+  assert.equal(api.queries.length, 3);
+  for (const query of api.queries)
+    assert.match(query, /attachments\(first:100\)\s*\{\s*nodes\s*\{\s*url\s*\}\s*pageInfo\s*\{\s*hasNextPage/);
 });

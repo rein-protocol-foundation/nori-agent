@@ -117,7 +117,16 @@ sync, restart, concurrent writers, write-after-timeout, scope changes, observed 
 errors, actual-account mismatch, team/pair mismatch and GraphQL partial failure. Tests use synthetic
 clients/responses; they do not establish actual credentials, Linear automation or production acceptance.
 
-The [task tracking skill](../../../workspace/skills/nori-task-tracking/SKILL.md) connects the CLI to an operator-authorized runtime. [Task links](task-links.md) attach native executions and privately stored acceptance rounds. Existing issue status never initiates a native stop, restart or reviewer decision. `inspect` verifies the Linear attachment against the canonical GitHub issue URL. Missing attachment evidence, including a link outside the first 100 attachments, fails closed.
+The [task tracking skill](../../../workspace/skills/nori-task-tracking/SKILL.md) connects the CLI to an operator-authorized runtime. [Task links](task-links.md) attach native executions and privately stored acceptance rounds. Existing issue status never initiates a native stop, restart or reviewer decision.
+
+Inspect, history reads, the observer and the last account check before a status write require
+exactly one canonical GitHub issue URL on the configured Linear issue. The first 100 attachments
+must be the complete list with an explicit false `hasNextPage`. A repeated URL, a second GitHub
+issue in any repository or malformed evidence blocks the operation. Reference links, pull requests,
+issue lists and new issue forms can coexist during status tracking. Review still rejects
+additional paths under `/issues/`. A refusal during readback cannot undo a write already sent. Preserve
+the receipt, review the pairing and reconcile before considering a new write. Native sync can
+still change the pair between the final check and a provider mutation.
 
 The adapter records the requester, executor, represented principal, both credential accounts, resource owner, cost attribution and output audience for each new write. Unknown cost stays unknown. Use explicit operator facts in the actor configuration. Changing either account, scope or state mapping prevents reusing an earlier write receipt. New operations preserve pre-existing discrepancies. Reconcile and compare both systems before resolving a conflict. The operator can disable the calling skill or schedule and retain all receipts.
 

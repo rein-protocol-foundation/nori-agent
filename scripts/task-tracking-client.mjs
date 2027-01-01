@@ -1,3 +1,4 @@
+import { pairFields, requireIssuePair } from './task-issue-attachment.mjs';
 import { sampleStatus, statusReader } from './task-status-history.mjs';
 
 // Narrow, status-only adapter. Linear's native GitHub integration owns mirroring.
@@ -51,12 +52,16 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority: 
   }
   const graphql = (query, variables = {}) => request('linear', '', { query, variables });
   const issuePath = task => `/repos/${config.github.repository}/issues/${task.githubIssue}`;
-  async function authorize() {
+  async function authorize(writeTask) {
     const [github, linear] = await Promise.all([
-      request('github', '/user'), graphql('query TrackingActor { viewer { id } }'),
+      request('github', '/user'),
+      writeTask
+        ? graphql(`query TrackingActor($id:String!) { viewer { id } issue(id:$id) { ${pairFields} } }`, { id: writeTask.linearIssue })
+        : graphql('query TrackingActor { viewer { id } }'),
     ]);
     if (String(github.id) !== config.github.actorId || linear.viewer?.id !== config.linear.actorId)
       throw Error('tracking_actor_mismatch');
+    if (writeTask) requireIssuePair(config, writeTask, linear.issue);
   }
   async function read(task, { allowUnavailable = false, withHistory = false, baseline } = {}) {
     // An outage on one side must not hide a refusal or pair mismatch on the other.
@@ -78,22 +83,19 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority: 
     const [github, linear] = await Promise.all([
       request('github', issuePath(task)).catch(classify),
       graphql(`query TrackingIssue($id: String!) { issue(id: $id) {
-        id updatedAt team { id } state { id type } ${history}
-        attachments(first:100) { nodes { url } ${review ? 'pageInfo { hasNextPage }' : ''} }
+        ${pairFields} updatedAt state { id type } ${history}
       } }`, { id: task.linearIssue }).catch(classify),
     ]);
     if (github !== unavailable && (github?.pull_request || github?.number !== task.githubIssue || !['open', 'closed'].includes(github.state) ||
         github.repository_url !== `https://api.github.com/repos/${config.github.repository}` ||
         !github.updated_at)) throw Error('tracking_pair_mismatch');
     const issue = linear?.issue;
-    if (linear !== unavailable && (!issue?.attachments?.nodes?.some(attachment =>
-          attachment.url === `https://github.com/${config.github.repository}/issues/${task.githubIssue}`) ||
-        !issue?.id || issue.id !== task.linearIssue || issue.team?.id !== config.linear.teamId || !issue.state?.id ||
-        !issue.updatedAt)) throw Error('tracking_pair_mismatch');
+    if (linear !== unavailable) {
+      requireIssuePair(config, task, issue, { review });
+      if (!issue.state?.id || !issue.updatedAt) throw Error('tracking_pair_mismatch');
+    }
     if (github === unavailable || linear === unavailable) return null;
     if (review && (issue.archivedAt !== null || (issue.trashed !== null && issue.trashed !== false) ||
-        issue.attachments.pageInfo?.hasNextPage !== false ||
-        issue.attachments.nodes.filter(a => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\//i.test(a.url)).length !== 1 ||
         issue.comments?.pageInfo?.hasNextPage !== false || !Array.isArray(issue.comments.nodes)))
       throw Error('tracking_review_history_unavailable');
     return {
@@ -103,10 +105,10 @@ function client(config, { fetchImpl = fetch, env = process.env, checkAuthority: 
     };
   }
   async function write(task, source, target) {
-    // Verify the actual account again immediately before an external mutation.
+    // Verify the actual accounts and current pair again immediately before an external mutation.
     if (config.actor.mode === 'delegated' && !config.actor.writeSources?.includes(source))
       throw Error('tracking_delegation_source_denied');
-    await authorize();
+    await authorize(task);
     checkAuthority();
     if (source === 'github') {
       await request('github', issuePath(task), { state: target.github.state,
