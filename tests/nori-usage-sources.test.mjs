@@ -2225,3 +2225,39 @@ test('neighboring transitions contain no rows or timestamps and reject invalid c
   writeFileSync(path, JSON.stringify(data));
   await checkNative(config);
 });
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const split of [false, true]) for (const swap of [false, true]) {
+    for (const [call, checkpoint, total, valid] of [[0, 0, 3, true], [0, 0, 8, false],
+      [1, 0, 4, true], [1, 0, 5, false], [0, 2, 5, true], [0, 2, 6, false]]) {
+      test('joint cache allocation over differing intervals, ' + mode + ', split=' + split + ', swap=' + swap +
+        ', call=' + call + ', checkpoint=' + checkpoint + ', total=' + total, async t => {
+        const events = sharedSpan([['a'], ['b'], ['c']]);
+        for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+        const keys = ['cached_input_tokens', 'cache_write_input_tokens'];
+        const [read, write] = swap ? keys.reverse() : keys;
+        events[1].payload.usage[read] = call;
+        events[2].payload.info.total_token_usage[write] = checkpoint;
+        if (checkpoint) events[5].payload.info.total_token_usage[write] = total;
+        Object.assign(events[7].payload.usage, { [read]: 0, [write]: 0 });
+        Object.assign(events[8].payload.info.total_token_usage, { [read]: 8, [write]: total });
+        const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+        const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+        const config = await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+        await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  test('many interchangeable neighboring prompts support a valid cache split, ' + mode, async t => {
+    const events = sharedSpan(Array.from({ length: 81 }, (_, i) => ['turn-' + i]));
+    for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 80) * 1000).toISOString();
+    Object.assign(events.at(-2).payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+    Object.assign(events.at(-1).payload.info.total_token_usage, { cached_input_tokens: 440, cache_write_input_tokens: 440 });
+    const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+    const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+    await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period), [11, 0, 0, 1, 0]);
+  });
+}

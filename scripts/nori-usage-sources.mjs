@@ -1333,7 +1333,7 @@ function boundaryComponents(field, spans, byTurn, free, target) {
 // Apply exact differences only to the checkpoint itself. A mixed turn
 // retains the difference as a constraint, not an inferred per-call split.
 function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, evidenceFor, reject) {
-  const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [] };
+  const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], cacheSteps: [] };
   const selected = new Set(endpoints.map(([step]) => step));
   const byStep = new Map(), byTurn = new Map();
   for (const [turn, kind, id] of turnKeys) {
@@ -1375,13 +1375,8 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
   // per subset. Missing intermediate values never become priced counts.
   // The same turn can span a reset. Build its bounds from all sequences
   // before checking the sums attributed to that turn.
-  const constraints = [...subsets, { field: 'cache' }].map(({ field }, i) => ({
-    field, size: field === 'reasoning' ? 'output' : 'input',
-    // The endpoint tuple follows the subset order (reasoning, read, write).
-    // Cache reads and writes share the same input budget.
-    value: field === 'cache'
-      ? ([, read, write]) => read == null || write == null ? null : read + write
-      : counts => counts[i],
+  const constraints = subsets.map(({ field }, i) => ({
+    field, size: field === 'reasoning' ? 'output' : 'input', value: counts => counts[i],
     spans: new Map(), byTurn: new Map(), free: new Map(),
   }));
   const visited = new Set();
@@ -1391,6 +1386,10 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
     for (let item = first; item && !visited.has(item); item = item.next) {
       visited.add(item);
       chain.push(item);
+      if (item.input) {
+        item.cacheStep = { turn: item.turn, input: item.input, selected: selected.has(item.step) };
+        joined.cacheSteps.push(item.cacheStep);
+      }
       if (item.invalid) dispute(item);
     }
     for (const { field, value, size, spans, byTurn, free } of constraints) {
@@ -1411,13 +1410,14 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
               const interval = { amount: delta }, parts = new Map();
               for (const part of span) {
                 if (!part[size]) continue;
+                if (field !== 'reasoning') part.cacheStep[field] = interval;
                 parts.set(part.turn, (parts.get(part.turn) ?? 0) + part[size]);
                 if (!byTurn.has(part.turn)) byTurn.set(part.turn, new Set());
                 byTurn.get(part.turn).add(interval);
               }
               spans.set(interval, { parts, selected: !!inside.length });
             }
-            if (inside.length === span.length && field !== 'cache') {
+            if (inside.length === span.length) {
               if (span.every(part => identities.has(part.rid))) {
                 if (span.length === 1) {
                   const evidence = evidenceFor(item.rid);
@@ -1483,8 +1483,126 @@ function boundaryBounds(evidence, field, size, unknownAllowed) {
   return [0, unknownAllowed || field === 'reasoning' ? Math.max(0, (size ?? Infinity) - other) : 0];
 }
 
+// Each physical increment has two nonnegative integer variables. A
+// checkpoint constrains one column across steps, a turn constrains both
+// columns across its calls, and each step can spend its prompt only once.
+// The reader needs a feasibility proof, never an inferred billable split.
+function checkCacheSteps(steps, turnBounds, reject) {
+  const byTurn = new Map(), byInterval = new Map();
+  for (const step of steps) {
+    if (!byTurn.has(step.turn)) byTurn.set(step.turn, []);
+    byTurn.get(step.turn).push(step);
+    for (const interval of [step.cached, step.writes]) {
+      if (!interval) continue;
+      if (!byInterval.has(interval)) byInterval.set(interval, new Set());
+      byInterval.get(interval).add(step.turn);
+    }
+  }
+  const seen = new Set();
+  for (const first of steps) {
+    if (!first.selected || seen.has(first.turn)) continue;
+    const component = new Set([first.turn]), intervals = new Map();
+    const upper = [], constraints = [], selected = new Set(), outside = new Set();
+    const calls = new Map();
+    for (const turn of component) {
+      seen.add(turn);
+      const read = [], write = [];
+      let capacity = 0;
+      for (const step of byTurn.get(turn)) {
+        const r = upper.length, w = r + 1;
+        upper.push(step.input, step.input);
+        capacity += step.input;
+        read.push(r);
+        write.push(w);
+        constraints.push([[r, w], 0, step.input]);
+        for (const [span, variable] of [[step.cached, r], [step.writes, w]]) {
+          if (!span) continue;
+          if (!intervals.has(span)) {
+            for (const other of byInterval.get(span)) component.add(other);
+            intervals.set(span, []);
+          }
+          intervals.get(span).push(variable);
+        }
+      }
+      calls.set(turn, { read, write, capacity });
+    }
+    if (!intervals.size) continue;
+    for (const [span, terms] of intervals) constraints.push([terms, span.amount, span.amount]);
+    for (const [turn, { read, write, capacity }] of calls) {
+      constraints.push([read, ...turnBounds(turn, 'cached', capacity, new Set(), new Set())],
+        [write, ...turnBounds(turn, 'writes', capacity, new Set(), new Set())],
+        [[...read, ...write], ...turnBounds(turn, 'cache', capacity, selected, outside)]);
+    }
+    if (selected.size && !feasibleCache(upper, constraints)) for (const id of selected) reject(id);
+  }
+}
+
+// Narrow every variable against the remaining capacity of its peers.
+// If several assignments survive, split one undecided range and recheck.
+// Bound work on ambiguous or hostile inputs and refuse an unproven refresh.
+function feasibleCache(upper, constraints) {
+  let budget = Math.max(16384, upper.length * 512);
+  // Large intervals often have many interchangeable prompts. Try to
+  // satisfy every deficit in one pass before considering alternatives.
+  // A successful witness respects all ceilings, including both columns
+  // of every step. A failed attempt proves nothing.
+  function witness(low, high) {
+    const remaining = high.map((n, i) => n - low[i]);
+    const links = low.map(() => []);
+    const sums = constraints.map(([terms, min, max]) => {
+      const group = { terms, min, max, sum: 0 };
+      for (const i of terms) {
+        group.sum += low[i];
+        links[i].push(group);
+      }
+      return group;
+    });
+    for (const group of sums) {
+      for (const i of group.terms) {
+        if (group.sum >= group.min) break;
+        let add = Math.min(remaining[i], group.min - group.sum);
+        for (const other of links[i]) add = Math.min(add, other.max - other.sum);
+        remaining[i] -= add;
+        for (const other of links[i]) other.sum += add;
+      }
+      if (group.sum < group.min) return false;
+    }
+    return true;
+  }
+  function solve(low, high, depth) {
+    if (depth > 64) return false;
+    for (;;) {
+      let changed = false, choice = -1;
+      for (const [terms, min, max] of constraints) {
+        if ((budget -= terms.length) < 0 || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max) return false;
+        let lo = 0, hi = 0;
+        for (const i of terms) { lo += low[i]; hi += high[i]; }
+        if (!Number.isSafeInteger(hi) || lo > max || hi < min) return false;
+        for (const i of terms) {
+          const a = Math.max(low[i], min - (hi - high[i]));
+          const b = Math.min(high[i], max - (lo - low[i]));
+          if (a > b) return false;
+          if (a !== low[i] || b !== high[i]) changed = true;
+          low[i] = a;
+          high[i] = b;
+          if (lo < min && b > a) choice = i;
+        }
+      }
+      if (changed) continue;
+      if (choice < 0 || (depth === 0 && witness(low, high))) return true;
+      const mid = low[choice] + Math.floor((high[choice] - low[choice]) / 2);
+      const left = high.slice();
+      left[choice] = mid;
+      if (solve(low.slice(), left, depth + 1)) return true;
+      low[choice] = mid + 1;
+      return solve(low, high, depth + 1);
+    }
+  }
+  return solve(upper.map(() => 0), upper, 0);
+}
+
 function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reject, exporting) {
-  if (!ranges.boundaries.length) return;
+  if (!ranges.boundaries.length && !ranges.cacheSteps.length) return;
   const turns = new Map(), counts = new Map();
   for (const [turn, kind, key] of turnKeys) {
     if (kind !== 'call' && kind !== 'step') continue;
@@ -1502,44 +1620,42 @@ function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reje
     const prior = capacities.get(id);
     if (!mergeEvidence(prior, { input, output })) prior.conflict = true;
   }
+  function turnBounds(turn, field, capacity, selected, outside) {
+    const group = turns.get(turn);
+    const ids = group?.call.size ? group.call : group?.step;
+    let min = 0, max = ids ? 0 : Infinity, unavailable = 0;
+    for (const id of ids ?? []) {
+      const current = identities.has(id);
+      const target = current ? selected : outside;
+      if (target.has(id)) { max = -Infinity; continue; }
+      target.add(id);
+      const evidence = current ? evidenceFor(id) ?? {} : {
+        ...capacities.get(id), cached: counts.get(id + 'cached'),
+        writes: counts.get(id + 'writes'), reasoning: counts.get(id + 'reasoning'),
+      };
+      const size = field === 'reasoning' ? evidence.output : evidence.input ??
+        (evidence.uncached == null ? null : evidence.uncached + (evidence.cached ?? 0) + (evidence.writes ?? 0));
+      const [low, high] = boundaryBounds(evidence, field, size, !current || exporting);
+      if (!current && (evidence.conflict || (field === 'reasoning' ? evidence.reasoning === null :
+          evidence.cached === null || evidence.writes === null) || (size != null && low > size))) max = -Infinity;
+      min += low;
+      if (max !== -Infinity) max += high;
+      if (size != null) unavailable += Math.max(0, size - high);
+    }
+    return [min, Math.min(max, capacity - unavailable)];
+  }
+  checkCacheSteps(ranges.cacheSteps, turnBounds, reject);
   for (const [field, limits, members] of ranges.boundaries) {
     const selected = new Set(), outside = new Set(), groups = new Map();
     const capacity = new Map(members);
     for (const [, parts] of limits) for (const [turn, n] of parts) capacity.set(turn, capacity.get(turn) + n);
-    let invalid = false;
     for (const [turn, free] of members) {
-      const group = turns.get(turn);
-      const ids = group?.call.size ? group.call : group?.step;
-      let min = 0, max = ids ? 0 : Infinity, unavailable = 0;
-      for (const id of ids ?? []) {
-        if (selected.has(id) || outside.has(id)) { invalid = true; continue; }
-        if (identities.has(id)) {
-          selected.add(id);
-          const evidence = evidenceFor(id) ?? {};
-          const size = field === 'reasoning' ? evidence.output : evidence.input ??
-            (evidence.uncached ?? 0) + (evidence.cached ?? 0) + (evidence.writes ?? 0);
-          const [low, high] = boundaryBounds(evidence, field, size, exporting);
-          min += low;
-          max += high;
-          unavailable += Math.max(0, (size ?? 0) - high);
-        } else {
-          outside.add(id);
-          const cap = capacities.get(id), size = field === 'reasoning' ? cap?.output : cap?.input;
-          const evidence = { cached: counts.get(id + 'cached'), writes: counts.get(id + 'writes'),
-            reasoning: counts.get(id + 'reasoning') };
-          const [low, high] = boundaryBounds(evidence, field, size, true);
-          if (cap?.conflict || (field === 'reasoning' ? evidence.reasoning === null :
-              evidence.cached === null || evidence.writes === null) || (size != null && low > size)) invalid = true;
-          min += low;
-          max += high;
-          unavailable += size == null ? 0 : size - high;
-        }
-      }
+      const [min, max] = turnBounds(turn, field, capacity.get(turn), selected, outside);
       const spans = new Map();
       if (free) spans.set({}, free);
-      groups.set(turn, { bounds: { min, max: Math.min(max, capacity.get(turn) - unavailable), spans } });
+      groups.set(turn, { bounds: { min, max, spans } });
     }
-    if (!selected.size || (!outside.size && field !== 'cache')) continue;
+    if (!selected.size || !outside.size) continue;
     const intervals = limits.map(([amount, parts]) => {
       const span = { amount, capacity: 0 };
       for (const [key, n] of parts) {
@@ -1548,7 +1664,7 @@ function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reje
       }
       return span;
     });
-    if (invalid || !fitsSubsets([...groups.values()], intervals)) for (const id of selected) reject(id);
+    if (!fitsSubsets([...groups.values()], intervals)) for (const id of selected) reject(id);
   }
 }
 
@@ -2282,7 +2398,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   // rebuilds them from the endpoints after it narrows the export.
   const joined = reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject);
   checkAllocations(ranges.allocations, reject);
-  checkBoundaries({ ...ranges, boundaries: [...ranges.boundaries, ...joined.boundaries] },
+  checkBoundaries({ ...ranges, cacheSteps: joined.cacheSteps, boundaries: [...ranges.boundaries, ...joined.boundaries] },
     turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
   checkCheckpoints([...ranges.checkpoints, ...joined.checkpoints], turnKeys, owners, identities, conflict, evidenceFor, !!exportMetadata);
   for (const { field } of subsets) {

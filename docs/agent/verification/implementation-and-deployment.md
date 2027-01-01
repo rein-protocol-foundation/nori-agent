@@ -128,7 +128,14 @@ and ignored limits when all neighboring subsets were absent. Forty-two of
 84 cases failed initially. The reader now checks combined cache usage and
 keeps numeric checkpoint constraints in the same bounded window. All 97
 additions passed, including separate cache sources and invalid metadata.
-The wider suite passed 1,184 tests. Two opt-in integrations and a Linux UID test
+The twenty-third review found that separate read and write intervals
+could still spend one prompt twice. Thirty-six of 72 new cases failed
+initially. A joint feasibility check now respects the step, turn and
+interval bounds together. Three large valid controls first exceeded the
+search limit and now pass with a checked allocation. All 75 additions
+passed. A separate comparison against exhaustive enumeration agreed on
+10,000 small synthetic cases (4,683 feasible and 5,317 infeasible).
+The wider suite passed 1,259 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

@@ -215,9 +215,14 @@ a new sequence. Explicit endpoints across several increments constrain
 the whole interval. They cannot allocate the difference to an individual
 response. Only matching endpoints of a single increment or its verified
 reset can establish that increment's subset count.
-At shared endpoints, the sum of cache reads and writes must fit the same
-input budget. A neighboring call's input and output limit its contribution
-even when it reports no subsets.
+Cache reads and writes share the input budget of each increment. A single
+allocation must satisfy both cumulative intervals and per-turn call bounds,
+even if their endpoints differ. The reader tightens the integer bounds,
+checks a candidate allocation and limits the search for alternatives.
+If it cannot establish feasibility within that limit, it marks a gap and
+refuses the refresh. No candidate allocation sets prices or fills in missing
+counts. A neighboring call's input and output limit its contribution even
+when it reports no subsets.
 The reader rechecks the bounds after joining sources, including when a
 receipt covers only part of an export.
 An unallocated cache total cannot be charged to the final step. These
