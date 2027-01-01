@@ -571,3 +571,26 @@ for (const journal of [true, false]) {
     });
   }
 }
+
+for (const total_tokens of [111, 112]) {
+  test('a Codex cache subset without input constrains a matched CMO response, total=' + total_tokens, async t => {
+    const root = realpathSync(fixture(t)), dbPath = join(root, 'editorial.sqlite');
+    const model = 'gpt-6.2-sol';
+    const config = {
+      cmoUsage: { path: dbPath + '.usage.sqlite', expectedUid: process.getuid() },
+      codexRoots: [{ id: 'owned', root, originators: ['acpx'], providerAliases: { 'pilot-openai': 'openai' } }],
+    };
+    const usage = { cached_input_tokens: 4, output_tokens: 100, total_tokens };
+    codexJournal(root, 'one.jsonl', { model, events: [record('same', usage)] });
+    beginUsage(dbPath, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, {
+      id: 'same', usage: { input_tokens: 11, output_tokens: 100, cached_input_tokens: 4 } });
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, total_tokens === 111);
+    assert.equal(result.coverage.identityConflicts, Number(total_tokens !== 111));
+    assert.deepEqual(result.rows, []);
+    assert.deepEqual((result.operations ?? []).map(r => [r.in, r.cache_read, r.out]), total_tokens === 111 ? [[7, 4, 100]] : []);
+    const standalone = await collectNoriUsageSources({ config: { codexRoots: config.codexRoots }, bounds, now, readNativePrices: false });
+    assert.equal(standalone.coverage.complete, false);
+    assert.deepEqual(standalone.rows, []);
+  });
+}

@@ -33,7 +33,12 @@ Review eight exposed mixed output that could not fit the reported image split
 and missed native totals. Ten tests reproduced failures, including total-only
 records and an SDK image without transport diagnostics. Three compatible
 cases still count once. Only the presence of a visible image is retained.
-357 passed. Two opt-in native integrations and one Linux UID case skipped.
+Review nine found that a review row preceding an image could conceal their
+shared identity conflict. Two orders failed before the fix. All three orders
+now reject refresh before any write. Two more tests cover a pre-existing
+Codex cache subset without input, which can corroborate or contradict a
+matching operation but remains incomplete on its own.
+362 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin

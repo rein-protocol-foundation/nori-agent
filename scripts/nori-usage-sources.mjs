@@ -50,12 +50,13 @@ function normalizeUsage(raw, codex = false) {
   return { in: codex ? input - cacheRead - cacheWrite : input, out: output, cache_read: cacheRead,
     cache_write: cacheWrite, cache_write_1h: whole(raw.cache_write_1h ?? raw.cacheWrite1h), reasoning };
 }
-// Totals without either side of the split can constrain an existing CMO
-// response. Never export such a fragment as a zero-token native request.
+// A total without a split or a cache subset without its inclusive prompt
+// can constrain a matching CMO response but cannot stand alone.
 function nativeUsage(raw, codex = false) {
   const input = codex ? raw.input_tokens : raw.input ?? raw.inputTokens;
   const output = codex ? raw.output_tokens : raw.output ?? raw.outputTokens;
-  if (input == null && output == null && (raw.total_tokens ?? raw.totalTokens) != null) return { totalOnly: true };
+  if (input == null && ((output == null && (raw.total_tokens ?? raw.totalTokens) != null) ||
+      (codex && (raw.cached_input_tokens > 0 || raw.cache_write_input_tokens > 0)))) return { fragment: true };
   return normalizeUsage(raw, codex);
 }
 function responseIdentity(provider, responseId) { return hash(JSON.stringify(['response', provider, responseId])); }
@@ -675,12 +676,15 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
     const pending = new Map();
     for (const item of records) {
       const identity = identities.get('nori-usage:' + item.responseHash);
-      if (item.operation.startsWith('codex-') || item.operation === 'gemini-image') {
-        if (item.conflict || !resolveOperation(item)) {
-          if (identity) identity.disputed = true;
-          conflict(entry);
-          continue;
-        }
+      const local = item.operation.startsWith('codex-') || item.operation === 'gemini-image';
+      // A group may start with a review or sandbox row sharing an image ID.
+      // Reject the entire disputed group before selecting its accounting path.
+      if (item.conflict || (local && !resolveOperation(item))) {
+        if (identity) identity.disputed = true;
+        conflict(entry);
+        continue;
+      }
+      if (local) {
         if (identity && (item.unsplit || item.input == null || item.output == null || item.cached == null)) {
           // A sparse native row must not turn absent splits into priced zeros.
           identity.incomplete = true;
@@ -699,7 +703,7 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
       if (started < bounds.start && !identities.has(rid)) continue;
       if (gatewayIds.has(rid)) {
         entry.excludedGateway++;
-        if (!identities.has(rid) || !(operation.startsWith('codex-') || operation === 'gemini-image')) continue;
+        if (!identities.has(rid) || !local) continue;
       }
       if (operation === 'sandbox' && responseHash && !dispatches.has(rid)) dispatches.set(rid, started);
 
@@ -795,7 +799,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const operation = cmo?.byRid.get(row.rid);
     if (operation) observeNative(operation, row, raw);
     if (row.empty) return false;
-    if (row.totalOnly) {
+    if (row.fragment) {
       if (!operation) throw new Error('Missing usage counters');
       entry.duplicates++;
       return false;

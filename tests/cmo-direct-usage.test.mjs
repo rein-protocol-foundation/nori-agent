@@ -937,3 +937,24 @@ test('a uniquely matched SDK image contradicts a zero image count without HTTP d
   await renderObserved(f, () => {}, imageEvidence('same', 0));
   await assertConflict(f);
 });
+
+for (const imageIndex of [0, 1, 2]) {
+  test('a shared image and review response cannot be charged in any order, image index=' + imageIndex, async t => {
+    const f = fixture(t);
+    const calls = [2, 3];
+    calls.splice(imageIndex, 0, null);
+    for (const [i, output] of calls.entries()) {
+      const started = start + i * 10;
+      if (output == null) {
+        beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image', started)(200, imageEvidence('same', 90));
+      } else {
+        beginUsage(f.dbPath, 'gemini-visual', 'google', 'gemini-3.8-flash', started)(200, {
+          responseId: 'same', usageMetadata: { promptTokenCount: 10, candidatesTokenCount: output },
+        });
+      }
+    }
+    const { totals } = await assertConflict(f);
+    assert.equal(totals.totalTokens, 0);
+    assert.equal(totals.knownCostUsd, 0);
+  });
+}
