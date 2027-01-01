@@ -1121,7 +1121,7 @@ test('protected checkpoint metadata must contain pairs of opaque ledger IDs', as
   const config = await read();
   const path = config.imports[0].path;
   const data = JSON.parse(readFileSync(path));
-  assert.equal(data.checkpointKeys.length, 1);
+  assert.equal(data.checkpointKeys.length, 3);
   data.checkpointKeys[0][0] = 'invalid';
   writeFileSync(path, JSON.stringify(data));
   await checkNative(config);
@@ -1179,4 +1179,43 @@ for (const isolated of [false, true]) {
     codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: [cumulative(snapshot(0, 0)), ...events] });
     await checkNative(await journalReader(t, config, isolated)(), [11, 0, 0, 100, 4]);
   });
+}
+
+for (const isolated of [false, true]) {
+  for (const missing of ['input_tokens', 'output_tokens']) {
+    test('pre-upgrade missing primary must not bypass the ledger, isolated=' + isolated + ', missing=' + missing, async t => {
+      const config = checkpointFixture(t, [cumulative(snapshot(11, 100))]);
+      const { reported, fetchImpl, requests } = nativeService();
+      const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      old[missing] = 0;
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: old.input_tokens, out: old.output_tokens, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      await assert.rejects(refreshNoriUsage({ config: await journalReader(t, config, isolated)(), bounds, now, fetchImpl }),
+        /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const response of [undefined, 'one', 'multiple']) {
+    test('late call records after cumulative refresh, isolated=' + isolated + ', id=' + response, async t => {
+      const usage = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const events = [cumulative(usage)], config = checkpointFixture(t, events);
+      const { fetchImpl, requests, reported } = nativeService();
+      const read = journalReader(t, config, isolated);
+      const refresh = async () => refreshNoriUsage({ config: await read(), bounds, now, fetchImpl });
+      assert.equal((await refresh()).refresh.accepted, 1);
+      if (response === 'multiple') events.push(record('first', snapshot(10, 99, 0)), record('second', snapshot(1, 1, 0)));
+      else events.push(record(response, usage));
+      codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events });
+      if (response === 'multiple') {
+        await assert.rejects(refresh(), /Conflicting native reported/);
+        assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+      } else {
+        assert.equal((await refresh()).refresh.skipped, 1);
+      }
+      assert.equal(reported.size, 1);
+    });
+  }
 }

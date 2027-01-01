@@ -42,7 +42,12 @@ added tests failed before correction and now pass. Six additional offline
 probes populated a mock ledger using the baseline collector. Enriching cache
 reads, writes or reasoning no longer creates another charge through either
 direct reads or protected imports. Possible old IDs never supply usage.
-The wider suite passed 550 tests. Two opt-in integrations and a Linux UID test
+The eighth review covered missing primary counts on old ledgers and late
+per-call evidence. Ten new cases failed before correction and now pass.
+Four further probes with the old collector confirmed that missing input or
+output cannot lead to a second write. Late calls with or without a response
+ID reuse an identical reported step. An ambiguous match stops the refresh.
+The wider suite passed 560 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

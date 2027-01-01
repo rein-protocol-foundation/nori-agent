@@ -451,15 +451,6 @@ function subtractCounters(current, previous) {
   return delta;
 }
 
-// The append-only ledger already hashes this original five-counter shape.
-// Keep it solely for identity, so corrected arithmetic cannot bypass an
-// existing reported row. Never use these values to price or validate usage.
-function legacyIdentityCounters(current, previous) {
-  const values = Object.fromEntries(codexKeys.map(key => [key, current[key] ?? 0]));
-  if (!previous || codexKeys.some(key => values[key] < (previous[key] ?? 0))) return values;
-  return Object.fromEntries(codexKeys.map(key => [key, values[key] - (previous[key] ?? 0)]));
-}
-
 // Copies may omit different subsets at either endpoint. Join them before
 // subtracting or closing reasoning intervals. The primary transition keeps
 // equal-sized steps at the same timestamp distinct.
@@ -507,25 +498,25 @@ function journalDeltas(journals) {
   return deltas;
 }
 
-// Old journal copies may have been replaced in place. The previous reader
-// defaulted any absent optional subset to zero at either endpoint. Recreate
-// only its possible IDs (at most 8 variants per endpoint), never charge or
-// fill in counters from them. Equal IDs are checked just once.
-function legacyVariants(total) {
-  if (!total) return [undefined];
-  const variants = [total];
-  for (const key of codexKeys.slice(2)) {
-    if (total[key]) variants.push(...variants.map(value => ({ ...value, [key]: 0 })));
-  }
-  return variants;
-}
+// Legacy IDs used a five-counter delta, with missing fields (even primary
+// counts) set to zero. Each component could be the difference, the entire
+// current count (missing baseline or reset), or zero. Check only possible
+// IDs. Never price from these variants or infer a missing field from them.
 function checkpointAliases(item) {
-  const ids = new Set();
-  const starts = legacyVariants(item.previous);
-  for (const end of legacyVariants(item.total)) {
-    for (const start of starts) ids.add(codexIdentity(item, legacyIdentityCounters(end, start)));
+  let variants = [{}];
+  for (const key of codexKeys) {
+    const end = item.total[key] ?? 0, start = item.previous?.[key] ?? 0;
+    const values = new Set([Math.max(0, end - start), end, 0]);
+    variants = variants.flatMap(prefix => [...values].map(value => ({ ...prefix, [key]: value })));
   }
-  return ids;
+  // The old collector skipped empty deltas and rejected cache overflow.
+  return variants.filter(value => Object.values(value).some(Boolean) &&
+    value.cached_input_tokens + value.cache_write_input_tokens <= value.input_tokens)
+    .map(value => 'nori-usage:' + hash(codexIdentity(item, value)));
+}
+
+function checkpointIdentity(item) {
+  return JSON.stringify(['codex-checkpoint', item.threadId, item.checkpoint]);
 }
 
 function codexIdentity(item, usage) {
@@ -808,12 +799,12 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
           // record can legitimately report explicit zero input and output.
           if (!item.p && Object.values(raw).every(value => !value)) continue;
           const identity = item.p ? codexIdentity(item, raw)
-            : JSON.stringify(['codex-checkpoint', item.threadId, item.checkpoint]);
+            : checkpointIdentity(item);
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity });
           if (!item.p) {
-            for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, 'nori-usage:' + hash(alias), row.rid);
+            for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, alias, row.rid);
           }
           item.rid = row.rid;
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
@@ -822,6 +813,24 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
       const mixed = new Map();
       for (const [turn, group] of turns) {
         if (!group.calls.length || !group.checkpoints.length) continue;
+        // Late per-call evidence supersedes the cumulative receipt, but an
+        // earlier refresh may already have recorded the step. A single
+        // matching call can reuse that key. Multiple candidates must stop
+        // refresh if the old step exists, without a quadratic cross product.
+        const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
+        const candidates = [...ids].slice(0, 2);
+        const seen = new Set();
+        for (const item of group.checkpoints) {
+          if (!candidates.length || !item.usage || seen.has(item.checkpoint) ||
+              !Object.values(item.usage).some(Boolean)) continue;
+          seen.add(item.checkpoint);
+          const aliases = checkpointAliases(item);
+          aliases.push('nori-usage:' + hash(checkpointIdentity(item)));
+          for (const alias of aliases) {
+            if (ids.has(alias)) continue;
+            for (const rid of candidates) rememberCheckpoint(priorKeys, alias, rid);
+          }
+        }
         mixed.set(turn, { relevant: group.relevant, calls: group.calls.map(checkpointCall),
           checkpoints: group.checkpoints.map(({ checkpoint, span, usage }) => ({ checkpoint, span, usage })) });
       }
@@ -834,7 +843,10 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
 const rowKeys = ['t', 'agent', 'provider', 'model', 'in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status', 'rid', 'priced', 'cost'];
 function exportedRow(row) { return Object.fromEntries(rowKeys.map(key => [key, row[key]])); }
 function rememberCheckpoint(priorKeys, legacy, current) {
-  if (!priorKeys.has(legacy)) priorKeys.set(legacy, new Set());
+  if (!priorKeys.has(legacy)) {
+    if (priorKeys.size >= MAX_ROWS * 2) throw new Error('Checkpoint inventory exceeds bound');
+    priorKeys.set(legacy, new Set());
+  }
   priorKeys.get(legacy).add(current);
 }
 async function collectImport(source, bounds, now, accept, priorKeys) {
