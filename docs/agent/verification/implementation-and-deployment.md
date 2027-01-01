@@ -31,7 +31,12 @@ omitted a zero reasoning count. Eighteen of 22 copy tests failed initially.
 Both file orders also failed when a richer copy arrived after a synthetic
 refresh. All 24 pass after joining the counters before subtraction and
 checking prior keys against the local mock ledger.
-The wider suite passed 511 tests. Two opt-in integrations and a Linux UID test
+The sixth review found duplicate charges after enriching equal steps or
+repeating a protected import, plus silent loss of invalid timestamps.
+Twelve of 14 initial cases failed. Two more tests reproduced double counting
+across old and new exports. All 23 now pass, including checks against a
+simulated pre-upgrade ledger and rejection of malformed ID pairs.
+The wider suite passed 534 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

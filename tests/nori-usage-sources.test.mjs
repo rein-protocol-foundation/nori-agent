@@ -1040,3 +1040,105 @@ for (const copy of ['a.jsonl', 'z.jsonl']) {
     assert.equal(requests.filter(r => r.method === 'POST').length, 1);
   });
 }
+
+function journalReader(t, config, isolated) {
+  if (!isolated) return async () => config;
+  const path = join(fixture(t), 'owned.json');
+  return async () => {
+    const value = await exportNoriUsage({ config: { ...config, sourceId: 'acp' }, bounds, now });
+    const body = JSON.stringify(value);
+    assert.doesNotMatch(body, /owned-thread|turn-1|jsonl/);
+    writeFileSync(path, body, { mode: 0o600 });
+    return { imports: [{ id: 'acp', path, expectedUid: process.getuid(), maxAgeHours: 1 }] };
+  };
+}
+
+for (const isolated of [false, true]) {
+  for (const prefix of [false, true]) {
+    for (const file of ['a.jsonl', 'z.jsonl', 'checkpoints.jsonl']) {
+      test('a revised step cannot bypass the ledger, isolated=' + isolated + ', equal steps=' + prefix + ', file=' + file, async t => {
+        const steps = last => prefix ? [cumulative(snapshot(11, 100, 0)), cumulative(snapshot(22, 200, last))]
+          : [cumulative(snapshot(11, 100, last))];
+        const config = checkpointFixture(t, steps());
+        const read = journalReader(t, config, isolated);
+        const { fetchImpl, requests, reported } = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(), bounds, now, fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, prefix ? 2 : 1);
+        codexJournal(config.codexRoots[0].root, file, { events: steps(4) });
+        await assert.rejects(refresh(), /Conflicting native reported/);
+        assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+        assert.equal(reported.size, prefix ? 2 : 1);
+      });
+    }
+  }
+}
+
+for (const bad of [{ ...record('bad', { input_tokens: 11 }), timestamp: 'invalid' }, cumulative(snapshot(11, 1), 'invalid')]) {
+  test('an invalid timestamp must not hide a separate ' + bad.type + ' turn', async t => {
+    const fresh = record('ok', snapshot(11, 100));
+    fresh.payload.turn_id = 'today';
+    const config = checkpointFixture(t, [bad, fresh]);
+    const { fetchImpl, requests } = nativeService();
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, false);
+    assert.deepEqual(result.rows.map(row => row.out), [100]);
+    await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+    assert.ok(requests.every(r => r.method !== 'POST'));
+  });
+}
+
+for (const isolated of [true, false]) {
+  for (const kind of ['compatible', 'stale', 'ambiguous']) {
+    test('pre-upgrade checkpoint key is checked before refresh, isolated=' + isolated + ', ' + kind, async t => {
+      const events = [cumulative(snapshot(11, 100))];
+      if (kind === 'ambiguous') events.push(cumulative(snapshot(22, 200)));
+      const config = checkpointFixture(t, events);
+      if (kind === 'stale') codexJournal(config.codexRoots[0].root, 'z.jsonl', { events: [cumulative(snapshot(11, 100, 4))] });
+      const read = journalReader(t, config, isolated);
+      const { reported, fetchImpl, requests } = nativeService();
+      const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      const options = { config: await read(), bounds, now, fetchImpl };
+      if (kind === 'compatible') {
+        const result = await refreshNoriUsage(options);
+        assert.equal(result.refresh.skipped, 1);
+        assert.equal(result.refresh.accepted, 0);
+        assert.equal(result.rows[0].rid, rid);
+        assert.doesNotMatch(requests.find(r => r.method === 'POST').body, /checkpointKeys/);
+      } else {
+        await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+        assert.ok(requests.every(r => r.method !== 'POST'));
+      }
+      assert.equal(reported.size, 1);
+    });
+  }
+}
+
+test('protected checkpoint metadata must contain pairs of opaque ledger IDs', async t => {
+  const read = journalReader(t, checkpointFixture(t, [cumulative(snapshot(11, 100))]), true);
+  const config = await read();
+  const path = config.imports[0].path;
+  const data = JSON.parse(readFileSync(path));
+  assert.equal(data.checkpointKeys.length, 1);
+  data.checkpointKeys[0][0] = 'invalid';
+  writeFileSync(path, JSON.stringify(data));
+  await checkNative(config);
+});
+
+for (const reverse of [true, false]) {
+  test('overlapping pre-upgrade and current checkpoint exports count once, reverse=' + reverse, async t => {
+    const read = journalReader(t, checkpointFixture(t, [cumulative(snapshot(11, 100))]), true);
+    const config = await read();
+    const old = JSON.parse(readFileSync(config.imports[0].path));
+    old.sourceId = 'previous';
+    old.rows[0].rid = old.checkpointKeys[0][0];
+    delete old.checkpointKeys;
+    const path = join(fixture(t), 'previous.json');
+    writeFileSync(path, JSON.stringify(old), { mode: 0o600 });
+    config.imports.push({ ...config.imports[0], path, id: old.sourceId });
+    if (reverse) config.imports.reverse();
+    await checkNative(config, [11, 0, 0, 100, 0]);
+  });
+}

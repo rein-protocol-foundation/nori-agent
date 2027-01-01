@@ -162,6 +162,15 @@ output. A missing side, conflicting total or impossible subset leaves coverage
 incomplete, excludes the row from known charges and stops refresh before any
 write. A broken cumulative checkpoint cannot serve as the next delta's baseline.
 
+For cumulative-only Codex records the request ID follows the primary input and
+output transition. Adding optional reasoning or cache counters cannot create
+another charge. A protected version-one export may include `checkpointKeys`,
+a bounded list of pairs of old and current opaque IDs for these rows. The
+reader accepts older exports without this field. It reuses a reported old ID
+only when it identifies one step and the accounting matches. Ambiguity or a
+changed amount blocks refresh. No mapping is sent to Magpie. Use the updated
+reader with the updated exporter so the old IDs are checked before writing.
+
 Both dedicated Nori Codex account exports now include `acpx`, `codex_exec`,
 `codex_cli_rs`, `codex-tui` and `nori-policy-check` at their exact private home paths.
 No change to the protected exporter files is needed. Other roots retain their

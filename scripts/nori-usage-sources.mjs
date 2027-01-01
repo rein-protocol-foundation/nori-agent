@@ -188,7 +188,7 @@ function sameAccounting(expected, actual) {
   return actual.in != null && actual.out != null && Date.parse(expected.t) === Date.parse(actual.t) && expected.provider === actual.provider && expected.model === actual.model &&
     ['in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status'].every(key => whole(expected[key]) === whole(actual[key]));
 }
-async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Set()) {
+async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map()) {
   if (!rows.length) return { matched: 0, pending: 0 };
   const owned = new Map(rows.map(row => [row.rid, row]));
   const interval = validateBounds(options.bounds);
@@ -198,13 +198,17 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
   } : options.bounds;
   let matched = 0; const seen = new Set();
   for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported' })) {
-    const row = owned.get(actual.rid);
-    // The old append-only key included optional counters. If a sparse copy
-    // was already reported, a richer copy must not create a second charge.
-    if (!row && priorKeys.has(actual.rid)) throw new Error('Conflicting native reported usage identity');
+    let row = owned.get(actual.rid);
+    // Before stable transition IDs, the append-only ledger hashed optional
+    // counters too. Only reuse an unambiguous, accounting-identical old row.
+    if (!row && priorKeys.has(actual.rid)) {
+      const candidates = priorKeys.get(actual.rid);
+      if (candidates.size !== 1) throw new Error('Conflicting native reported usage identity');
+      row = owned.get(candidates.values().next().value);
+    }
     if (!row) continue;
-    if (seen.has(actual.rid)) throw new Error('Duplicate native reported usage identity');
-    seen.add(actual.rid);
+    if (seen.has(row)) throw new Error('Duplicate native reported usage identity');
+    seen.add(row);
     // Only a host-confirmed response ID may reconcile the dispatch and
     // completion clocks. All counters, dimensions and status must still match.
     const started = dispatches.get(row.rid);
@@ -212,6 +216,8 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     if (started !== undefined && at >= started && at <= started + SANDBOX_WINDOW) row.t = actual.t;
     if (!sameAccounting(row, actual)) throw new Error('Conflicting native reported usage identity');
     if (typeof actual.priced !== 'boolean' || typeof actual.cost !== 'number' || !Number.isFinite(actual.cost) || actual.cost < 0) throw new Error('Invalid native reported pricing');
+    // A refresh must submit the exact previously accepted ID for a retry.
+    row.rid = actual.rid;
     row.priced = actual.priced; row.cost = actual.cost;
     if (at >= interval.start && at < interval.end) matched++;
   }
@@ -766,7 +772,10 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
       for (const item of [...thread.records, ...journalDeltas(thread.journals)]) {
         const group = turns.get(item.turn) ?? { calls: [], checkpoints: [], relevant: false };
         const ms = Date.parse(item.t);
-        if (ms >= bounds.start && ms < bounds.end) group.relevant = true;
+        if (!Number.isFinite(ms)) {
+          entry.invalid++;
+          issue(entry, 'Invalid owned Codex usage timestamp');
+        } else if (ms >= bounds.start && ms < bounds.end) group.relevant = true;
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
@@ -775,7 +784,6 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
         if (!relevant) continue;
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
-      const legacyIds = new Map();
       for (const item of observations) {
         try {
           const ms = Date.parse(item.t); if (ms < bounds.start || ms >= bounds.end) continue;
@@ -784,19 +792,16 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
           // A repeated cumulative checkpoint has no new call. A per-call
           // record can legitimately report explicit zero input and output.
           if (!item.p && Object.values(raw).every(value => !value)) continue;
-          let identity = codexIdentity(item, item.keyCounters ?? raw);
-          if (!item.p) {
-            // Retain existing IDs for ordinary deltas. Disambiguate a second
-            // distinct transition without charging a copied journal again.
-            const key = hash(identity);
-            const original = hash(codexIdentity(item, item.originalKey));
-            if (original !== key) priorKeys.add('nori-usage:' + original);
-            if (!legacyIds.has(key)) legacyIds.set(key, item.checkpoint);
-            else if (legacyIds.get(key) !== item.checkpoint) identity = JSON.stringify([key, item.checkpoint]);
-          }
+          const identity = item.p ? codexIdentity(item, raw)
+            : JSON.stringify(['codex-checkpoint', item.threadId, item.checkpoint]);
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity });
+          if (!item.p) {
+            for (const counters of [item.originalKey, item.keyCounters]) {
+              rememberCheckpoint(priorKeys, 'nori-usage:' + hash(codexIdentity(item, counters)), row.rid);
+            }
+          }
           item.rid = row.rid;
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
@@ -815,7 +820,11 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
 
 const rowKeys = ['t', 'agent', 'provider', 'model', 'in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status', 'rid', 'priced', 'cost'];
 function exportedRow(row) { return Object.fromEntries(rowKeys.map(key => [key, row[key]])); }
-async function collectImport(source, bounds, now, accept) {
+function rememberCheckpoint(priorKeys, legacy, current) {
+  if (!priorKeys.has(legacy)) priorKeys.set(legacy, new Set());
+  priorKeys.get(legacy).add(current);
+}
+async function collectImport(source, bounds, now, accept, priorKeys) {
   const entry = sourceEntry(source, 'protected-export');
   try {
     if (!Number.isSafeInteger(source.expectedUid) || !Number.isFinite(source.maxAgeHours) || source.maxAgeHours <= 0) throw new Error('Import requires owner and freshness bounds');
@@ -824,6 +833,22 @@ async function collectImport(source, bounds, now, accept) {
     const exported = Date.parse(value.exportedAt), interval = validateBounds(value.interval);
     if (value.schemaVersion !== 1 || value.sourceId !== source.id || !Number.isFinite(exported) || exported > now + 60_000 || now - exported > source.maxAgeHours * 3_600_000 || interval.start > bounds.start || interval.end < bounds.end || !Array.isArray(value.rows) || value.rows.length > MAX_ROWS) throw new Error('Stale or incomplete source export');
     if (!value.coverage?.complete) issue(entry, 'Exporter reported incomplete coverage');
+    // Optional version-one metadata. Old exports have no aliases. Neither
+    // the ledger nor an individual exported row receives extra fields.
+    const pairs = value.checkpointKeys === undefined ? [] : value.checkpointKeys;
+    if (!Array.isArray(pairs) || pairs.length > MAX_ROWS * 2) throw new Error('Invalid checkpoint inventory');
+    const current = new Set();
+    for (const candidate of value.rows) {
+      const ms = Date.parse(candidate?.t);
+      if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
+    }
+    for (const pair of pairs) {
+      if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
+          !pair.every(key => typeof key === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(key))) {
+        throw new Error('Invalid checkpoint identity');
+      }
+      if (current.has(pair[1])) rememberCheckpoint(priorKeys, pair[0], pair[1]);
+    }
     for (const candidate of value.rows) {
       try {
         if (!candidate || Object.keys(candidate).some(key => !rowKeys.includes(key)) || !/^nori-usage:[a-f0-9]{64}$/.test(candidate.rid)) throw new Error('Invalid exported usage identity');
@@ -1116,7 +1141,7 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
 }
 
 /** Collect sanitized inference rows; identity hashes stay local and never become report dimensions. */
-export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
+export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, checkpointKeys, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Explicit Nori usage source configuration required');
   for (const key of ['profiles', 'codexRoots', 'imports']) if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].length > 32)) throw new Error('Invalid usage source configuration');
@@ -1170,9 +1195,24 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
-  const comparisons = [], priorKeys = new Set();
+  const comparisons = [], priorKeys = new Map();
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons, priorKeys));
-  for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
+  for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, priorKeys));
+  // During an upgrade, overlapping exports can describe a step under both
+  // IDs. Reconcile after all imports so file order cannot choose the winner.
+  for (const [legacy, targets] of priorKeys) {
+    const previous = identities.get(legacy);
+    if (previous?.entry?.type !== 'protected-export' || !previous.evidence) continue;
+    previous.disputed = true;
+    previous.entry.records--;
+    previous.entry.duplicates++;
+    for (const rid of targets) {
+      const current = identities.get(rid);
+      if (!current?.evidence) { conflict(previous.entry); continue; }
+      if (targets.size !== 1 || previous.evidence.conflict || previous.row.t !== current.row.t ||
+          !mergeEvidence(current.evidence, previous.evidence)) current.evidence.conflict = true;
+    }
+  }
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.
   const evidenceFor = rid => cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
@@ -1244,6 +1284,13 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     }
   }
   const selected = undisputed.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end);
+  if (checkpointKeys) {
+    const ids = new Set(selected.map(row => row.rid));
+    for (const [legacy, targets] of priorKeys) {
+      for (const rid of targets) if (ids.has(rid)) checkpointKeys.push([legacy, rid]);
+    }
+    if (checkpointKeys.length > MAX_ROWS * 2) throw new Error('Checkpoint inventory exceeds bound');
+  }
   native ??= { matched: 0, pending: selected.length };
   const complete = readable && !sources.some(entry => entry.partialDay || entry.gaps?.length);
   return { rows: selected.map(exportedRow), ...(operations.length && { operations }), ...(partialRequests.length && { partialRequests }), coverage: { complete, readable,
@@ -1252,8 +1299,9 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
 
 export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, now = new Date() }) {
   if (!idPattern.test(config.sourceId ?? '')) throw new Error('Export requires sourceId');
-  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, readNativePrices: false });
-  return { schemaVersion: 1, sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
+  const checkpointKeys = [];
+  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, checkpointKeys, readNativePrices: false });
+  return { schemaVersion: 1, ...(checkpointKeys.length && { checkpointKeys }), sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
     interval: { start: new Date(bounds.start).toISOString(), end: new Date(bounds.end).toISOString() }, ...result };
 }
 /** Explicit accounting refresh only: append owned direct usage through Magpie's native ingest API.
