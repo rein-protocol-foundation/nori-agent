@@ -1142,3 +1142,41 @@ for (const reverse of [true, false]) {
     await checkNative(config, [11, 0, 0, 100, 0]);
   });
 }
+
+for (const isolated of [false, true]) {
+  for (const reverse of [false, true]) {
+    for (const modern of [false, true]) {
+      test('implicit and explicit zero baselines agree, isolated=' + isolated + ', reverse=' + reverse + ', modern=' + modern, async t => {
+        const events = [cumulative(snapshot(11, 100))];
+        if (modern) events.unshift(record('one', snapshot(11, 100)));
+        const withZero = [cumulative(snapshot(0, 0, 0)), ...events];
+        const config = checkpointFixture(t, reverse ? withZero : events);
+        codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: reverse ? events : withZero });
+        await checkNative(await journalReader(t, config, isolated)(), [11, 0, 0, 100, 0]);
+      });
+    }
+  }
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    test('an overwritten sparse pre-upgrade step cannot be charged again, isolated=' + isolated + ', key=' + key, async t => {
+      const config = checkpointFixture(t, [cumulative({ ...snapshot(11, 100), [key]: 4 })]);
+      const { reported, fetchImpl, requests } = nativeService();
+      const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      const source = await journalReader(t, config, isolated)();
+      await assert.rejects(refreshNoriUsage({ config: source, bounds, now, fetchImpl }), /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('omitted reasoning at a zero origin cannot hide a later explicit count, isolated=' + isolated, async t => {
+    const events = [cumulative(snapshot(11, 100, 4))];
+    const config = checkpointFixture(t, events);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: [cumulative(snapshot(0, 0)), ...events] });
+    await checkNative(await journalReader(t, config, isolated)(), [11, 0, 0, 100, 4]);
+  });
+}

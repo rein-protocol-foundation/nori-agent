@@ -36,7 +36,13 @@ repeating a protected import, plus silent loss of invalid timestamps.
 Twelve of 14 initial cases failed. Two more tests reproduced double counting
 across old and new exports. All 23 now pass, including checks against a
 simulated pre-upgrade ledger and rejection of malformed ID pairs.
-The wider suite passed 534 tests. Two opt-in integrations and a Linux UID test
+The seventh review found that a zero origin differed from an implicit start
+and that overwriting a sparse journal could bypass the old ledger. All 16
+added tests failed before correction and now pass. Six additional offline
+probes populated a mock ledger using the baseline collector. Enriching cache
+reads, writes or reasoning no longer creates another charge through either
+direct reads or protected imports. Possible old IDs never supply usage.
+The wider suite passed 550 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

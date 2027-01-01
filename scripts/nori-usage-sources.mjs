@@ -432,7 +432,8 @@ function checkpointCounters(evidence) {
     cache_write_input_tokens: row.cache_write, reasoning_output_tokens: evidence.reasoning };
 }
 function resetsCounters(current, previous) {
-  return !previous || current.input_tokens < previous.input_tokens || current.output_tokens < previous.output_tokens;
+  return !previous || (previous.input_tokens === 0 && previous.output_tokens === 0) ||
+    current.input_tokens < previous.input_tokens || current.output_tokens < previous.output_tokens;
 }
 function subtractCounters(current, previous) {
   // A broken checkpoint also invalidates the next delta. Do not count the
@@ -465,13 +466,10 @@ function legacyIdentityCounters(current, previous) {
 function journalDeltas(journals) {
   const transitions = new Map();
   for (const journal of journals) {
-    let previous, previousRaw;
+    // The implicit origin and an explicit all-zero baseline are equivalent.
+    let previous = [0, 0];
     for (const item of journal) {
       const { input, output } = item.evidence;
-      const raw = { input_tokens: input, output_tokens: output, cached_input_tokens: item.evidence.cached,
-        cache_write_input_tokens: item.evidence.writes, reasoning_output_tokens: item.standardReasoning ? item.evidence.reasoning : undefined };
-      item.originalKey = legacyIdentityCounters(raw, previousRaw);
-      previousRaw = raw;
       const primary = [input, output];
       item.checkpoint = hash(JSON.stringify([item.turn, item.t, previous, primary]));
       previous = primary;
@@ -480,15 +478,14 @@ function journalDeltas(journals) {
       else {
         if (item.provider !== prior.provider || item.model !== prior.model || item.evidence.conflict ||
             !mergeEvidence(prior.evidence, item.evidence)) prior.evidence.conflict = true;
-        prior.standardReasoning ||= item.standardReasoning;
       }
     }
   }
   const deltas = [];
   for (const journal of journals) {
-    let previous, previousKey, span;
+    let previous, span;
     for (const item of journal) {
-      const { evidence, standardReasoning } = transitions.get(item.checkpoint);
+      const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
       let usage = subtractCounters(total, previous);
       if (usage) {
@@ -500,10 +497,7 @@ function journalDeltas(journals) {
           else span.reasoning = reasoning;
         }
       }
-      const key = total && { ...total, reasoning_output_tokens: standardReasoning ? evidence.reasoning : undefined };
-      const keyCounters = usage && legacyIdentityCounters(key, previousKey);
-      previousKey = key;
-      deltas.push({ ...item, usage, span, keyCounters });
+      deltas.push({ ...item, usage, span, previous, total });
       if (!usage || total.reasoning_output_tokens != null) {
         span = { start: total?.reasoning_output_tokens, output: 0 };
       }
@@ -511,6 +505,27 @@ function journalDeltas(journals) {
     }
   }
   return deltas;
+}
+
+// Old journal copies may have been replaced in place. The previous reader
+// defaulted any absent optional subset to zero at either endpoint. Recreate
+// only its possible IDs (at most 8 variants per endpoint), never charge or
+// fill in counters from them. Equal IDs are checked just once.
+function legacyVariants(total) {
+  if (!total) return [undefined];
+  const variants = [total];
+  for (const key of codexKeys.slice(2)) {
+    if (total[key]) variants.push(...variants.map(value => ({ ...value, [key]: 0 })));
+  }
+  return variants;
+}
+function checkpointAliases(item) {
+  const ids = new Set();
+  const starts = legacyVariants(item.previous);
+  for (const end of legacyVariants(item.total)) {
+    for (const start of starts) ids.add(codexIdentity(item, legacyIdentityCounters(end, start)));
+  }
+  return ids;
 }
 
 function codexIdentity(item, usage) {
@@ -751,7 +766,7 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
             const raw = p.info.total_token_usage;
             const evidence = typeof raw === 'object' && !Array.isArray(raw)
               ? counterEvidence(nativeCounters(raw, true)) : { conflict: true };
-            legacy.push({ t: event.timestamp, turn, model, evidence, standardReasoning: raw.reasoning_output_tokens != null });
+            legacy.push({ t: event.timestamp, turn, model, evidence });
           }
         }
         if (!meta || !idPattern.test(source.id) || !allowed.has(meta.originator) ||
@@ -798,9 +813,7 @@ async function collectCodex(source, config, bounds, accept, comparisons, priorKe
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity });
           if (!item.p) {
-            for (const counters of [item.originalKey, item.keyCounters]) {
-              rememberCheckpoint(priorKeys, 'nori-usage:' + hash(codexIdentity(item, counters)), row.rid);
-            }
+            for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, 'nori-usage:' + hash(alias), row.rid);
           }
           item.rid = row.rid;
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
