@@ -942,7 +942,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
           if (selected) group.relevant = true;
-          if (item.usage && Object.values(item.usage).some(Boolean)) {
+          const closes = item.predecessor && subsets.some(({ key }) =>
+            item.previous?.[key] == null && item.total?.[key] != null);
+          if (item.usage && (closes || Object.values(item.usage).some(Boolean))) {
             // Retain links through entirely sparse steps. Only a primary
             // reset or a broken baseline breaks the cumulative sequence.
             const reset = resetsCounters(item.total, item.previous);
@@ -1281,7 +1283,9 @@ function rememberAdjacent(ranges, id, evidence) {
   }
   const input = evidence.input ?? (evidence.uncached == null ? null :
     evidence.uncached + (evidence.cached ?? 0) + (evidence.writes ?? 0));
-  if (input != null || evidence.output != null) ranges.turnLimits.push([id, input, evidence.output ?? null]);
+  if (input != null || evidence.output != null || evidence.total != null || evidence.conflict || evidence.writes1h != null) {
+    ranges.turnLimits.push([id, input, evidence.output ?? null, evidence.total ?? null, !!evidence.conflict, evidence.writes1h ?? null]);
+  }
 }
 
 // Keep each connected set of closed intervals, including earlier intervals
@@ -1362,11 +1366,26 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
     combine(item, item.start, start);
     combine(item, item.end, end);
   }
+  // A repeated snapshot can report a previously absent subset. Attach it
+  // after the last increment, keeping the same successor when another
+  // copy omits that repeat. It is evidence, never a separate legacy row.
+  const repeats = [];
   for (const item of byStep.values()) {
     const prior = byStep.get(item.prior);
     if (!prior) continue;
+    if (!item.input && !item.output) { repeats.push(item); continue; }
     if (prior.next && prior.next !== item) prior.invalid = item.invalid = prior.next.invalid = true;
     prior.next = item;
+  }
+  for (const item of repeats) {
+    const prior = byStep.get(item.prior);
+    item.next = prior.next;
+    if (item.next) item.next.prior = item.step;
+    prior.next = item;
+  }
+  for (const item of byStep.values()) {
+    const prior = byStep.get(item.prior);
+    if (!prior) continue;
     combine(item, prior.end, item.start);
     item.start = prior.end;
   }
@@ -1386,10 +1405,10 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
     for (let item = first; item && !visited.has(item); item = item.next) {
       visited.add(item);
       chain.push(item);
-      if (item.input) {
-        item.cacheStep = { turn: item.turn, input: item.input, selected: selected.has(item.step) };
-        joined.cacheSteps.push(item.cacheStep);
-      }
+      // A zero increment can close a nonempty interval. It must connect
+      // the selected turn to its predecessors without adding capacity.
+      item.cacheStep = { turn: item.turn, input: item.input, selected: selected.has(item.step) };
+      joined.cacheSteps.push(item.cacheStep);
       if (item.invalid) dispute(item);
     }
     for (const { field, value, size, spans, byTurn, free } of constraints) {
@@ -1409,7 +1428,6 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
             if (capacity) {
               const interval = { amount: delta }, parts = new Map();
               for (const part of span) {
-                if (!part[size]) continue;
                 if (field !== 'reasoning') part.cacheStep[field] = interval;
                 parts.set(part.turn, (parts.get(part.turn) ?? 0) + part[size]);
                 if (!byTurn.has(part.turn)) byTurn.set(part.turn, new Set());
@@ -1601,24 +1619,31 @@ function feasibleCache(upper, constraints) {
   return solve(upper.map(() => 0), upper, 0);
 }
 
-function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reject, exporting) {
-  if (!ranges.boundaries.length && !ranges.cacheSteps.length) return;
-  const turns = new Map(), counts = new Map();
+function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, exporting) {
+  if (!ranges.boundaries.length && !joined.cacheSteps.length && !joined.boundaries.length) return;
+  const turns = new Map(), adjacent = new Map(), incomplete = new Set();
   for (const [turn, kind, key] of turnKeys) {
+    if (kind === 'incomplete') incomplete.add(turn);
     if (kind !== 'call' && kind !== 'step') continue;
     if (!turns.has(turn)) turns.set(turn, { call: new Set(), step: new Set() });
     turns.get(turn)[kind].add(owners.get(key) ?? key);
   }
-  for (const [id, field, count] of ranges.adjacent) {
-    const key = id + field;
-    if (!counts.has(key)) counts.set(key, count);
-    else if (counts.get(key) !== count) counts.set(key, null);
+  function observe(id, fragment) {
+    if (!adjacent.has(id)) adjacent.set(id, {});
+    const prior = adjacent.get(id);
+    if (fragment.conflict || !mergeEvidence(prior, fragment)) prior.conflict = true;
   }
-  const capacities = new Map();
-  for (const [id, input, output] of ranges.turnLimits) {
-    if (!capacities.has(id)) capacities.set(id, {});
-    const prior = capacities.get(id);
-    if (!mergeEvidence(prior, { input, output })) prior.conflict = true;
+  for (const [id, field, count] of ranges.adjacent) observe(id, { [field]: count });
+  for (const [id, input, output, total, conflict, writes1h] of ranges.turnLimits) {
+    observe(id, { input, output, total, conflict, writes1h });
+  }
+  // A sparse neighboring call can constrain a related interval. Check
+  // everything known after joining copies, without demanding absent sides.
+  for (const evidence of adjacent.values()) {
+    const minimum = (evidence.input ?? (evidence.cached ?? 0) + (evidence.writes ?? 0)) +
+      (evidence.output ?? evidence.reasoning ?? 0);
+    if (resolveNative(evidence, {}) === 'conflict' ||
+        (evidence.total != null && minimum > evidence.total)) evidence.conflict = true;
   }
   function turnBounds(turn, field, capacity, selected, outside) {
     const group = turns.get(turn);
@@ -1629,23 +1654,19 @@ function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reje
       const target = current ? selected : outside;
       if (target.has(id)) { max = -Infinity; continue; }
       target.add(id);
-      const evidence = current ? evidenceFor(id) ?? {} : {
-        ...capacities.get(id), cached: counts.get(id + 'cached'),
-        writes: counts.get(id + 'writes'), reasoning: counts.get(id + 'reasoning'),
-      };
+      const evidence = (current ? evidenceFor(id) : adjacent.get(id)) ?? {};
       const size = field === 'reasoning' ? evidence.output : evidence.input ??
         (evidence.uncached == null ? null : evidence.uncached + (evidence.cached ?? 0) + (evidence.writes ?? 0));
       const [low, high] = boundaryBounds(evidence, field, size, !current || exporting);
-      if (!current && (evidence.conflict || (field === 'reasoning' ? evidence.reasoning === null :
-          evidence.cached === null || evidence.writes === null) || (size != null && low > size))) max = -Infinity;
+      if (!current && evidence.conflict) max = -Infinity;
       min += low;
       if (max !== -Infinity) max += high;
       if (size != null) unavailable += Math.max(0, size - high);
     }
-    return [min, Math.min(max, capacity - unavailable)];
+    return incomplete.has(turn) ? [1, 0] : [min, Math.min(max, capacity - unavailable)];
   }
-  checkCacheSteps(ranges.cacheSteps, turnBounds, reject);
-  for (const [field, limits, members] of ranges.boundaries) {
+  checkCacheSteps(joined.cacheSteps, turnBounds, reject);
+  for (const source of [ranges.boundaries, joined.boundaries]) for (const [field, limits, members] of source) {
     const selected = new Set(), outside = new Set(), groups = new Map();
     const capacity = new Map(members);
     for (const [, parts] of limits) for (const [turn, n] of parts) capacity.set(turn, capacity.get(turn) + n);
@@ -1655,7 +1676,9 @@ function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reje
       if (free) spans.set({}, free);
       groups.set(turn, { bounds: { min, max, spans } });
     }
-    if (!selected.size || !outside.size) continue;
+    // A single source can contain just a prefix of the turn. Only the
+    // joined intervals can validate all selected calls in that case.
+    if (!selected.size || (!outside.size && source !== joined.boundaries)) continue;
     const intervals = limits.map(([amount, parts]) => {
       const span = { amount, capacity: 0 };
       for (const [key, n] of parts) {
@@ -1909,11 +1932,20 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       exportedRows.set(candidate.rid, candidate);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
     }
+    const totals = new Map();
+    if (value.explicitTotals !== undefined) {
+      if (!Array.isArray(value.explicitTotals) || value.explicitTotals.length > MAX_ROWS) throw Error();
+      for (const pair of value.explicitTotals) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !isUsageKey(pair[0]) ||
+            !exportedRows.has(pair[0]) || totals.has(pair[0])) throw Error();
+        totals.set(pair[0], whole(pair[1]));
+      }
+    }
     for (const [turn, kind, rid] of turns) {
       if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
-          rememberAdjacent(ranges, rid, counterEvidence(row));
+          rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }));
         }
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
@@ -1963,15 +1995,19 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         ranges.contextSteps.push(tuple);
         continue;
       }
+      if (!input && !output && prior) {
+        ranges.endpoints.push(tuple);
+        continue;
+      }
       if ((!exportedRows.has(rid) && !mixedSteps.has(step)) || (stepTurns.has(rid) && stepTurns.get(rid) !== turn)) throw Error();
       if (current.has(rid) || (mixedSteps.has(step) && selectedTurns.has(turn))) ranges.endpoints.push(tuple);
       else ranges.contextSteps.push(tuple);
     }
     for (const tuple of value.turnLimits ?? []) {
-      if (!Array.isArray(tuple) || tuple.length !== 3) throw Error();
-      const [id, input, output] = tuple;
-      if (!outsideCalls.has(id) || (input === null && output === null) ||
-          (input !== null && !counter(input)) || (output !== null && !counter(output))) throw Error();
+      if (!Array.isArray(tuple) || tuple.length !== 6) throw Error();
+      const [id, input, output, total, conflict, writes1h] = tuple;
+      if (!outsideCalls.has(id) || typeof conflict !== 'boolean' ||
+          ![input, output, total, writes1h].every(n => n === null || counter(n))) throw Error();
       ranges.turnLimits.push(tuple);
     }
     for (const [field, limits, members] of value.boundaries ?? []) {
@@ -2010,15 +2046,6 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         }
         if (high > inside + outside) throw Error();
         if (kept.length) ranges.checkpoints.push([field, Math.max(0, low - outside), Math.min(high, inside), kept]);
-      }
-    }
-    const totals = new Map();
-    if (value.explicitTotals !== undefined) {
-      if (!Array.isArray(value.explicitTotals) || value.explicitTotals.length > MAX_ROWS) throw Error();
-      for (const pair of value.explicitTotals) {
-        if (!Array.isArray(pair) || pair.length !== 2 || !isUsageKey(pair[0]) ||
-            !exportedRows.has(pair[0]) || totals.has(pair[0])) throw Error();
-        totals.set(pair[0], whole(pair[1]));
       }
     }
     for (const candidate of value.rows) {
@@ -2398,8 +2425,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   // rebuilds them from the endpoints after it narrows the export.
   const joined = reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject);
   checkAllocations(ranges.allocations, reject);
-  checkBoundaries({ ...ranges, cacheSteps: joined.cacheSteps, boundaries: [...ranges.boundaries, ...joined.boundaries] },
-    turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
+  checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
   checkCheckpoints([...ranges.checkpoints, ...joined.checkpoints], turnKeys, owners, identities, conflict, evidenceFor, !!exportMetadata);
   for (const { field } of subsets) {
     checkRanges([...ranges[field], ...joined[field]], owners, identities, evidenceFor, conflict, field, !!exportMetadata);
@@ -2525,9 +2551,17 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
           n + members.length + limits.reduce((m, [, parts]) => m + 1 + parts.length, 0), 0) > MAX_ROWS * 8 ||
         [allocations, ranges.boundaries, ranges.adjacent, ranges.turnLimits, ranges.endpoints, ranges.contextSteps].some(list => list.length > MAX_ROWS * 3)) throw Error();
     const steps = new Set(allocations.flatMap(([keys]) => keys));
-    const endpoints = ranges.endpoints.filter(([step]) => ids.has('nori-usage:' + step) || steps.has(step));
+    // A rejected step may still constrain a related closing call in a
+    // narrower import. Retain only the numeric constraint, never a row.
+    const endpoints = [], contextSteps = [...ranges.contextSteps];
+    for (const tuple of ranges.endpoints) {
+      const [step, , prior, input, output] = tuple;
+      const projected = ids.has('nori-usage:' + step) || steps.has(step) || (!input && !output && prior);
+      (projected ? endpoints : contextSteps).push(tuple);
+    }
+    if (contextSteps.length > MAX_ROWS * 3) throw Error();
     if (endpoints.length) exportMetadata.endpoints = endpoints;
-    if (ranges.contextSteps.length) exportMetadata.contextSteps = ranges.contextSteps;
+    if (contextSteps.length) exportMetadata.contextSteps = contextSteps;
     if (allocations.length) exportMetadata.allocations = allocations;
     if (ranges.adjacent.length) exportMetadata.adjacent = ranges.adjacent;
     if (ranges.boundaries.length) exportMetadata.boundaries = ranges.boundaries;

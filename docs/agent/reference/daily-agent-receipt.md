@@ -197,7 +197,8 @@ preserves the connected intervals and the contribution each participating
 turn can make to each interval. A turn cannot reuse the same allowance
 in two intervals. Within the 25-hour window on each side, `turnLimits`
 carries the known input and output token counts of neighboring calls as
-upper bounds. The `adjacent` list carries explicit cache reads, cache writes
+upper bounds. It also preserves explicit totals, one-hour writes and a
+flag for malformed or contradictory counters. The `adjacent` list carries explicit cache reads, cache writes
 and reasoning counts. They use the same opaque call IDs so the reader can
 combine fragments from different roots before checking a related interval.
 Neither list includes the model, timestamp, raw identifiers or text.
@@ -210,7 +211,9 @@ counts for each subset. The optional `contextSteps` list preserves the
 same constraints for neighboring checkpoints within the 25-hour window.
 It lets the reader follow a sequence past midnight to an earlier known
 endpoint. A wider export read for one day also treats the excluded steps
-as constraints only. Missing endpoints remain null. Each reset starts
+as constraints only. A step with zero input or output can close an interval.
+A repeated snapshot with new subset evidence can also close it without
+creating an extra charge. Missing endpoints remain null. Each reset starts
 a new sequence. Explicit endpoints across several increments constrain
 the whole interval. They cannot allocate the difference to an individual
 response. Only matching endpoints of a single increment or its verified

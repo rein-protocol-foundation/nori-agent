@@ -1371,7 +1371,7 @@ test('adjacent limits use opaque keys, omit rows and reject malformed references
   assert.equal(kind, 'call');
   assert.match(rid, /^nori-usage:[0-9a-f]{64}$/);
   const { turnLimits, ...metadata } = exported;
-  assert.deepEqual(turnLimits, [[rid, 31415, 92653]]);
+  assert.deepEqual(turnLimits, [[rid, 31415, 92653, null, false, null]]);
   assert.doesNotMatch(JSON.stringify(metadata), /private-id|31415|92653|owned-thread|turn-1/);
   exported.turnKeys[0][0] = 'invalid';
   writeFileSync(path, JSON.stringify(exported));
@@ -2002,6 +2002,9 @@ test('protected interval groups validate capacities, membership and step referen
   assert.equal(JSON.parse(body).turnLimits[0][2], 1);
   for (const change of [
     data => { data.turnLimits[0][2] = -1; },
+    data => { data.turnLimits[0][3] = -1; },
+    data => { data.turnLimits[0][4] = 'false'; },
+    data => { data.turnLimits[0][5] = 1.5; },
     data => { data.turnLimits[0][0] = data.rows[0].rid; },
     data => { data.boundaries[0][1][0][1][0][0] = '0'.repeat(64); },
     data => { data.boundaries[0][2][0][1] = -1; },
@@ -2260,4 +2263,59 @@ for (const mode of ['direct', 'isolated', 'wide']) {
     const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
     await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period), [11, 0, 0, 1, 0]);
   });
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  const at = seconds => new Date(Date.parse(bounds.start) + seconds * 1000).toISOString();
+  const period = mode === 'wide' ? { start: at(-2), end: bounds.end } : bounds;
+  for (const split of [false, true]) {
+    const sources = (t, events) => readRoots(t, (split ? [events.filter(e => e.type !== 'token_usage_record'),
+      events.filter(e => e.type !== 'event_msg')] : [events]).map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+    for (const same of [false, true]) for (const valid of [false, true]) {
+      test('zero input closes a cache interval, ' + mode + ', split=' + split + ', same=' + same + ', valid=' + valid, async t => {
+        const events = sharedSpan([['a'], ['b'], [same ? 'b' : 'c']]);
+        for (const [i, event] of events.entries()) event.timestamp = at(Math.floor(i / 3) - 2);
+        const zeros = { cached_input_tokens: 0, cache_write_input_tokens: 0 };
+        Object.assign(events[2].payload.info.total_token_usage, zeros);
+        Object.assign(events[7].payload.usage, zeros, { input_tokens: 0 });
+        Object.assign(events[8].payload.info.total_token_usage, { input_tokens: 22, cached_input_tokens: 8, cache_write_input_tokens: valid ? 3 : 8 });
+        await checkNative(await sources(t, events), valid ? [0, 0, 0, 1, 0] : undefined);
+      });
+    }
+    for (const valid of [false, true]) {
+      test('zero output closes a reasoning interval, ' + mode + ', split=' + split + ', valid=' + valid, async t => {
+        const events = sharedSpan([['a', 0], ['b', 0, valid ? 0 : 1]]);
+        for (const [i, event] of events.entries()) event.timestamp = at(i < 3 ? -1 : 0);
+        events[4].payload.usage.output_tokens = 0;
+        events[5].payload.info.total_token_usage.output_tokens = 1;
+        await checkNative(await sources(t, events), valid ? [11, 0, 0, 0, 0] : undefined);
+      });
+    }
+    for (const [key, count, valid] of [['total_tokens', 11, false], ['total_tokens', 12, true],
+      ['totalTokens', 13, false], ['reasoningTokens', 2, false], ['reasoningTokens', 1, true], ['cached_input_tokens', -1, false]]) {
+      test('linked neighboring counter conflict, ' + mode + ', split=' + split + ', ' + key + '=' + count, async t => {
+        const events = sharedSpan([['a', 1], ['b', 0, 1]]);
+        for (const [i, event] of events.entries()) event.timestamp = at(i < 3 ? -1 : 0);
+        events[1].payload.usage[key] = count;
+        await checkNative(await sources(t, events), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const split of [false, true]) {
+  for (const valid of [false, true]) {
+    test('an explicit all-zero call can close an interval without creating a second charge, ' + mode + ', split=' + split + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a'], ['b'], ['c']]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      const zeros = { cached_input_tokens: 0, cache_write_input_tokens: 0 };
+      Object.assign(events[2].payload.info.total_token_usage, zeros);
+      Object.assign(events[7].payload.usage, zeros, { input_tokens: 0, output_tokens: 0 });
+      Object.assign(events[8].payload.info.total_token_usage, { input_tokens: 22, output_tokens: 2, cached_input_tokens: 8, cache_write_input_tokens: valid ? 3 : 8 });
+      const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots.map(events => checkpointFixture(t, events)), mode !== 'direct', period),
+        valid ? [0, 0, 0, 0, 0] : undefined);
+    });
+  }
 }

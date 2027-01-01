@@ -135,7 +135,13 @@ interval bounds together. Three large valid controls first exceeded the
 search limit and now pass with a checked allocation. All 75 additions
 passed. A separate comparison against exhaustive enumeration agreed on
 10,000 small synthetic cases (4,683 feasible and 5,317 infeasible).
-The wider suite passed 1,259 tests. Two opt-in integrations and a Linux UID test
+The twenty-fourth review found that zero increments could skip the closing
+check and that linked neighboring totals and conflicting aliases were lost.
+Thirty-two of 60 new cases initially failed. Six more failed for all-zero
+calls and six for narrowed exports. The reader retains the closing step,
+checks neighboring totals and preserves linked conflicts without charging
+a repeat. All 84 additions passed.
+The wider suite passed 1,343 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll
