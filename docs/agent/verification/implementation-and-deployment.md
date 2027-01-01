@@ -150,7 +150,16 @@ totals. An initial mixed probe required the fragments to exhaust both
 primary counters. Two of 1,600 cases remained feasible only with unused
 capacity. The final comparison allows unused neighboring capacity and
 checks that no call exceeds its own limits. No inferred amount is priced.
-The wider suite passed 1,419 tests. Two opt-in integrations and a Linux UID test
+The twenty-sixth review found that a total plus one primary count could
+exceed the other side of a neighboring turn. Forty of 64 initial cases
+failed. The reader now checks both primary capacities across linked calls.
+Expanding the full allocation search to every call initially rejected three
+large valid cases. Turns without a flexible total now check the primary sums
+directly. Two wide-export controls also lacked required primary counts on
+a selected day. Those exports still fail closed, and their complete controls
+pass. All 80 additions passed. Another 25,000 cases with varying capacities
+agreed with exhaustive checks.
+The wider suite passed 1,499 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

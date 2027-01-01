@@ -2368,3 +2368,44 @@ for (const isolated of [false, true]) for (const valid of [false, true]) {
     });
   }
 }
+
+for (const isolated of [false, true]) for (const split of [false, true]) {
+  for (const [input, output, total, valid] of [
+    [undefined, undefined, 13, false], [11, undefined, 13, false], [undefined, 1, 13, false],
+    [11, undefined, 12, true], [10, undefined, 11, true], [undefined, 1, 12, true],
+    [undefined, 1, 11, true], [10, undefined, 12, false], [undefined, 2, 12, false],
+    [12, 1, 13, false], [11, 2, 13, false], [12, 1, undefined, false], [11, 2, undefined, false],
+    [12, undefined, undefined, false], [undefined, 2, undefined, false], [10, 1, 11, true],
+  ]) {
+    test('linked neighboring primary capacities, isolated=' + isolated + ', split=' + split +
+      ', input=' + input + ', output=' + output + ', total=' + total, async t => {
+      const events = sharedSpan([['a'], ['b', 0, 1]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+      events[1].payload.usage = { input_tokens: input, output_tokens: output, total_tokens: total };
+      Object.assign(events[5].payload.info.total_token_usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+      const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+      await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide', 'wide-incomplete']) {
+  for (const [input, output, valid] of [[12, 1, false], [11, 2, false], [11, 1, true], [10, 1, true]]) {
+    test('linked neighboring calls share both primary capacities, ' + mode + ', input=' + input + ', output=' + output, async t => {
+      const events = sharedSpan([['a'], ['a'], ['b', 0, 1]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      events[1].payload.usage = { input_tokens: 11, total_tokens: 12 };
+      events[4].payload.usage = { output_tokens: output, total_tokens: input + output };
+      // A wider export requires primary counts for every day it selects.
+      // A narrower reader cannot certify an already incomplete export.
+      if (mode === 'wide') {
+        events[1].payload.usage.output_tokens = 1;
+        events[4].payload.usage.input_tokens = input;
+      }
+      const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+      const period = mode.startsWith('wide') ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      const config = await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+      await checkNative(config, valid && mode !== 'wide-incomplete' ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}

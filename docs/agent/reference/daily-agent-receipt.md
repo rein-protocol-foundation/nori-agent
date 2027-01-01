@@ -204,7 +204,8 @@ combine fragments from different roots before checking a related interval.
 For an incomplete neighboring call, a reported total less the known side
 limits the other side. With neither side known, cache reads, writes and
 reasoning share the total. The reader checks that the fragments fit within
-the turn's input and output capacities. They need not account for every
+the turn's input and output capacities separately, including the sum of
+all linked calls with only one primary count. They need not account for every
 token of the neighboring turn. These bounds cannot fill in missing primary
 counts or establish prices.
 Neither list includes the model, timestamp, raw identifiers or text.

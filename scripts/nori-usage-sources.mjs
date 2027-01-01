@@ -1506,6 +1506,17 @@ function boundaryBounds(evidence, field, size, unknownAllowed) {
 // to validation. A turn's calls and steps must agree on each subset sum.
 // The same slack on both sides expresses equality using nonnegative sums.
 function constrainSparseCalls(records, { read, write, reasoning, capacity, output }, upper, constraints) {
+  // With no flexible total the subset bounds already account for the
+  // available capacity of each call. Check the primary counts separately
+  // so a missing subset cannot hide a primary overflow. Unused space is OK.
+  if (records.every(c => c.total == null || c.input != null || c.output != null)) {
+    let prompt = 0, generated = 0;
+    for (const call of records) {
+      prompt += call.input ?? (call.total != null ? call.total - call.output : (call.cached ?? 0) + (call.writes ?? 0));
+      generated += call.output ?? (call.total != null ? call.total - call.input : call.reasoning ?? 0);
+    }
+    return prompt <= capacity && generated <= output;
+  }
   const inputs = [], outputs = [], columns = [[], [], []];
   for (const call of records) {
     const r = upper.length, w = r + 1, t = r + 2, net = r + 3, other = r + 4;
@@ -1527,15 +1538,16 @@ function constrainSparseCalls(records, { read, write, reasoning, capacity, outpu
     const slack = upper.push(size) - 1;
     constraints.push([[...columns[i], slack], size, size], [[...steps, slack], size, size]);
   }
+  return true;
 }
 
 // Each physical increment has a variable per subset. A checkpoint
 // constrains one column across steps, and a turn constrains its calls.
-// Normally the two cache columns share the prompt. If a call reports only
-// a total, also check the connected reasoning intervals against that budget.
+// The two cache columns share the prompt. For linked neighboring calls,
+// check both primary capacities and any connected reasoning intervals.
 // The reader needs a feasibility proof, never an inferred billable split.
-function checkSubsetSteps(steps, turnBounds, reject, sharedTotals) {
-  const joint = !!sharedTotals;
+function checkSubsetSteps(steps, turnBounds, reject, linkedCalls) {
+  const joint = !!linkedCalls;
   const fields = joint ? ['cached', 'writes', 'reasoning'] : ['cached', 'writes'];
   const byTurn = new Map(), byInterval = new Map();
   for (const step of steps) {
@@ -1582,17 +1594,20 @@ function checkSubsetSteps(steps, turnBounds, reject, sharedTotals) {
       }
       calls.set(turn, { read, write, reasoning, capacity, output });
     }
-    if (!intervals.size || (joint && ![...component].some(turn => sharedTotals.has(turn)))) continue;
+    if (joint ? ![...component].some(turn => linkedCalls.has(turn)) : !intervals.size) continue;
     for (const [span, terms] of intervals) constraints.push([terms, span.amount, span.amount]);
+    let overflow = false;
     for (const [turn, { read, write, reasoning, capacity, output }] of calls) {
       constraints.push([read, ...turnBounds(turn, 'cached', capacity, new Set(), new Set())],
         [write, ...turnBounds(turn, 'writes', capacity, new Set(), new Set())],
         [[...read, ...write], ...turnBounds(turn, 'cache', capacity, selected, outside)]);
       if (!joint) continue;
       constraints.push([reasoning, ...turnBounds(turn, 'reasoning', output)]);
-      if (sharedTotals.has(turn)) constrainSparseCalls(sharedTotals.get(turn), calls.get(turn), upper, constraints);
+      if (linkedCalls.has(turn) && !constrainSparseCalls(linkedCalls.get(turn), calls.get(turn), upper, constraints)) {
+        overflow = true;
+      }
     }
-    if (selected.size && !feasibleSubsets(upper, constraints)) for (const id of selected) reject(id);
+    if (selected.size && (overflow || !feasibleSubsets(upper, constraints))) for (const id of selected) reject(id);
   }
 }
 
@@ -1716,14 +1731,11 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
     return incomplete.has(turn) ? [1, 0] : [min, Math.min(max, capacity - unavailable)];
   }
   checkSubsetSteps(joined.subsetSteps, turnBounds, reject);
-  const sharedTotals = new Map();
+  const linkedCalls = new Map();
   for (const [turn, { call }] of turns) {
     const ids = [...call];
-    if (!ids.some(id => {
-      const prior = adjacent.get(id);
-      return prior?.total != null && prior.input == null && prior.output == null;
-    })) continue;
-    sharedTotals.set(turn, ids.map(id => {
+    if (!ids.some(id => adjacent.has(id))) continue;
+    linkedCalls.set(turn, ids.map(id => {
       if (!identities.has(id)) return adjacent.get(id) ?? {};
       const record = evidenceFor(id) ?? {};
       const cached = record.cached ?? (exporting ? undefined : 0);
@@ -1732,7 +1744,7 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
       return { ...record, input, cached, writes };
     }));
   }
-  if (sharedTotals.size) checkSubsetSteps(joined.subsetSteps, turnBounds, reject, sharedTotals);
+  if (linkedCalls.size) checkSubsetSteps(joined.subsetSteps, turnBounds, reject, linkedCalls);
   for (const source of [ranges.boundaries, joined.boundaries]) for (const [field, limits, members] of source) {
     const selected = new Set(), outside = new Set(), groups = new Map();
     const capacity = new Map(members);
