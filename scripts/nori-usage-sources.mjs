@@ -481,6 +481,30 @@ async function collectImport(source, bounds, now, accept) {
   return entry;
 }
 
+// Validate the union of old ledger columns and sparse counters. A lower bound
+// can disprove a total, but never supplies a missing counter for pricing.
+function incompatibleOperation(row) {
+  const disagree = (a, b) => a != null && b != null && a !== b;
+  if (disagree(row.promptTokens, row.input) || disagree(row.cacheRead, row.cached) ||
+      disagree(row.thoughts, row.reasoning) || disagree(row.outputTokens, row.output) ||
+      disagree(row.candidates, row.splitTotal)) return true;
+  const input = row.input ?? row.promptTokens;
+  const output = row.output ?? row.outputTokens;
+  const thoughts = row.reasoning ?? row.thoughts;
+  const candidates = row.candidates ?? row.splitTotal;
+  const pixels = row.operation === 'gemini-image' ? row.imageOutput : null;
+  const minInput = (row.cached ?? row.cacheRead ?? 0) + (row.writes ?? 0);
+  const minOutput = (candidates ?? pixels ?? 0) + (thoughts ?? 0);
+  if ((candidates != null && pixels > candidates) || (input != null && input < minInput) ||
+      (output != null && output < minOutput)) return true;
+  const exactOutput = candidates != null && thoughts != null ? minOutput : undefined;
+  if (disagree(output, exactOutput)) return true;
+  const knownOutput = output ?? exactOutput;
+  if (row.total == null) return false;
+  if (input != null && knownOutput != null) return input + knownOutput !== row.total;
+  return (input ?? minInput) + (knownOutput ?? minOutput) > row.total;
+}
+
 // Image and CLI evidence stays local, so it never passes through the native
 // row deduplicator. Resolve it before pricing either a turn or its image tool.
 // A legacy row can lack details. Only explicit, disagreeing values conflict.
@@ -492,7 +516,8 @@ function reconcileOperations(records, entry, conflict) {
     }
   }
   const fields = ['operation', 'provider', 'model', 'status', 'input', 'output', 'cached', 'writes',
-    'reasoning', 'total', 'candidates', 'promptTokens', 'thoughts', 'cacheRead', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
+    'reasoning', 'total', 'candidates', 'promptTokens', 'thoughts', 'cacheRead', 'outputTokens', 'splitTotal',
+    'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
   for (const row of records) {
     const key = row.responseHash ?? row.attempt;
     if (!groups.has(key)) continue;
@@ -512,17 +537,8 @@ function reconcileOperations(records, entry, conflict) {
       }
     }
   }
-  // Complementary fragments can contradict each other without disagreeing
-  // on a single field. Thoughts are already part of the output, never pixels.
   for (const row of groups.values()) {
-    if (row.disputed) continue;
-    const images = row.operation === 'gemini-image' ? row.imageOutput ?? 0 : 0;
-    if ((row.promptTokens != null && row.input != null && row.promptTokens !== row.input) ||
-        (row.cacheRead != null && row.cached != null && row.cacheRead !== row.cached) ||
-        (row.thoughts != null && row.reasoning != null && row.thoughts !== row.reasoning) ||
-        (row.candidates != null && row.output != null && row.candidates + (row.thoughts ?? row.reasoning ?? 0) !== row.output) ||
-        (row.output != null && images + (row.reasoning ?? 0) > row.output) ||
-        (row.input != null && (row.cached ?? 0) + (row.writes ?? 0) > row.input)) {
+    if (!row.disputed && incompatibleOperation(row)) {
       row.disputed = true;
       conflict(entry);
     }
@@ -555,12 +571,12 @@ async function collectCmo(source, bounds, { accept, conflict, identities, gatewa
     const first = db.prepare('SELECT MIN(started) AS t FROM direct_usage').get().t;
     entry.partialDay = first === null || first > bounds.start;
     const details = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_details'").get();
-    const google = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='google_image_usage'").get();
+    const counters = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_counters'").get();
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
       ${details ? ',writes,imageModel,imageInput,imagePixels,imageOutput' : ''}
-      ${google ? ',candidates,promptTokens,thoughts,cacheRead,conflict' : ''}
+      ${counters ? ',candidates,promptTokens,thoughts,cacheRead,outputTokens,splitTotal,conflict' : ''}
       FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''}
-      ${google ? 'LEFT JOIN google_image_usage USING(attempt)' : ''}
+      ${counters ? 'LEFT JOIN operation_counters USING(attempt)' : ''}
       WHERE started >= ? AND started < ?
       AND (started >= ? OR (operation='sandbox' AND responseHash IS NOT NULL))
       ORDER BY started LIMIT ?`).all(bounds.start - SANDBOX_WINDOW, bounds.end, bounds.start, MAX_ROWS + 1);

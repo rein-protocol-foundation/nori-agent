@@ -581,3 +581,67 @@ test('only an exact SDK identity can supplement one of two successful Google POS
   assert.deepEqual(operations.map(row => row.imageOutput), [90]);
   assert.deepEqual(partialRequests.map(row => row.total), [null]);
 });
+
+function dropGoogleDetails(path) {
+  const db = new DatabaseSync(path);
+  try { db.exec('DROP TABLE operation_counters'); } finally { db.close(); }
+}
+
+test('new thought evidence cannot exceed the non-image remainder of a legacy response', async t => {
+  const f = fixture(t);
+  const add = value => beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+  add(imageEvidence('legacy', 100));
+  dropGoogleDetails(f.path);
+  assert.equal((await f.receipt()).totals.totalTokens, 111);
+  add({ responseId: 'legacy', usageMetadata: { thoughtsTokenCount: 10, totalTokenCount: 111 } });
+  await assertConflict(f);
+});
+
+for (const reverse of [false, true]) {
+  test('standalone modality details must agree with a complete response, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    const split = imageEvidence('same', 90).usageMetadata.candidatesTokensDetails;
+    const complete = imageEvidence('same', 100);
+    const sparse = { responseId: 'same', usageMetadata: { candidatesTokensDetails: split } };
+    for (const value of reverse ? [sparse, complete] : [complete, sparse]) {
+      beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+    }
+    await assertConflict(f);
+  });
+}
+
+test('standalone modality details can fill an otherwise unknown split', async t => {
+  const f = fixture(t);
+  const split = imageEvidence('same', 90).usageMetadata.candidatesTokensDetails;
+  for (const value of [imageEvidence('same', null), { responseId: 'same', usageMetadata: { candidatesTokensDetails: split } }]) {
+    beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+  }
+  const { totals } = await f.receipt();
+  assert.equal(totals.imageOutputTokens, 90);
+  assert.equal(totals.totalTokens, 111);
+  assert.equal(totals.estimatedCostUsd, 0.0054355);
+});
+
+test('sparse HTTP total cannot be smaller than the SDK prompt plus candidates', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => googlePost(200, { usageMetadata: { totalTokenCount: 110 } })(),
+    { usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 100 } });
+  await assertConflict(f);
+});
+
+test('a standalone SDK output count constrains later observations', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => googlePost(200, imageEvidence('same', 100))());
+  await renderObserved(f, () => googlePost(200, { responseId: 'same' })(), { usage: { output_tokens: 120 } });
+  await assertConflict(f);
+});
+
+test('a sparse CLI observation neither fabricates zero cache writes nor hides an output conflict', async t => {
+  const f = fixture(t);
+  const add = usage => beginUsage(f.dbPath, 'codex-visual', 'openai', 'gpt-6.2-sol')(null, { id: 'turn', usage });
+  add({ output_tokens: 2 });
+  add({ input_tokens: 10, cached_input_tokens: 3, cache_write_input_tokens: 2, output_tokens: 2 });
+  assert.deepEqual((await f.collect()).operations.map(r => [r.in, r.cache_write]), [[5, 2]]);
+  add({ output_tokens: 3 });
+  await assertConflict(f);
+});

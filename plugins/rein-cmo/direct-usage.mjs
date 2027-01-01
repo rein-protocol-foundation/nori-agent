@@ -40,7 +40,7 @@ function counters(value) {
 
 // A single Google POST can have both transport and SDK evidence. Keep the
 // candidate count independent of thoughts even when prompt usage is missing.
-function googleImageEvidence(http, sdk) {
+function operationEvidence(http, sdk) {
   const merged = {};
   let conflict = false;
   function add(key, value) {
@@ -52,29 +52,35 @@ function googleImageEvidence(http, sdk) {
     if (!value) continue;
     const id = value.responseId ?? value.id;
     if (typeof id === 'string' && id.length && id.length <= 512) add('id', id);
-    const usage = value.usageMetadata ?? value.metadata?.usageMetadata ?? value.usage ?? {};
-    add('promptTokenCount', counter(usage.promptTokenCount ?? usage.input_tokens ?? usage.prompt_tokens));
-    add('cachedContentTokenCount', counter(usage.cachedContentTokenCount ?? usage.cached_input_tokens ??
-      usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens));
-    add('thoughtsTokenCount', counter(usage.thoughtsTokenCount ?? usage.reasoning_output_tokens ??
-      usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens));
-    add('totalTokenCount', counter(usage.totalTokenCount ?? usage.total_tokens));
-    add('output_tokens', counter(usage.output_tokens ?? usage.completion_tokens));
-    add('candidatesTokenCount', counter(usage.candidatesTokenCount));
-  }
-  for (const value of [http, sdk]) {
-    const parts = (value?.usageMetadata ?? value?.metadata?.usageMetadata ?? value?.usage)?.candidatesTokensDetails;
-    if (Array.isArray(parts) && parts.length && parts.every(p =>
-      ['IMAGE', 'TEXT'].includes(p?.modality) && counter(p.tokenCount) !== null)) {
-      const sum = parts.reduce((n, p) => n + p.tokenCount, 0);
-      if (merged.candidatesTokenCount != null && sum !== merged.candidatesTokenCount) conflict = true;
-      if (sum === merged.candidatesTokenCount) {
-        add('pixels', parts.reduce((n, p) => n + (p.modality === 'IMAGE' ? p.tokenCount : 0), 0));
+    for (const usage of [value.usageMetadata, value.metadata?.usageMetadata, value.usage]) {
+      if (!usage) continue;
+      const numeric = (key, ...values) => {
+        for (const n of values) add(key, counter(n));
+      };
+      numeric('promptTokenCount', usage.promptTokenCount, usage.input_tokens, usage.prompt_tokens);
+      numeric('cachedContentTokenCount', usage.cachedContentTokenCount, usage.cached_input_tokens,
+        usage.input_tokens_details?.cached_tokens, usage.prompt_tokens_details?.cached_tokens, usage.cached_tokens);
+      numeric('writes', usage.cache_write_input_tokens, usage.input_tokens_details?.cache_write_tokens);
+      numeric('thoughtsTokenCount', usage.thoughtsTokenCount, usage.reasoning_output_tokens,
+        usage.output_tokens_details?.reasoning_tokens, usage.completion_tokens_details?.reasoning_tokens);
+      numeric('totalTokenCount', usage.totalTokenCount, usage.total_tokens);
+      numeric('output_tokens', usage.output_tokens, usage.completion_tokens);
+      numeric('candidatesTokenCount', usage.candidatesTokenCount);
+      const parts = usage.candidatesTokensDetails;
+      if (Array.isArray(parts) && parts.length && parts.every(p =>
+        ['IMAGE', 'TEXT'].includes(p?.modality) && counter(p.tokenCount) !== null)) {
+        const sum = parts.reduce((n, p) => n + p.tokenCount, 0);
+        if (!Number.isSafeInteger(sum)) conflict = true;
+        else {
+          add('splitTotal', sum);
+          add('pixels', parts.reduce((n, p) => n + (p.modality === 'IMAGE' ? p.tokenCount : 0), 0));
+        }
       }
-    } else if (parts == null && value?.imageOnly) add('pixels', merged.candidatesTokenCount);
+    }
   }
-  if (merged.candidatesTokenCount != null && merged.output_tokens != null &&
-      merged.candidatesTokenCount + (merged.thoughtsTokenCount ?? 0) !== merged.output_tokens) conflict = true;
+  if (http?.imageOnly || sdk?.imageOnly) {
+    add('pixels', merged.candidatesTokenCount ?? merged.splitTotal);
+  }
   return { responseId: merged.id, usageMetadata: merged, conflict };
 }
 
@@ -99,12 +105,14 @@ export function beginUsage(dbPath, operation, provider, model, started = Date.no
       .run(attempt, started, operation, provider, model);
   });
   return (status, value, sdk) => write(path, db => {
-    const google = operation === 'gemini-image' ? googleImageEvidence(value, sdk) : null;
-    if (google) value = google;
+    const isGoogleImage = operation === 'gemini-image';
+    const evidence = isGoogleImage || operation.startsWith('codex-') ? operationEvidence(value, sdk) : null;
+    if (isGoogleImage) value = evidence;
     const id = value?.responseId ?? value?.id;
     const hash = typeof id === 'string' && id && id.length <= 512
       ? createHash('sha256').update(JSON.stringify(['response', provider, id])).digest('hex') : null;
-    const writes = counter(value?.usage?.cache_write_input_tokens ?? value?.usage?.input_tokens_details?.cache_write_tokens ?? 0);
+    const writes = evidence ? evidence.usageMetadata.writes ?? null :
+      counter(value?.usage?.cache_write_input_tokens ?? value?.usage?.input_tokens_details?.cache_write_tokens ?? 0);
     const image = operation === 'codex-image' ? value?.image : null;
     let imageModel = null, input = null, pixels = null, output = null;
     if (typeof image?.model === 'string' && /^gpt-image-2\.[56]-(sunburst|flare)$/.test(image.model) &&
@@ -112,16 +120,17 @@ export function beginUsage(dbPath, operation, provider, model, started = Date.no
       ({ model: imageModel, input, pixels, output } = image);
     }
     db.exec('BEGIN IMMEDIATE');
-    if (google) {
-      const metadata = google.usageMetadata;
-      output = metadata.pixels ?? null;
-      db.exec(`CREATE TABLE IF NOT EXISTS google_image_usage (
+    if (evidence) {
+      const metadata = evidence.usageMetadata;
+      if (isGoogleImage) output = metadata.pixels ?? null;
+      db.exec(`CREATE TABLE IF NOT EXISTS operation_counters (
         attempt TEXT PRIMARY KEY, candidates INTEGER, promptTokens INTEGER, thoughts INTEGER,
-        cacheRead INTEGER, conflict INTEGER NOT NULL
+        cacheRead INTEGER, outputTokens INTEGER, splitTotal INTEGER, conflict INTEGER NOT NULL
       ) STRICT`);
-      db.prepare('INSERT INTO google_image_usage VALUES (?,?,?,?,?,?)').run(attempt,
+      db.prepare('INSERT INTO operation_counters VALUES (?,?,?,?,?,?,?,?)').run(attempt,
         metadata.candidatesTokenCount ?? null, metadata.promptTokenCount ?? null,
-        metadata.thoughtsTokenCount ?? null, metadata.cachedContentTokenCount ?? null, Number(google.conflict));
+        metadata.thoughtsTokenCount ?? null, metadata.cachedContentTokenCount ?? null,
+        metadata.output_tokens ?? null, metadata.splitTotal ?? null, Number(evidence.conflict));
     }
     db.prepare('INSERT INTO direct_details VALUES (?,?,?,?,?,?)').run(attempt, writes, imageModel, input, pixels, output);
     db.prepare(`UPDATE direct_usage SET responseHash=?,status=?,input=?,output=?,cached=?,reasoning=?,total=?
