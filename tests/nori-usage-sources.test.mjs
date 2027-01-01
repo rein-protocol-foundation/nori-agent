@@ -2495,13 +2495,17 @@ for (const isolated of [false, true]) {
       await checkNative(await readRoots(t, roots, isolated), [11, 0, 0, 1, 0]);
     });
   }
-  test('a contradictory copy invalidates only its matching fallback step, isolated=' + isolated, async t => {
-    const roots = [checkpointFixture(t, [cumulative({ ...snapshot(11, 1), total_tokens: 13 })]),
-      checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative(snapshot(18, 5), new Date(Date.parse(time) + 1000).toISOString())])];
+  for (const withRecovery of [false, true]) test('a contradictory copy invalidates its step and next delta, isolated=' +
+    isolated + ', recovery copy=' + withRecovery, async t => {
+    const invalid = cumulative({ ...snapshot(11, 1), total_tokens: 13 });
+    const recovery = cumulative(snapshot(18, 5), new Date(Date.parse(time) + 1000).toISOString());
+    const next = cumulative(snapshot(26, 11), new Date(Date.parse(time) + 2000).toISOString());
+    const roots = [checkpointFixture(t, withRecovery ? [invalid, recovery] : [invalid]),
+      checkpointFixture(t, [cumulative(snapshot(11, 1)), recovery, next])];
     const config = await readRoots(t, roots, isolated);
     const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
     assert.equal(result.coverage.complete, false);
-    assert.deepEqual(result.rows.map(row => [row.in, row.out]), [[7, 4]]);
+    assert.deepEqual(result.rows.map(row => [row.in, row.out]), [[8, 6]]);
   });
 }
 
@@ -2578,6 +2582,64 @@ for (const isolated of [false, true]) for (const reverse of [false, true]) {
           cumulative(snapshot(22, 2, 1), second)]),
         checkpointFixture(t, [prefix, cumulative(snapshot(11, 1, valid ? 0 : 1), first)])];
       await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 1] : undefined);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const reverse of [false, true]) {
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'combined']) {
+    for (const valid of [false, true]) {
+      test('a broken joined checkpoint cannot be the next baseline, ' + mode + ', ' + key +
+        ', reverse=' + reverse + ', valid=' + valid, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const event = (i, fields) => [
+          { type: 'turn_context', timestamp: at(i - 3), payload: { turn_id: 'turn-' + i } },
+          cumulative({ ...snapshot(11 * i, i), ...fields }, at(i - 3)),
+        ];
+        const combined = key === 'combined', reasoning = key === 'reasoning_output_tokens';
+        const count = reasoning ? 2 : 12;
+        const prefix = event(1, combined ? { cached_input_tokens: valid ? 1 : 0, cache_write_input_tokens: 0 } :
+          { [key]: valid ? 1 : 0 });
+        const longer = [...event(1, {}), ...event(2, combined ? { cached_input_tokens: 6, cache_write_input_tokens: 6 } :
+          { [key]: count }), ...event(3, combined ? { cached_input_tokens: 7, cache_write_input_tokens: 6 } : { [key]: count + 1 })];
+        const roots = [checkpointFixture(t, prefix), checkpointFixture(t, longer)];
+        const period = mode === 'wide' ? { start: at(-2), end: bounds.end } : bounds;
+        const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+        const expected = reasoning ? [11, 0, 0, 1, 1] : key === 'cache_write_input_tokens' ? [10, 0, 1, 1, 0] : [10, 1, 0, 1, 0];
+        await checkNative(config, valid ? expected : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  for (const side of ['before', 'after', 'selected']) {
+    for (const [name, usage] of [['total', { ...snapshot(11, 1, 0), total_tokens: 13 }], ['reasoning', snapshot(11, 1, 2)]]) {
+      test('an independent neighboring call owns its broken step, ' + name + ', isolated=' + isolated +
+        ', ' + side + ', reverse=' + reverse, async t => {
+        const outside = new Date(side === 'after' ? Date.parse(bounds.end) : Date.parse(bounds.start) - 1000).toISOString();
+        const calls = [{ ...record('other', snapshot(11, 1, 0)), timestamp: outside }, record('current', snapshot(8, 2, 1))];
+        const roots = [checkpointFixture(t, calls), checkpointFixture(t, [cumulative(usage, side === 'selected' ? time : outside)])];
+        await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), side === 'selected' ? undefined : [8, 0, 0, 2, 1]);
+      });
+    }
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const reverse of [false, true]) {
+  for (const restore of [false, true]) {
+    test('a joined broken baseline affects one successor, ' + mode + ', reverse=' + reverse + ', restored=' + restore, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + (n - (restore ? 4 : 3)) * 1000).toISOString();
+      const step = (n, reason) => [
+        { type: 'turn_context', timestamp: at(n), payload: { turn_id: 't-' + n } },
+        cumulative(snapshot(11 * n, n, reason), at(n)),
+      ];
+      const roots = [checkpointFixture(t, step(1, 0)), checkpointFixture(t, [
+        ...step(1, undefined), ...step(2, 2), ...step(3, 3), ...(restore ? step(4, 4) : []),
+      ])];
+      const period = mode === 'wide' ? { start: at(1), end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period),
+        restore ? [11, 0, 0, 1, 1] : undefined);
     });
   }
 }

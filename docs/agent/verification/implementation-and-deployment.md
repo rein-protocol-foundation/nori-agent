@@ -184,7 +184,15 @@ of that endpoint. All 104 additions passed. A separate pre-existing
 limitation remains when a root pairs a selected call with a neighboring
 step and only another root contains that step's own call. The first root
 can still reject the selected call before the sources are joined.
-The wider suite passed 1,789 tests. Two opt-in integrations and a Linux UID test
+The thirtieth review found that an invalid joined increment could supply
+the next baseline, while an independent neighboring call's bad step could
+block a selected response. Forty of 72 initial cases failed. The reader
+checks the next delta and separates adjacent markers from selected markers.
+Two earlier tests allowed a successor of a disputed checkpoint. Both failed
+after correcting that expectation. The reader now distinguishes a broken
+baseline from a checkpoint restoring it, including across protected copies.
+All 88 affected cases passed, including 86 additions.
+The wider suite passed 1,875 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

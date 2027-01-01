@@ -954,7 +954,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (!item.p && !item.usage && validIdentity(item.turn) && validIdentity(item.threadId)) {
             // A broken transition has no billable row, but a different root
             // can hold the call or a conflicting copy of the same step.
-            rememberTurn(turnKeys, item, 'nori-usage:' + hash(checkpointIdentity(item)), 'invalidStep');
+            const recovery = item.previous === null && item.total;
+            const kind = recovery ? (selected ? 'recoveryStep' : 'adjacentRecoveryStep')
+              : (selected ? 'invalidStep' : 'invalidAdjacentStep');
+            rememberTurn(turnKeys, item, 'nori-usage:' + hash(checkpointIdentity(item)), kind);
           }
           const closes = item.predecessor && subsets.some(({ key }) =>
             item.previous?.[key] == null && item.total?.[key] != null);
@@ -1089,11 +1092,14 @@ function rememberTurn(keys, item, rid, kind = item.p ? 'call' : 'step') {
 function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
   const turns = new Map();
   for (const [key, kind, rid] of keys) {
-    if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set(), invalidStep: new Set() });
-    turns.get(key)[kind].add(rid);
+    if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set(), invalidStep: new Set(), invalidAdjacentStep: new Set() });
+    // A recovering checkpoint has no usable delta either. Its own end
+    // counts can serve as the next baseline, unlike a broken checkpoint.
+    const status = kind === 'recoveryStep' ? 'invalidStep' : kind === 'adjacentRecoveryStep' ? 'invalidAdjacentStep' : kind;
+    turns.get(key)[status].add(rid);
   }
-  for (const { call, step, prior, incomplete, invalidStep } of turns.values()) {
-    if ((!call.size || !step.size) && !incomplete.size && !invalidStep.size) continue;
+  for (const { call, step, prior, incomplete, invalidStep, invalidAdjacentStep } of turns.values()) {
+    if ((!call.size || !step.size) && !incomplete.size && !invalidStep.size && !invalidAdjacentStep.size) continue;
     const calls = [...call].filter(id => identities.has(id));
     const steps = [...step].filter(id => identities.has(id));
     // A cumulative total may check a complete response but cannot supply a
@@ -1106,7 +1112,10 @@ function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
     // A broken checkpoint prevents reconciliation with calls and their
     // fallback copies. Without a selected call it can invalidate only a
     // matching step. Keep independent deltas and their old ledger guards.
-    const disputedTurn = ambiguous || (invalidStep.size && calls.length);
+    // Neighboring calls may own their own bad step. A selected bad step
+    // must still block its turn even if a separate outside call exists.
+    const linkedFailure = invalidStep.size || (invalidAdjacentStep.size && calls.length === call.size);
+    const disputedTurn = ambiguous || (linkedFailure && calls.length);
     const disputedSteps = disputedTurn ? steps : steps.filter(id => invalidStep.has(id));
     if (disputedTurn || disputedSteps.length) {
       for (const id of [...calls, ...disputedSteps]) {
@@ -1369,8 +1378,9 @@ function boundaryComponents(field, spans, byTurn, free, target) {
 function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, evidenceFor, reject) {
   const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], subsetSteps: [], invalidTurns: new Set() };
   const selected = new Set(endpoints.map(([step]) => step));
-  const byStep = new Map(), byTurn = new Map();
+  const byStep = new Map(), byTurn = new Map(), brokenBaselines = new Set();
   for (const [turn, kind, id] of turnKeys) {
+    if (kind === 'invalidStep' || kind === 'invalidAdjacentStep') brokenBaselines.add(id);
     if (kind !== 'call' && kind !== 'step') continue;
     if (!byTurn.has(turn)) byTurn.set(turn, new Set());
     byTurn.get(turn).add(id);
@@ -1421,6 +1431,7 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
     prior.next = item;
   }
   for (const item of byStep.values()) {
+    if (item.prior && brokenBaselines.has('nori-usage:' + item.prior)) dispute(item);
     const prior = byStep.get(item.prior);
     if (!prior) continue;
     // The same endpoint closes one step and opens the next. A prefix
@@ -1453,6 +1464,21 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
       joined.subsetSteps.push(item.subsetStep);
       if (item.invalid) dispute(item);
     }
+    // Both cache counters spend the same input. A pair of joined
+    // endpoints can exceed that budget even if each column fits alone.
+    let cacheStart = chain[0].start, prompt = 0;
+    for (const item of chain) {
+      prompt += item.input;
+      const [, read, write] = item.end;
+      if (read == null || write == null) continue;
+      if (cacheStart[1] != null && cacheStart[2] != null &&
+          read - cacheStart[1] + (write - cacheStart[2]) > prompt) {
+        dispute(item);
+        if (item.next) dispute(item.next);
+      }
+      cacheStart = item.end;
+      prompt = 0;
+    }
     for (const { field, value, size, spans, byTurn, free } of constraints) {
       let begin = 0, capacity = 0;
       for (const [j, item] of chain.entries()) {
@@ -1464,8 +1490,12 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
         } else {
           const delta = value(item.end) - baseline;
           const inside = span.filter(part => selected.has(part.step));
-          if (!Number.isSafeInteger(capacity) || delta < 0 || delta > capacity || span.some(part => part.invalid)) {
+          const broken = !Number.isSafeInteger(capacity) || delta < 0 || delta > capacity;
+          if (broken || span.some(part => part.invalid)) {
             span.forEach(dispute);
+            // Match journalDeltas: the next checkpoint restores the
+            // baseline but cannot be charged against this broken endpoint.
+            if (broken && item.next) dispute(item.next);
           } else {
             if (capacity) {
               const interval = { amount: delta }, parts = new Map();
@@ -2065,7 +2095,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const turns = value.turnKeys === undefined ? [] : value.turnKeys;
     if (!Array.isArray(turns) || turns.length > MAX_ROWS || !turns.every(pair =>
       Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && /^[a-f0-9]{64}$/.test(pair[0]) &&
-      ['call', 'step', 'prior', 'incomplete', 'invalidStep'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
+      ['call', 'step', 'prior', 'incomplete', 'invalidStep', 'invalidAdjacentStep', 'recoveryStep', 'adjacentRecoveryStep'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
       throw new Error('Invalid turn inventory');
     }
     const pairs = value.checkpointKeys === undefined ? [] : value.checkpointKeys;

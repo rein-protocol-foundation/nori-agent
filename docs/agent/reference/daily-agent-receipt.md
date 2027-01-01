@@ -175,11 +175,13 @@ The optional `turnKeys` list links a hashed thread and turn to an opaque
 call or step ID when the two formats live in separate roots. To check either
 order of adjacent receipts it includes keys up to 25 hours on each side,
 covering a Los Angeles daylight-saving transition. These include possible
-pre-upgrade IDs. An `invalidStep` entry preserves only the opaque turn
-and checkpoint IDs when the exporter cannot validate a delta. It invalidates
-linked calls and their fallback copies across roots. Without a selected
-call, a conflicting copy invalidates only the matching step. Independent
-deltas after recovery remain visible. When copies reveal a contradiction
+pre-upgrade IDs. The `invalidStep` and `invalidAdjacentStep` markers preserve
+only opaque turn and checkpoint IDs. A broken step excludes linked calls,
+their fallback copies and the delta that would use the broken baseline.
+A separate neighboring call may own a neighboring step. The first valid
+checkpoint after a break restores the baseline without creating a charge.
+The `recoveryStep` and `adjacentRecoveryStep` markers distinguish this case
+so later independent deltas remain visible. When copies reveal a contradiction
 only after import, the reader checks the affected interval against linked
 calls on the selected day. A disputed endpoint cannot serve as the next
 step's baseline, even if the conflicting copy stops at that endpoint.
