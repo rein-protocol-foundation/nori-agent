@@ -483,26 +483,41 @@ async function collectImport(source, bounds, now, accept) {
 
 // Validate the union of old ledger columns and sparse counters. A lower bound
 // can disprove a total, but never supplies a missing counter for pricing.
-function incompatibleOperation(row) {
+function resolveOperation(row) {
   const disagree = (a, b) => a != null && b != null && a !== b;
   if (disagree(row.promptTokens, row.input) || disagree(row.cacheRead, row.cached) ||
       disagree(row.thoughts, row.reasoning) || disagree(row.outputTokens, row.output) ||
-      disagree(row.candidates, row.splitTotal)) return true;
+      disagree(row.candidates, row.splitTotal)) return false;
+
   const input = row.input ?? row.promptTokens;
-  const output = row.output ?? row.outputTokens;
+  const cached = row.cached ?? row.cacheRead;
   const thoughts = row.reasoning ?? row.thoughts;
   const candidates = row.candidates ?? row.splitTotal;
+  const output = row.output ?? row.outputTokens;
   const pixels = row.operation === 'gemini-image' ? row.imageOutput : null;
-  const minInput = (row.cached ?? row.cacheRead ?? 0) + (row.writes ?? 0);
+  const minInput = (cached ?? 0) + (row.writes ?? 0);
   const minOutput = (candidates ?? pixels ?? 0) + (thoughts ?? 0);
   if ((candidates != null && pixels > candidates) || (input != null && input < minInput) ||
-      (output != null && output < minOutput)) return true;
+      (output != null && output < minOutput)) return false;
+
   const exactOutput = candidates != null && thoughts != null ? minOutput : undefined;
-  if (disagree(output, exactOutput)) return true;
+  if (disagree(output, exactOutput)) return false;
   const knownOutput = output ?? exactOutput;
-  if (row.total == null) return false;
-  if (input != null && knownOutput != null) return input + knownOutput !== row.total;
-  return (input ?? minInput) + (knownOutput ?? minOutput) > row.total;
+  if (row.total != null && (input ?? minInput) + (knownOutput ?? minOutput) > row.total) return false;
+  if (input != null && knownOutput != null) {
+    const total = input + knownOutput;
+    if (!Number.isSafeInteger(total) || disagree(total, row.total)) return false;
+    Object.assign(row, { input, output: knownOutput, total, cached: cached ?? null, reasoning: thoughts ?? null });
+  }
+
+  // An image-only candidate establishes the split, not an output count.
+  // Keep that constraint even when the candidate size arrives separately.
+  if (row.imageOnly && row.operation === 'gemini-image') {
+    const size = candidates ?? (knownOutput != null && thoughts != null ? knownOutput - thoughts : null);
+    if (disagree(pixels, size)) return false;
+    row.imageOutput ??= size;
+  }
+  return true;
 }
 
 // Image and CLI evidence stays local, so it never passes through the native
@@ -516,7 +531,7 @@ function reconcileOperations(records, entry, conflict) {
     }
   }
   const fields = ['operation', 'provider', 'model', 'status', 'input', 'output', 'cached', 'writes',
-    'reasoning', 'total', 'candidates', 'promptTokens', 'thoughts', 'cacheRead', 'outputTokens', 'splitTotal',
+    'reasoning', 'total', 'candidates', 'promptTokens', 'thoughts', 'cacheRead', 'outputTokens', 'splitTotal', 'imageOnly',
     'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
   for (const row of records) {
     const key = row.responseHash ?? row.attempt;
@@ -538,7 +553,7 @@ function reconcileOperations(records, entry, conflict) {
     }
   }
   for (const row of groups.values()) {
-    if (!row.disputed && incompatibleOperation(row)) {
+    if (!row.disputed && !resolveOperation(row)) {
       row.disputed = true;
       conflict(entry);
     }
@@ -574,7 +589,7 @@ async function collectCmo(source, bounds, { accept, conflict, identities, gatewa
     const counters = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_counters'").get();
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
       ${details ? ',writes,imageModel,imageInput,imagePixels,imageOutput' : ''}
-      ${counters ? ',candidates,promptTokens,thoughts,cacheRead,outputTokens,splitTotal,conflict' : ''}
+      ${counters ? ',candidates,promptTokens,thoughts,cacheRead,outputTokens,splitTotal,imageOnly,conflict' : ''}
       FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''}
       ${counters ? 'LEFT JOIN operation_counters USING(attempt)' : ''}
       WHERE started >= ? AND started < ?

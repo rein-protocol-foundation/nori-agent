@@ -17,7 +17,10 @@ a text versus reasoning conflict. Seven additional cases failed before the fix.
 The third review found lost standalone modality and output counters and
 incomplete validation against legacy totals. Six cases reproduced these
 failures. The collector checks lower bounds without pricing from them.
-314 passed. Two opt-in native integrations and one Linux UID case skipped.
+The fourth review found a lost image-only constraint and a missing thought
+subtotal. Four order-sensitive tests failed before the collector started
+using the same reconciled evidence for validation and display.
+318 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin

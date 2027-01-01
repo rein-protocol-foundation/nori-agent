@@ -645,3 +645,35 @@ test('a sparse CLI observation neither fabricates zero cache writes nor hides an
   add({ output_tokens: 3 });
   await assertConflict(f);
 });
+
+function onlyImage(responseId) {
+  return { responseId, candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png' } }] } }] };
+}
+
+for (const reverse of [true, false]) {
+  test('an image-only response rules out mixed output even across POSTs, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    const events = [onlyImage('same'), imageEvidence('same', 90)];
+    await renderObserved(f, () => {
+      for (const event of reverse ? events.reverse() : events) googlePost(200, event)();
+    });
+    await assertConflict(f);
+  });
+
+  test('compatible sparse thoughts and modality evidence reach the receipt, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    const events = [{ responseId: 'same', usage: { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0 } },
+      { responseId: 'same', usageMetadata: { candidatesTokenCount: 90, thoughtsTokenCount: 10 } }, onlyImage('same')];
+    await renderObserved(f, () => {
+      for (const event of reverse ? events.reverse() : events) {
+        if (event.usage) beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, event);
+        else googlePost(200, event)();
+      }
+    });
+    const { totals } = await f.receipt();
+    assert.equal(totals.reasoningTokens, 10);
+    assert.equal(totals.totalTokens, 123);
+    assert.equal(totals.imageOutputTokens, 90);
+    assert.equal(totals.estimatedCostUsd, 0.0054505);
+  });
+}
