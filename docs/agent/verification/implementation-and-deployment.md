@@ -79,7 +79,13 @@ Eighteen of 32 initial cases failed. Four further failures covered interleaved
 turns, matching cache evidence and narrower imports. All 42 additions pass,
 including malformed metadata and valid controls. The updated interval checks
 again matched 10,000 small examples and passed the 10,000-step stress check.
-The wider suite passed 702 tests. Two opt-in integrations and a Linux UID test
+The fifteenth review found dropped bounds across midnight and incompatible
+interleaved checkpoints in different roots. The final two-step reproducer
+failed 18 of 34 cases before correction. Four more failures involved copies
+reporting different endpoints. All 41 additions pass, including malformed
+metadata, reverse ordering and valid controls. A separate baseline limitation
+remains when a truncated log contains only the final cumulative snapshot.
+The wider suite passed 743 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

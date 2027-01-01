@@ -1672,3 +1672,61 @@ test('malformed protected shared bounds and totals cannot authorize a write', as
     await checkNative(config);
   }
 });
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const [previous, total, valid] of [[undefined, 0, false], [1, 1, false], [1, 2, true]]) {
+      test('mixed turn across midnight, isolated=' + isolated + ', ' + key + ', prior=' + previous + ', total=' + total, async t => {
+        const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+        const prior = { ...record('before', { ...snapshot(11, 1), [key]: previous }), timestamp: before };
+        const first = checkpointFixture(t, [prior, cumulative(snapshot(11, 1), before),
+          record('after', snapshot(11, 1)), cumulative({ ...snapshot(22, 2), [key]: total })]);
+        codexJournal(first.codexRoots[0].root, 'prefix.jsonl', { events: [prior] });
+        const second = checkpointFixture(t, [record('after', { ...snapshot(11, 1), [key]: 1 })]);
+        const config = await readRoots(t, [first, second], isolated);
+        if (isolated) assert.ok(!readFileSync(config.imports[0].path, 'utf8').includes(before));
+        const expected = key === 'cached_input_tokens' ? [10, 1, 0, 1, 0] :
+          key === 'cache_write_input_tokens' ? [10, 0, 1, 1, 0] : [11, 0, 0, 1, 1];
+        await checkNative(config, valid ? expected : undefined);
+      });
+    }
+  }
+  for (const [first, last, valid] of [[1, 1, false], [0, 2, false], [1, 2, true], [undefined, 2, true]]) {
+    for (const reverse of [false, true]) {
+      test('interleaved copies compare cumulative endpoints, isolated=' + isolated + ', reverse=' + reverse +
+        ', first=' + first + ', last=' + last, async t => {
+        const sources = [[1, 2], [first, last]].map(([a, b]) => checkpointFixture(t,
+          sharedSpan([['a'], ['b', undefined, a], ['a'], ['b', undefined, b]])));
+        const config = await readRoots(t, reverse ? sources.reverse() : sources, isolated);
+        if (!valid) return checkNative(config);
+        const { fetchImpl } = nativeService();
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const [first, last, valid] of [[1, 0, false], [1, 4, false], [1, 3, true]]) {
+    test('interleaved sparse checkpoints bound later copies, isolated=' + isolated + ', first=' + first + ', last=' + last, async t => {
+      const sources = [[first, undefined], [undefined, last]].map(([a, b]) => checkpointFixture(t,
+        sharedSpan([['a'], ['b', undefined, a], ['a'], ['b', undefined, b]])));
+      const config = await readRoots(t, sources, isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+    });
+  }
+}
+
+test('protected physical intervals validate opaque step IDs and capacities before refresh', async t => {
+  const events = sharedSpan([['a'], ['b', undefined, 1], ['a'], ['b', undefined, 2]]);
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  for (const [index, invalid] of [[0, 'private'], [1, -1], [2, 'turn']]) {
+    const data = JSON.parse(body);
+    data.checkpointRanges[0][3][0][index] = invalid;
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});

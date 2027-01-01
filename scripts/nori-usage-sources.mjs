@@ -719,6 +719,28 @@ function reconcileTurns(turns, evidenceFor, exporting) {
   }
 }
 
+// A mixed turn can straddle midnight. Project its known outside contribution
+// onto the selected calls, after joining copies by response identity. Do not
+// export the other day's timestamp, counters or individual call details.
+function outsideBounds(calls, field) {
+  const outside = new Map();
+  for (const item of calls) {
+    if (item.rid) continue;
+    const { key, evidence } = checkpointCall(item);
+    if (!outside.has(key)) outside.set(key, {});
+    if (evidence.conflict || !mergeEvidence(outside.get(key), evidence)) return null;
+  }
+  let low = 0, high = 0, size = 0;
+  for (const evidence of outside.values()) {
+    if (resolveNative(evidence, {})) return null;
+    const [min, max] = subsetBounds(evidence, field, true);
+    low += min;
+    high += max;
+    size += field === 'reasoning' ? evidence.output : evidence.input;
+  }
+  return { low, high, size };
+}
+
 // A turn may report several checkpoints for several calls without saying
 // which call owns each increment. Compare their sums, never pair by index.
 // Preserve bounds through export so later copies cannot change a validated sum.
@@ -728,9 +750,9 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
     if (!links.has(span)) links.set(span, []);
     links.get(span).push([group, size]);
   }
-  function add(span, order, size, ids) {
+  function add(span, order, size, ids, outside) {
     if (!intervals.has(span)) intervals.set(span, []);
-    intervals.get(span).push({ order, size, ids });
+    intervals.get(span).push({ order, size, ids, outside });
   }
   for (const { calls, checkpoints } of turns.values()) {
     const active = checkpoints.filter(item => item.usage?.[capacity] && item.spans[field].amount != null);
@@ -743,8 +765,13 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
       }
       continue;
     }
-    if (!active.length || !calls.every(item => item.rid)) continue;
-    const ids = [...new Set(calls.map(item => item.rid))].sort();
+    if (!active.length) continue;
+    const ids = [...new Set(calls.map(item => item.rid).filter(Boolean))].sort();
+    if (!ids.length) continue;
+    const outside = outsideBounds(calls, field);
+    // Reconciliation marks malformed calls disputed. Do not abandon the
+    // remaining turns or lose the affected call IDs on this path.
+    if (!outside) continue;
     const all = new Map(checkpoints.filter(item => item.usage?.[capacity]).map(item => [item.checkpoint, item]));
     const bySpan = new Map();
     for (const item of active) {
@@ -753,12 +780,12 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
       bySpan.get(span).set(item.checkpoint, item);
     }
     const total = [...all.values()].reduce((n, item) => n + item.usage[capacity], 0);
-    const index = groups.push([ids, total]) - 1;
+    const index = groups.push([ids, total, outside.low, total - outside.size + outside.high]) - 1;
     const covered = new Set();
     let min = 0, max = total;
     for (const [span, steps] of bySpan) {
       const size = [...steps.values()].reduce((n, item) => n + item.usage[capacity], 0);
-      if (steps.size === all.size) add(span, steps.values().next().value.order, size, ids);
+      if (steps.size === all.size) add(span, steps.values().next().value.order, size, ids, outside);
       if ([...steps.keys()].some(key => covered.has(key))) continue;
       for (const key of steps.keys()) covered.add(key);
       link(span, index, size);
@@ -767,7 +794,8 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
         max -= Math.max(0, size - span.amount);
       }
     }
-    if (min || max < total) ranges.push([min, max, ids]);
+    if (min || max < total) ranges.push([Math.max(0, min - outside.high),
+      Math.min(total - outside.size, max - outside.low), ids]);
   }
   // When a turn straddles multiple shared intervals, separate bounds
   // alone lose the fact that its spare capacity can be used only once.
@@ -802,7 +830,14 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
     const size = parts.reduce((n, part) => n + part.size, 0);
     // Other days can absorb at most their own capacity. Their counters and
     // timestamps never leave the journal.
-    ranges.push([Math.max(0, span.amount - (span.capacity - size)), Math.min(size, span.amount), keys]);
+    let low = span.amount - (span.capacity - size), high = span.amount, selected = size;
+    for (const { outside } of parts) {
+      if (!outside) continue;
+      low -= outside.high;
+      high -= outside.low;
+      selected -= outside.size;
+    }
+    ranges.push([Math.max(0, low), Math.min(selected, high), keys]);
   }
 }
 
@@ -966,7 +1001,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         mixed.set(turn, { relevant: group.relevant, calls: group.calls.map(checkpointCall),
           checkpoints: group.checkpoints.map(({ checkpoint, spans, usage }) => ({ checkpoint, span: spans?.reasoning, usage })) });
       }
-      for (const subset of subsets) collectRanges(turns, subset, ranges[subset.field], ranges.shared);
+      for (const subset of subsets) {
+        collectRanges(turns, subset, ranges[subset.field], ranges.shared);
+        if (mixed.size) checkpointRanges(turns, subset, bounds, ranges.checkpoints);
+      }
       if (mixed.size) comparisons.push({ turns: mixed, entry });
     }
   } catch { issue(entry, 'Owned Codex root unavailable'); }
@@ -985,9 +1023,11 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 
 // Matching turns may be split between isolated roots. Link opposite
 // representations only. Distinct per-call IDs never join on a turn alone.
+function turnKey(item) {
+  return hash(JSON.stringify(['codex-turn', item.threadId, item.turn]));
+}
 function rememberTurn(keys, item, rid, kind = item.p ? 'call' : 'step') {
-  const key = hash(JSON.stringify(['codex-turn', item.threadId, item.turn]));
-  keys.push([key, kind, rid]);
+  keys.push([turnKey(item), kind, rid]);
 }
 
 function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
@@ -1203,6 +1243,68 @@ function checkShared([field, groups, constraints], evidenceFor, exporting) {
   return fitsSubsets(bounds, spans);
 }
 
+// Mixed turns can interleave. Comparing only their projected sums loses
+// the original checkpoint order. Keep the interval over physical increments
+// as well, using opaque transition and turn IDs. No neighboring counters,
+// timestamps or raw thread IDs enter the export.
+function checkpointRanges(turns, { field, capacity }, bounds, target) {
+  const intervals = new Map();
+  for (const { checkpoints } of turns.values()) for (const item of checkpoints) {
+    const span = item.spans?.[field], time = Date.parse(item.t);
+    if (span?.amount == null || !item.usage?.[capacity] || time < bounds.start || time >= bounds.end) continue;
+    if (!intervals.has(span)) intervals.set(span, []);
+    intervals.get(span).push(item);
+  }
+  for (const [span, items] of intervals) {
+    if (!items.some(item => turns.get(item.turn).calls.length)) continue;
+    const steps = items.sort((a, b) => a.order - b.order).map(item =>
+      [hash(checkpointIdentity(item)), item.usage[capacity], turnKey(item)]);
+    const size = steps.reduce((sum, step) => sum + step[1], 0);
+    target.push([field, Math.max(0, span.amount - (span.capacity - size)), Math.min(size, span.amount), steps]);
+  }
+}
+
+// Reuse the interval solver on physical steps. Counts from one copy can
+// bound a different copy even when neither reports the other's endpoint.
+// A disputed step invalidates the turns in its connected interval only.
+function checkCheckpoints(checkpoints, turnKeys, owners, identities, conflict) {
+  if (!checkpoints.length) return;
+  const affected = new Map();
+  for (const [turn, kind, key] of turnKeys) {
+    if (kind !== 'call' && kind !== 'step') continue;
+    const id = owners.get(key) ?? key;
+    if (!identities.has(id)) continue;
+    if (!affected.has(turn)) affected.set(turn, new Set());
+    affected.get(turn).add(id);
+  }
+  for (const { field } of subsets) {
+    const steps = new Map(), limits = [], disputed = new Set();
+    for (const [name, low, high, parts] of checkpoints) {
+      if (name !== field) continue;
+      const keys = [];
+      for (const [key, size, turn] of parts) {
+        if (!steps.has(key)) steps.set(key, { output: size, turn });
+        const prior = steps.get(key);
+        if (prior.output !== size || prior.turn !== turn) {
+          disputed.add(prior.turn);
+          disputed.add(turn);
+        }
+        keys.push(key);
+      }
+      limits.push([low, high, keys]);
+    }
+    // Each subset has already been converted to a capacity here. No
+    // individual call is assigned an inferred count by this check.
+    checkRanges(limits, new Map(), steps, key => steps.get(key), conflict);
+    for (const step of steps.values()) if (step.disputed) disputed.add(step.turn);
+    for (const turn of disputed) for (const id of affected.get(turn) ?? []) {
+      const identity = identities.get(id);
+      identity.disputed = true;
+      if (identity.entry) conflict(identity.entry);
+    }
+  }
+}
+
 // Express every interval as bounds on the difference between cumulative
 // reasoning before and after it. Copies share both endpoints of a step.
 // The resulting difference constraints are feasible iff there is no
@@ -1316,6 +1418,28 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     }
     for (const { field, property } of subsets) importRanges(value[property], ranges[field], exportedRows, current, field);
     sharedLimits(value.sharedLimits, exportedRows, current, ranges.shared);
+    if (value.checkpointRanges !== undefined) {
+      if (!Array.isArray(value.checkpointRanges) || value.checkpointRanges.length > MAX_ROWS * 3) throw Error();
+      let remaining = MAX_ROWS * 3;
+      const opaque = key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key);
+      const selectedTurns = new Set(turns.filter(([, kind, rid]) =>
+        (kind === 'call' || kind === 'step') && current.has(rid)).map(([turn]) => turn));
+      for (const [field, low, high, steps] of value.checkpointRanges) {
+        if (!subsets.some(s => s.field === field) || !Number.isSafeInteger(low) || !Number.isSafeInteger(high) ||
+            low < 0 || low > high || !Array.isArray(steps) || !steps.length || (remaining -= steps.length) < 0) throw Error();
+        let outside = 0, inside = 0;
+        const kept = [];
+        for (const [key, size, turn] of steps) {
+          if (!opaque(key) || !opaque(turn) || !Number.isSafeInteger(size) || size <= 0) throw Error();
+          if (selectedTurns.has(turn)) {
+            kept.push([key, size, turn]);
+            inside = whole(inside + size);
+          } else outside = whole(outside + size);
+        }
+        if (high > inside + outside) throw Error();
+        if (kept.length) ranges.checkpoints.push([field, Math.max(0, low - outside), Math.min(high, inside), kept]);
+      }
+    }
     const totals = new Map();
     if (value.explicitTotals !== undefined) {
       if (!Array.isArray(value.explicitTotals) || value.explicitTotals.length > MAX_ROWS) throw Error();
@@ -1677,7 +1801,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
-  const ranges = { reasoning: [], cached: [], writes: [], shared: [] };
+  const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
@@ -1689,6 +1813,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const rid = owners.get(key) ?? key;
     return cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
   };
+  checkCheckpoints(ranges.checkpoints, turnKeys, owners, identities, conflict);
   for (const { field } of subsets) checkRanges(ranges[field], owners, identities, evidenceFor, conflict, field, !!exportMetadata);
   for (const limit of ranges.shared) {
     if (checkShared(limit, evidenceFor, !!exportMetadata)) continue;
@@ -1802,6 +1927,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
       groups.map(([keys, ...counts]) => [keys.map(key => owners.get(key) ?? key), ...counts]), spans])
       .filter(([, groups]) => groups.every(([keys]) => keys.every(key => ids.has(key))));
     if (limits.length) exportMetadata.sharedLimits = limits;
+    if (ranges.checkpoints.reduce((n, range) => n + range[3].length, 0) > MAX_ROWS * 3) throw Error();
+    if (ranges.checkpoints.length) exportMetadata.checkpointRanges = ranges.checkpoints;
     if (explicitTotals.length) exportMetadata.explicitTotals = explicitTotals;
     if (checkpointKeys.length) exportMetadata.checkpointKeys = checkpointKeys;
     if (turnKeys.length) exportMetadata.turnKeys = turnKeys;

@@ -184,7 +184,11 @@ preserve the total or the equivalent constraint when both prompt conventions
 are known. The optional `reasoningRanges`, `cacheReadRanges` and
 `cacheWriteRanges` lists hold bounds with the opaque IDs they constrain.
 When turns share several intervals, `sharedLimits` keeps their joint bounds
-using local indices and capacities. The reader rechecks the bounds after
+using local indices and capacities. Optional `checkpointRanges` preserve
+the order of the selected increments with opaque step and turn IDs so
+interleaved copies must also agree on intermediate checkpoints. For a turn
+crossing midnight, count outside calls once when calculating how much of
+the total can belong to the selected day. The reader rechecks the bounds after
 joining sources, including when a receipt covers only part of an export.
 An unallocated cache total cannot be charged to the final step. These
 checks stay inside the protected reader and exporter.
