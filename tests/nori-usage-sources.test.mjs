@@ -1866,12 +1866,14 @@ test('protected boundary and allocation metadata contain no raw neighboring reco
   const exported = JSON.parse(body);
   assert.equal(exported.rows.length, 1);
   assert.equal(exported.rows[0].cache_read, 1);
-  assert.match(exported.adjacent[0][2], /^[a-f0-9]{64}$/);
+  assert.equal(exported.adjacent.length, 1);
+  assert.match(exported.adjacent[0][0], /^nori-usage:[a-f0-9]{64}$/);
+  assert.deepEqual(exported.adjacent[0].slice(1), ['cached', 4]);
   for (const change of [
     data => { data.allocations[0][0][0] = 'invalid'; },
-    data => { data.adjacent[0][2] = 4; },
+    data => { data.adjacent[0][2] = -1; },
     data => { data.boundaries[0][1] = -1; },
-    data => { data.adjacent.push([data.adjacent[0][0], 'cached', '0'.repeat(64)]); },
+    data => { data.adjacent.push([data.adjacent[0][0], 'cached', 3]); },
   ]) {
     const data = JSON.parse(body);
     change(data);
@@ -1890,6 +1892,57 @@ for (const isolated of [false, true]) {
       if (prefix !== 'a') return checkNative(config);
       const { fetchImpl } = nativeService();
       assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const [field, values, total, valid] of [
+    ['reasoning_output_tokens', [2, undefined], 1, false],
+    ['reasoning_output_tokens', [2, undefined], 2, true],
+    ['reasoning_output_tokens', [2, undefined], 3, true],
+    ['reasoning_output_tokens', [2, undefined], 4, false],
+    ['cached_input_tokens', [4, undefined, 0], 1, false],
+    ['cached_input_tokens', [4, undefined, 0], 4, true],
+    ['cache_write_input_tokens', [4, undefined, 0], 1, false],
+    ['cache_write_input_tokens', [4, undefined, 0], 4, true],
+  ]) {
+    test('explicit neighboring subset bounds with unknown contributions, ' + mode + ', ' + field + ', total=' + total, async t => {
+      const events = sharedSpan(values.map((_, i) => ['part-' + i]));
+      for (const [i, event] of events.entries()) {
+        const n = Math.floor(i / 3);
+        event.timestamp = new Date(Date.parse(bounds.start) + (n - values.length + 1) * 1000).toISOString();
+        if (event.type === 'token_usage_record') event.payload.usage = { ...snapshot(11, n ? 1 : 3), [field]: values[n] };
+        if (event.type === 'event_msg') event.payload.info.total_token_usage = snapshot(11 * (n + 1), n + 3);
+      }
+      events.at(-1).payload.info.total_token_usage[field] = total;
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots, mode !== 'direct', period), valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+  for (const split of [false, true]) {
+    test('prior turn outside the closed interval is irrelevant, ' + mode + ', split=' + split, async t => {
+      const events = sharedSpan([['x', 0, 0], ['a', 1], ['a', 1], ['a', 1, 3]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 3) * 1000).toISOString();
+      const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      const config = await readRoots(t, roots.map(events => checkpointFixture(t, events)), mode !== 'direct', period);
+      await checkNative(config, [11, 0, 0, 1, 1]);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const total of [1, 2]) {
+    test('unknown neighboring turn can use only its own output, ' + mode + ', total=' + total, async t => {
+      const events = sharedSpan([['a', 0], ['b'], ['c', 0, total]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots, mode !== 'direct', period), total === 1 ? [11, 0, 0, 1, 0] : undefined);
     });
   }
 }

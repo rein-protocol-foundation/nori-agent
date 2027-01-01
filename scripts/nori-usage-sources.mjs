@@ -942,7 +942,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
-      const observations = [], neighboringCalls = new Map();
+      const observations = [];
       for (const { calls, checkpoints } of turns.values()) {
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
@@ -951,8 +951,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           const ms = Date.parse(item.t);
           const adjacent = ms < bounds.start || ms >= bounds.end;
           if (adjacent) {
-            // Adjacent rows only contribute opaque keys for identity and
-            // subset comparisons. Never import their usage or timestamps.
+            // Only an opaque ID and explicitly reported subset constraints
+            // can cross the boundary. No neighboring row enters the receipt.
             if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000 ||
                 !validIdentity(item.turn) || !validIdentity(item.threadId)) continue;
             let rid;
@@ -961,10 +961,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               if (id != null && !validIdentity(id)) continue;
               rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
                 : responseIdentity(map[item.provider] ?? item.provider, id);
-              const idKey = 'nori-usage:' + rid;
-              const evidence = checkpointCall(item).evidence;
-              if (!neighboringCalls.has(idKey)) neighboringCalls.set(idKey, {});
-              if (!mergeEvidence(neighboringCalls.get(idKey), evidence)) rememberAdjacent(ranges, idKey, evidence);
+              rememberAdjacent(ranges, 'nori-usage:' + rid, checkpointCall(item).evidence);
             } else if (item.usage && Object.values(item.usage).some(Boolean)) {
               rid = hash(checkpointIdentity(item));
               for (const alias of checkpointAliases(item)) rememberTurn(turnKeys, item, alias, 'prior');
@@ -990,7 +987,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
-      adjacentWitnesses(ranges, neighboringCalls);
       const mixed = new Map();
       for (const [turn, group] of turns) {
         if (!group.calls.length || !group.checkpoints.length) continue;
@@ -1262,35 +1258,12 @@ function checkShared([field, groups, constraints], evidenceFor, exporting) {
   return fitsSubsets(bounds, spans);
 }
 
-// Keep only equality witnesses for explicitly reported neighboring subsets.
-// An adjacent call never becomes a row, a price or a receipt dimension.
-function subsetWitness(id, field, count) {
-  return hash(JSON.stringify([id, field, count]));
-}
-
+// The protected reader needs an actual lower bound even if another call
+// is missing a subset. Keep only these three optional constraints, keyed
+// by opaque response ID. Never project an adjacent call into a usage row.
 function rememberAdjacent(ranges, id, evidence) {
   for (const { field } of subsets) {
-    if (evidence[field] != null) ranges.adjacent.push([id, field, subsetWitness(id, field, evidence[field])]);
-  }
-}
-
-function adjacentKey(ids) {
-  return 'nori-usage:' + hash(JSON.stringify(['adjacent', [...ids].sort()]));
-}
-
-function adjacentWitnesses(ranges, records, individual = true) {
-  if (individual) for (const [id, evidence] of records) rememberAdjacent(ranges, id, evidence);
-  // An aggregate can verify several excluded calls without transferring
-  // their individual counters. It is usable only for that exact ID set.
-  for (const { field } of subsets) {
-    const ids = [];
-    let total = 0;
-    for (const [id, evidence] of records) {
-      if (evidence[field] == null) continue;
-      ids.push(id);
-      total = whole(total + evidence[field]);
-    }
-    if (ids.length > 1) rememberAdjacent(ranges, adjacentKey(ids), { [field]: total });
+    if (evidence[field] != null) ranges.adjacent.push([id, field, evidence[field]]);
   }
 }
 
@@ -1324,7 +1297,7 @@ function boundaryRanges(turns, { field, capacity }, bounds, target) {
     // A wider export can be narrowed by the reader at any turn boundary.
     if (![...parts.values()].some(p => p.selected) || (parts.size === 1 && ![...parts.values()].some(p => p.outside))) continue;
     if ([...parts].every(([turn, part]) => totals.get(turn) === part.size)) {
-      target.push([field, span.amount, [...parts.keys()]]);
+      target.push([field, span.amount, [...parts].map(([key, part]) => [key, Math.min(part.size, span.amount)])]);
     }
   }
 }
@@ -1362,44 +1335,46 @@ function checkAllocations(allocations, reject) {
 
 function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reject, exporting) {
   if (!ranges.boundaries.length || !ranges.adjacent.length) return;
-  const turns = new Map(), witnesses = new Map();
+  const turns = new Map(), counts = new Map();
   for (const [turn, kind, key] of turnKeys) {
     if (kind !== 'call' && kind !== 'step') continue;
     if (!turns.has(turn)) turns.set(turn, { call: new Set(), step: new Set() });
     turns.get(turn)[kind].add(owners.get(key) ?? key);
   }
-  for (const [id, field, witness] of ranges.adjacent) {
+  for (const [id, field, count] of ranges.adjacent) {
     const key = id + field;
-    if (!witnesses.has(key)) witnesses.set(key, witness);
-    else if (witnesses.get(key) !== witness) witnesses.set(key, null);
+    if (!counts.has(key)) counts.set(key, count);
+    else if (counts.get(key) !== count) counts.set(key, null);
   }
-  for (const [field, amount, keys] of ranges.boundaries) {
+  for (const [field, amount, limits] of ranges.boundaries) {
+    // Only the participating turns can absorb this allowance. Respect each
+    // turn's own ceiling even when several calls omit the same subset.
     const selected = new Set(), outside = new Set();
-    for (const turn of keys) {
+    let min = 0, max = 0, invalid = false;
+    for (const [turn, ceiling] of limits) {
       const group = turns.get(turn);
-      if (!group) continue;
+      if (!group) { max += ceiling; continue; }
+      let turnMin = 0, turnMax = 0;
       for (const id of group.call.size ? group.call : group.step) {
-        if (identities.has(id)) selected.add(id);
-        else outside.add(id);
+        if (selected.has(id) || outside.has(id)) { invalid = true; continue; }
+        if (identities.has(id)) {
+          selected.add(id);
+          const [low, high] = subsetBounds(evidenceFor(id) ?? {}, field, exporting);
+          turnMin += low;
+          turnMax += high;
+        } else {
+          outside.add(id);
+          const count = counts.get(id + field);
+          if (count === null) invalid = true;
+          turnMin += count ?? 0;
+          turnMax += count ?? ceiling;
+        }
       }
+      if (turnMin > ceiling) invalid = true;
+      min += turnMin;
+      max += Math.min(ceiling, turnMax);
     }
-    if (!outside.size || !selected.size) continue;
-    const explicit = [...outside].filter(id => witnesses.has(id + field));
-    if (!explicit.length) continue;
-    let residual = amount, known = explicit.length === outside.size;
-    for (const id of selected) {
-      const [low, high] = subsetBounds(evidenceFor(id) ?? {}, field, exporting);
-      if (low !== high) known = false;
-      residual -= low;
-    }
-    // Compare with the unique remaining contribution. A mismatched or
-    // unavailable aggregate cannot confirm an otherwise exact allocation.
-    const nonzero = explicit.filter(id => witnesses.get(id + field) !== subsetWitness(id, field, 0));
-    const target = nonzero.length === 1 ? nonzero[0] : adjacentKey(explicit);
-    const invalid = explicit.some(id => witnesses.get(id + field) === null) ||
-      residual < nonzero.length || (known && (nonzero.length === 0 ? residual !== 0 :
-        witnesses.get(target + field) !== subsetWitness(target, field, residual)));
-    if (invalid) for (const id of selected) reject(id);
+    if (outside.size && (invalid || amount < min || amount > max)) for (const id of selected) reject(id);
   }
 }
 
@@ -1644,15 +1619,10 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       exportedRows.set(candidate.rid, candidate);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
     }
-    const excluded = new Map();
     for (const [turn, kind, rid] of turns) {
-      if (kind !== 'call' || current.has(rid) || !exportedRows.has(rid)) continue;
-      if (!excluded.has(turn)) excluded.set(turn, new Map());
-      excluded.get(turn).set(rid, counterEvidence(exportedRows.get(rid)));
-    }
-    for (const records of excluded.values()) adjacentWitnesses(ranges, records);
-    if (excluded.size > 1) adjacentWitnesses(ranges, new Map([...excluded.values()].flatMap(records => [...records])), false);
-    for (const [turn, kind, rid] of turns) {
+      if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
+        rememberAdjacent(ranges, rid, counterEvidence(exportedRows.get(rid)));
+      }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
       turnKeys.push([turn, missing ? 'incomplete' : kind, rid]);
@@ -1679,14 +1649,17 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       const kept = ids.filter(id => current.has(id));
       if (kept.length) ranges.allocations.push([steps, kept]);
     }
-    for (const [id, field, witness] of value.adjacent ?? []) {
-      if (!isUsageKey(id) || !subsets.some(s => s.field === field) || !opaque(witness)) throw Error();
-      ranges.adjacent.push([id, field, witness]);
+    const outsideCalls = new Set(turns.filter(([, kind, rid]) => kind === 'call' && !current.has(rid)).map(([, , rid]) => rid));
+    for (const [id, field, count] of value.adjacent ?? []) {
+      if (!outsideCalls.has(id) || !subsets.some(s => s.field === field) || !Number.isSafeInteger(count) || count < 0) throw Error();
+      ranges.adjacent.push([id, field, count]);
     }
-    for (const [field, amount, keys] of value.boundaries ?? []) {
+    for (const [field, amount, limits] of value.boundaries ?? []) {
       if (!subsets.some(s => s.field === field) || !Number.isSafeInteger(amount) || amount < 0 ||
-          !Array.isArray(keys) || !keys.length || (budget -= keys.length) < 0 || !keys.every(opaque)) throw Error();
-      ranges.boundaries.push([field, amount, keys]);
+          !Array.isArray(limits) || !limits.length || (budget -= limits.length) < 0 ||
+          !limits.every(pair => Array.isArray(pair) && pair.length === 2 && opaque(pair[0]) &&
+            Number.isSafeInteger(pair[1]) && pair[1] >= 0 && pair[1] <= amount)) throw Error();
+      ranges.boundaries.push([field, amount, limits]);
     }
     if (value.checkpointRanges !== undefined) {
       if (!Array.isArray(value.checkpointRanges) || value.checkpointRanges.length > MAX_ROWS * 3) throw Error();

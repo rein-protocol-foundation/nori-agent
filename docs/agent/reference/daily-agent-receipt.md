@@ -175,7 +175,7 @@ The optional `turnKeys` list links a hashed thread and turn to an opaque
 call or step ID when the two formats live in separate roots. To check either
 order of adjacent receipts it includes keys up to 25 hours on each side,
 covering a Los Angeles daylight-saving transition. These include possible
-pre-upgrade IDs. Neighboring counts and timestamps stay out of the export.
+pre-upgrade IDs. Neighboring calls never become rows in the selected day.
 An omitted reasoning field remains unknown across the protected boundary.
 The optional `inclusiveInputs` list identifies Codex rows whose original
 prompt count included cache reads and writes. Omitted cache subsets stay
@@ -193,11 +193,13 @@ from earlier turns also reduce the allowance for the selected day.
 Optional `allocations` tie each set of increments to its response IDs. A
 longer copy may add responses and increments together. Conflicting assignments
 block refresh. For a closed interval spanning a receipt boundary, `boundaries`
-preserves the combined subset limit and hashed turn IDs. The `adjacent` list
-contains equality checks bound to opaque IDs, without neighboring row counts,
-timestamps or text. The reader can compare a known remainder with the
-corresponding excluded calls. It never prices from a digest. If the exact
-allocation requires an aggregate that cannot be verified, refresh stops.
+preserves the combined subset limit and each participating turn's ceiling.
+The protected `adjacent` list binds explicitly reported cache reads, cache
+writes and reasoning to opaque call IDs in the same bounded window. These
+numbers constrain the interval only. They are never priced, posted to Magpie
+or shown as separate calls. The list omits neighboring input and output
+totals, model, timestamp, raw identifiers and text. Missing subsets leave
+room only within the corresponding turn. Unrelated calls have no effect.
 The reader rechecks the bounds after joining sources, including when a
 receipt covers only part of an export.
 An unallocated cache total cannot be charged to the final step. These
