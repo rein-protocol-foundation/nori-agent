@@ -22,7 +22,11 @@ with previously reported IDs. The third review found that separate turns could
 reuse the same reasoning allowance. Four of the first seven new cases failed
 before correction. All nine now pass, including two interleaved cases. Joint
 validation agreed with exhaustive enumeration on 14,826 small allocations.
-The wider suite passed 471 tests. Two opt-in integrations and a Linux UID test
+The fourth review found that a shorter journal could hide a closed interval
+and that checkpoints missed counters supplied by other sources. Eight of the
+first twelve new tests failed before correction. All sixteen now pass, including
+both file orders, profile rows, protected imports and CMO evidence.
+The wider suite passed 487 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

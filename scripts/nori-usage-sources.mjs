@@ -455,24 +455,39 @@ function codexIdentity(item, usage) {
   return JSON.stringify(['codex', item.threadId, item.turn, item.t, usage]);
 }
 
+// Retain only counts and opaque keys while waiting for other sources. A
+// historical call can constrain a span without joining this day's identities.
+function checkpointCall(item) {
+  const id = item.p.response_id, raw = item.p.usage ?? {};
+  if ((id != null && !validIdentity(id)) || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { rid: item.rid, evidence: { conflict: true } };
+  }
+  const key = item.rid ?? (id == null ? hash(codexIdentity(item, raw)) : responseIdentity(item.provider, id));
+  return { rid: item.rid, key, evidence: counterEvidence(nativeCounters(raw, true)) };
+}
+
 // Reconcile per-call fragments before comparing them with a turn aggregate.
 // Copied journals can repeat both the responses and the checkpoints.
-function checkpointBounds(records, checkpoints) {
+function checkpointBounds(records, checkpoints, evidenceFor) {
   const calls = new Map(), deltas = new Map();
-  for (const item of records) {
-    const id = item.p.response_id;
-    if (id != null && !validIdentity(id)) return false;
-    const raw = item.p.usage ?? {};
-    if (typeof raw !== 'object' || Array.isArray(raw)) return false;
-    const key = id == null ? hash(codexIdentity(item, raw)) : responseIdentity(item.provider, id);
+  for (const { rid, key, evidence } of records) {
     const call = calls.get(key) ?? {};
-    const evidence = counterEvidence(nativeCounters(raw, true));
     if (evidence.conflict || !mergeEvidence(call, evidence)) return false;
+    const joined = evidenceFor(rid);
+    if (joined && (joined.conflict || !mergeEvidence(call, joined))) return false;
     calls.set(key, call);
   }
   for (const item of checkpoints) {
     if (!item.usage) return false;
-    deltas.set(item.checkpoint, item);
+    // A prefix copy may end before the next explicit reasoning count.
+    // Prefer the closed interval and keep a single copy of each transition.
+    const prior = deltas.get(item.checkpoint);
+    if (!prior || (prior.span.reasoning == null && item.span.reasoning != null)) deltas.set(item.checkpoint, item);
+  }
+  for (const call of calls.values()) {
+    const row = {};
+    if (resolveNative(call, row)) return false;
+    call.input = row.in + row.cache_read + row.cache_write;
   }
   const fields = ['input', 'output', 'cached', 'writes'];
   for (const [i, field] of fields.entries()) {
@@ -580,11 +595,11 @@ function fitsReasoning(groups, intervals) {
   return saturate(supplies);
 }
 
-function reconcileTurns(turns) {
+function reconcileTurns(turns, evidenceFor) {
   const owners = new Map();
   for (const group of turns.values()) {
     if (!group.calls.length || !group.checkpoints.length) continue;
-    group.bounds = checkpointBounds(group.calls, group.checkpoints);
+    group.bounds = checkpointBounds(group.calls, group.checkpoints, evidenceFor);
     if (!group.bounds) { group.disputed = true; continue; }
     for (const [span, output] of group.bounds.spans) {
       if (span.reasoning == null || !output) continue;
@@ -610,7 +625,7 @@ function reconcileTurns(turns) {
   }
 }
 
-async function collectCodex(source, config, bounds, accept) {
+async function collectCodex(source, config, bounds, accept, comparisons) {
   const entry = sourceEntry(source, 'codex-owned');
   // These two private homes are isolated by Unix account. Shared homes must
   // explicitly opt in and can restrict ownership to a canonical project tree.
@@ -715,14 +730,9 @@ async function collectCodex(source, config, bounds, accept) {
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
-      reconcileTurns(turns);
       const observations = [];
-      for (const { calls, checkpoints, relevant, disputed } of turns.values()) {
+      for (const { calls, checkpoints, relevant } of turns.values()) {
         if (!relevant) continue;
-        if (disputed) {
-          issue(entry, 'Modern and cumulative Codex evidence do not reconcile'); entry.invalid++;
-          continue;
-        }
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
       const legacyIds = new Map();
@@ -745,9 +755,17 @@ async function collectCodex(source, config, bounds, accept) {
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity });
+          item.rid = row.rid;
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
+      const mixed = new Map();
+      for (const [turn, group] of turns) {
+        if (!group.calls.length || !group.checkpoints.length) continue;
+        mixed.set(turn, { relevant: group.relevant, calls: group.calls.map(checkpointCall),
+          checkpoints: group.checkpoints.map(({ checkpoint, span, usage }) => ({ checkpoint, span, usage })) });
+      }
+      if (mixed.size) comparisons.push({ turns: mixed, entry });
     }
   } catch { issue(entry, 'Owned Codex root unavailable'); }
   return entry;
@@ -1110,8 +1128,26 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
-  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept));
+  const comparisons = [];
+  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
+  // Check the very same evidence that will be priced. Profile rows, other
+  // journals and protected imports may all complete a sparse response.
+  const evidenceFor = rid => cmo?.byRid.get(rid) ?? identities.get(rid)?.evidence;
+  for (const { turns, entry } of comparisons) {
+    reconcileTurns(turns, evidenceFor);
+    for (const { relevant, disputed, calls } of turns.values()) {
+      if (!relevant || !disputed) continue;
+      issue(entry, 'Modern and cumulative Codex evidence do not reconcile');
+      entry.invalid++;
+      for (const { rid } of calls) {
+        const identity = identities.get(rid);
+        if (identity) identity.disputed = true;
+        const operation = cmo?.byRid.get(rid);
+        if (operation) operation.conflict = true;
+      }
+    }
+  }
   const partialRequests = [], operations = [], dispatches = new Map();
   if (cmo) sources.push(collectCmo(cmo, interval, { accept, conflict, identities, gatewayIds, partialRequests, operations, dispatches, receiptImages }));
   // Perform this check after every source has contributed and before any

@@ -935,3 +935,60 @@ for (const [first, valid] of [[1, true], [0, false]]) {
     assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
   });
 }
+
+for (const copy of ['a.jsonl', 'z.jsonl']) {
+  for (const valid of [false, true]) {
+    test('a prefix copy cannot truncate shared reasoning, copy=' + copy + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a', 0], ['b', valid ? 1 : 0, 1]]);
+      const config = checkpointFixture(t, events);
+      codexJournal(config.codexRoots[0].root, copy, { events: events.slice(0, 3) });
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+    });
+  }
+}
+
+for (const [label, acp, total, valid] of [
+  ['output mismatch', { input_tokens: 11 }, snapshot(11, 0, 0), false],
+  ['output supplied', { input_tokens: 11 }, snapshot(11, 1, 0), true],
+  ['reasoning mismatch', snapshot(11, 1), snapshot(11, 1, 1), false],
+  ['reasoning supplied', snapshot(11, 1), snapshot(11, 1, 0), true],
+  ['prompt mismatch', { output_tokens: 1 }, snapshot(0, 1, 0), false],
+  ['prompt supplied', { output_tokens: 1 }, snapshot(11, 1, 0), true],
+  ['cache mismatch', snapshot(11, 1), snapshot(11, 1, 0), false],
+  ['cache supplied', snapshot(11, 1), { ...snapshot(11, 1, 0), cached_input_tokens: 4 }, true],
+]) {
+  test('validate the joined OpenClaw and ACP response against checkpoints: ' + label, async t => {
+    const cacheRead = label.startsWith('cache') ? 4 : 0;
+    const config = nativeFixture(t, false, [{ input: 11 - cacheRead, cacheRead, output: 1, reasoning: 0 }]);
+    const root = fixture(t);
+    config.codexRoots = [{ id: 'acp', root, providerAliases: { 'pilot-openai': 'openai' } }];
+    codexJournal(root, 'acp.jsonl', { model: 'gpt-6.2-sol', events: [record('same', acp), cumulative(total)] });
+    await checkNative(config, valid ? [11 - cacheRead, cacheRead, 0, 1, 0] : undefined);
+  });
+}
+
+for (const source of ['protected import', 'CMO']) {
+  for (const valid of [false, true]) {
+    test(source + ' contributes before cumulative reconciliation, valid=' + valid, async t => {
+      const root = realpathSync(fixture(t)), model = 'gpt-6.2-sol';
+      const config = { codexRoots: [{ id: 'acp', root, providerAliases: { 'pilot-openai': 'openai' } }] };
+      codexJournal(root, 'acp.jsonl', { model, events: [record('same', { input_tokens: 11 }),
+        cumulative(snapshot(11, valid ? 1 : 0, 0))] });
+      if (source === 'protected import') {
+        const owner = nativeFixture(t, false, [{ input: 11, output: 1, reasoning: 0 }]);
+        const data = await exportNoriUsage({ config: { ...owner, sourceId: 'owner' }, bounds, now });
+        const path = join(root, 'owner.json');
+        writeFileSync(path, JSON.stringify(data), { mode: 0o600 });
+        config.imports = [{ id: 'owner', path, expectedUid: process.getuid(), maxAgeHours: 1 }];
+      } else {
+        const db = join(root, 'editorial.sqlite');
+        config.cmoUsage = { path: db + '.usage.sqlite', expectedUid: process.getuid() };
+        beginUsage(db, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, {
+          id: 'same', usage: { ...snapshot(11, 1, 0), cached_input_tokens: 0 } });
+      }
+      await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
