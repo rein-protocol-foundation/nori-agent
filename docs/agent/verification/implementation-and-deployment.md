@@ -20,7 +20,10 @@ failures. The collector checks lower bounds without pricing from them.
 The fourth review found a lost image-only constraint and a missing thought
 subtotal. Four order-sensitive tests failed before the collector started
 using the same reconciled evidence for validation and display.
-318 passed. Two opt-in native integrations and one Linux UID case skipped.
+Review five reproduced six failures around sparse and complete imported
+conflicts and premature defaults. Matching gateway, CLI and imported image
+cases also check the price split and independent tool count.
+327 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin

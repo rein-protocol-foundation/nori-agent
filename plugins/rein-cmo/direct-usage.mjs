@@ -126,12 +126,12 @@ export function beginUsage(dbPath, operation, provider, model, started = Date.no
       if (isGoogleImage) output = metadata.pixels ?? null;
       db.exec(`CREATE TABLE IF NOT EXISTS operation_counters (
         attempt TEXT PRIMARY KEY, candidates INTEGER, promptTokens INTEGER, thoughts INTEGER,
-        cacheRead INTEGER, outputTokens INTEGER, splitTotal INTEGER, imageOnly INTEGER, conflict INTEGER NOT NULL
+        cacheRead INTEGER, outputTokens INTEGER, totalTokens INTEGER, splitTotal INTEGER, imageOnly INTEGER, conflict INTEGER NOT NULL
       ) STRICT`);
-      db.prepare('INSERT INTO operation_counters VALUES (?,?,?,?,?,?,?,?,?)').run(attempt,
+      db.prepare('INSERT INTO operation_counters VALUES (?,?,?,?,?,?,?,?,?,?)').run(attempt,
         metadata.candidatesTokenCount ?? null, metadata.promptTokenCount ?? null,
         metadata.thoughtsTokenCount ?? null, metadata.cachedContentTokenCount ?? null,
-        metadata.output_tokens ?? null, metadata.splitTotal ?? null, metadata.imageOnly ?? null, Number(evidence.conflict));
+        metadata.output_tokens ?? null, metadata.totalTokenCount ?? null, metadata.splitTotal ?? null, metadata.imageOnly ?? null, Number(evidence.conflict));
     }
     db.prepare('INSERT INTO direct_details VALUES (?,?,?,?,?,?)').run(attempt, writes, imageModel, input, pixels, output);
     db.prepare(`UPDATE direct_usage SET responseHash=?,status=?,input=?,output=?,cached=?,reasoning=?,total=?

@@ -71,7 +71,9 @@ The optional `operation_counters` table preserves numeric candidate, prompt,
 cache, output, modality and thought counts, an image-only constraint and a
 conflict flag. This distinguishes text from
 reasoning even when both totals and image counts agree. Older ledgers need
-no backfill. Independent retries count separately. For image and CLI operations,
+no backfill. Defaults apply after reconciliation. A matching gateway or
+imported response contributes once. A dispute excludes that response from
+receipt subtotals. Image splits remain local to the receipt. Independent retries count separately. For image and CLI operations,
 matching response evidence can fill missing details. Disagreement on a known
 counter, modality split or tool model excludes the disputed operation from
 the known subtotal and marks coverage incomplete. Conflicting accounting

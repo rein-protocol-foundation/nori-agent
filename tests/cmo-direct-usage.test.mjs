@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
@@ -677,3 +678,90 @@ for (const reverse of [true, false]) {
     assert.equal(totals.estimatedCostUsd, 0.0054505);
   });
 }
+
+function importResponse(f, provider, model, output) {
+  const path = join(f.root, 'owned.json');
+  const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['response', provider, 'same'])).digest('hex');
+  const row = { t: bounds.start, rid, provider, model, in: 11, out: output, cache_read: 0,
+    cache_write: 0, reasoning: 0, status: 200, agent: 'nori:owned:cli' };
+  writeFileSync(path, JSON.stringify({ sourceId: 'owned', schemaVersion: 1, exportedAt: bounds.start,
+    coverage: { complete: true }, interval: bounds, rows: [row] }), { mode: 0o600 });
+  f.config.imports = [{ id: 'owned', path, expectedUid: process.getuid(), maxAgeHours: 1 }];
+}
+
+for (const [operation, route, name] of [['gemini-image', 'google', 'gemini-3.1-flash-image'],
+  ['codex-visual', 'openai', 'gpt-6.2-sol']]) {
+  for (const sparse of [true, false]) {
+    test(`${operation} conflicts with an imported response do not enter the subtotal, sparse=${sparse}`, async t => {
+      const f = fixture(t);
+      importResponse(f, route, name, 99);
+      beginUsage(f.dbPath, operation, route, name)(200, { id: 'same', usage: sparse ?
+        { total_tokens: 111 } : { input_tokens: 11, cached_input_tokens: 0, output_tokens: 100 } });
+      const { totals } = await assertConflict(f);
+      assert.equal(totals.totalTokens, 0);
+      assert.equal(totals.knownCostUsd, 0);
+    });
+  }
+}
+
+for (const reverse of [false, true]) {
+  test('Google defaults follow sparse counter reconciliation, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    const events = [{ responseId: 'same', usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 90 },
+      imageOnly: true }, { responseId: 'same', usageMetadata: { thoughtsTokenCount: 4, cachedContentTokenCount: 4 } }];
+    for (const value of reverse ? events.reverse() : events) {
+      beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+    }
+    const { totals, coverage } = await f.receipt();
+    assert.equal(coverage.supplemental.identityConflicts, 0);
+    assert.equal(totals.totalTokens, 105);
+    assert.equal(totals.cacheReadTokens, 4);
+    assert.equal(totals.reasoningTokens, 4);
+  });
+}
+
+test('an imported image keeps its rate split locally without changing native rows', async t => {
+  const f = fixture(t);
+  importResponse(f, 'google', 'gemini-3.1-flash-image', 100);
+  beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, imageEvidence('same', 90));
+  const result = await refreshNoriUsage({ config: f.config, bounds, fetchImpl: f.fetchImpl });
+  assert.equal(result.rows.length, 1);
+  assert.equal('imageOutput' in result.rows[0], false);
+  const { totals } = await f.receipt();
+  assert.equal(totals.totalTokens, 111);
+  assert.equal(totals.estimatedCostUsd, 0.0054355);
+});
+
+test('an imported CLI turn does not suppress the separately metered image tool', async t => {
+  const f = fixture(t);
+  importResponse(f, 'openai', 'gpt-6.2-sol', 100);
+  beginUsage(f.dbPath, 'codex-image', 'openai', 'gpt-6.2-sol')(null, { id: 'same',
+    image: { model: 'gpt-image-2.6-flare', input: 30, pixels: 20, output: 1000 },
+    usage: { input_tokens: 11, cached_input_tokens: 0, output_tokens: 100 } });
+  const { totals } = await f.receipt();
+  assert.equal(totals.requests, 2);
+  assert.equal(totals.totalTokens, 1141);
+  assert.equal(totals.imageOutputTokens, 1000);
+});
+
+test('gateway matches count once with local image details and exclude disputed use', async t => {
+  const f = fixture(t);
+  const gateway = { t: bounds.start, response_id: 'same', agent: 'gateway', provider: 'google',
+    model: 'models/gemini-3.1-flash-image', in: 11, out: 100, status: 200, priced: false,
+    cache_read: 0, cache_write: 0, cost: 0 };
+  const fetchImpl = async url => {
+    const rows = url.searchParams.get('via') === 'through' ? [gateway] : [];
+    return Response.json({ offset: 0, total: rows.length, rows });
+  };
+  const receipt = () => collectMagpieUsage({ date, sourcesConfig: f.config, fetchImpl });
+  beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, imageEvidence('same', 90));
+  const result = await receipt();
+  assert.equal(result.totals.totalTokens, 111);
+  assert.equal(result.totals.estimatedCostUsd, 0.0054355);
+  gateway.out = 99;
+  const disputed = await receipt();
+  assert.equal(disputed.coverage.supplemental.identityConflicts, 1);
+  assert.equal(disputed.totals.knownCostUsd, 0);
+  assert.equal(disputed.totals.totalTokens, 0);
+  await assert.rejects(refreshNoriUsage({ config: f.config, bounds, fetchImpl }), /refresh refused/);
+});
