@@ -91,9 +91,9 @@ export async function renderImage(store, brief, signal, deps = {}) {
   const inputImages = nori ? [{ buffer: readFileSync(new URL('../../assets/brand/nori/nori.png', import.meta.url)), mimeType: 'image/png' }] : [];
   const { generateImage } = deps;
   signal?.throwIfAborted();
-  const finish = beginUsage(deps.dbPath, 'gemini-image', 'google', model.split('/')[1]);
+  const begin = () => beginUsage(deps.dbPath, 'gemini-image', 'google', model.split('/')[1]);
   const output = await observeGoogleImage(() => generateImage({ cfg, modelOverride: model, autoProviderFallback: false,
-      inputImages, aspectRatio, count: 1, prompt, signal, timeoutMs: 90000 }), finish);
+      inputImages, aspectRatio, count: 1, prompt, signal, timeoutMs: 90000 }), begin);
   const image = output.images[0];
   validate(image);
   const url = baseUrl + '/models/gemini-3.8-flash:generateContent';

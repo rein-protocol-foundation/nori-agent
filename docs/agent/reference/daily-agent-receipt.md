@@ -64,7 +64,13 @@ The collector checks the preceding 120 seconds of sandbox dispatches against
 the current ACP export before selecting the day. This covers the sandbox
 deadline across midnight. A matching immutable native record keeps its original
 timestamp when its counters agree. Otherwise new sandbox rows use dispatch time.
-Conflicting accounting blocks refresh.
+Within one Google render, each matching POST retains its own HTTP status and
+counters. The SDK result can supply missing counters for a single unambiguous
+success. Independent retries count separately. For image and CLI operations,
+matching response evidence can fill missing details. Disagreement on a known
+counter, modality split or tool model excludes the disputed operation from
+the known subtotal and marks coverage incomplete. Conflicting accounting
+blocks refresh before any import.
 Independent attempts without IDs retain their dispatch UUID. The additive `direct_details` table records cache writes
 and image token splits. Existing rows remain readable. An interrupted request
 or missing usage leaves a visible gap. A partial first day remains partial.

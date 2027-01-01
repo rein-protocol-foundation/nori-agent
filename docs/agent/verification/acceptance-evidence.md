@@ -1,5 +1,21 @@
 # Acceptance evidence
 
+## Image usage conflicts
+
+Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · Open. At `f9bb8e99`, seven of eleven
+synthetic probes failed. A reversed image/text split changed the price for one response.
+Two POSTs could lose the first status and both bodies' counters.
+The [CMO tests](../../../tests/cmo-direct-usage.test.mjs) now verify that conflicting
+responses contribute no disputed subtotal, that refresh refuses before any write,
+and that identical or compatible evidence counts once. A 429 followed by success
+keeps one unknown failure, 111 generation tokens and 12 review tokens.
+Two distinct successes plus review retain 234 tokens. All eleven probes passed.
+
+基线 11 项合成复现中 7 项失败。修复后 11 项均通过。同一响应图文拆分冲突时，
+不计争议金额，刷新写入前停止。限流后成功保留一次未知失败、111 个制图及 12 个复核
+token。两次独立成功连同复核共 234 个。未验证真实制图、异常重试、未知费用或套餐实扣。
+渠道和告警仍由 #228 跟踪。
+
 ## Linked issue attachment changes
 
 Refs #193 · SA2-TASK · 2027-01-01 PST · Codex · Open, synthetic coverage only.

@@ -481,9 +481,41 @@ async function collectImport(source, bounds, now, accept) {
   return entry;
 }
 
+// Image and CLI evidence stays local, so it never passes through the native
+// row deduplicator. Resolve it before pricing either a turn or its image tool.
+// A legacy row can lack details. Only explicit, disagreeing values conflict.
+function reconcileOperations(records, entry, conflict) {
+  const groups = new Map();
+  for (const row of records) {
+    if (row.responseHash && (row.operation === 'gemini-image' || row.operation.startsWith('codex-'))) {
+      groups.set(row.responseHash, null);
+    }
+  }
+  const fields = ['operation', 'provider', 'model', 'status', 'input', 'output', 'cached', 'writes',
+    'reasoning', 'total', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
+  for (const row of records) {
+    const key = row.responseHash;
+    if (!groups.has(key)) continue;
+    const first = groups.get(key);
+    if (!first) {
+      groups.set(key, row);
+    } else if (!first.disputed) {
+      if (fields.some(k => first[k] != null && row[k] != null && first[k] !== row[k])) {
+        first.disputed = true;
+        conflict(entry);
+      } else {
+        for (const k of fields) first[k] ??= row[k];
+        entry.duplicates++;
+      }
+    }
+  }
+  return records.filter(row => !groups.has(row.responseHash) ||
+    (groups.get(row.responseHash) === row && !row.disputed));
+}
+
 // A private, metadata-only sidecar. Never scan editorial history or infer usage
 // from drafts. The isolated ACP exporter runs this file standalone over stdin.
-async function collectCmo(source, bounds, { accept, identities, gatewayIds, partialRequests, operations, dispatches }) {
+async function collectCmo(source, bounds, { accept, conflict, identities, gatewayIds, partialRequests, operations, dispatches }) {
   const entry = sourceEntry({ id: 'cmo-direct' }, 'cmo-direct');
   entry.gaps = [];
   const routes = {
@@ -509,16 +541,18 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       AND (started >= ? OR (operation='sandbox' AND responseHash IS NOT NULL))
       ORDER BY started LIMIT ?`).all(bounds.start - SANDBOX_WINDOW, bounds.end, bounds.start, MAX_ROWS + 1);
     if (records.length > MAX_ROWS) throw Error();
-    // Prefer complete evidence to an earlier fragment of the same response.
-    const pending = new Map(), observed = new Set();
-    for (const item of records) {
-      const { attempt, started, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } = item;
+    for (const { attempt, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } of records) {
       const route = routes[model];
       if (!Array.isArray(route) || route[0] !== provider || !route.slice(1).includes(operation) ||
           !/^[a-f0-9-]{36}$/.test(attempt) || (responseHash !== null && !/^[a-f0-9]{64}$/.test(responseHash)) ||
           (status !== null && (status < 100 || status > 599)) ||
           [input, output, cached, reasoning, total].some(n => n !== null && (!Number.isSafeInteger(n) || n < 0)) ||
           (input !== null && (output === null || input + output !== total || cached > input || reasoning > output))) throw Error();
+    }
+    // Prefer complete evidence to an earlier fragment of the same response.
+    const pending = new Map();
+    for (const item of reconcileOperations(records, entry, conflict)) {
+      const { attempt, started, operation, provider, model, responseHash, status, input, output, cached, reasoning, total } = item;
       const rid = 'nori-usage:' + (responseHash ?? hash('cmo:' + attempt));
       if (started < bounds.start && !identities.has(rid)) continue;
       if (gatewayIds.has(rid)) { entry.excludedGateway++; continue; }
@@ -528,7 +562,7 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       const image = operation === 'gemini-image';
       const writes = whole(item.writes ?? 0);
       if (input === null || cached === null || (!cli && status === null)) {
-        if (started >= bounds.start && !observed.has(rid)) pending.set(rid, item);
+        if (started >= bounds.start) pending.set(rid, item);
         continue;
       }
       const usage = normalizeUsage({ input_tokens: input, output_tokens: output, cache_write_input_tokens: writes,
@@ -536,9 +570,11 @@ async function collectCmo(source, bounds, { accept, identities, gatewayIds, part
       // Keep non-HTTP turns and modality metadata local to the receipt. They
       // must not become invented requests or lose their rate split in Magpie.
       if (cli || image) {
-        if (identities.has(rid) || observed.has(rid)) { entry.duplicates++; continue; }
-        observed.add(rid);
-        pending.delete(rid);
+        if (identities.has(rid)) {
+          // Compare the shared counters with an existing native response.
+          accept({ rid, provider, model, ...usage, status: status ?? 200 }, entry);
+          continue;
+        }
         const base = { provider, t: new Date(started).toISOString(), agent: 'nori:cmo:' + operation,
           status: status ?? 0, cost: 0, priced: false };
         const imageOutput = item.imageOutput == null ? null : whole(item.imageOutput);
@@ -592,6 +628,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   const gatewayIds = new Set();
   for (const entry of gatewayResponseIds) gatewayIds.add(`nori-usage:${responseIdentity(entry.provider, entry.responseId)}`);
   let conflicts = 0;
+  function conflict(entry) { conflicts++; issue(entry, 'Conflicting stable usage identity'); }
   const accept = (row, entry) => {
     if (row.unmetered) {
       if (!unmetered.has(row.rid)) unmetered.set(row.rid, new Set());
@@ -605,7 +642,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
       // The host records dispatch time. An ACP export can timestamp the same
       // provider response at completion. Resolve the day after joining both.
       if (previous.fingerprint !== fingerprint || (entry.type !== 'cmo-direct' && previous.t !== row.t)) {
-        conflicts++; issue(entry, 'Conflicting stable usage identity');
+        conflict(entry);
       } else entry.duplicates++;
       return false;
     }
@@ -615,7 +652,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
   const partialRequests = [], operations = [], dispatches = new Map();
-  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, { accept, identities, gatewayIds, partialRequests, operations, dispatches }));
+  if (config.cmoUsage) sources.push(await collectCmo(config.cmoUsage, interval, { accept, conflict, identities, gatewayIds, partialRequests, operations, dispatches }));
   // An adjacent day's ACP file need not be available. Reconcile its current
   // rows against the host's bounded lookback before assigning a reporting day.
   for (const row of rows) {

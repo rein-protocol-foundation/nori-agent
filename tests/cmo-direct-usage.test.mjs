@@ -334,3 +334,181 @@ test('upgrading a legacy ledger preserves existing rows and never prices an unkn
   assert.equal(result.totals.estimatedCostUsd, null);
   assert.equal(result.coverage.cmo.gaps[0].operation, 'gemini-image-split');
 });
+
+function imageEvidence(responseId, pixels, count = 100) {
+  return { responseId, usageMetadata: { promptTokenCount: 11, candidatesTokenCount: count,
+    totalTokenCount: 11 + count, ...(pixels != null && { candidatesTokensDetails: [
+      { modality: 'IMAGE', tokenCount: pixels }, { modality: 'TEXT', tokenCount: count - pixels },
+    ] }) } };
+}
+
+function googlePost(status, body, compress = false) {
+  const request = { origin: 'https://generativelanguage.googleapis.com', method: 'POST',
+    path: '/v1beta/models/gemini-3.1-flash-image:generateContent' };
+  const publish = (name, data) => channel('undici:request:' + name).publish({ request, ...data });
+  publish('create');
+  publish('headers', { response: { statusCode: status, headers: compress ? ['content-encoding', 'gzip'] : [] } });
+  const json = JSON.stringify(body);
+  const bytes = compress ? gzipSync(json) : Buffer.from(json);
+  publish('bodyChunkReceived', { chunk: bytes.subarray(0, 9) });
+  return () => {
+    publish('bodyChunkReceived', { chunk: bytes.subarray(9) });
+    publish('trailers');
+  };
+}
+
+function renderObserved({ dbPath, store }, dispatch) {
+  return renderImage(store, { prompt: 'sample' }, undefined, { dbPath,
+    generateImage: async () => {
+      await dispatch();
+      return { images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] };
+    },
+    fetch: async () => Response.json({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'PASS' }] } }] }),
+  });
+}
+
+async function assertConflict({ collect, receipt, config, fetchImpl }) {
+  const { coverage, operations } = await collect();
+  assert.equal(coverage.identityConflicts, 1);
+  assert.equal(coverage.complete, false);
+  assert.equal(coverage.readable, false);
+  assert.equal(operations, undefined);
+  let posts = 0;
+  await assert.rejects(refreshNoriUsage({ config, bounds, fetchImpl(url, options) {
+    if (options.method === 'POST') posts++;
+    return fetchImpl(url, options);
+  } }), /refresh refused/);
+  assert.equal(posts, 0);
+  const summary = await receipt();
+  assert.equal(summary.totals.estimatedCostUsd, null);
+  assert.equal(summary.totals.imageOutputTokens, undefined);
+  return summary;
+}
+
+for (const reverse of [false, true]) {
+  test('native Google image split conflict blocks refresh, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    await renderObserved(f, () => {
+      for (const n of reverse ? [90, 100] : [100, 90]) googlePost(200, imageEvidence('same', n))();
+    });
+    const { totals } = await assertConflict(f);
+    assert.equal(totals.totalTokens, 12); // Only the uncontested visual review.
+    assert.equal(totals.knownCostUsd, 0.000015);
+  });
+
+  test('different totals for one response never select a price, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    for (const n of reverse ? [101, 100] : [100, 101]) {
+      beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, imageEvidence('same', n, n));
+    }
+    assert.equal((await assertConflict(f)).totals.knownCostUsd, 0);
+  });
+
+  test('matching fragments keep one complete image split, reverse=' + reverse, async t => {
+    const f = fixture(t);
+    const events = [imageEvidence('same', null), imageEvidence('same', 100), imageEvidence('same', 100)];
+    for (const value of reverse ? events.reverse() : events) {
+      beginUsage(f.dbPath, 'gemini-image', 'google', 'gemini-3.1-flash-image')(200, value);
+    }
+    const { coverage, totals } = await f.receipt();
+    assert.equal(coverage.cmo.duplicates, 2);
+    assert.equal(coverage.supplemental.complete, true);
+    assert.equal(totals.totalTokens, 111);
+    assert.equal(totals.estimatedCostUsd, 0.0060055);
+  });
+}
+
+test('a Google retry retains 429 without counters and the successful image', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => {
+    googlePost(429, { error: 'PRIVATE-ERROR' }, true)();
+    googlePost(200, imageEvidence('retry', 100))();
+  });
+  const { totals, coverage } = await f.receipt();
+  assert.equal(totals.requests, 3);
+  assert.equal(totals.errors, 1);
+  assert.equal(totals.unknownTokenRequests, 1);
+  assert.equal(totals.totalTokens, 123);
+  assert.equal(totals.estimatedCostUsd, null);
+  assert.equal(coverage.cmo.gaps[0].failures, 1);
+  assert.doesNotMatch(readFileSync(f.path, 'latin1'), /PRIVATE-ERROR/);
+});
+
+test('interleaved Google POSTs keep independent bodies, encodings and dispatch times', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => {
+    const first = googlePost(200, imageEvidence('one', 100), true);
+    t.mock.timers.tick(10);
+    googlePost(200, imageEvidence('two', 90))();
+    first();
+  });
+  assert.deepEqual((await f.collect()).operations.map(x => [Date.parse(x.t) - start, x.imageOutput]), [[0, 100], [10, 90]]);
+  const { totals } = await f.receipt();
+  assert.equal(totals.totalTokens, 234);
+  assert.equal(totals.imageOutputTokens, 190);
+  assert.equal(totals.errors, 0);
+});
+
+test('Google rejection preserves the original error and both attempts without assuming success', async t => {
+  const f = fixture(t);
+  const error = new Error('rate limited');
+  await assert.rejects(renderObserved(f, () => {
+    googlePost(429, { error: 'private' })();
+    googlePost(429, { error: 'private' })();
+    throw error;
+  }), e => e === error);
+  const { totals } = await f.receipt();
+  assert.equal(totals.requests, 2);
+  assert.equal(totals.errors, 2);
+  assert.equal(totals.estimatedCostUsd, null);
+});
+
+test('Codex image tool conflicts invalidate the whole turn even when output totals agree', async t => {
+  const f = fixture(t);
+  for (const pixels of [20, 21]) {
+    beginUsage(f.dbPath, 'codex-image', 'openai', 'gpt-6.2-sol')(null, { id: 'same',
+      image: { model: 'gpt-image-2.6-flare', input: 30, pixels, output: 1000 },
+      usage: { input_tokens: 10, cached_input_tokens: 5, output_tokens: 2 } });
+  }
+  await assertConflict(f);
+});
+
+test('missing Google counters preserve the response identity for a later complete observation', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => googlePost(200, { responseId: 'same' })());
+  await renderObserved(f, () => googlePost(200, imageEvidence('same', 100))());
+  const { totals, coverage } = await f.receipt();
+  assert.equal(coverage.cmo.duplicates, 1);
+  assert.equal(coverage.supplemental.complete, true);
+  assert.equal(totals.totalTokens, 135);
+});
+
+test('a transport with no diagnostics retains SDK usage and creates only one generation record', async t => {
+  const f = fixture(t);
+  await renderImage(f.store, { prompt: 'sample' }, undefined, { dbPath: f.dbPath,
+    generateImage: async () => ({ ...imageEvidence('sdk', 100),
+      images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] }),
+    fetch: async () => Response.json({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'PASS' }] } }] }),
+  });
+  const { totals } = await f.receipt();
+  assert.equal(totals.requests, 2);
+  assert.equal(totals.totalTokens, 123);
+});
+
+test('SDK counters after throttling belong only to a unique successful POST', async t => {
+  const f = fixture(t);
+  const generateImage = async () => {
+    googlePost(429, {})();
+    googlePost(200, { responseId: 'retry' })();
+    return { ...imageEvidence('retry', 100), images: [{ buffer: Buffer.from('ffd8ff', 'hex'), mimeType: 'image/jpeg' }] };
+  };
+  await renderImage(f.store, { prompt: 'sample' }, undefined, { dbPath: f.dbPath, generateImage,
+    fetch: async () => Response.json({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'PASS' }] } }] }),
+  });
+  const { operations, partialRequests } = await f.collect();
+  assert.deepEqual(operations.map(row => row.imageOutput), [100]);
+  assert.deepEqual(partialRequests.map(row => [row.status, row.total]), [[429, null]]);
+});

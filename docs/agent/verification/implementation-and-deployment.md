@@ -1,5 +1,22 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Image usage conflicts](acceptance-evidence.md#image-usage-conflicts).
+Node 24.16.0, Bash or zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+297 passed. Two opt-in native integrations and one Linux UID case skipped.
+The restored tree needed local dependency links. A space in the Node executable
+path broke the synthetic CLI shebang. Rerunning with the same version at a
+space-free path passed. Scaffold and whitespace checks passed. Native plugin
+loading stays in CI. No deployment or live calls. See the PR for independent
+review and CI. Revert observer, caller and collector together if needed.
+Keep existing evidence and sent receipts. Live image and retry acceptance remains open.
+
 Refs #193 · SA2-TASK · 2027-01-01 PST · Codex · [Linked issue attachment changes](acceptance-evidence.md#linked-issue-attachment-changes).
 Node 26.13.1, Bash or zsh.
 
