@@ -122,7 +122,13 @@ by opaque ID and checks only participating calls. This supersedes the
 earlier projection. The protected export includes neighboring input and
 output counts as bounds, without timestamps, models or text. All 57 additions
 passed, including a cyclic chain and related invalid neighbors.
-The wider suite passed 1,087 tests. Two opt-in integrations and a Linux UID test
+The twenty-second review found that cache reads and writes could consume
+the same input twice. The reader also missed earlier neighboring endpoints
+and ignored limits when all neighboring subsets were absent. Forty-two of
+84 cases failed initially. The reader now checks combined cache usage and
+keeps numeric checkpoint constraints in the same bounded window. All 97
+additions passed, including separate cache sources and invalid metadata.
+The wider suite passed 1,184 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

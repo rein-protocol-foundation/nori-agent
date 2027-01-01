@@ -206,11 +206,18 @@ An unrelated neighboring error does not invalidate the selected day.
 
 The optional `endpoints` list links primary counter transitions by opaque predecessor
 ID, preserving input and output increments and the reported start and end
-counts for each subset. Missing endpoints remain null. Each reset starts
+counts for each subset. The optional `contextSteps` list preserves the
+same constraints for neighboring checkpoints within the 25-hour window.
+It lets the reader follow a sequence past midnight to an earlier known
+endpoint. A wider export read for one day also treats the excluded steps
+as constraints only. Missing endpoints remain null. Each reset starts
 a new sequence. Explicit endpoints across several increments constrain
 the whole interval. They cannot allocate the difference to an individual
 response. Only matching endpoints of a single increment or its verified
 reset can establish that increment's subset count.
+At shared endpoints, the sum of cache reads and writes must fit the same
+input budget. A neighboring call's input and output limit its contribution
+even when it reports no subsets.
 The reader rechecks the bounds after joining sources, including when a
 receipt covers only part of an export.
 An unallocated cache total cannot be charged to the final step. These
