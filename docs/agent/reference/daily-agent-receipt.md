@@ -190,8 +190,16 @@ interleaved copies must also agree on intermediate checkpoints. The reader
 combines the endpoints across copies and checks that the resulting increments
 can satisfy the per-turn counts together. Across midnight, contributions
 from earlier turns also reduce the allowance for the selected day.
-The reader rechecks the bounds after
-joining sources, including when a receipt covers only part of an export.
+Optional `allocations` tie each set of increments to its response IDs. A
+longer copy may add responses and increments together. Conflicting assignments
+block refresh. For a closed interval spanning a receipt boundary, `boundaries`
+preserves the combined subset limit and hashed turn IDs. The `adjacent` list
+contains equality checks bound to opaque IDs, without neighboring row counts,
+timestamps or text. The reader can compare a known remainder with the
+corresponding excluded calls. It never prices from a digest. If the exact
+allocation requires an aggregate that cannot be verified, refresh stops.
+The reader rechecks the bounds after joining sources, including when a
+receipt covers only part of an export.
 An unallocated cache total cannot be charged to the final step. These
 checks stay inside the protected reader and exporter.
 A shared turn alone cannot identify several calls as one step or supply

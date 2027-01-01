@@ -1788,3 +1788,108 @@ for (const isolated of [false, true]) {
     });
   }
 }
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const mode of ['split', 'enrich']) {
+      for (const [current, total, valid] of [[1, 1, false], [0, 1, true], [1, 2, true]]) {
+        test('cross-day evidence from a different root, isolated=' + isolated + ', ' + mode + ', ' + key + ', current=' + current + ', total=' + total, async t => {
+          const events = sharedSpan([['a'], ['b']]);
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+          events[4].payload.usage[key] = current;
+          events[5].payload.info.total_token_usage[key] = total;
+          const other = structuredClone(events.filter(event => event.type !== 'event_msg'));
+          other[1].payload.usage[key] = 1;
+          const roots = mode === 'split' ? [events.filter(event => event.type !== 'token_usage_record'), other] : [events, other.slice(0, 2)];
+          const config = await readRoots(t, roots.map(root => checkpointFixture(t, root)), isolated);
+          const expected = key === 'cached_input_tokens' ? [11 - current, current, 0, 1, 0] :
+            key === 'cache_write_input_tokens' ? [11 - current, 0, current, 1, 0] : [11, 0, 0, 1, current];
+          await checkNative(config, valid ? expected : undefined);
+        });
+      }
+    }
+  }
+  for (const count of [undefined, 1]) {
+    for (const same of [false, true]) {
+      test('mixed roots cannot spend one checkpoint twice, isolated=' + isolated + ', same=' + same + ', reasoning=' + count, async t => {
+        const usage = snapshot(11, 1, count);
+        const roots = ['a', same ? 'a' : 'b'].map(id => checkpointFixture(t, [record(id, usage), cumulative(usage)]));
+        await checkNative(await readRoots(t, roots, isolated), same ? [11, 0, 0, 1, count ?? 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const wide of [false, true]) {
+  for (const [prior, total, valid] of [[[0], 2, false], [[0], 1, true], [[1], 1, false], [[1, 2], 3, false], [[1, 2], 4, true]]) {
+    test('bounded cache allowance across an export boundary, wide=' + wide + ', prior=' + prior + ', total=' + total, async t => {
+      const events = sharedSpan([...prior, 1].map((_, i) => ['turn' + i]));
+      for (const [i, event] of events.entries()) {
+        const index = Math.floor(i / 3);
+        event.timestamp = new Date(Date.parse(bounds.start) + (index - prior.length) * 1000).toISOString();
+        if (event.type === 'token_usage_record') event.payload.usage.cached_input_tokens = prior[index] ?? 1;
+      }
+      events.at(-1).payload.info.total_token_usage.cached_input_tokens = total;
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const period = wide ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      const config = await readRoots(t, roots, true, period);
+      await checkNative(config, valid ? [10, 1, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const prior of [1, 2]) {
+    test('unknown current cache cannot absorb a verified remainder, isolated=' + isolated + ', prior=' + prior, async t => {
+      const events = sharedSpan([['a'], ['b']]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+      events[1].payload.usage.cached_input_tokens = prior;
+      events[5].payload.info.total_token_usage.cached_input_tokens = 2;
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      await checkNative(await readRoots(t, roots, isolated), prior === 2 ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+test('protected boundary and allocation metadata contain no raw neighboring records and reject malformed keys', async t => {
+  const events = sharedSpan([['a'], ['b']]);
+  for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+  events[1].payload.usage.cached_input_tokens = 4;
+  events[4].payload.usage.cached_input_tokens = 1;
+  events[5].payload.info.total_token_usage.cached_input_tokens = 5;
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  assert.ok(!body.includes(events[0].timestamp));
+  assert.doesNotMatch(body, /step-0|step-1|owned-thread|cached_input_tokens/);
+  const exported = JSON.parse(body);
+  assert.equal(exported.rows.length, 1);
+  assert.equal(exported.rows[0].cache_read, 1);
+  assert.match(exported.adjacent[0][2], /^[a-f0-9]{64}$/);
+  for (const change of [
+    data => { data.allocations[0][0][0] = 'invalid'; },
+    data => { data.adjacent[0][2] = 4; },
+    data => { data.boundaries[0][1] = -1; },
+    data => { data.adjacent.push([data.adjacent[0][0], 'cached', '0'.repeat(64)]); },
+  ]) {
+    const data = JSON.parse(body);
+    change(data);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});
+
+for (const isolated of [false, true]) {
+  for (const prefix of ['a', 'other']) {
+    test('a longer mixed copy must retain responses for shared increments, isolated=' + isolated + ', first=' + prefix, async t => {
+      const usage = snapshot(11, 1, 1);
+      const roots = [checkpointFixture(t, [record(prefix, usage), cumulative(usage)]),
+        checkpointFixture(t, [record('a', usage), cumulative(usage), record('b', usage), cumulative(snapshot(22, 2, 2))])];
+      const config = await readRoots(t, roots, isolated);
+      if (prefix !== 'a') return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+    });
+  }
+}

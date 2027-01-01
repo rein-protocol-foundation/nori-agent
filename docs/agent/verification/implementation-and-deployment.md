@@ -91,7 +91,14 @@ Eight of the first 34 tests failed initially. All 50 additions pass after
 checking both cache subsets and reasoning against shared allowances, including
 later enrichment. The joint check matched exhaustive enumeration on 10,000
 small two-copy examples (3,891 feasible and 6,109 infeasible).
-The wider suite passed 793 tests. Two opt-in integrations and a Linux UID test
+The seventeenth review found two baseline gaps in scope. A prior-day
+contribution from another root could escape checking, and two mixed copies
+could spend the same increment on different responses. Sixteen of 44 initial
+cases failed. Further probes caught five boundary failures, two unallocated
+cache cases and two incompatible prefixes. All 63 additions pass, including
+malformed metadata and direct and protected controls. The protected reader
+refuses an exact cross-day allocation it cannot verify from matching keys.
+The wider suite passed 856 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll
