@@ -50,6 +50,14 @@ function normalizeUsage(raw, codex = false) {
   return { in: codex ? input - cacheRead - cacheWrite : input, out: output, cache_read: cacheRead,
     cache_write: cacheWrite, cache_write_1h: whole(raw.cache_write_1h ?? raw.cacheWrite1h), reasoning };
 }
+// Totals without either side of the split can constrain an existing CMO
+// response. Never export such a fragment as a zero-token native request.
+function nativeUsage(raw, codex = false) {
+  const input = codex ? raw.input_tokens : raw.input ?? raw.inputTokens;
+  const output = codex ? raw.output_tokens : raw.output ?? raw.outputTokens;
+  if (input == null && output == null && (raw.total_tokens ?? raw.totalTokens) != null) return { totalOnly: true };
+  return normalizeUsage(raw, codex);
+}
 function responseIdentity(provider, responseId) { return hash(JSON.stringify(['response', provider, responseId])); }
 // Keep cross-check fields ephemeral. Never copy gateway sessions or bodies.
 export function servedModel(row) {
@@ -206,13 +214,13 @@ function acceptProfileMetadata(item, { source, config, agentId, entry, bounds, a
       issue(entry, 'Nonzero OpenClaw transcript artifact lacks concrete inference identity'); entry.invalid++; return;
     }
     if (gatewaySet(config, source).has(item.provider)) { entry.excludedGateway++; return; }
-    const row = makeRow({ ...item, usage: item.usage ? normalizeUsage(item.usage) : { in: 0, out: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0, reasoning: 0 }, agent: `nori:${source.id}:${agentId}`,
+    const row = makeRow({ ...item, usage: item.usage ? nativeUsage(item.usage) : { in: 0, out: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0, reasoning: 0 }, agent: `nori:${source.id}:${agentId}`,
       aliases: aliases(config, source), identity: JSON.stringify(['openclaw', item.sessionId, item.eventId ?? item.seq, item.provider]), responseId: item.responseId });
     if (!item.usage) row.unmetered = true;
     const u = item.usage;
     if (accept(row, entry, u && { in: u.input ?? u.inputTokens, out: u.output ?? u.outputTokens,
       cache_read: u.cacheRead ?? u.cache_read, cache_write: u.cacheWrite ?? u.cache_write,
-      cache_write_1h: u.cache_write_1h ?? u.cacheWrite1h,
+      cache_write_1h: u.cache_write_1h ?? u.cacheWrite1h, total: u.totalTokens ?? u.total_tokens,
       reasoning: u.reasoning_output_tokens ?? u.reasoning ?? u.reasoningTokens })) entry.records++;
   } catch { entry.invalid++; issue(entry, 'Invalid usage metadata'); }
 }
@@ -461,13 +469,14 @@ async function collectCodex(source, config, bounds, accept) {
         try {
           const ms = Date.parse(item.t); if (ms < bounds.start || ms >= bounds.end) continue;
           const raw = item.p?.usage ?? item.usage;
-          if (Object.values(raw).every(value => !value)) continue;
+          const empty = Object.values(raw).every(value => !value);
+          if (empty && !item.p?.response_id) continue;
           const row = makeRow({ timestamp: item.t, provider: item.provider, model: item.model || 'Unknown model',
-            usage: normalizeUsage(raw, true), agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
+            usage: empty ? { empty: true } : nativeUsage(raw, true), agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity: JSON.stringify(['codex', item.threadId, item.turn, item.t, raw]) });
           if (accept(row, entry, { inclusive: raw.input_tokens, out: raw.output_tokens,
             cache_read: raw.cached_input_tokens, cache_write: raw.cache_write_input_tokens,
-            cache_write_1h: raw.cache_write_1h ?? raw.cacheWrite1h,
+            cache_write_1h: raw.cache_write_1h ?? raw.cacheWrite1h, total: raw.total_tokens ?? raw.totalTokens,
             reasoning: raw.reasoning_output_tokens ?? raw.reasoning })) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
@@ -514,8 +523,14 @@ function resolveOperation(row) {
   const image = row.operation === 'gemini-image';
   const candidates = row.candidates ?? row.splitTotal;
   const pixels = image ? row.imageOutput : null;
-  const minOutput = (candidates ?? pixels ?? 0) + (reasoning ?? 0);
-  if ((candidates != null && pixels > candidates) || (input != null && input < minInput) ||
+  // A visible part needs room in the candidate budget, including in old
+  // ledgers that record output but lack an independent candidate count.
+  const hasImage = image && (row.hasImage || row.imageOnly);
+  const hasText = image && row.hasText;
+  if ((hasImage && pixels === 0) || (hasText && row.imageOnly)) return false;
+  const minCandidates = (pixels ?? (hasImage ? 1 : 0)) + (hasText ? 1 : 0);
+  const minOutput = (candidates ?? minCandidates) + (reasoning ?? 0);
+  if ((candidates != null && minCandidates > candidates) || (input != null && input < minInput) ||
       (output != null && output < minOutput)) return false;
   if (candidates != null && reasoning != null && disagree(output, minOutput)) return false;
   if (total != null && (input ?? minInput) + (output ?? minOutput) > total) return false;
@@ -544,7 +559,6 @@ function resolveOperation(row) {
       else row.unsplit = true;
     } else if (image) row.cached ??= 0;
   }
-  if (image && row.hasText && (row.imageOnly || (pixels != null && pixels === candidates))) return false;
   if (row.imageOnly && image) {
     const size = candidates ?? (knownOutput != null && reasoning != null ? knownOutput - reasoning : null);
     if (disagree(pixels, size)) return false;
@@ -554,7 +568,7 @@ function resolveOperation(row) {
 }
 
 const operationFields = ['operation', 'provider', 'model', 'status', 'input', 'output', 'cached', 'writes', 'uncached', 'writes1h',
-  'reasoning', 'total', 'candidates', 'splitTotal', 'imageOnly', 'hasText', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
+  'reasoning', 'total', 'candidates', 'splitTotal', 'imageOnly', 'hasImage', 'hasText', 'imageModel', 'imageInput', 'imagePixels', 'imageOutput'];
 
 function mergeEvidence(first, next) {
   for (const key of operationFields) {
@@ -600,9 +614,13 @@ function groupOperations(records, entry) {
 // row. Keep missing counters distinct from explicit zero until resolution.
 function observeNative(operation, row, raw) {
   const model = row.provider === 'google' ? row.model?.replace(/^models\//, '') : row.model;
-  if (!mergeEvidence(operation, { provider: row.provider, model, status: row.status,
+  const evidence = { provider: row.provider, model, status: row.status,
     input: raw.inclusive, uncached: raw.in, output: raw.out, cached: raw.cache_read, writes: raw.cache_write,
-    writes1h: raw.cache_write_1h, reasoning: raw.reasoning })) operation.conflict = true;
+    writes1h: raw.cache_write_1h, reasoning: raw.reasoning, total: raw.total };
+  for (const key of ['input', 'uncached', 'output', 'cached', 'writes', 'writes1h', 'reasoning', 'total']) {
+    if (evidence[key] != null) whole(evidence[key]);
+  }
+  if (!mergeEvidence(operation, evidence)) operation.conflict = true;
 }
 
 // A private, metadata-only sidecar. Never scan editorial history or infer usage
@@ -630,7 +648,7 @@ async function readCmo(source, bounds) {
     const counters = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_counters'").get();
     const records = db.prepare(`SELECT attempt,started,operation,provider,model,responseHash,status,input,output,cached,reasoning,total
       ${details ? ',writes,imageModel,imageInput,imagePixels,imageOutput' : ''}
-      ${counters ? ',operation_counters.attempt AS rawAttempt,candidates,promptTokens,thoughts,cacheRead,outputTokens,totalTokens,splitTotal,imageOnly,hasText,writes1h,conflict' : ''}
+      ${counters ? ',operation_counters.attempt AS rawAttempt,candidates,promptTokens,thoughts,cacheRead,outputTokens,totalTokens,splitTotal,imageOnly,hasImage,hasText,writes1h,conflict' : ''}
       FROM direct_usage ${details ? 'LEFT JOIN direct_details USING(attempt)' : ''}
       ${counters ? 'LEFT JOIN operation_counters USING(attempt)' : ''}
       WHERE started >= ? AND started < ?
@@ -776,6 +794,12 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     if (rows.length >= MAX_ROWS) throw new Error('Supplemental row limit exceeded');
     const operation = cmo?.byRid.get(row.rid);
     if (operation) observeNative(operation, row, raw);
+    if (row.empty) return false;
+    if (row.totalOnly) {
+      if (!operation) throw new Error('Missing usage counters');
+      entry.duplicates++;
+      return false;
+    }
     if (gatewayIds.has(row.rid)) { entry.excludedGateway++; return false; }
     const previous = identities.get(row.rid);
     if (operation && previous) {

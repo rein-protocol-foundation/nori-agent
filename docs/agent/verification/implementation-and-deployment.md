@@ -29,7 +29,11 @@ served model failures. An ambiguous cache split stays unpriced.
 Review seven reproduced six failures involving mixed text and image output,
 rejected gateway attempts, one-hour cache writes and missing native reasoning.
 A partial cache write count alone still leaves an explicit gap.
-344 passed. Two opt-in native integrations and one Linux UID case skipped.
+Review eight exposed mixed output that could not fit the reported image split
+and missed native totals. Ten tests reproduced failures, including total-only
+records and an SDK image without transport diagnostics. Three compatible
+cases still count once. Only the presence of a visible image is retained.
+357 passed. Two opt-in native integrations and one Linux UID case skipped.
 The restored tree needed local dependency links. A space in the Node executable
 path broke the synthetic CLI shebang. Rerunning with the same version at a
 space-free path passed. Scaffold and whitespace checks passed. Native plugin

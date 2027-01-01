@@ -79,6 +79,8 @@ function operationEvidence(http, sdk) {
       }
     }
   }
+  if ([http, sdk].some(value => value?.hasImage === true || (Array.isArray(value?.images) &&
+    value.images.some(image => image?.buffer?.length && image.mimeType?.startsWith('image/'))))) merged.hasImage = 1;
   if (http?.hasText === true || sdk?.hasText === true) merged.hasText = 1;
   if (http?.imageOnly === true || sdk?.imageOnly === true) {
     merged.imageOnly = 1;
@@ -129,13 +131,13 @@ export function beginUsage(dbPath, operation, provider, model, started = Date.no
       db.exec(`CREATE TABLE IF NOT EXISTS operation_counters (
         attempt TEXT PRIMARY KEY, candidates INTEGER, promptTokens INTEGER, thoughts INTEGER,
         cacheRead INTEGER, outputTokens INTEGER, totalTokens INTEGER, splitTotal INTEGER, imageOnly INTEGER,
-        hasText INTEGER, writes1h INTEGER, conflict INTEGER NOT NULL
+        hasImage INTEGER, hasText INTEGER, writes1h INTEGER, conflict INTEGER NOT NULL
       ) STRICT`);
-      db.prepare('INSERT INTO operation_counters VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(attempt,
+      db.prepare('INSERT INTO operation_counters VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(attempt,
         metadata.candidatesTokenCount ?? null, metadata.promptTokenCount ?? null,
         metadata.thoughtsTokenCount ?? null, metadata.cachedContentTokenCount ?? null,
         metadata.output_tokens ?? null, metadata.totalTokenCount ?? null, metadata.splitTotal ?? null, metadata.imageOnly ?? null,
-        metadata.hasText ?? null, metadata.writes1h ?? null, Number(evidence.conflict));
+        metadata.hasImage ?? null, metadata.hasText ?? null, metadata.writes1h ?? null, Number(evidence.conflict));
     }
     db.prepare('INSERT INTO direct_details VALUES (?,?,?,?,?,?)').run(attempt, writes, imageModel, input, pixels, output);
     db.prepare(`UPDATE direct_usage SET responseHash=?,status=?,input=?,output=?,cached=?,reasoning=?,total=?

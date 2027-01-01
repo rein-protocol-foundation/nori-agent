@@ -18,8 +18,9 @@ function evidence({ chunks, encoding, size }) {
     const parts = data.candidates?.flatMap(c => c.content?.parts ?? []);
     const imageOnly = parts?.length > 0 && parts.every(part =>
       part.inlineData?.mimeType?.startsWith('image/') && !part.text && !part.thought);
+    const hasImage = parts?.some(part => !part.thought && part.inlineData?.mimeType?.startsWith('image/'));
     const hasText = parts?.some(part => !part.thought && typeof part.text === 'string' && part.text.length > 0);
-    return { usageMetadata: data.usageMetadata, responseId: data.responseId, imageOnly, hasText };
+    return { usageMetadata: data.usageMetadata, responseId: data.responseId, imageOnly, hasImage, hasText };
   } catch { /* Unsupported transport or missing metadata stays visible as a gap. */ }
 }
 

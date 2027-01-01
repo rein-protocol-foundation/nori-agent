@@ -904,3 +904,36 @@ test('a one-hour subset alone cannot establish the price of a Codex turn', async
   assert.equal(totals.totalTokens, 111);
   assert.equal(totals.estimatedCostUsd, null);
 });
+
+for (const pixels of [0, 90, 100]) {
+  test('mixed parts must fit the legacy image and output counts, pixels=' + pixels, async t => {
+    const f = fixture(t);
+    googleRecord(f, imageEvidence('same', pixels));
+    dropGoogleDetails(f.path);
+    const mixed = onlyImage('same');
+    mixed.candidates[0].content.parts.push({ text: 'PRIVATE-MIXED' });
+    await renderObserved(f, () => googlePost(200, mixed)());
+    if (pixels === 90) {
+      const { totals, coverage } = await f.receipt();
+      assert.equal(coverage.supplemental.complete, true);
+      assert.equal(totals.imageOutputTokens, 90);
+    } else await assertConflict(f);
+  });
+}
+
+test('non-thought image parts contradict an all-text split in one POST', async t => {
+  const f = fixture(t);
+  const mixed = { ...onlyImage('same'), ...imageEvidence('same', 0) };
+  mixed.candidates[0].content.parts.push({ text: 'PRIVATE-MIXED' });
+  await renderObserved(f, () => {
+    googlePost(200, mixed)();
+    googlePost(200, { responseId: 'another' })();
+  });
+  await assertConflict(f);
+});
+
+test('a uniquely matched SDK image contradicts a zero image count without HTTP diagnostics', async t => {
+  const f = fixture(t);
+  await renderObserved(f, () => {}, imageEvidence('same', 0));
+  await assertConflict(f);
+});
