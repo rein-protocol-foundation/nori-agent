@@ -992,3 +992,51 @@ for (const source of ['protected import', 'CMO']) {
     });
   }
 }
+
+for (const modern of [false, true]) {
+  for (const reverse of [false, true]) {
+    for (const [label, first, second, expected] of [
+      ['zero reasoning', snapshot(11, 100), snapshot(11, 100, 0), [11, 0, 0, 100, 0]],
+      ['positive reasoning', snapshot(11, 100), snapshot(11, 100, 4), [11, 0, 0, 100, 4]],
+      ['conflicting reasoning', snapshot(11, 100, 0), snapshot(11, 100, 4)],
+      ['cached subset', snapshot(11, 100), { ...snapshot(11, 100), cached_input_tokens: 4 }, [7, 4, 0, 100, 0]],
+      ['conflicting cache', { ...snapshot(11, 100), cached_input_tokens: 0 }, { ...snapshot(11, 100), cached_input_tokens: 4 }],
+    ]) {
+      test('checkpoint copies join ' + label + ', modern=' + modern + ', reverse=' + reverse, async t => {
+        const events = total => [
+          ...(modern ? [record('same', { ...snapshot(11, 100, expected?.[4]), cached_input_tokens: expected?.[1] })] : []),
+          cumulative(total),
+        ];
+        const config = checkpointFixture(t, events(reverse ? second : first));
+        codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: events(reverse ? first : second) });
+        await checkNative(config, expected);
+      });
+    }
+  }
+}
+
+for (const reverse of [false, true]) {
+  test('complementary copies establish both ends before subtracting, reverse=' + reverse, async t => {
+    const a = [cumulative(snapshot(11, 100, 4)), cumulative(snapshot(22, 200))];
+    const b = [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200, 8))];
+    const config = checkpointFixture(t, reverse ? b : a);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: reverse ? a : b });
+    const { fetchImpl } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.refresh.accepted, 2);
+    assert.deepEqual(result.rows.map(r => [r.in, r.out, r.reasoning]), [[11, 100, 4], [11, 100, 4]]);
+  });
+}
+
+for (const copy of ['a.jsonl', 'z.jsonl']) {
+  test('a later journal copy cannot reprice an already reported sparse step, copy=' + copy, async t => {
+    const config = checkpointFixture(t, [cumulative(snapshot(11, 100))]);
+    const { fetchImpl, requests, reported } = nativeService();
+    const options = { config, bounds, now, fetchImpl };
+    assert.equal((await refreshNoriUsage(options)).refresh.accepted, 1);
+    codexJournal(config.codexRoots[0].root, copy, { events: [cumulative(snapshot(11, 100, 4))] });
+    await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+    assert.equal(reported.size, 1);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+  });
+}

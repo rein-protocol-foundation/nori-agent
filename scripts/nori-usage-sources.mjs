@@ -188,7 +188,7 @@ function sameAccounting(expected, actual) {
   return actual.in != null && actual.out != null && Date.parse(expected.t) === Date.parse(actual.t) && expected.provider === actual.provider && expected.model === actual.model &&
     ['in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status'].every(key => whole(expected[key]) === whole(actual[key]));
 }
-async function applyNativeReported(rows, options, dispatches = new Map()) {
+async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Set()) {
   if (!rows.length) return { matched: 0, pending: 0 };
   const owned = new Map(rows.map(row => [row.rid, row]));
   const interval = validateBounds(options.bounds);
@@ -198,7 +198,11 @@ async function applyNativeReported(rows, options, dispatches = new Map()) {
   } : options.bounds;
   let matched = 0; const seen = new Set();
   for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported' })) {
-    const row = owned.get(actual.rid); if (!row) continue;
+    const row = owned.get(actual.rid);
+    // The old append-only key included optional counters. If a sparse copy
+    // was already reported, a richer copy must not create a second charge.
+    if (!row && priorKeys.has(actual.rid)) throw new Error('Conflicting native reported usage identity');
+    if (!row) continue;
     if (seen.has(actual.rid)) throw new Error('Duplicate native reported usage identity');
     seen.add(actual.rid);
     // Only a host-confirmed response ID may reconcile the dispatch and
@@ -415,13 +419,11 @@ async function codexFiles(root, depth = 0, found = []) {
   return found;
 }
 const codexKeys = ['input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens'];
-function checkpointCounters(current) {
-  if (typeof current !== 'object' || Array.isArray(current)) return null;
-  const raw = nativeCounters(current, true);
+function checkpointCounters(evidence) {
   const row = {};
-  if (resolveNative(counterEvidence(raw), row)) return null;
-  return { input_tokens: raw.inclusive, output_tokens: row.out, cached_input_tokens: row.cache_read,
-    cache_write_input_tokens: row.cache_write, reasoning_output_tokens: raw.reasoning };
+  if (resolveNative(evidence, row)) return null;
+  return { input_tokens: evidence.input, output_tokens: row.out, cached_input_tokens: row.cache_read,
+    cache_write_input_tokens: row.cache_write, reasoning_output_tokens: evidence.reasoning };
 }
 function resetsCounters(current, previous) {
   return !previous || current.input_tokens < previous.input_tokens || current.output_tokens < previous.output_tokens;
@@ -449,6 +451,60 @@ function legacyIdentityCounters(current, previous) {
   const values = Object.fromEntries(codexKeys.map(key => [key, current[key] ?? 0]));
   if (!previous || codexKeys.some(key => values[key] < (previous[key] ?? 0))) return values;
   return Object.fromEntries(codexKeys.map(key => [key, values[key] - (previous[key] ?? 0)]));
+}
+
+// Copies may omit different subsets at either endpoint. Join them before
+// subtracting or closing reasoning intervals. The primary transition keeps
+// equal-sized steps at the same timestamp distinct.
+function journalDeltas(journals) {
+  const transitions = new Map();
+  for (const journal of journals) {
+    let previous, previousRaw;
+    for (const item of journal) {
+      const { input, output } = item.evidence;
+      const raw = { input_tokens: input, output_tokens: output, cached_input_tokens: item.evidence.cached,
+        cache_write_input_tokens: item.evidence.writes, reasoning_output_tokens: item.standardReasoning ? item.evidence.reasoning : undefined };
+      item.originalKey = legacyIdentityCounters(raw, previousRaw);
+      previousRaw = raw;
+      const primary = [input, output];
+      item.checkpoint = hash(JSON.stringify([item.turn, item.t, previous, primary]));
+      previous = primary;
+      const prior = transitions.get(item.checkpoint);
+      if (!prior) transitions.set(item.checkpoint, item);
+      else {
+        if (item.provider !== prior.provider || item.model !== prior.model || item.evidence.conflict ||
+            !mergeEvidence(prior.evidence, item.evidence)) prior.evidence.conflict = true;
+        prior.standardReasoning ||= item.standardReasoning;
+      }
+    }
+  }
+  const deltas = [];
+  for (const journal of journals) {
+    let previous, previousKey, span;
+    for (const item of journal) {
+      const { evidence, standardReasoning } = transitions.get(item.checkpoint);
+      const total = checkpointCounters(evidence);
+      let usage = subtractCounters(total, previous);
+      if (usage) {
+        if (resetsCounters(total, previous)) span = { start: 0, output: 0 };
+        span.output += usage.output_tokens;
+        if (total.reasoning_output_tokens != null && span.start != null) {
+          const reasoning = total.reasoning_output_tokens - span.start;
+          if (reasoning < 0 || reasoning > span.output) usage = null;
+          else span.reasoning = reasoning;
+        }
+      }
+      const key = total && { ...total, reasoning_output_tokens: standardReasoning ? evidence.reasoning : undefined };
+      const keyCounters = usage && legacyIdentityCounters(key, previousKey);
+      previousKey = key;
+      deltas.push({ ...item, usage, span, keyCounters });
+      if (!usage || total.reasoning_output_tokens != null) {
+        span = { start: total?.reasoning_output_tokens, output: 0 };
+      }
+      previous = !usage && previous !== null ? null : total;
+    }
+  }
+  return deltas;
 }
 
 function codexIdentity(item, usage) {
@@ -625,7 +681,7 @@ function reconcileTurns(turns, evidenceFor) {
   }
 }
 
-async function collectCodex(source, config, bounds, accept, comparisons) {
+async function collectCodex(source, config, bounds, accept, comparisons, priorKeys) {
   const entry = sourceEntry(source, 'codex-owned');
   // These two private homes are isolated by Unix account. Shared homes must
   // explicitly opt in and can restrict ownership to a canonical project tree.
@@ -672,7 +728,7 @@ async function collectCodex(source, config, bounds, accept, comparisons) {
         }
         scannedBytes += info.size; if (info.size > MAX_FILE || scannedBytes > 256 * 1024 * 1024) throw new Error('Codex journal exceeds bound');
         const content = (await stableFile(file)).toString('utf8');
-        let meta, turn, model, previous, previousRaw, span, sequence = 0;
+        let meta, turn, model, sequence = 0;
         const records = [], legacy = [], contexts = new Map();
         for (const line of content.split('\n')) {
           if (!line.trim()) continue;
@@ -686,27 +742,10 @@ async function collectCodex(source, config, bounds, accept, comparisons) {
             records.push({ t: event.timestamp, p, turn: p.turn_id ?? turn, model });
           }
           if (event.type === 'event_msg' && p.type === 'token_count' && p.info?.total_token_usage) {
-            const total = checkpointCounters(p.info.total_token_usage);
-            let usage = subtractCounters(total, previous);
-            if (usage) {
-              if (resetsCounters(total, previous)) span = { start: 0, output: 0 };
-              span.output += usage.output_tokens;
-              if (total.reasoning_output_tokens != null && span.start != null) {
-                const reasoning = total.reasoning_output_tokens - span.start;
-                if (reasoning < 0 || reasoning > span.output) usage = null;
-                else span.reasoning = reasoning;
-              }
-            }
-            // Equal deltas at the same instant can still be separate calls.
-            // Only copies of the same cumulative transition are duplicates.
-            const keyCounters = usage && legacyIdentityCounters(p.info.total_token_usage, previousRaw);
-            previousRaw = p.info.total_token_usage;
-            legacy.push({ t: event.timestamp, usage, turn, model, span, keyCounters,
-              checkpoint: hash(JSON.stringify([event.timestamp, previous, total])) });
-            if (!usage || total.reasoning_output_tokens != null) {
-              span = { start: total?.reasoning_output_tokens, output: 0 };
-            }
-            previous = !usage && previous !== null ? null : total;
+            const raw = p.info.total_token_usage;
+            const evidence = typeof raw === 'object' && !Array.isArray(raw)
+              ? counterEvidence(nativeCounters(raw, true)) : { conflict: true };
+            legacy.push({ t: event.timestamp, turn, model, evidence, standardReasoning: raw.reasoning_output_tokens != null });
           }
         }
         if (!meta || !idPattern.test(source.id) || !allowed.has(meta.originator) ||
@@ -714,16 +753,17 @@ async function collectCodex(source, config, bounds, accept, comparisons) {
         const threadId = boundedName(meta.id ?? meta.thread_id), provider = meta.model_provider;
         if (gateways.has(provider)) { entry.excludedGateway += records.length || legacy.length; continue; }
         let thread = threads.get(threadId);
-        if (!thread) { thread = { records: [], legacy: [] }; threads.set(threadId, thread); }
+        if (!thread) { thread = { records: [], journals: [] }; threads.set(threadId, thread); }
         for (const record of records) thread.records.push({ ...record, model: record.p.model ?? record.model ?? contexts.get(record.turn), provider, threadId, cli: meta.originator !== 'acpx' });
-        for (const record of legacy) thread.legacy.push({ ...record, model: record.model ?? contexts.get(record.turn), provider, threadId, cli: meta.originator !== 'acpx' });
+        if (legacy.length) thread.journals.push(legacy.map(record => ({ ...record, model: record.model ?? contexts.get(record.turn),
+          provider, threadId, cli: meta.originator !== 'acpx' })));
       } catch { issue(entry, 'Owned Codex journal unavailable or malformed'); }
     }
     for (const thread of threads.values()) {
       // A modern per-call record and legacy cumulative checkpoint describe the same calls.
       // Prefer records for a turn; cumulative deltas are fallback for legacy-only turns.
       const turns = new Map();
-      for (const item of [...thread.records, ...thread.legacy]) {
+      for (const item of [...thread.records, ...journalDeltas(thread.journals)]) {
         const group = turns.get(item.turn) ?? { calls: [], checkpoints: [], relevant: false };
         const ms = Date.parse(item.t);
         if (ms >= bounds.start && ms < bounds.end) group.relevant = true;
@@ -749,6 +789,8 @@ async function collectCodex(source, config, bounds, accept, comparisons) {
             // Retain existing IDs for ordinary deltas. Disambiguate a second
             // distinct transition without charging a copied journal again.
             const key = hash(identity);
+            const original = hash(codexIdentity(item, item.originalKey));
+            if (original !== key) priorKeys.add('nori-usage:' + original);
             if (!legacyIds.has(key)) legacyIds.set(key, item.checkpoint);
             else if (legacyIds.get(key) !== item.checkpoint) identity = JSON.stringify([key, item.checkpoint]);
           }
@@ -1128,8 +1170,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     return true;
   };
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
-  const comparisons = [];
-  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons));
+  const comparisons = [], priorKeys = new Set();
+  for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, comparisons, priorKeys));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept));
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.
@@ -1194,7 +1236,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   });
   let pricing = 'not-refreshed', native;
   if (requireNativePrices || readNativePrices) {
-    try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches); pricing = 'native-reported'; }
+    try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches, priorKeys); pricing = 'native-reported'; }
     catch (error) {
       // Conflicting identities must fail rather than silently displaying one payload.
       if (requireNativePrices || /^(?:Conflicting|Duplicate) native reported usage identity$/.test(error.message)) throw error;

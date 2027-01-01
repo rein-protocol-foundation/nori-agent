@@ -26,7 +26,12 @@ The fourth review found that a shorter journal could hide a closed interval
 and that checkpoints missed counters supplied by other sources. Eight of the
 first twelve new tests failed before correction. All sixteen now pass, including
 both file orders, profile rows, protected imports and CMO evidence.
-The wider suite passed 487 tests. Two opt-in integrations and a Linux UID test
+The fifth review reproduced a duplicate charge when one checkpoint copy
+omitted a zero reasoning count. Eighteen of 22 copy tests failed initially.
+Both file orders also failed when a richer copy arrived after a synthetic
+refresh. All 24 pass after joining the counters before subtraction and
+checking prior keys against the local mock ledger.
+The wider suite passed 511 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll
