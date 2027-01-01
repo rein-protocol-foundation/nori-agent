@@ -193,7 +193,11 @@ from earlier turns also reduce the allowance for the selected day.
 Optional `allocations` tie each set of increments to its response IDs. A
 longer copy may add responses and increments together. Conflicting assignments
 block refresh. For a closed interval spanning a receipt boundary, `boundaries`
-preserves the combined subset limit and each participating turn's ceiling.
+preserves the connected intervals and the contribution each participating
+turn can make to each interval. A turn cannot reuse the same allowance
+in two intervals. For a mix of explicit and missing counts, `turnLimits`
+bounds the subset for the exact set of neighboring calls. Only calls
+without that subset can use their remaining capacity.
 The protected `adjacent` list binds explicitly reported cache reads, cache
 writes and reasoning to opaque call IDs in the same bounded window. These
 numbers constrain the interval only. They are never priced, posted to Magpie

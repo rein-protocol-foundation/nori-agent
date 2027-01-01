@@ -1946,3 +1946,66 @@ for (const mode of ['direct', 'isolated', 'wide']) {
     });
   }
 }
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const field of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const split of [false, true]) {
+      for (const valid of [false, true]) {
+        test('neighboring calls retain individual limits across intervals, ' + mode + ', ' + field + ', split=' + split + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], ['a'], ['b']]);
+          const capacity = field === 'reasoning_output_tokens' ? 1 : 11;
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+          events[1].payload.usage[field] = 0;
+          if (split) {
+            events[2].payload.info.total_token_usage[field] = 0;
+            events[4].payload.usage[field] = 1;
+          }
+          events[7].payload.usage[field] = split ? 1 : 0;
+          events[8].payload.info.total_token_usage[field] = split ? (valid ? 2 : 1) : (valid ? capacity : capacity + 1);
+          const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+            checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+          const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+          const config = await readRoots(t, roots, mode !== 'direct', period);
+          const expected = !split ? [11, 0, 0, 1, 0] : field === 'reasoning_output_tokens' ? [11, 0, 0, 1, 1] :
+            field === 'cached_input_tokens' ? [10, 1, 0, 1, 0] : [10, 0, 1, 1, 0];
+          await checkNative(config, valid ? expected : undefined);
+        });
+      }
+    }
+  }
+}
+
+test('duplicate boundary evidence cannot increase an allowance or suppress unrelated calls', async t => {
+  const events = sharedSpan([['a', 0], ['a'], ['b', 0, 2], ['other', 0, 2]]);
+  for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+  const calls = events.filter(e => e.type !== 'event_msg');
+  const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+    checkpointFixture(t, calls), checkpointFixture(t, calls)];
+  const config = await readRoots(t, roots, true);
+  const { fetchImpl, requests } = nativeService();
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, false);
+  assert.deepEqual(result.rows.map(r => r.t), [events.at(-1).timestamp]);
+  await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
+
+test('protected interval groups validate capacities, membership and step references', async t => {
+  const events = sharedSpan([['a', 0], ['a'], ['b', 0, 1]]);
+  for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  assert.ok(!body.includes(events[0].timestamp));
+  assert.equal(JSON.parse(body).turnLimits[0][2], 1);
+  for (const change of [
+    data => { data.turnLimits[0][2] = -1; },
+    data => { data.turnLimits[0][1][0] = data.rows[0].rid; },
+    data => { data.boundaries[0][1][0][1][0][0] = '0'.repeat(64); },
+    data => { data.boundaries[0][2][0][1] = -1; },
+  ]) {
+    const data = JSON.parse(body);
+    change(data);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});

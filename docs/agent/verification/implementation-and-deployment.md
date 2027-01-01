@@ -102,7 +102,13 @@ and included unrelated calls. Sixteen of 30 initial tests and three of six
 turn-capacity tests failed. All 36 now pass. The protected export carries
 explicit neighboring subset counts with opaque IDs for validation only.
 It omits neighboring call rows, prompt and output totals, timestamps and text.
-The wider suite passed 892 tests. Two opt-in integrations and a Linux UID test
+The nineteenth review found that missing counts could borrow capacity
+from other calls in a neighboring turn. Earlier limits on a turn spanning
+several intervals could also disappear. Eighteen of 36 new cases failed
+before correction. The reader now checks the connected intervals together
+and applies the upper bound for the matching call set. All 38 additions
+pass, including duplicate copies and malformed metadata.
+The wider suite passed 930 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

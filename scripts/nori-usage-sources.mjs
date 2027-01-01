@@ -942,7 +942,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(item.turn, group);
       }
-      const observations = [];
+      const observations = [], neighboring = new Map();
       for (const { calls, checkpoints } of turns.values()) {
         for (const item of calls.length ? calls : checkpoints) observations.push(item);
       }
@@ -961,7 +961,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               if (id != null && !validIdentity(id)) continue;
               rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
                 : responseIdentity(map[item.provider] ?? item.provider, id);
-              rememberAdjacent(ranges, 'nori-usage:' + rid, checkpointCall(item).evidence);
+              rememberAdjacent(ranges, neighboring, turnKey(item), 'nori-usage:' + rid, checkpointCall(item).evidence);
             } else if (item.usage && Object.values(item.usage).some(Boolean)) {
               rid = hash(checkpointIdentity(item));
               for (const alias of checkpointAliases(item)) rememberTurn(turnKeys, item, alias, 'prior');
@@ -987,6 +987,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
+      saveTurnLimits(ranges, neighboring);
       const mixed = new Map();
       for (const [turn, group] of turns) {
         if (!group.calls.length || !group.checkpoints.length) continue;
@@ -1261,44 +1262,75 @@ function checkShared([field, groups, constraints], evidenceFor, exporting) {
 // The protected reader needs an actual lower bound even if another call
 // is missing a subset. Keep only these three optional constraints, keyed
 // by opaque response ID. Never project an adjacent call into a usage row.
-function rememberAdjacent(ranges, id, evidence) {
+function rememberAdjacent(ranges, neighboring, turn, id, evidence) {
   for (const { field } of subsets) {
     if (evidence[field] != null) ranges.adjacent.push([id, field, evidence[field]]);
   }
+  if (!neighboring.has(turn)) neighboring.set(turn, new Map());
+  const calls = neighboring.get(turn);
+  if (!calls.has(id)) calls.set(id, {});
+  if (!mergeEvidence(calls.get(id), evidence)) calls.get(id).conflict = true;
 }
 
-// A closed span may include calls recorded in another isolated home. Keep
-// its combined constraint and opaque turn references, not other-day rows.
-// Per-turn counters apply only when the span includes that entire turn.
-function boundaryRanges(turns, { field, capacity }, bounds, target) {
-  const spans = new Map(), totals = new Map();
-  for (const { checkpoints } of turns.values()) {
-    const seen = new Set();
-    for (const item of checkpoints) {
-      const size = item.usage?.[capacity];
-      if (!size) continue;
-      const key = turnKey(item), span = item.spans[field];
-      if (!seen.has(item.checkpoint)) {
-        totals.set(key, (totals.get(key) ?? 0) + size);
-        seen.add(item.checkpoint);
+// A turn containing both explicit and missing counts has a tighter upper
+// bound than the whole turn. Only omitted calls can add their capacity.
+// Bind this aggregate to the exact ID set, never to unrelated calls.
+function saveTurnLimits(ranges, neighboring) {
+  for (const calls of neighboring.values()) {
+    if (calls.size < 2) continue;
+    for (const { field } of subsets) {
+      let upper = 0, explicit = 0;
+      for (const evidence of calls.values()) {
+        const row = {};
+        if (resolveNative(evidence, row)) { upper = null; break; }
+        if (evidence[field] != null) explicit++;
+        const prompt = row.in + row.cache_read + row.cache_write;
+        upper = whole(upper + subsetBounds({ ...evidence, input: prompt }, field, true)[1]);
       }
-      if (span.amount == null) continue;
-      if (!spans.has(span)) spans.set(span, new Map());
-      const turnsInSpan = spans.get(span);
-      const part = turnsInSpan.get(key) ?? { size: 0, selected: false, outside: false };
-      const time = Date.parse(item.t);
-      if (time >= bounds.start && time < bounds.end) part.selected = true;
-      else part.outside = true;
-      part.size += size;
-      turnsInSpan.set(key, part);
+      if (upper != null && explicit && explicit < calls.size) {
+        ranges.turnLimits.push([field, [...calls.keys()], upper]);
+      }
     }
   }
-  for (const [span, parts] of spans) {
-    // A wider export can be narrowed by the reader at any turn boundary.
-    if (![...parts.values()].some(p => p.selected) || (parts.size === 1 && ![...parts.values()].some(p => p.outside))) continue;
-    if ([...parts].every(([turn, part]) => totals.get(turn) === part.size)) {
-      target.push([field, span.amount, [...parts].map(([key, part]) => [key, Math.min(part.size, span.amount)])]);
+}
+
+// Keep each connected set of closed intervals, including earlier intervals
+// sharing a turn with this receipt. Split copies must use each step once.
+function boundaryRanges(turns, { field, capacity }, bounds, target) {
+  const spans = new Map(), byTurn = new Map(), free = new Map();
+  for (const { checkpoints } of turns.values()) {
+    const chosen = new Map();
+    for (const item of checkpoints) {
+      if (!item.usage?.[capacity]) continue;
+      const prior = chosen.get(item.checkpoint);
+      if (!prior || (prior.spans[field].amount == null && item.spans[field].amount != null)) chosen.set(item.checkpoint, item);
     }
+    for (const item of chosen.values()) {
+      const key = turnKey(item), span = item.spans[field], size = item.usage[capacity];
+      if (span.amount == null) { free.set(key, (free.get(key) ?? 0) + size); continue; }
+      if (!spans.has(span)) spans.set(span, { parts: new Map(), selected: false });
+      const interval = spans.get(span), time = Date.parse(item.t);
+      if (time >= bounds.start && time < bounds.end) interval.selected = true;
+      interval.parts.set(key, (interval.parts.get(key) ?? 0) + size);
+      if (!byTurn.has(key)) byTurn.set(key, new Set());
+      byTurn.get(key).add(span);
+    }
+  }
+  const seen = new Set();
+  for (const [first, interval] of spans) {
+    if (!interval.selected || seen.has(first)) continue;
+    const component = new Set([first]), groups = new Set(), limits = [];
+    for (const span of component) {
+      seen.add(span);
+      const { parts } = spans.get(span);
+      for (const key of parts.keys()) {
+        if (groups.has(key)) continue;
+        groups.add(key);
+        for (const other of byTurn.get(key)) component.add(other);
+      }
+      limits.push([span.amount, [...parts].map(([key, n]) => [key, Math.min(n, span.amount)])]);
+    }
+    target.push([field, limits, [...groups].map(key => [key, free.get(key) ?? 0])]);
   }
 }
 
@@ -1346,35 +1378,54 @@ function checkBoundaries(ranges, turnKeys, owners, identities, evidenceFor, reje
     if (!counts.has(key)) counts.set(key, count);
     else if (counts.get(key) !== count) counts.set(key, null);
   }
-  for (const [field, amount, limits] of ranges.boundaries) {
-    // Only the participating turns can absorb this allowance. Respect each
-    // turn's own ceiling even when several calls omit the same subset.
-    const selected = new Set(), outside = new Set();
-    let min = 0, max = 0, invalid = false;
-    for (const [turn, ceiling] of limits) {
+  const caps = new Map();
+  for (const [field, ids, upper] of ranges.turnLimits) {
+    const key = field + hash(JSON.stringify([...ids].sort()));
+    caps.set(key, Math.min(upper, caps.get(key) ?? Infinity));
+  }
+  for (const [field, limits, members] of ranges.boundaries) {
+    const selected = new Set(), outside = new Set(), groups = new Map();
+    let invalid = false;
+    for (const [turn, free] of members) {
       const group = turns.get(turn);
-      if (!group) { max += ceiling; continue; }
-      let turnMin = 0, turnMax = 0;
-      for (const id of group.call.size ? group.call : group.step) {
+      const ids = group?.call.size ? group.call : group?.step;
+      let min = 0, max = ids ? 0 : Infinity;
+      const neighbors = [];
+      let priorMax = 0;
+      for (const id of ids ?? []) {
         if (selected.has(id) || outside.has(id)) { invalid = true; continue; }
         if (identities.has(id)) {
           selected.add(id);
           const [low, high] = subsetBounds(evidenceFor(id) ?? {}, field, exporting);
-          turnMin += low;
-          turnMax += high;
+          min += low;
+          max += high;
         } else {
           outside.add(id);
+          neighbors.push(id);
           const count = counts.get(id + field);
           if (count === null) invalid = true;
-          turnMin += count ?? 0;
-          turnMax += count ?? ceiling;
+          min += count ?? 0;
+          priorMax += count ?? Infinity;
         }
       }
-      if (turnMin > ceiling) invalid = true;
-      min += turnMin;
-      max += Math.min(ceiling, turnMax);
+      if (neighbors.length > 1) {
+        const key = field + hash(JSON.stringify(neighbors.sort()));
+        priorMax = Math.min(priorMax, caps.get(key) ?? Infinity);
+      }
+      const spans = new Map();
+      if (free) spans.set({}, free);
+      groups.set(turn, { bounds: { min, max: max + priorMax, spans } });
     }
-    if (outside.size && (invalid || amount < min || amount > max)) for (const id of selected) reject(id);
+    if (!outside.size || !selected.size) continue;
+    const intervals = limits.map(([amount, parts]) => {
+      const span = { amount, capacity: 0 };
+      for (const [key, n] of parts) {
+        span.capacity += n;
+        groups.get(key).bounds.spans.set(span, n);
+      }
+      return span;
+    });
+    if (invalid || !fitsSubsets([...groups.values()], intervals)) for (const id of selected) reject(id);
   }
 }
 
@@ -1619,14 +1670,16 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       exportedRows.set(candidate.rid, candidate);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
     }
+    const neighboring = new Map();
     for (const [turn, kind, rid] of turns) {
       if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
-        rememberAdjacent(ranges, rid, counterEvidence(exportedRows.get(rid)));
+        rememberAdjacent(ranges, neighboring, turn, rid, counterEvidence(exportedRows.get(rid)));
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
       turnKeys.push([turn, missing ? 'incomplete' : kind, rid]);
     }
+    saveTurnLimits(ranges, neighboring);
     for (const pair of pairs) {
       if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
           !pair.every(key => typeof key === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(key))) {
@@ -1639,7 +1692,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     sharedLimits(value.sharedLimits, exportedRows, current, ranges.shared);
     const opaque = key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key);
     let budget = MAX_ROWS * 8;
-    for (const name of ['allocations', 'adjacent', 'boundaries']) {
+    for (const name of ['allocations', 'adjacent', 'boundaries', 'turnLimits']) {
       if (value[name] !== undefined && (!Array.isArray(value[name]) || value[name].length > MAX_ROWS * 3)) throw Error();
     }
     for (const [steps, ids] of value.allocations ?? []) {
@@ -1654,12 +1707,29 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       if (!outsideCalls.has(id) || !subsets.some(s => s.field === field) || !Number.isSafeInteger(count) || count < 0) throw Error();
       ranges.adjacent.push([id, field, count]);
     }
-    for (const [field, amount, limits] of value.boundaries ?? []) {
-      if (!subsets.some(s => s.field === field) || !Number.isSafeInteger(amount) || amount < 0 ||
-          !Array.isArray(limits) || !limits.length || (budget -= limits.length) < 0 ||
-          !limits.every(pair => Array.isArray(pair) && pair.length === 2 && opaque(pair[0]) &&
-            Number.isSafeInteger(pair[1]) && pair[1] >= 0 && pair[1] <= amount)) throw Error();
-      ranges.boundaries.push([field, amount, limits]);
+    const counter = n => Number.isSafeInteger(n) && n >= 0;
+    for (const [field, ids, upper] of value.turnLimits ?? []) {
+      if (!subsets.some(s => s.field === field) || !counter(upper) || !Array.isArray(ids) ||
+          (budget -= ids.length) < 0 || ids.length < 2 || !ids.every(id => outsideCalls.has(id))) throw Error();
+      ranges.turnLimits.push([field, ids, upper]);
+    }
+    for (const [field, limits, members] of value.boundaries ?? []) {
+      if (!subsets.some(s => s.field === field) || !Array.isArray(limits) || !limits.length ||
+          !Array.isArray(members) || !members.length || (budget -= members.length + limits.length) < 0) throw Error();
+      const known = new Set();
+      for (const pair of members) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !opaque(pair[0]) ||
+            known.has(pair[0]) || !counter(pair[1])) throw Error();
+        known.add(pair[0]);
+      }
+      for (const limit of limits) {
+        if (!Array.isArray(limit) || limit.length !== 2) throw Error();
+        const [amount, parts] = limit;
+        if (!counter(amount) || !Array.isArray(parts) || !parts.length || (budget -= parts.length) < 0 ||
+            !parts.every(pair => Array.isArray(pair) && pair.length === 2 && known.has(pair[0]) &&
+              counter(pair[1]) && pair[1] <= amount) || new Set(parts.map(p => p[0])).size !== parts.length) throw Error();
+      }
+      ranges.boundaries.push([field, limits, members]);
     }
     if (value.checkpointRanges !== undefined) {
       if (!Array.isArray(value.checkpointRanges) || value.checkpointRanges.length > MAX_ROWS * 3) throw Error();
@@ -2044,7 +2114,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
-    allocations: [], adjacent: [], boundaries: [] };
+    allocations: [], adjacent: [], boundaries: [], turnLimits: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
@@ -2185,11 +2255,14 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const allocations = ranges.allocations.map(([steps, keys]) => [steps, keys.map(id => owners.get(id) ?? id)])
       .filter(([, keys]) => keys.every(key => ids.has(key)));
     if (allocations.reduce((n, [steps, keys]) => n + steps.length + keys.length, 0) +
-        ranges.boundaries.reduce((n, [, , turns]) => n + turns.length, 0) > MAX_ROWS * 8 ||
-        [allocations, ranges.boundaries, ranges.adjacent].some(list => list.length > MAX_ROWS * 3)) throw Error();
+        ranges.turnLimits.reduce((n, [, keys]) => n + keys.length, 0) +
+        ranges.boundaries.reduce((n, [, limits, members]) =>
+          n + members.length + limits.reduce((m, [, parts]) => m + 1 + parts.length, 0), 0) > MAX_ROWS * 8 ||
+        [allocations, ranges.boundaries, ranges.adjacent, ranges.turnLimits].some(list => list.length > MAX_ROWS * 3)) throw Error();
     if (allocations.length) exportMetadata.allocations = allocations;
     if (ranges.adjacent.length) exportMetadata.adjacent = ranges.adjacent;
     if (ranges.boundaries.length) exportMetadata.boundaries = ranges.boundaries;
+    if (ranges.turnLimits.length) exportMetadata.turnLimits = ranges.turnLimits;
     if (explicitTotals.length) exportMetadata.explicitTotals = explicitTotals;
     if (checkpointKeys.length) exportMetadata.checkpointKeys = checkpointKeys;
     if (turnKeys.length) exportMetadata.turnKeys = turnKeys;
