@@ -951,6 +951,11 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
           if (selected) group.relevant = true;
+          if (!item.p && !item.usage && validIdentity(item.turn) && validIdentity(item.threadId)) {
+            // A broken transition has no billable row, but a different root
+            // can hold the call or a conflicting copy of the same step.
+            rememberTurn(turnKeys, item, 'nori-usage:' + hash(checkpointIdentity(item)), 'invalidStep');
+          }
           const closes = item.predecessor && subsets.some(({ key }) =>
             item.previous?.[key] == null && item.total?.[key] != null);
           if (item.usage && (closes || Object.values(item.usage).some(Boolean))) {
@@ -986,7 +991,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               if (id != null && !validIdentity(id)) continue;
               rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
                 : responseIdentity(map[item.provider] ?? item.provider, id);
-              rememberAdjacent(ranges, 'nori-usage:' + rid, checkpointCall(item).evidence);
+              item.outsideRid = 'nori-usage:' + rid;
+              rememberAdjacent(ranges, item.outsideRid, checkpointCall(item).evidence);
             } else if (item.usage && Object.values(item.usage).some(Boolean)) {
               rid = hash(checkpointIdentity(item));
               for (const alias of checkpointAliases(item)) rememberTurn(turnKeys, item, alias, 'prior');
@@ -1015,11 +1021,16 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       const mixed = new Map();
       for (const [turn, group] of turns) {
         if (!group.calls.length || !group.checkpoints.length) continue;
+        // With no selected checkpoint, a neighboring call can account
+        // for its own steps. Do not bind them to a separate current call.
+        const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
+        const outside = group.calls.filter(item => !item.rid);
+        const separate = ids.size && outside.length && outside.every(item => item.outsideRid && !ids.has(item.outsideRid)) &&
+          group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
         // Late per-call evidence supersedes the cumulative receipt, but an
         // earlier refresh may already have recorded the step. A single
         // matching call can reuse that key. Multiple candidates must stop
         // refresh if the old step exists, without a quadratic cross product.
-        const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
         const candidates = [...ids].slice(0, 2);
         const seen = new Set();
         for (const item of group.checkpoints) {
@@ -1033,7 +1044,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             for (const rid of candidates) rememberCheckpoint(priorKeys, alias, rid);
           }
         }
-        if (ids.size && seen.size) {
+        if (separate) {
+          // Retain the old ledger guard above. Do not claim this step as
+          // an allocation for the unrelated selected response.
+          group.calls = outside;
+          group.relevant = false;
+        } else if (ids.size && seen.size) {
           const steps = [...seen].map(checkpoint => hash(checkpointIdentity({ threadId: group.calls[0].threadId, checkpoint })));
           ranges.allocations.push([steps, [...ids]]);
         }
@@ -1073,11 +1089,11 @@ function rememberTurn(keys, item, rid, kind = item.p ? 'call' : 'step') {
 function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
   const turns = new Map();
   for (const [key, kind, rid] of keys) {
-    if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set() });
+    if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set(), invalidStep: new Set() });
     turns.get(key)[kind].add(rid);
   }
-  for (const { call, step, prior, incomplete } of turns.values()) {
-    if ((!call.size || !step.size) && !incomplete.size) continue;
+  for (const { call, step, prior, incomplete, invalidStep } of turns.values()) {
+    if ((!call.size || !step.size) && !incomplete.size && !invalidStep.size) continue;
     const calls = [...call].filter(id => identities.has(id));
     const steps = [...step].filter(id => identities.has(id));
     // A cumulative total may check a complete response but cannot supply a
@@ -1086,9 +1102,14 @@ function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
       const evidence = cmo?.byRid.get(id) ?? identities.get(id).evidence;
       return !evidence || resolveNative(evidence, {});
     });
-    if (incomplete.size || (calls.length && steps.length && (incompleteCall || calls.length > 1 || steps.length > 1))) {
-      // Equal counts are not enough to collapse several distinct charges.
-      for (const id of [...calls, ...steps]) {
+    const ambiguous = incomplete.size || (calls.length && steps.length && (incompleteCall || calls.length > 1 || steps.length > 1));
+    // A broken checkpoint prevents reconciliation with calls and their
+    // fallback copies. Without a selected call it can invalidate only a
+    // matching step. Keep independent deltas and their old ledger guards.
+    const disputedTurn = ambiguous || (invalidStep.size && calls.length);
+    const disputedSteps = disputedTurn ? steps : steps.filter(id => invalidStep.has(id));
+    if (disputedTurn || disputedSteps.length) {
+      for (const id of [...calls, ...disputedSteps]) {
         const identity = identities.get(id);
         identity.disputed = true;
         if (identity.entry) conflict(identity.entry);
@@ -2022,7 +2043,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const turns = value.turnKeys === undefined ? [] : value.turnKeys;
     if (!Array.isArray(turns) || turns.length > MAX_ROWS || !turns.every(pair =>
       Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && /^[a-f0-9]{64}$/.test(pair[0]) &&
-      ['call', 'step', 'prior', 'incomplete'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
+      ['call', 'step', 'prior', 'incomplete', 'invalidStep'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
       throw new Error('Invalid turn inventory');
     }
     const pairs = value.checkpointKeys === undefined ? [] : value.checkpointKeys;

@@ -175,7 +175,12 @@ The optional `turnKeys` list links a hashed thread and turn to an opaque
 call or step ID when the two formats live in separate roots. To check either
 order of adjacent receipts it includes keys up to 25 hours on each side,
 covering a Los Angeles daylight-saving transition. These include possible
-pre-upgrade IDs. Neighboring calls never become rows in the selected day.
+pre-upgrade IDs. An `invalidStep` entry preserves only the opaque turn
+and checkpoint IDs when the exporter cannot validate a delta. It invalidates
+linked calls and their fallback copies across roots. Without a selected
+call, a conflicting copy invalidates only the matching step. Independent
+deltas after recovery remain visible. Neighboring calls never become rows
+in the selected day.
 An omitted reasoning field remains unknown across the protected boundary.
 The optional `inclusiveInputs` list identifies Codex rows whose original
 prompt count included cache reads and writes. Omitted cache subsets stay

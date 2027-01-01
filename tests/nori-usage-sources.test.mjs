@@ -2457,3 +2457,73 @@ for (const isolated of [false, true]) for (const split of [false, true]) {
     }
   }
 }
+
+for (const isolated of [false, true]) {
+  for (const side of ['before', 'selected', 'after']) for (const reverse of [false, true]) {
+    for (const [name, evidence, valid] of [
+      ['bad total', { ...snapshot(11, 1), total_tokens: 13 }, false],
+      ['missing output', { input_tokens: 11, total_tokens: 12 }, false],
+      ['missing input', { output_tokens: 1, total_tokens: 12 }, false],
+      ['bad reasoning', snapshot(11, 1, 2), false],
+      ['valid', { ...snapshot(11, 1), total_tokens: 12 }, true],
+    ]) {
+      test('invalid step in another root, isolated=' + isolated + ', ' + side + ', reverse=' + reverse + ', ' + name, async t => {
+        const timestamp = side === 'selected' ? time :
+          new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+        const roots = [checkpointFixture(t, [cumulative(evidence, timestamp)]),
+          checkpointFixture(t, [record('current', snapshot(11, 1, 0))])];
+        await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+
+  for (const side of ['before', 'after']) {
+    const timestamp = new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+    for (const split of [false, true]) {
+      test('separate call outside receipt owns its step, isolated=' + isolated + ', ' + side + ', split=' + split, async t => {
+        const other = { ...record('other', snapshot(11, 1, 0)), timestamp };
+        const step = cumulative(snapshot(11, 1, 0), timestamp);
+        const current = record('current', snapshot(8, 2, 1));
+        const roots = split ? [[other, current], [step]] : [[other, step, current]];
+        await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), [8, 0, 0, 2, 1]);
+      });
+    }
+    test('invalid step outside receipt in unrelated turn stays local, isolated=' + isolated + ', ' + side, async t => {
+      const roots = [checkpointFixture(t, [
+        { type: 'turn_context', timestamp, payload: { turn_id: 'unrelated', model: 'gpt-5.4-mini' } },
+        cumulative(snapshot(11, 1, 2), timestamp)]), checkpointFixture(t, [record('current', snapshot(11, 1, 0))])];
+      await checkNative(await readRoots(t, roots, isolated), [11, 0, 0, 1, 0]);
+    });
+  }
+  test('a contradictory copy invalidates only its matching fallback step, isolated=' + isolated, async t => {
+    const roots = [checkpointFixture(t, [cumulative({ ...snapshot(11, 1), total_tokens: 13 })]),
+      checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative(snapshot(18, 5), new Date(Date.parse(time) + 1000).toISOString())])];
+    const config = await readRoots(t, roots, isolated);
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, false);
+    assert.deepEqual(result.rows.map(row => [row.in, row.out]), [[7, 4]]);
+  });
+}
+
+for (const isolated of [false, true]) {
+  const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  test('invalid step cannot leave a second copy of the disputed call, isolated=' + isolated, async t => {
+    const roots = [[cumulative(snapshot(11, 1, 2), before)], [record('current', snapshot(11, 1, 0))],
+      [cumulative(snapshot(11, 1, 0))]];
+    await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated));
+  });
+
+  test('independent adjacent call retains the old ledger guard, isolated=' + isolated, async t => {
+    const step = cumulative(legacyShape, before);
+    const config = checkpointFixture(t, [step]);
+    const { fetchImpl, requests, reported } = nativeService();
+    const read = journalReader(t, config, isolated);
+    const yesterday = calendarDayBounds({ date: '2026-11-04' });
+    assert.equal((await refreshNoriUsage({ config: await read(yesterday), bounds: yesterday, now, fetchImpl })).refresh.accepted, 1);
+    const other = { ...record('other', legacyShape), timestamp: before };
+    codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events: [other, step, record('current', snapshot(8, 2, 1))] });
+    await assert.rejects(refreshNoriUsage({ config: await read(), bounds, now, fetchImpl }), /Conflicting native reported/);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    assert.equal(reported.size, 1);
+  });
+}
