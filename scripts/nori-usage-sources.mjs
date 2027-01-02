@@ -1585,7 +1585,8 @@ function separateResetCopies(ranges) {
   // The first snapshot of a reset journal may itself be a copy of
   // another journal's increment. Follow that incoming edge before
   // deciding whether the old initial endpoint was a suffix.
-  const initial = new Map(), copies = new Map(), repeats = new Set();
+  const { roots } = endpointSequences(ranges);
+  const initial = new Map(), copies = new Map(), repeats = new Set(), afterReset = new Set();
   for (const [step, , prior, input, output] of ranges.endpoints) {
     if (!prior && !ranges.origins.has(step)) initial.set(ledgerLink(step), step);
     const origin = ranges.origins.get(step);
@@ -1593,13 +1594,14 @@ function separateResetCopies(ranges) {
     const key = ledgerLink(origin), target = ledgerLink(input || output ? step : prior);
     copies.set(key, copies.has(key) && copies.get(key) !== target ? null : target);
     if (!input && !output) repeats.add(key);
+    else if (roots.has(prior)) afterReset.add(key);
   }
   // Resolve exact reset chains first. A later increment can return to
   // the initial amount at the very same clock, creating a false cycle
   // if its tentative alias is followed instead of the recorded edge.
   const recorded = [...pairs.values()];
-  function trace(aliases) {
-    const origins = ledgerResetOrigins(ranges, aliases);
+  function trace(aliases, advances = aliases) {
+    const origins = ledgerResetOrigins(ranges, aliases, advances);
     for (const [local, step] of recorded) {
       const first = initial.get(origins.get(ledgerLink(step)));
       if (!first) continue;
@@ -1610,12 +1612,16 @@ function separateResetCopies(ranges) {
   trace();
   // A file can resume on an unchanged observation. Follow its actual
   // predecessor before considering a matching increment after the reset.
-  // A conflicting target stays unresolved in both passes.
   if (repeats.size && repeats.size < copies.size) trace(new Map([...repeats].map(key => [key, copies.get(key)])));
-  if (copies.size) trace(copies);
+  // Ordinary increments can also follow a shared checkpoint. Never
+  // use a post-reset increment to replace the start of its own history.
+  if (copies.size) {
+    const advances = afterReset.size ? new Map(copies) : copies;
+    for (const key of afterReset) if (advances.get(key)) advances.delete(key);
+    trace(copies, advances);
+  }
   // A later file may have mistaken the pre-reset observation for a
   // copy of its last increment. Remove only that alias, never the row.
-  const { roots } = endpointSequences(ranges);
   for (const [step, , prior] of [...ranges.endpoints, ...ranges.contextSteps]) {
     const origin = ranges.origins.get(step), root = roots.get(prior);
     if (origin && ranges.origins.get(origin) !== origin && root && related.has(origin + root)) ranges.origins.delete(step);
@@ -1845,11 +1851,14 @@ function resolveCopy(copies, id) {
 
 // Follow exact advancing transitions across files. Context outside the
 // private window contributes only opaque links, never token capacity.
-function ledgerResetOrigins(ranges, copies) {
+function ledgerResetOrigins(ranges, copies, advances) {
   const origins = new Map();
   if (!ranges.ledgerResets.length) return origins;
   const parents = new Map(), successors = new Map(), resets = new Set(), roots = new Map();
-  function link(step, prior, reset = false) {
+  function link(step, predecessor, reset = false) {
+    // A file can resume at a copy and then advance before it resets.
+    // Normalize every incoming edge before checking for forks or cycles.
+    const prior = resolveCopy(reset ? copies : advances, predecessor);
     if (parents.has(step) && (parents.get(step) !== prior || resets.has(step) !== reset)) parents.set(step, null);
     else parents.set(step, prior);
     if (reset) resets.add(step);
@@ -1862,7 +1871,7 @@ function ledgerResetOrigins(ranges, copies) {
     }
   }
   for (const [step, prior] of ranges.ledgerLinks) link(step, prior);
-  for (const [step, prior] of ranges.ledgerResets) link(step, resolveCopy(copies, prior), true);
+  for (const [step, prior] of ranges.ledgerResets) link(step, prior, true);
   for (const id of ranges.invalidSteps) roots.set(ledgerLink(id), null);
   for (const id of parents.keys()) {
     if (roots.has(id)) continue;

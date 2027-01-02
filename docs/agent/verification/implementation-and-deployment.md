@@ -272,6 +272,21 @@ refused 136 of 144. The revised reader still refuses 88 of those cases.
 All 66 dispatch controls passed. The wider suite passed 11,084 with
 the same three skips.
 
+Independent review blocked `ee3621e5`. A file resumed at a repeated
+(22,2) and advanced to (33,3) before resetting. Of 240 controls with a
+one-millisecond offset, 176 rejected valid usage. Resolving all aliases
+on ordinary increments then broke 16 existing same-clock reset controls.
+The reader now follows copies on ordinary and opaque links while excluding
+post-reset increments that could replace the start of their own history.
+The repeated snapshot case keeps four charges totaling 60 tokens.
+Another 360 in-memory controls with three advances passed. When the shared
+step was itself an increment, eight mixed-journal controls still refused
+a call on the other side of an explicit zero. Both `250729f1` and
+`ee3621e5` refused those eight controls as well.
+All 408 new regressions and 66 dispatch controls passed. The wider
+suite passed 11,492 with the same three skips. Scaffold and whitespace
+checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

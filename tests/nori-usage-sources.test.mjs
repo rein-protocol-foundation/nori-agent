@@ -5462,24 +5462,28 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
-  for (const resumed of [false, true]) for (const zero of [false, true]) for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
-    test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant, resumed], async t => {
+  for (const history of ['start', 'resume', 'advance']) for (const zero of [false, true])
+    for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
+    test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant, history], async t => {
+      const resumed = history !== 'start';
       const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
       const start = cumulative(snapshot(33, 3, 0));
       const reset = cumulative(snapshot(11, 1, 0), at(2));
       const later = [cumulative(snapshot(22, 2, 0), at(3)), cumulative(snapshot(33, 3, 0), variant === 'same-time' ? time : at(4))];
       if (variant === 'other-turn') for (const event of later) Object.assign(event.payload, { turn_id: 'turn-2', model: 'gpt-5.4-mini' });
       const middle = cumulative(snapshot(44, 4, 0), at(1));
-      const roots = [checkpointFixture(t, [resumed ? middle : start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset]),
+      const extra = history === 'advance' ? [cumulative(snapshot(55, 5, 0), at(1))] : [];
+      const roots = [checkpointFixture(t, [resumed ? middle : start, ...extra, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset]),
         checkpointFixture(t, [reset, ...later]), checkpointFixture(t, [later.at(-1)])];
       if (resumed) roots.unshift(checkpointFixture(t, [start, middle]));
       if (reverse) roots.reverse();
       const service = nativeService();
       const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
-      assert.equal((await refresh()).refresh.accepted, resumed ? 5 : 4);
+      const count = (resumed ? 5 : 4) + extra.length;
+      assert.equal((await refresh()).refresh.accepted, count);
       roots.reverse();
-      assert.equal((await refresh()).refresh.skipped, resumed ? 5 : 4);
-      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), resumed ? 84 : 72);
+      assert.equal((await refresh()).refresh.skipped, count);
+      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), (resumed ? 84 : 72) + extra.length * 12);
     });
   }
 
@@ -5561,16 +5565,19 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
   }
 
   for (const zero of [false, true]) for (const layout of ['local', 'mixed', 'split', 'reverse']) {
-    for (const skew of [-1, 0, 1]) for (const variant of ['alone', 'tail', 'conflict', 'prior']) {
+    for (const advance of [false, true]) for (const skew of [-1, 0, 1])
+      for (const variant of ['alone', 'tail', 'conflict', 'prior']) {
       if (layout === 'mixed' && variant === 'prior') continue;
-      test('a repeated checkpoint bridges two files across a real reset, ' + [mode, zero, layout, skew, variant], async t => {
+      test('a repeated checkpoint bridges two files across a real reset, ' + [mode, zero, layout, advance, skew, variant], async t => {
         const total = snapshot(22, 2, 0);
         const shared = cumulative(total, new Date(Date.parse(time) + skew).toISOString());
         const prefix = [cumulative(total), shared], suffix = [shared];
+        if (advance) suffix.push(cumulative(snapshot(33, 3, 0)));
         if (zero) suffix.push(cumulative(snapshot(0, 0, 0)));
         suffix.push(cumulative(snapshot(11, 1, 0)), cumulative(total));
         if (layout === 'mixed') {
           prefix.unshift(record('first', total));
+          if (advance) suffix.unshift(record('extra', snapshot(11, 1, 0)));
           suffix.unshift(record('second', snapshot(11, 1, 0)), record('third', snapshot(11, 1, 0)));
         }
         if (variant === 'conflict') suffix[0] = cumulative(snapshot(22, 2, 1), shared.timestamp);
@@ -5587,10 +5594,11 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
           return;
         }
         if (variant === 'prior') priorStep(service, time, 22, 2, [0, 0]);
-        assert.equal((await refresh()).refresh.accepted, variant === 'prior' ? 2 : 3);
+        const expected = advance ? [12, 12, 12, 24] : [12, 12, 24];
+        assert.equal((await refresh()).refresh.accepted, expected.length - Number(variant === 'prior'));
         roots.reverse();
-        assert.equal((await refresh()).refresh.skipped, 3);
-        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), [12, 12, 24]);
+        assert.equal((await refresh()).refresh.skipped, expected.length);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), expected);
       });
     }
   }

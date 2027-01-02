@@ -172,6 +172,8 @@ unchanged nonzero observation. This keeps equal repeats on opposite sides
 of a reset separate even at one timestamp. Billable IDs stay unchanged.
 When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
+Follow the same predecessor through any ordinary increments between
+the shared observation and the reset, including opaque ledger links.
 If a separate export has already merged that increment and the combined
 history places the reset after its own successor, refuse the refresh.
 If copies of that repeat disagree, check the last advancing step in the
@@ -267,6 +269,7 @@ that recognizes tagged IDs when rolling back after the first such write.
 对非零累计值的零增量观察，标识中加入前一次实际增量的标识。即使时间戳相同，也能区分
 重置两侧的重复快照。计费行标识保持不变。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
+若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
 若单独导出时已经合并了该增量，合并历史后又发现重置指向自身后续的增量，则拒绝刷新。
 重复快照的副本有冲突时，即使轮次已经改变，也要核对同一序列中最近的非零增量，
 排除争议用量并拒绝刷新。
