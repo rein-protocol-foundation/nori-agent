@@ -229,6 +229,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 首次归零时间，直接下降则取前一项观察时间。区间外的重置时间不导出，也不以
 导出起点代替。
 `repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
+`allocations` 可在第三项按严格递增顺序记录从零开始的步骤下标，表示同一日志、同一组
+调用中后面还有非零增量。时间倒序时按日志顺序确定终值，重置前的计数不参与下一步相减。
+若混合日志已经包含重置步骤，只核对其独立副本的终值和旧账本键，不再单独计价。
 
 累计计数跨轮次延续，终值标签按线程及累计输入、输出生成。日志轮换后，前缀与单独的
 起始快照终值相同但缺少证明副本的中间记录时，拒绝有歧义的写入。纯累计新账本键在
@@ -469,8 +472,14 @@ interleaved copies must also agree on intermediate checkpoints. The reader
 combines the endpoints across copies and checks that the resulting increments
 can satisfy the per-turn counts together. Across midnight, contributions
 from earlier turns also reduce the allowance for the selected day.
-Optional `allocations` tie each set of increments to its response IDs. A
-longer copy may add responses and increments together. Conflicting assignments
+Optional `allocations` tie each set of increments to its response IDs.
+The optional third field lists zero-based step indices in strictly
+increasing order. Each listed step has a later nonzero increment in
+the same journal and allocation. This preserves physical order when
+a counter decreases and timestamps run backwards. It never carries a
+numerical baseline across a reset. A standalone copy of the reset step
+retains its endpoint constraints and old ledger keys even when the mixed
+allocation already accounts for its usage. A longer copy may add responses and increments together. Conflicting assignments
 block refresh. For a closed interval spanning a receipt boundary, `boundaries`
 preserves the connected intervals and the contribution each participating
 turn can make to each interval. A turn cannot reuse the same allowance

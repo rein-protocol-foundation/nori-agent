@@ -5317,6 +5317,59 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const gap of [-1, 0, 1]) for (const reverse of [false, true]) {
+    for (const layout of ['alone', 'tail', 'prefix', 'local']) for (const repeat of [false, true]) {
+      test('mixed endpoint follows physical decreases, ' + [mode, gap, reverse, layout, repeat], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const before = snapshot(22, 2, 0), after = snapshot(11, 1, 0);
+        const initial = [{ ...record('before', before), timestamp: at(990) }, cumulative(before, at(1000))];
+        const events = [...initial, { ...record('after', after), timestamp: at(1001) }, cumulative(after, at(1000 + gap))];
+        if (repeat) events.push(cumulative(after, at(1002)));
+        const full = checkpointFixture(t, events), tail = checkpointFixture(t, [events.at(-1)]);
+        const roots = [full];
+        if (layout === 'local') codexJournal(full.codexRoots[0].root, reverse ? 'a.jsonl' : 'z.jsonl', { events: [events.at(-1)] });
+        if (layout === 'tail') roots.push(tail);
+        if (layout === 'prefix') roots.push(checkpointFixture(t, initial), tail);
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const refresh = async sources => refreshNoriUsage({ config: await read(t, sources), bounds, now, fetchImpl: service.fetchImpl });
+        const first = await refresh(roots);
+        assert.equal(first.refresh.accepted, 2);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 2);
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 36);
+      });
+    }
+  }
+
+  for (const kind of ['legacy', 'model', 'provider', 'reasoning', 'cached']) for (const reverse of [false, true]) {
+    test('mixed direct reset copy preserves conflicts, ' + [mode, kind, reverse], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const before = snapshot(22, 2, 0), after = { ...snapshot(11, 1, 0), cached_input_tokens: 0 };
+      const full = checkpointFixture(t, [record('before', before), cumulative(before, at(1000)),
+        { ...record('after', after), timestamp: at(1001) }, cumulative(after, at(999))]);
+      const tail = checkpointFixture(t, []);
+      const evidence = { ...after };
+      if (kind === 'reasoning') evidence.reasoning_output_tokens = 1;
+      if (kind === 'cached') evidence.cached_input_tokens = 1;
+      const root = tail.codexRoots[0].root;
+      codexJournal(root, 'checkpoints.jsonl', { events: [cumulative(evidence, at(999))],
+        model: kind === 'model' ? 'other-model' : 'gpt-5.4-mini' });
+      if (kind === 'provider') {
+        const path = join(root, 'sessions/2026/11/05/checkpoints.jsonl');
+        writeFileSync(path, readFileSync(path, 'utf8').replace('pilot-openai', 'another-provider'));
+      }
+      const config = await read(t, reverse ? [tail, full] : [full, tail]);
+      const service = nativeService();
+      if (kind === 'legacy') priorStep(service, at(999), 11, 1);
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }),
+        kind === 'legacy' ? /Conflicting native reported/ : /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    });
+  }
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });
@@ -5379,5 +5432,19 @@ for (const change of ['before', 'after', 'fraction', 'implicit', 'absent']) {
       await assert.rejects(result, /Incomplete owned/);
       assert.ok(service.requests.every(r => r.method !== 'POST'));
     }
+  });
+}
+
+for (const order of [[0, 0], [1, 0], [-1], [2], [0.5], '0']) {
+  test('validate protected mixed step order, ' + JSON.stringify(order), async t => {
+    const before = snapshot(22, 2, 0), after = snapshot(11, 1, 0);
+    const root = checkpointFixture(t, [record('before', before), cumulative(before), record('after', after),
+      cumulative(after, new Date(Date.parse(time) - 1).toISOString())]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    assert.deepEqual(data.allocations[0][2], [0]);
+    data.allocations[0][2] = order;
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
   });
 }

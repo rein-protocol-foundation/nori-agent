@@ -93,6 +93,17 @@ preceding increment. All 149 new checks, including five export validation
 cases, and the 66 dispatch controls passed. The wider suite passed 6,467
 with the same three skips. CI checks the new native offset after restart.
 
+Independent review blocked `a6f16a74` after a direct decrease. The
+second snapshot arrived 1 ms earlier by clock than the first, and its
+repeated copy charged another 12 tokens after rotation. Of 192 controls,
+52 recharged and 48 refused the initial mixed allocation when a separate
+root copied the reset itself. The latter also failed on `250729f1`.
+Preserve observed journal order separately from the numerical baseline.
+A reset copy with the same physical ID keeps its constraints and old keys
+while the verified responses own the charge. All 192 controls, 40 conflict
+and ledger cases, six import validation cases and 66 dispatch checks passed.
+The wider suite passed 6,705 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

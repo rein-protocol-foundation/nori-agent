@@ -560,7 +560,7 @@ function journalDeltas(journals) {
     }
   }
   const deltas = [];
-  for (const journal of journals) {
+  for (const [journalIndex, journal] of journals.entries()) {
     let previous, spans, predecessor, recoveryAt, zeroAt, previousAt, advanced = false;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
@@ -586,7 +586,7 @@ function journalDeltas(journals) {
       if (usage && advanced && !total.input_tokens && !total.output_tokens) zeroAt = Math.min(zeroAt ?? at, at);
       else zeroAt = undefined;
       previousAt = at;
-      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor, recoveryAt, advanced, resetAt });
+      deltas.push({ ...item, journalIndex, order: deltas.length, usage, spans, previous, total, predecessor, recoveryAt, advanced, resetAt });
       if (total?.input_tokens || total?.output_tokens) advanced = true;
       // Recovery separates sequences, not just the first increment.
       if (!usage) recoveryAt = previous === null && total ? Date.parse(item.t) : null;
@@ -1403,8 +1403,18 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // refresh if the old step exists, without a quadratic cross product.
         const candidates = [...ids].slice(0, 2);
         const seen = new Set(), contexts = new Set();
+        const lastByJournal = new Map(), advanced = new Set();
         for (const item of group.checkpoints) {
           if (!candidates.length || !item.usage || !Object.values(item.usage).some(Boolean)) continue;
+          // Reset the numerical baseline on a decrease, but preserve
+          // physical succession within each journal. A copied prefix or
+          // suffix in a different file supplies no ordering evidence.
+          const ms = Date.parse(item.t);
+          if (ms >= bounds.start && ms < bounds.end) {
+            const last = lastByJournal.get(item.journalIndex);
+            if (last && last !== item.checkpoint) advanced.add(last);
+            lastByJournal.set(item.journalIndex, item.checkpoint);
+          }
           const context = JSON.stringify([item.checkpoint, item.contextTurn]);
           if (contexts.has(context)) continue;
           contexts.add(context);
@@ -1412,7 +1422,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           // A separate root can still put a reset between this step and
           // today's calls. Keep neighboring legacy keys on their step
           // until every source has contributed its sequence boundaries.
-          const ms = Date.parse(item.t);
           if (canLink(item) && (ms < bounds.start || ms >= bounds.end) &&
               ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
             rememberNeighborStep(item);
@@ -1441,8 +1450,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           group.calls = outside;
           group.relevant = false;
         } else if (ids.size && seen.size) {
-          const steps = [...seen].map(checkpoint => hash(checkpointIdentity({ threadId: group.calls[0].threadId, checkpoint })));
-          ranges.allocations.push([steps, [...ids]]);
+          const followed = [];
+          const steps = [...seen].map((checkpoint, i) => {
+            if (advanced.has(checkpoint)) followed.push(i);
+            return hash(checkpointIdentity({ threadId: group.calls[0].threadId, checkpoint }));
+          });
+          ranges.allocations.push([steps, [...ids], followed]);
         }
         mixed.set(turn, { relevant: group.relevant, calls: group.calls.map(checkpointCall),
           checkpoints: group.checkpoints.map(({ checkpoint, spans, usage }) => ({ checkpoint, spans, usage })) });
@@ -1502,7 +1515,23 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
     ranges.stepWindows.delete(origin);
     replacements.set(origin, step);
   }
-  if (!replacements.size) return billing;
+  // At a direct decrease the reset step and its standalone copy have
+  // exactly the same ID. Keep the endpoint for validation, but let the
+  // complete mixed allocation own its charge and historical aliases.
+  const allocated = new Set();
+  for (const [steps, calls] of ranges.allocations) {
+    if (calls.length < 2) continue;
+    for (const step of steps) {
+      if (ranges.origins.get(step) !== step) continue;
+      const id = 'nori-usage:' + step, copy = identities.get(id);
+      if (!copy?.row || !priorKeys.has(id) || !copy.evidence || resolveNative(copy.evidence, {})) continue;
+      allocated.add(id);
+      identities.delete(id);
+      copy.entry.records--;
+      copy.entry.duplicates++;
+    }
+  }
+  if (!replacements.size && !allocated.size) return billing;
   // A later increment links to the last *nonzero* transition. The
   // endpoint reconciler inserts repeated observations between them.
   function replace(id) {
@@ -1520,9 +1549,9 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
   }
   for (const targets of priorKeys.values()) for (const id of [...targets]) {
     const step = replacements.get(id.slice('nori-usage:'.length));
-    if (step) {
+    if (step || allocated.has(id)) {
       targets.delete(id);
-      const target = 'nori-usage:' + step;
+      const target = step ? 'nori-usage:' + step : id;
       if (identities.has(target)) targets.add(target);
       else for (const owner of priorKeys.get(target) ?? []) targets.add(owner);
     }
@@ -1563,6 +1592,9 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
   const selected = new Map(), continued = new Set();
   for (const [step, turn, , input, output] of ranges.endpoints) {
     if ((input || output) && ranges.totals.has(step)) selected.set(step, turn);
+  }
+  for (const [steps, , followed] of ranges.allocations) {
+    for (const index of followed) continued.add(steps[index]);
   }
   // A zero delta points to the last advancing step, even across turns.
   // Preserve its earliest observed clock without changing either ID or
@@ -3509,12 +3541,14 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     for (const name of ['allocations', 'adjacent', 'boundaries', 'turnLimits', 'endpoints', 'contextSteps']) {
       if (value[name] !== undefined && (!Array.isArray(value[name]) || value[name].length > MAX_ROWS * 3)) throw Error();
     }
-    for (const [steps, ids] of value.allocations ?? []) {
+    for (const [steps, ids, followed = []] of value.allocations ?? []) {
       if (!Array.isArray(steps) || !Array.isArray(ids) || !steps.length || !ids.length ||
           (budget -= steps.length + ids.length) < 0 || !steps.every(opaque) ||
           !ids.every(id => isUsageKey(id) && exportedRows.has(id))) throw Error();
+      if (!Array.isArray(followed) || followed.length > steps.length || !followed.every((index, i) =>
+        Number.isSafeInteger(index) && index >= 0 && index < steps.length && (!i || followed[i - 1] < index))) throw Error();
       const kept = ids.filter(id => current.has(id));
-      if (kept.length) ranges.allocations.push([steps, kept]);
+      if (kept.length) ranges.allocations.push([steps, kept, followed]);
     }
     // A journal may contain both the selected row and a neighboring
     // copy. The latter still needs its own validated window.
@@ -4153,7 +4187,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   }
   const undisputed = rows.filter(row => {
     const identity = identities.get(row.rid);
-    return !identity.disputed && !identity.incomplete;
+    return identity && !identity.disputed && !identity.incomplete;
   });
   let guards;
   if (!exportMetadata) {
@@ -4206,7 +4240,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
     if (limits.length) exportMetadata.sharedLimits = limits;
     if (ranges.checkpoints.reduce((n, range) => n + range[3].length, 0) > MAX_ROWS * 3) throw Error();
     if (ranges.checkpoints.length) exportMetadata.checkpointRanges = ranges.checkpoints;
-    const allocations = ranges.allocations.map(([steps, keys]) => [steps, keys.map(id => owners.get(id) ?? id)])
+    const allocations = ranges.allocations.map(([steps, keys, followed]) =>
+      [steps, keys.map(id => owners.get(id) ?? id), ...(followed.length ? [followed] : [])])
       .filter(([, keys]) => keys.every(key => ids.has(key)));
     if (allocations.reduce((n, [steps, keys]) => n + steps.length + keys.length, 0) +
         ranges.boundaries.reduce((n, [, limits, members]) =>
