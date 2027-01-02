@@ -168,6 +168,17 @@ boundaries to the millisecond, both reporting orders, separate files,
 reversed copies and historical keys. Another 576 in-memory checks varied
 the spacing of the copies. All 54 original comparisons passed. The
 wider suite passed 4,823 with no failures.
+The twenty-fifth review found a third root could assign a call to a
+reset interval without its checkpoint. On `a9c8b6a5`, 48 of 90 cases
+failed, including reverse-order direct and daily ledger checks. The
+reader now assigns both observations using the same boundaries.
+All 90 cases passed across six file orders. A further test covered
+old exports, hidden timestamps and invalid step windows. Another 900
+in-memory comparisons varied the checkpoint and reset times. Two
+1,900-step stress cases exceeded the transport limit during development.
+Reusing recovery blocks brought all six staggered-call cases below
+8,000,000 bytes. The 54 original comparisons passed. The wider suite
+passed 4,914 with no failures.
 
 A separate invalid-export control still fails closed as on `c40449b9`.
 Remove the local call from the checkpoint file, leaving a bad (11,3)

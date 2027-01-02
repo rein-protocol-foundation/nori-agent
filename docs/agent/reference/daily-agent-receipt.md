@@ -212,7 +212,15 @@ fallback separately in each sequence. A repeated reset still represents a
 baseline. The optional `sequences` list identifies the original opaque turn,
 the earlier sequence, and the portion of its interval inside the export.
 Time blocks cover neighboring portions without exporting their timestamps.
-Calls in another root follow the same boundary. A copy that stops before
+Calls and checkpoints in other roots follow the same boundary, even
+when the root with the reset has no copy of the checkpoint. The optional
+`stepWindows` list pairs a physical transition ID with its opaque time
+blocks. The reader checks the block length and requires each ID to name
+a unique entry in the window list and a known transition. A continued
+step reuses its recovery blocks. A daily selection uses the enclosing
+file's inventory. A dated step beyond the daily 25-hour window retains
+its ledger association without adding to the day's capacity.
+A copy that stops before
 the reset follows the matching physical step in the longer copy. Ledger
 identities retain the original turn. Without a verified boundary, a late
 response must still be checked against the earlier checkpoint.

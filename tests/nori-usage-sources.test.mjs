@@ -4564,3 +4564,67 @@ for (const before of [false, true]) for (const offset of [-1, 0, 1]) {
     }
   }
 }
+
+for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+  for (const mode of ['direct', 'daily', 'wide']) for (const order of ['call', 'step', 'legacy', 'excess', 'fresh']) {
+    test('a third root closes the sequence for both the call and its checkpoint, ' + [files, mode, order], async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const at = hours => new Date(Date.parse(bounds.end) + hours * 3600000).toISOString();
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(usage, at(-1));
+      const call = { ...record('actual', order === 'excess' ? snapshot(9, 2, 0) : usage), timestamp: at(1) };
+      const roots = {
+        a: checkpointFixture(t, [step]),
+        b: checkpointFixture(t, [call]),
+        c: checkpointFixture(t, [cumulative(snapshot(16, 4, 0), at(26)), cumulative(snapshot(0, 0, 0), at(27))]),
+      };
+      const { fetchImpl, reported, requests } = nativeService();
+      const refresh = (config, bounds) => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      const current = order === 'step' || order === 'legacy' ? next : bounds;
+      if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      } else if (order === 'step' || order === 'call') {
+        const prior = order === 'step' ? roots.a : roots.b;
+        const initial = await journalReader(t, prior, true)({ start: bounds.start, end: next.end });
+        assert.equal((await refresh(initial, order === 'step' ? bounds : next)).refresh.accepted, 1);
+      }
+      const imports = [];
+      if (mode !== 'direct') for (const name of files) {
+        const period = name === 'c' ? { start: bounds.start, end: at(48) }
+          : current === bounds ? { start: first.start, end: bounds.end } : { start: next.start, end: at(48) };
+        imports.push(...(await journalReader(t, roots[name], true)(mode === 'daily' ? current : period)).imports);
+      }
+      const config = mode === 'direct' ? await readRoots(t, [...files].map(name => roots[name]), false) : { imports };
+      if (order === 'fresh') assert.equal((await refresh(config, current)).refresh.accepted, 1);
+      else await assert.rejects(refresh(config, current), /Conflicting native reported|refresh refused/);
+      assert.equal(reported.size, order === 'excess' ? 0 : 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, order === 'legacy' ? 0 : reported.size);
+    });
+  }
+}
+
+test('a private checkpoint window is optional, bounded and tied to one transition', async t => {
+  const prior = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  const step = cumulative(snapshot(8, 2, 0), prior);
+  const call = { ...record('actual', snapshot(8, 2, 0)), timestamp: bounds.start };
+  const config = await readRoots(t, [checkpointFixture(t, [step]), checkpointFixture(t, [call])], true);
+  const file = config.imports[0].path;
+  const body = readFileSync(file, 'utf8');
+  assert.ok(!body.includes(prior) && !body.includes(String(Date.parse(prior))));
+  const value = JSON.parse(body);
+  const [id, packed] = value.stepWindows[0];
+  await checkNative(config, [8, 0, 0, 2, 0]);
+  for (const windows of [[[id, 'bad']], [['0'.repeat(64), packed]], [[id, packed], [id, packed]]]) {
+    writeFileSync(file, JSON.stringify({ ...value, stepWindows: windows }));
+    const { fetchImpl, requests } = nativeService();
+    await assert.rejects(refreshNoriUsage({ config, bounds, fetchImpl, now }), /refresh refused/);
+    assert.ok(!requests.some(r => r.method === 'POST'));
+  }
+  delete value.stepWindows;
+  writeFileSync(file, JSON.stringify(value));
+  await checkNative(config, [8, 0, 0, 2, 0]);
+});

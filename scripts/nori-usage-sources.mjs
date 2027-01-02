@@ -1108,6 +1108,11 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             }
             const target = selected ? ranges.endpoints : ranges.contextSteps;
             const step = hash(checkpointIdentity(item));
+            // Daily rows already carry a time. A private or wide step
+            // can fall in the hidden part of a different root's interval.
+            if ((!selected || projection?.stepTimes) && !ranges.stepWindows.has(step)) {
+              ranges.stepWindows.set(step, callWindow(item, ms));
+            }
             if (selected && projection?.stepTimes && Object.values(item.usage).some(Boolean)) {
               projection.stepTimes.set(step, ms);
             }
@@ -1209,10 +1214,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           item.rid = row.rid;
           if (canLink(item)) {
             const key = rememberTurn(turnKeys, item, row.rid);
-            if (item.p) {
-              ranges.referenceTimes.set(key, ms);
-              if (projection?.datedCalls) projection.datedCalls.set(key, { threadId: item.threadId });
-            }
+            ranges.referenceTimes.set(key, ms);
+            if (item.p && projection?.datedCalls) projection.datedCalls.set(key, { threadId: item.threadId });
           }
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
@@ -1788,13 +1791,32 @@ function assignSequences(ranges, keys) {
     for (let i = 2; i < tree.length; i++) include(i, tree[i >> 1]);
     for (let i = 0; i < n; i++) matches.set(times[i], tree[n + i]);
   }
-  // A shorter copy can end before the explicit zero. Its identical
-  // physical step still belongs to the interval observed in the full copy.
+  // Another root may establish a reset without repeating this step.
+  // Keep every occurrence of the physical transition in one sequence.
+  function matchWindow(turn, candidate, packed) {
+    for (const tag of packedIds(unpackKeys(packed, 27))) {
+      candidate = firstReset(turn, candidate, blockReset(turn, tag));
+    }
+    return candidate;
+  }
+  for (const tuple of keys) {
+    const [source, kind, id] = tuple;
+    if (kind !== 'step') continue;
+    const turn = original.get(source) ?? source;
+    const numeric = dated.get(turn)?.get(ranges.referenceTimes.get(tuple));
+    if (numeric) assigned.set(turn + id, firstReset(turn, assigned.get(turn + id), numeric));
+  }
+  // A continued step already carries the same time blocks for recovery.
+  const continued = new Map();
+  for (const [, id, packed] of ranges.callWindows) continued.set(id, packed);
   const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
   for (const [step, key] of endpoints) {
-    if (!original.has(key)) continue;
-    const turn = original.get(key), id = turn + 'nori-usage:' + step;
-    assigned.set(id, firstReset(turn, assigned.get(id), key));
+    const turn = original.get(key) ?? key, id = turn + 'nori-usage:' + step;
+    if (!intervals.has(turn)) continue;
+    let match = firstReset(turn, assigned.get(id), key === turn ? undefined : key);
+    const packed = ranges.stepWindows.get(step) ?? continued.get('nori-usage:' + step);
+    if (packed) match = matchWindow(turn, match, packed);
+    if (match) assigned.set(id, match);
   }
   for (const endpoint of endpoints) {
     const turn = original.get(endpoint[1]) ?? endpoint[1];
@@ -1815,10 +1837,7 @@ function assignSequences(ranges, keys) {
       continue;
     }
     // The local file may already have assigned a later reset.
-    let match = source === turn ? undefined : source;
-    for (const tag of packedIds(unpackKeys(packed, 27))) {
-      match = firstReset(turn, match, blockReset(turn, tag));
-    }
+    const match = matchWindow(turn, source === turn ? undefined : source, packed);
     if (match) window[0] = match;
   }
   for (const tuple of keys) {
@@ -2668,7 +2687,7 @@ function feasibleRanges(nodes) {
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
   'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows',
-  'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows',
+  'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows', 'stepWindows',
 ]);
 function packConstraints(metadata) {
   const lists = Object.fromEntries(Object.entries(metadata).filter(([key]) => constraintFields.has(key)));
@@ -2890,6 +2909,17 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const windowTimes = new WeakMap(), dated = new Map();
     const parent = enclosing?.outer ?? value;
     if (parent !== value) unpackConstraints(parent);
+    if (parent.stepWindows !== undefined) {
+      if (!Array.isArray(parent.stepWindows) || parent.stepWindows.length > MAX_ROWS * 3) throw Error();
+      const known = new Set([...(parent.endpoints ?? []), ...(parent.contextSteps ?? [])].map(tuple => tuple[0]));
+      for (const pair of parent.stepWindows) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !known.delete(pair[0]) ||
+            unpackKeys(pair[1], 27).length !== 27 * 32) throw Error();
+        const [step, packed] = pair;
+        if (ranges.stepWindows.has(step) && ranges.stepWindows.get(step) !== packed) throw Error();
+        ranges.stepWindows.set(step, packed);
+      }
+    }
     if (parent.resetWindows !== undefined) {
       if (!Array.isArray(parent.resetWindows) || parent.resetWindows.length > MAX_ROWS) throw Error();
       const known = new Set((parent.sequences ?? []).map(tuple => tuple[1]));
@@ -3113,8 +3143,13 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       if ((!exportedRows.has(rid) && !mixedSteps.has(step)) || (stepTurns.has(rid) && stepTurns.get(rid) !== turn)) throw Error();
       if (current.has(rid) || (mixedSteps.has(step) && selectedTurns.has(turn))) ranges.endpoints.push(tuple);
       else {
-        if (Date.parse(exportedRows.get(rid)?.t) < bounds.start) turnKeys.push([turn, 'earlier', rid]);
-        ranges.contextSteps.push(tuple);
+        const ms = Date.parse(exportedRows.get(rid)?.t);
+        if (ms < bounds.start) turnKeys.push([turn, 'earlier', rid]);
+        // Preserve the ledger association across the whole export, but
+        // only a step visible to a daily scan may supply capacity.
+        if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000) {
+          ranges.guards.endpoints.push(tuple);
+        } else ranges.contextSteps.push(tuple);
       }
     }
     for (const tuple of value.turnLimits ?? []) {
@@ -3529,7 +3564,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, resetWindows: [], uncertainResets: new Set(),
+    interval, stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
@@ -3745,6 +3780,14 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     for (const name of ['priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
       if (ranges[name].length > MAX_ROWS) throw Error();
       if (ranges[name].length) exportMetadata[name] = ranges[name];
+    }
+    // Nested days use the enclosing scan's inventory. Continued steps
+    // reuse their recovery windows instead of storing the same blocks twice.
+    if (!projection || projection.stepTimes) {
+      for (const [, kind, rid] of turnKeys) {
+        if (kind === 'continued') ranges.stepWindows.delete(rid.slice('nori-usage:'.length));
+      }
+      if (ranges.stepWindows.size) exportMetadata.stepWindows = [...ranges.stepWindows];
     }
     if (checkpointKeys.length > 4096) {
       const groups = new Map();
