@@ -5539,6 +5539,54 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const zero of [false, true]) for (const reverse of [false, true]) for (const independent of [false, true]) {
+    for (const variant of ['alone', 'tail', 'copy', 'prefix', 'mixed', 'third', 'conflict', 'old', 'legacy', 'offset', 'anchored']) {
+      test('identical ACP increments after a same-clock reset, ' + [mode, zero, reverse, independent, variant], async t => {
+        const half = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const segment = [cumulative(half), cumulative(total)];
+        const reset = zero ? [cumulative(snapshot(0, 0, 0))] : [];
+        const events = [...segment, ...reset, ...segment];
+        if (variant === 'third') events.push(...reset, ...segment);
+        const count = variant === 'third' ? 6 : 4;
+        if (variant === 'mixed') events.unshift(...Array.from({ length: count }, (_, i) => record('actual-' + i, half)));
+        const roots = [checkpointFixture(t, events)];
+        if (variant === 'copy') roots.push(checkpointFixture(t, events));
+        const tail = checkpointFixture(t, [cumulative(snapshot(22, 2, variant === 'conflict' ? 1 : 0))]);
+        if (variant !== 'alone') roots.push(tail);
+        if (variant === 'offset' || variant === 'anchored') {
+          roots.push(checkpointFixture(t, [segment[1], ...reset, ...segment]));
+          if (variant === 'anchored') roots.push(checkpointFixture(t, [segment[1], ...reset, ...events]));
+        }
+        if (independent) codexJournal(roots[0].codexRoots[0].root, 'other.jsonl', {
+          thread: 'independent', events: [cumulative(snapshot(44, 4, 0)), cumulative(snapshot(33, 3, 0))],
+        });
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const refresh = async files => refreshNoriUsage({ config: await read(t, files), bounds, now, fetchImpl: service.fetchImpl });
+        if (variant === 'legacy' || variant === 'old') priorStep(service, time, 11, 1, variant === 'old' ? [0, 0] : undefined);
+        if (variant === 'conflict' || variant === 'legacy' || variant === 'offset') {
+          await assert.rejects(refresh(roots), variant === 'legacy' ? /Conflicting native/ : /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        const prior = variant === 'prefix' ? 2 : Number(variant === 'old');
+        if (prior === 2) assert.equal((await refresh([checkpointFixture(t, segment)])).refresh.accepted, prior);
+        const size = count + Number(variant === 'anchored') + (independent ? 2 : 0);
+        assert.equal((await refresh(roots)).refresh.accepted, size - prior);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, size);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), count * 12 + (variant === 'anchored' ? 24 : 0) + (independent ? 84 : 0));
+        service.requests.length = 0;
+        if (variant === 'anchored') {
+          assert.equal((await refresh([tail])).refresh.skipped, 1);
+          assert.equal(service.reported.size, size);
+        } else {
+          await assert.rejects(refresh([tail]), /Conflicting native reported/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+      });
+    }
+  }
+
   for (const order of ['ab', 'ba', 'abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
     'cabd', 'cadb', 'cbad', 'cbda', 'cdab', 'cdba', 'dabc', 'dacb', 'dbac', 'dbca', 'dcab', 'dcba']) {
     for (const alternate of order.length === 2 ? [true] : [false, true]) for (const proof of ['none', 'lower', 'higher', 'both']) {

@@ -352,6 +352,19 @@ passed. All 66 dispatch checks passed. The wider suite passed 13,420
 with the same three skips. Scaffold and whitespace checks passed.
 Native persistence remains for CI.
 
+Independent review blocked `538dc339`. Repeating the entire sequence
+(11,1) → (22,2) across a reset in one millisecond lost two charges.
+Of 224 initial cases, 192 failed. Later occurrences of each advancing
+transition now get their own IDs within a journal. Complete copies agree
+on those IDs. A shorter file starting one step before the reset can
+leave the starting amount ambiguous. Eight additional probes exposed
+that case. The reader now refuses it without evidence of the order.
+All 352 new checks and 80 in-memory controls passed. The two runs total
+48 tokens, or 132 with the independent thread. Three runs total 72.
+All 66 dispatch checks passed. The wider suite passed 13,772 with
+the same three skips. Scaffold and whitespace checks passed. Native
+persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

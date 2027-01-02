@@ -33,6 +33,11 @@ When advances alternate with resets, the fragments (33,3) → (22,2) →
 (44,4) and (44,4) → (11,1) → (33,3) can support 120 or 132 tokens.
 Both the two-file and four-file layouts require one consistent order.
 Neither missing nor contradictory evidence permits a write.
+Two identical runs of (11,1) → (22,2) in one millisecond retain four
+charges totaling 48 tokens across a reset. A final snapshot copy adds
+nothing. A separate thread adds 84 tokens. A shorter file starting at
+(22,2) before the reset leaves the order ambiguous until a continuous
+journal confirms that earlier start, giving five charges and 72 tokens.
 After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
@@ -78,6 +83,9 @@ day, both reporting orders retain 60 tokens across the two dates.
 重置和增量交替时，(33,3) → (22,2) → (44,4) 和 (44,4) → (11,1) → (33,3)
 可以对应 120 或 132 个 token。无论分成两份还是四份日志，只有一种明确顺序时
 才允许写入。证据缺失或互相矛盾时零写入。
+同一毫秒内重置前后各有一段 (11,1) → (22,2) 时，保留四笔共 48 个 token。
+末条副本不增加费用，独立线程另计 84 个。若短文件从重置前的 (22,2) 开始，
+顺序不明时拒绝写入，连续日志证明还有更早的起点时计入五笔共 72 个 token。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。

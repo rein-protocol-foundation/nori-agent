@@ -568,21 +568,29 @@ function journalDeltas(journals) {
   for (const journal of journals) {
     // The implicit origin and an explicit all-zero baseline are equivalent.
     let previous = [0, 0], advance;
+    const occurrences = new Map();
     for (const item of journal) {
       const { input, output } = item.evidence;
       const primary = [input, output];
       const start = input < previous[0] || output < previous[1] ? [0, 0] : previous;
-      // A reset can bring the counters back to the same total in
-      // one millisecond. Only unchanged observations need their last
-      // advance to distinguish the two histories. Billable keys stay
-      // independent of how much history a journal copy retained.
+      // A reset can replay an entire sequence in one millisecond.
+      // Keep the original ID for the first advance. Only a second
+      // occurrence within the same journal proves another charge.
       const transition = [item.turn, item.t, start, primary];
       if (advance && (input || output) && input === previous[0] && output === previous[1]) {
         transition.push(advance.checkpoint);
         if (item.turn === advance.turn && item.model && advance.model && item.model !== advance.model) {
           item.evidence.conflict = true;
         }
-      } else advance = item;
+      } else {
+        advance = item;
+        if (input || output) {
+          const key = JSON.stringify(transition);
+          const count = occurrences.get(key) ?? 0;
+          occurrences.set(key, count + 1);
+          if (count) transition.push(count);
+        }
+      }
       item.checkpoint = hash(JSON.stringify(transition));
       previous = primary;
       const prior = transitions.get(item.checkpoint);
@@ -1619,22 +1627,49 @@ function protectResetStarts(ranges, related) {
 // before deleting a charge. Conflicting histories can also supply two
 // predecessors for a reset, only one of which closes the cycle.
 function checkResetCycles(ranges) {
-  const next = new Map(), incoming = new Map(), steps = new Map();
+  const next = new Map(), incoming = new Map(), steps = new Map(), stamps = new Map();
   function link(from, to) {
     if (!next.has(from)) next.set(from, []);
     next.get(from).push(to);
     incoming.set(to, (incoming.get(to) ?? 0) + 1);
   }
-  for (const [step, , prior] of ranges.endpoints) {
+  for (const [step, turn, prior] of ranges.endpoints) {
     const id = ledgerLink(step);
     steps.set(id, step);
+    if (ranges.resetPairs.size > 1 && ranges.totals.has(step) && ranges.endpointTimes.has(step)) {
+      stamps.set(id, [turn, ranges.totals.get(step), ranges.endpointTimes.get(step)].join(':'));
+    }
     if (prior) link(ledgerLink(prior), id);
   }
   for (const [id, step] of steps) {
     const origin = ranges.origins.get(step);
     if (origin && !ranges.origins.has(origin) && steps.has(ledgerLink(origin))) link(id, ledgerLink(origin));
   }
-  for (const [reset, prior] of ranges.ledgerResets) link(prior, reset);
+  // A shorter file may start one step before a repeated reset. Its
+  // first reset then has a different occurrence number. Count both
+  // only if one journal places both after that same starting step.
+  const starts = new Map();
+  for (const [reset, prior] of ranges.ledgerResets) {
+    link(prior, reset);
+    if (!stamps.has(prior) || !stamps.has(reset)) continue;
+    const first = steps.get(prior), step = steps.get(reset);
+    if (!ranges.resetPairs.has(first + step)) continue;
+    const key = stamps.get(prior) + '/' + stamps.get(reset);
+    if (starts.has(key) && starts.get(key) !== first) {
+      ranges.invalidSteps.add(starts.get(key));
+      ranges.invalidSteps.add(first);
+    }
+    starts.set(key, first);
+  }
+  for (const [reset, prior] of ranges.ledgerResets) {
+    if (!stamps.has(prior) || !stamps.has(reset)) continue;
+    const step = steps.get(reset);
+    const first = starts.get(stamps.get(prior) + '/' + stamps.get(reset));
+    if (first && !ranges.resetPairs.has(first + step)) {
+      ranges.invalidSteps.add(first);
+      ranges.invalidSteps.add(step);
+    }
+  }
   // Remove all steps reachable in a valid order. What remains depends
   // on a cycle, including charges that use a disputed baseline.
   const pending = [...next.keys()].filter(id => !incoming.has(id));
