@@ -226,7 +226,7 @@ function agentEndpoint(agent, timestamp) {
   // from this charge. An unchanged repeat may arrive after the write
   // with a timestamp earlier than the physical step.
   const at = Date.parse(timestamp) + Number(match[2]);
-  const step = /:acp-step-([0-9a-f]{24})$/.exec(agent.slice(0, match.index))?.[1];
+  const step = /:acp-step-([0-9a-f]{24}|[0-9a-f]{64})$/.exec(agent.slice(0, match.index))?.[1];
   return { tag: match[1], step, boundary: match[3] && Number.isSafeInteger(at) ? at : -Infinity };
 }
 async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set(), guards) {
@@ -253,12 +253,19 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     // A mixed journal may lose all its response rows while retaining
     // the full cumulative chain. Check the exact terminal transition
     // even if that transition still has a predecessor or a reset.
-    if (!tag && marker?.step) mixedSteps.add(marker.step);
+    if (!tag && marker?.step) mixedSteps.add(marker.step.slice(0, 24));
     // A shorter journal may have been charged before the reset was
     // visible. Only an exact current ID with the same endpoint can use
     // the new evidence. Its full accounting still has to match below.
     const sameStep = key && owned.has(id) && guards?.tags.get(id) === key;
-    if (key && !(sameStep && guards.separated.has(id))) {
+    // An adjacent charge cannot supply a public reset clock. Only the
+    // exact pair seen across a reset in one journal can exempt it from
+    // the equal-total guard. Other charges at that total still veto.
+    const first = guards?.initial.get(key);
+    const step = tag ? id.slice('nori-usage:'.length) : marker?.step;
+    const independent = first && step?.length === 64 && !owned.has(id) &&
+      guards.ledgerResets.has(resetProof(first, step));
+    if (key && !independent && !(sameStep && guards.separated.has(id))) {
       let boundary = marker?.tag === key ? marker.boundary : -Infinity;
       if (guards?.sharedResets.has(id)) {
         // A repeat and a distinct reset end at the same instant.
@@ -306,7 +313,7 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     if (mixed || reset) {
       const at = guards.clocks.get(row.rid);
       const offset = at == null ? '' : '.' + (at - Date.parse(row.t));
-      const step = mixed ? ':acp-step-' + guards.calls.get(row.rid).slice(0, 24) : '';
+      const step = mixed ? ':acp-step-' + guards.calls.get(row.rid) : '';
       wire.agent = boundedName(row.agent + step + ':acp-end-' + tag + offset + (reset ? '.r' : ''));
     }
     guards.wire.set(row.rid, wire);
@@ -692,6 +699,10 @@ function rememberOrigin(ranges, step, origin, dimensions) {
 
 function checkpointIdentity(item) {
   return JSON.stringify(['codex-checkpoint', item.threadId, item.checkpoint]);
+}
+
+function resetProof(first, step) {
+  return hash(JSON.stringify(['acp-reset', first, step]));
 }
 
 function codexIdentity(item, usage) {
@@ -1194,6 +1205,14 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         const key = turnKey(item);
         const group = turns.get(key) ?? { calls: [], checkpoints: [], relevant: false };
         const ms = Date.parse(item.t);
+        // Use the full ledger date range, including the excluded 25h
+        // endpoint. The proof discloses no neighboring time or counts.
+        if (item.priorInitial && ms >= queryStart && ms < queryEnd &&
+            (item.usage?.input_tokens || item.usage?.output_tokens) &&
+            ranges.totals.get(item.priorInitial) === endpointTag(item.threadId, item.total.input_tokens, item.total.output_tokens)) {
+          const step = hash(checkpointIdentity(item));
+          if (step !== item.priorInitial) ranges.ledgerResets.add(resetProof(item.priorInitial, step));
+        }
         if (!Number.isFinite(ms)) {
           entry.invalid++;
           issue(entry, 'Invalid owned Codex usage timestamp');
@@ -1764,7 +1783,13 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
     if (boundary != null) resets.add(id);
     if (mixed.has(id) || resets.has(id)) clocks.set(id, boundary ?? observed.get(step));
   }
-  return { tags, implicit, lookup, calls: mixed, clocks, resets, sharedResets, separated, wire };
+  const initial = new Map();
+  for (const id of implicit) {
+    const tag = tags.get(id);
+    initial.set(tag, initial.has(tag) ? null : id.slice('nori-usage:'.length));
+  }
+  return { tags, implicit, lookup, calls: mixed, clocks, resets, sharedResets, separated, wire,
+    initial, ledgerResets: ranges.ledgerResets };
 }
 
 // Matching turns may be split between isolated roots. Link opposite
@@ -3205,7 +3230,7 @@ function feasibleRanges(nodes) {
 // compress projected validation arrays, never the original journal.
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
-  'resetPairs', 'repeats', 'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
+  'resetPairs', 'ledgerResets', 'repeats', 'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
   'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows', 'stepWindows',
 ]);
 function packConstraints(metadata) {
@@ -3685,6 +3710,10 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         rememberOrigin(ranges, step, origin, dimensions);
       }
     }
+    if (value.ledgerResets !== undefined) {
+      if (!Array.isArray(value.ledgerResets) || value.ledgerResets.length > MAX_ROWS || !value.ledgerResets.every(opaque)) throw Error();
+      for (const proof of value.ledgerResets) ranges.ledgerResets.add(proof);
+    }
     if (value.resetPairs !== undefined) {
       if (!Array.isArray(value.resetPairs) || value.resetPairs.length > MAX_ROWS) throw Error();
       const local = new Map((value.origins ?? []).map(([step, origin]) => [step, origin]));
@@ -4136,7 +4165,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    interval, ledgerGuards: [], ledgerResets: new Set(), totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
@@ -4362,6 +4391,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
         .filter(([first, step]) => known.has(first) && known.has(step));
       if (resetPairs.length > MAX_ROWS) throw Error();
       if (resetPairs.length) exportMetadata.resetPairs = resetPairs;
+      if (ranges.ledgerResets.size > MAX_ROWS) throw Error();
+      if (ranges.ledgerResets.size) exportMetadata.ledgerResets = [...ranges.ledgerResets];
     }
     if (endpoints.length) exportMetadata.endpoints = endpoints;
     if (contextSteps.length) exportMetadata.contextSteps = contextSteps;

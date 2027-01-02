@@ -207,11 +207,19 @@ observations through this step, including any repeated snapshots.
 A timestamp inside that interval cannot prove an independent charge.
 When a repeat and a confirmed reset end at the same instant in separate
 journals, preserve the distinct transition preceding the repeat.
-A mixed charge also carries `:acp-step-` and the first 24 hex digits of
+A mixed charge also carries `:acp-step-` and the full 64 hex digits of
 the terminal transition ID immediately before `:acp-end-`. If calls
 disappear but their cumulative history remains, refuse a new charge for
 that transition even when it has a predecessor or follows a reset.
-This marker can only veto a write. It cannot credit a different step.
+An older 24-digit prefix can only veto a write.
+
+When a reset separates two dates in one continuous journal, the optional
+`ledgerResets` list records a digest of the ordered pair of complete
+transition IDs. It spans the ledger query dates without exporting the
+neighbor's time or counts. When reporting the earlier date second, only
+the exact later transition paired with the unique initial step can be
+excluded from the equal-total check. Other charges still count against
+that check. The pair never establishes a price or credits a row.
 Native agent groupings can therefore split by endpoint and offset. The
 daily receipt always uses the original agent label. No raw thread or
 response ID is included.
@@ -261,9 +269,12 @@ that recognizes tagged IDs when rolling back after the first such write.
 取该终值最早观察时间减去入账时间。末尾的 `.r` 表示已确认重置，此时时间差采用
 重置边界与后续各步的最早时间，包含重复快照。落在该区间内的时间无法证明用量独立。
 不同日志的重复快照和明确重置终值恰好同时出现时，保留重复快照之前的独立增量。
-混合记录还在 `:acp-end-` 之前保留 `:acp-step-` 和末次增量标识的前 24 位十六进制字符。
+混合记录还在 `:acp-end-` 之前保留 `:acp-step-` 和末次增量标识的全部 64 位十六进制字符。
 调用记录消失、累计记录仍在时，即使该增量有前驱或位于重置后，也拒绝再次入账。
-此标记只能阻止写入，不能据此认领其他增量。
+旧版 24 位前缀只能阻止写入。连续日志证明跨日重置时，可选字段 `ledgerResets`
+按先后顺序保存两个完整增量标识的联合摘要，范围覆盖账本查询日期，不导出邻日时间或计数。
+补报前一天时，只有与唯一首步配对的那笔后续增量可从同终值检查中排除，
+其余同终值账目仍需核验。不能据此认领账目或推算价格。
 原生账本按 agent
 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
 

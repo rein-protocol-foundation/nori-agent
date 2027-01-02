@@ -133,6 +133,6 @@ test('native reported usage prices historical models and deduplicates after rest
   assert.equal(historical.source, 'reported');
   assert.match(page.rows.find(entry => entry.in === 4).agent, /^nori:acp:codex:acp-end-[a-f0-9]{24}\.-1000\.r$/);
   const marker = page.rows.find(entry => entry.rid === call.rid).agent;
-  assert.match(marker, /^nori:acp:codex:acp-step-[a-f0-9]{24}:acp-end-[a-f0-9]{24}\.-1$/);
+  assert.match(marker, /^nori:acp:codex:acp-step-[a-f0-9]{64}:acp-end-[a-f0-9]{24}\.-1$/);
   assert.match(page.rows.find(entry => entry.rid !== row.rid && entry.rid !== call.rid).rid, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
 });

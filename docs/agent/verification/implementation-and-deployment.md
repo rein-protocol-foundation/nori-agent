@@ -151,6 +151,18 @@ its row in 90 cases. Do not rely on partial recovery from an invalid file.
 All 66 dispatch checks passed. The wider suite passed 7,736 with the
 same three skips.
 
+Independent review blocked `24d3343b` despite passing CI. With a reset
+before midnight, reporting the later date first refused the earlier
+charge in 72 of 192 comparisons. Match the exact pair of physical steps
+across the ledger query dates, including the 25-hour cutoff. Mixed
+charges now carry the full terminal ID. A short prefix cannot prove
+independence. The 192 comparisons now keep both ten-token charges.
+In 80 more controls, 24 initial expectations overlooked a valid clock
+or a restored continuous journal. Start without earlier history to
+isolate the pair check. All 80 and seven protected import checks passed.
+All 66 dispatch checks passed. The wider suite passed 8,015 with the same
+three skips. Recheck the longer native label in CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous
