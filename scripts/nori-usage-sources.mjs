@@ -1226,7 +1226,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       const thread = projection ? structuredClone(original) : original;
       // A modern per-call record and legacy cumulative checkpoint describe the same calls.
       // Prefer records for a turn; cumulative deltas are fallback for legacy-only turns.
-      const turns = new Map(), journalResets = new Map();
+      const turns = new Map();
       for (const item of codexSequences(thread, bounds, ranges, !!projection?.stepTimes)) {
         const key = turnKey(item);
         const group = turns.get(key) ?? { calls: [], checkpoints: [], relevant: false };
@@ -1293,14 +1293,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               ranges.endpointTimes.set(step, ms);
               if (item.beforeReset && item.beforeReset !== step && ranges.totals.has(item.beforeReset)) {
                 ranges.resetPairs.set(item.beforeReset + step, [item.beforeReset, step]);
-                if (!journalResets.has(item.journalIndex)) journalResets.set(item.journalIndex, new Set());
-                journalResets.get(item.journalIndex).add(step);
               }
-              // Keep the physical ordering within one file. If another
-              // file starts at this later total and ends at our first
-              // one, either end could be a copy of the other file.
-              const resets = journalResets.get(item.journalIndex);
-              if (resets && item.predecessor && !repeated) ranges.resetSpans.push([step, resets]);
               if (origin === step && item.resetAt >= bounds.start && item.resetAt < bounds.end) {
                 // A hidden reset has no public clock. The start of the
                 // receipt interval is not evidence of a reset.
@@ -1676,12 +1669,12 @@ function separateResetCopies(ranges) {
     for (const key of afterReset) if (advances.get(key)) advances.delete(key);
     trace(copies, advances);
   }
-  // A proposed predecessor cannot settle a circular choice between
-  // two ordinary joins. Require a continuous observation establishing
-  // the order before accepting a different initial charge.
-  for (const [step, resets] of ranges.resetSpans) {
-    const origin = ranges.origins.get(step), root = roots.get(step);
-    if (origin && resets.has(root) && alternatives.has(origin + root)) {
+  // Follow the physical reset chain across all files. If an inferred
+  // first charge is also a later total on that chain, the fragments
+  // can run in either order. Only a confirmed start resolves the choice.
+  for (const [step, root] of roots) {
+    const origin = ranges.origins.get(step);
+    if (origin && alternatives.has(origin + root)) {
       ranges.invalidSteps.add(root);
       ranges.invalidSteps.add(origin);
     }
@@ -3983,8 +3976,6 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         ranges[name].push(pair);
       }
     }
-    // Preserve the same scope for an export's own resets and advances.
-    const localResets = new Set();
     if (value.resetPairs !== undefined) {
       if (!Array.isArray(value.resetPairs) || value.resetPairs.length > MAX_ROWS) throw Error();
       const local = new Map((value.origins ?? []).map(([step, origin]) => [step, origin]));
@@ -3993,7 +3984,6 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         const [first, step] = pair;
         if (first === step || !local.has(first) || local.get(step) !== step) throw Error();
         ranges.resetPairs.set(first + step, pair);
-        localResets.add(step);
       }
     }
     const mixedSteps = new Set((value.allocations ?? []).flatMap(([steps]) => steps));
@@ -4016,7 +4006,6 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       if ((!exportedRows.has(rid) && !mixedSteps.has(step)) || (stepTurns.has(rid) && stepTurns.get(rid) !== turn)) throw Error();
       if (current.has(rid) || (mixedSteps.has(step) && selectedTurns.has(turn))) {
         ranges.endpoints.push(tuple);
-        if (prior && localResets.size) ranges.resetSpans.push([step, localResets]);
       } else {
         const ms = Date.parse(exportedRows.get(rid)?.t);
         if (ms < bounds.start) turnKeys.push([turn, 'earlier', rid]);
@@ -4439,7 +4428,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], ledgerResets: [], ledgerLinks: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), resetSpans: [], repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    interval, ledgerGuards: [], ledgerResets: [], ledgerLinks: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const pendingMixed = [];

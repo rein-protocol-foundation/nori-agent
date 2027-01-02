@@ -174,9 +174,11 @@ When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
 Follow the same predecessor through any ordinary increments between
 the shared observation and the reset, including opaque ledger links.
-Two files can each start at the other's last total. If both orders fit
-but imply different initial charges across a reset, refuse the refresh
-unless a continuous journal establishes which observation came first.
+Several files can form a loop when one file starts at another's last
+total. Trace the reset through all shared physical steps, even when
+the reset and the later increase are in different files. If more than
+one order fits and the orders imply different initial charges, refuse
+the refresh unless a continuous journal establishes the starting point.
 An unchanged closing snapshot identifies its last advance. It cannot
 prove that an earlier increment in another file came before the reset.
 Trace the observed steps after the reset before removing any copies.
@@ -278,8 +280,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 重置两侧的重复快照。计费行标识保持不变。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
 若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
-若两份日志都从对方的终值开始，两种顺序都成立却会计入不同的重置前首笔，
-必须由连续日志证明先后关系，否则拒绝刷新。
+多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的
+实际步骤追溯重置。如果多种顺序都成立却会计入不同的重置前首笔，必须由连续日志
+证明起点，否则拒绝刷新。
 重复末条只能指向上一次实际增量，不能证明另一文件中更早的增量发生在重置前。
 删除副本前，先沿重置后实际记录的步骤核对顺序。若两份历史各自证明的首笔不同，
 则排除两笔并拒绝刷新。

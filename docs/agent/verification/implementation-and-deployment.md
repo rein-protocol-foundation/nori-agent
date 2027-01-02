@@ -313,6 +313,23 @@ All 552 new regressions and 66 dispatch controls passed. The wider
 suite passed 12,332 with the same three skips. Scaffold and whitespace
 checks passed. Native persistence remains for CI.
 
+Independent review blocked `7aee554e`. Splitting the reset and its
+successor across files allowed all 96 ambiguous orders to POST. The
+reader now follows shared physical steps across the entire selection.
+It no longer requires both observations in one journal or export.
+All 288 three-file controls passed, including both proven histories.
+Another 384 in-memory checks with four fragments passed.
+
+The first wider run exposed 32 earlier tests that assumed (33,3)
+preceded (44,4). The last (33,3) had the same identity as the first.
+Two continuous journals containing all the supplied fragments proved
+that both 84 and 96 tokens were possible, or 96 and 108 with one more
+advance. Those tests now require zero POSTs for the original fragments,
+then check both amounts and reverse retries with the corresponding
+continuous evidence. All 288 same-directory controls and 66 dispatch
+checks passed. The wider suite passed 12,620 with the same three skips.
+Scaffold and whitespace checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

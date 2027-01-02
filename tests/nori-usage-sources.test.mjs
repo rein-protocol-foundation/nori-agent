@@ -5507,6 +5507,38 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const zero of [false, true]) for (const repeat of [false, true]) for (const proof of ['none', 'forward', 'backward']) {
+      test('three ACP fragments cannot decide the first charge across a reset, ' +
+        [mode, order, zero, repeat, proof], async t => {
+        const start = cumulative(snapshot(33, 3, 0)), reset = cumulative(snapshot(11, 1, 0));
+        const middle = cumulative(snapshot(22, 2, 0));
+        const a = [start, ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), reset];
+        const b = [reset, middle], c = [middle];
+        if (repeat) c.push(cumulative(snapshot(33, 3, 0), new Date(Date.parse(time) - 1).toISOString()));
+        c.push(start);
+        const roots = [...order].map(key => checkpointFixture(t, { a, b, c }[key]));
+        if (proof === 'forward') roots.push(checkpointFixture(t, [...a, middle, ...c.slice(1)]));
+        if (proof === 'backward') roots.push(checkpointFixture(t, [...c, ...a.slice(1), middle]));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (proof === 'none') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          assert.ok(receipt.rows.every(row => row.in !== 22 && row.in !== 33));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 4);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 4);
+        const amounts = [...service.reported.values()].map(row => row.in + row.out).sort((x, y) => x - y);
+        assert.deepEqual(amounts, [12, 12, 12, proof === 'forward' ? 36 : 24]);
+      });
+    }
+  }
+
   for (const history of ['start', 'resume', 'advance']) for (const zero of [false, true])
     for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
     test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant, history], async t => {
@@ -5518,13 +5550,28 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
       if (variant === 'other-turn') for (const event of later) Object.assign(event.payload, { turn_id: 'turn-2', model: 'gpt-5.4-mini' });
       const middle = cumulative(snapshot(44, 4, 0), at(1));
       const extra = history === 'advance' ? [cumulative(snapshot(55, 5, 0), at(1))] : [];
-      const roots = [checkpointFixture(t, [resumed ? middle : start, ...extra, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset]),
+      const segment = [resumed ? middle : start, ...extra, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset];
+      const roots = [checkpointFixture(t, segment),
         checkpointFixture(t, [reset, ...later]), checkpointFixture(t, [later.at(-1)])];
       if (resumed) roots.unshift(checkpointFixture(t, [start, middle]));
       if (reverse) roots.reverse();
       const service = nativeService();
       const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
       const count = (resumed ? 5 : 4) + extra.length;
+      if (resumed && variant === 'same-time') {
+        // The final (33,3) also starts the (33,3) → (44,4) fragment.
+        // Either order fits, even with the standalone (33,3) copy.
+        await assert.rejects(refresh(), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        const other = nativeService();
+        const opposite = [...roots, checkpointFixture(t, [...segment, ...later, middle])];
+        const config = await read(t, opposite);
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl: other.fetchImpl })).refresh.accepted, count);
+        const retry = await read(t, opposite.reverse());
+        assert.equal((await refreshNoriUsage({ config: retry, bounds, now, fetchImpl: other.fetchImpl })).refresh.skipped, count);
+        assert.equal([...other.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 96 + extra.length * 12);
+        roots.push(checkpointFixture(t, [start, ...segment, ...later]));
+      }
       assert.equal((await refresh()).refresh.accepted, count);
       roots.reverse();
       assert.equal((await refresh()).refresh.skipped, count);

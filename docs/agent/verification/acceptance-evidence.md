@@ -21,6 +21,9 @@ Repeating the final (33,3) with a one-millisecond clock difference
 preserves these totals. With a further (25,3) between (22,2) and (33,3),
 the same totals span five rows. Contradictory histories leave neither
 starting amount on the receipt and produce no POST.
+Splitting the first fragment again at (11,1) leaves the same ambiguity.
+All six file orders refuse to POST until a continuous journal establishes
+the 72-token or 60-token order. A retry in reverse skips four rows.
 After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
@@ -58,6 +61,8 @@ day, both reporting orders retain 60 tokens across the two dates.
 反序重试均跳过四笔。
 末条 (33,3) 重复且时间相差 1 毫秒时，总量不变。在 (22,2) 与 (33,3) 之间再插入
 (25,3) 时，两种总量各分为五笔。两份连续日志顺序相反时，小票排除争议首笔，零写入。
+在 (11,1) 处再拆分首段，三份文件的六种排列均拒绝写入。连续日志证明顺序后分别
+计入 72 或 60 个 token，反序重试跳过四笔。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。
