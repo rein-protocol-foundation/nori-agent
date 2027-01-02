@@ -5697,6 +5697,65 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const gap of [1000, 25 * 3600000 - 1, 25 * 3600000, 25 * 3600000 + 1]) {
+    for (const layout of ['single', 'local', 'split', 'reverse']) for (const zero of [false, true]) for (const laterFirst of [false, true]) {
+      test('two consecutive resets share a step across files, ' + [mode, gap, layout, zero, laterFirst], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0), at(-2000));
+        const prefix = [cumulative(total, at(-3000)), ...(zero ? [cumulative(snapshot(0, 0, 0), at(-2500))] : []), shared];
+        const suffix = [shared, cumulative(snapshot(0, 0, 0), at(-1000)), cumulative(total, at(gap))];
+        if (layout === 'single') prefix.push(...suffix.slice(1));
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        if (layout === 'split' || layout === 'reverse') roots.push(checkpointFixture(t, suffix));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const days = laterFirst ? [bounds, early] : [early, bounds];
+        for (const day of days) assert.equal((await refresh(day)).refresh.accepted, day === early ? 2 : 1);
+        roots.reverse();
+        for (const day of days) assert.equal((await refresh(day)).refresh.skipped, day === early ? 2 : 1);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 60);
+      });
+    }
+  }
+
+  for (const gap of [1000, 25 * 3600000]) for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const change of ['linked', 'gap', 'wrong turn']) {
+      test('a cross-file reset chain needs each intervening step, ' + [mode, gap, order, change], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0);
+        const left = cumulative(snapshot(11, 1, 0), at(-4000));
+        const right = cumulative(snapshot(4, 1, 0), at(gap));
+        const bridge = structuredClone(right);
+        if (change === 'wrong turn') bridge.payload.turn_id = 'another-turn';
+        if (change === 'gap') bridge.timestamp = at(gap - 1);
+        const journals = {
+          a: checkpointFixture(t, [cumulative(total, at(-5000)), left]),
+          b: checkpointFixture(t, [left, cumulative(snapshot(33, 3, 0), at(-3000)),
+            cumulative(snapshot(0, 0, 0), at(-2000)), bridge]),
+          c: checkpointFixture(t, [right, cumulative(total, at(gap + 1))]),
+        };
+        const service = nativeService();
+        const refresh = async (files, day) => refreshNoriUsage({
+          config: await read(t, [...files].map(key => journals[key]), day), bounds: day, now, fetchImpl: service.fetchImpl,
+        });
+        assert.equal((await refresh('c', bounds)).refresh.accepted, 2);
+        service.requests.length = 0;
+        if (change === 'linked') {
+          assert.equal((await refresh(order, early)).refresh.accepted, 3);
+          assert.equal((await refresh(order, early)).refresh.skipped, 3);
+          assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 84);
+        } else {
+          await assert.rejects(refresh(order, early), /Conflicting native reported|Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+      });
+    }
+  }
+
   for (const gap of [1000, 25 * 3600000]) for (const mixed of [false, true]) for (const reverse of [false, true]) {
     for (const change of ['match', 'clock', 'turn', 'missing']) {
       test('reset continuation needs the same physical transition, ' + [mode, gap, mixed, reverse, change], async t => {
@@ -5842,7 +5901,8 @@ for (const change of ['match', 'absent', 'reversed', 'self', 'cycle', 'parents',
   });
 }
 
-for (const change of ['match', 'absent', 'wrong', 'short', 'extra', 'object', 'truncated marker']) {
+for (const change of ['match', 'absent', 'wrong', 'short', 'extra', 'object', 'truncated marker',
+  'reversed', 'cycle', 'ambiguous', 'ordinary', 'conflicting kind']) {
   test('protected cross-day reset needs both complete transition identities, ' + change, async t => {
     const early = calendarDayBounds({ date: '2026-11-04' });
     const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
@@ -5855,15 +5915,21 @@ for (const change of ['match', 'absent', 'wrong', 'short', 'extra', 'object', 't
     const config = await journalReader(t, root, true)(early);
     const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
     assert.equal(data.ledgerResets.length, 1);
-    assert.match(data.ledgerResets[0], /^[0-9a-f]{64}$/);
+    const [[step, prior]] = data.ledgerResets;
+    for (const link of [step, prior]) assert.match(link, /^[0-9a-f]{64}$/);
     assert.ok(!JSON.stringify(data).includes(at(1000)));
     if (change === 'match') {
       assert.equal((await run(config, early)).refresh.accepted, 1);
       return;
     }
     if (change === 'absent') delete data.ledgerResets;
-    if (change === 'wrong') data.ledgerResets = ['f'.repeat(64)];
-    if (change === 'short') data.ledgerResets[0] = data.ledgerResets[0].slice(0, 24);
+    if (change === 'wrong') data.ledgerResets = [[step, 'f'.repeat(64)]];
+    if (change === 'short') data.ledgerResets[0][1] = prior.slice(0, 24);
+    if (change === 'reversed') data.ledgerResets = [[prior, step]];
+    if (change === 'cycle') data.ledgerResets.push([prior, step]);
+    if (change === 'ambiguous') data.ledgerResets.push([step, 'f'.repeat(64)]);
+    if (change === 'ordinary' || change === 'conflicting kind') data.ledgerLinks = [[step, prior]];
+    if (change === 'ordinary') delete data.ledgerResets;
     if (change === 'extra') data.ledgerResets.push(null);
     if (change === 'object') data.ledgerResets = {};
     if (change === 'truncated marker') {

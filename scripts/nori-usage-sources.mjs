@@ -258,14 +258,12 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     // visible. Only an exact current ID with the same endpoint can use
     // the new evidence. Its full accounting still has to match below.
     const sameStep = key && owned.has(id) && guards?.tags.get(id) === key;
-    // A continuation can live in a different file. Only a proven reset
-    // at the root of this exact chain separates the adjacent charge.
+    // A continuation can live in a different file. The exact chain
+    // must cross a proven reset to separate the adjacent charge.
     const first = guards?.initial.get(key);
     const step = tag ? id.slice('nori-usage:'.length) : marker?.step;
     const link = first && step?.length === 64 && !owned.has(id) && ledgerLink(step);
-    const root = guards?.ledgerRoots.has(link) ? guards.ledgerRoots.get(link) : link;
-    const independent = root &&
-      guards.ledgerResets.has(resetProof(first, root));
+    const independent = link && guards.resetOrigins.get(link) === first;
     if (key && !independent && !(sameStep && guards.separated.has(id))) {
       let boundary = marker?.tag === key ? marker.boundary : -Infinity;
       if (guards?.sharedResets.has(id)) {
@@ -587,7 +585,7 @@ function journalDeltas(journals) {
   const deltas = [];
   for (const [journalIndex, journal] of journals.entries()) {
     let previous, spans, predecessor, recoveryAt, zeroAt, previousAt, advanced = false;
-    let initial, restarted = false;
+    let initial, lastAdvance, restarted = false;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
@@ -614,9 +612,14 @@ function journalDeltas(journals) {
       // a turn change, or clocks that may run backwards.
       if (reset && advanced) restarted = true;
       if (restarted && initial) item.priorInitial = initial;
-      if (!usage) initial = undefined;
-      else if (usage.input_tokens || usage.output_tokens) {
-        if (!advanced) initial = hash(checkpointIdentity(item));
+      if (!usage) {
+        initial = lastAdvance = undefined;
+      } else if (usage.input_tokens || usage.output_tokens) {
+        // Keep only the immediate physical link across each reset.
+        // A zero or repeat never replaces the preceding charged step.
+        if (reset && lastAdvance) item.resetFrom = lastAdvance;
+        lastAdvance = hash(checkpointIdentity(item));
+        if (!advanced) initial = lastAdvance;
         else if (reset && initial) item.beforeReset = initial;
       }
       if (usage && advanced && !total.input_tokens && !total.output_tokens) zeroAt = Math.min(zeroAt ?? at, at);
@@ -705,9 +708,6 @@ function checkpointIdentity(item) {
 // A private continuation needs equality, not the native request key.
 function ledgerLink(step) {
   return hash('acp-link:' + step);
-}
-function resetProof(first, link) {
-  return hash(JSON.stringify(['acp-reset', first, link]));
 }
 
 function codexIdentity(item, usage) {
@@ -1212,9 +1212,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         const ms = Date.parse(item.t);
         // Use the full ledger date range, including the excluded 25h
         // endpoint. The proof discloses no neighboring time or counts.
-        if (item.beforeReset && ms >= queryStart && ms < queryEnd && ranges.totals.has(item.beforeReset)) {
+        if (item.resetFrom && ms >= queryStart && ms < queryEnd) {
           const step = hash(checkpointIdentity(item));
-          if (step !== item.beforeReset) ranges.ledgerResets.add(resetProof(item.beforeReset, ledgerLink(step)));
+          if (step !== item.resetFrom) ranges.ledgerResets.push([ledgerLink(step), ledgerLink(item.resetFrom)]);
         }
         if (!Number.isFinite(ms)) {
           entry.invalid++;
@@ -1723,13 +1723,14 @@ function endpointSequences(ranges) {
 
 // Follow exact advancing transitions across files. Context outside the
 // private window contributes only opaque links, never token capacity.
-function ledgerRoots(ranges) {
-  const roots = new Map();
-  if (!ranges.ledgerResets.size) return roots;
-  const parents = new Map(), successors = new Map();
-  function link(step, prior) {
-    if (parents.has(step) && parents.get(step) !== prior) parents.set(step, null);
+function ledgerResetOrigins(ranges) {
+  const origins = new Map();
+  if (!ranges.ledgerResets.length) return origins;
+  const parents = new Map(), successors = new Map(), resets = new Set(), roots = new Map();
+  function link(step, prior, reset = false) {
+    if (parents.has(step) && (parents.get(step) !== prior || resets.has(step) !== reset)) parents.set(step, null);
     else parents.set(step, prior);
+    if (reset) resets.add(step);
     if (successors.has(prior) && successors.get(prior) !== step) successors.set(prior, null);
     else successors.set(prior, step);
   }
@@ -1739,6 +1740,7 @@ function ledgerRoots(ranges) {
     }
   }
   for (const [step, prior] of ranges.ledgerLinks) link(step, prior);
+  for (const [step, prior] of ranges.ledgerResets) link(step, prior, true);
   for (const id of ranges.invalidSteps) roots.set(ledgerLink(id), null);
   for (const id of parents.keys()) {
     if (roots.has(id)) continue;
@@ -1753,9 +1755,16 @@ function ledgerRoots(ranges) {
       step = prior;
     }
     const root = roots.has(step) ? roots.get(step) : step;
-    for (const key of path) roots.set(key, root);
+    // Ordinary increments establish continuity, never independence.
+    // A second file can start at any exact step of an already traced path.
+    let crossed = origins.has(step);
+    for (const key of path.reverse()) {
+      roots.set(key, root);
+      crossed ||= resets.has(key);
+      if (root && crossed) origins.set(key, root);
+    }
   }
-  return roots;
+  return origins;
 }
 
 // Keep the actual transition as the owner. Its implicit-zero alias can
@@ -1827,10 +1836,10 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
   const initial = new Map();
   for (const id of implicit) {
     const tag = tags.get(id);
-    initial.set(tag, initial.has(tag) ? null : id.slice('nori-usage:'.length));
+    initial.set(tag, initial.has(tag) ? null : ledgerLink(id.slice('nori-usage:'.length)));
   }
   return { tags, implicit, lookup, calls: mixed, clocks, resets, sharedResets, separated, wire,
-    initial, ledgerResets: ranges.ledgerResets, ledgerRoots: ledgerRoots(ranges) };
+    initial, resetOrigins: ledgerResetOrigins(ranges) };
 }
 
 // Matching turns may be split between isolated roots. Link opposite
@@ -3751,15 +3760,12 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         rememberOrigin(ranges, step, origin, dimensions);
       }
     }
-    if (value.ledgerResets !== undefined) {
-      if (!Array.isArray(value.ledgerResets) || value.ledgerResets.length > MAX_ROWS || !value.ledgerResets.every(opaque)) throw Error();
-      for (const proof of value.ledgerResets) ranges.ledgerResets.add(proof);
-    }
-    if (value.ledgerLinks !== undefined) {
-      if (!Array.isArray(value.ledgerLinks) || value.ledgerLinks.length > MAX_ROWS) throw Error();
-      for (const pair of value.ledgerLinks) {
+    for (const name of ['ledgerResets', 'ledgerLinks']) {
+      if (value[name] === undefined) continue;
+      if (!Array.isArray(value[name]) || value[name].length > MAX_ROWS) throw Error();
+      for (const pair of value[name]) {
         if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(opaque) || pair[0] === pair[1]) throw Error();
-        ranges.ledgerLinks.push(pair);
+        ranges[name].push(pair);
       }
     }
     if (value.resetPairs !== undefined) {
@@ -4213,7 +4219,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], ledgerResets: new Set(), ledgerLinks: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    interval, ledgerGuards: [], ledgerResets: [], ledgerLinks: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
@@ -4439,8 +4445,6 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
         .filter(([first, step]) => known.has(first) && known.has(step));
       if (resetPairs.length > MAX_ROWS) throw Error();
       if (resetPairs.length) exportMetadata.resetPairs = resetPairs;
-      if (ranges.ledgerResets.size > MAX_ROWS) throw Error();
-      if (ranges.ledgerResets.size) exportMetadata.ledgerResets = [...ranges.ledgerResets];
     }
     if (endpoints.length) exportMetadata.endpoints = endpoints;
     if (contextSteps.length) exportMetadata.contextSteps = contextSteps;
@@ -4454,7 +4458,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
       .filter(([target]) => !isUsageKey(target) || ids.has(target) || neighbors.has(target));
     if (guards.length > MAX_ROWS) throw Error();
     if (guards.length) exportMetadata.legacyConflicts = guards;
-    for (const name of ['repeats', 'ledgerGuards', 'ledgerLinks', 'priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
+    for (const name of ['repeats', 'ledgerGuards', 'ledgerResets', 'ledgerLinks', 'priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
       if (ranges[name].length > MAX_ROWS) throw Error();
       if (ranges[name].length) exportMetadata[name] = ranges[name];
     }

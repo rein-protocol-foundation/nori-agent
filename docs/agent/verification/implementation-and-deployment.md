@@ -175,6 +175,16 @@ Ten more checks cover protected link validation. All 330 assertions and
 66 dispatch controls passed. The wider suite passed 8,345 with the same
 three skips.
 
+Independent review blocked `670c0ea7`. Two files sharing (11,1) between
+consecutive resets lost 36 tokens on reverse reporting in 48 of 256 cases.
+Pair the advancing steps on either side of each reset. Trace the exact
+steps across files and require a reset on the path. All 256 cases now
+retain 60 tokens. Another 144 cases cover three files with ordinary
+increments, gaps and turn mismatches. Five additional import checks reject
+reversed or ambiguous links, cycles and incorrect reset evidence. All 66
+dispatch controls passed. The wider suite passed 8,750 with the same
+three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

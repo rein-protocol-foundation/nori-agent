@@ -213,14 +213,15 @@ disappear but their cumulative history remains, refuse a new charge for
 that transition even when it has a predecessor or follows a reset.
 An older 24-digit prefix can only veto a write.
 
-When a journal proves a reset, the optional `ledgerResets` list binds its
-initial step to the first advancing step after the reset. Another file
-can continue from that exact step. For a charge on a neighboring date,
-follow the physical predecessors back to the reset. A missing link,
-branch or cycle cannot establish that relationship. Only a verified
-pair exempts that charge from the equal-total check. Other charges still
-count against that check. The pair never establishes a price or credits
-a row.
+For each confirmed reset, the optional `ledgerResets` list pairs the digest
+of the first advancing step after the reset with the digest of the last
+advancing step before it. Follow these pairs and ordinary predecessor links
+across files only where the exact physical step matches. A neighboring
+charge is exempt from the equal-total check only if the path to the
+initial step crosses at least one confirmed reset. A missing link, branch,
+cycle or disagreement about a reset cannot establish independence. Other
+charges still count against that check. These links never establish a
+price or credit a row.
 Native agent groupings can therefore split by endpoint and offset. The
 daily receipt always uses the original agent label. No raw thread or
 response ID is included.
@@ -272,9 +273,10 @@ that recognizes tagged IDs when rolling back after the first such write.
 不同日志的重复快照和明确重置终值恰好同时出现时，保留重复快照之前的独立增量。
 混合记录还在 `:acp-end-` 之前保留 `:acp-step-` 和末次增量标识的全部 64 位十六进制字符。
 调用记录消失、累计记录仍在时，即使该增量有前驱或位于重置后，也拒绝再次入账。
-旧版 24 位前缀只能阻止写入。可选字段 `ledgerResets` 将日志首步与重置后首个非零增量
-配对。另一个文件可以从该步续写。核对邻日账目时，沿实际前驱回溯到已确认的重置。
-缺失关联、分叉或循环都不能证明独立。补报前一天时，只有通过核验的后续增量可从同终值检查中排除，
+旧版 24 位前缀只能阻止写入。可选字段 `ledgerResets` 依次保存重置后首个非零增量
+和重置前最后一个非零增量的标识摘要。跨文件核对时，只有完全相同的步骤才能接续。
+沿重置和普通增量的前驱回溯到首步，途中至少有一次已确认的重置，才能证明邻日账目独立。
+缺失关联、分叉、循环或重置证据矛盾都不能证明独立。只有通过核验的后续增量可从同终值检查中排除，
 其余同终值账目仍需核验。不能据此认领账目或推算价格。
 原生账本按 agent
 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
