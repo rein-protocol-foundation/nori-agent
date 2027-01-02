@@ -1533,11 +1533,20 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
   }
   // A copied prefix may come last in file order. Only a nonzero
   // successor advances the endpoint represented by a mixed charge.
-  const continued = new Set();
-  for (const [, , prior, input, output] of ranges.endpoints) {
-    if (prior && (input || output)) continued.add(prior);
+  const selected = new Map(), continued = new Set();
+  for (const [step, turn, , input, output] of ranges.endpoints) {
+    if ((input || output) && ranges.totals.has(step)) selected.set(step, turn);
   }
-  const terminal = new Set(), repeats = new Map();
+  for (const [step, turn, prior] of ranges.endpoints) {
+    if (selected.has(step) && selected.get(prior) === turn) continued.add(prior);
+  }
+  const mixed = new Map(), repeats = new Map();
+  function latest(previous, step) {
+    if (!previous) return step;
+    // Journal succession takes precedence over skewed wall clocks.
+    if (continued.has(previous) !== continued.has(step)) return continued.has(step) ? previous : step;
+    return ranges.endpointTimes.get(previous) > ranges.endpointTimes.get(step) ? previous : step;
+  }
   for (const [step, packed] of ranges.repeats) {
     if (!repeats.has(step)) repeats.set(step, new Set());
     repeats.get(step).add(packed);
@@ -1557,10 +1566,7 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
     if (!tag) continue;
     for (const target of targets(id)) {
       if (target !== id) {
-        if (continued.has(step) && terminal.has(target)) continue;
-        if (!continued.has(step)) terminal.add(target);
-        calls.set(target, ranges.endpointTimes.get(step));
-        tags.set(target, tag);
+        mixed.set(target, latest(mixed.get(target), step));
         continue;
       }
       tags.set(id, tag);
@@ -1568,6 +1574,22 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
       implicit.add(id);
       lookup.add(tag);
     }
+  }
+  // Two aliases suffice to reject ambiguous old keys, but both calls may
+  // already be charged. Carry the terminal guard on every fresh response
+  // in the validated allocation, without expanding step-by-call aliases.
+  for (const [steps, ids] of ranges.allocations) {
+    let last;
+    for (const step of steps) if (selected.has(step)) last = latest(last, step);
+    if (!last) continue;
+    for (const id of ids) {
+      const target = owners.get(id) ?? id;
+      if (!tags.has(target)) mixed.set(target, latest(mixed.get(target), last));
+    }
+  }
+  for (const [target, step] of mixed) {
+    calls.set(target, ranges.endpointTimes.get(step));
+    tags.set(target, ranges.totals.get(step));
   }
   return { tags, implicit, lookup, calls, wire };
 }

@@ -5092,6 +5092,61 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     assert.equal(service.reported.size, 3);
   });
 
+  for (const reverse of [false, true]) for (const skew of [0, 1]) {
+    for (const count of [3, 5]) for (const layout of ['tail', 'both', 'prefix']) {
+      test('appended mixed calls carry the new terminal after rotation, ' + [mode, reverse, skew, count, layout], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const events = Array.from({ length: count }, (_, i) => [
+          cumulative(snapshot((i + 1) * 11, i + 1, 0), at(i * 1000)),
+          { ...record('call-' + i, snapshot(11, 1, 0)), timestamp: at(i * 1000 + skew) },
+        ]);
+        const prefix = checkpointFixture(t, events.slice(0, -1).flat());
+        const long = checkpointFixture(t, events.flat());
+        const tail = checkpointFixture(t, [events.at(-1)[0]]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh([prefix])).refresh.accepted, count - 1);
+        const original = [...service.reported.keys()];
+        const roots = [long];
+        if (layout !== 'prefix') roots.push(tail);
+        if (layout !== 'tail') roots.push(prefix);
+        if (reverse) roots.reverse();
+        const appended = await refresh(roots);
+        assert.equal(appended.refresh.accepted, 1);
+        assert.equal(appended.refresh.skipped, count - 1);
+        assert.ok(original.every(id => service.reported.has(id)));
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), count * 12);
+        assert.equal((await refresh([long])).refresh.skipped, count);
+      });
+    }
+  }
+
+  for (const gap of [-1, 0, 1]) for (const previous of ['mixed', 'call-only']) {
+    test('appended repeat follows the physical successor across clock skew, ' + [mode, gap, previous], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const calls = [1, 2, 3].map(i => ({ ...record('call-' + i, snapshot(11, 1, 0)), timestamp: at(i * 1000) }));
+      const steps = [cumulative(snapshot(11, 1, 0)), cumulative(snapshot(22, 2, 0), at(2000)),
+        cumulative(snapshot(33, 3, 0), at(2000 + gap)), cumulative(snapshot(33, 3, 0), at(4000))];
+      const prefix = checkpointFixture(t, [...calls.slice(0, 2), ...steps.slice(0, 2)]);
+      const long = checkpointFixture(t, [...calls, ...steps]);
+      const tail = checkpointFixture(t, steps.slice(-1));
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      const initial = previous === 'mixed' ? prefix : checkpointFixture(t, calls.slice(0, 2));
+      assert.equal((await refresh([initial])).refresh.accepted, 2);
+      const appended = await refresh([long, prefix, tail]);
+      assert.equal(appended.refresh.accepted, 1);
+      assert.equal(appended.refresh.skipped, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh([tail]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 3);
+    });
+  }
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });

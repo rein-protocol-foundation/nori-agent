@@ -61,6 +61,14 @@ as did four independent reset cases, four protected import controls and
 66 dispatch checks. The wider suite passed 6,006 with the same three
 skips. The opt-in native test checks a negative offset after restart.
 
+Independent review blocked `0739dcee` when an appended third call could
+leave its terminal checkpoint unguarded. All 96 new rotation tests failed
+initially. A further eight of 24 clock controls caught a predecessor with
+a later timestamp. Use all validated calls for the terminal guard and
+prefer physical succession over timestamps. The two-candidate limit still
+bounds ambiguity checks on old keys. All 120 and the 66 dispatch checks
+passed. The wider suite passed 6,126 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

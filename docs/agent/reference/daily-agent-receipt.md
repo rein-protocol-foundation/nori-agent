@@ -195,6 +195,12 @@ cannot prove that a checkpoint came later. Native agent groupings can
 therefore split by endpoint and offset. The daily receipt always uses the original agent label. No
 raw thread or response ID is included.
 
+For an appended mixed journal, use the complete set of calls validated
+against its checkpoint sequence. Each new charge carries that sequence's
+terminal tag, even when the first two calls already have ledger entries.
+Only the historical-key ambiguity check uses a two-call sample. Prefer a
+confirmed successor to its predecessor when timestamps disagree.
+
 A matching tag alone cannot establish ownership or pricing. If a longer
 log disappears, a charge at or before the apparent first step can block
 another charge at the same cumulative counts. Check even previously
@@ -217,6 +223,10 @@ that recognizes tagged IDs when rolling back after the first such write.
 十六进制标签。若已知快照时间，再附加小数点分隔符和快照时间减去调用时间的毫秒差。
 日志轮换后按快照时间判断先后。缺少时间差的标签无法证明快照更晚。原生账本按 agent
 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
+
+混合日志追加调用后，按已核对的完整调用集合，为每笔新账保留相应序列的终值标签。
+即使前两笔已经入账，也要检查后续调用。只在判断旧键是否有歧义时取两个候选。
+时间戳与已确认的先后关系不一致时，以累计序列为准。
 
 重试沿用账本原键。标签仅可阻止重计，不能认领金额。已有相同终值的更早或同一时刻
 记录，即使已与前缀匹配，也要核对剩余起始快照。旧账和仅含调用的写入没有该标签，
