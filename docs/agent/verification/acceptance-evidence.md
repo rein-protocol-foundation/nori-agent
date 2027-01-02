@@ -57,6 +57,11 @@ A journal records (22,2), (11,1), (22,2) with the middle observation
 one millisecond across midnight. The day with both equal totals keeps
 36 tokens and the other keeps 12. The same holds across two files
 sharing the reset, with a final copy and on reverse-order retries.
+At one timestamp, (11,1), (22,2), (11,1) with five cache reads only
+on the final step records 28 uncached input, five cache reads and three
+output tokens. An isolated final copy cannot fill the first step's
+missing cache count. The ambiguous combination sends no POST, even
+on retry. A complete copy keeps the original split.
 After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
@@ -117,6 +122,9 @@ day, both reporting orders retain 60 tokens across the two dates.
 日志依次记录 (22,2)、(11,1)、(22,2)，中间一笔相差 1 毫秒且落在午夜另一侧。
 两次同额累计所在日计 36 个 token，另一日计 12 个。拆成共享重置步骤的两份
 文件、加入末条副本、反序重试，计量均不变。
+同一毫秒依次出现 (11,1)、(22,2)、(11,1)，仅末条报告缓存读取 5，计普通输入
+28、缓存读取 5、输出 3。单独的末条副本不得给首笔补入缓存。归属有歧义时
+首次刷新和重试均不发出 POST，完整副本保持原计价分项。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。

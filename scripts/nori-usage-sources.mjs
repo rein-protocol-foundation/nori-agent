@@ -594,7 +594,11 @@ function journalDeltas(journals) {
       item.checkpoint = hash(JSON.stringify(transition));
       previous = primary;
       const prior = transitions.get(item.checkpoint);
-      if (!prior) transitions.set(item.checkpoint, item);
+      // Keep each file's original subset evidence. A truncated copy can
+      // number a later occurrence as the first one after a reset.
+      if (!prior) transitions.set(item.checkpoint, {
+        provider: item.provider, model: item.model, evidence: { ...item.evidence },
+      });
       else {
         if (item.provider !== prior.provider || item.model !== prior.model || item.evidence.conflict ||
             !mergeEvidence(prior.evidence, item.evidence)) prior.evidence.conflict = true;
@@ -1322,7 +1326,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             target.push([step, turnKey(item), item.predecessor,
               item.usage.input_tokens, item.usage.output_tokens,
               subsets.map(({ key }) => reset ? 0 : item.previous[key] ?? null),
-              subsets.map(({ key }) => item.total[key] ?? null)]);
+              subsets.map(({ field }) => item.evidence[field] ?? null)]);
           }
         } else if (ms >= queryStart && ms < queryEnd && canLink(item)) {
           // Magpie reads whole UTC dates. A charge just beyond the private
@@ -2836,7 +2840,8 @@ function afterRecovery(ranges, turnKeys, identities) {
 // alone. A copy may supply the missing baseline for another copy's end.
 // Apply exact differences only to the checkpoint itself. A mixed turn
 // retains the difference as a constraint, not an inferred per-call split.
-function reconcileEndpoints({ endpoints, contextSteps, invalidSteps }, turnKeys, identities, evidenceFor, reject) {
+function reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject) {
+  const { endpoints, contextSteps, invalidSteps } = ranges;
   const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], subsetSteps: [], invalidTurns: new Set() };
   const selected = new Set(endpoints.map(([step]) => step));
   const byStep = new Map(), byTurn = new Map(), brokenBaselines = new Set();
@@ -2876,7 +2881,25 @@ function reconcileEndpoints({ endpoints, contextSteps, invalidSteps }, turnKeys,
         (prior && item.prior && prior !== item.prior)) item.invalid = true;
     item.prior ??= prior;
     if (combine(item.start, start)) item.invalid = item.invalidStart = true;
+    if (item.observed && end.some((n, i) => (n == null) !== (item.end[i] == null))) item.supplemented = true;
     if (combine(item.end, end)) item.invalid = item.invalidEnd = true;
+    item.observed = true;
+  }
+  // A file-local occurrence number cannot place a sparse copy on
+  // either side of a reset. Only complete optional counts by step
+  // when that observation can identify a single advancing endpoint.
+  const occurrences = new Map();
+  for (const item of byStep.values()) {
+    const at = ranges.endpointTimes.get(item.step), tag = ranges.totals.get(item.step);
+    if (at == null || !tag || !(item.input || item.output)) continue;
+    const turn = ranges.sequenceTurns.get(item.turn) ?? item.turn;
+    const stamp = turn + ':' + at + ':' + tag;
+    const other = occurrences.get(stamp);
+    if (!other) occurrences.set(stamp, item);
+    else {
+      if (item.supplemented) item.invalid = item.invalidEnd = true;
+      if (other.supplemented) other.invalid = other.invalidEnd = true;
+    }
   }
   // A repeated snapshot can report a previously absent subset. Attach it
   // after the last increment, keeping the same successor when another

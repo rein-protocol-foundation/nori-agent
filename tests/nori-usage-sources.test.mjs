@@ -4780,6 +4780,44 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const field of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const zero of [false, true]) for (const layout of ['local', 'split', 'reverse']) {
+      for (const variant of ['fresh', 'retry', 'complete', 'distinct']) {
+        test('ACP subset ownership across a reset, ' + [mode, field, zero, layout, variant], async t => {
+          const amount = field === 'reasoning_output_tokens' ? 1 : 5;
+          const at = variant === 'distinct' ? new Date(Date.parse(time) + 1).toISOString() : time;
+          const last = cumulative({ ...snapshot(11, 1), [field]: amount }, at);
+          const events = [cumulative(snapshot(11, 1)), cumulative(snapshot(22, 2)),
+            ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), last];
+          const root = checkpointFixture(t, events), service = nativeService();
+          const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+          const counts = () => [...service.reported.values()].reduce((total, row) =>
+            total.map((v, i) => v + [row.in, row.cache_read, row.cache_write, row.out, row.reasoning][i]), [0, 0, 0, 0, 0]);
+          const expected = field === 'reasoning_output_tokens' ? [33, 0, 0, 3, 1]
+            : field === 'cached_input_tokens' ? [28, 5, 0, 3, 0] : [28, 0, 5, 3, 0];
+          if (variant === 'retry') {
+            assert.equal((await refresh([root])).refresh.accepted, 3);
+            assert.deepEqual(counts(), expected);
+            service.requests.length = 0;
+          }
+          const roots = [root], copy = variant === 'complete' ? events : [last];
+          if (layout === 'local') codexJournal(root.codexRoots[0].root, 'tail.jsonl', { events: copy });
+          else roots.push(checkpointFixture(t, copy));
+          if (layout === 'reverse') roots.reverse();
+          if (variant === 'fresh' || variant === 'retry') {
+            await assert.rejects(refresh(roots), /Incomplete owned/);
+            assert.ok(service.requests.every(r => r.method !== 'POST'));
+            assert.equal(service.reported.size, variant === 'retry' ? 3 : 0);
+          } else {
+            assert.equal((await refresh(roots)).refresh.accepted, 3);
+            assert.equal((await refresh(roots.reverse())).refresh.skipped, 3);
+            assert.deepEqual(counts(), expected);
+          }
+        });
+      }
+    }
+  }
+
   for (const reverse of [false, true]) for (const gap of [0, 1000]) {
     test('suffix copy preserves both equal increments, ' + [mode, reverse, gap], async t => {
       const first = cumulative(snapshot(11, 1, 0));

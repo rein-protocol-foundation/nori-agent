@@ -419,6 +419,17 @@ All 576 new cases, 504 additional ambiguous-order controls and 66 dispatch
 checks passed. The wider suite passed 15,274 with the same three skips.
 Scaffold and whitespace checks passed. Native persistence remains for CI.
 
+Independent review blocked `f45d0b75`. A final copy after a reset shared
+the first step's local occurrence number. Five cache reads became ten
+even though the total stayed at 36 tokens. Keep each file's original
+subset evidence through endpoint reconciliation. Refuse ambiguous
+completion before writing. Initially 112 of 288 checks failed. All 288
+now pass across cache reads, writes, reasoning, complete copies, distinct
+clocks and retries. Another 288 controls used explicit zero reasoning
+and checked completion at a distinct time. All 66 dispatch checks and
+15,562 wider tests passed with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

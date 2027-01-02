@@ -182,6 +182,12 @@ must produce the same result. Conflicting turn assignments invalidate
 the affected step. When the start is itself a reset, use the enclosing
 journal's evidence.
 Refuse the refresh if the reset counts leave the initial charge ambiguous.
+Keep the subset counters each file actually reported at the endpoint.
+If two advances reach the same input and output in the same thread,
+turn and millisecond, a copy's local occurrence number cannot identify
+which advance owns a missing cache or reasoning count. Exclude disputed
+usage and refuse the refresh if merging copies would fill such a gap.
+Identical copies still count once.
 When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
 Follow the same predecessor through any ordinary increments between
@@ -310,6 +316,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 比较时使用原始轮次。副本可能缺少另一份日志划分区间所用的归零记录，读取顺序
 不应影响结果。若原始轮次互相矛盾，排除该步骤。起点本身也是重置时，使用包含
 该起点的更完整日志核对。归属不明时拒绝刷新。
+保留每份日志在累计端点实际报告的分项。若同一线程、轮次、毫秒内两次增量达到
+相同的输入输出总量，不能只凭副本内的序号判断缺少的缓存或推理计数归哪一次。
+此时若合并副本会补入缺失分项，排除争议用量并拒绝刷新。相同副本仍只计一次。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
 若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
 多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的
