@@ -4209,3 +4209,56 @@ for (const mirror of [false, true]) for (const reverse of [false, true]) for (co
     });
   }
 }
+
+for (const privateCall of [false, true]) for (const reverse of [false, true]) {
+  const resets = privateCall ? [0.5, 1, 1.001, 24.999, 25, 48, 71] : [0.5, 1, 1.001, 2, 24.999];
+  for (const reset of resets) for (const input of [8, 9]) for (const mixed of [false, true]) {
+    const label = 'private call=' + privateCall + ', reset=' + reset + ', reverse=' + reverse + ', input=' + input + ', mixed=' + mixed;
+    test('different export cutoffs preserve private calls across resets, ' + label, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const span = { start: first.start, end: calendarDayBounds({ date: '2026-11-08' }).end };
+      const at = hours => new Date(Date.parse(bounds.end) + hours * 3600000).toISOString();
+      const events = [cumulative(snapshot(8, 2, 0), at(-1)), cumulative(snapshot(0, 0, 0), at(reset))];
+      if (mixed) events.unshift({ ...record('zero', snapshot(0, 0, 0)), timestamp: at(-26) });
+      const a = checkpointFixture(t, events);
+      const b = checkpointFixture(t, [{ ...record('actual', snapshot(input, 2, 0)), timestamp: at(1) }]);
+      const { fetchImpl, requests, reported } = nativeService();
+      const prior = await readRoots(t, [b], true, span);
+      assert.equal((await refreshNoriUsage({ config: prior, bounds: next, now, fetchImpl })).refresh.accepted, 1);
+      const wide = await readRoots(t, [privateCall ? a : b], true, span);
+      const short = await readRoots(t, [privateCall ? b : a], true, { start: first.start, end: bounds.end });
+      assert.ok(!readFileSync(short.imports[0].path, 'utf8').includes(at(privateCall ? 1 : reset)));
+      const imports = [...wide.imports, ...short.imports];
+      const options = { config: { imports: reverse ? imports.reverse() : imports }, bounds, now, fetchImpl };
+      if (reset <= 1) {
+        assert.equal((await refreshNoriUsage(options)).refresh.accepted, 1);
+      } else {
+        await assert.rejects(refreshNoriUsage(options), input === 8 ? /Conflicting native reported/ : /refresh refused/);
+      }
+      assert.equal(reported.size, reset <= 1 ? 2 : 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, reported.size);
+    });
+  }
+}
+
+test('compressed wide call windows survive narrowing and reject invalid blocks', async t => {
+  const next = calendarDayBounds({ date: '2026-11-06' });
+  const span = { start: bounds.start, end: next.end };
+  const events = Array.from({ length: 850 }, (_, i) => ({
+    ...record('wide-' + i, snapshot(8, 2, 0)), timestamp: new Date(Date.parse(bounds.start) + i * 1000).toISOString(),
+  }));
+  const config = await readRoots(t, [checkpointFixture(t, events)], true, span);
+  const raw = readFileSync(config.imports[0].path, 'utf8');
+  assert.ok(JSON.parse(raw).packedConstraints);
+  const read = async source => collectNoriUsageSources({ config: source, bounds, now, readNativePrices: false });
+  const result = await read(config);
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.rows.length, events.length);
+  const small = await readRoots(t, [checkpointFixture(t, events.slice(0, 1))], true, span);
+  const file = small.imports[0].path;
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  data.datedCallWindows[0][1] = data.datedCallWindows[0][1].slice(0, -4);
+  writeFileSync(file, JSON.stringify(data));
+  assert.equal((await read(small)).coverage.complete, false);
+});

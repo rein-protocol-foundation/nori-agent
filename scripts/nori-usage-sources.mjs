@@ -894,7 +894,7 @@ function collectRanges(turns, { field, capacity }, ranges, shared) {
 // A turn ID can outlive an explicit reset. Partition before choosing
 // between per-call and cumulative evidence. Keep the underlying turn in
 // every ledger ID. A leading zero alone does not establish two sequences.
-function codexSequences(thread, bounds, ranges) {
+function codexSequences(thread, bounds, ranges, wide) {
   const items = [...thread.records, ...journalDeltas(thread.journals)];
   const turns = new Map();
   for (const item of items) {
@@ -926,12 +926,22 @@ function codexSequences(thread, bounds, ranges) {
       const turn = turnKey(item);
       const key = hash(JSON.stringify(['codex-sequence', turn, item.t]));
       while (offset < byTime.length && Date.parse(byTime[offset].t) < ms) byTime[offset++].sequence = key;
-      // Neighboring times stay opaque. The selected part of the
-      // interval is compared only to timestamps already present in rows.
+      // Neighboring times stay opaque. Selected rows use numeric bounds.
       const earlier = start < bounds.start ? timeWindow(item, start, Math.min(bounds.start, ms)) : null;
       const later = ms > bounds.end ? timeWindow(item, Math.max(bounds.end, start), ms) : null;
       const low = Math.max(bounds.start, start), high = Math.min(bounds.end, ms);
       ranges.sequences.push([turn, key, low < high ? low : null, low < high ? high : null, earlier, later]);
+      // Another file can end earlier or start later. Its private calls
+      // can fall inside our numeric interval, even when the day cannot
+      // see this reset. Cover that span with the same bounded blocks as
+      // a neighbor window, without exposing any additional timestamps.
+      if (wide && low < high) {
+        const width = 25 * 3600000;
+        if (ranges.sequences.length + Math.ceil((high - low) / width) > MAX_ROWS) throw Error();
+        for (let from = low; from < high; from += width) {
+          ranges.sequences.push([turn, key, null, null, timeWindow(item, from, Math.min(high, from + width)), null]);
+        }
+      }
       item.origin = true;
       start = ms;
       first = undefined;
@@ -1047,7 +1057,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       // A modern per-call record and legacy cumulative checkpoint describe the same calls.
       // Prefer records for a turn; cumulative deltas are fallback for legacy-only turns.
       const turns = new Map();
-      for (const item of codexSequences(thread, bounds, ranges)) {
+      for (const item of codexSequences(thread, bounds, ranges, !!projection?.stepTimes)) {
         const key = turnKey(item);
         const group = turns.get(key) ?? { calls: [], checkpoints: [], relevant: false };
         const ms = Date.parse(item.t);
@@ -1195,7 +1205,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           item.rid = row.rid;
           if (canLink(item)) {
             const key = rememberTurn(turnKeys, item, row.rid);
-            if (item.p) ranges.referenceTimes.set(key, ms);
+            if (item.p) {
+              ranges.referenceTimes.set(key, ms);
+              if (projection?.datedCalls) projection.datedCalls.set(row.rid, { threadId: item.threadId });
+            }
           }
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
@@ -2578,7 +2591,7 @@ function feasibleRanges(nodes) {
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
   'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows',
-  'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs',
+  'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows',
 ]);
 function packConstraints(metadata) {
   const lists = Object.fromEntries(Object.entries(metadata).filter(([key]) => constraintFields.has(key)));
@@ -2627,10 +2640,21 @@ function indexCallWindows(windows) {
   };
 }
 
+// A dated call can fall in the private part of another file's reset
+// interval. Keep its block match local to the reference and out of the
+// per-call accounting evidence.
+function bindDatedWindow(ranges, key, dated) {
+  const [turn, , id] = key;
+  if (!dated.has(id)) return;
+  const window = [turn, id, dated.get(id)];
+  ranges.guards.callWindows.push(window);
+  ranges.referenceWindows.set(key, window);
+}
+
 // A daily selection can be triggered by an unrelated turn in this file.
 // A different file may still need the original times to align resets,
 // or omitted identities to reject duplicates. Never use outer counts.
-function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTimes) {
+function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTimes, dated) {
   const { guards } = ranges;
   const times = new Map();
   // A checkpoint can be billable only in a day selection. Its stable
@@ -2649,7 +2673,6 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTi
       for (const [step] of list ?? []) retained.add('nori-usage:' + step);
     }
   }
-  unpackConstraints(outer);
   const opaque = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
   const { turnKeys = [], sequences = [], endpoints = [], contextSteps = [], callWindows = [] } = outer;
   if (![turnKeys, sequences, endpoints, contextSteps, callWindows].every(Array.isArray) ||
@@ -2679,6 +2702,7 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTi
       retained.add(id + packed);
       continue;
     }
+    if (dated.has(id) && dated.get(id) !== packed) continue;
     const ms = times.get(id);
     if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000 &&
         (ms < bounds.start || ms >= bounds.end)) windowTimes.set(window, ms);
@@ -2695,7 +2719,8 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTi
     const key = [turn, kind, id];
     guards.keys.push(key);
     if (ms != null) ranges.referenceTimes.set(key, ms);
-    else if (window) ranges.referenceWindows.set(key, window);
+    if (window) ranges.referenceWindows.set(key, window);
+    else if (kind === 'call') bindDatedWindow(ranges, key, dated);
   }
   for (const list of [endpoints, contextSteps]) for (const [step, turn, , input, output] of list) {
     if (!opaque(step) || !opaque(turn)) throw Error();
@@ -2765,19 +2790,31 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     // Different files can place copies of the same response on opposite
     // sides of a reset. Bind each time to its reference, not the
     // response ID shared by those files.
-    const windowTimes = new WeakMap();
+    const windowTimes = new WeakMap(), dated = new Map();
+    const parent = enclosing?.outer ?? value;
+    if (parent !== value) unpackConstraints(parent);
+    if (parent.datedCallWindows !== undefined) {
+      const windows = parent.datedCallWindows;
+      if (!Array.isArray(windows) || windows.length > parent.rows.length) throw Error();
+      const ids = new Set(parent.rows.map(row => row.rid));
+      for (const [id, packed] of windows) {
+        if (!ids.has(id) || dated.has(id) || unpackKeys(packed, 27).length !== 27 * 32) throw Error();
+        dated.set(id, packed);
+      }
+    }
     function addTurn(turn, kind, rid) {
       const key = [turn, kind, rid];
       turnKeys.push(key);
       const window = (kind === 'call' || kind === 'earlier') && takeWindow(turn, kind, rid);
       if (window) ranges.referenceWindows.set(key, window);
+      else if ((kind === 'call' || kind === 'earlier') && !current.has(rid)) bindDatedWindow(ranges, key, dated);
       const ms = window ? windowTimes.get(window) : Date.parse(exportedRows.get(rid)?.t);
       if (Number.isFinite(ms)) ranges.referenceTimes.set(key, ms);
       return key;
     }
     if (enclosing) {
       const { outer, receiptDays } = enclosing;
-      retainWindowKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges, windowTimes);
+      retainWindowKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges, windowTimes, dated);
     }
     // Optional version-one metadata. Old exports have no aliases. Neither
     // the ledger nor an individual exported row receives extra fields.
@@ -3584,6 +3621,14 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
       }
       exportMetadata.checkpointGroups = [...groups].map(([id, keys]) => [id, packKeys(keys)]);
     } else if (checkpointKeys.length) exportMetadata.checkpointKeys = checkpointKeys;
+    if (projection?.datedCalls?.size) {
+      const windows = [];
+      for (const row of selected) {
+        const item = projection.datedCalls.get(row.rid);
+        if (item) windows.push([row.rid, callWindow(item, Date.parse(row.t))]);
+      }
+      if (windows.length) exportMetadata.datedCallWindows = windows;
+    }
     if (turnKeys.length) exportMetadata.turnKeys = turnKeys;
     if (inclusiveInputs.length) exportMetadata.inclusiveInputs = inclusiveInputs;
   }
@@ -3653,7 +3698,7 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   const interval = validateBounds(bounds);
   const wide = config.codexRoots?.length && !config.profiles?.length && !config.imports?.length && !config.cmoUsage &&
     receiptDate.format(interval.start) !== receiptDate.format(interval.end - 1);
-  const projection = wide ? { scans: new Map(), stepTimes: new Map(), mixedCalls: new Set(), interval } : null;
+  const projection = wide ? { scans: new Map(), stepTimes: new Map(), mixedCalls: new Set(), datedCalls: new Map(), interval } : null;
   async function select(bounds, context) {
     const exportMetadata = {};
     const result = await collectSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false }, context);

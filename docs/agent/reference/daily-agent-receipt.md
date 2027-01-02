@@ -259,6 +259,14 @@ If a private call window appears in both views, it is outside the
 enclosing export. It cannot inherit the time of a different copy with
 the same response ID. Compare both the ID and the opaque window when
 checking whether a private observation survived narrowing.
+
+Two files may cover different dates. A time visible in one can fall in
+the private part of the other. Wide ACP exports include opaque blocks
+for the visible parts of reset intervals in segments of at most 25 hours.
+The optional `datedCallWindows` list pairs visible call IDs with their
+opaque blocks so the reader can match a private reset in another file.
+These blocks establish interval membership only. They supply no counters,
+new ledger identities or timestamps outside the export.
 A file with no matching daily selection retains its full key inventory.
 Check those keys against the dates requested from the reported ledger.
 For a private neighbor timestamp, use the possible range on its side of

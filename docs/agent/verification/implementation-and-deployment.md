@@ -97,8 +97,17 @@ alignment across files. Comparing private observations by ID and window
 instead fixed all 108 cases without exporting the private timestamp.
 Another 1,152 in-memory comparisons passed with the copies in separate
 journals under one root. The wider suite passed 4,100 with no failures.
-Two opt-in native
-checks and a Linux UID check skipped locally. Scaffold and whitespace
+The seventeenth review found a second charge when two files ended on
+different days. Either the call or the reset could be private in only
+one file. On `6ed3a746`, 56 of 96 cases failed. Both sides now provide
+matching opaque blocks when the enclosing interval spans dates. All 96
+passed, including independent charges when the reset precedes the call.
+Another 48 in-memory comparisons with different start dates passed with
+the control call inside the lookup window. A control 26 hours before
+the day was refused by the distant-key guard. An 850-call compressed
+export narrowed successfully and a malformed block failed validation.
+The original 54 comparisons passed. The wider suite passed 4,197 with
+no failures. Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
 together or separately. A whole-interval export keeps its original rows.
