@@ -191,14 +191,21 @@ and the start of the selected day (exclusive) without exporting a neighboring
 timestamp. The reader checks the marker and size of each block list. For
 independent responses on both sides of recovery it excludes only evidence
 before recovery. Repeated snapshots and intervening increments preserve
-the restored baseline's scope. A valid zero checkpoint on the following day
-can start an independent sequence. The `beforeReset` and `afterReset` markers
-and `resetWindows` use the same block comparison to separate later responses
-from a confirmed selected step. The reset itself separates subsequent
-checkpoints, even when no later per-call record is available. Calls before
-the reset still constrain the selected step. Ledger IDs are unchanged.
+the restored baseline's scope.
 
-The optional `priorGroups` field groups legacy IDs by neighboring turn.
+A verified zero after a nonzero increment starts a new sequence, even if
+the turn ID stays the same. The reader chooses per-call records or cumulative
+fallback separately in each sequence. A repeated reset still represents a
+baseline. The optional `sequences` list identifies the original opaque turn,
+the earlier sequence, and the portion of its interval inside the export.
+Time blocks cover neighboring portions without exporting their timestamps.
+Calls in another root follow the same boundary. A copy that stops before
+the reset follows the matching physical step in the longer copy. Ledger
+identities retain the original turn. Without a verified boundary, a late
+response must still be checked against the earlier checkpoint.
+
+The optional `priorGroups` field groups legacy IDs by neighboring step.
+Readers also accept groups keyed by neighboring turn.
 Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
 row instead of repeating the target in each pair. Each group uses canonical
 base64 for the concatenated full 32-byte IDs. Readers also accept the original

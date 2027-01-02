@@ -227,7 +227,15 @@ validation lists reduced 1,900-step exports from 9,272,643 to 6,565,071
 bytes for a single turn and from 8,919,824 to 5,870,889 for separate
 turns. All 60 additions passed, including neighboring journals and eight
 compressed import checks. Larger exports remain subject to the byte limit.
-The wider suite passed 2,231 tests. Two opt-in integrations and a Linux UID test
+Review 35 found that later responses could hide or invalidate a
+checkpoint-only day before a zero reset. Of 54 initial cases, 36 failed.
+Selecting evidence separately on either side of the reset fixed these
+cases. All 54 controls with shorter copies initially failed until the
+reader associated matching physical steps. Twelve repeated-zero probes
+also failed before repeated resets were treated as a single baseline.
+All 144 additions now pass, including both days, idempotent refreshes,
+split sources, reversed order and wider exports narrowed at import.
+The wider suite passed 2,375 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

@@ -2867,3 +2867,32 @@ for (const kind of ['valid', 'truncated', 'digest', 'oversized', 'short bound', 
     await checkNative(config, kind === 'valid' ? [8, 0, 0, 2, 1] : undefined);
   });
 }
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const layout of ['same', 'split', 'reverse']) {
+  for (const prefix of [false, true]) for (const reason of [0, 1]) for (const later of ['call', 'step', 'both', 'repeated zero']) {
+    test('checkpoint-only usage survives independent reset, ' + mode + ', ' + layout +
+      ', prefix=' + prefix + ', reasoning=' + reason + ', later=' + later, async t => {
+      const at = n => new Date(Date.parse(bounds.end) + n * 1000).toISOString();
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const usage = (input, output, reasoning) => ({ ...snapshot(input, output, reasoning), cached_input_tokens: 0,
+        cache_write_input_tokens: 0, total_tokens: input + output });
+      const calls = later === 'step' ? [] : [{ ...record('b', usage(7, 1, 0)), timestamp: at(2) }];
+      const steps = [cumulative(usage(8, 2, reason), at(-1)), cumulative(usage(0, 0, 0), at(1))];
+      if (later === 'repeated zero') steps.push(cumulative(usage(0, 0, 0), at(1.25)));
+      else if (later !== 'call') steps.push(cumulative(usage(7, 1, 0), at(2)));
+      const roots = (layout === 'same' ? [[...calls, ...steps]] : [calls, steps]).map(e => checkpointFixture(t, e));
+      if (prefix) roots.push(checkpointFixture(t, [steps[0]]));
+      if (layout === 'reverse') roots.reverse();
+      const read = period => readRoots(t, roots, mode !== 'direct', mode === 'wide' ? { ...bounds, end: next.end } : period);
+      const { fetchImpl, reported } = nativeService();
+      const refresh = async period => refreshNoriUsage({ config: await read(period), bounds: period, now, fetchImpl });
+      await checkNative(await read(bounds), [8, 0, 0, 2, reason]);
+      assert.equal((await refresh(bounds)).refresh.accepted, 1);
+      assert.equal((await refresh(next)).refresh.accepted, 1);
+      assert.equal((await refresh(bounds)).refresh.skipped, 1);
+      assert.equal((await refresh(next)).refresh.skipped, 1);
+      assert.equal(reported.size, 2);
+      assert.deepEqual([...reported.values()].map(r => [r.in, r.out, r.reasoning]), [[8, 2, reason], [7, 1, 0]]);
+    });
+  }
+}
