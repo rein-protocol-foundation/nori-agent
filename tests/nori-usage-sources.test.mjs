@@ -2943,3 +2943,43 @@ for (const isolated of [true, false]) for (const split of [true, false]) for (co
     assert.equal(requests.filter(r => r.method === 'POST').length, 1);
   });
 }
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const baseline of [0, 12]) for (const prior of [false, true]) {
+    for (const total of [null, 9, 10, 11, 24, 25]) {
+      test('restored checkpoint-only capacity, isolated=' + isolated + ', ' + layout +
+        ', baseline=' + baseline + ', prior=' + prior + ', total=' + total, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const calls = [];
+        if (prior) calls.push({ ...record('old', snapshot(12, 4, 0)), timestamp: at(-4) });
+        if (total != null) calls.push({ ...record('fragment', { total_tokens: total }), timestamp: at(-1) });
+        const output = baseline ? 4 : 0;
+        const steps = [cumulative(snapshot(11, 3, 0), at(-5)),
+          cumulative({ ...snapshot(12, 4, 0), total_tokens: 17 }, at(-4)),
+          cumulative(snapshot(baseline, output, 0), at(-3)),
+          cumulative(snapshot(baseline + 8, output + 2, 0), at(1))];
+        const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        await checkNative(config, total == null || total <= 10 ? [8, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const baseline of [0, 12]) for (const reason of [0, 1]) {
+    test('a restored response needs no earlier response, isolated=' + isolated + ', ' + layout +
+      ', baseline=' + baseline + ', reason=' + reason, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const calls = [{ ...record('today', snapshot(8, 2, reason)), timestamp: at(1) }];
+      const output = baseline ? 4 : 0;
+      const steps = [cumulative(snapshot(11, 3, 0), at(-5)),
+        cumulative({ ...snapshot(12, 4, 0), total_tokens: 17 }, at(-4)),
+        cumulative(snapshot(baseline, output, 0), at(-3)),
+        cumulative(snapshot(baseline + 8, output + 2, 0), at(1))];
+      const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+      await checkNative(config, reason === 0 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+}

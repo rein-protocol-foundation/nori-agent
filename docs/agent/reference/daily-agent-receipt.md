@@ -188,10 +188,12 @@ step still belongs to the restored sequence. For calls in separate roots,
 `callWindows` and `recoveryWindows` carry opaque, turn-specific hashes of
 aligned time blocks. A match places the call between recovery (inclusive)
 and the start of the selected day (exclusive) without exporting a neighboring
-timestamp. The reader checks the marker and size of each block list. For
-independent responses on both sides of recovery it excludes only evidence
-before recovery. Repeated snapshots and intervening increments preserve
-the restored baseline's scope.
+timestamp. The reader checks the marker and size of each block list.
+A selected increment establishes the restored sequence even when either
+side lacks per-call records. Older steps cannot increase its capacity and
+older calls cannot consume it. The reader still checks earlier ledger IDs.
+Repeated snapshots and intervening increments preserve the restored
+baseline's scope.
 
 A verified zero after a nonzero increment starts a new sequence, even if
 the turn ID stays the same. The reader chooses per-call records or cumulative

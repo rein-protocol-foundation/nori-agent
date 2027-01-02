@@ -1055,6 +1055,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       for (const group of turns.values()) {
         const { calls, checkpoints, recoveryAt } = group;
         if (recoveryAt != null) for (const step of checkpoints) {
+          if (!step.usage && Date.parse(step.t) <= recoveryAt && Date.parse(step.t) >= bounds.start - 25 * 3600000) {
+            rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'earlier');
+          }
           if (step.recoveryAt === recoveryAt && step.usage && Date.parse(step.t) < bounds.start) {
             rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'continued');
           }
@@ -1128,10 +1131,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
         const outside = group.calls.filter(item => !item.rid);
         const independent = ids.size && outside.length && outside.every(item => item.outsideRid && !ids.has(item.outsideRid));
-        if (group.recoveryAt != null && independent && outside.some(item => Date.parse(item.t) < group.recoveryAt)) {
-          group.calls = group.calls.filter(item => item.rid || Date.parse(item.t) >= group.recoveryAt);
-          group.checkpoints = group.checkpoints.filter(item => item.recoveryAt === group.recoveryAt || Date.parse(item.t) >= bounds.start);
-        }
         const separate = independent && group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
         // Late per-call evidence supersedes the cumulative receipt, but an
         // earlier refresh may already have recorded the step. A single
@@ -1149,6 +1148,15 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             if (ids.has(alias)) continue;
             for (const rid of candidates) rememberCheckpoint(priorKeys, alias, rid);
           }
+        }
+        if (group.recoveryAt != null) {
+          // Keep every alias above, but compare only the restored sequence.
+          group.calls = group.calls.filter(item => item.rid || Date.parse(item.t) >= group.recoveryAt);
+          group.checkpoints = group.checkpoints.filter(item => {
+            if (item.recoveryAt === group.recoveryAt || Date.parse(item.t) >= bounds.start) return true;
+            seen.delete(item.checkpoint);
+            return false;
+          });
         }
         if (separate) {
           // Retain the old ledger guard above. Do not claim this step as
@@ -1616,13 +1624,13 @@ function assignSequences(ranges, keys, identities) {
 // A later response still contributes unless a zero reset starts a separate
 // sequence. Likewise, preserve earlier responses since the last recovery.
 function afterRecovery(ranges, turnKeys, identities) {
-  const resumed = new Set(), earlier = new Set(), current = new Set(), previous = new Set();
+  const resumed = new Set(), earlier = new Set();
   const selected = new Set(ranges.endpoints.map(([step]) => 'nori-usage:' + step));
   for (const [turn, kind, id] of turnKeys) {
     if (kind === 'resumed' && selected.has(id)) resumed.add(turn);
     if (kind === 'earlier' && !identities.has(id)) earlier.add(id);
   }
-  if (!resumed.size) return { ranges, turnKeys };
+  if (!resumed.size) return { ranges, turnKeys, links: turnKeys };
   const windows = new Map();
   for (const [turn, id, packed] of ranges.recoveryWindows) {
     if (!selected.has(id)) continue;
@@ -1636,22 +1644,22 @@ function afterRecovery(ranges, turnKeys, identities) {
     }
   }
   for (const [, kind, id] of turnKeys) if (kind === 'continued') earlier.delete(id);
-  for (const [turn, kind, id] of turnKeys) {
-    if (kind !== 'call' || !resumed.has(turn)) continue;
-    if (identities.has(id)) current.add(turn);
-    if (earlier.has(id)) previous.add(turn);
-  }
-  const separate = turn => current.has(turn) && previous.has(turn);
-  const excluded = (turn, id) => separate(turn) && earlier.has(id);
+  // The selected increment proves which sequence is active even if
+  // neither side has a per-call record. Older steps cannot lend capacity,
+  // and older calls cannot consume it. Keep their unfiltered ledger keys.
+  const excluded = (turn, id) => resumed.has(turn) && earlier.has(id);
+  const links = turnKeys.filter(([turn, kind, id]) => !excluded(turn, id) ||
+    (kind !== 'invalidAdjacentStep' && kind !== 'adjacentRecoveryStep'));
   return {
-    turnKeys: turnKeys.filter(([turn, kind, id]) =>
+    links,
+    turnKeys: links.filter(([turn, kind, id]) =>
       !excluded(turn, id) || (kind !== 'call' && kind !== 'step')),
     ranges: {
       ...ranges,
       contextSteps: ranges.contextSteps.filter(([step, turn]) => !excluded(turn, 'nori-usage:' + step)),
       // Rebuild these intervals from the retained endpoints. Source-local
       // projections can still include the old sequence's contributions.
-      boundaries: ranges.boundaries.filter(([, , members]) => !members.some(([turn]) => separate(turn))),
+      boundaries: ranges.boundaries.filter(([, , members]) => !members.some(([turn]) => resumed.has(turn))),
     },
   };
 }
@@ -2974,7 +2982,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
   assignSequences(ranges, turnKeys, identities);
   const active = afterRecovery(ranges, turnKeys, identities);
-  linkTurnKeys(turnKeys, identities, priorKeys, conflict, cmo, ranges.priorGroups);
+  linkTurnKeys(active.links, identities, priorKeys, conflict, cmo, ranges.priorGroups);
   const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.

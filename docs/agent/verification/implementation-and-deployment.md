@@ -243,7 +243,15 @@ ledger checks. Totals of 9 and 10 fit a capacity of 10. A total of 11
 excludes the checkpoint and stops the write while preserving the unrelated
 row. All 92 additions passed, including 48 same-root subset and primary
 count cases and eight simulated ledger checks in both date orders.
-The wider suite passed 2,467 tests. Two opt-in integrations and a Linux UID test
+Review 37 found that restored steps could borrow capacity from earlier
+steps or lose it to earlier calls. Of 144 checkpoint-only cases, 48 failed
+before correction. In another 24 cases without a prior response, 12 valid
+responses failed. The restored sequence now determines which counts to
+compare while retaining old ledger keys. All 168 cases passed with zero
+and nonzero baselines. A separate pre-existing limitation remains when
+a wide export is narrowed. A complete neighboring response in the same
+journal can hide a selected cumulative step.
+The wider suite passed 2,635 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll
