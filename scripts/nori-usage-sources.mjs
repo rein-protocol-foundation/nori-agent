@@ -2438,6 +2438,10 @@ function reconcileEndpoints({ endpoints, contextSteps, invalidSteps }, turnKeys,
     byTurn.get(turn).add(id);
   }
   function dispute(item) {
+    disputeOwner(item);
+    if (item.increment) disputeOwner(item.increment);
+  }
+  function disputeOwner(item) {
     if (!selected.has(item.step)) {
       // Copies can expose contradictory endpoints only after the join.
       // Select the affected calls after all neighboring owners are known.
@@ -2472,7 +2476,14 @@ function reconcileEndpoints({ endpoints, contextSteps, invalidSteps }, turnKeys,
   for (const item of byStep.values()) {
     const prior = byStep.get(item.prior);
     if (!prior) continue;
-    if (!item.input && !item.output) { repeats.push(item); continue; }
+    if (!item.input && !item.output) {
+      // A later turn can repeat the same totals without owning any
+      // charge. Keep the physical increment before splicing in repeats,
+      // so a disputed copy also invalidates the row it describes.
+      item.increment = prior;
+      repeats.push(item);
+      continue;
+    }
     if (prior.next && prior.next !== item) prior.invalid = item.invalid = prior.next.invalid = true;
     prior.next = item;
   }

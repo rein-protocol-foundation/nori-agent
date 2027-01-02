@@ -167,6 +167,9 @@ in a longer journal. The optional `origins` entries carry a transition
 ID, its implicit-zero ID when applicable, and an opaque provider and
 model tag. Identical IDs mark a confirmed reset. Even a repeated
 nonzero snapshot with no new tokens can identify a truncated copy.
+If copies of that repeat disagree, check the last advancing step in the
+same sequence even when the repeat belongs to a later turn. Exclude the
+disputed usage and refuse the refresh.
 Match the thread, turn, timestamp and both primary
 endpoint counts. Check provider, model and optional endpoint evidence
 before counting the longer journal's increment once. A leading zero alone
@@ -234,6 +237,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 同一线程、轮次、时间及输入输出终值相同的累计快照，可能是长日志的末条副本。
 可选字段 `origins` 保存增量标识、适用时的零起点标识和供应商与模型的匿名标签。
 两个标识相同表示已确认重置。非零累计值重复出现时，即使没有新增用量，也要核对截断副本。
+重复快照的副本有冲突时，即使轮次已经改变，也要核对同一序列中最近的非零增量，
+排除争议用量并拒绝刷新。
 核对供应商、模型及分项后只计长日志中的一次增量。开头的零值本身不能证明重置。
 独立线程和真实重置分别计量。导出保留增量标识。`origins` 第四项可带终值防重标签，
 第五项可记录导出区间内的快照时间，单位为自 Unix 纪元起的毫秒数。

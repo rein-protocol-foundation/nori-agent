@@ -4821,6 +4821,53 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const layout of ['local', 'split', 'reverse']) for (const mixed of [false, true]) {
+    for (const variant of ['match', 'model', 'reasoning', 'cached', 'writes', 'multiple']) {
+      test('a cross-turn repeat checks the charged increment, ' + [mode, layout, mixed, variant], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const usage = snapshot(11, 1, 0);
+        const total = { ...snapshot(22, 2, 0), cached_input_tokens: 0, cache_write_input_tokens: 0 };
+        const events = mixed ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+        events.push(cumulative(usage), cumulative(total, at(1)));
+        if (variant === 'multiple') events.push(cumulative(total, at(2)));
+        const last = cumulative(total, at(3));
+        last.payload.turn_id = 'turn-2';
+        last.payload.model = 'gpt-5.4-mini';
+        events.push(last);
+        const copy = structuredClone(last);
+        const counters = copy.payload.info.total_token_usage;
+        if (variant === 'model') copy.payload.model = 'other-model';
+        if (variant === 'reasoning' || variant === 'multiple') counters.reasoning_output_tokens = 1;
+        if (variant === 'cached') counters.cached_input_tokens = 1;
+        if (variant === 'writes') counters.cache_write_input_tokens = 1;
+        const roots = [checkpointFixture(t, events)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'tail.jsonl', { events: [copy] });
+        else roots.push(checkpointFixture(t, [copy]));
+        if (layout === 'reverse') roots.reverse();
+        // A rejected protected file is indivisible. With direct access
+        // the independent thread must still appear in the receipt.
+        const independent = mode === 'direct' && variant !== 'match';
+        if (independent) codexJournal(roots[0].codexRoots[0].root, 'other.jsonl', {
+          thread: 'unrelated', events: [record('other', snapshot(5, 1, 0))],
+        });
+        const service = nativeService(), config = await read(t, roots);
+        const refresh = () => refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        if (variant === 'match') {
+          assert.equal((await refresh()).refresh.accepted, 2);
+          assert.equal((await refresh()).refresh.skipped, 2);
+        } else {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config, bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          if (independent) assert.ok(receipt.rows.some(row => row.in === 5));
+          assert.ok(receipt.rows.filter(row => row.in === 11).length < 2);
+          assert.ok(receipt.rows.every(row => row.in !== 22));
+        }
+      });
+    }
+  }
+
   for (const modern of [false, true]) for (const first of ['long', 'suffix', 'legacy']) {
     test('suffix starting at a repeat preserves the following step, ' + [mode, modern, first], async t => {
       const at = i => new Date(Date.parse(time) + i * 1000).toISOString();

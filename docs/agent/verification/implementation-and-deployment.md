@@ -140,6 +140,17 @@ restart test now also removes the calls and retries with both checkpoints.
 CI runs that test. Both readers still double-count an isolated (22,2)
 followed only by a replacement (11,1) to (22,2) prefix ending 1 ms earlier.
 
+Independent review blocked `a62ae784`. A copy of an unchanged endpoint in
+a later turn could disagree on the model or counters without stopping a
+write. Of 144 new comparisons, 104 failed before the fix. Keep the last
+advancing step when inserting repeats and reject its charge on conflict.
+All 120 conflicting copies now refuse refresh before POST and 24 matching
+copies pass retries. Direct reads retain an unrelated thread. A separate
+probe with that thread in the rejected protected file could not recover
+its row in 90 cases. Do not rely on partial recovery from an invalid file.
+All 66 dispatch checks passed. The wider suite passed 7,736 with the
+same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous
