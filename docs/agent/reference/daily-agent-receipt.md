@@ -260,7 +260,10 @@ reasoning share the total. The reader checks that the fragments fit within
 the turn's input and output capacities separately, including the sum of
 all linked calls with only one primary count. They need not account for every
 token of the neighboring turn. When a selected day has only a cumulative
-step and the related calls fall outside it, a conflict excludes that step.
+step and the related calls fall outside it, retain the selected step and
+check it against the neighboring fragments. This applies within one journal
+and across roots. A conflict excludes that step and prevents refresh. A
+related call already recorded across midnight still blocks a second charge.
 A selected call can likewise be checked against an adjacent step. A step
 that may belong to a different call outside the day cannot, on its own,
 constrain the selected call. These bounds cannot fill in missing primary

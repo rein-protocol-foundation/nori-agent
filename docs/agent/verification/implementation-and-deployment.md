@@ -235,7 +235,15 @@ reader associated matching physical steps. Twelve repeated-zero probes
 also failed before repeated resets were treated as a single baseline.
 All 144 additions now pass, including both days, idempotent refreshes,
 split sources, reversed order and wider exports narrowed at import.
-The wider suite passed 2,375 tests. Two opt-in integrations and a Linux UID test
+Review 36 found that a neighboring call could suppress a selected
+checkpoint in the same journal and hide an excessive total. Twelve of 36
+total-only cases failed before correction. Both layouts now keep the
+selected checkpoint and use the neighboring call only for validation and
+ledger checks. Totals of 9 and 10 fit a capacity of 10. A total of 11
+excludes the checkpoint and stops the write while preserving the unrelated
+row. All 92 additions passed, including 48 same-root subset and primary
+count cases and eight simulated ledger checks in both date orders.
+The wider suite passed 2,467 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

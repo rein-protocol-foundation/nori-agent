@@ -1059,7 +1059,18 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'continued');
           }
         }
-        for (const item of calls.length ? calls : checkpoints) observations.push(item);
+        // A per-call record outside the receipt constrains the evidence
+        // inside it, but cannot replace a selected cumulative row. Keep
+        // its ID for ledger checks and its counts for the joint validation
+        // below, just as if it came from a separate root.
+        for (const item of calls) observations.push(item);
+        const selected = item => Date.parse(item.t) >= bounds.start && Date.parse(item.t) < bounds.end;
+        if (!calls.length) {
+          for (const item of checkpoints) observations.push(item);
+        } else if (!calls.some(selected) && checkpoints.some(selected)) {
+          for (const item of checkpoints) if (selected(item)) observations.push(item);
+          group.calls = [];
+        }
       }
       for (const item of observations) {
         try {

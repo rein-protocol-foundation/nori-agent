@@ -2416,12 +2416,13 @@ for (const isolated of [false, true]) {
       [11, undefined, 13, undefined, false], [11, 1, 13, undefined, false], [11, 1, 12, 2, false],
       [11, 1, 12, 1, false], [11, 1, 12, 0, true], [11, undefined, 12, 0, true],
     ]) {
-      test('selected step with only adjacent calls, isolated=' + isolated + ', ' + side + ', reverse=' + reverse +
+      for (const same of [true, false]) test('selected step with only adjacent calls, same=' + same + ', isolated=' + isolated + ', ' + side + ', reverse=' + reverse +
         ', output=' + output + ', total=' + total + ', reasoning=' + reasoning, async t => {
         const timestamp = new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
         const call = { ...record('adjacent', { input_tokens: input, output_tokens: output, total_tokens: total,
           reasoning_output_tokens: reasoning }), timestamp };
-        const roots = [checkpointFixture(t, [call]), checkpointFixture(t, [cumulative(snapshot(11, 1, 0))])];
+        const step = cumulative(snapshot(11, 1, 0));
+        const roots = (same ? [[call, step]] : [[call], [step]]).map(e => checkpointFixture(t, same && reverse ? e.reverse() : e));
         await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 0] : undefined);
       });
     }
@@ -2895,4 +2896,50 @@ for (const mode of ['direct', 'isolated', 'wide']) for (const layout of ['same',
       assert.deepEqual([...reported.values()].map(r => [r.in, r.out, r.reasoning]), [[8, 2, reason], [7, 1, 0]]);
     });
   }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const side of ['before', 'after']) for (const total of [9, 10, 11]) {
+    test('a neighboring total checks the selected fallback, isolated=' + isolated + ', ' + layout +
+      ', ' + side + ', total=' + total, async t => {
+      const edge = Date.parse(side === 'before' ? bounds.start : bounds.end);
+      const offset = side === 'before' ? 1000 : -1000;
+      const step = cumulative(snapshot(8, 2, 0), new Date(edge + offset).toISOString());
+      const call = { ...record('neighbor', { total_tokens: total }), timestamp: new Date(edge - offset).toISOString() };
+      const other = record('other', snapshot(7, 1, 0));
+      other.payload.turn_id = 'other-turn';
+      const sources = (layout === 'same' ? [[call, step, other]] : [[step, other], [call]]).map(e => checkpointFixture(t, e));
+      const config = await readRoots(t, layout === 'reverse' ? sources.reverse() : sources, isolated);
+      const { fetchImpl, requests } = nativeService();
+      const options = { config, bounds, now, fetchImpl };
+      const result = await collectNoriUsageSources({ ...options, readNativePrices: false });
+      const valid = total <= 10;
+      assert.equal(result.coverage.complete, valid);
+      assert.deepEqual(result.rows.map(r => [r.in, r.out]).sort(), valid ? [[7, 1], [8, 2]] : [[7, 1]]);
+      const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl, now });
+      assert.equal(receipt.totals.totalTokens, valid ? 18 : 8);
+      if (valid) {
+        assert.equal((await refreshNoriUsage(options)).refresh.accepted, 2);
+        assert.equal((await refreshNoriUsage(options)).refresh.skipped, 2);
+      } else await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+      assert.equal(requests.filter(r => r.method === 'POST').length, valid ? 2 : 0);
+    });
+  }
+}
+
+for (const isolated of [true, false]) for (const split of [true, false]) for (const reverse of [true, false]) {
+  test('an adjacent call cannot rebook a selected step, isolated=' + isolated + ', split=' + split +
+    ', later day first=' + reverse, async t => {
+    const step = cumulative(legacyShape, new Date(Date.parse(bounds.end) - 1000).toISOString());
+    const call = { ...record('late', legacyShape), timestamp: new Date(Date.parse(bounds.end) + 1000).toISOString() };
+    const sources = (split ? [[step], [call]] : [[step, call]]).map(e => checkpointFixture(t, e));
+    const days = [bounds, calendarDayBounds({ date: '2026-11-06' })];
+    if (reverse) days.reverse();
+    const { fetchImpl, reported, requests } = nativeService();
+    const refresh = async period => refreshNoriUsage({ config: await readRoots(t, sources, isolated, period), bounds: period, now, fetchImpl });
+    assert.equal((await refresh(days[0])).refresh.accepted, 1);
+    await assert.rejects(refresh(days[1]), /Conflicting native reported/);
+    assert.equal(reported.size, 1);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+  });
 }
