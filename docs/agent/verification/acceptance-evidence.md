@@ -14,6 +14,9 @@ call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
 The November 3 call and
 November 5 checkpoint produce a single simulated ten-token charge in either
 order, including the excluded 25-hour endpoint and one millisecond later.
+A zero after both records keeps them in the same interval. A zero
+between the checkpoint and the later call or at that call's timestamp
+leaves two independent ten-token charges.
 When a continuous journal proves a reset before midnight, equal totals
 on either side remain two ten-token charges in either reporting order.
 Across files, a shared (11,1) after a reset from (22,2) lets the second
@@ -36,6 +39,7 @@ day, both reporting orders retain 60 tokens across the two dates.
 无论中间是否显式归零，都保留三笔共 48 个 token。长日志消失后，末条副本也不能重复写入带防重标签的账目。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
+两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。
 连续日志证明午夜前发生重置时，两侧相同终值按两种顺序均保留两笔各 10 个 token。
 累计 (22,2) 重置后，两份日志共享 (11,1)，第二份续写到 (22,2)，正反序均保留三笔共 48 个 token。
 如果第二份先归零再回到 (22,2)，正反序均保留三笔共 60 个 token。

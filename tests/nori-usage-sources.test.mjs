@@ -6011,6 +6011,52 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const side of [-1, 1]) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
+    for (const first of ['call', 'step', 'legacy']) for (const reset of ['after', 'between', 'at']) {
+      // A leading zero cannot establish a reset before the first step.
+      if (side < 0 && reset !== 'after') continue;
+      test('ledger guards follow the reset on either side of the cutoff, ' +
+        [mode, side, offset, reverse, first, reset], async t => {
+        const early = calendarDayBounds({ date: '2026-11-03' });
+        const stepAt = Date.parse(side > 0 ? early.end : bounds.start) - side * 1800000;
+        const callAt = Date.parse(side > 0 ? early.end : bounds.start) + side * (25 * 3600000 + offset);
+        const zeroAt = reset === 'after' ? Math.max(stepAt, callAt) + 100000 : callAt - (reset === 'between' ? 1 : 0);
+        const timestamp = new Date(stepAt).toISOString();
+        const step = cumulative(snapshot(8, 2, 0), timestamp);
+        const zero = cumulative(snapshot(0, 0, 0), new Date(zeroAt).toISOString());
+        const call = { ...record('distant', snapshot(8, 2, 0)), timestamp: new Date(callAt).toISOString() };
+        const roots = [checkpointFixture(t, [step, zero]), checkpointFixture(t, [call])];
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const [stepDay, callDay] = side > 0 ? [early, bounds] : [bounds, early];
+        // A combined wide export already refuses the day with the
+        // distant counterpart on the baseline. It cannot seed this order.
+        const outside = side > 0 ? offset >= 0 : offset > 0;
+        if (mode === 'combined' && first === 'step' && reset === 'after' && outside) {
+          await assert.rejects(refresh(stepDay), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal((await refresh(callDay)).refresh.accepted, 1);
+          return;
+        }
+        if (first === 'legacy') priorStep(service, timestamp, 8, 2);
+        else assert.equal((await refresh(first === 'step' ? stepDay : callDay)).refresh.accepted, 1);
+        service.requests.length = 0;
+        roots.reverse();
+        const second = first === 'call' ? stepDay : callDay;
+        if (reset === 'after') {
+          await assert.rejects(refresh(second), /Conflicting native reported|Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal(service.reported.size, 1);
+        } else {
+          assert.equal((await refresh(second)).refresh.accepted, 1);
+          assert.equal((await refresh(second)).refresh.skipped, 1);
+          assert.equal(service.reported.size, 2);
+        }
+      });
+    }
+  }
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });
@@ -6037,6 +6083,36 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
       assert.equal(service.reported.size, 1);
     });
   }
+}
+
+for (const change of ['valid', 'missing', 'extra', 'short', 'long', 'invalid']) {
+  test('protected ledger guard validates private reset membership, ' + change, async t => {
+    const early = calendarDayBounds({ date: '2026-11-03' });
+    const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+    const timestamp = at(25 * 3600000);
+    const call = { ...record('outside', snapshot(8, 2, 0)), timestamp };
+    const step = cumulative(snapshot(8, 2, 0), at(-1800000));
+    const zero = cumulative(snapshot(0, 0, 0), at(25 * 3600000 + 1));
+    const roots = [checkpointFixture(t, [call]), checkpointFixture(t, [step, zero])];
+    const config = await readRoots(t, roots, true, early);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    assert.ok(!JSON.stringify(data).includes(timestamp));
+    const [guard] = data.ledgerGuards;
+    assert.equal(Buffer.from(guard[3], 'base64').length, 27 * 32);
+    if (change === 'missing') guard.pop();
+    if (change === 'extra') guard.push(null);
+    if (change === 'short') guard[3] = Buffer.alloc(26 * 32).toString('base64');
+    if (change === 'long') guard[3] = Buffer.alloc(28 * 32).toString('base64');
+    if (change === 'invalid') guard[3] = {};
+    writeFileSync(path, JSON.stringify(data));
+    const service = nativeService();
+    const result = refreshNoriUsage({ config, bounds: early, now, fetchImpl: service.fetchImpl });
+    if (change === 'valid') assert.equal((await result).refresh.accepted, 1);
+    else {
+      await assert.rejects(result, /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    }
+  });
 }
 
 for (const change of ['match', 'absent', 'reversed', 'self', 'cycle', 'parents', 'children', 'short', 'extra', 'object']) {

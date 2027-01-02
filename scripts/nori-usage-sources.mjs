@@ -1079,6 +1079,16 @@ function codexSequences(thread, bounds, ranges, wide) {
       const later = right > Math.max(bounds.end, start) ? timeWindow(item, Math.max(bounds.end, start), right) : null;
       const low = Math.max(bounds.start, start), high = Math.min(bounds.end, ms);
       ranges.sequences.push([turn, key, low < high ? low : null, low < high ? high : null, earlier, later]);
+      // The remainder of each ledger date is less than a day. Cover
+      // those slivers separately to stay within the 27-level block format.
+      // No counter from outside the private window enters the receipt.
+      const before = Math.min(ms, bounds.start - 25 * 3600000);
+      const after = Math.max(start, bounds.end + 25 * 3600000);
+      if (start < before || after < ms) {
+        ranges.sequences.push([turn, key, null, null,
+          start < before ? timeWindow(item, start, before) : null,
+          after < ms ? timeWindow(item, after, ms) : null]);
+      }
       // A private call or reset in a second file can fall inside our
       // numeric interval. Represent the span and its closing instant
       // separately so either file can establish which reset came first.
@@ -1303,7 +1313,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             if (id == null || validIdentity(id)) {
               const key = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
                 : responseIdentity(map[item.provider] ?? item.provider, id);
-              rememberLedgerGuard(ranges, turn, 'step', ['nori-usage:' + key]);
+              rememberLedgerGuard(ranges, turn, 'step', ['nori-usage:' + key], callWindow(item, ms));
             }
           } else if (item.usage && Object.values(item.usage).some(Boolean)) {
             const step = hash(checkpointIdentity(item));
@@ -1311,8 +1321,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const legacy = { legacyConflicts: [] };
             const keys = checkpointAliases(item, legacy, turn);
             keys.push('nori-usage:' + step, 'nori-usage:' + (originKey(item, step) ?? step));
-            rememberLedgerGuard(ranges, turn, 'call', keys);
-            for (const [, packed] of legacy.legacyConflicts) ranges.ledgerGuards.push([turn, 'call', packed]);
+            const window = callWindow(item, ms);
+            rememberLedgerGuard(ranges, turn, 'call', keys, window);
+            for (const [, packed] of legacy.legacyConflicts) ranges.ledgerGuards.push([turn, 'call', packed, window]);
           }
         }
         (item.p ? group.calls : group.checkpoints).push(item);
@@ -1972,9 +1983,9 @@ function legacyTag(id) {
 // Two turn contexts, up to three possibilities for each of five
 // legacy counters, and the transition and endpoint IDs.
 const MAX_LEDGER_TAGS = 2 * 3 ** 5 + 2;
-function rememberLedgerGuard(ranges, turn, kind, keys) {
+function rememberLedgerGuard(ranges, turn, kind, keys, window) {
   const tags = [...new Set(keys.map(legacyTag))].join('');
-  ranges.ledgerGuards.push([turn, kind, Buffer.from(tags, 'hex').toString('base64')]);
+  ranges.ledgerGuards.push([turn, kind, Buffer.from(tags, 'hex').toString('base64'), window]);
 }
 
 function blockLedgerNeighbors(guards, turnKeys, identities, blocked) {
@@ -2458,6 +2469,14 @@ function assignSequences(ranges, keys) {
       candidate = firstReset(turn, candidate, blockReset(turn, tag));
     }
     return candidate;
+  }
+  // Ledger-only observations have no turn key in the billable view.
+  // A different root can still close their sequence after the cutoff.
+  for (const guard of ranges.ledgerGuards) {
+    const [source, , , window] = guard;
+    const turn = original.get(source) ?? source;
+    if (!intervals.has(turn)) continue;
+    guard[0] = matchWindow(turn, source === turn ? undefined : source, window) ?? source;
   }
   for (const tuple of keys) {
     const [source, kind, id] = tuple;
@@ -3373,7 +3392,7 @@ function feasibleRanges(nodes) {
 // compress projected validation arrays, never the original journal.
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
-  'resetPairs', 'ledgerResets', 'ledgerLinks', 'repeats', 'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
+  'resetPairs', 'ledgerResets', 'ledgerLinks', 'ledgerGuards', 'repeats', 'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
   'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows', 'stepWindows',
 ]);
 function packConstraints(metadata) {
@@ -3815,8 +3834,9 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     if (value.ledgerGuards !== undefined) {
       if (!Array.isArray(value.ledgerGuards) || value.ledgerGuards.length > MAX_ROWS) throw Error();
       for (const tuple of value.ledgerGuards) {
-        if (!Array.isArray(tuple) || tuple.length !== 3 || !opaque(tuple[0]) || !['call', 'step'].includes(tuple[1])) throw Error();
+        if (!Array.isArray(tuple) || tuple.length !== 4 || !opaque(tuple[0]) || !['call', 'step'].includes(tuple[1])) throw Error();
         unpackKeys(tuple[2], MAX_LEDGER_TAGS, 12);
+        if (unpackKeys(tuple[3], 27).length !== 27 * 32) throw Error();
         ranges.ledgerGuards.push(tuple);
       }
     }

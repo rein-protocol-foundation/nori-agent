@@ -370,17 +370,21 @@ identities retain the original turn. Without a verified boundary, a late
 response must still be checked against the earlier checkpoint.
 
 Magpie queries whole calendar dates in UTC. Outside the 25-hour window,
-but within those dates, optional `ledgerGuards` carry only the opaque
-turn, the opposite record type and 12-byte prefixes of candidate ledger
-IDs. Check them after aligning resets. A hit blocks refresh. It supplies
-no counters, timestamp, credit or pricing evidence.
+but within those dates, each optional `ledgerGuards` entry carries an
+opaque turn, the opposite record type, 12-byte prefixes of candidate
+ledger IDs and the observation's 27 opaque time blocks. Use the same
+half-open reset intervals across roots for these entries and for daily
+rows. Cover the extra parts of each queried date in separate blocks.
+A guard hit blocks refresh. It supplies no counters, timestamp, credit
+or pricing evidence.
 For a continuation outside the window, optional `ledgerLinks` pairs
 carry separate digests of the full step and predecessor IDs. These
 digests expose neither native request keys nor times or quantities.
 
 Magpie 按 UTC 自然日查询。超出前后 25 小时但仍在查询日期内的记录，通过
-可选的 `ledgerGuards` 提供匿名轮次、对应记录类型和账本标识的 12 字节前缀。
-按重置区间核对后，命中只会阻止写入，不能提供计数、时间、抵扣或价格依据。
+可选的 `ledgerGuards` 提供匿名轮次、对应记录类型、账本标识的 12 字节前缀和
+该次观察的 27 个匿名时间块。查询日期超出窗口的部分单独分块，与日内记录按同一套
+左闭右开的重置区间跨根核对。命中只会阻止写入，不能提供计数、时间戳、抵扣或价格依据。
 窗口外的续写关联可用 `ledgerLinks` 保存，分别对本步和前驱的完整标识取专用摘要，
 不导出原生请求键、时间或计数。
 

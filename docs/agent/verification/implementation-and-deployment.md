@@ -234,6 +234,19 @@ accepted four charges where the earlier date should have two. Do not
 override an export's reported failure. The three-root controls with
 each journal exported separately pass.
 
+Independent review blocked `242f6035` for a duplicate charge when a zero
+followed both a call and a checkpoint. On the baseline and that head,
+12 of 108 direct and daily controls charged 20 tokens instead of ten.
+Match the opaque time blocks of ledger-only records to the same reset
+intervals as daily rows. A zero between the two or exactly at the later
+call keeps both charges. Six combined wide controls still refuse the
+first checkpoint as on the baseline, before a ledger comparison.
+All 294 added checks passed, including those refusals and malformed
+guard controls. Use matching exporter and reader versions. Three-field
+guards from earlier development builds lack the block proof and fail
+validation. All 66 dispatch controls passed. The wider suite passed
+10,244 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous
