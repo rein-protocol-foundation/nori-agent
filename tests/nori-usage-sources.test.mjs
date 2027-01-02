@@ -4782,17 +4782,20 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
 
   for (const field of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
     for (const zero of [false, true]) for (const layout of ['local', 'split', 'reverse']) {
-      for (const variant of ['fresh', 'retry', 'complete', 'distinct']) for (const skew of [0, -1, 1, -2, 2]) {
-        test('ACP subset ownership across a reset, ' + [mode, field, zero, layout, variant, skew], async t => {
+      const clocks = [[false, 0], [false, -1], [false, 1], [false, -2], [false, 2], [true, -1], [true, 1]];
+      for (const variant of ['fresh', 'retry', 'complete', 'distinct', 'single']) for (const [late, skew] of clocks) {
+        if (!late && variant === 'single') continue;
+        const name = late ? 'ACP copied repeat after a reset, ' : 'ACP subset ownership across a reset, ';
+        test(name + [mode, field, zero, layout, variant, skew], async t => {
           const amount = field === 'reasoning_output_tokens' ? 1 : 5;
           const reasoning = !skew || field === 'reasoning_output_tokens' ? undefined : 0;
           const total = snapshot(11, 1, reasoning);
           const at = i => new Date(Date.parse(time) + i).toISOString();
           const distinct = variant === 'distinct';
-          const last = cumulative({ ...total, [field]: amount }, at(distinct && !skew ? 1 : 0));
+          const last = cumulative({ ...total, [field]: amount }, at(late ? skew : distinct && !skew ? 1 : 0));
           const events = [cumulative(total, at(distinct && skew ? 3 : 0)), cumulative(snapshot(22, 2, reasoning)),
             ...(zero ? [cumulative(snapshot(0, 0, 0))] : []),
-            ...(skew ? [cumulative(total, at(skew))] : []),
+            ...(!late && skew ? [cumulative(total, at(skew))] : []),
             ...(Math.abs(skew) === 1 ? [cumulative(total)] : []), last];
           const root = checkpointFixture(t, events), service = nativeService();
           const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
@@ -4809,7 +4812,8 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
             check();
             service.requests.length = 0;
           }
-          const roots = [root], copy = variant === 'complete' ? events : [last];
+          const roots = [root], copy = variant === 'complete' ? events
+            : late && variant !== 'single' ? events.slice(-2) : [last];
           if (layout === 'local') codexJournal(root.codexRoots[0].root, 'tail.jsonl', { events: copy });
           else roots.push(checkpointFixture(t, copy));
           if (layout === 'reverse') roots.reverse();

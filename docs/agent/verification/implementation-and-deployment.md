@@ -442,6 +442,16 @@ now supplies the endpoint without needing another copy. All 1,152 cases,
 The wider suite passed 16,714 with the same three skips. Scaffold and
 whitespace checks passed. Native persistence remains for CI.
 
+Independent review blocked `8903431e`. A copy of the last two snapshots
+assigned the same late cache report to charges on both sides of a reset.
+The reader now binds each same-day report to the increment in its own
+file before comparing copies. Initially 288 of 720 new cases failed.
+All 720 passed after the fix, including complete and single-row copies,
+cache reads, writes, reasoning and retries. An extra 720 controls added a
+repeat between the reset and the report. Those and all 66 dispatch checks
+passed. The wider suite passed 17,434 with the same three skips. Scaffold
+and whitespace checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

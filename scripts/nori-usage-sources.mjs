@@ -1249,6 +1249,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       // A modern per-call record and legacy cumulative checkpoint describe the same calls.
       // Prefer records for a turn; cumulative deltas are fallback for legacy-only turns.
       const turns = new Map();
+      let advance;
       for (const item of codexSequences(thread, bounds, ranges, !!projection?.stepTimes)) {
         const key = turnKey(item);
         const group = turns.get(key) ?? { calls: [], checkpoints: [], relevant: false };
@@ -1333,10 +1334,20 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             if (selected && projection?.stepTimes && Object.values(item.usage).some(Boolean)) {
               projection.stepTimes.set(step, ms);
             }
+            const end = subsets.map(({ field }) => item.evidence[field] ?? null);
+            // Bind a late subset to the advance in this file before
+            // comparing copies. A suffix can number a post-reset
+            // advance as the first one and otherwise fill both rows.
+            // Leave the repeat intact for conflict and interval checks.
+            if (selected && !repeated) advance = { step, journal: item.journalIndex, ms, end };
+            else if (selected && repeated && advance?.step === item.predecessor &&
+                advance.journal === item.journalIndex && receiptDate.format(ms) === receiptDate.format(advance.ms)) {
+              for (const [i, count] of end.entries()) advance.end[i] ??= count;
+            }
             target.push([step, turnKey(item), item.predecessor,
               item.usage.input_tokens, item.usage.output_tokens,
               subsets.map(({ key }) => reset ? 0 : item.previous[key] ?? null),
-              subsets.map(({ field }) => item.evidence[field] ?? null)]);
+              end]);
           }
         } else if (ms >= queryStart && ms < queryEnd && canLink(item)) {
           // Magpie reads whole UTC dates. A charge just beyond the private

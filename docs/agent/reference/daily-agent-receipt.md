@@ -193,6 +193,9 @@ increment has a different timestamp. Match each observation at its
 recorded time and follow its physical predecessor to identify the charge.
 One repeat on the same receipt day can complete the subset counts of
 that increment. A neighboring repeat only constrains the interval.
+Bind a same-day report to its increment within each file before comparing
+copies. If a shortened file would assign that report to an earlier
+increment across a reset, refuse the refresh.
 When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
 Follow the same predecessor through any ordinary increments between
@@ -327,6 +330,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 重复快照的时间可能与较早一笔费用相同，却与本次增量不同。按每次观察的
 记录时间匹配，再沿日志前驱核对实际归属。同一账期日内，一次重复快照就能
 补全对应增量的分项。邻日重复快照只用于约束区间。
+先在各文件内把同日补报关联到对应增量，再核对副本。若截短文件把同一份补报
+关联到重置前的另一笔增量，拒绝刷新。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
 若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
 多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的
