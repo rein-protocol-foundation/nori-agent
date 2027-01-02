@@ -274,15 +274,21 @@ checking whether a private observation survived narrowing.
 Two files may cover different dates. A time visible in one can fall in
 the private part of the other. Wide ACP exports include opaque blocks
 for the visible parts of reset intervals in segments of at most 25 hours.
-The optional `datedCallWindows` list pairs visible call IDs with their
-opaque blocks so the reader can match a private reset in another file.
+The optional `datedCallWindows` list pairs each visible call reference
+with its time and opaque blocks so the reader can match a private reset
+in another file.
 These blocks establish interval membership only. They supply no counters,
 new ledger identities or timestamps outside the export.
 A file with no matching daily selection retains its full key inventory.
 Check those keys against the dates requested from the reported ledger.
 For a private neighbor timestamp, use the possible range on its side of
 the export. If the query cannot rule out a prior charge, exclude the
-related row and refuse refresh. Distant counts never enter the receipt.
+related row and refuse refresh. A reset separates counter intervals,
+but copies of the same response still have one ledger ID. If a copy
+lies outside the reported query dates, block a checkpoint linked to
+that ID. In the other direction, block the response if a distant copy
+could correspond to a checkpoint whose legacy keys cannot be checked.
+Distant counts never enter the receipt.
 The normal single-day scheduler needs no extra selections.
 
 After checking ownership, freshness and the enclosing interval, the reader

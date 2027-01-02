@@ -175,6 +175,10 @@ function nativePeriod(bounds) {
   const end = new Date(bounds.end + 86_400_000).toISOString().slice(0, 10);
   return `${start}..${end}`;
 }
+function nativeQueryWindow(bounds) {
+  const [first, last] = nativePeriod(bounds).split('..');
+  return { queryStart: Date.parse(first), queryEnd: Date.parse(last) + 86400000 };
+}
 export async function readNativeUsageRows({ bounds, via, magpieUrl, fetchImpl = globalThis.fetch, checkpointKeys }) {
   const interval = validateBounds(bounds), rows = []; let total;
   const origin = nativeOrigin(magpieUrl);
@@ -2744,12 +2748,30 @@ function alignWindowKeys(ranges, turnKeys) {
   }, [...turnKeys, ...guards.keys]);
 }
 
-function checkDistantKeys(ranges, turnKeys, identities, reject) {
+function checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval) {
   const { guards } = ranges;
   if (!guards.keys.length) return;
   const opposite = new Set(guards.keys.map(([turn, kind]) => turn + (kind === 'call' ? 'step' : 'call')));
+  const localSteps = new Set(), localCalls = new Set();
   for (const [turn, kind, id] of turnKeys) {
+    if (kind === 'step') localSteps.add(turn);
+    if (kind === 'call') localCalls.add(turn + id);
     if (identities.has(id) && opposite.has(turn + kind)) reject(id);
+  }
+  // Resets separate the counters, but a response ID still names the
+  // same ledger entry in every sequence. Do not let a remote copy hide
+  // a prior charge under either the call ID or a checkpoint alias.
+  const { queryStart, queryEnd } = nativeQueryWindow(interval);
+  for (const key of guards.keys) {
+    const [turn, kind, id] = key;
+    if (kind !== 'call') continue;
+    // A visible checkpoint can still lack its call if only the copy
+    // across a reset survived narrowing. Its old keys were not linked.
+    const unlinked = localSteps.has(turn) && !localCalls.has(turn + id);
+    if (identities.has(id) && (opposite.has(turn + 'call') || unlinked)) reject(id);
+    const ms = ranges.referenceTimes.get(key);
+    if (ms >= queryStart && ms < queryEnd) continue;
+    for (const target of priorKeys.get(id) ?? []) reject(target);
   }
 }
 
@@ -2887,8 +2909,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     // A plain wide file keeps its full set of ledger keys. They can
     // protect a row restored from a different file only if Magpie's
     // reported query can actually see the corresponding date.
-    const [first, last] = nativePeriod(bounds).split('..');
-    const queryStart = Date.parse(first), queryEnd = Date.parse(last) + 86400000;
+    const { queryStart, queryEnd } = nativeQueryWindow(bounds);
     const checkWindow = interval.start !== bounds.start || interval.end !== bounds.end;
     const distant = new Set();
     for (const candidate of value.rows) {
@@ -3477,7 +3498,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     const operation = cmo?.byRid.get(rid);
     if (operation) operation.conflict = true;
   }
-  checkDistantKeys(ranges, turnKeys, identities, reject);
+  checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval);
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader

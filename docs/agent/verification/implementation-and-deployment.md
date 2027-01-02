@@ -125,6 +125,15 @@ Another 100 in-memory cases passed with reversed event order and more
 boundary times. Invalid indices, duplicate references, out-of-range
 times and malformed blocks were rejected. All 54 original comparisons
 passed. The wider suite passed 4,299 with no failures.
+The twentieth review found that an already charged response beyond the
+ledger query dates could be charged again as a checkpoint before a reset.
+On `5eaf864e`, 28 of 96 cases failed. The reader now checks aliases of
+the same response across resets without combining their counters.
+All 96 passed, including one millisecond on either side of the ledger
+cutoff, both reporting orders, legacy step keys and independent responses.
+Another 288 in-memory comparisons varied the earlier copy's timestamp.
+The original 54 comparisons passed. The wider suite passed 4,395 with
+no failures.
 Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

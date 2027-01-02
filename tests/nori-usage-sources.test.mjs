@@ -4347,3 +4347,48 @@ for (const split of [false, true]) for (const reverse of [false, true]) {
     });
   }
 }
+
+for (const layout of ['one', 'calls', 'separate', 'reverse']) {
+  for (const nearHour of [1, -2]) for (const offset of [-1, 0, 1, 10 * 3600000]) {
+    for (const order of nearHour === 1 ? ['call', 'step', 'legacy', 'distinct'] : ['step', 'legacy']) {
+      const label = layout + ', near=' + nearHour + ', query end offset=' + offset + ', ' + order;
+      test('ledger checks follow a repeated response across reset sequences, ' + label, async t => {
+        const last = calendarDayBounds({ date: '2026-11-08' });
+        const period = { start: bounds.start, end: last.end };
+        const at = hours => new Date(Date.parse(bounds.end) + hours * 3600000).toISOString();
+        // The Nov 5 receipt queries through Nov 7 inclusive on the UTC ledger.
+        const stamp = new Date(Date.parse('2026-11-08T00:00:00Z') + offset).toISOString();
+        const callDay = stamp < last.start ? calendarDayBounds({ date: '2026-11-07' }) : last;
+        const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+        const step = cumulative(usage, at(-1)), zero = cumulative(snapshot(0, 0, 0), at(2));
+        const near = { ...record('actual', usage), timestamp: at(nearHour) };
+        const far = { ...record(order === 'distinct' ? 'independent' : 'actual', usage), timestamp: stamp };
+        const groups = layout === 'one' ? [[step, near, zero, far]] : layout === 'calls' ? [[step, zero], [near, far]]
+          : [[step, zero], [near], [far]];
+        const roots = (layout === 'reverse' ? groups.reverse() : groups).map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, roots, true, period);
+        const { fetchImpl, requests, reported } = nativeService();
+        const refresh = (config, bounds) => refreshNoriUsage({ config, bounds, now, fetchImpl });
+        if (order === 'legacy') {
+          const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+          const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+          reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+            in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+        } else {
+          const first = order === 'step' ? step : far;
+          // Use the full export for the original boundary case. When
+          // even the first day cannot see the other charge, seed only
+          // the record known before the late copy arrived.
+          const visible = nearHour === 1 && (offset < 0 || (order === 'call' && callDay !== last));
+          const initial = visible || order === 'distinct' ? config : checkpointFixture(t, [first]);
+          assert.equal((await refresh(initial, first === step ? bounds : callDay)).refresh.accepted, 1);
+        }
+        const second = refresh(config, order === 'call' || order === 'distinct' ? bounds : callDay);
+        if (order === 'distinct') assert.equal((await second).refresh.accepted, 1);
+        else await assert.rejects(second, offset < 0 && nearHour === 1 ? /Conflicting native reported/ : /refresh refused|Conflicting native reported/);
+        assert.equal(reported.size, order === 'distinct' ? 2 : 1);
+        assert.equal(requests.filter(r => r.method === 'POST').length, reported.size - Number(order === 'legacy'));
+      });
+    }
+  }
+}
