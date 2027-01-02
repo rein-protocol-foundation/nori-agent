@@ -274,7 +274,16 @@ checkpoint. Explicit subsets can agree or conflict. Neighboring copies
 cannot supply a missing input or output. All 32 additions passed, including
 direct reads, protected imports, narrow reads of wider exports and the
 OpenClaw net input convention.
-The wider suite passed 2,867 tests. Two opt-in integrations and a Linux UID test
+Review 41 found that missing turn context could hide a contradiction
+and different models could contribute counts to the same response.
+Of 56 controls, 40 failed before correction. The reader now checks
+provider response IDs independently of turn context and verifies model
+agreement per subset. A local probe caught a duplicate charge during
+development when a response and snapshot both lacked a turn. The fix
+retains local grouping and isolates only cross-source references. All
+64 additions passed, including missing and conflicting model evidence,
+local deduplication and narrowed protected imports.
+The wider suite passed 2,931 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

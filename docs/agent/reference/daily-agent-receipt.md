@@ -262,9 +262,15 @@ flag for malformed or contradictory counters. The `adjacent` list carries explic
 and reasoning counts. They use the same opaque call IDs so the reader can
 combine fragments from different roots before checking a related interval.
 When a neighboring ACP record has the same provider and response ID as a
-selected native call, compare the counters even without a checkpoint.
-Compatible copies may supply explicit cache or reasoning subsets. The
-selected call still needs its own primary counts. A conflicting copy
+selected native call, compare the counters even without a checkpoint
+or turn ID. A response without a turn uses a separate opaque reference
+across sources. The local journal still reconciles its calls and snapshots.
+Each `turnLimits` and `adjacent` tuple may end with a response-specific
+model hash. Conflicting known models block refresh. An absent model or an
+older tuple without that hash can reveal a contradiction but cannot supply
+a priced split. Only copies with matching model evidence can supply explicit
+cache or reasoning subsets. The selected call still needs its own primary
+counts. A conflicting copy
 excludes the response and stops refresh. A copy of that response cannot
 consume the same cumulative allowance twice.
 For an incomplete neighboring call, a reported total less the known side

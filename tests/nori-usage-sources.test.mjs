@@ -143,11 +143,11 @@ test('missing roots, corrupt compressed payloads and no configured scopes never 
   }
 });
 
-function codexJournal(root, file, { cwd, thread = 'owned-thread', originator = 'acpx', model = 'gpt-5.4-mini', events = [] } = {}) {
+function codexJournal(root, file, { cwd, thread = 'owned-thread', originator = 'acpx', model = 'gpt-5.4-mini', events = [], withContext = true } = {}) {
   mkdirSync(join(root, 'sessions/2026/11/05'), { recursive: true });
   const header = { type: 'session_meta', timestamp: time, payload: { cwd, id: thread, originator, model_provider: 'pilot-openai', source: originator === 'acpx' ? 'vscode' : 'cli' } };
   const context = { type: 'turn_context', timestamp: time, payload: { turn_id: 'turn-1', model } };
-  writeFileSync(join(root, 'sessions/2026/11/05', file), [header, context, ...events].map(value => JSON.stringify(value)).join('\n') + '\n');
+  writeFileSync(join(root, 'sessions/2026/11/05', file), [header, ...(withContext ? [context] : []), ...events].map(value => JSON.stringify(value)).join('\n') + '\n');
 }
 const counters = (input, cached, output) => ({ input_tokens: input, cached_input_tokens: cached, output_tokens: output, cache_write_input_tokens: 0, reasoning_output_tokens: 1 });
 const record = (response, usage) => ({ type: 'token_usage_record', timestamp: time, payload: { response_id: response, turn_id: 'turn-1', usage } });
@@ -1371,7 +1371,9 @@ test('adjacent limits use opaque keys, omit rows and reject malformed references
   assert.equal(kind, 'call');
   assert.match(rid, /^nori-usage:[0-9a-f]{64}$/);
   const { turnLimits, ...metadata } = exported;
-  assert.deepEqual(turnLimits, [[rid, 31415, 92653, null, false, null]]);
+  assert.deepEqual(turnLimits.map(tuple => tuple.slice(0, 6)), [[rid, 31415, 92653, null, false, null]]);
+  assert.match(turnLimits[0][6], /^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(exported), /gpt-5.4-mini/);
   assert.doesNotMatch(JSON.stringify(metadata), /private-id|31415|92653|owned-thread|turn-1/);
   exported.turnKeys[0][0] = 'invalid';
   writeFileSync(path, JSON.stringify(exported));
@@ -1871,10 +1873,12 @@ test('protected boundary and allocation metadata contain no raw neighboring reco
   assert.equal(exported.rows[0].cache_read, 1);
   assert.equal(exported.adjacent.length, 1);
   assert.match(exported.adjacent[0][0], /^nori-usage:[a-f0-9]{64}$/);
-  assert.deepEqual(exported.adjacent[0].slice(1), ['cached', 4]);
+  assert.deepEqual(exported.adjacent[0].slice(1, 3), ['cached', 4]);
+  assert.match(exported.adjacent[0][3], /^[0-9a-f]{64}$/);
   for (const change of [
     data => { data.allocations[0][0][0] = 'invalid'; },
     data => { data.adjacent[0][2] = -1; },
+    data => { data.adjacent[0][3] = 'unknown'; },
     data => { data.boundaries[0][1] = -1; },
     data => { data.adjacent.push([data.adjacent[0][0], 'cached', 3]); },
   ]) {
@@ -2005,6 +2009,7 @@ test('protected interval groups validate capacities, membership and step referen
     data => { data.turnLimits[0][3] = -1; },
     data => { data.turnLimits[0][4] = 'false'; },
     data => { data.turnLimits[0][5] = 1.5; },
+    data => { data.turnLimits[0][6] = 'other-model'; },
     data => { data.turnLimits[0][0] = data.rows[0].rid; },
     data => { data.boundaries[0][1][0][1][0][0] = '0'.repeat(64); },
     data => { data.boundaries[0][2][0][1] = -1; },
@@ -3169,5 +3174,70 @@ for (const reverse of [true, false]) {
         { start: timestamp, end: bounds.end });
       await checkNative(config, amount === 0 ? [8, 0, 0, 2, 0] : undefined);
     }
+  });
+}
+
+function adjacentJournal(t, usage, { turn, model, before, response = 'same' }) {
+  const root = fixture(t), copy = record(response, usage);
+  copy.timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+  if (!turn) delete copy.payload.turn_id;
+  copy.payload.model = model;
+  codexJournal(root, 'copy.jsonl', { events: [copy], withContext: turn });
+  return { codexRoots: [{ id: 'acp', root }] };
+}
+
+for (const isolated of [false, true]) for (const before of [false, true]) for (const reverse of [false, true]) {
+  const label = ', isolated=' + isolated + ', before=' + before + ', reverse=' + reverse;
+  for (const [usage, valid] of [[{ total_tokens: 11 }, false], [{ reasoning_output_tokens: 3 }, false],
+    [{ total_tokens: 10 }, true]]) {
+    test('provider response ID without turn context, ' + JSON.stringify(usage) + label, async t => {
+      const call = snapshot(8, 2, 0);
+      const roots = [checkpointFixture(t, [record('same', call), cumulative(call)]),
+        adjacentJournal(t, usage, { before, turn: false, model: 'gpt-5.4-mini' })];
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  for (const turn of [false, true]) for (const model of ['gpt-5.4-mini', 'other-model']) {
+    test('only matching models can supply adjacent subsets, turn=' + turn + ', model=' + model + label, async t => {
+      const roots = [checkpointFixture(t, [record('same', snapshot(8, 2))]),
+        adjacentJournal(t, { cached_input_tokens: 7, reasoning_output_tokens: 1 }, { before, turn, model })];
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated),
+        model === 'gpt-5.4-mini' ? [1, 7, 0, 2, 1] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('a response without turn context still owns its local checkpoint, isolated=' + isolated, async t => {
+    for (const input of [8, 9]) {
+      const root = fixture(t), call = record('orphan', snapshot(8, 2, 0));
+      delete call.payload.turn_id;
+      call.payload.model = 'gpt-5.4-mini';
+      codexJournal(root, 'calls.jsonl', { withContext: false, events: [call, cumulative(snapshot(input, 2, 0))] });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      await checkNative(config, input === 8 ? [8, 0, 0, 2, 0] : undefined);
+    }
+  });
+}
+
+for (const isolated of [false, true]) for (const reverse of [true, false]) {
+  test('model evidence stays with the reported subset, isolated=' + isolated + ', reverse=' + reverse, async t => {
+    const today = checkpointFixture(t, [record('same', snapshot(8, 2))]);
+    const known = adjacentJournal(t, { cached_input_tokens: 3 }, { turn: true, before: true });
+    const unknown = adjacentJournal(t, { reasoning_output_tokens: 1 }, { turn: false, before: false });
+    const roots = reverse ? [unknown, known, today] : [today, known, unknown];
+    await checkNative(await readRoots(t, roots, isolated), [5, 3, 0, 2, 0]);
+    const bad = adjacentJournal(t, { total_tokens: 11 }, { turn: false, before: false });
+    await checkNative(await readRoots(t, [...roots, bad], isolated));
+  });
+}
+
+for (const model of ['gpt-5.4-mini', 'other-model']) {
+  test('narrowed exports check a response without turn context, model=' + model, async t => {
+    const today = checkpointFixture(t, [record('same', snapshot(8, 2))]);
+    const other = adjacentJournal(t, { ...snapshot(8, 2, 1), cached_input_tokens: 3 }, { before: true, turn: false, model });
+    const source = await readRoots(t, [today, other], true,
+      { start: new Date(Date.parse(bounds.start) - 2000).toISOString(), end: bounds.end });
+    await checkNative(source, model === 'gpt-5.4-mini' ? [5, 3, 0, 2, 1] : undefined);
   });
 }

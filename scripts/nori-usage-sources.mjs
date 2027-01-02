@@ -1091,7 +1091,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             // Only an opaque ID and numeric validation constraints
             // can cross the boundary. No neighboring row enters the receipt.
             if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000 ||
-                !validIdentity(item.turn) || !validIdentity(item.threadId)) continue;
+                !canLink(item)) continue;
             let rid;
             if (item.p) {
               const id = item.p.response_id;
@@ -1102,8 +1102,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               if (ms < bounds.start) {
                 rememberTurn(turnKeys, item, item.outsideRid, 'earlier');
               }
-              ranges.callWindows.push([turnKey(item), item.outsideRid, callWindow(item, ms)]);
-              rememberAdjacent(ranges, item.outsideRid, checkpointCall(item).evidence);
+              ranges.callWindows.push([referenceKey(item), item.outsideRid, callWindow(item, ms)]);
+              rememberAdjacent(ranges, item.outsideRid, checkpointCall(item).evidence, item.model);
             } else if (item.usage && Object.values(item.usage).some(Boolean)) {
               rid = hash(checkpointIdentity(item));
               const target = 'nori-usage:' + rid;
@@ -1127,7 +1127,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             for (const alias of checkpointAliases(item, ranges, row.rid)) rememberCheckpoint(priorKeys, alias, row.rid);
           }
           item.rid = row.rid;
-          if (validIdentity(item.turn) && validIdentity(item.threadId)) rememberTurn(turnKeys, item, row.rid);
+          if (canLink(item)) rememberTurn(turnKeys, item, row.rid);
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
@@ -1205,11 +1205,22 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 
 // Matching turns may be split between isolated roots. Link opposite
 // representations only. Distinct per-call IDs never join on a turn alone.
+function canLink(item) {
+  return validIdentity(item.p?.response_id) || (validIdentity(item.turn) && validIdentity(item.threadId));
+}
 function turnKey(item) {
   return item.sequence ?? hash(JSON.stringify(['codex-turn', item.threadId, item.turn]));
 }
+function referenceKey(item) {
+  // A stable provider response can be checked without any turn context.
+  // Keep its references apart from every turn and unrelated orphan call.
+  if (validIdentity(item.p?.response_id) && !(validIdentity(item.turn) && validIdentity(item.threadId))) {
+    return hash(JSON.stringify(['codex-response-only', item.provider, item.p.response_id]));
+  }
+  return turnKey(item);
+}
 function rememberTurn(keys, item, rid, kind = item.p ? 'call' : 'step') {
-  keys.push([turnKey(item), kind, rid]);
+  keys.push([referenceKey(item), kind, rid]);
 }
 
 // Keep the full 32-byte IDs. Avoid repeating the namespace and turn hash
@@ -1504,15 +1515,19 @@ function checkShared([field, groups, constraints], evidenceFor, exporting) {
 // A different root may supply the subset or its capacity. Carry these
 // independently under the same opaque call ID. Validate only against a
 // matching response or an interval that touches this receipt.
-function rememberAdjacent(ranges, id, evidence) {
+function modelTag(id, model) {
+  return safeName(model) && model && model !== 'Unknown model'
+    ? hash(JSON.stringify(['response-model', id, model])) : null;
+}
+function rememberAdjacent(ranges, id, evidence, model) {
+  const tag = modelTag(id, model);
   for (const { field } of subsets) {
-    if (evidence[field] != null) ranges.adjacent.push([id, field, evidence[field]]);
+    if (evidence[field] != null) ranges.adjacent.push([id, field, evidence[field], tag]);
   }
   const input = evidence.input ?? (evidence.uncached == null ? null :
     evidence.uncached + (evidence.cached ?? 0) + (evidence.writes ?? 0));
-  if (input != null || evidence.output != null || evidence.total != null || evidence.conflict || evidence.writes1h != null) {
-    ranges.turnLimits.push([id, input, evidence.output ?? null, evidence.total ?? null, !!evidence.conflict, evidence.writes1h ?? null]);
-  }
+  ranges.turnLimits.push([id, input, evidence.output ?? null, evidence.total ?? null,
+    !!evidence.conflict, evidence.writes1h ?? null, tag]);
 }
 
 // Keep each connected set of closed intervals, including earlier intervals
@@ -2078,30 +2093,39 @@ function feasibleSubsets(upper, constraints) {
 }
 
 function reconcileAdjacent(ranges, owners, identities, reject) {
-  const adjacent = new Map();
-  function observe(id, fragment) {
+  const adjacent = new Map(), tagged = new Map();
+  function observe(id, fragment, tag) {
     if (!adjacent.has(id)) adjacent.set(id, {});
     const prior = adjacent.get(id);
     if (fragment.conflict || !mergeEvidence(prior, fragment)) prior.conflict = true;
+    // Missing model evidence can disprove a count but cannot supply a
+    // priced split. Keep the provenance of each subset across copies.
+    if (!tag) return;
+    if (!tagged.has(id)) tagged.set(id, { tag });
+    const known = tagged.get(id);
+    if (known.tag !== tag || !mergeEvidence(known, fragment)) prior.conflict = true;
   }
-  for (const [id, field, count] of ranges.adjacent) observe(id, { [field]: count });
-  for (const [id, input, output, total, conflict, writes1h] of ranges.turnLimits) {
-    observe(id, { input, output, total, conflict, writes1h });
+  for (const [id, field, count, tag] of ranges.adjacent) observe(id, { [field]: count }, tag);
+  for (const [id, input, output, total, conflict, writes1h, tag] of ranges.turnLimits) {
+    observe(id, { input, output, total, conflict, writes1h }, tag);
   }
   // A sparse neighboring call can constrain a related interval. Check
   // everything known after joining copies, without demanding absent sides.
   for (const [id, evidence] of adjacent) {
-    const current = identities.get(owners.get(id) ?? id)?.evidence;
+    const identity = identities.get(owners.get(id) ?? id);
+    const current = identity?.evidence;
     if (current) {
       // The same native response can straddle the reporting boundary even
       // without checkpoints. Check every known counter, but never let
       // neighboring evidence supply a missing primary count.
       const combined = { ...current };
-      if (evidence.conflict || !mergeEvidence(combined, evidence) || resolveNative(combined, {}) === 'conflict') {
+      const known = tagged.get(id), expected = modelTag(id, identity.row.model);
+      if (evidence.conflict || (known && expected && known.tag !== expected) ||
+          !mergeEvidence(combined, evidence) || resolveNative(combined, {}) === 'conflict') {
         reject(id);
-      } else {
+      } else if (known && known.tag === expected) {
         for (const field of ['cached', 'writes', 'writes1h', 'reasoning', 'total']) {
-          if (evidence[field] != null) current[field] = evidence[field];
+          if (known[field] != null) current[field] = known[field];
         }
       }
       adjacent.delete(id);
@@ -2562,7 +2586,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           ranges.selectedTimes.set(rid, ms);
-          rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }));
+          rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }), row.model);
           if (ms < bounds.start) turnKeys.push([turn, 'earlier', rid]);
         }
       }
@@ -2610,9 +2634,12 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const windows = new Set((value.callWindows ?? []).map(([turn, id]) => turn + id));
     const outsideCalls = new Set(turns.filter(([turn, kind, rid]) =>
       kind === 'call' && (!current.has(rid) || windows.has(turn + rid))).map(([, , rid]) => rid));
-    for (const [id, field, count] of value.adjacent ?? []) {
-      if (!outsideCalls.has(id) || !subsets.some(s => s.field === field) || !Number.isSafeInteger(count) || count < 0) throw Error();
-      ranges.adjacent.push([id, field, count]);
+    for (const tuple of value.adjacent ?? []) {
+      if (!Array.isArray(tuple) || ![3, 4].includes(tuple.length)) throw Error();
+      const [id, field, count, tag] = tuple;
+      if (!outsideCalls.has(id) || !subsets.some(s => s.field === field) ||
+          !Number.isSafeInteger(count) || count < 0 || (tag != null && !opaque(tag))) throw Error();
+      ranges.adjacent.push(tuple);
     }
     const counter = n => Number.isSafeInteger(n) && n >= 0;
     const selectedTurns = new Set(turns.filter(([, kind, rid]) =>
@@ -2642,9 +2669,9 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       }
     }
     for (const tuple of value.turnLimits ?? []) {
-      if (!Array.isArray(tuple) || tuple.length !== 6) throw Error();
-      const [id, input, output, total, conflict, writes1h] = tuple;
-      if (!outsideCalls.has(id) || typeof conflict !== 'boolean' ||
+      if (!Array.isArray(tuple) || ![6, 7].includes(tuple.length)) throw Error();
+      const [id, input, output, total, conflict, writes1h, tag] = tuple;
+      if (!outsideCalls.has(id) || typeof conflict !== 'boolean' || (tag != null && !opaque(tag)) ||
           ![input, output, total, writes1h].every(n => n === null || counter(n))) throw Error();
       ranges.turnLimits.push(tuple);
     }
