@@ -104,6 +104,21 @@ while the verified responses own the charge. All 192 controls, 40 conflict
 and ledger cases, six import validation cases and 66 dispatch checks passed.
 The wider suite passed 6,705 with the same three skips.
 
+Independent review blocked `bebb9522` because returning to the initial
+total after a confirmed reset excluded the first charge. All 192 legal
+reset controls initially failed. The first fix still missed 32 cases
+where another file continued from the reset. A further 96 clock collisions
+and 16 split continuations exposed the same ambiguity in suffix selection.
+Record the initial step and observed reset together, then follow the actual
+increments across copies. Of the 96 clock cases, 12 have their only closing
+snapshot before an explicit zero and the corresponding call after it.
+Both the baseline and this reader refuse those 12 without a write.
+The baseline also refuses a separate control with a single call in the
+next turn arriving 1 ms after a reset step duplicated in a separate root.
+All 375 new assertions, including 32 detached repeats and seven protected
+import checks, and the 66 dispatch controls passed. The wider suite
+passed 7,080 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

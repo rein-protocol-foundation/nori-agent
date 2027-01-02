@@ -6,7 +6,9 @@ Refs #68 and #228 · SA-OBS-02 · 2027-01-02 PST · Codex · Open.
 The [offline regressions](../../../tests/nori-usage-sources.test.mjs) keep
 (11,1) followed by (22,2) at 24 tokens when another file starts at (22,2).
 A different thread still contributes its own 24. A later confirmed reset
-preserves all 84 tokens across four charges. After rotation, the remaining
+preserves all 84 tokens across four charges. A decrease from (22,2) to
+(11,1) and a return to (22,2) keep three charges totaling 48 tokens,
+with or without an explicit zero. After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
 The November 3 call and
@@ -15,7 +17,8 @@ order, including the excluded 25-hour endpoint and one millisecond later.
 [Verification and remaining work](implementation-and-deployment.md).
 
 同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。
-后续确认的重置仍保留四笔共 84 个 token。长日志消失后，末条副本也不能重复写入带防重标签的账目。
+后续确认的重置仍保留四笔共 84 个 token。累计从 (22,2) 降到 (11,1) 后回到 (22,2)，
+无论中间是否显式归零，都保留三笔共 48 个 token。长日志消失后，末条副本也不能重复写入带防重标签的账目。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 工单保持开放。[验证与待办](implementation-and-deployment-zh.md)。

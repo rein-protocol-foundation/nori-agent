@@ -5370,6 +5370,101 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const zero of [false, true]) for (const changeTurn of [false, true]) {
+    for (const layout of ['alone', 'tail', 'prefix', 'both']) for (const first of ['fresh', 'prefix', 'legacy']) {
+      test('a reset sequence may reach the original total again, ' + [mode, zero, changeTurn, layout, first], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const total = snapshot(22, 2, 0);
+        const start = cumulative(total);
+        const decrease = cumulative(snapshot(11, 1, 0), at(2)), last = cumulative(total, at(3));
+        if (changeTurn) for (const event of [decrease, last]) {
+          event.payload.turn_id = 'turn-2';
+          event.payload.model = 'gpt-5.4-mini';
+        }
+        const events = [start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), decrease, last];
+        const prefix = checkpointFixture(t, [start]), tail = checkpointFixture(t, [last]);
+        const roots = [checkpointFixture(t, events)];
+        if (layout === 'tail' || layout === 'both') roots.push(tail);
+        if (layout === 'prefix' || layout === 'both') roots.push(prefix);
+        const service = nativeService();
+        const refresh = async sources => refreshNoriUsage({ config: await read(t, sources), bounds, now, fetchImpl: service.fetchImpl });
+        if (first === 'prefix') assert.equal((await refresh([prefix])).refresh.accepted, 1);
+        if (first === 'legacy') priorStep(service, time, 22, 2);
+        const result = await refresh(roots);
+        assert.deepEqual([result.refresh.accepted, result.refresh.skipped], first === 'fresh' ? [3, 0] : [2, 1]);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 3);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 48);
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      });
+    }
+    for (const reverse of [false, true]) {
+      test('a detached repeat has no proof of a reset, ' + [mode, zero, changeTurn, reverse], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const total = snapshot(22, 2, 0);
+        const last = cumulative(total, at(4));
+        if (changeTurn) Object.assign(last.payload, { turn_id: 'turn-2', model: 'gpt-5.4-mini' });
+        const roots = [checkpointFixture(t, [cumulative(snapshot(33, 3, 0)),
+          ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []),
+          cumulative(snapshot(11, 1, 0), at(2)), cumulative(total, at(3))]), checkpointFixture(t, [last])];
+        const config = await read(t, reverse ? roots.reverse() : roots), service = nativeService();
+        await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
+    test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const start = cumulative(snapshot(33, 3, 0));
+      const reset = cumulative(snapshot(11, 1, 0), at(2));
+      const later = [cumulative(snapshot(22, 2, 0), at(3)), cumulative(snapshot(33, 3, 0), variant === 'same-time' ? time : at(4))];
+      if (variant === 'other-turn') for (const event of later) Object.assign(event.payload, { turn_id: 'turn-2', model: 'gpt-5.4-mini' });
+      const roots = [checkpointFixture(t, [start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset]),
+        checkpointFixture(t, [reset, ...later]), checkpointFixture(t, [later.at(-1)])];
+      if (reverse) roots.reverse();
+      const service = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh()).refresh.accepted, 4);
+      roots.reverse();
+      assert.equal((await refresh()).refresh.skipped, 4);
+      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 72);
+    });
+  }
+
+  for (const zero of [false, true]) for (const repeat of [false, true]) {
+    for (const mixed of [false, true]) for (const layout of ['alone', 'local', 'split']) {
+      test('the pre-reset observation shares a clock with the final copy, ' + [mode, zero, repeat, mixed, layout], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const total = snapshot(22, 2, 0), increment = snapshot(11, 1, 0);
+        const start = cumulative(total);
+        const events = [start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []),
+          cumulative(increment, at(2)), ...(repeat ? [cumulative(total, at(3))] : []), cumulative(total)];
+        if (mixed) events.push(record('first', total), { ...record('second', increment), timestamp: at(2) },
+          { ...record('third', increment), timestamp: at(3) });
+        const full = checkpointFixture(t, events), roots = [full];
+        if (layout === 'local') codexJournal(full.codexRoots[0].root, 'tail.jsonl', { events: [start] });
+        if (layout === 'split') roots.push(checkpointFixture(t, [start]));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (mixed && zero && !repeat) {
+          // The only closing snapshot is dated before the explicit
+          // zero, but the matching response belongs to the other side.
+          // As on the baseline, do not move calls across that boundary.
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 3);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 3);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 48);
+      });
+    }
+  }
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });
@@ -5446,5 +5541,24 @@ for (const order of [[0, 0], [1, 0], [-1], [2], [0.5], '0']) {
     data.allocations[0][2] = order;
     writeFileSync(path, JSON.stringify(data));
     await checkNative(config);
+  });
+}
+
+for (const change of ['absent', 'unknown', 'reverse', 'increment', 'self', 'truncated', 'extra']) {
+  test('protected reset relationship must link the first step to a confirmed reset, ' + change, async t => {
+    const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+    const root = checkpointFixture(t, [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(11, 1, 0), at(1)),
+      cumulative(snapshot(22, 2, 0), at(2))]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    const [[first, reset]] = data.resetPairs;
+    const [increment] = data.origins.find(([step, key]) => key && step !== key);
+    if (change === 'absent') delete data.resetPairs;
+    else data.resetPairs = [{ unknown: ['f'.repeat(64), reset], reverse: [reset, first], increment: [first, increment],
+      self: [reset, reset], truncated: [first], extra: [first, reset, increment] }[change]];
+    writeFileSync(path, JSON.stringify(data));
+    const service = nativeService();
+    await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+    assert.ok(service.requests.every(r => r.method !== 'POST'));
   });
 }

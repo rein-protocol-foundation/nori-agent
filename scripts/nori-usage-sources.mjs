@@ -562,6 +562,7 @@ function journalDeltas(journals) {
   const deltas = [];
   for (const [journalIndex, journal] of journals.entries()) {
     let previous, spans, predecessor, recoveryAt, zeroAt, previousAt, advanced = false;
+    let initial, restarted = false;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
@@ -583,6 +584,16 @@ function journalDeltas(journals) {
       // new increment. Repeated zeros do not move the boundary forward.
       const at = Date.parse(item.t);
       const resetAt = reset && advanced ? zeroAt ?? previousAt : undefined;
+      // Only a continuous journal can prove that an apparent first
+      // snapshot preceded a reset. Never infer that from root order,
+      // a turn change, or clocks that may run backwards.
+      if (reset && advanced) restarted = true;
+      if (restarted && initial) item.priorInitial = initial;
+      if (!usage) initial = undefined;
+      else if (usage.input_tokens || usage.output_tokens) {
+        if (!advanced) initial = hash(checkpointIdentity(item));
+        else if (reset && initial) item.beforeReset = initial;
+      }
       if (usage && advanced && !total.input_tokens && !total.output_tokens) zeroAt = Math.min(zeroAt ?? at, at);
       else zeroAt = undefined;
       previousAt = at;
@@ -646,7 +657,10 @@ function originKey(item, step) {
   if (resetsCounters(item.total, item.previous)) return item.advanced ? step : null;
   const primary = [item.total.input_tokens, item.total.output_tokens];
   const checkpoint = hash(JSON.stringify([item.turn, item.t, [0, 0], primary]));
-  return hash(checkpointIdentity({ threadId: item.threadId, checkpoint }));
+  const origin = hash(checkpointIdentity({ threadId: item.threadId, checkpoint }));
+  // Even an identical timestamp and amount cannot turn a pre-reset
+  // observation in this journal into a copy of a later increment.
+  return origin === item.priorInitial ? null : origin;
 }
 
 // A mixed journal can replace a checkpoint with its calls before the
@@ -1217,6 +1231,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             if (selected) {
               ranges.totals.set(step, endpointTag(item.threadId, item.total.input_tokens, item.total.output_tokens));
               ranges.endpointTimes.set(step, ms);
+              if (item.beforeReset && item.beforeReset !== step && ranges.totals.has(item.beforeReset)) {
+                ranges.resetPairs.set(item.beforeReset + step, [item.beforeReset, step]);
+              }
               if (origin === step && item.resetAt >= bounds.start && item.resetAt < bounds.end) {
                 // A hidden reset has no public clock. The start of the
                 // receipt interval is not evidence of a reset.
@@ -1488,10 +1505,22 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
   const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
   const byId = new Map(endpoints.map(tuple => [tuple[0], tuple]));
   const replacements = new Map(), billing = new Map();
+  const beforeReset = new Set([...ranges.resetPairs.values()].map(([first]) => first));
+  let roots;
   for (const [step, origin] of ranges.origins) {
     if (step === origin || ranges.origins.get(origin) === origin) continue;
     const full = byId.get(step), tail = byId.get(origin);
     if (!full || (tail && tail[1] !== full[1])) continue;
+    if (beforeReset.has(origin)) {
+      // A second root can continue from a copied reset without seeing
+      // the earlier observation that happens to share the suffix ID.
+      roots ??= endpointSequences(ranges).roots;
+      const root = roots.get(full[2]);
+      if (root && ranges.resetPairs.has(origin + root)) {
+        ranges.origins.delete(step);
+        continue;
+      }
+    }
     const id = 'nori-usage:' + step, alias = 'nori-usage:' + origin;
     const current = identities.get(id), copy = identities.get(alias);
     if (full[3] || full[4]) billing.set(id, alias);
@@ -1515,14 +1544,14 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
     ranges.stepWindows.delete(origin);
     replacements.set(origin, step);
   }
-  // At a direct decrease the reset step and its standalone copy have
-  // exactly the same ID. Keep the endpoint for validation, but let the
+  // A reset or its initial observation may have the exact same ID
+  // as a standalone copy. Keep the endpoint for validation, but let the
   // complete mixed allocation own its charge and historical aliases.
   const allocated = new Set();
   for (const [steps, calls] of ranges.allocations) {
     if (calls.length < 2) continue;
     for (const step of steps) {
-      if (ranges.origins.get(step) !== step) continue;
+      if (ranges.origins.get(step) !== step && !beforeReset.has(step)) continue;
       const id = 'nori-usage:' + step, copy = identities.get(id);
       if (!copy?.row || !priorKeys.has(id) || !copy.evidence || resolveNative(copy.evidence, {})) continue;
       allocated.add(id);
@@ -1566,27 +1595,30 @@ function endpointTag(thread, input, output) {
 // Rotation may leave a prefix plus a later unchanged total, without the
 // intervening zero increment that proves a copy. A cumulative counter is
 // thread-wide. Changing turns alone cannot establish a new baseline.
-function checkDetachedEndpoints(ranges, reject) {
-  const first = new Map(), ambiguous = new Set();
-  for (const [step, , , input, output] of ranges.endpoints) {
+function checkDetachedEndpoints(ranges, roots, reject) {
+  const initial = new Map(), ambiguous = new Set();
+  for (const [step, , prior, input, output] of ranges.endpoints) {
     const tag = ranges.totals.get(step);
-    if (!tag || !(input || output) || ranges.origins.get(step) === step) continue;
-    if (first.has(tag) && first.get(tag) !== step) ambiguous.add(tag);
-    first.set(tag, step);
+    if (!tag || prior || ranges.origins.has(step) || !(input || output)) continue;
+    if (initial.has(tag) && initial.get(tag) !== step) ambiguous.add(tag);
+    initial.set(tag, step);
+  }
+  for (const [step, , , input, output] of ranges.endpoints) {
+    const tag = ranges.totals.get(step), first = initial.get(tag);
+    if (!first || first === step || !(input || output) || ranges.origins.get(step) === step) continue;
+    // A different file may continue a journal from the reset step.
+    // Require the exact same transition, never just the same amount.
+    const root = roots.get(step);
+    if (!root || !ranges.resetPairs.has(first + root)) ambiguous.add(tag);
   }
   for (const [step, , prior] of ranges.endpoints) {
     if (!prior && !ranges.origins.has(step) && ambiguous.has(ranges.totals.get(step))) reject('nori-usage:' + step);
   }
 }
 
-// Keep the actual transition as the owner. Its implicit-zero alias can
-// later turn out to be a separate, confirmed reset in another journal.
-function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire) {
-  const tags = new Map(), implicit = new Set(), lookup = new Set();
-  const targets = id => identities.has(id) ? [owners.get(id) ?? id] : priorKeys.get(id) ?? [];
-  for (const [id, alias] of billing) {
-    for (const target of targets(id)) rememberCheckpoint(priorKeys, alias, target);
-  }
+// Use the same physical chain for in-memory validation and for the
+// restart guards. A private reset has a known identity but no public time.
+function endpointSequences(ranges) {
   // A copied prefix may come last in file order. Only a nonzero
   // successor advances the endpoint represented by a mixed charge.
   const selected = new Map(), continued = new Set();
@@ -1619,12 +1651,13 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
   // A reset separates the whole sequence, including later increments.
   // Follow only unambiguous predecessors and memoize each walk. A gap
   // or a cycle cannot establish an independent charge.
-  const boundaries = new Map();
+  const boundaries = new Map(), roots = new Map();
   for (const id of selected.keys()) {
     const path = [];
     let step = id;
     while (selected.has(step) && !boundaries.has(step)) {
       if (ranges.origins.get(step) === step) {
+        roots.set(step, step);
         const resetAt = ranges.resetTimes.get(step);
         boundaries.set(step, resetAt == null ? undefined : Math.min(observed.get(step), resetAt));
         break;
@@ -1633,11 +1666,25 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
       path.push(step);
       step = parents.get(step);
     }
+    const root = roots.get(step);
     let boundary = boundaries.get(step);
     for (const key of path.reverse()) {
+      if (root) roots.set(key, root);
       if (boundary != null) boundary = Math.min(boundary, observed.get(key) ?? boundary);
       boundaries.set(key, boundary);
     }
+  }
+  return { selected, continued, observed, sharedResets, boundaries, roots };
+}
+
+// Keep the actual transition as the owner. Its implicit-zero alias can
+// later turn out to be a separate, confirmed reset in another journal.
+function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire, sequences) {
+  const { selected, continued, observed, sharedResets, boundaries } = sequences;
+  const tags = new Map(), implicit = new Set(), lookup = new Set();
+  const targets = id => identities.has(id) ? [owners.get(id) ?? id] : priorKeys.get(id) ?? [];
+  for (const [id, alias] of billing) {
+    for (const target of targets(id)) rememberCheckpoint(priorKeys, alias, target);
   }
   const mixed = new Map(), repeats = new Map();
   function latest(previous, step) {
@@ -3126,7 +3173,7 @@ function feasibleRanges(nodes) {
 // compress projected validation arrays, never the original journal.
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
-  'repeats', 'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
+  'resetPairs', 'repeats', 'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
   'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows', 'stepWindows',
 ]);
 function packConstraints(metadata) {
@@ -3606,6 +3653,16 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         rememberOrigin(ranges, step, origin, dimensions);
       }
     }
+    if (value.resetPairs !== undefined) {
+      if (!Array.isArray(value.resetPairs) || value.resetPairs.length > MAX_ROWS) throw Error();
+      const local = new Map((value.origins ?? []).map(([step, origin]) => [step, origin]));
+      for (const pair of value.resetPairs) {
+        if (!Array.isArray(pair) || pair.length !== 2) throw Error();
+        const [first, step] = pair;
+        if (first === step || !local.has(first) || local.get(step) !== step) throw Error();
+        ranges.resetPairs.set(first + step, pair);
+      }
+    }
     const mixedSteps = new Set((value.allocations ?? []).flatMap(([steps]) => steps));
     const stepTurns = new Map(turns.filter(([, kind]) => kind === 'step').map(([turn, , rid]) => [rid, turn]));
     for (const list of [value.endpoints, value.contextSteps]) for (const tuple of list ?? []) {
@@ -4047,7 +4104,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    interval, ledgerGuards: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
@@ -4108,7 +4165,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   }
   for (const [turn, , id] of turnKeys) if (ranges.uncertainResets.has(turn)) reject(id);
   checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval);
-  checkDetachedEndpoints(active.ranges, reject);
+  const sequences = endpointSequences(active.ranges);
+  checkDetachedEndpoints(active.ranges, sequences.roots, reject);
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
@@ -4192,7 +4250,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   let guards;
   if (!exportMetadata) {
     blockLedgerNeighbors(ranges.ledgerGuards, turnKeys, identities, blocked);
-    guards = ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire);
+    guards = ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire, sequences);
   }
   let pricing = 'not-refreshed', native;
   if (requireNativePrices || readNativePrices) {
@@ -4268,6 +4326,10 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
               ...(ranges.resetTimes.get(step) >= interval.start ? [ranges.resetTimes.get(step)] : [])] : [])]);
       if (origins.length > MAX_ROWS) throw Error();
       if (origins.length) exportMetadata.origins = origins;
+      const resetPairs = [...ranges.resetPairs.values()]
+        .filter(([first, step]) => known.has(first) && known.has(step));
+      if (resetPairs.length > MAX_ROWS) throw Error();
+      if (resetPairs.length) exportMetadata.resetPairs = resetPairs;
     }
     if (endpoints.length) exportMetadata.endpoints = endpoints;
     if (contextSteps.length) exportMetadata.contextSteps = contextSteps;

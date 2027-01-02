@@ -182,7 +182,11 @@ Never expose a reset outside the export or substitute the receipt start.
 Those counts span turns. If a prefix
 and an apparent first step share an endpoint but the observation proving
 the copy is missing, refuse ambiguous usage. A confirmed reset remains
-independent. The optional `repeats` list
+independent. Optional `resetPairs` link the initial physical step to the
+first advancing step after a reset observed in the same journal. A copy
+can continue from that exact step. Trace its successors before comparing
+equal totals, even when their clocks coincide. A matching amount or turn
+alone cannot establish a reset. The optional `repeats` list
 pairs a repeated step with packed older five-counter keys. Resolve these
 only after all roots have supplied their reset evidence.
 
@@ -228,6 +232,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 已确认重置的第六项可记录新序列可能开始的最早时间。显式归零取非零用量后的
 首次归零时间，直接下降则取前一项观察时间。区间外的重置时间不导出，也不以
 导出起点代替。
+`resetPairs` 可记录同一日志的首个增量和确认重置后的首个非零增量的标识。
+其他副本从同一步骤续写时，沿实际前后关系核对后续增量。即使时间和累计量相同，
+也保留重置前的独立用量。仅计数或轮次相同不能证明重置。
 `repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
 `allocations` 可在第三项按严格递增顺序记录从零开始的步骤下标，表示同一日志、同一组
 调用中后面还有非零增量。时间倒序时按日志顺序确定终值，重置前的计数不参与下一步相减。
