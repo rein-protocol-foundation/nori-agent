@@ -935,10 +935,10 @@ function codexSequences(thread, bounds, ranges, wide) {
       const later = ms > bounds.end ? timeWindow(item, Math.max(bounds.end, start), ms) : null;
       const low = Math.max(bounds.start, start), high = Math.min(bounds.end, ms);
       ranges.sequences.push([turn, key, low < high ? low : null, low < high ? high : null, earlier, later]);
-      // Another file can end earlier or start later. Its private calls
-      // can fall inside our numeric interval, even when the day cannot
-      // see this reset. Cover that span with the same bounded blocks as
-      // a neighbor window, without exposing any additional timestamps.
+      // A private call or reset in a second file can fall inside our
+      // numeric interval. Represent the span and its closing instant
+      // separately so either file can establish which reset came first.
+      if (wide) ranges.resetWindows.push([key, callWindow(item, ms)]);
       if (wide && low < high) {
         const width = 25 * 3600000;
         if (ranges.sequences.length + Math.ceil((high - low) / width) > MAX_ROWS) throw Error();
@@ -1697,14 +1697,53 @@ function timeWindow(item, start, end) {
 function assignSequences(ranges, keys) {
   if (!ranges.sequences.length) return;
   const intervals = new Map(), blocks = new Map(), assigned = new Map(), original = new Map();
+  const ends = new Map(), cuts = new Map(ranges.resetWindows);
   for (const [turn, key, low, high, earlier, later] of ranges.sequences) {
     original.set(key, turn);
     if (!intervals.has(turn)) intervals.set(turn, []);
     if (low !== null) intervals.get(turn).push({ low, high, key });
+    if (high !== null && later === null) ends.set(key, high);
     for (const packed of [earlier, later]) {
       if (packed === null) continue;
-      for (const tag of packedIds(unpackKeys(packed, 54))) blocks.set(turn + tag, key);
+      for (const tag of packedIds(unpackKeys(packed, 54))) {
+        const block = turn + tag;
+        if (!blocks.has(block)) blocks.set(block, new Set());
+        blocks.get(block).add(key);
+      }
     }
+  }
+  // Copies can omit different resets. Among spans containing a call,
+  // the first actual reset ends its sequence. A private cut comes first
+  // if that instant still belongs to the other half-open span.
+  function containsCut(turn, span, cut) {
+    if (!cuts.has(cut)) return false;
+    for (const tag of packedIds(unpackKeys(cuts.get(cut), 27))) {
+      if (blocks.get(turn + tag)?.has(span)) return true;
+    }
+    return false;
+  }
+  function firstReset(turn, a, b) {
+    if (!a || a === b) return b;
+    if (!b) return a;
+    if (ends.has(a) && ends.has(b)) return ends.get(a) <= ends.get(b) ? a : b;
+    if (containsCut(turn, b, a)) return a;
+    if (containsCut(turn, a, b)) return b;
+    // Older exports may lack proof of the order. Never let file order
+    // choose which ledger keys are checked.
+    ranges.uncertainResets.add(a);
+    ranges.uncertainResets.add(b);
+    return a < b ? a : b;
+  }
+  const winners = new Map();
+  function blockReset(turn, tag) {
+    const block = turn + tag;
+    if (!blocks.has(block)) return;
+    if (!winners.has(block)) {
+      let first;
+      for (const candidate of blocks.get(block)) first = firstReset(turn, first, candidate);
+      winners.set(block, first);
+    }
+    return winners.get(block);
   }
   // A daily view clips both ends of an enclosing reset interval. Union
   // overlapping views of that reset before looking up a call by time.
@@ -1724,33 +1763,41 @@ function assignSequences(ranges, keys) {
   // physical step still belongs to the interval observed in the full copy.
   const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
   for (const [step, key] of endpoints) {
-    if (original.has(key)) assigned.set(original.get(key) + 'nori-usage:' + step, key);
+    if (!original.has(key)) continue;
+    const turn = original.get(key), id = turn + 'nori-usage:' + step;
+    assigned.set(id, firstReset(turn, assigned.get(id), key));
   }
   for (const endpoint of endpoints) {
-    endpoint[1] = assigned.get(endpoint[1] + 'nori-usage:' + endpoint[0]) ?? endpoint[1];
+    const turn = original.get(endpoint[1]) ?? endpoint[1];
+    endpoint[1] = assigned.get(turn + 'nori-usage:' + endpoint[0]) ?? endpoint[1];
   }
   for (const [, , , parts] of ranges.checkpoints) for (const part of parts) {
-    part[2] = assigned.get(part[2] + 'nori-usage:' + part[0]) ?? part[2];
+    const turn = original.get(part[2]) ?? part[2];
+    part[2] = assigned.get(turn + 'nori-usage:' + part[0]) ?? part[2];
   }
   // Match each anonymous observation independently. A response ID can
   // have copies in several sequences, including the open interval.
   for (const window of ranges.callWindows) {
-    const [turn, id, packed] = window;
+    const [source, id, packed] = window;
+    const turn = original.get(source) ?? source;
     if (!intervals.has(turn)) continue;
     if (assigned.has(turn + id)) {
       window[0] = assigned.get(turn + id);
       continue;
     }
+    // The local file may already have assigned a later reset.
+    let match = source === turn ? undefined : source;
     for (const tag of packedIds(unpackKeys(packed, 27))) {
-      const key = blocks.get(turn + tag);
-      if (key) window[0] = key;
+      match = firstReset(turn, match, blockReset(turn, tag));
     }
+    if (match) window[0] = match;
   }
   for (const tuple of keys) {
-    const [turn, kind, id] = tuple;
+    const [source, kind, id] = tuple;
+    const turn = original.get(source) ?? source;
     if (!intervals.has(turn)) continue;
     if (kind !== 'call' && kind !== 'earlier') {
-      tuple[0] = assigned.get(turn + id) ?? turn;
+      tuple[0] = assigned.get(turn + id) ?? source;
       continue;
     }
     // Copies can straddle a reset. Use the time on this reference so
@@ -1758,7 +1805,7 @@ function assignSequences(ranges, keys) {
     const ms = ranges.referenceTimes.get(tuple);
     const window = ranges.referenceWindows.get(tuple);
     if (!Number.isFinite(ms)) {
-      tuple[0] = window?.[0] ?? assigned.get(turn + id) ?? turn;
+      tuple[0] = window?.[0] ?? assigned.get(turn + id) ?? source;
       continue;
     }
     const list = intervals.get(turn);
@@ -1768,12 +1815,16 @@ function assignSequences(ranges, keys) {
       if (list[mid].high <= ms) low = mid + 1;
       else high = mid;
     }
-    // A separate daily file may describe the neighbor only by blocks.
-    // Fall back solely to this reference's own window in that case.
-    if (list[low]?.low <= ms) tuple[0] = list[low].key;
-    else if (window) tuple[0] = window[0];
+    // A separate file can supply an earlier boundary by blocks alone.
+    // Compare the numeric match with this reference's own window.
+    const numeric = list[low]?.low <= ms ? list[low].key : undefined;
+    const opaque = window && window[0] !== turn ? window[0] : undefined;
+    tuple[0] = firstReset(turn, numeric, opaque) ?? source;
   }
-  for (const tuple of ranges.recoveryWindows) tuple[0] = assigned.get(tuple[0] + tuple[1]) ?? tuple[0];
+  for (const tuple of ranges.recoveryWindows) {
+    const turn = original.get(tuple[0]) ?? tuple[0];
+    tuple[0] = assigned.get(turn + tuple[1]) ?? tuple[0];
+  }
 }
 
 // Split only the validation view. Retain ledger aliases across the boundary.
@@ -2595,7 +2646,7 @@ function feasibleRanges(nodes) {
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
   'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows',
-  'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows',
+  'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows',
 ]);
 function packConstraints(metadata) {
   const lists = Object.fromEntries(Object.entries(metadata).filter(([key]) => constraintFields.has(key)));
@@ -2813,6 +2864,15 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const windowTimes = new WeakMap(), dated = new Map();
     const parent = enclosing?.outer ?? value;
     if (parent !== value) unpackConstraints(parent);
+    if (parent.resetWindows !== undefined) {
+      if (!Array.isArray(parent.resetWindows) || parent.resetWindows.length > MAX_ROWS) throw Error();
+      const known = new Set((parent.sequences ?? []).map(tuple => tuple[1]));
+      for (const pair of parent.resetWindows) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !known.has(pair[0]) ||
+            unpackKeys(pair[1], 27).length !== 27 * 32) throw Error();
+        ranges.resetWindows.push(pair);
+      }
+    }
     if (parent.datedCallWindows !== undefined) {
       const windows = parent.datedCallWindows;
       const span = validateBounds(parent.interval);
@@ -3442,6 +3502,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
+    resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
@@ -3498,6 +3559,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     const operation = cmo?.byRid.get(rid);
     if (operation) operation.conflict = true;
   }
+  for (const [turn, , id] of turnKeys) if (ranges.uncertainResets.has(turn)) reject(id);
   checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval);
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
@@ -3653,7 +3715,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
       .filter(([target]) => !isUsageKey(target) || ids.has(target) || neighbors.has(target));
     if (guards.length > MAX_ROWS) throw Error();
     if (guards.length) exportMetadata.legacyConflicts = guards;
-    for (const name of ['priorGroups', 'callWindows', 'recoveryWindows', 'sequences']) {
+    for (const name of ['priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
       if (ranges[name].length > MAX_ROWS) throw Error();
       if (ranges[name].length) exportMetadata[name] = ranges[name];
     }

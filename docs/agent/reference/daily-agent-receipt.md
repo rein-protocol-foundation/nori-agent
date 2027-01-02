@@ -265,7 +265,13 @@ An earlier marker shares the following call's window. A dated copy
 outside the closed intervals cannot inherit another copy's match.
 Before comparing timestamps, combine overlapping portions of the same
 reset interval across the daily and enclosing views. Preserve gaps and
-separate reset identities.
+separate reset identities. Files may omit different resets. When
+several intervals cover the same call, the earliest confirmed reset
+after the call closes its interval. A call at the reset belongs to
+the next interval. For clipped intervals, the optional `resetWindows`
+list identifies the closing instant by opaque blocks. If that instant
+still lies inside another matching interval, it closes first. When the
+order cannot be established, refuse the affected charges.
 If a private call window appears in both views, it is outside the
 enclosing export. It cannot inherit the time of a different copy with
 the same response ID. Compare both the ID and the opaque window when

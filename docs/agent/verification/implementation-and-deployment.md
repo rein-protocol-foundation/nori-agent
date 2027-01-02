@@ -134,6 +134,14 @@ cutoff, both reporting orders, legacy step keys and independent responses.
 Another 288 in-memory comparisons varied the earlier copy's timestamp.
 The original 54 comparisons passed. The wider suite passed 4,395 with
 no failures.
+The twenty-first review found that a second file could claim a private
+call before an earlier reset. On `387d4067`, 30 of 96 cases failed.
+Comparing the closing times of matching intervals fixed all 96 across
+six file orders, including the reset instant and one millisecond on
+either side. Another 288 in-memory comparisons passed with different
+cutoffs and the call stored together with or separately from the later
+reset. The original 54 comparisons passed. The wider suite passed
+4,491 with no failures.
 Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

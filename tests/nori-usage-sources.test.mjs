@@ -4392,3 +4392,83 @@ for (const layout of ['one', 'calls', 'separate', 'reverse']) {
     }
   }
 }
+
+for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+  for (const start of [-24, 0]) for (const order of ['call', 'step', 'legacy', 'excess', 'fresh']) {
+    test('private call uses the first enclosing reset across files, ' + files + ', start=' + start + ', ' + order, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const at = hours => new Date(Date.parse(bounds.start) + hours * 3600000).toISOString();
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const zero = cumulative(snapshot(0, 0, 0), at(2)), step = cumulative(usage, at(1));
+      const call = { ...record('actual', order === 'excess' ? snapshot(9, 2, 0) : usage), timestamp: at(-1) };
+      const roots = {
+        a: checkpointFixture(t, [step, zero]),
+        b: checkpointFixture(t, [zero, cumulative(usage, at(26)), cumulative(snapshot(0, 0, 0), at(55))]),
+        c: checkpointFixture(t, [call]),
+      };
+      const imports = [];
+      for (const name of files) {
+        const period = { start: at(name === 'b' ? start : 0), end: at(72) };
+        const file = (await journalReader(t, roots[name], true)(period)).imports[0];
+        if (name === 'c') assert.ok(!readFileSync(file.path, 'utf8').includes(call.timestamp));
+        imports.push(file);
+      }
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = (config, bounds) => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      if (order === 'call') assert.equal((await refresh(roots.c, first)).refresh.accepted, 1);
+      if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      }
+      if (order === 'call') await assert.rejects(refresh({ imports }, bounds), /Conflicting native reported/);
+      else if (order === 'excess') await assert.rejects(refresh({ imports }, bounds), /refresh refused/);
+      else if (order !== 'legacy') assert.equal((await refresh({ imports }, bounds)).refresh.accepted, 1);
+      if (order === 'step' || order === 'legacy') {
+        const config = await readRoots(t, [...files].map(name => roots[name]), true, { start: first.start, end: at(72) });
+        await assert.rejects(refresh(config, first), /Conflicting native reported|refresh refused/);
+      }
+      assert.equal(reported.size, order === 'excess' ? 0 : 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, order === 'legacy' ? 0 : reported.size);
+    });
+  }
+}
+
+for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+  for (const offset of [-1, 0, 1]) for (const together of [false, true]) {
+    const label = files + ', offset=' + offset + ', together=' + together;
+    test('an opaque call at a reset belongs to the following interval, ' + label, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const at = hours => new Date(Date.parse(bounds.start) + hours * 3600000).toISOString();
+      const usage = snapshot(8, 2, 0);
+      const call = { ...record('actual', usage), timestamp: new Date(Date.parse(bounds.end) + 1000 + offset).toISOString() };
+      const zero = cumulative(snapshot(0, 0, 0), new Date(Date.parse(bounds.end) + 1000).toISOString());
+      const roots = {
+        a: checkpointFixture(t, [cumulative(usage, at(1)), zero]),
+        b: checkpointFixture(t, [...(together ? [call] : []), zero, cumulative(usage, at(26)), cumulative(snapshot(0, 0, 0), at(30))]),
+        c: checkpointFixture(t, [call]),
+      };
+      const imports = [];
+      for (const name of files) {
+        if (together && name === 'c') continue;
+        const period = { start: first.start, end: name === 'a' ? at(48) : bounds.end };
+        const file = (await journalReader(t, roots[name], true)(period)).imports[0];
+        const raw = readFileSync(file.path, 'utf8');
+        if (name !== 'a') {
+          assert.ok(!raw.includes(call.timestamp) && !raw.includes(String(Date.parse(call.timestamp))));
+          assert.ok(!raw.includes(at(30)) && !raw.includes(String(Date.parse(at(30)))));
+        }
+        imports.push(file);
+      }
+      const { fetchImpl, reported, requests } = nativeService();
+      assert.equal((await refreshNoriUsage({ config: roots.c, bounds: next, now, fetchImpl })).refresh.accepted, 1);
+      const second = refreshNoriUsage({ config: { imports }, bounds, now, fetchImpl });
+      if (offset < 0) await assert.rejects(second, /Conflicting native reported/);
+      else assert.equal((await second).refresh.accepted, 1);
+      assert.equal(reported.size, offset < 0 ? 1 : 2);
+      assert.equal(requests.filter(r => r.method === 'POST').length, reported.size);
+    });
+  }
+}
