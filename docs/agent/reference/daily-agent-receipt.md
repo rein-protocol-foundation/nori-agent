@@ -195,7 +195,11 @@ without letting one turn match a different turn's recovery window. The reader ch
 each block list. It includes a neighboring point only when it matches
 every applicable recovery window for that turn. This selects the latest
 recovery through the start of the day, excluding midnight itself. A short
-copy cannot restore older capacity. Neighboring timestamps stay private.
+copy cannot restore older capacity. When narrowing a wide export, use
+the preceding call's dated block for this same test, even if the recovery
+is in a different file. A call at the recovery instant counts toward the
+restored interval. Distant ledger keys supply no capacity. Neighboring
+timestamps stay private.
 A selected increment establishes the restored sequence even when either
 side lacks per-call records. Older steps cannot increase its capacity and
 older calls cannot consume it. The reader still checks earlier ledger IDs.
@@ -208,7 +212,15 @@ fallback separately in each sequence. A repeated reset still represents a
 baseline. The optional `sequences` list identifies the original opaque turn,
 the earlier sequence, and the portion of its interval inside the export.
 Time blocks cover neighboring portions without exporting their timestamps.
-Calls in another root follow the same boundary. A copy that stops before
+Calls and checkpoints in other roots follow the same boundary, even
+when the root with the reset has no copy of the checkpoint. The optional
+`stepWindows` list pairs a physical transition ID with its opaque time
+blocks. The reader checks the block length and requires each ID to name
+a unique entry in the window list and a known transition. A continued
+step reuses its recovery blocks. A daily selection uses the enclosing
+file's inventory. A dated step beyond the daily 25-hour window retains
+its ledger association without adding to the day's capacity.
+A copy that stops before
 the reset follows the matching physical step in the longer copy. Ledger
 identities retain the original turn. Without a verified boundary, a late
 response must still be checked against the earlier checkpoint.
@@ -219,8 +231,110 @@ snapshot, check both the declared turn and the active context used by
 older collectors. Copies may have different active contexts, but still
 represent one physical step. A neighboring step keeps its ledger keys
 even if its journal also contains a per-call fragment outside this day.
+The exporter keeps neighboring IDs on their own steps. The reader links
+them to calls only after applying the reset boundaries from all files.
+A reset between a call and a step allows both to be recorded. Without
+that reset, the step and its historical IDs still guard against a second
+charge in either date order.
 When narrowing a wider export, retain the aliases of a neighboring
 response if another source selects that response on this day.
+
+For an isolated Codex export spanning Los Angeles dates, a per-call record
+can displace a checkpoint on another day of the same turn. The optional
+`receiptDays` array stores separate sanitized selections for the affected
+full calendar days, including their coverage, constraints and ledger keys.
+Always include the date of a displaced increment. Each root records
+these dates before reconciliation, even if a second root contains the
+same checkpoint. Another root may place
+a reset between that step and the call that displaced it, even when the
+call is beyond the daily lookup window.
+A file with a reset may contain only the first few checkpoints in that
+sequence. Its reported subset totals still constrain those steps. Check
+the calls against all distinct increments in the aligned sequence,
+counting a shared prefix once.
+When a turn contains checkpoints and a call, include the receipt dates
+that can see the call within the 25-hour window. Even if this file has
+only one date, another file may supply an increment on a neighboring
+date. A zero baseline contributes no charge or ledger key.
+The scan also selects days that can see a call or checkpoint just outside
+the export. The closest observation on either side determines which days
+are in reach. Its timestamp stays private.
+One response can have complete copies on separate Los Angeles dates.
+Different timestamps still conflict when reading the entire interval.
+For daily selection, each date must have one consistent timestamp and
+independently complete input and output. All copies must agree on the
+model and any shared counts. When several times belong to one response,
+match each private window against reset boundaries independently.
+All selections use one scan. A failed scan or a missing primary counter
+prevents this fallback. At most 32 affected days can be projected per
+export. A daily selection keeps candidate rows until the reader compares
+turn identities and reset boundaries across all files. A call and a step
+separated by a verified reset belong to independent intervals. If they
+remain linked and one falls outside the daily 25-hour lookback or
+lookahead, the reader blocks refresh.
+This includes checkpoints visible only in a different daily selection.
+For a neighbor beyond the enclosing interval, the reader compares missing
+identities and opaque time blocks without exporting the neighbor's time.
+Inside the enclosing interval, compare the originally reported call times
+against both enclosing and daily reset intervals when combining files.
+Match checkpoint identities in the same pass, even if only the enclosing
+file includes a reset at or beyond the daily lookahead. Keep each file's
+time with its own reference. Copies of one response can straddle a
+reset, so sharing one timestamp across files can hide a ledger match.
+Within a wide export, each dated call window points to one position
+in the turn inventory and includes that observation's in-range time.
+Keep the reference even when the response has no billable row. Only
+a checkpoint identity includes its time, so a response ID alone cannot
+assign a call to a reset interval. Out-of-range times stay private.
+Match anonymous windows per observation in each file, in call order.
+An earlier marker shares the following call's window. A dated copy
+outside the closed intervals cannot inherit another copy's match.
+Check each observation against all intervals that contain it across
+the daily and enclosing views. Preserve gaps and separate reset identities. Files may omit different resets. When
+several intervals cover the same call, the earliest confirmed reset
+after the call closes its interval. A call at the reset belongs to
+the next interval. For clipped intervals, the optional `resetWindows`
+list identifies the closing instant by opaque blocks. A reset inside
+the receipt day precedes a reset after the day. When both intervals
+end at midnight in the daily view, compare their actual closing
+instants. If one still lies inside the other interval, it closes first.
+No neighboring timestamp is needed in the daily export. When the
+order cannot be established, refuse the affected charges.
+If a private call window appears in both views, it is outside the
+enclosing export. It cannot inherit the time of a different copy with
+the same response ID. Compare both the ID and the opaque window when
+checking whether a private observation survived narrowing.
+
+Two files may cover different dates. A time visible in one can fall in
+the private part of the other. Wide ACP exports include opaque blocks
+for the visible parts of reset intervals in segments of at most 25 hours.
+The optional `datedCallWindows` list pairs each visible call reference
+with its time and opaque blocks so the reader can match a private reset
+in another file.
+These blocks establish interval membership only. They supply no counters,
+new ledger identities or timestamps outside the export.
+A file with no matching daily selection retains its full key inventory.
+Check those keys against the dates requested from the reported ledger.
+Check each private observation separately, even if another copy of the
+same response has a row in this file. The earlier marker applies only
+to the call that follows it. Use the possible time range on that side
+of the export. If the query cannot rule out a prior charge, exclude the
+related row and refuse refresh. A reset separates counter intervals,
+but copies of the same response still have one ledger ID. If a copy
+lies outside the reported query dates, block a checkpoint linked to
+that ID. In the other direction, block the response if a distant copy
+could correspond to a checkpoint whose legacy keys cannot be checked.
+Distant counts never enter the receipt.
+The normal single-day scheduler needs no extra selections.
+
+After checking ownership, freshness and the enclosing interval, the reader
+checks the `receiptDigest` over the enclosing data and selections, then
+uses only the exact matching day. This checksum detects inconsistent
+copies. File permissions still establish trust. The whole interval keeps
+its own reconciliation result. Existing exports without these fields
+retain their original interpretation. The reader never infers a missing
+row from an old export or combines a daily selection with its parent.
+
 Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
 row instead of repeating the target in each pair. Each group uses canonical
 base64 for the concatenated full 32-byte IDs. Readers also accept the original

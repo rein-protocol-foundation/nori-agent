@@ -1,5 +1,250 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 and #228 · SA-OBS-02 · 2027-01-01 PST · Codex · [Protected ACP export](acceptance-evidence.md#narrowing-a-protected-acp-export).
+Open, offline checks only. Node 24.16.0, existing local dependencies, zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+On `c40449b9`, 4 of 54 dispatch comparisons failed. After the fix all 54
+passed. The initial wider suite passed 3,099 with no failures. Independent
+review then reproduced a second charge when the call was exactly 25 hours
+past the checkpoint day's end. Of the 32 boundary cases, 24 failed before
+the correction. All 32 and an additional unrelated-row control now pass.
+The wider suite then passed 3,132. A second independent review found that
+only one root might see a reset, separating matching records before the
+window check. Twelve of 16 additional cases failed initially. All 16 pass
+after aligning sequences across roots before selecting dates. The wider
+suite passed 3,148 with no failures. A third review found that another
+turn could trigger a daily selection and hide a distant ledger key from
+a separate file. Twelve of 24 new checks failed before correction. All 24
+and four reset controls passed with the enclosing keys retained. The
+wider suite passed 3,176 with no failures. A fourth review reproduced
+a second charge for a checkpoint visible only in a daily selection.
+Eight of the initial 24 cases failed. The reader now checks identities
+from every selection against the enclosing reset intervals. All 48 cases
+with explicit zero and nonzero calls passed. The wider suite passed 3,224.
+A fifth review found that neighbors outside the enclosing interval had
+only opaque metadata. Ten of 24 new checks failed before retaining those
+keys. All 24 and two private-time reset controls now pass. The wider suite
+passed 3,250 with no failures. The sixth review reproduced a missed reset
+when one file used a daily selection and another used its enclosing data.
+Twelve of 32 checks failed initially. All 32 and another 32 with the call
+and checkpoint dates exchanged passed after retaining the original time
+and reset intervals. The wider suite passed 3,282 with no failures.
+The seventh review found that a reset at least 25 hours after the end of
+the day could separate a call from its checkpoint across files. Of 96
+additional cases, 24 failed before the fix. Assigning both identities in
+one pass across the daily and enclosing data passed all 128 reset cases.
+The wider suite passed 3,378 with no failures.
+The eighth review found that a neighboring copy of the same response
+could override another file's time across a reset. Six of 36 cases failed
+on `39a9b1f6`. Keeping each timestamp with its own reference passed all
+36 across both file orders, both posting orders and the old ledger key.
+The wider suite passed 3,414 with no failures.
+The ninth review reproduced a duplicate when a separate export without
+a daily selection held the distant key. The simulated ledger now filters
+reported rows by the requested dates. Sixteen of 32 checks failed on
+`33fbb406`. All 32 passed after checking both dated rows and opaque
+neighbor keys against that query. Independent turns remained billable.
+The wider suite passed 3,446 with no failures.
+The tenth review found that a zero baseline in the call file could
+exclude a valid increment from another file. On `b6ebdbe3`, 28 of 150
+new comparisons failed. All passed after including the receipt dates
+that can see the call, including the last millisecond on either side of
+the window. The zero baseline has no billable row. The wider suite
+passed 3,596 with no failures.
+The eleventh review reproduced the same rejection with a nonzero
+checkpoint beside the call. On `c38e943c`, 24 of 128 comparisons failed.
+All 128 passed after selecting the affected dates for mixed turns across
+roots. Four earlier tests expected a refusal even after a reset. Direct
+and single-day reads confirmed independent IDs on either side, now
+checked against the wide result. Without the reset, the duplicate remains
+blocked. The wider suite passed 3,724 with no failures.
+The twelfth review found that an exporter could discard both candidates
+before another file supplied the intervening reset. Four of 16 cases
+failed on `410420f0`. All passed after moving that decision to the reader.
+Both file orders and both date orders preserve the direct-read IDs only
+with a reset between charges. Earlier, later and absent resets produced
+zero simulated writes. The wider suite passed 3,740 with no failures.
+The thirteenth review found a false rejection when a call 24.5 hours
+beyond the receipt date fell just outside the enclosing export. On
+`c51f5549`, 60 of 90 cases failed. Using the nearest private observation
+on either side to select visible days fixed all 90 without exporting
+its timestamp. The dispatch comparison passed 54 of 54. The wider suite
+passed 3,830 with no failures.
+The fourteenth review found that a response after a reset could take
+the anonymous interval of its earlier copy. On `cf0fe36f`, 90 of 108
+new cases failed. A timestamp-only correction still failed eight earlier
+direct and daily checks. Binding each reference to its own timestamp
+or private window fixed all 108 cases across six file orders, both
+reporting orders and prior ledger IDs. The original 54 comparisons
+passed. The wider suite passed 3,938 with no failures.
+The fifteenth review found that a daily reset interval could hide the
+earlier part of the same interval in a wider file. On `45e44508`, 30 of
+54 new cases failed. Combining overlapping spans for the same reset
+restored prior-day ledger checks even when the daily view clipped both
+ends. All 54 passed, as did 720 additional in-memory comparisons varying
+the prior call and reset times. The wider suite passed 3,992 with no
+failures.
+The sixteenth review found a private copy borrowing the timestamp of a
+visible copy in the same file when the export dates changed. Six of 108
+cases failed on `63d6fa98`. Removing the time check also broke reset
+alignment across files. Comparing private observations by ID and window
+instead fixed all 108 cases without exporting the private timestamp.
+Another 1,152 in-memory comparisons passed with the copies in separate
+journals under one root. The wider suite passed 4,100 with no failures.
+The seventeenth review found a second charge when two files ended on
+different days. Either the call or the reset could be private in only
+one file. On `6ed3a746`, 56 of 96 cases failed. Both sides now provide
+matching opaque blocks when the enclosing interval spans dates. All 96
+passed, including independent charges when the reset precedes the call.
+Another 48 in-memory comparisons with different start dates passed with
+the control call inside the lookup window. A control 26 hours before
+the day was refused by the distant-key guard. An 850-call compressed
+export narrowed successfully and a malformed block failed validation.
+The original 54 comparisons passed. The wider suite passed 4,197 with
+no failures.
+The eighteenth review found that two complete copies with different
+dates in one file blocked the first charge. All 36 fixed three-day
+cases failed on `4ebe93c3`. Checking the evidence for each timestamp
+separately preserves the whole-interval conflict while allowing the
+daily reader to check reset boundaries and ledger keys. All 144 fixed
+and moving interval cases passed. Fourteen controls rejected incomplete
+or conflicting observations and malformed scans. Another 72 in-memory
+cases passed with reversed copy order and six reset times. The original
+54 comparisons passed. The wider suite passed 4,247 with no failures.
+The nineteenth review found that a distant copy without a billable row
+lost its ledger check. A copy after a reset could also block a valid
+earlier charge. On `42dd6abe`, 16 of 52 cases failed. Retaining the
+time and reset assignment of each in-range observation fixed all 52.
+Another 100 in-memory cases passed with reversed event order and more
+boundary times. Invalid indices, duplicate references, out-of-range
+times and malformed blocks were rejected. All 54 original comparisons
+passed. The wider suite passed 4,299 with no failures.
+The twentieth review found that an already charged response beyond the
+ledger query dates could be charged again as a checkpoint before a reset.
+On `5eaf864e`, 28 of 96 cases failed. The reader now checks aliases of
+the same response across resets without combining their counters.
+All 96 passed, including one millisecond on either side of the ledger
+cutoff, both reporting orders, legacy step keys and independent responses.
+Another 288 in-memory comparisons varied the earlier copy's timestamp.
+The original 54 comparisons passed. The wider suite passed 4,395 with
+no failures.
+The twenty-first review found that a second file could claim a private
+call before an earlier reset. On `387d4067`, 30 of 96 cases failed.
+Comparing the closing times of matching intervals fixed all 96 across
+six file orders, including the reset instant and one millisecond on
+either side. Another 288 in-memory comparisons passed with different
+cutoffs and the call stored together with or separately from the later
+reset. The original 54 comparisons passed. The wider suite passed
+4,491 with no failures.
+The twenty-second review found a valid call rejected when one reset
+was visible and the other was after midnight. On `67a5d307`, 66 of 144
+cases failed, including cases where both resets were clipped. The reader
+now compares the resets that enclose each observation using receipt
+boundaries and opaque blocks. All 144 cases passed across six root orders,
+four read paths and matching or excessive usage. Another 960 in-memory
+checks varied the second reset and the call time. The original 54
+comparisons passed. The wider suite passed 4,635 with no failures.
+The twenty-third review found that a call from a separate wide file
+could escape the recovered checkpoint's limit. On `247db31c`, 12 of
+80 cases failed. The reader now checks the preceding call's time block
+against the recovery in the other file. All 80 passed across both file
+orders and five read paths, including the recovery instant and one
+millisecond on either side. Another 480 in-memory cases exercised zero
+and nonzero baselines at three different distances from midnight.
+All 54 original comparisons passed. The wider suite passed 4,715 with
+no failures.
+The twenty-fourth review found a visible row hiding an out-of-range
+copy of the same response in a separate file. On `f10109e8`, 12 of
+108 cases charged the same 10 tokens twice. The reader now checks the
+ledger query window for each observation, keeping the private copy
+separate from the row time. All 108 passed, covering both ledger
+boundaries to the millisecond, both reporting orders, separate files,
+reversed copies and historical keys. Another 576 in-memory checks varied
+the spacing of the copies. All 54 original comparisons passed. The
+wider suite passed 4,823 with no failures.
+The twenty-fifth review found a third root could assign a call to a
+reset interval without its checkpoint. On `a9c8b6a5`, 48 of 90 cases
+failed, including reverse-order direct and daily ledger checks. The
+reader now assigns both observations using the same boundaries.
+All 90 cases passed across six file orders. A further test covered
+old exports, hidden timestamps and invalid step windows. Another 900
+in-memory comparisons varied the checkpoint and reset times. Two
+1,900-step stress cases exceeded the transport limit during development.
+Reusing recovery blocks brought all six staggered-call cases below
+8,000,000 bytes. The 54 original comparisons passed. The wider suite
+passed 4,914 with no failures.
+
+Review 26 found that one file could bind a November 5 checkpoint to a
+November 6 call before another file supplied the intervening reset.
+On `904a172b`, 60 of 120 checks failed. Neighboring step IDs now travel
+with their historical keys until the reader aligns all reset intervals.
+All 120 passed across direct reads, daily exports, separate and combined
+wide exports, both date and file orders and a pre-existing ledger key.
+The original 54 passed. The wider suite passed 5,034 with three skips.
+An independent control changes the call from (8,2) to (9,2) after the
+reset. The first root rejects unequal totals before seeing the other
+root's reset. Direct reads also reproduce this on `c40449b9`. This is
+another case of the early rejection described below.
+
+Review 27 found that a combined export could omit November 4 after
+another root separated its checkpoint from a November 6 call. On
+`6f9252d0`, 12 of 72 checks lost that day at or beyond the 25-hour
+boundary. The exporter now selects the displaced increment's own date.
+All 72 passed, including both ledger orders and the historical key.
+Varying the checkpoint and reset times passed 576 more comparisons.
+The original 54 passed. The wider suite passed 5,106 with three skips.
+
+Review 28 repeated the November 4 checkpoint in the root with the reset.
+On `25c2353f`, the merged inventory hid the local displacement and 12 of
+180 comparisons rejected valid usage. Each root now records displaced
+dates before reconciliation. All 180 passed across direct reads, daily
+and wide exports, separate and combined files, and both ledger orders
+and historical keys. Varying the times passed another 1,440 comparisons.
+The original 54 passed. The wider suite passed 5,214 with three skips.
+
+Review 29 found a reset file containing only the first (1,1) checkpoint
+of a sequence ending at (9,3). On `06023df5`, 24 of 216 comparisons
+rejected a valid (8,2) call because the reader applied the first step's
+capacity to the whole sequence. The reader now preserves local interval
+amounts and checks the full set of distinct steps together. All 216
+passed across six file orders, including 120 cases that rejected excess
+input, output, reasoning or cache usage without a write. Varying the
+first step and the reset time passed 1,944 additional comparisons.
+The original 54 passed. The wider suite passed 5,430 with three skips.
+
+A separate invalid-export control still fails closed as on `c40449b9`.
+Remove the local call from the checkpoint file, leaving a bad (11,3)
+snapshot reporting 15, a zero recovery, then a valid (8,2) step on the
+next day. Put the matching call in another root before midnight. The
+invalid wide checkpoint export blocks narrowing even though a new daily
+export can use the recovered baseline. With these inputs 20 of 80
+controls still rejected valid usage, down from 26 mismatches on the
+baseline where six mixed imports also admitted excess usage.
+Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
+checks passed. Coverage includes 23/25-hour days, both ledger orders,
+historical step IDs, missing versus zero input, and two roots exported
+together or separately. A whole-interval export keeps its original rows.
+
+Three independent synthetic controls still reproduce on direct reads.
+For one thread, copy just the final checkpoint of (11,1) followed by
+(22,2) into another journal. The reader counts 48 tokens instead of 24.
+Separately, give one root a prior-day (11,1,0) step and today's independent
+(8,2,1) call in the same turn. Put the matching prior-day call in a second
+root. The first root rejects today's call before joining the second.
+Moving the prior-day call into the first root restores it. Finally, put a call at
+November 3, 23:30 PST and its matching step at November 5, 01:00 PST
+in separate roots. On `c40449b9`, reporting the step first and then
+reading the call directly counts 20 instead of 10. The step is exactly
+at the excluded end of the reverse 25-hour window. Two direct reads
+suffice to reproduce this. The protected wide reads now prevent the
+second charge. These direct-read cases need separate follow-up. No deployment, backfill or live verification.
+
 Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Native usage counters](acceptance-evidence.md#native-usage-counters).
 Node 24.16.0 with existing local dependencies, Bash or zsh.
 
