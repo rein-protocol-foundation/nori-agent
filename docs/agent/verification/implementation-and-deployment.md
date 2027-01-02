@@ -341,6 +341,17 @@ intervening advance or a third reset. All 66 dispatch checks passed.
 The wider suite passed 13,004 with the same three skips. Scaffold and
 whitespace checks passed. Native persistence remains for CI.
 
+Independent review blocked `faa58965`. With alternating resets and
+increments, tracing either candidate start could lead back to itself.
+Of 416 new checks, 208 initially allowed writes without a consistent
+history. The reader now checks all predecessor edges together before
+dropping a copy. All 416 passed, including confirmed histories worth
+120 or 132 tokens. An additional 1,454 in-memory checks of cycles with
+three to six totals and 416 same-directory controls with explicit zeros
+passed. All 66 dispatch checks passed. The wider suite passed 13,420
+with the same three skips. Scaffold and whitespace checks passed.
+Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

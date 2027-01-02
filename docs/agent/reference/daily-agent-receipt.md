@@ -182,6 +182,10 @@ the refresh unless a continuous journal establishes the starting point.
 For successive resets, compare each proposed start with the start of
 the entire observed chain. A later reset alone cannot settle an earlier
 choice between two possible copies.
+Before removing copies, check the reset links, increments and proposed
+matches together. If they form a cycle, exclude the disputed starts and
+the steps that depend on the cycle. Refuse the refresh even when each
+fragment on its own has valid counters.
 An unchanged closing snapshot identifies its last advance. It cannot
 prove that an earlier increment in another file came before the reset.
 Trace the observed steps after the reset before removing any copies.
@@ -288,6 +292,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 证明起点，否则拒绝刷新。
 连续重置时，要把每个推测的起点与整段实测历史的起点核对。后一次重置本身不能
 消除前一次重置中哪条是副本的歧义。
+删除副本前，一并核对重置关系、实际增量与拟合并的副本。若这些关联构成循环，
+排除有争议的起点和依赖该循环的步骤。即使单独看每份日志的计数都有效，也要拒绝刷新。
 重复末条只能指向上一次实际增量，不能证明另一文件中更早的增量发生在重置前。
 删除副本前，先沿重置后实际记录的步骤核对顺序。若两份历史各自证明的首笔不同，
 则排除两笔并拒绝刷新。

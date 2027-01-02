@@ -5539,15 +5539,18 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
-  for (const order of ['abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
+  for (const order of ['ab', 'ba', 'abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
     'cabd', 'cadb', 'cbad', 'cbda', 'cdab', 'cdba', 'dabc', 'dacb', 'dbac', 'dbca', 'dcab', 'dcba']) {
-    for (const proof of ['none', 'lower', 'higher', 'both']) {
-      test('a circular ACP history across consecutive resets needs a proven start, ' + [mode, order, proof], async t => {
+    for (const alternate of order.length === 2 ? [true] : [false, true]) for (const proof of ['none', 'lower', 'higher', 'both']) {
+      test('a circular ACP history needs a proven start, ' + [mode, order, alternate, proof], async t => {
         const [one, two, three, four] = [1, 2, 3, 4].map(n => cumulative(snapshot(11 * n, n, 0)));
-        const files = { a: [one, two], b: [two, four], c: [four, three], d: [three, one] };
+        const lower = alternate ? [three, two, four, one, three] : [two, four, three, one, two];
+        const higher = alternate ? [four, one, three, two, four] : [four, three, one, two, four];
+        const files = order.length === 2 ? { a: lower.slice(0, 3), b: lower.slice(2) }
+          : { a: lower.slice(0, 2), b: lower.slice(1, 3), c: lower.slice(2, 4), d: lower.slice(3) };
         const roots = [...order].map(key => checkpointFixture(t, files[key]));
-        if (proof === 'lower' || proof === 'both') roots.push(checkpointFixture(t, [two, four, three, one, two]));
-        if (proof === 'higher' || proof === 'both') roots.push(checkpointFixture(t, [four, three, one, two, four]));
+        if (proof === 'lower' || proof === 'both') roots.push(checkpointFixture(t, lower));
+        if (proof === 'higher' || proof === 'both') roots.push(checkpointFixture(t, higher));
         const service = nativeService();
         const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
         if (proof === 'none' || proof === 'both') {
@@ -5555,13 +5558,13 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
           assert.ok(service.requests.every(r => r.method !== 'POST'));
           const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
           assert.equal(receipt.coverage.complete, false);
-          assert.ok(receipt.rows.every(row => row.in !== 44));
+          assert.ok(receipt.rows.every(row => row.in !== 44 && (!alternate || row.in !== 33)));
           return;
         }
         assert.equal((await refresh()).refresh.accepted, 5);
         roots.reverse();
         assert.equal((await refresh()).refresh.skipped, 5);
-        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), proof === 'lower' ? 108 : 132);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), proof === 'higher' ? 132 : alternate ? 120 : 108);
       });
     }
   }

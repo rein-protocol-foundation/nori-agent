@@ -29,6 +29,10 @@ With two successive resets, all 24 orders of the four fragments
 require evidence of the start. A continuous history starting at (22,2)
 charges 108 tokens and one starting at (44,4) charges 132. A reverse
 retry skips five rows. Conflicting histories produce no POST.
+When advances alternate with resets, the fragments (33,3) → (22,2) →
+(44,4) and (44,4) → (11,1) → (33,3) can support 120 or 132 tokens.
+Both the two-file and four-file layouts require one consistent order.
+Neither missing nor contradictory evidence permits a write.
 After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
@@ -71,6 +75,9 @@ day, both reporting orders retain 60 tokens across the two dates.
 连续重置两次时，四个片段的 24 种排列都需要起点证据。连续日志从 (22,2) 开始时
 计入 108 个 token，从 (44,4) 开始时计入 132 个。反序重试跳过五笔。两份连续
 日志互相矛盾时零写入。
+重置和增量交替时，(33,3) → (22,2) → (44,4) 和 (44,4) → (11,1) → (33,3)
+可以对应 120 或 132 个 token。无论分成两份还是四份日志，只有一种明确顺序时
+才允许写入。证据缺失或互相矛盾时零写入。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。

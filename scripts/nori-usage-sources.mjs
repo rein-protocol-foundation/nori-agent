@@ -1614,6 +1614,46 @@ function protectResetStarts(ranges, related) {
   }
 }
 
+// Following a single predecessor cannot distinguish a cycle from a
+// missing start. Check all reset edges together with the proposed joins
+// before deleting a charge. Conflicting histories can also supply two
+// predecessors for a reset, only one of which closes the cycle.
+function checkResetCycles(ranges) {
+  const next = new Map(), incoming = new Map(), steps = new Map();
+  function link(from, to) {
+    if (!next.has(from)) next.set(from, []);
+    next.get(from).push(to);
+    incoming.set(to, (incoming.get(to) ?? 0) + 1);
+  }
+  for (const [step, , prior] of ranges.endpoints) {
+    const id = ledgerLink(step);
+    steps.set(id, step);
+    if (prior) link(ledgerLink(prior), id);
+  }
+  for (const [id, step] of steps) {
+    const origin = ranges.origins.get(step);
+    if (origin && !ranges.origins.has(origin) && steps.has(ledgerLink(origin))) link(id, ledgerLink(origin));
+  }
+  for (const [reset, prior] of ranges.ledgerResets) link(prior, reset);
+  // Remove all steps reachable in a valid order. What remains depends
+  // on a cycle, including charges that use a disputed baseline.
+  const pending = [...next.keys()].filter(id => !incoming.has(id));
+  for (const id of pending) {
+    for (const child of next.get(id) ?? []) {
+      const count = incoming.get(child) - 1;
+      if (count) incoming.set(child, count);
+      else {
+        incoming.delete(child);
+        pending.push(child);
+      }
+    }
+  }
+  for (const id of incoming.keys()) if (steps.has(id)) ranges.invalidSteps.add(steps.get(id));
+  for (const [first, reset] of ranges.resetPairs.values()) {
+    if (incoming.has(ledgerLink(reset))) ranges.invalidSteps.add(first);
+  }
+}
+
 // A journal can resume at an earlier journal's reset step. Resolve the
 // physical chain before an apparent suffix removes its initial endpoint.
 // Preserve the verified first step if the local start will be folded away.
@@ -1688,6 +1728,7 @@ function separateResetCopies(ranges) {
     const origin = ranges.origins.get(step), root = roots.get(prior);
     if (origin && ranges.origins.get(origin) !== origin && root && related.has(origin + root)) ranges.origins.delete(step);
   }
+  checkResetCycles(ranges);
   return related;
 }
 
