@@ -406,6 +406,19 @@ dispatch checks. The wider suite passed 14,698 with the same three
 skips. Scaffold and whitespace checks passed. Native persistence remains
 for CI.
 
+Independent review blocked `e6401041`. File order showed a reset one
+millisecond across midnight between equal (22,2) totals. All 96 initial
+cases refused the day containing both totals. Following physical reset
+links restored that day. Splitting the file at the reset then exposed 48
+cases where a copy displaced the initial charge, and placing the reset
+just beyond 25 hours exposed 24 more. Protect the initial charge before
+joining copies, using opaque links beyond the context window. The first
+wider run caught an overly permissive fallback when a protected file
+lacked an in-day reset pair. A visible reset still requires its pair.
+All 576 new cases, 504 additional ambiguous-order controls and 66 dispatch
+checks passed. The wider suite passed 15,274 with the same three skips.
+Scaffold and whitespace checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

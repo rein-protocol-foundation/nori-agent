@@ -4751,6 +4751,35 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     if (mode === 'combined') return journalReader(t, await readRoots(t, roots, false), true)(period);
     return readRoots(t, roots, mode !== 'direct', period);
   }
+  for (const zero of [false, true]) for (const before of [false, true]) for (const reverse of [false, true]) {
+    const window = 25 * 3600000;
+    for (const copy of ['none', 'first', 'last']) for (const split of [false, true]) for (const gap of [1, window, window + 1]) {
+      test('ACP overnight skew preserves a physical reset, ' + [mode, zero, before, reverse, copy, split, gap], async t => {
+        const previous = calendarDayBounds({ date: gap === 1 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(bounds.start) + ms).toISOString();
+        const end = cumulative(snapshot(22, 2, 0), at(before ? -gap : 0));
+        const reset = cumulative(snapshot(11, 1, 0), at(before ? 0 : -gap));
+        const events = [end, ...(zero ? [cumulative(snapshot(0, 0, 0), reset.timestamp)] : []), reset, end];
+        const roots = split ? [checkpointFixture(t, events.slice(0, -1)), checkpointFixture(t, [reset, end])]
+          : [checkpointFixture(t, events)];
+        if (copy !== 'none') roots.push(checkpointFixture(t, [end]));
+        if (copy === 'first') roots.reverse();
+        const service = nativeService(), days = [previous, bounds];
+        if (reverse) days.reverse();
+        for (const retry of [false, true]) {
+          for (const day of days) {
+            const config = await read(t, roots, day);
+            const result = await refreshNoriUsage({ config, bounds: day, now, fetchImpl: service.fetchImpl });
+            assert.equal(result.refresh[retry ? 'skipped' : 'accepted'], (day === previous) === before ? 2 : 1);
+          }
+          assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 48);
+          days.reverse();
+          roots.reverse();
+        }
+      });
+    }
+  }
+
   for (const reverse of [false, true]) for (const gap of [0, 1000]) {
     test('suffix copy preserves both equal increments, ' + [mode, reverse, gap], async t => {
       const first = cumulative(snapshot(11, 1, 0));

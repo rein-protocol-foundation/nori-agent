@@ -1296,12 +1296,14 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const dimensions = hash(JSON.stringify([map[item.provider] ?? item.provider, item.model || 'Unknown model']));
             rememberOrigin(ranges, step, sameInstant ? null : origin, dimensions);
             if (selected && repeated && origin && !sameInstant) item.repeatOrigin = origin;
+            // File order survives a clock crossing midnight and back.
+            // Only pair checkpoints retained in this evidence window.
+            if (item.beforeReset && item.beforeReset !== step && ranges.dimensions.has(item.beforeReset)) {
+              ranges.resetPairs.set(item.beforeReset + step, [item.beforeReset, step]);
+            }
             if (selected) {
               ranges.totals.set(step, endpointTag(item.threadId, item.total.input_tokens, item.total.output_tokens));
               ranges.endpointTimes.set(step, ms);
-              if (item.beforeReset && item.beforeReset !== step && ranges.totals.has(item.beforeReset)) {
-                ranges.resetPairs.set(item.beforeReset + step, [item.beforeReset, step]);
-              }
               if (origin === step && item.resetAt >= bounds.start && item.resetAt < bounds.end) {
                 // A hidden reset has no public clock. The start of the
                 // receipt interval is not evidence of a reset.
@@ -1589,7 +1591,7 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 // through later advances and repeats, without using tentative aliases.
 function protectResetStarts(ranges, related) {
   const next = new Map(), reached = new Map(), pending = [], stamps = new Map();
-  for (const [step, key, prior] of ranges.endpoints) {
+  for (const [step, key, prior] of [...ranges.endpoints, ...ranges.contextSteps]) {
     if (ranges.origins.get(step) === step && ranges.totals.has(step) && ranges.endpointTimes.has(step)) {
       // Copies can disagree about the local cutoff. The physical
       // transition was keyed by the underlying turn, before partitioning.
@@ -1715,12 +1717,22 @@ function checkCheckpointCycles(ranges) {
 // Preserve the verified first step if the local start will be folded away.
 function separateResetCopies(ranges) {
   const pairs = ranges.resetPairs, related = new Set(pairs.keys());
+  if (!pairs.size && !ranges.ledgerResets.length) return related;
+  if (pairs.size) protectResetStarts(ranges, related);
+  const { roots } = endpointSequences(ranges);
+  // The reset itself can lie outside the 25-hour context. Its opaque
+  // links can still prove that an apparent copy was the actual first
+  // charge. Check before joining, while both endpoints still exist.
+  const physical = ledgerResetOrigins(ranges);
+  for (const [step, origin] of ranges.origins) {
+    if (!roots.has(step) && !ranges.origins.has(origin) && physical.get(ledgerLink(step)) === ledgerLink(origin)) {
+      ranges.origins.delete(step);
+    }
+  }
   if (!pairs.size) return related;
-  protectResetStarts(ranges, related);
   // The first snapshot of a reset journal may itself be a copy of
   // another journal's increment. Follow that incoming edge before
   // deciding whether the old initial endpoint was a suffix.
-  const { roots } = endpointSequences(ranges);
   const initial = new Map(), copies = new Map(), repeats = new Set(), afterReset = new Set();
   for (const [step, , prior, input, output] of ranges.endpoints) {
     if (!prior && !ranges.origins.has(step)) initial.set(ledgerLink(step), step);
@@ -1737,7 +1749,6 @@ function separateResetCopies(ranges) {
   const recorded = [...pairs.values()];
   const confirmed = new Set(related), alternatives = new Set();
   const unchanged = new Map([...repeats].map(key => [key, copies.get(key)]));
-  const physical = ledgerResetOrigins(ranges);
   function trace(aliases, advances = aliases) {
     const origins = aliases ? ledgerResetOrigins(ranges, aliases, advances) : physical;
     for (const [local, step] of recorded) {
@@ -1906,7 +1917,7 @@ function endpointTag(thread, input, output) {
 // Rotation may leave a prefix plus a later unchanged total, without the
 // intervening zero increment that proves a copy. A cumulative counter is
 // thread-wide. Changing turns alone cannot establish a new baseline.
-function checkDetachedEndpoints(ranges, { roots, boundaries, sharedResets }, reject, related) {
+function checkDetachedEndpoints(ranges, { roots, boundaries, sharedResets, resetOrigins }, reject, related) {
   const initial = new Map(), ambiguous = new Set(), separated = new Set();
   for (const [step, , prior, input, output] of ranges.endpoints) {
     const tag = ranges.totals.get(step);
@@ -1921,7 +1932,10 @@ function checkDetachedEndpoints(ranges, { roots, boundaries, sharedResets }, rej
     // Without that link the earlier observation must strictly precede
     // the verified boundary, just as it must on a separate refresh.
     const root = roots.get(step);
-    if (root && related.has(first + root)) separated.add(step);
+    // A skewed reset can fall on the other receipt day while both
+    // equal totals remain here. Follow the same unambiguous physical
+    // links as a ledger retry without selecting the adjacent step.
+    if (root ? related.has(first + root) : resetOrigins.get(ledgerLink(step)) === ledgerLink(first)) separated.add(step);
     else if (!sharedResets.has('nori-usage:' + step) &&
         !(ranges.endpointTimes.get(first) < boundaries.get(step))) ambiguous.add(tag);
   }
@@ -2128,7 +2142,7 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
     initial.set(tag, initial.has(tag) ? null : ledgerLink(id.slice('nori-usage:'.length)));
   }
   return { tags, implicit, lookup, calls: mixed, clocks, resets, sharedResets, separated, wire,
-    initial, resetOrigins: ledgerResetOrigins(ranges) };
+    initial, resetOrigins: sequences.resetOrigins };
 }
 
 // Matching turns may be split between isolated roots. Link opposite
@@ -4611,6 +4625,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   for (const [turn, , id] of turnKeys) if (ranges.uncertainResets.has(turn)) reject(id);
   checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval);
   const sequences = endpointSequences(active.ranges);
+  sequences.resetOrigins = ledgerResetOrigins(ranges);
   sequences.separated = checkDetachedEndpoints(active.ranges, sequences, reject, related);
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
