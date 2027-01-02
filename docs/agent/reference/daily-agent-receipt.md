@@ -234,6 +234,9 @@ against its checkpoint sequence. Each new charge carries that sequence's
 terminal tag, even when the first two calls already have ledger entries.
 Only the historical-key ambiguity check uses a two-call sample. Prefer a
 confirmed successor to its predecessor when timestamps disagree.
+Record journal order before filtering copied checkpoints. If a copy
+precedes a reset, trace the copy through any repeated snapshots to the
+original increment. Preserve that ordering without adding the copied total.
 
 A matching tag alone cannot establish ownership or pricing. If a longer
 log disappears, an apparent first step at the same cumulative counts
@@ -289,6 +292,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 混合日志追加调用后，按已核对的完整调用集合，为每笔新账保留相应序列的终值标签。
 即使前两笔已经入账，也要检查后续调用。只在判断旧键是否有歧义时取两个候选。
 时间戳与已确认的先后关系不一致时，以累计序列为准。
+过滤累计副本前先记录文件内的顺序。若副本之后发生重置，沿重复快照追溯到原始增量，
+保留该增量与重置的先后关系，不再计入副本的累计值。
 
 重试沿用账本原键。标签仅可阻止重计，不能认领金额。重复快照的时间戳可能早于
 首次入账的增量。新读到的完整日志可证明首步发生在重置前，但须核对已入账标识、

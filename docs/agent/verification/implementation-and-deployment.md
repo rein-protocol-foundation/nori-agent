@@ -205,6 +205,16 @@ models or reasoning before POST. A separate in-memory run also passed
 96 controls with any optional tail in another root. All 66 dispatch
 checks passed. The wider suite passed 9,166 with the same three skips.
 
+Independent review blocked `ad8fc05e`. Filtering a shared ordinary
+checkpoint lost the order of a later reset. After rotation 144 of 288
+checks charged the remaining tail again. Recording order first fixed
+those cases. A third file containing a repeat exposed 16 failures in
+96 additional controls. Trace the copied observation back to the
+advancing step across files. All 384 controls now keep 36 or 29 tokens,
+refuse a rotated tail before POST and skip all three charges on retry.
+All 66 dispatch checks passed. The wider suite passed 9,550 with the
+same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

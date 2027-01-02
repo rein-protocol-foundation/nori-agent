@@ -24,6 +24,8 @@ For two files sharing (11,1) in (22,2) → (11,1) → (4,1) → (22,2),
 all four charges survive even at one timestamp. A retry skips all four.
 With per-call records in the same directory, one reset retains 48 tokens
 and two retain 60. A rotated tail alone cannot add another charge.
+When a file resumes at the ordinary (22,2) checkpoint and resets to
+(11,1) or (4,1), rotation keeps the ledger at 36 or 29 tokens respectively.
 [Verification and remaining work](implementation-and-deployment.md).
 
 同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。
@@ -37,6 +39,7 @@ and two retain 60. A rotated tail alone cannot add another charge.
 两份文件在 (22,2) → (11,1) → (4,1) → (22,2) 中共享 (11,1) 时，即便时间相同，
 也保留四笔共 60 个 token，重试跳过全部四笔。
 同目录有逐调用记录时，一次重置保留 48 个 token，两次保留 60 个。轮换后仅剩末条也不能再次入账。
+从普通累计 (22,2) 续写后重置到 (11,1) 或 (4,1)，轮换后账本分别保持 36 或 29 个 token。
 工单保持开放。[验证与待办](implementation-and-deployment-zh.md)。
 
 ## Narrowing a protected ACP export

@@ -1443,10 +1443,27 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         if (!group.calls.length || !group.checkpoints.length) continue;
         // Reconcile per-call totals against each physical increment once.
         // The endpoint join below still checks all optional evidence.
-        const suffixes = new Set();
+        const suffixes = new Map(), lastByJournal = new Map(), advanced = new Set();
         for (const step of group.checkpoints) {
           const id = hash(checkpointIdentity(step)), origin = ranges.origins.get(id);
-          if (origin && origin !== id && !ranges.origins.has(origin)) suffixes.add(origin);
+          const advances = step.usage && (step.usage.input_tokens || step.usage.output_tokens);
+          if (origin && origin !== id && !ranges.origins.has(origin)) {
+            suffixes.set(origin, advances ? id : step.predecessor);
+          }
+          // A journal starting at a copied total can establish what
+          // followed it, even when a reset broke the numeric chain.
+          const ms = Date.parse(step.t);
+          if (!advances || ms < bounds.start || ms >= bounds.end) continue;
+          const last = lastByJournal.get(step.journalIndex);
+          if (last && last !== id) advanced.add(last);
+          lastByJournal.set(step.journalIndex, id);
+        }
+        // A repeat can itself follow a copied total in a third file.
+        // Set iteration visits newly added predecessors once, carrying
+        // the order back to the advancing step without copying counts.
+        for (const copy of advanced) {
+          const actual = suffixes.get(copy);
+          if (actual) advanced.add(actual);
         }
         if (suffixes.size) group.checkpoints = group.checkpoints.filter(item => !suffixes.has(hash(checkpointIdentity(item))));
         // With no selected checkpoint, a neighboring call can account
@@ -1467,18 +1484,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // refresh if the old step exists, without a quadratic cross product.
         const candidates = [...ids].slice(0, 2);
         const seen = new Set(), contexts = new Set();
-        const lastByJournal = new Map(), advanced = new Set();
         for (const item of group.checkpoints) {
           if (!candidates.length || !item.usage || !Object.values(item.usage).some(Boolean)) continue;
-          // Reset the numerical baseline on a decrease, but preserve
-          // physical succession within each journal. A copied prefix or
-          // suffix in a different file supplies no ordering evidence.
           const ms = Date.parse(item.t);
-          if (ms >= bounds.start && ms < bounds.end) {
-            const last = lastByJournal.get(item.journalIndex);
-            if (last && last !== item.checkpoint) advanced.add(last);
-            lastByJournal.set(item.journalIndex, item.checkpoint);
-          }
           const context = JSON.stringify([item.checkpoint, item.contextTurn]);
           if (contexts.has(context)) continue;
           contexts.add(context);
@@ -1516,8 +1524,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ids.size && seen.size) {
           const followed = [];
           const steps = [...seen].map((checkpoint, i) => {
-            if (advanced.has(checkpoint)) followed.push(i);
-            return hash(checkpointIdentity({ threadId: group.calls[0].threadId, checkpoint }));
+            const id = hash(checkpointIdentity({ threadId: group.calls[0].threadId, checkpoint }));
+            if (advanced.has(id)) followed.push(i);
+            return id;
           });
           ranges.allocations.push([steps, [...ids], followed]);
         }

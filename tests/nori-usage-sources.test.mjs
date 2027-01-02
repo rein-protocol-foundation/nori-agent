@@ -5509,6 +5509,35 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const skew of [-1, 0, 1]) for (const input of [11, 4]) for (const reverse of [false, true]) {
+    for (const copy of [false, true]) for (const layout of ['shared', 'repeat', 'append', 'bridge']) {
+      test('a copied ordinary step still precedes a mixed reset on rotation, ' + [mode, skew, input, reverse, copy, layout], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0), reset = snapshot(input, 1, 0);
+        const earlier = cumulative(total, at(1500)), shared = cumulative(total, at(2000));
+        const repeated = layout === 'repeat' || layout === 'bridge';
+        const last = cumulative(reset, at((repeated ? 1500 : 2000) + skew));
+        const a = [record('one', usage), cumulative(usage), { ...record('two', usage), timestamp: at(1000) },
+          ...(repeated ? [earlier] : []), ...(layout === 'bridge' ? [] : [shared])];
+        const b = [shared, { ...record('three', reset), timestamp: at(2001) }, last];
+        const service = nativeService();
+        const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+        if (layout === 'append') assert.equal((await refresh(checkpointFixture(t, a))).refresh.accepted, 2);
+        const root = checkpointFixture(t, reverse ? b : a);
+        codexJournal(root.codexRoots[0].root, 'second.jsonl', { events: reverse ? a : b });
+        if (layout === 'bridge') codexJournal(root.codexRoots[0].root, 'middle.jsonl', { events: [earlier, shared] });
+        if (copy) codexJournal(root.codexRoots[0].root, 'tail.jsonl', { events: [last] });
+        assert.equal((await refresh(root)).refresh.accepted, layout === 'append' ? 1 : 3);
+        assert.equal((await refresh(root)).refresh.skipped, 3);
+        service.requests.length = 0;
+        await assert.rejects(refresh(checkpointFixture(t, [last])), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh(root)).refresh.skipped, 3);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 25 + input);
+      });
+    }
+  }
+
   for (const reverse of [false, true]) for (const change of ['missing', 'extra', 'model', 'reasoning']) {
     test('mixed journals still reject disputed usage across a shared reset, ' + [mode, reverse, change], async t => {
       const total = snapshot(22, 2, 0), shared = snapshot(11, 1, 0);
