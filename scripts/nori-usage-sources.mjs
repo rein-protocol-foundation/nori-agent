@@ -2662,7 +2662,8 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTi
   for (const view of [outer, ...receiptDays]) for (const row of view.rows) {
     const ms = Date.parse(row.t);
     if (!isUsageKey(row.rid) || !Number.isFinite(ms)) throw Error();
-    times.set(row.rid, ms);
+    if (!times.has(row.rid)) times.set(row.rid, new Set());
+    times.get(row.rid).add(ms);
   }
   // Neighbors outside the export have no timestamp or row. Compare
   // identity inventories instead of treating missing times as absent usage.
@@ -2703,13 +2704,24 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTi
       continue;
     }
     if (dated.has(id) && dated.get(id) !== packed) continue;
-    const ms = times.get(id);
+    // With several dated copies the RID does not identify a time.
+    // Let each private observation match its own reset blocks instead.
+    const observations = times.get(id);
+    if (observations?.size !== 1) continue;
+    const [ms] = observations;
     if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000 &&
         (ms < bounds.start || ms >= bounds.end)) windowTimes.set(window, ms);
   }
+  const checked = new Set();
   function retain(turn, kind, id) {
     const window = kind === 'call' && takeWindow(turn, kind, id);
-    const ms = window ? undefined : times.get(id);
+    if (window || !times.has(id)) return guard(turn, kind, id, window);
+    const key = turn + kind + id;
+    if (checked.has(key)) return;
+    checked.add(key);
+    for (const ms of times.get(id)) guard(turn, kind, id, null, ms);
+  }
+  function guard(turn, kind, id, window, ms) {
     if (ms == null) {
       if (!selected || retained.has(window ? id + window[2] : id)) return;
     } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
@@ -3393,10 +3405,19 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     }
     const identity = previous ?? { row, entry, evidence: operation ? null : {} };
     if (!operation) {
+      // A wide export must still reject distinct timestamps for one
+      // response. Before doing so, check whether each LA day has its own
+      // complete observation, without borrowing counters from another day.
+      const differentTime = previous && entry.type !== 'cmo-direct' && previous.row.t !== row.t;
+      if (projection?.copies && (differentTime || projection.copies.has(row.rid))) {
+        if (!projection.copies.has(row.rid)) {
+          projection.copies.set(row.rid, new Map([[previous.row.t, { ...identity.evidence }]]));
+        }
+        const copies = projection.copies.get(row.rid);
+        if (!copies.has(row.t)) copies.set(row.t, {});
+        observeNative(copies.get(row.t), row, raw);
+      } else if (differentTime) identity.evidence.conflict = true;
       observeNative(identity.evidence, row, raw);
-      // Only the CMO host can supply a distinct dispatch timestamp for a
-      // response already recorded at completion by the local ACP exporter.
-      if (previous && entry.type !== 'cmo-direct' && previous.row.t !== row.t) identity.evidence.conflict = true;
     }
     if (previous) { entry.duplicates++; return false; }
     identities.set(row.rid, identity);
@@ -3414,8 +3435,17 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   // A day may resolve a cross-date ownership conflict differently, but
   // it must never rescue a failed scan or a missing primary counter.
   if (projection?.stepTimes) {
-    projection.blocked = sources.some(entry => entry.status !== 'complete') || unmetered.size > 0 ||
+    projection.blocked = sources.some(entry => entry.status !== 'complete' || entry.invalid) || unmetered.size > 0 ||
       [...identities.values()].some(({ evidence }) => !evidence || resolveNative(evidence, {}));
+    for (const [id, copies] of projection.copies) {
+      const dates = new Set();
+      for (const [time, evidence] of copies) {
+        const date = receiptDate.format(Date.parse(time));
+        if (dates.has(date) || resolveNative(evidence, {})) projection.blocked = true;
+        dates.add(date);
+      }
+      identities.get(id).evidence.conflict = true;
+    }
   }
   // A wider export may have attached the old step keys to a call that
   // is outside this receipt locally but selected by another source.
@@ -3658,7 +3688,7 @@ function receiptWindow(date) {
 
 // Select candidates without deciding whether distant identities conflict.
 // Only the importer sees the reset evidence from all protected files.
-function receiptSelections({ stepTimes, mixedCalls, interval, before, after }, endpoints, turnKeys, identities) {
+function receiptSelections({ stepTimes, mixedCalls, copies, interval, before, after }, endpoints, turnKeys, identities) {
   const steps = new Map(), days = new Map();
   function selection(date) {
     if (days.has(date)) return;
@@ -3674,6 +3704,7 @@ function receiptSelections({ stepTimes, mixedCalls, interval, before, after }, e
       selection(new Date(d).toISOString().slice(0, 10));
     }
   }
+  for (const observations of copies.values()) for (const time of observations.keys()) selectVisibleDays(Date.parse(time));
   if (before != null) selectVisibleDays(before);
   if (after != null) selectVisibleDays(after);
   for (const [step, turn] of endpoints) {
@@ -3698,7 +3729,7 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   const interval = validateBounds(bounds);
   const wide = config.codexRoots?.length && !config.profiles?.length && !config.imports?.length && !config.cmoUsage &&
     receiptDate.format(interval.start) !== receiptDate.format(interval.end - 1);
-  const projection = wide ? { scans: new Map(), stepTimes: new Map(), mixedCalls: new Set(), datedCalls: new Map(), interval } : null;
+  const projection = wide ? { scans: new Map(), copies: new Map(), stepTimes: new Map(), mixedCalls: new Set(), datedCalls: new Map(), interval } : null;
   async function select(bounds, context) {
     const exportMetadata = {};
     const result = await collectSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false }, context);

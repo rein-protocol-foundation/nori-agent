@@ -233,6 +233,12 @@ date. A zero baseline contributes no charge or ledger key.
 The scan also selects days that can see a call or checkpoint just outside
 the export. The closest observation on either side determines which days
 are in reach. Its timestamp stays private.
+One response can have complete copies on separate Los Angeles dates.
+Different timestamps still conflict when reading the entire interval.
+For daily selection, each date must have one consistent timestamp and
+independently complete input and output. All copies must agree on the
+model and any shared counts. When several times belong to one response,
+match each private window against reset boundaries independently.
 All selections use one scan. A failed scan or a missing primary counter
 prevents this fallback. At most 32 affected days can be projected per
 export. A daily selection keeps candidate rows until the reader compares

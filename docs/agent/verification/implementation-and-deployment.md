@@ -107,7 +107,17 @@ the control call inside the lookup window. A control 26 hours before
 the day was refused by the distant-key guard. An 850-call compressed
 export narrowed successfully and a malformed block failed validation.
 The original 54 comparisons passed. The wider suite passed 4,197 with
-no failures. Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
+no failures.
+The eighteenth review found that two complete copies with different
+dates in one file blocked the first charge. All 36 fixed three-day
+cases failed on `4ebe93c3`. Checking the evidence for each timestamp
+separately preserves the whole-interval conflict while allowing the
+daily reader to check reset boundaries and ledger keys. All 144 fixed
+and moving interval cases passed. Fourteen controls rejected incomplete
+or conflicting observations and malformed scans. Another 72 in-memory
+cases passed with reversed copy order and six reset times. The original
+54 comparisons passed. The wider suite passed 4,247 with no failures.
+Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
 together or separately. A whole-interval export keeps its original rows.

@@ -4175,7 +4175,7 @@ for (const reset of [12, 24, 25]) for (const reverse of [false, true]) {
 }
 
 for (const mirror of [false, true]) for (const reverse of [false, true]) for (const reset of [0, 22, 22.99]) {
-  for (const order of ['call', 'step', 'legacy']) for (const mode of ['direct', 'daily', 'wide']) {
+  for (const order of ['call', 'step', 'legacy']) for (const mode of ['direct', 'daily', 'wide', 'fixed']) {
     const label = mode + ', mirror=' + mirror + ', reverse=' + reverse + ', reset=' + reset + ', ' + order;
     test('moving wide interval keeps each private response copy on its own side of a reset, ' + label, async t => {
       const first = calendarDayBounds({ date: '2026-11-04' });
@@ -4190,8 +4190,14 @@ for (const mirror of [false, true]) for (const reverse of [false, true]) for (co
       const b = checkpointFixture(t, mirror ? [...calls].reverse() : calls);
       const { fetchImpl, requests, reported } = nativeService();
       const refresh = async day => {
-        const period = (day === bounds) !== mirror ? { start: first.start, end: bounds.end } : { start: bounds.start, end: next.end };
-        const config = await readRoots(t, reverse ? [b, a] : [a, b], mode !== 'direct', mode === 'wide' ? period : day);
+        const period = mode === 'fixed' ? { start: first.start, end: next.end }
+          : (day === bounds) !== mirror ? { start: first.start, end: bounds.end } : { start: bounds.start, end: next.end };
+        const config = await readRoots(t, reverse ? [b, a] : [a, b], mode !== 'direct', mode === 'wide' || mode === 'fixed' ? period : day);
+        if (mode === 'fixed') {
+          const outer = JSON.parse(readFileSync(config.imports[reverse ? 0 : 1].path, 'utf8'));
+          assert.equal(outer.coverage.complete, false);
+          assert.deepEqual(outer.rows, []);
+        }
         if (mode === 'wide') for (const file of config.imports) {
           assert.ok(!readFileSync(file.path, 'utf8').includes(calls[day === bounds ? 1 : 0].timestamp));
         }
@@ -4262,3 +4268,27 @@ test('compressed wide call windows survive narrowing and reject invalid blocks',
   writeFileSync(file, JSON.stringify(data));
   assert.equal((await read(small)).coverage.complete, false);
 });
+
+for (const variant of ['same day', 'counts', 'model', 'total', 'missing', 'complement', 'scan']) {
+  for (const reverse of [false, true]) {
+    test('cross-day response timestamps cannot excuse invalid evidence, ' + variant + ', reverse=' + reverse, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const span = { start: first.start, end: bounds.end };
+      const a = record('copy', snapshot(8, 2, 0));
+      const b = { ...record('copy', snapshot(8, 2, 0)), timestamp: first.start };
+      if (variant === 'same day') b.timestamp = bounds.start;
+      if (variant === 'counts') b.payload.usage.input_tokens = 9;
+      if (variant === 'model') b.payload.model = 'different-model';
+      if (variant === 'total') b.payload.usage.total_tokens = 11;
+      if (variant === 'missing' || variant === 'complement') delete b.payload.usage.output_tokens;
+      if (variant === 'complement') delete a.payload.usage.input_tokens;
+      const root = checkpointFixture(t, reverse ? [b, a] : [a, b]);
+      if (variant === 'scan') writeFileSync(join(root.codexRoots[0].root, 'sessions/2026/11/05/bad.jsonl'), '{\n');
+      const config = await readRoots(t, [root], true, span);
+      const data = JSON.parse(readFileSync(config.imports[0].path, 'utf8'));
+      assert.equal(data.coverage.complete, false);
+      assert.equal(data.receiptDays, undefined);
+      await checkNative(config);
+    });
+  }
+}
