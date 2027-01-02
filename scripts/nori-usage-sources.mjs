@@ -216,15 +216,17 @@ function unpackLedgerId(id) {
   return { id: key, tag };
 }
 // Per-call IDs must stay identical with or without checkpoint evidence.
-// Qualify only the native mixed source, never the receipt's agent label.
-function mixedEndpoint(agent, timestamp) {
+// The native agent label can carry a checkpoint clock offset on mixed
+// charges and a confirmed reset boundary on either type of charge.
+function agentEndpoint(agent, timestamp) {
   if (typeof agent !== 'string') return;
-  const match = /:acp-end-([0-9a-f]{24})(?:\.(-?\d{1,16}))?$/.exec(agent);
+  const match = /:acp-end-([0-9a-f]{24})(?:\.(-?\d{1,16}))?(\.r)?$/.exec(agent);
   if (!match) return;
-  // An older tag without the checkpoint clock cannot prove that its
-  // charge came later. Never use the response clock for this decision.
+  // Only a confirmed reset can separate a same-count earlier observation
+  // from this charge. An unchanged repeat may arrive after the write
+  // with a timestamp earlier than the physical step.
   const at = Date.parse(timestamp) + Number(match[2]);
-  return { tag: match[1], at: Number.isSafeInteger(at) ? at : -Infinity };
+  return { tag: match[1], boundary: match[3] && Number.isSafeInteger(at) ? at : -Infinity };
 }
 async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set(), guards) {
   if (!rows.length) return { matched: 0, pending: 0 };
@@ -238,15 +240,19 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
   const charged = new Map();
   const checkpointKeys = { has: (wire, agent) => {
     const { id, tag } = unpackLedgerId(wire);
-    return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag ?? mixedEndpoint(agent)?.tag) ||
+    return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag ?? agentEndpoint(agent)?.tag) ||
       (owned.has(id) && (tag || guards?.tags.has(id)));
   } };
   for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported', checkpointKeys })) {
     const wire = actual.rid;
     const { id, tag } = unpackLedgerId(wire);
     actual.rid = id;
-    const endpoint = tag ? { tag, at: Date.parse(actual.t) } : mixedEndpoint(actual.agent, actual.t);
-    if (endpoint) charged.set(endpoint.tag, Math.min(charged.get(endpoint.tag) ?? Infinity, endpoint.at));
+    const marker = agentEndpoint(actual.agent, actual.t);
+    const key = tag ?? marker?.tag;
+    if (key) {
+      const boundary = marker?.tag === key ? marker.boundary : -Infinity;
+      charged.set(key, Math.min(charged.get(key) ?? Infinity, boundary));
+    }
     if (blocked.has(legacyTag(actual.rid))) throw new Error('Conflicting native reported usage identity');
     let row = owned.get(actual.rid);
     // Before stable transition IDs, the append-only ledger hashed optional
@@ -276,11 +282,15 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     if (seen.has(row)) continue;
     const tag = guards.tags.get(row.rid);
     if (!tag) continue;
-    if (guards.calls.has(row.rid)) {
-      const at = guards.calls.get(row.rid);
-      const marker = ':acp-end-' + tag + (at == null ? '' : '.' + (at - Date.parse(row.t)));
-      guards.wire.set(row.rid, { agent: boundedName(row.agent + marker) });
-    } else guards.wire.set(row.rid, { rid: ledgerId(row.rid, tag) });
+    const mixed = guards.calls.has(row.rid);
+    const reset = guards.resets.has(row.rid);
+    const wire = mixed ? {} : { rid: ledgerId(row.rid, tag) };
+    if (mixed || reset) {
+      const at = guards.clocks.get(row.rid);
+      const offset = at == null ? '' : '.' + (at - Date.parse(row.t));
+      wire.agent = boundedName(row.agent + ':acp-end-' + tag + offset + (reset ? '.r' : ''));
+    }
+    guards.wire.set(row.rid, wire);
     if (guards.implicit.has(row.rid) && charged.get(tag) <= Date.parse(row.t)) {
       throw new Error('Conflicting native reported usage identity');
     }
@@ -1193,7 +1203,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const dimensions = hash(JSON.stringify([map[item.provider] ?? item.provider, item.model || 'Unknown model']));
             rememberOrigin(ranges, step, sameInstant ? null : origin, dimensions);
             if (selected && repeated && origin && !sameInstant) item.repeatOrigin = origin;
-            if (selected && !repeated) {
+            if (selected) {
               ranges.totals.set(step, endpointTag(item.threadId, item.total.input_tokens, item.total.output_tokens));
               ranges.endpointTimes.set(step, ms);
             }
@@ -1526,7 +1536,7 @@ function checkDetachedEndpoints(ranges, reject) {
 // Keep the actual transition as the owner. Its implicit-zero alias can
 // later turn out to be a separate, confirmed reset in another journal.
 function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire) {
-  const tags = new Map(), implicit = new Set(), lookup = new Set(), calls = new Map();
+  const tags = new Map(), implicit = new Set(), lookup = new Set();
   const targets = id => identities.has(id) ? [owners.get(id) ?? id] : priorKeys.get(id) ?? [];
   for (const [id, alias] of billing) {
     for (const target of targets(id)) rememberCheckpoint(priorKeys, alias, target);
@@ -1537,8 +1547,40 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
   for (const [step, turn, , input, output] of ranges.endpoints) {
     if ((input || output) && ranges.totals.has(step)) selected.set(step, turn);
   }
-  for (const [step, turn, prior] of ranges.endpoints) {
-    if (selected.has(step) && selected.get(prior) === turn) continued.add(prior);
+  // A zero delta points to the last advancing step, even across turns.
+  // Preserve its earliest observed clock without changing either ID or
+  // the physical order used to choose the terminal checkpoint.
+  const observed = new Map(ranges.endpointTimes), parents = new Map();
+  for (const [step, turn, prior, input, output] of ranges.endpoints) {
+    if (selected.has(step)) {
+      if (selected.get(prior) === turn) continued.add(prior);
+      parents.set(step, parents.has(step) && parents.get(step) !== prior ? null : prior);
+    }
+    if (input || output || !selected.has(prior) || ranges.totals.get(step) !== ranges.totals.get(prior)) continue;
+    const at = ranges.endpointTimes.get(step);
+    if (at < observed.get(prior)) observed.set(prior, at);
+  }
+  // A reset separates the whole sequence, including later increments.
+  // Follow only unambiguous predecessors and memoize each walk. A gap
+  // or a cycle cannot establish an independent charge.
+  const boundaries = new Map();
+  for (const id of selected.keys()) {
+    const path = [];
+    let step = id;
+    while (selected.has(step) && !boundaries.has(step)) {
+      if (ranges.origins.get(step) === step) {
+        boundaries.set(step, observed.get(step));
+        break;
+      }
+      boundaries.set(step, undefined);
+      path.push(step);
+      step = parents.get(step);
+    }
+    let boundary = boundaries.get(step);
+    for (const key of path.reverse()) {
+      if (boundary != null) boundary = Math.min(boundary, observed.get(key) ?? boundary);
+      boundaries.set(key, boundary);
+    }
   }
   const mixed = new Map(), repeats = new Map();
   function latest(previous, step) {
@@ -1587,11 +1629,17 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
       if (!tags.has(target)) mixed.set(target, latest(mixed.get(target), last));
     }
   }
+  const resets = new Set(), clocks = new Map();
   for (const [target, step] of mixed) {
-    calls.set(target, ranges.endpointTimes.get(step));
     tags.set(target, ranges.totals.get(step));
   }
-  return { tags, implicit, lookup, calls, wire };
+  for (const id of tags.keys()) {
+    const step = mixed.get(id) ?? id.slice('nori-usage:'.length);
+    const boundary = boundaries.get(step);
+    if (boundary != null) resets.add(id);
+    if (mixed.has(id) || resets.has(id)) clocks.set(id, boundary ?? observed.get(step));
+  }
+  return { tags, implicit, lookup, calls: mixed, clocks, resets, wire };
 }
 
 // Matching turns may be split between isolated roots. Link opposite

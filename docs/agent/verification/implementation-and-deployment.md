@@ -69,6 +69,18 @@ prefer physical succession over timestamps. The two-candidate limit still
 bounds ambiguity checks on old keys. All 120 and the 66 dispatch checks
 passed. The wider suite passed 6,126 with the same three skips.
 
+Independent review blocked `87e2565d` when a repeated snapshot preceded
+its physical increment by 1 ms on the clock. Initially 64 of 128 rotation
+cases failed. Keeping the earliest visible observation still missed all
+16 late repeats. Requiring reset evidence only on the first increment
+then rejected 16 legitimate earlier totals. Keep the earliest observed
+clock along an unambiguous reset sequence and mark those native labels
+with `.r`. The receipt label and request ID remain unchanged. Native
+agent groupings can split for cumulative reset sequences too. Another
+32 controls cover independent resets and their repeated snapshots.
+All 192 and 66 dispatch controls passed. The wider suite passed 6,318
+with the same three skips. CI exercises reset metadata after restart.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

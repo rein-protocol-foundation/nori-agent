@@ -91,11 +91,16 @@ test('native reported usage prices historical models and deduplicates after rest
     { type: 'turn_context', payload: { turn_id: 'turn', model: row.model } },
     { type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 8, output_tokens: 2 } } } },
   ];
-  await writeFile(join(root, 'sessions', 'test.jsonl'), journal.map(event =>
-    JSON.stringify({ ...event, timestamp: row.t })).join('\n') + '\n');
+  const snapshot = (ms, input_tokens, output_tokens) => ({
+    timestamp: new Date(Date.parse(row.t) + ms).toISOString(), type: 'event_msg',
+    payload: { type: 'token_count', info: { total_token_usage: { input_tokens, output_tokens } } },
+  });
+  const physical = [journal[0], journal[1], snapshot(-2000, 8, 2), snapshot(-1000, 0, 0), snapshot(0, 4, 1), snapshot(-1, 4, 1)];
+  await writeFile(join(root, 'sessions', 'test.jsonl'), physical.map(event =>
+    JSON.stringify({ timestamp: physical[2].timestamp, ...event })).join('\n') + '\n');
   const checkpoint = () => refreshNoriUsage({ config: { codexRoots: [{ id: 'acp', root }] }, bounds, magpieUrl: origin });
   const first = await checkpoint();
-  assert.equal(first.refresh.accepted, 1);
+  assert.equal(first.refresh.accepted, 2);
   // A mixed journal must retain its provider response ID even when a
   // second refresh sees just the call. Check the qualifier after restart.
   const mixed = [structuredClone(journal[0]), journal[1],
@@ -107,20 +112,21 @@ test('native reported usage prices historical models and deduplicates after rest
   await writeMixed(mixed);
   const both = await checkpoint();
   assert.equal(both.refresh.accepted, 1);
-  const call = both.rows.find(entry => entry.rid !== first.rows[0].rid);
+  const call = both.rows.find(entry => !first.rows.some(previous => entry.rid === previous.rid));
   assert.equal(call.agent, 'nori:acp:codex');
   await stop(); await start();
   await writeMixed(mixed.slice(0, 3));
   assert.equal((await refresh()).refresh.skipped, 1);
   const retry = await checkpoint();
-  assert.equal(retry.refresh.skipped, 2);
-  assert.deepEqual(retry.rows.map(r => r.rid).sort(), [first.rows[0].rid, call.rid].sort());
+  assert.equal(retry.refresh.skipped, 3);
+  assert.deepEqual(retry.rows.map(r => r.rid).sort(), both.rows.map(r => r.rid).sort());
   const page = await (await fetch(`${origin}/v1/magpie/usage/requests?period=all&via=reported`)).json();
-  assert.equal(page.total, 3);
+  assert.equal(page.total, 4);
   const historical = page.rows.find(entry => entry.rid === row.rid);
   assert.equal(historical.priced, true);
   assert.equal(historical.cost, 1.6);
   assert.equal(historical.source, 'reported');
+  assert.match(page.rows.find(entry => entry.in === 4).agent, /^nori:acp:codex:acp-end-[a-f0-9]{24}\.-1\.r$/);
   const marker = page.rows.find(entry => entry.rid === call.rid).agent;
   assert.match(marker, /^nori:acp:codex:acp-end-[a-f0-9]{24}\.-1$/);
   assert.match(page.rows.find(entry => entry.rid !== row.rid && entry.rid !== call.rid).rid, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);

@@ -186,14 +186,16 @@ New cumulative-only ledger IDs use `nori-usage:g1.` and the unpadded
 base64url encoding of the original 32-byte ID plus a 12-byte rejection
 tag. Keep the physical ID for receipts and use the exact stored ID for
 retries, including older entries. Per-call IDs stay identical whether
-or not a cumulative journal is present. For a new mixed charge the
-native reported agent label can carry `:acp-end-` and the 24 hex digits
-of the endpoint tag. When known, append a dot and the signed difference
-in milliseconds between the checkpoint time and the call time. Use the
-checkpoint time to compare charges after rotation. A tag with no offset
-cannot prove that a checkpoint came later. Native agent groupings can
-therefore split by endpoint and offset. The daily receipt always uses the original agent label. No
-raw thread or response ID is included.
+or not a cumulative journal is present. Mixed charges and confirmed reset
+sequences can carry `:acp-end-` and the 24 hex digits of the endpoint tag
+on the native reported agent label. When known, append a dot and the
+signed offset in milliseconds from the reported row to the earliest
+observation of its endpoint. A final `.r` marks a proven reset. In that
+case the offset identifies the earliest observation along the sequence
+from the reset through this step, including any repeated snapshots.
+Native agent groupings can therefore split by endpoint and offset. The
+daily receipt always uses the original agent label. No raw thread or
+response ID is included.
 
 For an appended mixed journal, use the complete set of calls validated
 against its checkpoint sequence. Each new charge carries that sequence's
@@ -202,9 +204,11 @@ Only the historical-key ambiguity check uses a two-call sample. Prefer a
 confirmed successor to its predecessor when timestamps disagree.
 
 A matching tag alone cannot establish ownership or pricing. If a longer
-log disappears, a charge at or before the apparent first step can block
-another charge at the same cumulative counts. Check even previously
-matched entries. Older entries or call-only writes without this evidence
+log disappears, an apparent first step at the same cumulative counts
+cannot establish an independent charge by its timestamp alone. A repeat
+may be backdated and arrive after the original charge. Allow a distinct
+earlier step only when the recorded reset boundary separates it. Check
+even previously matched entries. Older entries or call-only writes without this evidence
 cannot establish that link once the matching IDs disappear. Keep a reader
 that recognizes tagged IDs when rolling back after the first such write.
 
@@ -219,17 +223,19 @@ that recognizes tagged IDs when rolling back after the first such write.
 累计计数跨轮次延续，终值标签按线程及累计输入、输出生成。日志轮换后，前缀与单独的
 起始快照终值相同但缺少证明副本的中间记录时，拒绝有歧义的写入。纯累计新账本键在
 `nori-usage:g1.` 后用 base64url 编码完整 32 字节标识与 12 字节防重标签。逐调用记录
-始终沿用原请求标识。混合日志的新账可在原生 agent 名称后附加 `:acp-end-` 和 24 位
-十六进制标签。若已知快照时间，再附加小数点分隔符和快照时间减去调用时间的毫秒差。
-日志轮换后按快照时间判断先后。缺少时间差的标签无法证明快照更晚。原生账本按 agent
+始终沿用原请求标识。混合日志和已确认重置的序列可在原生 agent 名称后附加
+`:acp-end-`、24 位十六进制标签和时间差。时间差以点号分隔，单位为毫秒，
+取该终值最早观察时间减去入账时间。末尾的 `.r` 表示已确认重置，此时时间差采用
+从重置后的首个增量到本步之间的最早观察时间，包含重复快照。原生账本按 agent
 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
 
 混合日志追加调用后，按已核对的完整调用集合，为每笔新账保留相应序列的终值标签。
 即使前两笔已经入账，也要检查后续调用。只在判断旧键是否有歧义时取两个候选。
 时间戳与已确认的先后关系不一致时，以累计序列为准。
 
-重试沿用账本原键。标签仅可阻止重计，不能认领金额。已有相同终值的更早或同一时刻
-记录，即使已与前缀匹配，也要核对剩余起始快照。旧账和仅含调用的写入没有该标签，
+重试沿用账本原键。标签仅可阻止重计，不能认领金额。重复快照的时间戳可能早于
+首次入账的增量。日志轮换后，终值相同的起始快照只有在已确认的重置边界之前，
+才可作为独立的更早记录入账。已匹配的账目也参与核对。旧账和仅含调用的写入没有该标签，
 若匹配键丢失，无法恢复该关联。首次写入新标识后，回退时须保留能识别该格式的读取逻辑。
 
 Adding optional reasoning or cache counters cannot create

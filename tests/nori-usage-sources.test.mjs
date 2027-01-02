@@ -5147,6 +5147,121 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const mixed of [false, true]) for (const reverse of [false, true]) {
+    for (const gap of [-1000, -1, 0, 1]) for (const extra of [false, true]) {
+      test('a repeated endpoint can predate the charged increment, ' + [mode, mixed, reverse, gap, extra], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const events = [1, 2, 3].map(i => [
+          cumulative(snapshot(i * 11, i, 0), at(i * 2000)),
+          ...(mixed ? [{ ...record('call-' + i, snapshot(11, 1, 0)), timestamp: at(i * 2000 + 1) }] : []),
+        ]);
+        const prefix = checkpointFixture(t, events.slice(0, 2).flat());
+        const repeat = cumulative(snapshot(33, 3, 0), at(6000 + gap));
+        const full = checkpointFixture(t, [...events.flat(), repeat,
+          ...(extra ? [cumulative(snapshot(33, 3, 0), at(7000))] : [])]);
+        const tail = checkpointFixture(t, [repeat]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh([prefix])).refresh.accepted, 2);
+        const appended = await refresh(reverse ? [tail, full] : [full, tail]);
+        assert.deepEqual([appended.refresh.accepted, appended.refresh.skipped], [1, 2]);
+        const ids = [...service.reported.keys()];
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh([full])).refresh.skipped, 3);
+        assert.deepEqual([...service.reported.keys()], ids);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 36);
+      });
+    }
+  }
+
+  for (const mixed of [false, true]) for (const otherTurn of [false, true]) {
+    test('earlier repeat keeps confirmed reset independent, ' + [mode, mixed, otherTurn], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const repeat = cumulative(total, at(1999));
+      if (otherTurn) repeat.payload.turn_id = 'other';
+      const events = [cumulative(usage), cumulative(total, at(2000)), repeat];
+      if (mixed) events.push(record('first', usage), { ...record('second', usage), timestamp: at(2001) });
+      const long = checkpointFixture(t, events), tail = checkpointFixture(t, [repeat]);
+      const reset = checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(3000)),
+        cumulative(snapshot(0, 0, 0), at(4000)), cumulative(total, at(5000))]);
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(long)).refresh.accepted, 2);
+      assert.equal((await refresh(reset)).refresh.accepted, 2);
+      assert.equal((await refresh(reset)).refresh.skipped, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh(tail), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 84);
+    });
+  }
+
+  for (const mixed of [false, true]) for (const observed of [false, true]) {
+    test('a backdated repeat first seen after the charge cannot reopen it, ' + [mode, mixed, observed], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const events = [cumulative(usage), cumulative(total, at(2000))];
+      if (mixed) events.push(record('first', usage), { ...record('second', usage), timestamp: at(2001) });
+      const repeat = cumulative(total, at(1999));
+      const service = nativeService();
+      const refresh = async records => refreshNoriUsage({
+        config: await read(t, [checkpointFixture(t, records)]), bounds, now, fetchImpl: service.fetchImpl,
+      });
+      assert.equal((await refresh(events)).refresh.accepted, 2);
+      if (observed) assert.equal((await refresh([...events, repeat])).refresh.skipped, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh([repeat]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 2);
+    });
+  }
+
+  for (const mixed of [true, false]) for (const skew of [-1, 1]) {
+    test('a reset separates an older implicit total from a later sequence, ' + [mode, mixed, skew], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+      const reset = checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(1000)), cumulative(snapshot(0, 0, 0), at(2000)),
+        second(cumulative(usage, at(3000))), second(cumulative(total, at(4000))),
+        ...(mixed ? [second({ ...record('a', usage), timestamp: at(3000 + skew) }),
+          second({ ...record('b', usage), timestamp: at(4000 + skew) })] : [])]);
+      const older = checkpointFixture(t, [cumulative(total)]);
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(reset)).refresh.accepted, 3);
+      assert.equal((await refresh(older)).refresh.accepted, 1);
+      assert.equal((await refresh(reset)).refresh.skipped, 3);
+      assert.equal(service.reported.size, 4);
+    });
+  }
+
+  for (const mixed of [false, true]) for (const reverse of [false, true]) {
+    test('a reset retains its earliest repeated observation, ' + [mode, mixed, reverse], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0);
+      const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+      const repeat = second(cumulative(usage, at(1999)));
+      const reset = checkpointFixture(t, [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(0, 0, 0), at(1000)),
+        second(cumulative(usage, at(2000))), repeat,
+        ...(mixed ? [second({ ...record('new', usage), timestamp: at(2001) })] : [])]);
+      const tail = checkpointFixture(t, [repeat]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      const first = await refresh(reverse ? [tail, reset] : [reset, tail]);
+      assert.equal(first.refresh.accepted, 2);
+      const entry = [...service.reported.values()].find(row => row.in === 11);
+      assert.equal(entry.t, at(mixed ? 2001 : 2000));
+      assert.ok(entry.agent.endsWith(mixed ? '.-2.r' : '.-1.r'));
+      service.requests.length = 0;
+      await assert.rejects(refresh([tail]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 2);
+    });
+  }
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });
