@@ -162,8 +162,25 @@ output. A missing side, conflicting total or impossible subset leaves coverage
 incomplete, excludes the row from known charges and stops refresh before any
 write. A broken cumulative checkpoint cannot serve as the next delta's baseline.
 
-For cumulative-only Codex records the request ID follows the primary input and
-output transition. Adding optional reasoning or cache counters cannot create
+A cumulative Codex journal can start with a copy of the last snapshot
+in a longer journal. The optional `origins` pairs link each transition
+to the ID it would have with an implicit zero baseline. A self-pair marks
+a confirmed reset. Match the thread, turn, timestamp and both primary
+endpoint counts. Check provider, model and optional endpoint evidence
+before counting the longer journal's increment once. A leading zero alone
+does not establish a reset. Distinct threads and confirmed resets retain
+their own charges. Physical transition IDs stay in the export. For new
+ledger entries use the endpoint ID so losing the predecessor on restart
+cannot create a second charge. Check older transition and five-counter
+keys before submitting, and stop on a different amount.
+
+同一线程、轮次、时间及输入输出终值相同的累计快照，可能是长日志的末条副本。
+可选字段 `origins` 保存增量和零起点的匿名标识对，两个标识相同表示已确认重置。
+核对供应商、模型及分项后只计长日志中的一次增量。开头的零值本身不能证明重置。
+独立线程和真实重置分别计量。导出保留增量标识，新账使用终值标识。重启后核对旧的
+增量键及五计数键，计数冲突时停止写入。
+
+Adding optional reasoning or cache counters cannot create
 another charge. A protected version-one export may include `checkpointKeys`,
 a bounded list of pairs of old and current opaque IDs for these rows. The
 reader accepts older exports without this field. It reuses a reported old ID
@@ -224,6 +241,16 @@ A copy that stops before
 the reset follows the matching physical step in the longer copy. Ledger
 identities retain the original turn. Without a verified boundary, a late
 response must still be checked against the earlier checkpoint.
+
+Magpie queries whole calendar dates in UTC. Outside the 25-hour window,
+but within those dates, optional `ledgerGuards` carry only the opaque
+turn, the opposite record type and 12-byte prefixes of candidate ledger
+IDs. Check them after aligning resets. A hit blocks refresh. It supplies
+no counters, timestamp, credit or pricing evidence.
+
+Magpie 按 UTC 自然日查询。超出前后 25 小时但仍在查询日期内的记录，仅通过
+可选的 `ledgerGuards` 提供匿名轮次、对应记录类型和账本标识的 12 字节前缀。
+按重置区间核对后，命中只会阻止写入，不能提供计数、时间、抵扣或价格依据。
 
 The optional `priorGroups` field groups legacy IDs by neighboring step.
 Readers also accept groups keyed by neighboring turn. For a delayed

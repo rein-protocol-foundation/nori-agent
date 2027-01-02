@@ -500,7 +500,7 @@ function journalDeltas(journals) {
   }
   const deltas = [];
   for (const journal of journals) {
-    let previous, spans, predecessor, recoveryAt;
+    let previous, spans, predecessor, recoveryAt, advanced = false;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
@@ -517,7 +517,8 @@ function journalDeltas(journals) {
         }
       }
       if (!usage || resetsCounters(total, previous)) predecessor = null;
-      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor, recoveryAt });
+      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor, recoveryAt, advanced });
+      if (total?.input_tokens || total?.output_tokens) advanced = true;
       // Recovery separates sequences, not just the first increment.
       if (!usage) recoveryAt = previous === null && total ? Date.parse(item.t) : null;
       else if (usage.input_tokens || usage.output_tokens) predecessor = hash(checkpointIdentity(item));
@@ -567,6 +568,16 @@ function turnAliases(item, ranges, target) {
   }
   if (conflicts.length) ranges.legacyConflicts.push([target, Buffer.from(conflicts.join(''), 'hex').toString('base64')]);
   return ids;
+}
+
+// A file starting at this checkpoint sees the total instead of the
+// increment. Its implicit-origin ID includes thread, turn, time and both
+// primary counts. An observed reset is positive evidence of a fresh step.
+function originKey(item, step) {
+  if (resetsCounters(item.total, item.previous)) return item.advanced ? step : null;
+  const primary = [item.total.input_tokens, item.total.output_tokens];
+  const checkpoint = hash(JSON.stringify([item.turn, item.t, [0, 0], primary]));
+  return hash(checkpointIdentity({ threadId: item.threadId, checkpoint }));
 }
 
 function checkpointIdentity(item) {
@@ -915,15 +926,20 @@ function codexSequences(thread, bounds, ranges, wide) {
     if (!events.some(item => item.usage && !item.total.input_tokens && !item.total.output_tokens)) continue;
     const byTime = events.filter(event => Number.isFinite(Date.parse(event.t)))
       .sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
-    let first, offset = 0, start = bounds.start - 25 * 3600000;
+    // Keep reset ownership through the whole ledger lookup. Numeric
+    // evidence still stops at 25 hours on each side of the receipt.
+    const { queryStart, queryEnd } = nativeQueryWindow(bounds);
+    const limit = Math.max(bounds.end + 25 * 3600000, queryEnd);
+    const begin = Math.min(bounds.start - 25 * 3600000, queryStart);
+    let first, offset = 0, start = begin;
     for (const item of byTime) {
       const ms = Date.parse(item.t);
-      if (!item.usage || ms < start || ms >= bounds.end + 25 * 3600000) continue;
+      if (!item.usage || ms < start || ms >= limit) continue;
       if (item.usage.input_tokens || item.usage.output_tokens) first ??= ms;
       if (item.total.input_tokens || item.total.output_tokens) continue;
       if (first == null) {
         // Copies and repeated zero snapshots still describe one reset.
-        if (start > bounds.start - 25 * 3600000) item.origin = true;
+        if (start > begin) item.origin = true;
         continue;
       }
       if (first >= ms) continue;
@@ -931,8 +947,10 @@ function codexSequences(thread, bounds, ranges, wide) {
       const key = hash(JSON.stringify(['codex-sequence', turn, item.t]));
       while (offset < byTime.length && Date.parse(byTime[offset].t) < ms) byTime[offset++].sequence = key;
       // Neighboring times stay opaque. Selected rows use numeric bounds.
-      const earlier = start < bounds.start ? timeWindow(item, start, Math.min(bounds.start, ms)) : null;
-      const later = ms > bounds.end ? timeWindow(item, Math.max(bounds.end, start), ms) : null;
+      const left = Math.max(start, bounds.start - 25 * 3600000);
+      const right = Math.min(ms, bounds.end + 25 * 3600000);
+      const earlier = left < Math.min(bounds.start, ms) ? timeWindow(item, left, Math.min(bounds.start, ms)) : null;
+      const later = right > Math.max(bounds.end, start) ? timeWindow(item, Math.max(bounds.end, start), right) : null;
       const low = Math.max(bounds.start, start), high = Math.min(bounds.end, ms);
       ranges.sequences.push([turn, key, low < high ? low : null, low < high ? high : null, earlier, later]);
       // A private call or reset in a second file can fall inside our
@@ -970,6 +988,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
   }
   if (source.projectRoot && !isAbsolute(source.projectRoot)) throw Error('Expected absolute CLI project root');
   const map = aliases(config, source), gateways = gatewaySet(config, source);
+  const { queryStart, queryEnd } = nativeQueryWindow(bounds);
   const threads = new Map();
   async function scan() {
     const root = await realpath(resolve(source.root));
@@ -1108,6 +1127,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             }
             const target = selected ? ranges.endpoints : ranges.contextSteps;
             const step = hash(checkpointIdentity(item));
+            const origin = originKey(item, step);
+            if (origin && (item.usage.input_tokens || item.usage.output_tokens)) ranges.origins.set(step, origin);
             // Daily rows already carry a time. A private or wide step
             // can fall in the hidden part of a different root's interval.
             if ((!selected || projection?.stepTimes) && !ranges.stepWindows.has(step)) {
@@ -1121,6 +1142,26 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               subsets.map(({ key }) => reset ? 0 : item.previous[key] ?? null),
               subsets.map(({ key }) => item.total[key] ?? null)]);
           }
+        } else if (ms >= queryStart && ms < queryEnd && canLink(item)) {
+          // Magpie reads whole UTC dates. A charge just beyond the private
+          // 25-hour evidence window can still be present in that response.
+          // Only rejection tags travel this far, never counters or times.
+          const turn = referenceKey(item);
+          if (item.p) {
+            const id = item.p.response_id;
+            if (id == null || validIdentity(id)) {
+              const key = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
+                : responseIdentity(map[item.provider] ?? item.provider, id);
+              rememberLedgerGuard(ranges, turn, 'step', ['nori-usage:' + key]);
+            }
+          } else if (item.usage && Object.values(item.usage).some(Boolean)) {
+            const step = hash(checkpointIdentity(item));
+            const legacy = { legacyConflicts: [] };
+            const keys = checkpointAliases(item, legacy, turn);
+            keys.push('nori-usage:' + step, 'nori-usage:' + (originKey(item, step) ?? step));
+            rememberLedgerGuard(ranges, turn, 'call', keys);
+            for (const [, packed] of legacy.legacyConflicts) ranges.ledgerGuards.push([turn, 'call', packed]);
+          }
         }
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(key, group);
@@ -1129,6 +1170,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         const target = 'nori-usage:' + hash(checkpointIdentity(item));
         rememberTurn(turnKeys, item, target);
         const aliases = checkpointAliases(item, ranges, target);
+        const origin = originKey(item, target.slice('nori-usage:'.length));
+        if (origin && 'nori-usage:' + origin !== target) aliases.push('nori-usage:' + origin);
         if (aliases.length) ranges.priorGroups.push([target, packKeys(aliases)]);
       }
       const observations = [];
@@ -1232,6 +1275,14 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       const mixed = new Map();
       for (const [turn, group] of turns) {
         if (!group.calls.length || !group.checkpoints.length) continue;
+        // Reconcile per-call totals against each physical increment once.
+        // The endpoint join below still checks all optional evidence.
+        const suffixes = new Set();
+        for (const step of group.checkpoints) {
+          const id = hash(checkpointIdentity(step)), origin = ranges.origins.get(id);
+          if (origin && origin !== id && !ranges.origins.has(origin)) suffixes.add(origin);
+        }
+        if (suffixes.size) group.checkpoints = group.checkpoints.filter(item => !suffixes.has(hash(checkpointIdentity(item))));
         // With no selected checkpoint, a neighboring call can account
         // for its own steps. Do not bind them to a separate current call.
         const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
@@ -1266,7 +1317,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             continue;
           }
           const aliases = checkpointAliases(item, ranges, candidates[0]);
-          aliases.push('nori-usage:' + hash(checkpointIdentity(item)));
+          const step = hash(checkpointIdentity(item));
+          aliases.push('nori-usage:' + step);
+          const origin = originKey(item, step);
+          if (origin && origin !== step) aliases.push('nori-usage:' + origin);
           for (const alias of aliases) {
             if (ids.has(alias)) continue;
             for (const rid of candidates) rememberCheckpoint(priorKeys, alias, rid);
@@ -1314,6 +1368,90 @@ function rememberCheckpoint(priorKeys, legacy, current) {
   priorKeys.get(legacy).add(current);
 }
 
+// A suffix copy has no independent usage at its first endpoint. Keep
+// the longer transition and reconcile the copy's optional *end* counters
+// against it. Never add the copy's full totals to the delta or its limits.
+function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
+  const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
+  const byId = new Map(endpoints.map(tuple => [tuple[0], tuple]));
+  const replacements = new Map(), billing = new Map();
+  for (const [step, origin] of ranges.origins) {
+    if (step === origin || ranges.origins.get(origin) === origin) continue;
+    const full = byId.get(step), tail = byId.get(origin);
+    if (!full || (tail && tail[1] !== full[1])) continue;
+    const id = 'nori-usage:' + step, alias = 'nori-usage:' + origin;
+    const current = identities.get(id), copy = identities.get(alias);
+    if (current) billing.set(id, alias);
+    if (!tail) continue;
+    // A journal with per-call rows can own the full transition even
+    // though the fallback row itself was never selected in that file.
+    const owners = current ? [current] : [...priorKeys.get(id) ?? []].map(key => identities.get(key));
+    if (copy && (copy.evidence?.conflict || !owners.length || owners.some(owner =>
+        !owner?.row || copy.row.model !== owner.row.model || copy.row.provider !== owner.row.provider) ||
+        (current && copy.row.t !== current.row.t) ||
+        tail[3] < full[3] || tail[4] < full[4] || (tail[3] === full[3] && tail[4] === full[4]))) {
+      if (current) current.disputed = true;
+      copy.disputed = true;
+      conflict(copy.entry);
+      continue;
+    }
+    if (copy) {
+      copy.disputed = true;
+      copy.suffix = true;
+      copy.entry.records--;
+      copy.entry.duplicates++;
+    }
+    ranges.stepWindows.delete(origin);
+    replacements.set(origin, step);
+  }
+  if (!replacements.size) return billing;
+  const replace = id => replacements.get(id) ?? id;
+  for (const tuple of endpoints) {
+    const full = byId.get(replacements.get(tuple[0]));
+    if (full) tuple.splice(0, 6, ...full.slice(0, 6));
+    tuple[2] = replace(tuple[2]);
+  }
+  for (const key of turnKeys) {
+    const step = replacements.get(key[2].slice('nori-usage:'.length));
+    if (step) key[2] = 'nori-usage:' + step;
+  }
+  for (const targets of priorKeys.values()) for (const id of [...targets]) {
+    const step = replacements.get(id.slice('nori-usage:'.length));
+    if (step) {
+      targets.delete(id);
+      const target = 'nori-usage:' + step;
+      if (identities.has(target)) targets.add(target);
+      else for (const owner of priorKeys.get(target) ?? []) targets.add(owner);
+    }
+  }
+  return billing;
+}
+
+// Use the endpoint identity for new ledger writes even when the predecessor
+// is available. If either representation was previously charged, compare the
+// actual accounting before reusing that key. Exports keep physical step IDs.
+function ledgerSteps(billing, identities, priorKeys, owners) {
+  const aliases = new Map();
+  for (const [id, alias] of billing) {
+    const target = owners.get(id) ?? id;
+    if (target !== id || identities.get(id).disputed) {
+      rememberCheckpoint(priorKeys, alias, target);
+      continue;
+    }
+    if (aliases.has(alias)) throw new Error('Conflicting native reported usage identity');
+    aliases.set(alias, id);
+  }
+  for (const targets of priorKeys.values()) for (const id of [...targets]) {
+    if (!billing.has(id) || aliases.get(billing.get(id)) !== id) continue;
+    targets.delete(id);
+    targets.add(billing.get(id));
+  }
+  for (const [alias, id] of aliases) {
+    rememberCheckpoint(priorKeys, id, alias);
+    identities.get(id).row.rid = alias;
+  }
+}
+
 // Matching turns may be split between isolated roots. Link opposite
 // representations only. Distinct per-call IDs never join on a turn alone.
 function canLink(item) {
@@ -1357,6 +1495,24 @@ function* packedIds(bytes) {
 function legacyTag(id) {
   return isUsageKey(id) ? id.slice('nori-usage:'.length, 'nori-usage:'.length + 24) : null;
 }
+// Two turn contexts, up to three possibilities for each of five
+// legacy counters, and the transition and endpoint IDs.
+const MAX_LEDGER_TAGS = 2 * 3 ** 5 + 2;
+function rememberLedgerGuard(ranges, turn, kind, keys) {
+  const tags = [...new Set(keys.map(legacyTag))].join('');
+  ranges.ledgerGuards.push([turn, kind, Buffer.from(tags, 'hex').toString('base64')]);
+}
+
+function blockLedgerNeighbors(guards, turnKeys, identities, blocked) {
+  if (!guards.length) return;
+  const selected = new Set(turnKeys.filter(([, , id]) => identities.has(id)).map(([turn, kind]) => turn + kind));
+  for (const [turn, kind, packed] of guards) {
+    if (!selected.has(turn + kind)) continue;
+    const bytes = unpackKeys(packed, MAX_LEDGER_TAGS, 12);
+    for (let i = 0; i < bytes.length; i += 12) blocked.add(bytes.toString('hex', i, i + 12));
+  }
+}
+
 function checkLegacyConflicts(groups, turnKeys, identities, reject, checkLedger) {
   const blocked = new Set();
   if (!groups.length) return blocked;
@@ -1459,7 +1615,7 @@ function linkTurnKeys({ links: keys, turnKeys }, identities, priorKeys, conflict
 function reconcileCheckpointKeys(priorKeys, identities, conflict, cmo) {
   const links = new Map();
   for (const [legacy, targets] of priorKeys) {
-    if (!identities.has(legacy)) continue;
+    if (!identities.has(legacy) || identities.get(legacy).suffix) continue;
     for (const rid of targets) {
       if (!identities.has(rid)) continue;
       if (!links.has(legacy)) links.set(legacy, new Set());
@@ -2723,7 +2879,7 @@ function feasibleRanges(nodes) {
 // compress projected validation arrays, never the original journal.
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
-  'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows',
+  'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
   'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows', 'stepWindows',
 ]);
 function packConstraints(metadata) {
@@ -3160,6 +3316,24 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const counter = n => Number.isSafeInteger(n) && n >= 0;
     const selectedTurns = new Set(turns.filter(([, kind, rid]) =>
       (kind === 'call' || kind === 'step') && current.has(rid)).map(([turn]) => turn));
+    if (value.ledgerGuards !== undefined) {
+      if (!Array.isArray(value.ledgerGuards) || value.ledgerGuards.length > MAX_ROWS) throw Error();
+      for (const tuple of value.ledgerGuards) {
+        if (!Array.isArray(tuple) || tuple.length !== 3 || !opaque(tuple[0]) || !['call', 'step'].includes(tuple[1])) throw Error();
+        unpackKeys(tuple[2], MAX_LEDGER_TAGS, 12);
+        ranges.ledgerGuards.push(tuple);
+      }
+    }
+    if (value.origins !== undefined) {
+      if (!Array.isArray(value.origins) || value.origins.length > MAX_ROWS) throw Error();
+      const known = new Set([...(value.endpoints ?? []), ...(value.contextSteps ?? [])].map(([id]) => id));
+      for (const pair of value.origins) {
+        if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(opaque)) throw Error();
+        const [step, origin] = pair;
+        if (!known.has(step) || (ranges.origins.has(step) && ranges.origins.get(step) !== origin)) throw Error();
+        ranges.origins.set(step, origin);
+      }
+    }
     const mixedSteps = new Set((value.allocations ?? []).flatMap(([steps]) => steps));
     const stepTurns = new Map(turns.filter(([, kind]) => kind === 'step').map(([turn, , rid]) => [rid, turn]));
     for (const list of [value.endpoints, value.contextSteps]) for (const tuple of list ?? []) {
@@ -3601,7 +3775,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
+    interval, ledgerGuards: [], origins: new Map(), stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
@@ -3627,6 +3801,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     if (identities.has(rid)) rememberCheckpoint(priorKeys, legacy, rid);
   }
   alignWindowKeys(ranges, turnKeys);
+  const billing = joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict);
   if (projection?.stepTimes && !projection.blocked) {
     projection.days = receiptSelections(projection, ranges.endpoints, turnKeys, identities);
   }
@@ -3740,6 +3915,10 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     const identity = identities.get(row.rid);
     return !identity.disputed && !identity.incomplete;
   });
+  if (!exportMetadata) {
+    blockLedgerNeighbors(ranges.ledgerGuards, turnKeys, identities, blocked);
+    ledgerSteps(billing, identities, priorKeys, owners);
+  }
   let pricing = 'not-refreshed', native;
   if (requireNativePrices || readNativePrices) {
     try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches, priorKeys, blocked); pricing = 'native-reported'; }
@@ -3802,6 +3981,11 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
       (projected ? endpoints : contextSteps).push(tuple);
     }
     if (contextSteps.length > MAX_ROWS * 3) throw Error();
+    if (ranges.origins.size) {
+      const known = new Set([...endpoints, ...contextSteps].map(([step]) => step));
+      exportMetadata.origins = [...ranges.origins].filter(([step]) => known.has(step));
+      if (exportMetadata.origins.length > MAX_ROWS) throw Error();
+    }
     if (endpoints.length) exportMetadata.endpoints = endpoints;
     if (contextSteps.length) exportMetadata.contextSteps = contextSteps;
     if (allocations.length) exportMetadata.allocations = allocations;
@@ -3814,7 +3998,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
       .filter(([target]) => !isUsageKey(target) || ids.has(target) || neighbors.has(target));
     if (guards.length > MAX_ROWS) throw Error();
     if (guards.length) exportMetadata.legacyConflicts = guards;
-    for (const name of ['priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
+    for (const name of ['ledgerGuards', 'priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
       if (ranges[name].length > MAX_ROWS) throw Error();
       if (ranges[name].length) exportMetadata[name] = ranges[name];
     }

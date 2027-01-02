@@ -1,5 +1,27 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 and #228 · SA-OBS-02 · 2027-01-02 PST · Codex · [ACP duplicate charges](acceptance-evidence.md#acp-checkpoint-copies-and-ledger-dates).
+Open. Node 24.16.0, zsh, local synthetic journals and simulated ledger.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+On `250729f1`, 12 of 66 dispatch controls double-counted a final snapshot
+and eight missed the earlier call's ledger guard. All 66 passed after the fix.
+An initial combined export retained an obsolete window for a removed copy.
+Eight existing reset controls also caught a false rejection. Rebuild the
+endpoint inventory and align resets across the ledger dates before checking
+rejection tags. The 144 new checks cover file and date order, equal increments,
+explicit zero, contradictory subsets, historical IDs and restart. The wider
+suite passed 5,574 with three skips (two opt-in native checks and Linux UIDs).
+No live acceptance, replay or deployment. Keep the separate early rejection
+of independent neighboring calls and invalid whole-file control below open.
+Use matching readers and exporters. Revert the changes together if needed,
+without rewriting the append-only ledger.
+
 Refs #68 and #228 · SA-OBS-02 · 2027-01-01 PST · Codex · [Protected ACP export](acceptance-evidence.md#narrowing-a-protected-acp-export).
 Open, offline checks only. Node 24.16.0, existing local dependencies, zsh.
 

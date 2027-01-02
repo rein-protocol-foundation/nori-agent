@@ -4730,3 +4730,135 @@ for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
     }
   }
 }
+
+function priorStep(service, timestamp, input, output, start) {
+  const key = start
+    ? ['codex-checkpoint', 'owned-thread', createHash('sha256').update(JSON.stringify([
+      'turn-1', timestamp, start, [start[0] + input, start[1] + output],
+    ])).digest('hex')]
+    : ['codex', 'owned-thread', 'turn-1', timestamp, { ...legacyShape, input_tokens: input, output_tokens: output }];
+  const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+  service.reported.set(rid, { rid, t: timestamp, in: input, out: output, provider: 'pilot-openai', model: 'gpt-5.4-mini',
+    cache_read: 0, cache_write: 0, reasoning: 0, status: 200, priced: true, cost: 0.42, source: 'reported' });
+  return rid;
+}
+
+for (const mode of ['direct', 'daily', 'wide', 'combined']) {
+  async function read(t, roots, day = bounds) {
+    const period = mode === 'wide' || mode === 'combined'
+      ? { start: calendarDayBounds({ date: '2026-11-03' }).start, end: bounds.end } : day;
+    if (mode === 'combined') return journalReader(t, await readRoots(t, roots, false), true)(period);
+    return readRoots(t, roots, mode !== 'direct', period);
+  }
+  for (const reverse of [false, true]) for (const gap of [0, 1000]) {
+    test('suffix copy preserves both equal increments, ' + [mode, reverse, gap], async t => {
+      const first = cumulative(snapshot(11, 1, 0));
+      const last = cumulative(snapshot(22, 2, 0), new Date(Date.parse(time) + gap).toISOString());
+      const roots = [checkpointFixture(t, [first, last]), checkpointFixture(t, [last])];
+      if (reverse) roots.reverse();
+      const service = nativeService();
+      for (const retry of [false, true]) {
+        const config = await read(t, roots);
+        const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, now, fetchImpl: service.fetchImpl });
+        assert.equal(receipt.totals.totalTokens, 24);
+        const result = await refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal(result.refresh[retry ? 'skipped' : 'accepted'], 2);
+        assert.equal(service.reported.size, 2);
+        roots.reverse();
+      }
+    });
+  }
+
+  for (const local of [true, false]) for (const modern of [true, false]) {
+    test('suffix copy with a leading zero, ' + [mode, local, modern], async t => {
+      const later = new Date(Date.parse(time) + 1000).toISOString();
+      const usage = snapshot(11, 1, 0), last = cumulative(snapshot(22, 2, 0), later);
+      const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: later }] : [];
+      const roots = [checkpointFixture(t, [...calls, cumulative(usage), last])];
+      const events = [cumulative(snapshot(0, 0, 0)), last];
+      if (local) codexJournal(roots[0].codexRoots[0].root, 'tail.jsonl', { events });
+      else roots.push(checkpointFixture(t, events));
+      const config = await read(t, roots);
+      const service = nativeService();
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal(result.refresh.accepted, 2);
+      assert.equal(result.rows.reduce((n, r) => n + r.in + r.out, 0), 24);
+    });
+  }
+
+  for (const kind of ['thread', 'reset', 'suffix', 'conflict', 'complement']) {
+    test('suffix copy checks endpoint evidence, ' + [kind, mode], async t => {
+      const later = new Date(Date.parse(time) + 1000).toISOString();
+      const a = cumulative(snapshot(11, 1, 1));
+      const b = cumulative(snapshot(22, 2, kind === 'complement' ? undefined : 1), later);
+      const full = checkpointFixture(t, [a, b]);
+      const other = checkpointFixture(t, [cumulative(snapshot(22, 2, kind === 'conflict' ? 0 : 2), later)]);
+      if (kind === 'thread') codexJournal(other.codexRoots[0].root, 'checkpoints.jsonl', { thread: 'independent', events: [b] });
+      if (kind === 'reset') codexJournal(other.codexRoots[0].root, 'checkpoints.jsonl', { events: [
+        cumulative(snapshot(33, 3, 1)), cumulative(snapshot(0, 0, 0)), b,
+      ] });
+      if (kind === 'suffix') codexJournal(other.codexRoots[0].root, 'checkpoints.jsonl', { events: [b] });
+      const config = await read(t, [full, other]);
+      const { fetchImpl, requests } = nativeService();
+      const refresh = () => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      if (kind === 'conflict') {
+        await assert.rejects(refresh(), /Incomplete owned/);
+        assert.ok(requests.every(r => r.method !== 'POST'));
+      } else {
+        const { rows } = await refresh();
+        assert.equal(rows.reduce((sum, row) => sum + row.in + row.out, 0), { thread: 48, reset: 84, suffix: 24, complement: 24 }[kind]);
+        if (kind === 'complement') assert.equal(rows.reduce((sum, row) => sum + row.reasoning, 0), 2);
+      }
+    });
+  }
+
+  for (const initial of ['full', 'suffix', 'transition', 'legacy', 'legacy-total']) {
+    test('suffix copy cannot charge a different amount after restart, ' + [mode, initial], async t => {
+      const later = new Date(Date.parse(time) + 1000).toISOString();
+      const first = cumulative(snapshot(11, 1, 0)), last = cumulative(snapshot(22, 2, 0), later);
+      const full = checkpointFixture(t, [first, last]), tail = checkpointFixture(t, [last]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      if (initial === 'full' || initial === 'suffix') await refresh([initial === 'full' ? full : tail]);
+      else if (initial === 'legacy-total') priorStep(service, later, 22, 2);
+      else priorStep(service, later, 11, 1, initial === 'transition' ? [11, 1] : undefined);
+      service.requests.length = 0;
+      if (initial === 'transition' || initial === 'legacy') {
+        const result = await refresh([tail, full]);
+        assert.equal(result.refresh.skipped, 1);
+        assert.equal(result.refresh.accepted, 1);
+        assert.equal(service.reported.size, 2);
+      } else {
+        await assert.rejects(refresh(initial === 'full' ? [tail] : [full]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      }
+    });
+  }
+
+  for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
+    test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
+      const early = calendarDayBounds({ date: '2026-11-03' });
+      const timestamp = new Date(Date.parse(early.end) + 25 * 3600000 + offset).toISOString();
+      const step = cumulative(snapshot(8, 2, 0), timestamp);
+      const call = { ...record('adjacent', snapshot(8, 2, 0)), timestamp: new Date(Date.parse(early.end) - 1800000).toISOString() };
+      const roots = [checkpointFixture(t, [step]), checkpointFixture(t, [call])];
+      if (reverse) roots.reverse();
+      const service = nativeService();
+      const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+      // A combined wide file already refuses the earlier day when
+      // only its enclosing inventory can see the distant checkpoint.
+      if (mode === 'combined' && offset >= 0 && first === 'call') {
+        await assert.rejects(refresh(early), /Incomplete owned/);
+        assert.equal((await refresh(bounds)).refresh.accepted, 1);
+        assert.equal(service.reported.size, 1);
+        return;
+      }
+      if (first === 'legacy') priorStep(service, timestamp, 8, 2);
+      else assert.equal((await refresh(first === 'step' ? bounds : early)).refresh.accepted, 1);
+      service.requests.length = 0;
+      await assert.rejects(refresh(first === 'call' ? bounds : early), /Conflicting native reported|Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 1);
+    });
+  }
+}
