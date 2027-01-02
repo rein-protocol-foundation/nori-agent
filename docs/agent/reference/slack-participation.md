@@ -154,10 +154,11 @@ It creates no listener, sender grant, provider, alternate reply or permission to
    configuration in place and cannot refund in-flight requests. Never replay a source.
 
 **Jev spending remains unbounded by these checks.** In a [loopback assignment test](../verification/acceptance-evidence.md#assignment-decision-deadlines)
-on OpenClaw 2026.11.13, the shared decision transport sent two POSTs after HTTP 421 without
-another callback. Neither the slot count nor the callback count establishes a billable request
-limit. Keep this window off until an independent spending cap covers all retries or the transport
-enforces a verified limit before every send, including resends. In the latter case, also verify the
+on OpenClaw 2026.11.13, the shared decision transport sent two POSTs in total. It resent the
+first POST after HTTP 421 without another callback. Neither the slot count nor the callback count
+establishes a billable request limit. Keep this window off until an independent spending cap covers
+all retries or the transport enforces a verified limit before every send, including resends.
+In the latter case, also verify the
 [context limits](https://docs.typesafe.ai/models) and [tariff](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost)
 for the entire window. The assignment deadline does not apply to passive classification.
 
