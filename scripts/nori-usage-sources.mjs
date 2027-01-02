@@ -1698,7 +1698,9 @@ function assignSequences(ranges, keys, identities) {
       tuple[0] = assigned.get(turn + id) ?? turn;
       continue;
     }
-    const ms = ranges.selectedTimes.get(id) ?? Date.parse(identities.get(id)?.row?.t);
+    // Copies can straddle a reset. Use the time on this reference so
+    // neither copy can move the other out of its own ledger interval.
+    const ms = ranges.neighborTimes.get(tuple) ?? Date.parse(identities.get(id)?.row?.t);
     const list = intervals.get(turn);
     let low = 0, high = list.length;
     while (low < high) {
@@ -2568,7 +2570,7 @@ function unpackConstraints(value) {
 // A daily selection can be triggered by an unrelated turn in this file.
 // A different file may still need the original times to align resets,
 // or omitted identities to reject duplicates. Never use outer counts.
-function retainWindowKeys(outer, receiptDays, selected, bounds, ranges) {
+function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, localTimes) {
   const { guards } = ranges;
   const times = new Map();
   // A checkpoint can be billable only in a day selection. Its stable
@@ -2610,13 +2612,14 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges) {
       if (!selected || retained.has(id)) return;
     } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
       if (kind === 'call' && retained.has(id) && (ms < bounds.start || ms >= bounds.end)) {
-        ranges.selectedTimes.set(id, ms);
+        localTimes.set(id, ms);
       }
       return;
     }
     if (!opaque(turn) || !isUsageKey(id)) throw Error();
-    guards.keys.push([turn, kind, id]);
-    if (ms != null) guards.selectedTimes.set(id, ms);
+    const key = [turn, kind, id];
+    guards.keys.push(key);
+    if (ms != null) ranges.neighborTimes.set(key, ms);
   }
   for (const list of [endpoints, contextSteps]) for (const [step, turn, , input, output] of list) {
     if (!opaque(step) || !opaque(turn)) throw Error();
@@ -2639,7 +2642,6 @@ function alignWindowKeys(ranges, turnKeys, identities) {
     sequences: [...ranges.sequences, ...guards.sequences],
     endpoints: [...ranges.endpoints, ...guards.endpoints],
     callWindows: [...ranges.callWindows, ...guards.callWindows],
-    selectedTimes: new Map([...guards.selectedTimes, ...ranges.selectedTimes]),
   }, [...turnKeys, ...guards.keys], identities);
 }
 
@@ -2684,9 +2686,18 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     }
     if (!value.coverage?.complete) issue(entry, 'Exporter reported incomplete coverage');
     unpackConstraints(value);
+    // Different files can place copies of the same response on opposite
+    // sides of a reset. Bind each time to its reference, not the
+    // response ID shared by those files.
+    const localTimes = new Map();
+    function addTurn(turn, kind, rid) {
+      const key = [turn, kind, rid];
+      turnKeys.push(key);
+      if (localTimes.has(rid)) ranges.neighborTimes.set(key, localTimes.get(rid));
+    }
     if (enclosing) {
       const { outer, receiptDays } = enclosing;
-      retainWindowKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges);
+      retainWindowKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges, localTimes);
     }
     // Optional version-one metadata. Old exports have no aliases. Neither
     // the ledger nor an individual exported row receives extra fields.
@@ -2771,14 +2782,14 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           adjacentCalls.add(rid);
-          ranges.selectedTimes.set(rid, ms);
+          localTimes.set(rid, ms);
           rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }), row.model);
-          if (ms < bounds.start) turnKeys.push([turn, 'earlier', rid]);
+          if (ms < bounds.start) addTurn(turn, 'earlier', rid);
         }
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
-      turnKeys.push([turn, missing ? 'incomplete' : kind, rid]);
+      addTurn(turn, missing ? 'incomplete' : kind, rid);
     }
     if (value.legacyConflicts !== undefined) {
       if (!Array.isArray(value.legacyConflicts) || value.legacyConflicts.length > MAX_ROWS) throw Error();
@@ -3257,8 +3268,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
-    guards: { sequences: [], endpoints: [], keys: [], callWindows: [], selectedTimes: new Map() },
-    allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], selectedTimes: new Map(), callWindows: [] };
+    guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
+    allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], neighborTimes: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));

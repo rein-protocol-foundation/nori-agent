@@ -3843,3 +3843,38 @@ for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
     });
   }
 }
+
+for (const reverse of [false, true]) for (const order of ['step', 'call', 'legacy']) {
+  for (const date of ['2026-11-06', '2026-11-07']) for (const mode of ['direct', 'daily', 'wide']) {
+    test('same response on opposite sides of a reset, ' + date + ', ' + mode + ', reverse=' + reverse + ', ' + order, async t => {
+      const next = calendarDayBounds({ date });
+      const period = { start: calendarDayBounds({ date: '2026-11-04' }).start,
+        end: calendarDayBounds({ date: '2026-11-07' }).end };
+      const at = hours => new Date(Date.parse(bounds.end) + hours * 3600000).toISOString();
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(usage, at(-1));
+      const a = checkpointFixture(t, [
+        { ...record('zero', snapshot(0, 0, 0)), timestamp: at(-26) },
+        step, cumulative(snapshot(0, 0, 0), at(2)),
+        { ...record('actual', usage), timestamp: at(24.5) },
+      ]);
+      codexJournal(a.codexRoots[0].root, 'other.jsonl', { thread: 'extra', events: [
+        cumulative(snapshot(3, 1, 0), at(23.99)),
+        { ...record('extra', snapshot(3, 1, 0)), timestamp: at(24.01) },
+      ] });
+      const b = checkpointFixture(t, [{ ...record('actual', usage), timestamp: at(1) }]);
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = async day => refreshNoriUsage({ bounds: day, now, fetchImpl,
+        config: await readRoots(t, reverse ? [b, a] : [a, b], mode !== 'direct', mode === 'wide' ? period : day) });
+      if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      } else await refresh(order === 'step' ? bounds : next);
+      await assert.rejects(refresh(order === 'call' ? bounds : next), /Conflicting native reported/);
+      assert.equal([...reported.values()].filter(row => row.out === 2).length, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, order === 'legacy' ? 0 : 1);
+    });
+  }
+}

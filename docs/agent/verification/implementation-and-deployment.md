@@ -39,7 +39,12 @@ The seventh review found that a reset at least 25 hours after the end of
 the day could separate a call from its checkpoint across files. Of 96
 additional cases, 24 failed before the fix. Assigning both identities in
 one pass across the daily and enclosing data passed all 128 reset cases.
-The wider suite passed 3,378 with no failures. Two opt-in native
+The wider suite passed 3,378 with no failures.
+The eighth review found that a neighboring copy of the same response
+could override another file's time across a reset. Six of 36 cases failed
+on `39a9b1f6`. Keeping each timestamp with its own reference passed all
+36 across both file orders, both posting orders and the old ledger key.
+The wider suite passed 3,414 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
