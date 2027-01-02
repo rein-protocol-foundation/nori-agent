@@ -1056,16 +1056,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           issue(entry, 'Invalid owned Codex usage timestamp');
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
-          if (selected && projection?.turns && (item.p || (item.usage && Object.values(item.usage).some(Boolean)))) {
-            // A second owned root can hold the opposite representation.
-            const span = projection.turns.get(key) ?? { dates: new Set(), first: ms, last: ms };
-            span.dates.add(receiptDate.format(ms));
-            span.first = Math.min(span.first, ms);
-            span.last = Math.max(span.last, ms);
-            if (item.p) span.call = true;
-            else span.step = true;
-            projection.turns.set(key, span);
-          }
           if (selected) group.relevant = true;
           if (ms < bounds.end && item.usage && (item.usage.input_tokens || item.usage.output_tokens) &&
               item.recoveryAt != null && item.recoveryAt >= bounds.start - 25 * 3600000 && item.recoveryAt < bounds.start &&
@@ -1096,7 +1086,11 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               rememberTurn(turnKeys, item, id, 'earlier');
             }
             const target = selected ? ranges.endpoints : ranges.contextSteps;
-            target.push([hash(checkpointIdentity(item)), turnKey(item), item.predecessor,
+            const step = hash(checkpointIdentity(item));
+            if (selected && projection?.stepTimes && Object.values(item.usage).some(Boolean)) {
+              projection.stepTimes.set(step, ms);
+            }
+            target.push([step, turnKey(item), item.predecessor,
               item.usage.input_tokens, item.usage.output_tokens,
               subsets.map(({ key }) => reset ? 0 : item.previous[key] ?? null),
               subsets.map(({ key }) => item.total[key] ?? null)]);
@@ -3174,7 +3168,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
   // A day may resolve a cross-date ownership conflict differently, but
   // it must never rescue a failed scan or a missing primary counter.
-  if (projection?.turns) {
+  if (projection?.stepTimes) {
     projection.blocked = sources.some(entry => entry.status !== 'complete') || unmetered.size > 0 ||
       [...identities.values()].some(({ evidence }) => !evidence || resolveNative(evidence, {}));
   }
@@ -3184,6 +3178,9 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     if (identities.has(rid)) rememberCheckpoint(priorKeys, legacy, rid);
   }
   assignSequences(ranges, turnKeys, identities);
+  if (projection?.stepTimes && !projection.blocked) {
+    projection.days = receiptSelections(projection.stepTimes, ranges.endpoints, turnKeys, identities);
+  }
   const active = afterRecovery(ranges, turnKeys, identities);
   const neighbors = indexAdjacent(active.ranges);
   // A call must be complete before a cumulative step can join it, even
@@ -3215,7 +3212,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   if (projection?.unsafe?.size) {
     // Do not restore a charge if the day cannot see all the ledger
     // identities for this turn. Keep independent known rows visible.
-    for (const [turn, , rid] of turnKeys) if (projection.unsafe.has(turn)) reject(rid);
+    for (const rid of projection.unsafe) reject(rid);
   }
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
@@ -3410,12 +3407,48 @@ function receiptWindow(date) {
   return { start: boundary(noon - 86400000, noon), end: boundary(noon, noon + 86400000) };
 }
 
+// Both inventories have passed assignSequences. This matters when only
+// one root saw the reset. Keep displaced steps via endpoints, and carry
+// stable row IDs because a narrower window can omit the reset itself.
+function receiptSelections(stepTimes, endpoints, turnKeys, identities) {
+  const turns = new Map(), days = new Map();
+  function observe(turn, kind, rid, ms) {
+    if (!Number.isFinite(ms)) return;
+    const span = turns.get(turn) ?? { dates: new Map(), first: ms, last: ms };
+    const date = receiptDate.format(ms);
+    if (!span.dates.has(date)) span.dates.set(date, new Set());
+    span.dates.get(date).add(rid);
+    span.first = Math.min(span.first, ms);
+    span.last = Math.max(span.last, ms);
+    span[kind] = true;
+    turns.set(turn, span);
+  }
+  for (const [step, turn] of endpoints) observe(turn, 'step', 'nori-usage:' + step, stepTimes.get(step));
+  for (const [turn, kind, rid] of turnKeys) {
+    if (kind === 'call' && identities.has(rid)) observe(turn, kind, rid, Date.parse(identities.get(rid).row.t));
+  }
+  for (const span of turns.values()) {
+    if (!span.call || !span.step || span.dates.size < 2) continue;
+    for (const [date, ids] of span.dates) {
+      if (!days.has(date)) {
+        if (days.size >= MAX_RECEIPT_DAYS + 2) throw Error('Too many daily checkpoint selections');
+        days.set(date, { day: receiptWindow(date), unsafe: new Set() });
+      }
+      const { day, unsafe } = days.get(date);
+      if (span.first < Date.parse(day.start) - 25 * 3600000 || span.last >= Date.parse(day.end) + 25 * 3600000) {
+        for (const id of ids) unsafe.add(id);
+      }
+    }
+  }
+  return days;
+}
+
 export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, now = new Date() }) {
   if (!idPattern.test(config.sourceId ?? '')) throw new Error('Export requires sourceId');
   const interval = validateBounds(bounds);
   const wide = config.codexRoots?.length && !config.profiles?.length && !config.imports?.length && !config.cmoUsage &&
     receiptDate.format(interval.start) !== receiptDate.format(interval.end - 1);
-  const projection = wide ? { scans: new Map(), turns: new Map() } : null;
+  const projection = wide ? { scans: new Map(), stepTimes: new Map() } : null;
   async function select(bounds, context) {
     const exportMetadata = {};
     const result = await collectSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false }, context);
@@ -3424,25 +3457,12 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   }
   const value = { schemaVersion: 1, sourceId: config.sourceId, exportedAt: new Date(now).toISOString(),
     exporterUid: process.getuid?.() ?? null, ...await select(bounds, projection) };
-  if (!projection || projection.blocked) return value;
+  if (!projection?.days?.size) return value;
   // Filtering selected rows cannot recover a checkpoint displaced by
   // a call on a different day. Preserve the daily selection and all its
   // ledger guards together. Never concatenate it with the wider rows.
-  const days = new Map(), receiptDays = [];
-  for (const [key, span] of projection.turns) {
-    if (!span.call || !span.step || span.dates.size < 2) continue;
-    for (const date of span.dates) {
-      if (!days.has(date)) {
-        if (days.size >= MAX_RECEIPT_DAYS + 2) throw Error('Too many daily checkpoint selections');
-        days.set(date, { day: receiptWindow(date), unsafe: new Set() });
-      }
-      const { day, unsafe } = days.get(date);
-      if (span.first < Date.parse(day.start) - 25 * 3600000 || span.last >= Date.parse(day.end) + 25 * 3600000) {
-        unsafe.add(key);
-      }
-    }
-  }
-  for (const { day, unsafe } of days.values()) {
+  const receiptDays = [];
+  for (const { day, unsafe } of projection.days.values()) {
     if (Date.parse(day.start) < interval.start || Date.parse(day.end) > interval.end) continue;
     if (receiptDays.length >= MAX_RECEIPT_DAYS) throw Error('Too many daily checkpoint selections');
     const selection = await select(day, { scans: projection.scans, unsafe });

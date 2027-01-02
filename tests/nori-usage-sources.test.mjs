@@ -3599,3 +3599,49 @@ test('a turn beyond both lookup windows cannot hide an independent daily row', a
   }
   assert.equal(requests.filter(r => r.method === 'POST').length, 0);
 });
+
+for (const reverse of [false, true]) for (const far of [false, true]) {
+  for (const triggers of [false, true]) for (const stepFirst of [false, true]) {
+    const label = 'reverse=' + reverse + ', far=' + far + ', other turns=' + triggers + ', stepFirst=' + stepFirst;
+    test('wide export aligns the call-only root before a reset, ' + label, async t => {
+      const last = calendarDayBounds({ date: far ? '2026-11-07' : '2026-11-06' });
+      const at = ms => new Date(ms).toISOString();
+      const firstTime = Date.parse(bounds.end) - 1000;
+      const secondTime = Date.parse(last.start) + (far ? 3600000 : 0);
+      const a = checkpointFixture(t, [
+        cumulative(snapshot(8, 2, 0), at(firstTime)),
+        cumulative(snapshot(0, 0, 0), at(secondTime + 5000)),
+      ]);
+      const b = checkpointFixture(t, [{ ...record('actual', snapshot(8, 2, 0)), timestamp: at(secondTime) }]);
+      if (triggers) {
+        for (const [i, edge] of [bounds.end, last.start].entries()) {
+          const thread = 'independent-' + i;
+          codexJournal(a.codexRoots[0].root, thread + '.jsonl', { thread, events: [
+            cumulative(snapshot(4, 1, 0), at(Date.parse(edge) - 1000)),
+            { ...record(thread, snapshot(4, 1, 0)), timestamp: at(Date.parse(edge) + 1000) },
+          ] });
+        }
+      }
+      const roots = await readRoots(t, reverse ? [b, a] : [a, b], false);
+      const config = await journalReader(t, roots, true)({ start: bounds.start, end: last.end });
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = bounds => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      for (const day of stepFirst ? [bounds, last] : [last, bounds]) {
+        const options = { config, bounds: day, now, readNativePrices: false };
+        const result = await collectNoriUsageSources(options);
+        if (far && day === bounds) {
+          assert.equal(result.coverage.complete, false);
+          assert.equal(result.rows.some(row => row.in === 8), false);
+          await assert.rejects(refresh(day), /refresh refused/);
+        } else {
+          assert.equal(result.coverage.complete, true);
+          assert.equal(result.rows.filter(row => row.in === 8).length, 1);
+          if (reported.size) await assert.rejects(refresh(day), /Conflicting native reported/);
+          else await refresh(day);
+        }
+      }
+      assert.equal([...reported.values()].filter(row => row.in === 8).length, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    });
+  }
+}

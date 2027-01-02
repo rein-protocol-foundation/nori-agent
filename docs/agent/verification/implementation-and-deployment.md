@@ -14,7 +14,11 @@ passed. The initial wider suite passed 3,099 with no failures. Independent
 review then reproduced a second charge when the call was exactly 25 hours
 past the checkpoint day's end. Of the 32 boundary cases, 24 failed before
 the correction. All 32 and an additional unrelated-row control now pass.
-The final wider suite passed 3,132 with no failures. Two opt-in native
+The wider suite then passed 3,132. A second independent review found that
+only one root might see a reset, separating matching records before the
+window check. Twelve of 16 additional cases failed initially. All 16 pass
+after aligning sequences across roots before selecting dates. The wider
+suite passed 3,148 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
