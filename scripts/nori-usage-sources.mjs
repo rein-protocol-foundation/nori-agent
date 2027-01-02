@@ -250,7 +250,10 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     const marker = agentEndpoint(actual.agent, actual.t);
     const key = tag ?? marker?.tag;
     if (key) {
-      const boundary = marker?.tag === key ? marker.boundary : -Infinity;
+      // If the current journals prove two separate transitions ending at
+      // this instant, the reset owns its own ID, not the earlier step.
+      const boundary = guards?.sharedResets.has(id) ? Date.parse(actual.t)
+        : marker?.tag === key ? marker.boundary : -Infinity;
       charged.set(key, Math.min(charged.get(key) ?? Infinity, boundary));
     }
     if (blocked.has(legacyTag(actual.rid))) throw new Error('Conflicting native reported usage identity');
@@ -558,7 +561,7 @@ function journalDeltas(journals) {
   }
   const deltas = [];
   for (const journal of journals) {
-    let previous, spans, predecessor, recoveryAt, advanced = false;
+    let previous, spans, predecessor, recoveryAt, zeroAt, previousAt, advanced = false;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
@@ -574,8 +577,16 @@ function journalDeltas(journals) {
           span.amount = amount;
         }
       }
-      if (!usage || resetsCounters(total, previous)) predecessor = null;
-      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor, recoveryAt, advanced });
+      const reset = usage && resetsCounters(total, previous);
+      if (!usage || reset) predecessor = null;
+      // A late copy can fall anywhere between the reset and the first
+      // new increment. Repeated zeros do not move the boundary forward.
+      const at = Date.parse(item.t);
+      const resetAt = reset && advanced ? zeroAt ?? previousAt : undefined;
+      if (usage && advanced && !total.input_tokens && !total.output_tokens) zeroAt = Math.min(zeroAt ?? at, at);
+      else zeroAt = undefined;
+      previousAt = at;
+      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor, recoveryAt, advanced, resetAt });
       if (total?.input_tokens || total?.output_tokens) advanced = true;
       // Recovery separates sequences, not just the first increment.
       if (!usage) recoveryAt = previous === null && total ? Date.parse(item.t) : null;
@@ -1206,6 +1217,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             if (selected) {
               ranges.totals.set(step, endpointTag(item.threadId, item.total.input_tokens, item.total.output_tokens));
               ranges.endpointTimes.set(step, ms);
+              if (origin === step && item.resetAt >= bounds.start && item.resetAt < bounds.end) {
+                // A hidden reset has no public clock. The start of the
+                // receipt interval is not evidence of a reset.
+                const boundary = Math.min(item.resetAt, ms);
+                ranges.resetTimes.set(step, Math.min(ranges.resetTimes.get(step) ?? ms, boundary));
+              }
             }
             // Daily rows already carry a time. A private or wide step
             // can fall in the hidden part of a different root's interval.
@@ -1550,7 +1567,7 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
   // A zero delta points to the last advancing step, even across turns.
   // Preserve its earliest observed clock without changing either ID or
   // the physical order used to choose the terminal checkpoint.
-  const observed = new Map(ranges.endpointTimes), parents = new Map();
+  const observed = new Map(ranges.endpointTimes), parents = new Map(), sharedResets = new Set();
   for (const [step, turn, prior, input, output] of ranges.endpoints) {
     if (selected.has(step)) {
       if (selected.get(prior) === turn) continued.add(prior);
@@ -1558,6 +1575,13 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
     }
     if (input || output || !selected.has(prior) || ranges.totals.get(step) !== ranges.totals.get(prior)) continue;
     const at = ranges.endpointTimes.get(step);
+    const origin = ranges.origins.get(step);
+    // One journal showed a zero increment, another a confirmed reset
+    // at that very same endpoint. Their preceding steps remain distinct.
+    if (origin && ranges.origins.get(origin) === origin && selected.has(origin) &&
+        ranges.endpointTimes.get(prior) < at && !ranges.origins.has(prior)) {
+      sharedResets.add('nori-usage:' + origin);
+    }
     if (at < observed.get(prior)) observed.set(prior, at);
   }
   // A reset separates the whole sequence, including later increments.
@@ -1569,7 +1593,8 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
     let step = id;
     while (selected.has(step) && !boundaries.has(step)) {
       if (ranges.origins.get(step) === step) {
-        boundaries.set(step, observed.get(step));
+        const resetAt = ranges.resetTimes.get(step);
+        boundaries.set(step, resetAt == null ? undefined : Math.min(observed.get(step), resetAt));
         break;
       }
       boundaries.set(step, undefined);
@@ -1639,7 +1664,7 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
     if (boundary != null) resets.add(id);
     if (mixed.has(id) || resets.has(id)) clocks.set(id, boundary ?? observed.get(step));
   }
-  return { tags, implicit, lookup, calls: mixed, clocks, resets, wire };
+  return { tags, implicit, lookup, calls: mixed, clocks, resets, sharedResets, wire };
 }
 
 // Matching turns may be split between isolated roots. Link opposite
@@ -3526,9 +3551,13 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       if (!Array.isArray(value.origins) || value.origins.length > MAX_ROWS) throw Error();
       const known = new Set([...(value.endpoints ?? []), ...(value.contextSteps ?? [])].map(([id]) => id));
       for (const tuple of value.origins) {
-        if (!Array.isArray(tuple) || ![3, 4, 5].includes(tuple.length)) throw Error();
-        const [step, origin, dimensions, tag, at] = tuple;
-        if (tuple.length === 5) {
+        if (!Array.isArray(tuple) || ![3, 4, 5, 6].includes(tuple.length)) throw Error();
+        const [step, origin, dimensions, tag, at, resetAt] = tuple;
+        if (tuple.length === 6) {
+          if (step !== origin || !Number.isSafeInteger(resetAt) || resetAt < interval.start || resetAt > at) throw Error();
+          ranges.resetTimes.set(step, Math.min(ranges.resetTimes.get(step) ?? at, resetAt));
+        }
+        if (tuple.length >= 5) {
           if (!Number.isSafeInteger(at) || at < interval.start || at >= interval.end ||
               (ranges.endpointTimes.has(step) && ranges.endpointTimes.get(step) !== at)) throw Error();
           ranges.endpointTimes.set(step, at);
@@ -3984,7 +4013,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], totals: new Map(), endpointTimes: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    interval, ledgerGuards: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
@@ -4200,7 +4229,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
         .map(([step, tag]) => [step, ranges.origins.get(step) ?? null, tag,
           ...(ranges.totals.has(step) ? [ranges.totals.get(step)] : []),
           ...(ranges.endpointTimes.has(step) && ranges.endpointTimes.get(step) >= interval.start &&
-            ranges.endpointTimes.get(step) < interval.end ? [ranges.endpointTimes.get(step)] : [])]);
+            ranges.endpointTimes.get(step) < interval.end ? [ranges.endpointTimes.get(step),
+              ...(ranges.resetTimes.get(step) >= interval.start ? [ranges.resetTimes.get(step)] : [])] : [])]);
       if (origins.length > MAX_ROWS) throw Error();
       if (origins.length) exportMetadata.origins = origins;
     }

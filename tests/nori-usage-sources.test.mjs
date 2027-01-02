@@ -5083,10 +5083,14 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
       cumulative(snapshot(22, 2, 0), at(-3000)), cumulative(snapshot(0, 0, 0), at(-2000)),
       second({ ...record('independent', usage), timestamp: at(-1) }), second(cumulative(usage, at(1))),
     ]);
-    const earlier = checkpointFixture(t, [cumulative(usage)]);
+    const earlier = checkpointFixture(t, [cumulative(usage, at(-2001))]);
+    const afterZero = checkpointFixture(t, [cumulative(usage)]);
     const service = nativeService();
     const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
     assert.equal((await refresh(reset)).refresh.accepted, 2);
+    // An observation inside the reset sequence cannot prove independence
+    // merely by preceding the first charged increment by one millisecond.
+    await assert.rejects(refresh(afterZero), /Conflicting native reported/);
     assert.equal((await refresh(earlier)).refresh.accepted, 1);
     assert.equal((await refresh(reset)).refresh.skipped, 2);
     assert.equal(service.reported.size, 3);
@@ -5254,11 +5258,62 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
       assert.equal(first.refresh.accepted, 2);
       const entry = [...service.reported.values()].find(row => row.in === 11);
       assert.equal(entry.t, at(mixed ? 2001 : 2000));
-      assert.ok(entry.agent.endsWith(mixed ? '.-2.r' : '.-1.r'));
+      assert.ok(entry.agent.endsWith(mixed ? '.-1001.r' : '.-1000.r'));
       service.requests.length = 0;
       await assert.rejects(refresh([tail]), /Conflicting native reported/);
       assert.ok(service.requests.every(r => r.method !== 'POST'));
       assert.equal(service.reported.size, 2);
+    });
+  }
+
+  for (const mixed of [false, true]) for (const observed of [false, true]) {
+    for (const offset of [-1, 0, 1, 999]) for (const changeTurn of [false, true]) {
+      test('late repeat respects the explicit zero boundary, ' + [mode, mixed, observed, offset, changeTurn], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0);
+        const turn = (event, id = 'turn-2') => ({ ...event, payload: { ...event.payload, turn_id: id, model: 'gpt-5.4-mini' } });
+        const events = [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(0, 0, 0), at(1000)),
+          turn(cumulative(usage, at(2000)))];
+        if (mixed) events.push(turn({ ...record('new', usage), timestamp: at(2001) }));
+        const repeat = turn(cumulative(usage, at(1000 + offset)), changeTurn ? 'turn-3' : 'turn-2');
+        const service = nativeService();
+        const refresh = async records => refreshNoriUsage({
+          config: await read(t, [checkpointFixture(t, records)]), bounds, now, fetchImpl: service.fetchImpl,
+        });
+        assert.equal((await refresh(events)).refresh.accepted, 2);
+        if (observed && offset >= 0) assert.equal((await refresh([...events, repeat])).refresh.skipped, 2);
+        service.requests.length = 0;
+        if (offset < 0) {
+          assert.equal((await refresh([repeat])).refresh.accepted, 1);
+        } else {
+          await assert.rejects(refresh([repeat]), /Conflicting native reported/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), offset < 0 ? 48 : 36);
+      });
+    }
+  }
+
+  for (const mixed of [false, true]) for (const observed of [false, true]) {
+    test('a hidden overnight reset cannot prove the earlier repeat independent, ' + [mode, mixed, observed], async t => {
+      const earlier = calendarDayBounds({ date: '2026-11-04' });
+      const at = ms => new Date(Date.parse(bounds.start) + ms).toISOString();
+      const usage = snapshot(11, 1, 0);
+      const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+      const events = [cumulative(snapshot(22, 2, 0), at(-2000)), cumulative(snapshot(0, 0, 0), at(-1000)),
+        second(cumulative(usage, at(1)))];
+      if (mixed) events.push(second({ ...record('new', usage), timestamp: at(2) }));
+      const repeat = second(cumulative(usage, at(-1)));
+      const service = nativeService();
+      const refresh = async (records, day) => refreshNoriUsage({
+        config: await read(t, [checkpointFixture(t, records)], day), bounds: day, now, fetchImpl: service.fetchImpl,
+      });
+      assert.equal((await refresh(events, bounds)).refresh.accepted, 1);
+      if (observed) assert.equal((await refresh([...events, repeat], bounds)).refresh.skipped, 1);
+      service.requests.length = 0;
+      await assert.rejects(refresh([repeat], earlier), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 1);
     });
   }
 
@@ -5301,5 +5356,28 @@ for (const change of ['before', 'end', 'fraction', 'absent']) {
     else origin[4] = { before: Date.parse(bounds.start) - 1, end: Date.parse(bounds.end), fraction: Date.parse(time) + 0.5 }[change];
     writeFileSync(path, JSON.stringify(data));
     await checkNative(config, change === 'absent' ? [11, 0, 0, 1, 0] : undefined);
+  });
+}
+
+for (const change of ['before', 'after', 'fraction', 'implicit', 'absent']) {
+  test('validate protected reset boundary, ' + change, async t => {
+    const at = ms => new Date(Date.parse(time) + ms).toISOString();
+    const root = checkpointFixture(t, [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(0, 0, 0), at(1000)),
+      cumulative(snapshot(0, 0, 0), at(1500)), cumulative(snapshot(11, 1, 0), at(2000))]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    const origin = data.origins.find(([step, key]) => step === key);
+    assert.equal(origin[5], Date.parse(at(1000)));
+    if (change === 'absent') origin.pop();
+    else if (change === 'implicit') data.origins.find(([, key]) => !key).push(Date.parse(time));
+    else origin[5] = { before: Date.parse(bounds.start) - 1, after: origin[4] + 1, fraction: origin[5] + 0.5 }[change];
+    writeFileSync(path, JSON.stringify(data));
+    const service = nativeService();
+    const result = refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+    if (change === 'absent') assert.equal((await result).refresh.accepted, 2);
+    else {
+      await assert.rejects(result, /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    }
   });
 }

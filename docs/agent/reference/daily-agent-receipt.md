@@ -175,6 +175,10 @@ their own charges. Physical transition IDs stay in the export.
 The optional fourth element of an origin is a rejection tag for the
 thread and cumulative primary counts. An optional fifth element gives
 the checkpoint time in epoch milliseconds within the exported interval.
+For a confirmed reset the optional sixth element gives the start of the
+interval in which the new sequence could have begun. Use the first zero
+after nonzero usage or, for a direct decrease, the preceding observation.
+Never expose a reset outside the export or substitute the receipt start.
 Those counts span turns. If a prefix
 and an apparent first step share an endpoint but the observation proving
 the copy is missing, refuse ambiguous usage. A confirmed reset remains
@@ -191,8 +195,11 @@ sequences can carry `:acp-end-` and the 24 hex digits of the endpoint tag
 on the native reported agent label. When known, append a dot and the
 signed offset in milliseconds from the reported row to the earliest
 observation of its endpoint. A final `.r` marks a proven reset. In that
-case the offset identifies the earliest observation along the sequence
-from the reset through this step, including any repeated snapshots.
+case the offset identifies the earliest of the reset boundary and the
+observations through this step, including any repeated snapshots.
+A timestamp inside that interval cannot prove an independent charge.
+When a repeat and a confirmed reset end at the same instant in separate
+journals, preserve the distinct transition preceding the repeat.
 Native agent groupings can therefore split by endpoint and offset. The
 daily receipt always uses the original agent label. No raw thread or
 response ID is included.
@@ -218,6 +225,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 核对供应商、模型及分项后只计长日志中的一次增量。开头的零值本身不能证明重置。
 独立线程和真实重置分别计量。导出保留增量标识。`origins` 第四项可带终值防重标签，
 第五项可记录导出区间内的快照时间，单位为自 Unix 纪元起的毫秒数。
+已确认重置的第六项可记录新序列可能开始的最早时间。显式归零取非零用量后的
+首次归零时间，直接下降则取前一项观察时间。区间外的重置时间不导出，也不以
+导出起点代替。
 `repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
 
 累计计数跨轮次延续，终值标签按线程及累计输入、输出生成。日志轮换后，前缀与单独的
@@ -226,7 +236,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 始终沿用原请求标识。混合日志和已确认重置的序列可在原生 agent 名称后附加
 `:acp-end-`、24 位十六进制标签和时间差。时间差以点号分隔，单位为毫秒，
 取该终值最早观察时间减去入账时间。末尾的 `.r` 表示已确认重置，此时时间差采用
-从重置后的首个增量到本步之间的最早观察时间，包含重复快照。原生账本按 agent
+重置边界与后续各步的最早时间，包含重复快照。落在该区间内的时间无法证明用量独立。
+不同日志的重复快照和明确重置终值恰好同时出现时，保留重复快照之前的独立增量。
+原生账本按 agent
 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
 
 混合日志追加调用后，按已核对的完整调用集合，为每笔新账保留相应序列的终值标签。

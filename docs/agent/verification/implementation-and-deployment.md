@@ -81,6 +81,18 @@ agent groupings can split for cumulative reset sequences too. Another
 All 192 and 66 dispatch controls passed. The wider suite passed 6,318
 with the same three skips. CI exercises reset metadata after restart.
 
+Independent review blocked `0d30dff9` when a backdated repeat arrived
+after a confirmed reset was already charged. Of 128 new controls, 96
+failed before the fix. Using midnight for a hidden reset then failed 12
+of 16 overnight checks. Preserve the first explicit zero or the previous
+sample on a direct decrease. Omit private reset times. In the earlier
+clock control the apparent independent step fell after zero. Keep that
+sample as a rejection case and accept the control 1 ms before zero.
+A repeat sharing its endpoint with a distinct reset still preserves its
+preceding increment. All 149 new checks, including five export validation
+cases, and the 66 dispatch controls passed. The wider suite passed 6,467
+with the same three skips. CI checks the new native offset after restart.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous
