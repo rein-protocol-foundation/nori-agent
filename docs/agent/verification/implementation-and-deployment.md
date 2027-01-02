@@ -365,6 +365,20 @@ All 66 dispatch checks passed. The wider suite passed 13,772 with
 the same three skips. Scaffold and whitespace checks passed. Native
 persistence remains for CI.
 
+Independent review blocked `0b4cd411`. A shorter journal could shift
+the occurrence numbers of successive resets and add 24 tokens to an
+existing 48. In the first 288 cases, 96 allowed an ambiguous charge.
+Checking only the preceding edge was insufficient. Compare the distinct
+resets at the same turn, total and timestamp with the resets each
+candidate start precedes. A confirmed earlier start permits the extra
+charge. Otherwise the ambiguous refresh makes no POST. All 352 new
+cases and 66 dispatch checks passed. In 14,039 synthetic direct reads
+of three to six snapshots with a suffix, a final snapshot alone always
+preserved the exact total. Longer suffixes either preserved the total
+or failed closed. The wider suite passed 14,124 with the same three
+skips. Scaffold and whitespace checks passed. Native persistence remains
+for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

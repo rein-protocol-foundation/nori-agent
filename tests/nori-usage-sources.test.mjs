@@ -5587,6 +5587,63 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const reverse of [false, true]) for (const split of [false, true]) for (const zero of [false, true]) {
+    for (const repeats of [2, 3, 5]) for (const variant of ['short', 'proven', 'copy']) {
+      test('overlapping ACP resets need a consistent initial charge, ' + [mode, reverse, split, zero, repeats, variant], async t => {
+        const half = cumulative(snapshot(11, 1, 0)), total = cumulative(snapshot(22, 2, 0));
+        const origin = cumulative(snapshot(0, 0, 0));
+        const events = [half, total, ...(zero ? [origin] : []), half];
+        for (let i = 1; i < repeats; i++) events.push(origin, half);
+        const base = checkpointFixture(t, events);
+        const roots = [base, checkpointFixture(t, [half])];
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const charged = () => [...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0);
+        if (reverse) roots.reverse();
+        const size = 2 + repeats;
+        assert.equal((await refresh()).refresh.accepted, size);
+        assert.equal(charged(), 12 * size);
+        service.requests.length = 0;
+        const add = (file, events) => {
+          if (split) roots.push(checkpointFixture(t, events));
+          else codexJournal(base.codexRoots[0].root, file, { events });
+        };
+        add('short.jsonl', variant === 'copy' ? events : events.slice(1));
+        if (variant === 'proven') add('history.jsonl', [total, origin, ...events]);
+        if (reverse) roots.reverse();
+        if (variant === 'short') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          roots.reverse();
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal(charged(), 12 * size);
+          return;
+        }
+        const extra = Number(variant === 'proven');
+        assert.equal((await refresh()).refresh.accepted, extra);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, size + extra);
+        assert.equal(charged(), 12 * size + 24 * extra);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) for (const split of [false, true]) {
+    for (const [history, offset] of [[[1, 2, 0, 2], 1], [[1, 0, 1, 2, 1], 3], [[3, 1, 2, 1], 2], [[2, 1, 3, 1], 2]]) {
+      test('an ACP suffix cannot charge its first total across shifted resets, ' + [mode, reverse, split, history], async t => {
+        const events = history.map(n => cumulative(snapshot(n * 11, n, 0)));
+        const base = checkpointFixture(t, events), roots = [base, checkpointFixture(t, [events.at(-1)])];
+        if (split) roots.push(checkpointFixture(t, events.slice(offset)));
+        else codexJournal(base.codexRoots[0].root, 'short.jsonl', { events: events.slice(offset) });
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const config = await read(t, roots);
+        await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      });
+    }
+  }
+
   for (const order of ['ab', 'ba', 'abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
     'cabd', 'cadb', 'cbad', 'cbda', 'cdab', 'cdba', 'dabc', 'dacb', 'dbac', 'dbca', 'dcab', 'dcba']) {
     for (const alternate of order.length === 2 ? [true] : [false, true]) for (const proof of ['none', 'lower', 'higher', 'both']) {

@@ -173,9 +173,11 @@ of a reset separate even at one timestamp. The first advance keeps its
 original ID. When a reset repeats an entire sequence at the same clock,
 number later occurrences of each identical positive transition within
 that journal. Copies start their own count so a complete copy adds no
-charge. If a shorter file starts immediately before a repeated reset,
-require a continuous history to establish whether its initial amount
-is independent. Otherwise refuse the refresh.
+charge. A truncated journal can number identical resets differently.
+If its initial total also appears as an increment, check its position
+against every matching reset in the same thread, turn and millisecond.
+When that start is itself a reset, use the enclosing journal's evidence.
+Refuse the refresh if the reset counts leave the initial charge ambiguous.
 When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
 Follow the same predecessor through any ordinary increments between
@@ -292,8 +294,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 对非零累计值的零增量观察，标识中加入前一次实际增量的标识。即使时间戳相同，也能区分
 重置两侧的重复快照。首次实际增量沿用原标识。重置后若在同一毫秒再次出现完全相同
 的增量序列，按该增量在单份日志内的出现次数区分后续记录。各副本独立计数，完整
-副本不会增加费用。若短文件恰从重复重置前一步开始，需要连续日志证明起始用量是否
-独立。无法确定时拒绝刷新。
+副本不会增加费用。截短日志中相同重置的序号可能错位。若短文件的首个累计值也对应
+其他文件中的增量，核对该起点与同一线程、轮次、毫秒内每次同值重置的先后关系。
+起点本身也是重置时，使用包含该起点的更完整日志核对。归属不明时拒绝刷新。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
 若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
 多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的

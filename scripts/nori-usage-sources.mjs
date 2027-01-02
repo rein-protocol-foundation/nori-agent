@@ -1588,15 +1588,46 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 // and a physical predecessor. Follow the recorded path from the reset
 // through later advances and repeats, without using tentative aliases.
 function protectResetStarts(ranges, related) {
-  const next = new Map(), reached = new Map(), pending = [];
-  for (const [step, , prior] of ranges.endpoints) {
+  const next = new Map(), reached = new Map(), pending = [], stamps = new Map();
+  for (const [step, turn, prior] of ranges.endpoints) {
+    if (ranges.origins.get(step) === step && ranges.totals.has(step) && ranges.endpointTimes.has(step)) {
+      stamps.set(step, [turn, ranges.totals.get(step), ranges.endpointTimes.get(step)].join(':'));
+    }
     if (!prior) continue;
     if (!next.has(prior)) next.set(prior, new Set());
     next.get(prior).add(step);
   }
-  for (const [, root] of ranges.resetPairs.values()) {
+  // A truncated journal can number repeated resets from a different
+  // offset. Count distinct resets and how many each starting step
+  // actually precedes. The same pair in two copies counts only once.
+  const counts = new Map(), coverage = new Map();
+  for (const [first, root] of ranges.resetPairs.values()) {
+    const stamp = stamps.get(root);
+    if (stamp) {
+      if (!reached.has(root)) counts.set(stamp, (counts.get(stamp) ?? 0) + 1);
+      const key = first + stamp;
+      coverage.set(key, (coverage.get(key) ?? 0) + 1);
+    }
     if (!reached.has(root)) pending.push(root);
     reached.set(root, root);
+  }
+  // An apparent starting amount that also occurs as an increment
+  // needs a consistent position relative to every identical reset.
+  // If the start is itself a reset, use the enclosing history.
+  const full = new Set(), candidates = new Set();
+  for (const [step, origin] of ranges.origins) if (step !== origin) candidates.add(origin);
+  for (const [first, root] of ranges.resetPairs.values()) {
+    const stamp = stamps.get(root);
+    if (stamp && coverage.get(first + stamp) === counts.get(stamp)) full.add(stamp);
+  }
+  for (const [first, root] of ranges.resetPairs.values()) {
+    const stamp = stamps.get(root);
+    if (!stamp || !candidates.has(first)) continue;
+    const proved = reached.has(first) ? full.has(stamp) : coverage.get(first + stamp) === counts.get(stamp);
+    if (!proved) {
+      ranges.invalidSteps.add(first);
+      ranges.invalidSteps.add(root);
+    }
   }
   for (const prior of pending) {
     const root = reached.get(prior);
@@ -1627,49 +1658,22 @@ function protectResetStarts(ranges, related) {
 // before deleting a charge. Conflicting histories can also supply two
 // predecessors for a reset, only one of which closes the cycle.
 function checkResetCycles(ranges) {
-  const next = new Map(), incoming = new Map(), steps = new Map(), stamps = new Map();
+  const next = new Map(), incoming = new Map(), steps = new Map();
   function link(from, to) {
     if (!next.has(from)) next.set(from, []);
     next.get(from).push(to);
     incoming.set(to, (incoming.get(to) ?? 0) + 1);
   }
-  for (const [step, turn, prior] of ranges.endpoints) {
+  for (const [step, , prior] of ranges.endpoints) {
     const id = ledgerLink(step);
     steps.set(id, step);
-    if (ranges.resetPairs.size > 1 && ranges.totals.has(step) && ranges.endpointTimes.has(step)) {
-      stamps.set(id, [turn, ranges.totals.get(step), ranges.endpointTimes.get(step)].join(':'));
-    }
     if (prior) link(ledgerLink(prior), id);
   }
   for (const [id, step] of steps) {
     const origin = ranges.origins.get(step);
     if (origin && !ranges.origins.has(origin) && steps.has(ledgerLink(origin))) link(id, ledgerLink(origin));
   }
-  // A shorter file may start one step before a repeated reset. Its
-  // first reset then has a different occurrence number. Count both
-  // only if one journal places both after that same starting step.
-  const starts = new Map();
-  for (const [reset, prior] of ranges.ledgerResets) {
-    link(prior, reset);
-    if (!stamps.has(prior) || !stamps.has(reset)) continue;
-    const first = steps.get(prior), step = steps.get(reset);
-    if (!ranges.resetPairs.has(first + step)) continue;
-    const key = stamps.get(prior) + '/' + stamps.get(reset);
-    if (starts.has(key) && starts.get(key) !== first) {
-      ranges.invalidSteps.add(starts.get(key));
-      ranges.invalidSteps.add(first);
-    }
-    starts.set(key, first);
-  }
-  for (const [reset, prior] of ranges.ledgerResets) {
-    if (!stamps.has(prior) || !stamps.has(reset)) continue;
-    const step = steps.get(reset);
-    const first = starts.get(stamps.get(prior) + '/' + stamps.get(reset));
-    if (first && !ranges.resetPairs.has(first + step)) {
-      ranges.invalidSteps.add(first);
-      ranges.invalidSteps.add(step);
-    }
-  }
+  for (const [reset, prior] of ranges.ledgerResets) link(prior, reset);
   // Remove all steps reachable in a valid order. What remains depends
   // on a cycle, including charges that use a disputed baseline.
   const pending = [...next.keys()].filter(id => !incoming.has(id));
