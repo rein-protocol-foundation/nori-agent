@@ -255,6 +255,10 @@ outside the closed intervals cannot inherit another copy's match.
 Before comparing timestamps, combine overlapping portions of the same
 reset interval across the daily and enclosing views. Preserve gaps and
 separate reset identities.
+If a private call window appears in both views, it is outside the
+enclosing export. It cannot inherit the time of a different copy with
+the same response ID. Compare both the ID and the opaque window when
+checking whether a private observation survived narrowing.
 A file with no matching daily selection retains its full key inventory.
 Check those keys against the dates requested from the reported ledger.
 For a private neighbor timestamp, use the possible range on its side of

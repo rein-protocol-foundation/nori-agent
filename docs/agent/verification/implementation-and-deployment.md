@@ -89,7 +89,15 @@ earlier part of the same interval in a wider file. On `45e44508`, 30 of
 restored prior-day ledger checks even when the daily view clipped both
 ends. All 54 passed, as did 720 additional in-memory comparisons varying
 the prior call and reset times. The wider suite passed 3,992 with no
-failures. Two opt-in native
+failures.
+The sixteenth review found a private copy borrowing the timestamp of a
+visible copy in the same file when the export dates changed. Six of 108
+cases failed on `63d6fa98`. Removing the time check also broke reset
+alignment across files. Comparing private observations by ID and window
+instead fixed all 108 cases without exporting the private timestamp.
+Another 1,152 in-memory comparisons passed with the copies in separate
+journals under one root. The wider suite passed 4,100 with no failures.
+Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

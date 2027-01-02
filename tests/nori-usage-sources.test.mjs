@@ -4173,3 +4173,39 @@ for (const reset of [12, 24, 25]) for (const reverse of [false, true]) {
     });
   }
 }
+
+for (const mirror of [false, true]) for (const reverse of [false, true]) for (const reset of [0, 22, 22.99]) {
+  for (const order of ['call', 'step', 'legacy']) for (const mode of ['direct', 'daily', 'wide']) {
+    const label = mode + ', mirror=' + mirror + ', reverse=' + reverse + ', reset=' + reset + ', ' + order;
+    test('moving wide interval keeps each private response copy on its own side of a reset, ' + label, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const at = hours => new Date(Date.parse(bounds.start) + (mirror ? 23.75 - hours : hours) * 3600000).toISOString();
+      const callDay = mirror ? first : next;
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(usage, at(23));
+      const steps = [cumulative(usage, at(-0.75)), cumulative(snapshot(0, 0, 0), at(reset)), step];
+      const a = checkpointFixture(t, mirror ? steps.reverse() : steps);
+      const calls = [-0.5, 25].map(hours => ({ ...record('actual', usage), timestamp: at(hours) }));
+      const b = checkpointFixture(t, mirror ? [...calls].reverse() : calls);
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = async day => {
+        const period = (day === bounds) !== mirror ? { start: first.start, end: bounds.end } : { start: bounds.start, end: next.end };
+        const config = await readRoots(t, reverse ? [b, a] : [a, b], mode !== 'direct', mode === 'wide' ? period : day);
+        if (mode === 'wide') for (const file of config.imports) {
+          assert.ok(!readFileSync(file.path, 'utf8').includes(calls[day === bounds ? 1 : 0].timestamp));
+        }
+        return refreshNoriUsage({ config, bounds: day, now, fetchImpl });
+      };
+      if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      } else assert.equal((await refresh(order === 'call' ? callDay : bounds)).refresh.accepted, 1);
+      await assert.rejects(refresh(order === 'call' ? bounds : callDay), /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, order === 'legacy' ? 0 : 1);
+    });
+  }
+}

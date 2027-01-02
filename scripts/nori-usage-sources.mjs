@@ -2630,7 +2630,7 @@ function indexCallWindows(windows) {
 // A daily selection can be triggered by an unrelated turn in this file.
 // A different file may still need the original times to align resets,
 // or omitted identities to reject duplicates. Never use outer counts.
-function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, localTimes) {
+function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTimes) {
   const { guards } = ranges;
   const times = new Map();
   // A checkpoint can be billable only in a day selection. Its stable
@@ -2662,27 +2662,40 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, localTim
     if (later !== null) unpackKeys(later, 54);
     guards.sequences.push([turn, key, low, high, earlier, later]);
   }
+  const privateWindows = new Set();
   const takeWindow = indexCallWindows(callWindows);
   for (const window of callWindows) {
     const [turn, id, packed] = window;
     if (!opaque(turn) || !isUsageKey(id) || unpackKeys(packed, 27).length !== 27 * 32) throw Error();
     guards.callWindows.push(window);
+    privateWindows.add(id + packed);
+  }
+  // A day can see two copies of one response on opposite sides of a
+  // reset. Only the copy inside the enclosing export has a visible time.
+  // Its window appears in the day but not in the outer private inventory.
+  for (const window of selected?.callWindows ?? []) {
+    const [, id, packed] = window;
+    if (privateWindows.has(id + packed)) {
+      retained.add(id + packed);
+      continue;
+    }
+    const ms = times.get(id);
+    if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000 &&
+        (ms < bounds.start || ms >= bounds.end)) windowTimes.set(window, ms);
   }
   function retain(turn, kind, id) {
-    const ms = times.get(id);
+    const window = kind === 'call' && takeWindow(turn, kind, id);
+    const ms = window ? undefined : times.get(id);
     if (ms == null) {
-      if (!selected || retained.has(id)) return;
+      if (!selected || retained.has(window ? id + window[2] : id)) return;
     } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
-      if (kind === 'call' && retained.has(id) && (ms < bounds.start || ms >= bounds.end)) {
-        localTimes.set(id, ms);
-      }
       return;
     }
     if (!opaque(turn) || !isUsageKey(id)) throw Error();
     const key = [turn, kind, id];
     guards.keys.push(key);
     if (ms != null) ranges.referenceTimes.set(key, ms);
-    else if (kind === 'call') ranges.referenceWindows.set(key, takeWindow(turn, kind, id));
+    else if (window) ranges.referenceWindows.set(key, window);
   }
   for (const list of [endpoints, contextSteps]) for (const [step, turn, , input, output] of list) {
     if (!opaque(step) || !opaque(turn)) throw Error();
@@ -2752,18 +2765,19 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     // Different files can place copies of the same response on opposite
     // sides of a reset. Bind each time to its reference, not the
     // response ID shared by those files.
-    const localTimes = new Map();
+    const windowTimes = new WeakMap();
     function addTurn(turn, kind, rid) {
       const key = [turn, kind, rid];
       turnKeys.push(key);
       const window = (kind === 'call' || kind === 'earlier') && takeWindow(turn, kind, rid);
       if (window) ranges.referenceWindows.set(key, window);
-      if (localTimes.has(rid) && !(window && current.has(rid))) ranges.referenceTimes.set(key, localTimes.get(rid));
+      const ms = window ? windowTimes.get(window) : Date.parse(exportedRows.get(rid)?.t);
+      if (Number.isFinite(ms)) ranges.referenceTimes.set(key, ms);
       return key;
     }
     if (enclosing) {
       const { outer, receiptDays } = enclosing;
-      retainWindowKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges, localTimes);
+      retainWindowKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges, windowTimes);
     }
     // Optional version-one metadata. Old exports have no aliases. Neither
     // the ledger nor an individual exported row receives extra fields.
@@ -2840,7 +2854,6 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     for (const candidate of value.rows) {
       const ms = Date.parse(candidate?.t);
       exportedRows.set(candidate.rid, candidate);
-      localTimes.set(candidate.rid, ms);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
       else if (checkWindow && (ms < queryStart || ms >= queryEnd)) distant.add(candidate.rid);
     }
