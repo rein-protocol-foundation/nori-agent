@@ -2566,9 +2566,10 @@ function unpackConstraints(value) {
 }
 
 // A daily selection can be triggered by an unrelated turn in this file.
-// A different file may still need the omitted rows' identities. Keep a
-// separate, rejection-only inventory so no outer counts enter the receipt.
-function retainDistantKeys(outer, receiptDays, selected, bounds, guards) {
+// A different file may still need the original times to align resets,
+// or omitted identities to reject duplicates. Never use outer counts.
+function retainWindowKeys(outer, receiptDays, selected, bounds, ranges) {
+  const { guards } = ranges;
   const times = new Map();
   // A checkpoint can be billable only in a day selection. Its stable
   // identity still belongs to the enclosing interval's reset sequence.
@@ -2607,7 +2608,12 @@ function retainDistantKeys(outer, receiptDays, selected, bounds, guards) {
     const ms = times.get(id);
     if (ms == null) {
       if (!selected || retained.has(id)) return;
-    } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) return;
+    } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
+      if (kind === 'call' && retained.has(id) && (ms < bounds.start || ms >= bounds.end)) {
+        ranges.selectedTimes.set(id, ms);
+      }
+      return;
+    }
     if (!opaque(turn) || !isUsageKey(id)) throw Error();
     guards.keys.push([turn, kind, id]);
     if (ms != null) guards.selectedTimes.set(id, ms);
@@ -2672,7 +2678,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     unpackConstraints(value);
     if (enclosing) {
       const { outer, receiptDays } = enclosing;
-      retainDistantKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges.guards);
+      retainWindowKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges);
     }
     // Optional version-one metadata. Old exports have no aliases. Neither
     // the ledger nor an individual exported row receives extra fields.
@@ -3259,7 +3265,12 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   for (const [legacy, rid] of ranges.narrowedAliases) {
     if (identities.has(rid)) rememberCheckpoint(priorKeys, legacy, rid);
   }
-  assignSequences(ranges, turnKeys, identities);
+  // One root can supply a daily view while another still has its
+  // enclosing rows. Match their timestamps against both sets of reset
+  // intervals, without copying wider time bounds into a new export.
+  const sequences = ranges.guards.sequences.length
+    ? [...ranges.sequences, ...ranges.guards.sequences] : ranges.sequences;
+  assignSequences({ ...ranges, sequences }, turnKeys, identities);
   if (projection?.stepTimes && !projection.blocked) {
     projection.days = receiptSelections(projection.stepTimes, ranges.endpoints, turnKeys, identities);
   }

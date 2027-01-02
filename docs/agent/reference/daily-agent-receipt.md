@@ -235,6 +235,8 @@ turn identities and reset boundaries before accepting any restored row.
 This includes checkpoints visible only in a different daily selection.
 For a neighbor beyond the enclosing interval, the reader compares missing
 identities and opaque time blocks without exporting the neighbor's time.
+Inside the enclosing interval, compare the originally reported call times
+against both enclosing and daily reset intervals when combining files.
 Distant identities can only block a write. Their counts never enter the receipt. The normal
 single-day scheduler needs no extra selections.
 

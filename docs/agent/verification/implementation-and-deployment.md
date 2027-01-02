@@ -30,7 +30,11 @@ with explicit zero and nonzero calls passed. The wider suite passed 3,224.
 A fifth review found that neighbors outside the enclosing interval had
 only opaque metadata. Ten of 24 new checks failed before retaining those
 keys. All 24 and two private-time reset controls now pass. The wider suite
-passed 3,250 with no failures. Two opt-in native
+passed 3,250 with no failures. The sixth review reproduced a missed reset
+when one file used a daily selection and another used its enclosing data.
+Twelve of 32 checks failed initially. All 32 and another 32 with the call
+and checkpoint dates exchanged passed after retaining the original time
+and reset intervals. The wider suite passed 3,282 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

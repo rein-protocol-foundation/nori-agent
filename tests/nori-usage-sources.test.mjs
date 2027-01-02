@@ -3801,3 +3801,42 @@ for (const reverse of [true, false]) {
     assert.deepEqual(result.rows.map(r => r.in).sort(), [4, 6]);
   });
 }
+
+for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
+  for (const trigger of ['call', 'step', 'both', 'neither']) for (const input of [8, 9]) {
+    const label = 'reverse=' + reverse + ', stepFirst=' + stepFirst + ', trigger=' + trigger + ', input=' + input;
+    test('narrowed and enclosing reset intervals align across files, ' + label, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const last = calendarDayBounds({ date: '2026-11-06' });
+      const at = ms => new Date(ms).toISOString();
+      const edge = Date.parse(last.start), start = Date.parse(bounds.start);
+      const a = checkpointFixture(t, [
+        cumulative(snapshot(8, 2, 0), at(edge - 1000)),
+        cumulative(snapshot(0, 0, 0), at(edge + 2000)),
+      ]);
+      const b = checkpointFixture(t, [{ ...record('target', snapshot(input, 2, 0)), timestamp: at(edge + 1000) }]);
+      for (const [source, side] of [[a, 'step'], [b, 'call']]) {
+        if (trigger !== side && trigger !== 'both') continue;
+        codexJournal(source.codexRoots[0].root, 'other.jsonl', { thread: side, events: [
+          cumulative(snapshot(3, 1, 0), at(start - 1000)),
+          { ...record('extra-' + side, snapshot(3, 1, 0)), timestamp: at(start + 1000) },
+        ] });
+      }
+      const roots = reverse ? [b, a] : [a, b];
+      const config = await readRoots(t, roots, true, { start: first.start, end: last.end });
+      const { fetchImpl, reported, requests } = nativeService();
+      for (const day of stepFirst ? [bounds, last] : [last, bounds]) {
+        const options = { config, bounds: day, now, fetchImpl };
+        const result = await collectNoriUsageSources({ ...options, readNativePrices: false });
+        if (input === 9) {
+          assert.equal(result.coverage.complete, false);
+          assert.equal(result.rows.some(row => row.out === 2), false);
+          await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+        } else if (reported.size) await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+        else assert.ok((await refreshNoriUsage(options)).refresh.accepted >= 1);
+      }
+      assert.equal([...reported.values()].filter(row => row.out === 2).length, input === 8 ? 1 : 0);
+      assert.equal(requests.filter(r => r.method === 'POST').length, input === 8 ? 1 : 0);
+    });
+  }
+}
