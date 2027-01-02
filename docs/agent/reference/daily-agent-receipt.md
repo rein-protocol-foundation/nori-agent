@@ -231,6 +231,11 @@ snapshot, check both the declared turn and the active context used by
 older collectors. Copies may have different active contexts, but still
 represent one physical step. A neighboring step keeps its ledger keys
 even if its journal also contains a per-call fragment outside this day.
+The exporter keeps neighboring IDs on their own steps. The reader links
+them to calls only after applying the reset boundaries from all files.
+A reset between a call and a step allows both to be recorded. Without
+that reset, the step and its historical IDs still guard against a second
+charge in either date order.
 When narrowing a wider export, retain the aliases of a neighboring
 response if another source selects that response on this day.
 

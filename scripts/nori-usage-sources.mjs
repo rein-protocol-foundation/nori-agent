@@ -1125,6 +1125,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(key, group);
       }
+      function rememberNeighborStep(item) {
+        const target = 'nori-usage:' + hash(checkpointIdentity(item));
+        rememberTurn(turnKeys, item, target);
+        const aliases = checkpointAliases(item, ranges, target);
+        if (aliases.length) ranges.priorGroups.push([target, packKeys(aliases)]);
+      }
       const observations = [];
       for (const group of turns.values()) {
         const { calls, checkpoints, recoveryAt, resumed } = group;
@@ -1168,8 +1174,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             // can cross the boundary. No neighboring row enters the receipt.
             if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000 ||
                 !canLink(item)) continue;
-            let rid;
             if (item.p) {
+              let rid;
               const id = item.p.response_id;
               // Preserve the conflict for related checkpoints. A malformed
               // ID never identifies a response or supplies counters.
@@ -1189,13 +1195,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               rememberAdjacent(ranges, item.outsideRid, checkpointCall(item).evidence, item.model);
               continue;
             }
-            if (item.usage && Object.values(item.usage).some(Boolean)) {
-              rid = hash(checkpointIdentity(item));
-              const target = 'nori-usage:' + rid;
-              const aliases = checkpointAliases(item, ranges, target);
-              if (aliases.length) ranges.priorGroups.push([target, packKeys(aliases)]);
-            }
-            if (rid) rememberTurn(turnKeys, item, 'nori-usage:' + rid);
+            if (item.usage && Object.values(item.usage).some(Boolean)) rememberNeighborStep(item);
             continue;
           }
           const raw = item.p ? item.p.usage ?? {} : item.usage;
@@ -1247,6 +1247,15 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (contexts.has(context)) continue;
           contexts.add(context);
           seen.add(item.checkpoint);
+          // A separate root can still put a reset between this step and
+          // today's calls. Keep neighboring legacy keys on their step
+          // until every source has contributed its sequence boundaries.
+          const ms = Date.parse(item.t);
+          if (canLink(item) && (ms < bounds.start || ms >= bounds.end) &&
+              ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
+            rememberNeighborStep(item);
+            continue;
+          }
           const aliases = checkpointAliases(item, ranges, candidates[0]);
           aliases.push('nori-usage:' + hash(checkpointIdentity(item)));
           for (const alias of aliases) {
@@ -1369,7 +1378,7 @@ function checkLegacyConflicts(groups, turnKeys, identities, reject, checkLedger)
   return blocked;
 }
 
-function linkTurnKeys({ links: keys, turnKeys }, identities, priorKeys, conflict, cmo, priorGroups) {
+function linkTurnKeys({ links: keys, turnKeys }, identities, priorKeys, conflict, cmo, priorGroups, exporting) {
   const turns = new Map(), stepTurns = new Map();
   for (const [key, kind, rid] of keys) {
     if (kind === 'step') stepTurns.set(rid, key);
@@ -1389,7 +1398,7 @@ function linkTurnKeys({ links: keys, turnKeys }, identities, priorKeys, conflict
   // Do not expand unrelated neighboring inventories on the receiving host.
   for (const [key, packed] of priorGroups) {
     const group = turns.get(stepTurns.get(key) ?? key);
-    if (!group?.selectedCall) continue;
+    if (exporting || !group?.selectedCall) continue;
     for (const id of packedIds(unpackKeys(packed, 243))) group.prior.add(id);
   }
   for (const { call, step, prior, incomplete, invalidStep, invalidAdjacentStep, outsideCall } of turns.values()) {
@@ -1424,7 +1433,11 @@ function linkTurnKeys({ links: keys, turnKeys }, identities, priorKeys, conflict
     // Two candidates suffice to mark a neighboring key as ambiguous.
     calls.length = Math.min(calls.length, 2);
     steps.length = Math.min(steps.length, 2);
-    for (const id of [...step, ...prior]) for (const target of calls) rememberCheckpoint(priorKeys, id, target);
+    // Only bind selected rows during export. The reader rebuilds
+    // neighboring links after aligning resets across all files.
+    const aliases = exporting ? steps : [...step, ...prior];
+    for (const id of aliases) for (const target of calls) rememberCheckpoint(priorKeys, id, target);
+    if (exporting) continue;
     for (const id of call) {
       if (!identities.has(id)) for (const target of steps) rememberCheckpoint(priorKeys, id, target);
     }
@@ -3605,7 +3618,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     // Keep conflicts for the owner-aware rejection pass below.
     if (mergeAdjacentSubsets(next, neighbors, id, identity.row.model)) identity.evidence = next;
   }
-  linkTurnKeys(active, identities, priorKeys, conflict, cmo, ranges.priorGroups);
+  linkTurnKeys(active, identities, priorKeys, conflict, cmo, ranges.priorGroups, !!exportMetadata);
   const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.

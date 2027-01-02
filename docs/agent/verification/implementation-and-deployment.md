@@ -180,6 +180,18 @@ Reusing recovery blocks brought all six staggered-call cases below
 8,000,000 bytes. The 54 original comparisons passed. The wider suite
 passed 4,914 with no failures.
 
+Review 26 found that one file could bind a November 5 checkpoint to a
+November 6 call before another file supplied the intervening reset.
+On `904a172b`, 60 of 120 checks failed. Neighboring step IDs now travel
+with their historical keys until the reader aligns all reset intervals.
+All 120 passed across direct reads, daily exports, separate and combined
+wide exports, both date and file orders and a pre-existing ledger key.
+The original 54 passed. The wider suite passed 5,034 with three skips.
+An independent control changes the call from (8,2) to (9,2) after the
+reset. The first root rejects unequal totals before seeing the other
+root's reset. Direct reads also reproduce this on `c40449b9`. This is
+another case of the early rejection described below.
+
 A separate invalid-export control still fails closed as on `c40449b9`.
 Remove the local call from the checkpoint file, leaving a bad (11,3)
 snapshot reporting 15, a zero recovery, then a valid (8,2) step on the

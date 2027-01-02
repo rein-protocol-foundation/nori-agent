@@ -4628,3 +4628,37 @@ test('a private checkpoint window is optional, bounded and tied to one transitio
   writeFileSync(file, JSON.stringify(value));
   await checkNative(config, [8, 0, 0, 2, 0]);
 });
+
+for (const mode of ['direct', 'daily', 'wide', 'combined']) for (const reverse of [false, true]) {
+  for (const reset of [-0.5, 0, 0.5, 1.5, null]) for (const order of ['call', 'step', 'legacy']) {
+    test('a separate reset decides cross-date ledger aliases, ' + [mode, reverse, reset, order], async t => {
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const span = { start: bounds.start, end: next.end };
+      const at = hours => new Date(Date.parse(bounds.end) + hours * 3600000).toISOString();
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(usage, at(-1));
+      const call = { ...record('actual', usage), timestamp: at(1) };
+      const roots = [checkpointFixture(t, [step, call]),
+        checkpointFixture(t, reset == null ? [step] : [step, cumulative(snapshot(0, 0, 0), at(reset))])];
+      if (reverse) roots.reverse();
+      const { fetchImpl, reported, requests } = nativeService();
+      const refresh = async day => {
+        const config = mode === 'combined' ? await journalReader(t, await readRoots(t, roots, false), true)(span)
+          : await readRoots(t, roots, mode !== 'direct', mode === 'wide' ? span : day);
+        return refreshNoriUsage({ config, bounds: day, now, fetchImpl });
+      };
+      if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      } else assert.equal((await refresh(order === 'call' ? next : bounds)).refresh.accepted, 1);
+      const day = order === 'call' ? bounds : next;
+      const independent = reset != null && reset < 1;
+      if (independent) assert.equal((await refresh(day)).refresh.accepted, 1);
+      else await assert.rejects(refresh(day), /Conflicting native reported|refresh refused/);
+      assert.equal(reported.size, independent ? 2 : 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, reported.size - Number(order === 'legacy'));
+    });
+  }
+}
