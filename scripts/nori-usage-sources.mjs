@@ -938,7 +938,7 @@ function codexSequences(thread, bounds, ranges, wide) {
       // A private call or reset in a second file can fall inside our
       // numeric interval. Represent the span and its closing instant
       // separately so either file can establish which reset came first.
-      if (wide) ranges.resetWindows.push([key, callWindow(item, ms)]);
+      if (wide || ms <= bounds.start || ms > bounds.end) ranges.resetWindows.push([key, callWindow(item, ms)]);
       if (wide && low < high) {
         const width = 25 * 3600000;
         if (ranges.sequences.length + Math.ceil((high - low) / width) > MAX_ROWS) throw Error();
@@ -1697,12 +1697,13 @@ function timeWindow(item, start, end) {
 function assignSequences(ranges, keys) {
   if (!ranges.sequences.length) return;
   const intervals = new Map(), blocks = new Map(), assigned = new Map(), original = new Map();
-  const ends = new Map(), cuts = new Map(ranges.resetWindows);
+  const ends = new Map(), laterEnds = new Set(), cuts = new Map(ranges.resetWindows);
   for (const [turn, key, low, high, earlier, later] of ranges.sequences) {
     original.set(key, turn);
     if (!intervals.has(turn)) intervals.set(turn, []);
     if (low !== null) intervals.get(turn).push({ low, high, key });
     if (high !== null && later === null) ends.set(key, high);
+    if (later !== null) laterEnds.add(key);
     for (const packed of [earlier, later]) {
       if (packed === null) continue;
       for (const tag of packedIds(unpackKeys(packed, 54))) {
@@ -1722,10 +1723,19 @@ function assignSequences(ranges, keys) {
     }
     return false;
   }
+  function sideOfReceipt(key) {
+    if (!ends.has(key)) return laterEnds.has(key) ? 1 : -1;
+    const end = ends.get(key);
+    return end <= ranges.interval.start ? -1 : end > ranges.interval.end ? 1 : 0;
+  }
   function firstReset(turn, a, b) {
     if (!a || a === b) return b;
     if (!b) return a;
     if (ends.has(a) && ends.has(b)) return ends.get(a) <= ends.get(b) ? a : b;
+    // Every imported interval covers this receipt. Even when a reset
+    // itself is private, we know which side of the receipt it is on.
+    const sideA = sideOfReceipt(a), sideB = sideOfReceipt(b);
+    if (sideA !== sideB) return sideA < sideB ? a : b;
     if (containsCut(turn, b, a)) return a;
     if (containsCut(turn, a, b)) return b;
     // Older exports may lack proof of the order. Never let file order
@@ -1745,19 +1755,38 @@ function assignSequences(ranges, keys) {
     }
     return winners.get(block);
   }
-  // A daily view clips both ends of an enclosing reset interval. Union
-  // overlapping views of that reset before looking up a call by time.
-  // Keep gaps and distinct resets separate, even on the same turn.
-  for (const [turn, list] of intervals) {
-    if (list.length < 2) continue;
-    list.sort((a, b) => a.key.localeCompare(b.key) || a.low - b.low);
-    const merged = [];
-    for (const span of list) {
-      const last = merged.at(-1);
-      if (last?.key === span.key && span.low <= last.high) last.high = Math.max(last.high, span.high);
-      else merged.push(span);
+  // Clipping can make different resets appear to end at midnight.
+  // Compare only spans that actually contain a dated observation. A
+  // range-minimum tree avoids scanning every span for every copy.
+  const dated = new Map();
+  for (const tuple of keys) {
+    const turn = original.get(tuple[0]) ?? tuple[0];
+    const ms = ranges.referenceTimes.get(tuple);
+    if (!intervals.has(turn) || !Number.isFinite(ms)) continue;
+    if (!dated.has(turn)) dated.set(turn, new Map());
+    dated.get(turn).set(ms, undefined);
+  }
+  for (const [turn, matches] of dated) {
+    const times = [...matches.keys()].sort((a, b) => a - b);
+    const n = times.length, tree = new Array(2 * n);
+    function lowerBound(ms) {
+      let lo = 0, hi = n;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (times[mid] < ms) lo = mid + 1;
+        else hi = mid;
+      }
+      return n + lo;
     }
-    intervals.set(turn, merged.sort((a, b) => a.high - b.high || a.key.localeCompare(b.key)));
+    function include(i, key) { tree[i] = firstReset(turn, tree[i], key); }
+    for (const { low, high, key } of intervals.get(turn)) {
+      for (let l = lowerBound(low), r = lowerBound(high); l < r; l >>= 1, r >>= 1) {
+        if (l & 1) include(l++, key);
+        if (r & 1) include(--r, key);
+      }
+    }
+    for (let i = 2; i < tree.length; i++) include(i, tree[i >> 1]);
+    for (let i = 0; i < n; i++) matches.set(times[i], tree[n + i]);
   }
   // A shorter copy can end before the explicit zero. Its identical
   // physical step still belongs to the interval observed in the full copy.
@@ -1808,16 +1837,9 @@ function assignSequences(ranges, keys) {
       tuple[0] = window?.[0] ?? assigned.get(turn + id) ?? source;
       continue;
     }
-    const list = intervals.get(turn);
-    let low = 0, high = list.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (list[mid].high <= ms) low = mid + 1;
-      else high = mid;
-    }
     // A separate file can supply an earlier boundary by blocks alone.
     // Compare the numeric match with this reference's own window.
-    const numeric = list[low]?.low <= ms ? list[low].key : undefined;
+    const numeric = dated.get(turn)?.get(ms);
     const opaque = window && window[0] !== turn ? window[0] : undefined;
     tuple[0] = firstReset(turn, numeric, opaque) ?? source;
   }
@@ -3502,7 +3524,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    resetWindows: [], uncertainResets: new Set(),
+    interval, resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));

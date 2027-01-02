@@ -4472,3 +4472,25 @@ for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
     });
   }
 }
+
+for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+  for (const mode of ['direct', 'daily', 'combined', 'wide']) for (const input of [8, 9]) {
+    for (const [reset, call] of [[2, -1], [24.5, -1], [24.5, 1]]) {
+      const label = [files, mode, input, reset, call].join(', ');
+      test('a call uses the earliest reset even when the day clips its interval, ' + label, async t => {
+        const at = hours => new Date(Date.parse(bounds.start) + hours * 3600000).toISOString();
+        const span = { start: bounds.start, end: at(48) };
+        const usage = snapshot(8, 2, 0), zero = cumulative(snapshot(0, 0, 0), at(reset));
+        const roots = {
+          a: checkpointFixture(t, [cumulative(usage, at(1)), zero]),
+          b: checkpointFixture(t, [zero, cumulative(usage, at(25)), cumulative(snapshot(0, 0, 0), at(26))]),
+          c: checkpointFixture(t, [{ ...record('actual', snapshot(input, 2, 0)), timestamp: at(call) }]),
+        };
+        const ordered = [...files].map(key => roots[key]);
+        const config = mode === 'combined' ? await journalReader(t, await readRoots(t, ordered, false), true)(span)
+          : await readRoots(t, ordered, mode !== 'direct', mode === 'wide' ? span : bounds);
+        await checkNative(config, input === 8 ? [8, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+}

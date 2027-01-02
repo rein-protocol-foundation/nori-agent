@@ -263,14 +263,16 @@ assign a call to a reset interval. Out-of-range times stay private.
 Match anonymous windows per observation in each file, in call order.
 An earlier marker shares the following call's window. A dated copy
 outside the closed intervals cannot inherit another copy's match.
-Before comparing timestamps, combine overlapping portions of the same
-reset interval across the daily and enclosing views. Preserve gaps and
-separate reset identities. Files may omit different resets. When
+Check each observation against all intervals that contain it across
+the daily and enclosing views. Preserve gaps and separate reset identities. Files may omit different resets. When
 several intervals cover the same call, the earliest confirmed reset
 after the call closes its interval. A call at the reset belongs to
 the next interval. For clipped intervals, the optional `resetWindows`
-list identifies the closing instant by opaque blocks. If that instant
-still lies inside another matching interval, it closes first. When the
+list identifies the closing instant by opaque blocks. A reset inside
+the receipt day precedes a reset after the day. When both intervals
+end at midnight in the daily view, compare their actual closing
+instants. If one still lies inside the other interval, it closes first.
+No neighboring timestamp is needed in the daily export. When the
 order cannot be established, refuse the affected charges.
 If a private call window appears in both views, it is outside the
 enclosing export. It cannot inherit the time of a different copy with

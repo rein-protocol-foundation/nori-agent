@@ -142,6 +142,14 @@ either side. Another 288 in-memory comparisons passed with different
 cutoffs and the call stored together with or separately from the later
 reset. The original 54 comparisons passed. The wider suite passed
 4,491 with no failures.
+The twenty-second review found a valid call rejected when one reset
+was visible and the other was after midnight. On `67a5d307`, 66 of 144
+cases failed, including cases where both resets were clipped. The reader
+now compares the resets that enclose each observation using receipt
+boundaries and opaque blocks. All 144 cases passed across six root orders,
+four read paths and matching or excessive usage. Another 960 in-memory
+checks varied the second reset and the call time. The original 54
+comparisons passed. The wider suite passed 4,635 with no failures.
 Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
