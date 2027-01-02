@@ -3874,8 +3874,13 @@ function receiptSelections({ stepTimes, mixedCalls, copies, interval, before, af
   for (const [step, turn] of endpoints) {
     const ms = stepTimes.get(step);
     if (!Number.isFinite(ms)) continue;
+    // A local call can displace this step before another root supplies
+    // a reset between them. Recheck the step's own date even if the
+    // call now belongs to a different sequence outside the day window.
+    const date = receiptDate.format(ms);
+    if (!identities.has('nori-usage:' + step)) selection(date);
     if (!steps.has(turn)) steps.set(turn, new Set());
-    steps.get(turn).add(receiptDate.format(ms));
+    steps.get(turn).add(date);
   }
   for (const [turn, kind, rid] of turnKeys) {
     if (kind !== 'call' || !identities.has(rid)) continue;

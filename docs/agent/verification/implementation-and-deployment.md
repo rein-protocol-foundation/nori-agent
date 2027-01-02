@@ -192,6 +192,14 @@ reset. The first root rejects unequal totals before seeing the other
 root's reset. Direct reads also reproduce this on `c40449b9`. This is
 another case of the early rejection described below.
 
+Review 27 found that a combined export could omit November 4 after
+another root separated its checkpoint from a November 6 call. On
+`6f9252d0`, 12 of 72 checks lost that day at or beyond the 25-hour
+boundary. The exporter now selects the displaced increment's own date.
+All 72 passed, including both ledger orders and the historical key.
+Varying the checkpoint and reset times passed 576 more comparisons.
+The original 54 passed. The wider suite passed 5,106 with three skips.
+
 A separate invalid-export control still fails closed as on `c40449b9`.
 Remove the local call from the checkpoint file, leaving a bad (11,3)
 snapshot reporting 15, a zero recovery, then a valid (8,2) step on the

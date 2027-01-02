@@ -4662,3 +4662,34 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) for (const reverse o
     });
   }
 }
+
+for (const mode of ['direct', 'daily', 'wide', 'combined']) for (const reverse of [false, true]) {
+  for (const offset of [-1, 0, 1]) for (const order of ['call', 'step', 'legacy']) {
+    test('a displaced checkpoint retains its date across another root’s reset, ' + [mode, reverse, offset, order], async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const span = { start: first.start, end: next.end };
+      const at = (hours, ms = 0) => new Date(Date.parse(first.end) + hours * 3600000 + ms).toISOString();
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(usage, at(-1));
+      const call = { ...record('actual', usage), timestamp: at(25, offset) };
+      const roots = [checkpointFixture(t, [step, call]),
+        checkpointFixture(t, [cumulative(snapshot(16, 4, 0), at(2)), cumulative(snapshot(0, 0, 0), at(24))])];
+      if (reverse) roots.reverse();
+      const { fetchImpl, reported } = nativeService();
+      const config = mode === 'combined' ? await journalReader(t, await readRoots(t, roots, false), true)(span)
+        : await readRoots(t, roots, mode === 'wide', span);
+      const refresh = async day => refreshNoriUsage({ bounds: day, now, fetchImpl,
+        config: mode === 'daily' ? await readRoots(t, roots, true, day) : config });
+      if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+        assert.equal((await refresh(first)).refresh.skipped, 1);
+      } else assert.equal((await refresh(order === 'call' ? next : first)).refresh.accepted, 1);
+      assert.equal((await refresh(order === 'call' ? first : next)).refresh.accepted, 1);
+      assert.deepEqual([...reported.values()].map(row => row.t).sort(), [step.timestamp, call.timestamp]);
+    });
+  }
+}
