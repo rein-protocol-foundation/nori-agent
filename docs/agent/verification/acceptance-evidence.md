@@ -1,5 +1,19 @@
 # Acceptance evidence
 
+## Native usage counters
+
+Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · Open. On `30ce3810`, eight of
+16 standalone cases and six of ten cache cases allowed incomplete or conflicting
+usage into a simulated import. All 26 passed after correction. The
+[source tests](../../../tests/nori-usage-sources.test.mjs) check that an unknown
+side of a call cannot become zero, compatible fragments count once and a disputed
+row contributes no known charge. A gap blocks the whole write while leaving
+unrelated complete calls visible. No live acceptance or subscription charge verified.
+
+基线原生用量 16 项中 8 项失败，缓存 10 项中 6 项失败。修复后 26 项通过。
+缺少输入或输出时不补零，显式零有效。相容片段合并后只计一次，争议记录不计入已知金额。
+缺口阻止整批写入，其他完整调用仍可见。真实环境与套餐扣费待验收。
+
 ## Image usage conflicts
 
 Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · Open. At `f9bb8e99`, seven of eleven

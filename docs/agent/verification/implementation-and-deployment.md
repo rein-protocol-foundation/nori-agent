@@ -1,5 +1,327 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Native usage counters](acceptance-evidence.md#native-usage-counters).
+Node 24.16.0 with existing local dependencies, Bash or zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+The baseline failed 14 of 26 independent native and cache probes. The candidate
+passed all 26 and the four overlapping CMO probe groups (5, 6, 6 and 6).
+The first review reproduced invalid identity joins, cumulative overcounting,
+unrelated historical failures and duplicated fragments during reconciliation.
+All 16 added tests failed before correction and passed afterwards. A missing
+reasoning count now leaves the two 111-token deltas at 222 tokens.
+The second review found missing reasoning bounds and equal legacy deltas
+colliding at one timestamp. Seven of ten added tests failed before correction.
+The suite now checks both ends of each range, copied journals and compatibility
+with previously reported IDs. The third review found that separate turns could
+reuse the same reasoning allowance. Four of the first seven new cases failed
+before correction. All nine now pass, including two interleaved cases. Joint
+validation agreed with exhaustive enumeration on 14,826 small allocations.
+The fourth review found that a shorter journal could hide a closed interval
+and that checkpoints missed counters supplied by other sources. Eight of the
+first twelve new tests failed before correction. All sixteen now pass, including
+both file orders, profile rows, protected imports and CMO evidence.
+The fifth review reproduced a duplicate charge when one checkpoint copy
+omitted a zero reasoning count. Eighteen of 22 copy tests failed initially.
+Both file orders also failed when a richer copy arrived after a synthetic
+refresh. All 24 pass after joining the counters before subtraction and
+checking prior keys against the local mock ledger.
+The sixth review found duplicate charges after enriching equal steps or
+repeating a protected import, plus silent loss of invalid timestamps.
+Twelve of 14 initial cases failed. Two more tests reproduced double counting
+across old and new exports. All 23 now pass, including checks against a
+simulated pre-upgrade ledger and rejection of malformed ID pairs.
+The seventh review found that a zero origin differed from an implicit start
+and that overwriting a sparse journal could bypass the old ledger. All 16
+added tests failed before correction and now pass. Six additional offline
+probes populated a mock ledger using the baseline collector. Enriching cache
+reads, writes or reasoning no longer creates another charge through either
+direct reads or protected imports. Possible old IDs never supply usage.
+The eighth review covered missing primary counts on old ledgers and late
+per-call evidence. Ten new cases failed before correction and now pass.
+Four further probes with the old collector confirmed that missing input or
+output cannot lead to a second write. Late calls with or without a response
+ID reuse an identical reported step. An ambiguous match stops the refresh.
+The ninth review found duplicate or missing charges across roots and a
+second charge for a late call across Los Angeles midnight. Ten of the first
+twelve cases failed before correction. All 17 now pass, including conflicting
+copies and matching CMO evidence. Adjacent dates in the existing query
+are checked only for known checkpoint keys. A timestamp disagreement
+prevents another write.
+The tenth review found inconsistent reset origins and missed joins when
+separate roots or adjacent dates exposed different evidence. Eighteen of
+20 cases failed initially. Both tests for an ambiguous pair of steps also
+failed before correction. All 23 pass, including the metadata boundary test.
+The eleventh review found that a step could supply absent primary counters
+across roots, missing reasoning became zero and adjacent old keys were lost.
+Ten new probes failed before correction. All 14 pass, including explicit
+zeros and a valid call the next day. Four additional cross-midnight probes
+with the baseline collector confirmed no second write.
+The twelfth review found that split roots lost shared reasoning constraints,
+wide exports lost neighboring legacy keys and missing cache counts became
+zero. Seven of 17 initial tests and four partial-overlap cases failed before
+correction. All 23 now pass, including malformed and narrowed ranges.
+The thirteenth review found incompatible overlapping intervals, lost single
+steps and missing cumulative cache counts treated as zero. Eleven of 20
+initial cases and one of two multi-call cases failed before correction.
+The old cache conflict fixture now uses explicit zero, with a separate
+compatible omission case. All 23 pass. Joint validation matched exhaustive
+assignment on 10,000 small samples. Reversing the initial traversal fixed
+a false rejection at 5,000 steps and the 10,000-step check passed.
+The fourteenth review found cache gaps misallocated to the final step,
+mixed turns losing their limits after export and an omitted OpenClaw total.
+Eighteen of 32 initial cases failed. Four further failures covered interleaved
+turns, matching cache evidence and narrower imports. All 42 additions pass,
+including malformed metadata and valid controls. The updated interval checks
+again matched 10,000 small examples and passed the 10,000-step stress check.
+The fifteenth review found dropped bounds across midnight and incompatible
+interleaved checkpoints in different roots. The final two-step reproducer
+failed 18 of 34 cases before correction. Four more failures involved copies
+reporting different endpoints. All 41 additions pass, including malformed
+metadata, reverse ordering and valid controls. A separate baseline limitation
+remains when a truncated log contains only the final cumulative snapshot.
+The sixteenth review found a missed contribution from a separate turn
+before midnight and incompatible allocations between checkpoints and calls.
+Eight of the first 34 tests failed initially. All 50 additions pass after
+checking both cache subsets and reasoning against shared allowances, including
+later enrichment. The joint check matched exhaustive enumeration on 10,000
+small two-copy examples (3,891 feasible and 6,109 infeasible).
+The seventeenth review found two baseline gaps in scope. A prior-day
+contribution from another root could escape checking, and two mixed copies
+could spend the same increment on different responses. Sixteen of 44 initial
+cases failed. Further probes caught five boundary failures, two unallocated
+cache cases and two incompatible prefixes. All 63 additions pass, including
+malformed metadata and direct and protected controls.
+The eighteenth review found that equality checks lost known lower bounds
+and included unrelated calls. Sixteen of 30 initial tests and three of six
+turn-capacity tests failed. All 36 now pass. The protected export carries
+explicit neighboring subset counts with opaque IDs for validation only.
+It omits neighboring call rows, prompt and output totals, timestamps and text.
+The nineteenth review found that missing counts could borrow capacity
+from other calls in a neighboring turn. Earlier limits on a turn spanning
+several intervals could also disappear. Eighteen of 36 new cases failed
+before correction. The reader now checks the connected intervals together
+and applies the upper bound for the matching call set. All 38 additions
+pass, including duplicate copies and malformed metadata.
+The twentieth review split the neighboring calls and the two cumulative
+endpoints between roots. Sixty of 90 cases failed. The reader now reserves
+capacity per opaque call ID and joins explicit endpoints on the same primary
+transition. Protected bounds can reveal token capacities. They never add
+neighboring rows to the receipt. All 100 additions passed, including malformed
+exports and incompatible baselines.
+The twenty-first review found a multi-step gap between split endpoints,
+a capacity supplied separately from a subset and an unrelated invalid
+neighbor blocking the day. Thirty of 54 new cases failed initially. The
+reader now links increments across sparse steps, joins neighboring counts
+by opaque ID and checks only participating calls. This supersedes the
+earlier projection. The protected export includes neighboring input and
+output counts as bounds, without timestamps, models or text. All 57 additions
+passed, including a cyclic chain and related invalid neighbors.
+The twenty-second review found that cache reads and writes could consume
+the same input twice. The reader also missed earlier neighboring endpoints
+and ignored limits when all neighboring subsets were absent. Forty-two of
+84 cases failed initially. The reader now checks combined cache usage and
+keeps numeric checkpoint constraints in the same bounded window. All 97
+additions passed, including separate cache sources and invalid metadata.
+The twenty-third review found that separate read and write intervals
+could still spend one prompt twice. Thirty-six of 72 new cases failed
+initially. A joint feasibility check now respects the step, turn and
+interval bounds together. Three large valid controls first exceeded the
+search limit and now pass with a checked allocation. All 75 additions
+passed. A separate comparison against exhaustive enumeration agreed on
+10,000 small synthetic cases (4,683 feasible and 5,317 infeasible).
+The twenty-fourth review found that zero increments could skip the closing
+check and that linked neighboring totals and conflicting aliases were lost.
+Thirty-two of 60 new cases initially failed. Six more failed for all-zero
+calls and six for narrowed exports. The reader retains the closing step,
+checks neighboring totals and preserves linked conflicts without charging
+a repeat. All 84 additions passed.
+The twenty-fifth review found that a partial neighboring total left the
+missing side unconstrained. Thirty-two of 64 initial probes failed. The
+reader now bounds that side and checks calls sharing a total against the
+same cache and reasoning allocation. All 76 additions passed. Exhaustive
+checks agreed on 10,000 small cases with totals and 10,000 with optional
+totals. An initial mixed probe required the fragments to exhaust both
+primary counters. Two of 1,600 cases remained feasible only with unused
+capacity. The final comparison allows unused neighboring capacity and
+checks that no call exceeds its own limits. No inferred amount is priced.
+The twenty-sixth review found that a total plus one primary count could
+exceed the other side of a neighboring turn. Forty of 64 initial cases
+failed. The reader now checks both primary capacities across linked calls.
+Expanding the full allocation search to every call initially rejected three
+large valid cases. Turns without a flexible total now check the primary sums
+directly. Two wide-export controls also lacked required primary counts on
+a selected day. Those exports still fail closed, and their complete controls
+pass. All 80 additions passed. Another 25,000 cases with varying capacities
+agreed with exhaustive checks.
+The twenty-seventh review found that a selected step escaped rejection
+when every call in its turn was outside the receipt. A mixed journal also
+required neighboring calls to exhaust the cumulative counts. The reader
+now keeps the selected step as a rejection target and applies capacity
+bounds to neighboring fragments in the same journal. Of 76 initial cases,
+38 failed. Reversing the dates exposed 12 failures in 32 more cases. Two
+existing controls then showed that a neighboring step can belong to a
+separate neighboring call. That step alone cannot constrain a different
+selected response. All 108 additions and both controls passed.
+The twenty-eighth review found that a broken cumulative step in another
+root lost its link to the selected call. The reader now keeps an opaque
+invalid-step marker across exports. It also separates an adjacent call and
+its own step from a different selected response while retaining the ledger
+guard. Of 74 initial cases, 54 failed. Two of four further cases retained
+a duplicate of a disputed call. The fix excludes both copies while preserving
+independent deltas. All 78 additions passed.
+The twenty-ninth review found that neighboring copies could expose an
+invalid delta only after import. The reader now rejects associated calls
+and keeps an independent neighboring interval outside a narrowed export.
+Of 96 initial cases, 52 failed. Two of eight additional prefix cases
+depended on source order. A disputed endpoint now invalidates both uses
+of that endpoint. All 104 additions passed. A separate pre-existing
+limitation remains when a root pairs a selected call with a neighboring
+step and only another root contains that step's own call. The first root
+can still reject the selected call before the sources are joined.
+The thirtieth review found that an invalid joined increment could supply
+the next baseline, while an independent neighboring call's bad step could
+block a selected response. Forty of 72 initial cases failed. The reader
+checks the next delta and separates adjacent markers from selected markers.
+Two earlier tests allowed a successor of a disputed checkpoint. Both failed
+after correcting that expectation. The reader now distinguishes a broken
+baseline from a checkpoint restoring it, including across protected copies.
+All 88 affected cases passed, including 86 additions.
+The thirty-first review found that a neighboring error could block a
+separate response in the same turn even after baseline recovery. Earlier
+calls and steps are now separated when validating the new interval. Later
+calls still constrain it. Of 96 initial cases, 36 failed. Ten of 16 cases
+with later calls and 36 of 48 cases with repeated recovery snapshots also
+failed before correction. All 160 additions passed, including missing
+recovery and conflicting current counts.
+Review 32 found that a pre-midnight increment consumed the recovery
+marker and that 1,900 neighboring snapshots exceeded the export limit.
+Before correction 37 of 73 initial cases failed. A timing control also
+shifted a selected response and correctly triggered the identity check.
+The revised control shifts only earlier calls. Recovery now follows the
+sequence across roots. Packing full legacy IDs keeps both 1,900-step
+fixtures below 8 MB. All 74 additions passed, including reuse of a
+pre-upgrade ledger ID and rejection of malformed groups.
+Review 33 found that an independent bad step after a next-day reset
+could invalidate the selected response. With nonzero cache writes the
+1,900-step fixture also exceeded the transport and alias limits. Twenty
+of 52 cases initially failed. The reader now separates subsequent calls
+after a confirmed zero reset and indexes incompatible primary counts
+separately for rejection only. All 48 reset cases and four volume cases
+passed. With cache writes, exports measured 5,762,403 bytes for neighboring
+steps and 7,151,637 for selected steps, including the final newline. Six
+additional controls initially grouped two steps under a single late call
+and correctly failed. With distinct turns all 12 legacy ledger cases
+rejected incompatible counts before any simulated write.
+Review 34 found that a bad checkpoint after the following day's zero
+reset still affected an earlier confirmed response when no further call
+was available. Eighteen of 48 controls initially failed. Both selected-day
+mixed journals also exceeded 8 MB. The zero now separates subsequent
+checkpoints independently of call availability. Compressing repeated
+validation lists reduced 1,900-step exports from 9,272,643 to 6,565,071
+bytes for a single turn and from 8,919,824 to 5,870,889 for separate
+turns. All 60 additions passed, including neighboring journals and eight
+compressed import checks. Larger exports remain subject to the byte limit.
+Review 35 found that later responses could hide or invalidate a
+checkpoint-only day before a zero reset. Of 54 initial cases, 36 failed.
+Selecting evidence separately on either side of the reset fixed these
+cases. All 54 controls with shorter copies initially failed until the
+reader associated matching physical steps. Twelve repeated-zero probes
+also failed before repeated resets were treated as a single baseline.
+All 144 additions now pass, including both days, idempotent refreshes,
+split sources, reversed order and wider exports narrowed at import.
+Review 36 found that a neighboring call could suppress a selected
+checkpoint in the same journal and hide an excessive total. Twelve of 36
+total-only cases failed before correction. Both layouts now keep the
+selected checkpoint and use the neighboring call only for validation and
+ledger checks. Totals of 9 and 10 fit a capacity of 10. A total of 11
+excludes the checkpoint and stops the write while preserving the unrelated
+row. All 92 additions passed, including 48 same-root subset and primary
+count cases and eight simulated ledger checks in both date orders.
+Review 37 found that restored steps could borrow capacity from earlier
+steps or lose it to earlier calls. Of 144 checkpoint-only cases, 48 failed
+before correction. In another 24 cases without a prior response, 12 valid
+responses failed. The restored sequence now determines which counts to
+compare while retaining old ledger keys. All 168 cases passed with zero
+and nonzero baselines. A separate pre-existing limitation remains when
+a wide export is narrowed. A complete neighboring response in the same
+journal can hide a selected cumulative step.
+Review 38 found that an old response could mask a mismatch between a
+restored increment before midnight and a response after midnight. Half of
+72 controls failed. The reader now retains that increment when the day has
+only the response. Four of 24 ownership checks also exposed a later invalid
+step that the old response could mask. Twelve of 48 cross-day capacity
+checks exposed stale capacity when the first increment came before midnight.
+The reader now prefers a selected increment for the latest recovery and
+uses the earlier increment when needed. All 144 additions passed.
+Review 39 found that a prefix copy could restore capacity and reasoning
+from before the latest recovery. Of 52 controls, 24 failed before the fix.
+The reader now checks neighboring calls and continued steps against the
+intersection of the recovery windows for their turn. With a capacity of 10,
+totals of 9 and 10 pass, while 11, 16 and 17 block refresh in both orders.
+All 56 additions passed, including two 1,900-step transport checks and two
+malformed continuation checks.
+Review 40 found that a neighboring ACP copy with the same response ID
+could hide a contradictory total or excessive reasoning. All 24 groups
+of cross-midnight checks failed before correction. Matching native copies
+now constrain one response before cumulative checks, even without a
+checkpoint. Explicit subsets can agree or conflict. Neighboring copies
+cannot supply a missing input or output. All 32 additions passed, including
+direct reads, protected imports, narrow reads of wider exports and the
+OpenClaw net input convention.
+Review 41 found that missing turn context could hide a contradiction
+and different models could contribute counts to the same response.
+Of 56 controls, 40 failed before correction. The reader now checks
+provider response IDs independently of turn context and verifies model
+agreement per subset. A local probe caught a duplicate charge during
+development when a response and snapshot both lacked a turn. The fix
+retains local grouping and isolates only cross-source references. All
+64 additions passed, including missing and conflicting model evidence,
+local deduplication and narrowed protected imports.
+Review 42 reproduced a missing capacity check across midnight without a
+turn ID and a delayed response taking the next turn's model. Of the first
+36 cases, 20 failed before the fix. A separate probe caught double counting
+when the snapshot and call were in different files. The reader now keeps
+the thread's fallback group across files and checks the response against
+its own turn's model. All 42 additions passed through direct and protected
+reads.
+Review 43 found that malformed response IDs could bypass neighboring
+checkpoint checks and delayed snapshots could be charged again on
+upgrade. Of the first 38 cases, 20 failed before correction. The reader
+keeps an opaque marker for the conflict and checks historical context
+keys even for copies of the same step. All 44 additions passed, including
+six cases combining snapshots with per-call records.
+Review 44 found that a neighboring response fragment could hide a
+reported step from another root. Of 24 checks, 20 failed before the fix.
+The reader retains the neighboring step keys and rechecks aliases when
+another root selects a response from a wider export. All 24 passed with
+both ledger formats and source orders. Retaining keys initially increased
+the 1,900-step restored export to 11,565,343 bytes. Sharing time blocks
+within a thread and matching by turn kept it under 7.1 MB with the
+8,000,000-byte transport limit unchanged.
+Review 45 found that a cache split with no model could satisfy the
+initial comparison but disappear from the priced row. All 12 new groups
+failed before correction. The final row now has to satisfy the neighboring
+prompt, total and cache lower bounds for OpenClaw net input. All 12 passed,
+including explicit zero, partial model evidence and trusted split controls.
+Review 46 found that the collector checked call completeness before a
+matching adjacent cache split could explain the OpenClaw total. All 12
+new groups failed before correction. The collector now applies verified
+subsets before linking calls and checkpoints, then checks the final owner.
+All 12 passed across both days and source orders, including controls for
+missing primary counts, explicit zero, unknown models and conflicting totals.
+The wider suite passed 3,065 tests. Two opt-in integrations and a Linux UID test
+skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
+the first disputed row. It now verifies that the collector excludes both copies.
+See the PR for independent review and CI. Revert the collector change to roll
+back. No data migration, replay, deployment or live call. Still awaiting
+a complete day of live evidence and the next receipt.
+
 Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Image usage conflicts](acceptance-evidence.md#image-usage-conflicts).
 Node 24.16.0, Bash or zsh.
 

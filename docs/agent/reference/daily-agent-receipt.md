@@ -150,6 +150,192 @@ the text records its own provider usage, so they are excluded as placeholders;
 a nonzero one is a coverage gap. Unsupported,
 unreadable or conflicting evidence is a coverage gap, not zero usage.
 
+### Native counter checks
+
+For a standalone call, both input and output must be reported. Explicit zeros
+are valid. Copies with the same stable identity and compatible metadata can
+supply missing counters. A total alone cannot establish either side. OpenClaw
+reports uncached input, so add cache reads and writes once. Codex includes
+both in its prompt. For example, 4 uncached tokens, 6 cache reads, 1 cache
+write and 100 output tokens total 111 in either format. Reasoning is part of
+output. A missing side, conflicting total or impossible subset leaves coverage
+incomplete, excludes the row from known charges and stops refresh before any
+write. A broken cumulative checkpoint cannot serve as the next delta's baseline.
+
+For cumulative-only Codex records the request ID follows the primary input and
+output transition. Adding optional reasoning or cache counters cannot create
+another charge. A protected version-one export may include `checkpointKeys`,
+a bounded list of pairs of old and current opaque IDs for these rows. The
+reader accepts older exports without this field. It reuses a reported old ID
+only when it identifies one step and the accounting matches. Ambiguity or a
+changed amount blocks refresh. No mapping is sent to Magpie. Use the updated
+reader with the updated exporter so the old IDs are checked before writing.
+
+The optional `turnKeys` list links a hashed thread and turn to an opaque
+call or step ID when the two formats live in separate roots. To check either
+order of adjacent receipts it includes keys up to 25 hours on each side,
+covering a Los Angeles daylight-saving transition. These include possible
+pre-upgrade IDs. The `invalidStep` and `invalidAdjacentStep` markers preserve
+only opaque turn and checkpoint IDs. A broken step excludes linked calls,
+their fallback copies and the delta that would use the broken baseline.
+A separate neighboring call may own a neighboring step. The first valid
+checkpoint after a break restores the baseline without creating a charge.
+The `recoveryStep` and `adjacentRecoveryStep` markers distinguish this case
+so later independent deltas remain visible. The `resumed` marker identifies
+an increment from a baseline restored in the preceding 25 hours. Prefer a
+selected increment. If only a response falls on the selected day, check
+it against the preceding restored increment. An older call cannot own a
+step after recovery.
+The `earlier` marker identifies previous calls and steps. Each source marks
+steps in its restored sequence with `continued`. For calls and continued
+steps, `callWindows` and `recoveryWindows` carry opaque hashes of
+aligned time blocks within the thread. Each lookup also requires the
+same turn key. Repeated blocks can therefore compress across turns
+without letting one turn match a different turn's recovery window. The reader checks the marker and size of
+each block list. It includes a neighboring point only when it matches
+every applicable recovery window for that turn. This selects the latest
+recovery through the start of the day, excluding midnight itself. A short
+copy cannot restore older capacity. Neighboring timestamps stay private.
+A selected increment establishes the restored sequence even when either
+side lacks per-call records. Older steps cannot increase its capacity and
+older calls cannot consume it. The reader still checks earlier ledger IDs.
+Repeated snapshots and intervening increments preserve the restored
+baseline's scope.
+
+A verified zero after a nonzero increment starts a new sequence, even if
+the turn ID stays the same. The reader chooses per-call records or cumulative
+fallback separately in each sequence. A repeated reset still represents a
+baseline. The optional `sequences` list identifies the original opaque turn,
+the earlier sequence, and the portion of its interval inside the export.
+Time blocks cover neighboring portions without exporting their timestamps.
+Calls in another root follow the same boundary. A copy that stops before
+the reset follows the matching physical step in the longer copy. Ledger
+identities retain the original turn. Without a verified boundary, a late
+response must still be checked against the earlier checkpoint.
+
+The optional `priorGroups` field groups legacy IDs by neighboring step.
+Readers also accept groups keyed by neighboring turn. For a delayed
+snapshot, check both the declared turn and the active context used by
+older collectors. Copies may have different active contexts, but still
+represent one physical step. A neighboring step keeps its ledger keys
+even if its journal also contains a per-call fragment outside this day.
+When narrowing a wider export, retain the aliases of a neighboring
+response if another source selects that response on this day.
+Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
+row instead of repeating the target in each pair. Each group uses canonical
+base64 for the concatenated full 32-byte IDs. Readers also accept the original
+`prior` and `checkpointKeys` entries. For more than 32 legacy counter combinations
+per step, `legacyConflicts` separately indexes old variants whose primary counts
+disagree with the step. It stores 12-byte prefixes grouped by opaque row or turn
+ID. A hit, including a coincidental prefix match, can only block a refresh.
+Reuse still requires the full identifier and identical accounting. The scheduler's
+8 MB limit still applies.
+
+For validation lists of at least 1 MiB, the exporter uses `packedConstraints`
+if it reduces size. It contains the original byte count, a SHA-256 checksum
+and base64-encoded Zstandard data. Only the projected lists are eligible.
+Usage rows, ownership and interval remain in the original envelope. The reader
+limits decompression to the declared size (at most 64 MiB), checks the exact
+length and checksum, rejects duplicate or unexpected fields and applies the
+same checks to each decoded list as to an uncompressed export.
+
+When copies reveal a contradiction
+only after import, the reader checks the affected interval against linked
+calls on the selected day. A disputed endpoint cannot serve as the next
+step's baseline, even if the conflicting copy stops at that endpoint.
+Neighboring calls never become rows in the selected day.
+An omitted reasoning field remains unknown across the protected boundary.
+The optional `inclusiveInputs` list identifies Codex rows whose original
+prompt count included cache reads and writes. Omitted cache subsets stay
+unknown until the reader joins copies. The optional `explicitTotals` pairs
+preserve the total or the equivalent constraint when both prompt conventions
+are known. The optional `reasoningRanges`, `cacheReadRanges` and
+`cacheWriteRanges` lists hold bounds with the opaque IDs they constrain.
+When turns share several intervals, `sharedLimits` keeps their joint bounds
+using local indices and capacities. Optional `checkpointRanges` preserve
+the order of the selected increments with opaque step and turn IDs so
+interleaved copies must also agree on intermediate checkpoints. The reader
+combines the endpoints across copies and checks that the resulting increments
+can satisfy the per-turn counts together. Across midnight, contributions
+from earlier turns also reduce the allowance for the selected day.
+Optional `allocations` tie each set of increments to its response IDs. A
+longer copy may add responses and increments together. Conflicting assignments
+block refresh. For a closed interval spanning a receipt boundary, `boundaries`
+preserves the connected intervals and the contribution each participating
+turn can make to each interval. A turn cannot reuse the same allowance
+in two intervals. Within the 25-hour window on each side, `turnLimits`
+carries the known input and output token counts of neighboring calls as
+upper bounds. It also preserves explicit totals, one-hour writes and a
+flag for malformed or contradictory counters. The `adjacent` list carries explicit cache reads, cache writes
+and reasoning counts. They use the same opaque call IDs so the reader can
+combine fragments from different roots before checking a related interval.
+When a neighboring ACP record has the same provider and response ID as a
+selected native call, compare the counters even without a checkpoint
+or turn ID. Without a turn or a local checkpoint, a response uses its own
+opaque reference. If the thread has snapshots without a turn, the reader
+keeps those snapshots and the corresponding calls together across files
+and receipt boundaries. An explicit response model takes precedence.
+Otherwise a delayed response uses the context of its own turn, even if
+another turn has started. A malformed neighboring response ID leaves
+only an opaque conflict marker for related checkpoint validation. It
+cannot supply counts or match a response.
+Each `turnLimits` and `adjacent` tuple may end with a response-specific
+model hash. Conflicting known models block refresh. An absent model or an
+older tuple without that hash can reveal a contradiction but cannot supply
+a priced split. Only copies with matching model evidence can supply explicit
+cache or reasoning subsets. Apply those verified subsets before checking
+whether the call is complete enough to match a cumulative step. The
+selected call still needs its own primary counts. Check the final priced prompt and total against the neighboring
+counts again. For OpenClaw, an unverified cache split cannot supply the
+difference between net input and the reported inclusive prompt. A conflicting copy
+excludes the response and stops refresh. A copy of that response cannot
+consume the same cumulative allowance twice.
+For an incomplete neighboring call, a reported total less the known side
+limits the other side. With neither side known, cache reads, writes and
+reasoning share the total. The reader checks that the fragments fit within
+the turn's input and output capacities separately, including the sum of
+all linked calls with only one primary count. They need not account for every
+token of the neighboring turn. When a selected day has only a cumulative
+step and the related calls fall outside it, retain the selected step and
+check it against the neighboring fragments. This applies within one journal
+and across roots. A conflict excludes that step and prevents refresh. A
+related call already recorded across midnight still blocks a second charge.
+A selected call can likewise be checked against an adjacent step. A step
+that may belong to a different call outside the day cannot, on its own,
+constrain the selected call. These bounds cannot fill in missing primary
+counts or establish prices.
+Neither list includes the model, timestamp, raw identifiers or text.
+Neighboring calls stay out of the receipt, pricing and Magpie writes.
+An unrelated neighboring error does not invalidate the selected day.
+
+The optional `endpoints` list links primary counter transitions by opaque predecessor
+ID, preserving input and output increments and the reported start and end
+counts for each subset. The optional `contextSteps` list preserves the
+same constraints for neighboring checkpoints within the 25-hour window.
+It lets the reader follow a sequence past midnight to an earlier known
+endpoint. A wider export read for one day also treats the excluded steps
+as constraints only. A step with zero input or output can close an interval.
+A repeated snapshot with new subset evidence can also close it without
+creating an extra charge. Missing endpoints remain null. Each reset starts
+a new sequence. Explicit endpoints across several increments constrain
+the whole interval. They cannot allocate the difference to an individual
+response. Only matching endpoints of a single increment or its verified
+reset can establish that increment's subset count.
+Cache reads and writes share the input budget of each increment. A single
+allocation must satisfy both cumulative intervals and per-turn call bounds,
+even if their endpoints differ. The reader tightens the integer bounds,
+checks a candidate allocation and limits the search for alternatives.
+If it cannot establish feasibility within that limit, it marks a gap and
+refuses the refresh. No candidate allocation sets prices or fills in missing
+counts. A neighboring call's input and output limit its contribution even
+when it reports no subsets.
+The reader rechecks the bounds after joining sources, including when a
+receipt covers only part of an export.
+An unallocated cache total cannot be charged to the final step. These
+checks stay inside the protected reader and exporter.
+A shared turn alone cannot identify several calls as one step or supply
+missing input or output for an individual call. Ambiguous matches block refresh.
+
 Both dedicated Nori Codex account exports now include `acpx`, `codex_exec`,
 `codex_cli_rs`, `codex-tui` and `nori-policy-check` at their exact private home paths.
 No change to the protected exporter files is needed. Other roots retain their

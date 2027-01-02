@@ -119,7 +119,8 @@ test('shared stable identity with conflicting accounting flags incomplete and bl
   profile(second, { main: [event('same-id', 'bailian', { usage: { input: 99, output: 2 } })] });
   const config = { profiles: [{ id: 'first', root: first }, { id: 'second', root: second }] };
   const result = await collectNoriUsageSources({ config, bounds, readNativePrices: false });
-  assert.equal(result.rows.length, 1); assert.equal(result.coverage.identityConflicts, 1); assert.equal(result.coverage.complete, false);
+  // Do not retain the first disputed copy as a known charge.
+  assert.equal(result.rows.length, 0); assert.equal(result.coverage.identityConflicts, 1); assert.equal(result.coverage.complete, false);
   const native = nativeService();
   await assert.rejects(refreshNoriUsage({ config, bounds, fetchImpl: native.fetchImpl }), /Incomplete owned usage coverage/);
   assert.equal(native.requests.filter(request => request.method === 'POST').length, 0);
@@ -142,11 +143,11 @@ test('missing roots, corrupt compressed payloads and no configured scopes never 
   }
 });
 
-function codexJournal(root, file, { cwd, thread = 'owned-thread', originator = 'acpx', model = 'gpt-5.4-mini', events = [] } = {}) {
+function codexJournal(root, file, { cwd, thread = 'owned-thread', originator = 'acpx', model = 'gpt-5.4-mini', events = [], withContext = true } = {}) {
   mkdirSync(join(root, 'sessions/2026/11/05'), { recursive: true });
   const header = { type: 'session_meta', timestamp: time, payload: { cwd, id: thread, originator, model_provider: 'pilot-openai', source: originator === 'acpx' ? 'vscode' : 'cli' } };
   const context = { type: 'turn_context', timestamp: time, payload: { turn_id: 'turn-1', model } };
-  writeFileSync(join(root, 'sessions/2026/11/05', file), [header, context, ...events].map(value => JSON.stringify(value)).join('\n') + '\n');
+  writeFileSync(join(root, 'sessions/2026/11/05', file), [header, ...(withContext ? [context] : []), ...events].map(value => JSON.stringify(value)).join('\n') + '\n');
 }
 const counters = (input, cached, output) => ({ input_tokens: input, cached_input_tokens: cached, output_tokens: output, cache_write_input_tokens: 0, reasoning_output_tokens: 1 });
 const record = (response, usage) => ({ type: 'token_usage_record', timestamp: time, payload: { response_id: response, turn_id: 'turn-1', usage } });
@@ -593,4 +594,2859 @@ for (const total_tokens of [111, 112]) {
     assert.equal(standalone.coverage.complete, false);
     assert.deepEqual(standalone.rows, []);
   });
+}
+
+// OpenClaw reports uncached input. Codex includes cache reads and writes in
+// input_tokens. Neither format adds reasoning to output a second time.
+function nativeFixture(t, journal, observations) {
+  const root = realpathSync(fixture(t)), model = 'gpt-6.2-sol';
+  if (journal) {
+    codexJournal(root, 'calls.jsonl', { model, events: observations.map(({ id = 'same', ...usage }) => record(id, usage)) });
+    return { codexRoots: [{ id: 'owned', root, originators: ['acpx'], providerAliases: { 'pilot-openai': 'openai' } }] };
+  }
+  profile(root, { main: observations.map(({ id = 'same', ...usage }, i) =>
+    event(String(i), 'openai', { responseId: id, model, usage })) });
+  return { profiles: [{ id: 'main', root }] };
+}
+
+async function checkNative(config, expected) {
+  const { fetchImpl, requests } = nativeService();
+  const options = { config, bounds, now, fetchImpl };
+  const result = await collectNoriUsageSources({ ...options, readNativePrices: false });
+  const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl, now });
+  assert.equal(receipt.coverage.supplemental.complete, !!expected);
+  assert.equal(result.coverage.complete, !!expected);
+  if (expected) {
+    assert.deepEqual(result.rows.map(r => [r.in, r.cache_read, r.cache_write, r.out, r.reasoning]), [expected]);
+    assert.equal(receipt.totals.totalTokens, expected.slice(0, 4).reduce((n, x) => n + x));
+    assert.equal((await refreshNoriUsage(options)).refresh.accepted, 1);
+  } else {
+    assert.deepEqual(result.rows, []);
+    assert.equal(receipt.totals.estimatedCostUsd, null);
+    assert.equal(receipt.totals.knownCostUsd, 0);
+    await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+  }
+  assert.equal(requests.filter(r => r.method === 'POST').length, expected ? 1 : 0);
+}
+
+for (const journal of [false, true]) {
+  const name = journal ? 'Codex' : 'OpenClaw';
+  const usage = (input, output, total, reasoning, cache = false) => journal
+    ? { input_tokens: input, output_tokens: output, total_tokens: total, reasoning_output_tokens: reasoning,
+        ...(cache && { cached_input_tokens: 6, cache_write_input_tokens: 1 }) }
+    : { input, output, totalTokens: total, reasoning, ...(cache && { cacheRead: 6, cacheWrite: 1 }) };
+  const prompt = journal ? 11 : 4;
+  for (const [label, observation, expected] of [
+    ['complete', usage(11, 100, 111, 4), [11, 0, 0, 100, 4]],
+    ['explicit zero', usage(11, 0, 11, 0), [11, 0, 0, 0, 0]],
+    ['zero input', usage(0, 100, 100, 0), [0, 0, 0, 100, 0]],
+    ['all explicit zero', usage(0, 0, 0, 0), [0, 0, 0, 0, 0]],
+    ['input only', usage(11, undefined, 111)],
+    ['output only', usage(undefined, 100, 111, 4)],
+    ['missing even if total matches input', usage(11, undefined, 11)],
+    ['missing even without total', usage(undefined, 100)],
+    ['reasoning only', usage(undefined, undefined, undefined, 4)],
+    ['total only', usage(undefined, undefined, 111)],
+    ['total mismatch', usage(11, 100, 112, 4)],
+    ['reasoning exceeds output', usage(11, 100, 111, 101)],
+    ['unsafe sum', usage(Number.MAX_SAFE_INTEGER, 1)],
+    ['cache counted once', usage(prompt, 100, 111, 4, true), [4, 6, 1, 100, 4]],
+    ['cache with zero output', usage(prompt, 0, 11, 0, true), [4, 6, 1, 0, 0]],
+    ['cache counted twice', usage(prompt, 100, 118, 4, true)],
+    ['cache omitted from total', usage(prompt, 100, 104, 4, true)],
+    ['cached with excessive reasoning', usage(prompt, 100, 111, 101, true)],
+  ]) test(name + ' standalone ' + label, t => checkNative(nativeFixture(t, journal, [observation]), expected));
+
+  for (const reverse of [false, true]) {
+    test(name + ' joins only compatible counters before applying defaults, reverse=' + reverse, async t => {
+      const parts = [usage(prompt, undefined, 111), usage(undefined, 100, undefined, 4, true)];
+      await checkNative(nativeFixture(t, journal, reverse ? parts.reverse() : parts), [4, 6, 1, 100, 4]);
+    });
+    test(name + ' conflicting sparse fragment removes disputed charge, reverse=' + reverse, async t => {
+      const parts = [usage(11, 100, 111), usage(undefined, undefined, 112)];
+      await checkNative(nativeFixture(t, journal, reverse ? parts.reverse() : parts));
+    });
+  }
+  test(name + ' different identities cannot supply each other’s missing counters', t =>
+    checkNative(nativeFixture(t, journal, [usage(11), { ...usage(undefined, 100), id: 'another' }])));
+}
+
+test('compatible OpenClaw and ACP records share one inclusive prompt, without counting cache twice', async t => {
+  const config = {
+    ...nativeFixture(t, false, [{ input: 4, cacheRead: 6, cacheWrite: 1, totalTokens: 111 }]),
+    ...nativeFixture(t, true, [{ input_tokens: 11, output_tokens: 100, reasoning_output_tokens: 4 }]),
+  };
+  await checkNative(config, [4, 6, 1, 100, 4]);
+});
+
+test('OpenClaw aliases preserve reasoning and reject contradictory counters', async t => {
+  const values = { inputTokens: 4, cache_read: 6, cache_write: 1, outputTokens: 100, reasoningTokens: 4, totalTokens: 111 };
+  await checkNative(nativeFixture(t, false, [values]), [4, 6, 1, 100, 4]);
+  for (const conflict of [{ reasoning: 0 }, { input: 0 }, { total_tokens: 110 }, { cacheWrite1h: 2 }]) {
+    await checkNative(nativeFixture(t, false, [{ ...values, ...conflict }]));
+  }
+});
+
+test('a gap leaves unrelated complete usage visible but blocks the entire import', async t => {
+  const config = nativeFixture(t, false, [{ input: 11, totalTokens: 111 }, { id: 'other', input: 2, output: 1 }]);
+  const native = nativeService();
+  const result = await exportNoriUsage({ config: { ...config, sourceId: 'owned' }, bounds, now });
+  assert.deepEqual(result.rows.map(row => [row.in, row.out]), [[2, 1]]);
+  assert.equal(result.coverage.complete, false);
+  assert.equal(result.coverage.sources[0].records, 1);
+  assert.doesNotMatch(JSON.stringify(result), /SENSITIVE-BODY|stable-session|responseId/);
+  await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: native.fetchImpl }), /refresh refused/);
+  assert.ok(native.requests.every(r => r.method !== 'POST'));
+});
+
+for (const [kind, usage] of [
+  ['missing output', { input_tokens: 11, total_tokens: 111 }],
+  ['total mismatch', { ...counters(11, 4, 100), total_tokens: 112 }],
+  ['excessive reasoning', { ...counters(11, 4, 100), reasoning_output_tokens: 101 }],
+]) test('legacy Codex checkpoint rejects ' + kind + ' before deriving a delta', async t => {
+  const root = fixture(t);
+  codexJournal(root, 'legacy.jsonl', { events: [cumulative(usage)] });
+  await checkNative({ codexRoots: [{ id: 'acp', root }] });
+});
+
+test('an identified Codex call without usage cannot silently disappear', async t => {
+  const root = fixture(t);
+  codexJournal(root, 'one.jsonl', { events: [record('same', undefined)] });
+  await checkNative({ codexRoots: [{ id: 'acp', root }] });
+});
+
+test('profile usage cannot override trusted dimensions or inject fields into the export', async t => {
+  const config = nativeFixture(t, false, [{ input: 2, output: 3, model: 'PRIVATE', agent: 'PRIVATE',
+    t: 'PRIVATE', provider: 'PRIVATE', unmetered: true, payload: 'PRIVATE' }]);
+  const result = await exportNoriUsage({ config: { ...config, sourceId: 'owned' }, bounds, now });
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.rows.length, 1);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
+});
+
+test('a broken checkpoint cannot turn the next snapshot into an extra full charge', async t => {
+  const root = fixture(t);
+  codexJournal(root, 'legacy.jsonl', { events: [
+    cumulative(counters(10, 2, 1)), cumulative({ input_tokens: 20 }, '2026-11-05T10:00:01Z'),
+    cumulative(counters(30, 5, 3), '2026-11-05T10:00:02Z'),
+    cumulative(counters(40, 9, 5), '2026-11-05T10:00:03Z'),
+  ] });
+  const result = await collectNoriUsageSources({ config: { codexRoots: [{ id: 'acp', root }] }, bounds, readNativePrices: false });
+  assert.equal(result.coverage.complete, false);
+  assert.deepEqual(result.rows.map(r => [r.in, r.cache_read, r.out]), [[8, 2, 1], [6, 4, 2]]);
+});
+
+test('missing reported output cannot confirm an explicit zero output', async t => {
+  const config = nativeFixture(t, true, [{ input_tokens: 11, output_tokens: 0 }]);
+  const native = nativeService();
+  const [row] = (await collectNoriUsageSources({ config, bounds, readNativePrices: false })).rows;
+  native.reported.set(row.rid, { ...row, out: undefined, source: 'reported' });
+  await assert.rejects(refreshNoriUsage({ config, bounds, fetchImpl: native.fetchImpl }), /Conflicting native reported/);
+  assert.ok(native.requests.every(r => r.method !== 'POST'));
+});
+
+for (const journal of [false, true]) {
+  for (const id of ['   ', {}, 'bad\nkey', 'x'.repeat(513)]) {
+    test('invalid response ID cannot join fragments, journal=' + journal + ', id=' + JSON.stringify(id).slice(0, 12), t => {
+      const parts = journal ? [{ id, input_tokens: 11 }, { id, output_tokens: 100 }]
+        : [{ id, input: 11 }, { id, output: 100 }];
+      return checkNative(nativeFixture(t, journal, parts));
+    });
+  }
+}
+
+function checkpointFixture(t, events) {
+  const root = fixture(t);
+  codexJournal(root, 'checkpoints.jsonl', { events });
+  return { codexRoots: [{ id: 'acp', root }] };
+}
+
+for (const key of ['reasoningTokens', 'reasoning_output_tokens']) {
+  test('an omitted ' + key + ' cannot reset the cumulative prompt and output', async t => {
+    const config = checkpointFixture(t, [
+      cumulative({ input_tokens: 11, cached_input_tokens: 4, output_tokens: 100, [key]: 1 }),
+      cumulative({ input_tokens: 22, cached_input_tokens: 8, output_tokens: 200 }, '2026-11-05T10:00:01Z'),
+    ]);
+    const { fetchImpl, reported } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.coverage.complete, true);
+    assert.deepEqual([...reported.values()].map(r => [r.in, r.cache_read, r.out]), [[7, 4, 100], [7, 4, 100]]);
+  });
+}
+
+test('an unrelated historical checkpoint conflict ends once the baseline is restored', async t => {
+  const old = '2026-11-03T10:00:00Z';
+  const config = checkpointFixture(t, [
+    { ...record('old', counters(11, 4, 100)), timestamp: old },
+    cumulative({ ...counters(11, 4, 100), total_tokens: 112 }, old),
+    cumulative(counters(22, 8, 200), '2026-11-03T10:00:01Z'),
+    { type: 'turn_context', timestamp: time, payload: { turn_id: 'today', model: 'gpt-5.4-mini' } },
+    cumulative(counters(33, 12, 300)),
+  ]);
+  await checkNative(config, [7, 4, 0, 100, 0]);
+});
+
+for (const reverse of [false, true]) {
+  test('cumulative comparison uses each response once after joining sparse copies, reverse=' + reverse, async t => {
+    const usage = counters(11, 4, 100);
+    const records = [record('same', { input_tokens: 11 }), record('same', usage)];
+    const config = checkpointFixture(t, [...(reverse ? records.reverse() : records), cumulative(usage)]);
+    await checkNative(config, [7, 4, 0, 100, 1]);
+  });
+}
+
+test('distinct cumulative checkpoints with the same delta and timestamp corroborate two calls', async t => {
+  const config = checkpointFixture(t, [record('one', counters(11, 4, 100)), cumulative(counters(11, 4, 100)),
+    record('two', counters(11, 4, 100)), cumulative({ ...counters(22, 8, 200), reasoning_output_tokens: 2 })]);
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.rows.length, 2);
+});
+
+test('missing cumulative reasoning cannot contradict known per-call reasoning', async t => {
+  const config = checkpointFixture(t, [
+    record('one', counters(11, 4, 100)), cumulative(counters(11, 4, 100)),
+    record('two', counters(11, 4, 100)), cumulative({ input_tokens: 22, cached_input_tokens: 8, output_tokens: 200 },
+      '2026-11-05T10:00:01Z'),
+  ]);
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, true);
+  assert.deepEqual(result.rows.map(r => r.reasoning), [1, 1]);
+});
+
+test('a falling cache subset cannot reset the primary counters or become a fresh baseline', async t => {
+  const config = checkpointFixture(t, [
+    cumulative(counters(11, 4, 100)),
+    cumulative({ input_tokens: 22, output_tokens: 200 }, '2026-11-05T10:00:01Z'),
+    cumulative(counters(33, 8, 300), '2026-11-05T10:00:02Z'),
+  ]);
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, false);
+  assert.deepEqual(result.rows.map(r => [r.in, r.cache_read, r.out]), [[7, 4, 100]]);
+});
+
+function snapshot(input_tokens, output_tokens, reasoning_output_tokens) {
+  return { input_tokens, output_tokens, reasoning_output_tokens };
+}
+
+for (const reasoning of [0, 1, 2, 90]) {
+  test('missing reasoning fits only its own output, cumulative reasoning=' + reasoning, async t => {
+    const config = checkpointFixture(t, [
+      record('one', snapshot(11, 100, 0)), record('two', snapshot(11, 1)),
+      cumulative(snapshot(22, 101, reasoning)),
+    ]);
+    const { fetchImpl, requests } = nativeService();
+    if (reasoning <= 1) {
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+      assert.equal(result.refresh.accepted, 2);
+    } else {
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    }
+  });
+}
+
+for (const last of [2, 3, 90]) {
+  test('reasoning across an omitted checkpoint is bounded by intervening output, last=' + last, async t => {
+    const config = checkpointFixture(t, [
+      cumulative(snapshot(11, 100, 0)),
+      cumulative(snapshot(22, 101), '2026-11-05T10:00:01Z'),
+      cumulative(snapshot(33, 102, last), '2026-11-05T10:00:02Z'),
+    ]);
+    const { fetchImpl, requests } = nativeService();
+    if (last === 2) {
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+      assert.equal(result.refresh.accepted, 3);
+    } else {
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    }
+  });
+}
+
+for (const last of [undefined, 4]) {
+  test('legacy-only equal deltas at one instant retain both transitions across copies, last=' + last, async t => {
+    const events = [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200, last))];
+    const config = checkpointFixture(t, events);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events });
+    const { fetchImpl } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.refresh.accepted, 2);
+    assert.equal(new Set(result.rows.map(row => row.rid)).size, 2);
+    assert.equal(result.rows.reduce((n, r) => n + r.in + r.out, 0), 222);
+    assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.skipped, 2);
+  });
+}
+
+test('a changed reasoning split retains the prior reported key and refuses a second charge', async t => {
+  const later = '2026-11-05T10:00:01Z';
+  const config = checkpointFixture(t, [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200, 4), later)]);
+  const { reported, fetchImpl, requests } = nativeService();
+  const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 4 };
+  const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', later, old])).digest('hex');
+  reported.set(rid, { rid, t: later, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+    in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 4, priced: false, cost: 0, status: 200 });
+  await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /Conflicting native reported/);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
+
+function sharedSpan(observations) {
+  return observations.flatMap(([turn, reasoning, total], i) => {
+    const timestamp = new Date(Date.parse(time) + i * 1000).toISOString();
+    const call = record('step-' + i, snapshot(11, 1, reasoning));
+    call.timestamp = timestamp;
+    call.payload.turn_id = turn;
+    return [{ type: 'turn_context', timestamp, payload: { turn_id: turn, model: 'gpt-5.4-mini' } }, call,
+      cumulative(snapshot((i + 1) * 11, i + 1, total), timestamp)];
+  });
+}
+
+for (const [a, b, valid] of [[0, 0, false], [1, 1, false], [0, 1, true], [1, 0, true], [undefined, 1, true]]) {
+  test(`two turns must jointly fit shared cumulative reasoning, a=${a}, b=${b}`, async t => {
+    const events = sharedSpan([['a', a], ['b', b, 1]]);
+    const config = checkpointFixture(t, events);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events });
+    if (!valid) return checkNative(config);
+    const { fetchImpl } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.refresh.accepted, 2);
+  });
+}
+
+test('a turn bridging two shared intervals cannot allocate the same output twice', async t => {
+  const config = checkpointFixture(t, sharedSpan([['a', 0], ['b', 1, 1], ['b', 0], ['c', 0, 2]]));
+  await checkNative(config);
+});
+
+test('a disputed checkpoint leaves an unrelated turn visible without retaining the disputed subtotal', async t => {
+  const config = checkpointFixture(t, sharedSpan([['a', 0, 1], ['b', 0, 1]]));
+  const { fetchImpl } = nativeService();
+  const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl, now });
+  assert.equal(receipt.coverage.supplemental.complete, false);
+  assert.equal(receipt.totals.totalTokens, 12);
+  assert.equal(receipt.totals.requests, 1);
+});
+
+for (const [first, valid] of [[1, true], [0, false]]) {
+  test('interleaved turns respect each span even with matching grand totals, first=' + first, async t => {
+    const config = checkpointFixture(t, sharedSpan([['a', 1], ['b', 0, first], ['a', 1], ['b', 0, 2]]));
+    if (!valid) return checkNative(config);
+    const { fetchImpl } = nativeService();
+    assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+  });
+}
+
+for (const copy of ['a.jsonl', 'z.jsonl']) {
+  for (const valid of [false, true]) {
+    test('a prefix copy cannot truncate shared reasoning, copy=' + copy + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a', 0], ['b', valid ? 1 : 0, 1]]);
+      const config = checkpointFixture(t, events);
+      codexJournal(config.codexRoots[0].root, copy, { events: events.slice(0, 3) });
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+    });
+  }
+}
+
+for (const [label, acp, total, valid] of [
+  ['output mismatch', { input_tokens: 11 }, snapshot(11, 0, 0), false],
+  ['output supplied', { input_tokens: 11 }, snapshot(11, 1, 0), true],
+  ['reasoning mismatch', snapshot(11, 1), snapshot(11, 1, 1), false],
+  ['reasoning supplied', snapshot(11, 1), snapshot(11, 1, 0), true],
+  ['prompt mismatch', { output_tokens: 1 }, snapshot(0, 1, 0), false],
+  ['prompt supplied', { output_tokens: 1 }, snapshot(11, 1, 0), true],
+  ['cache mismatch', snapshot(11, 1), { ...snapshot(11, 1, 0), cached_input_tokens: 0 }, false],
+  ['cache omitted', snapshot(11, 1), snapshot(11, 1, 0), true],
+  ['cache supplied', snapshot(11, 1), { ...snapshot(11, 1, 0), cached_input_tokens: 4 }, true],
+]) {
+  test('validate the joined OpenClaw and ACP response against checkpoints: ' + label, async t => {
+    const cacheRead = label.startsWith('cache') ? 4 : 0;
+    const config = nativeFixture(t, false, [{ input: 11 - cacheRead, cacheRead, output: 1, reasoning: 0 }]);
+    const root = fixture(t);
+    config.codexRoots = [{ id: 'acp', root, providerAliases: { 'pilot-openai': 'openai' } }];
+    codexJournal(root, 'acp.jsonl', { model: 'gpt-6.2-sol', events: [record('same', acp), cumulative(total)] });
+    await checkNative(config, valid ? [11 - cacheRead, cacheRead, 0, 1, 0] : undefined);
+  });
+}
+
+for (const source of ['protected import', 'CMO']) {
+  for (const valid of [false, true]) {
+    test(source + ' contributes before cumulative reconciliation, valid=' + valid, async t => {
+      const root = realpathSync(fixture(t)), model = 'gpt-6.2-sol';
+      const config = { codexRoots: [{ id: 'acp', root, providerAliases: { 'pilot-openai': 'openai' } }] };
+      codexJournal(root, 'acp.jsonl', { model, events: [record('same', { input_tokens: 11 }),
+        cumulative(snapshot(11, valid ? 1 : 0, 0))] });
+      if (source === 'protected import') {
+        const owner = nativeFixture(t, false, [{ input: 11, output: 1, reasoning: 0 }]);
+        const data = await exportNoriUsage({ config: { ...owner, sourceId: 'owner' }, bounds, now });
+        const path = join(root, 'owner.json');
+        writeFileSync(path, JSON.stringify(data), { mode: 0o600 });
+        config.imports = [{ id: 'owner', path, expectedUid: process.getuid(), maxAgeHours: 1 }];
+      } else {
+        const db = join(root, 'editorial.sqlite');
+        config.cmoUsage = { path: db + '.usage.sqlite', expectedUid: process.getuid() };
+        beginUsage(db, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, {
+          id: 'same', usage: { ...snapshot(11, 1, 0), cached_input_tokens: 0 } });
+      }
+      await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const modern of [false, true]) {
+  for (const reverse of [false, true]) {
+    for (const [label, first, second, expected] of [
+      ['zero reasoning', snapshot(11, 100), snapshot(11, 100, 0), [11, 0, 0, 100, 0]],
+      ['positive reasoning', snapshot(11, 100), snapshot(11, 100, 4), [11, 0, 0, 100, 4]],
+      ['conflicting reasoning', snapshot(11, 100, 0), snapshot(11, 100, 4)],
+      ['cached subset', snapshot(11, 100), { ...snapshot(11, 100), cached_input_tokens: 4 }, [7, 4, 0, 100, 0]],
+      ['conflicting cache', { ...snapshot(11, 100), cached_input_tokens: 0 }, { ...snapshot(11, 100), cached_input_tokens: 4 }],
+    ]) {
+      test('checkpoint copies join ' + label + ', modern=' + modern + ', reverse=' + reverse, async t => {
+        const events = total => [
+          ...(modern ? [record('same', { ...snapshot(11, 100, expected?.[4]), cached_input_tokens: expected?.[1] })] : []),
+          cumulative(total),
+        ];
+        const config = checkpointFixture(t, events(reverse ? second : first));
+        codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: events(reverse ? first : second) });
+        await checkNative(config, expected);
+      });
+    }
+  }
+}
+
+for (const reverse of [false, true]) {
+  test('complementary copies establish both ends before subtracting, reverse=' + reverse, async t => {
+    const a = [cumulative(snapshot(11, 100, 4)), cumulative(snapshot(22, 200))];
+    const b = [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200, 8))];
+    const config = checkpointFixture(t, reverse ? b : a);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: reverse ? a : b });
+    const { fetchImpl } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.refresh.accepted, 2);
+    assert.deepEqual(result.rows.map(r => [r.in, r.out, r.reasoning]), [[11, 100, 4], [11, 100, 4]]);
+  });
+}
+
+for (const copy of ['a.jsonl', 'z.jsonl']) {
+  test('a later journal copy cannot reprice an already reported sparse step, copy=' + copy, async t => {
+    const config = checkpointFixture(t, [cumulative(snapshot(11, 100))]);
+    const { fetchImpl, requests, reported } = nativeService();
+    const options = { config, bounds, now, fetchImpl };
+    assert.equal((await refreshNoriUsage(options)).refresh.accepted, 1);
+    codexJournal(config.codexRoots[0].root, copy, { events: [cumulative(snapshot(11, 100, 4))] });
+    await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+    assert.equal(reported.size, 1);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+  });
+}
+
+function journalReader(t, config, isolated) {
+  if (!isolated) return async () => config;
+  const path = join(fixture(t), 'owned.json');
+  return async (period = bounds) => {
+    const value = await exportNoriUsage({ config: { ...config, sourceId: 'acp' }, bounds: period, now });
+    const body = JSON.stringify(value);
+    assert.doesNotMatch(body, /owned-thread|turn-1|jsonl/);
+    writeFileSync(path, body, { mode: 0o600 });
+    return { imports: [{ id: 'acp', path, expectedUid: process.getuid(), maxAgeHours: 1 }] };
+  };
+}
+
+for (const isolated of [false, true]) {
+  for (const prefix of [false, true]) {
+    for (const file of ['a.jsonl', 'z.jsonl', 'checkpoints.jsonl']) {
+      test('a revised step cannot bypass the ledger, isolated=' + isolated + ', equal steps=' + prefix + ', file=' + file, async t => {
+        const steps = last => prefix ? [cumulative(snapshot(11, 100, 0)), cumulative(snapshot(22, 200, last))]
+          : [cumulative(snapshot(11, 100, last))];
+        const config = checkpointFixture(t, steps());
+        const read = journalReader(t, config, isolated);
+        const { fetchImpl, requests, reported } = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(), bounds, now, fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, prefix ? 2 : 1);
+        codexJournal(config.codexRoots[0].root, file, { events: steps(4) });
+        await assert.rejects(refresh(), /Conflicting native reported/);
+        assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+        assert.equal(reported.size, prefix ? 2 : 1);
+      });
+    }
+  }
+}
+
+for (const bad of [{ ...record('bad', { input_tokens: 11 }), timestamp: 'invalid' }, cumulative(snapshot(11, 1), 'invalid')]) {
+  test('an invalid timestamp must not hide a separate ' + bad.type + ' turn', async t => {
+    const fresh = record('ok', snapshot(11, 100));
+    fresh.payload.turn_id = 'today';
+    const config = checkpointFixture(t, [bad, fresh]);
+    const { fetchImpl, requests } = nativeService();
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, false);
+    assert.deepEqual(result.rows.map(row => row.out), [100]);
+    await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+    assert.ok(requests.every(r => r.method !== 'POST'));
+  });
+}
+
+for (const isolated of [true, false]) {
+  for (const kind of ['compatible', 'stale', 'ambiguous']) {
+    test('pre-upgrade checkpoint key is checked before refresh, isolated=' + isolated + ', ' + kind, async t => {
+      const events = [cumulative(snapshot(11, 100))];
+      if (kind === 'ambiguous') events.push(cumulative(snapshot(22, 200)));
+      const config = checkpointFixture(t, events);
+      if (kind === 'stale') codexJournal(config.codexRoots[0].root, 'z.jsonl', { events: [cumulative(snapshot(11, 100, 4))] });
+      const read = journalReader(t, config, isolated);
+      const { reported, fetchImpl, requests } = nativeService();
+      const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      const options = { config: await read(), bounds, now, fetchImpl };
+      if (kind === 'compatible') {
+        const result = await refreshNoriUsage(options);
+        assert.equal(result.refresh.skipped, 1);
+        assert.equal(result.refresh.accepted, 0);
+        assert.equal(result.rows[0].rid, rid);
+        assert.doesNotMatch(requests.find(r => r.method === 'POST').body, /checkpointKeys/);
+      } else {
+        await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+        assert.ok(requests.every(r => r.method !== 'POST'));
+      }
+      assert.equal(reported.size, 1);
+    });
+  }
+}
+
+test('protected checkpoint metadata must contain pairs of opaque ledger IDs', async t => {
+  const read = journalReader(t, checkpointFixture(t, [cumulative(snapshot(11, 100))]), true);
+  const config = await read();
+  const path = config.imports[0].path;
+  const data = JSON.parse(readFileSync(path));
+  assert.equal(data.checkpointKeys.length, 3);
+  data.checkpointKeys[0][0] = 'invalid';
+  writeFileSync(path, JSON.stringify(data));
+  await checkNative(config);
+});
+
+for (const reverse of [true, false]) {
+  test('overlapping pre-upgrade and current checkpoint exports count once, reverse=' + reverse, async t => {
+    const read = journalReader(t, checkpointFixture(t, [cumulative(snapshot(11, 100))]), true);
+    const config = await read();
+    const old = JSON.parse(readFileSync(config.imports[0].path));
+    old.sourceId = 'previous';
+    old.rows[0].rid = old.checkpointKeys[0][0];
+    delete old.checkpointKeys;
+    delete old.endpoints; // Pre-upgrade exports did not carry physical transitions.
+    const path = join(fixture(t), 'previous.json');
+    writeFileSync(path, JSON.stringify(old), { mode: 0o600 });
+    config.imports.push({ ...config.imports[0], path, id: old.sourceId });
+    if (reverse) config.imports.reverse();
+    await checkNative(config, [11, 0, 0, 100, 0]);
+  });
+}
+
+for (const isolated of [false, true]) {
+  for (const reverse of [false, true]) {
+    for (const modern of [false, true]) {
+      test('implicit and explicit zero baselines agree, isolated=' + isolated + ', reverse=' + reverse + ', modern=' + modern, async t => {
+        const events = [cumulative(snapshot(11, 100))];
+        if (modern) events.unshift(record('one', snapshot(11, 100)));
+        const withZero = [cumulative(snapshot(0, 0, 0)), ...events];
+        const config = checkpointFixture(t, reverse ? withZero : events);
+        codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: reverse ? events : withZero });
+        await checkNative(await journalReader(t, config, isolated)(), [11, 0, 0, 100, 0]);
+      });
+    }
+  }
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    test('an overwritten sparse pre-upgrade step cannot be charged again, isolated=' + isolated + ', key=' + key, async t => {
+      const config = checkpointFixture(t, [cumulative({ ...snapshot(11, 100), [key]: 4 })]);
+      const { reported, fetchImpl, requests } = nativeService();
+      const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      const source = await journalReader(t, config, isolated)();
+      await assert.rejects(refreshNoriUsage({ config: source, bounds, now, fetchImpl }), /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('omitted reasoning at a zero origin cannot hide a later explicit count, isolated=' + isolated, async t => {
+    const events = [cumulative(snapshot(11, 100, 4))];
+    const config = checkpointFixture(t, events);
+    codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: [cumulative(snapshot(0, 0)), ...events] });
+    await checkNative(await journalReader(t, config, isolated)(), [11, 0, 0, 100, 4]);
+  });
+}
+
+for (const isolated of [false, true]) {
+  for (const missing of ['input_tokens', 'output_tokens']) {
+    test('pre-upgrade missing primary must not bypass the ledger, isolated=' + isolated + ', missing=' + missing, async t => {
+      const config = checkpointFixture(t, [cumulative(snapshot(11, 100))]);
+      const { reported, fetchImpl, requests } = nativeService();
+      const old = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      old[missing] = 0;
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: old.input_tokens, out: old.output_tokens, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      await assert.rejects(refreshNoriUsage({ config: await journalReader(t, config, isolated)(), bounds, now, fetchImpl }),
+        /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const response of [undefined, 'one', 'multiple']) {
+    test('late call records after cumulative refresh, isolated=' + isolated + ', id=' + response, async t => {
+      const usage = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const events = [cumulative(usage)], config = checkpointFixture(t, events);
+      const { fetchImpl, requests, reported } = nativeService();
+      const read = journalReader(t, config, isolated);
+      const refresh = async () => refreshNoriUsage({ config: await read(), bounds, now, fetchImpl });
+      assert.equal((await refresh()).refresh.accepted, 1);
+      if (response === 'multiple') events.push(record('first', snapshot(10, 99, 0)), record('second', snapshot(1, 1, 0)));
+      else events.push(record(response, usage));
+      codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events });
+      if (response === 'multiple') {
+        await assert.rejects(refresh(), /Conflicting native reported/);
+        assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+      } else {
+        assert.equal((await refresh()).refresh.skipped, 1);
+      }
+      assert.equal(reported.size, 1);
+    });
+  }
+}
+
+const legacyShape = { input_tokens: 11, output_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+
+for (const isolated of [false, true]) {
+  for (const reverse of [false, true]) {
+    for (const response of [undefined, 'late']) {
+      test('separate roots agree on one cumulative and late call, isolated=' + isolated + ', reverse=' + reverse + ', id=' + response, async t => {
+        const first = checkpointFixture(t, [cumulative(legacyShape)]);
+        const second = checkpointFixture(t, [cumulative(legacyShape), record(response, legacyShape)]);
+        const key = isolated ? 'imports' : 'codexRoots';
+        const sources = [];
+        for (const source of [first, second]) sources.push(...(await journalReader(t, source, isolated)())[key]);
+        const config = { [key]: reverse ? sources.reverse() : sources };
+        await checkNative(config, [11, 0, 0, 100, 0]);
+        const { fetchImpl, reported } = nativeService();
+        const refresh = () => refreshNoriUsage({ config, bounds, now, fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 1);
+        sources.reverse();
+        assert.equal((await refresh()).refresh.skipped, 1);
+        assert.equal(reported.size, 1);
+      });
+    }
+  }
+  for (const response of [undefined, 'late']) {
+    test('cross-midnight late calls cannot duplicate a prior receipt, isolated=' + isolated + ', id=' + response, async t => {
+      const before = new Date(Date.parse(bounds.end) - 1000).toISOString();
+      const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+      const nextDay = calendarDayBounds({ date: '2026-11-06' });
+      const events = [cumulative(legacyShape, before)];
+      const config = checkpointFixture(t, events);
+      const read = journalReader(t, config, isolated);
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = async period => refreshNoriUsage({ config: await read(period), bounds: period, now, fetchImpl });
+      assert.equal((await refresh(bounds)).refresh.accepted, 1);
+      events.push({ ...record(response, legacyShape), timestamp: after });
+      codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events });
+      await assert.rejects(refresh(nextDay), /Conflicting native reported/);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+      assert.equal(reported.size, 1);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const reverse of [true, false]) {
+    test('conflicting aliases across roots cannot keep a subtotal, isolated=' + isolated + ', reverse=' + reverse, async t => {
+      const step = cumulative(legacyShape);
+      const first = checkpointFixture(t, [step]);
+      const second = checkpointFixture(t, [step, record('late', { ...legacyShape, output_tokens: 99 })]);
+      const key = isolated ? 'imports' : 'codexRoots';
+      const sources = [];
+      for (const source of [first, second]) sources.push(...(await journalReader(t, source, isolated)())[key]);
+      // An incomplete protected export deliberately omits disputed rows.
+      // Its status still prevents any refresh of the independently visible copy.
+      const config = { [key]: reverse ? sources.reverse() : sources };
+      if (!isolated) return checkNative(config);
+      const { fetchImpl, requests } = nativeService();
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+}
+
+test('matching CMO evidence survives a cumulative copy in another root', async t => {
+  const model = 'gpt-6.2-sol';
+  const first = realpathSync(fixture(t)), second = realpathSync(fixture(t));
+  const db = join(first, 'editorial.sqlite');
+  codexJournal(first, 'snapshot.jsonl', { model, events: [cumulative(legacyShape)] });
+  codexJournal(second, 'late.jsonl', { model, events: [cumulative(legacyShape), record('same', legacyShape)] });
+  const config = { codexRoots: [{ root: first, id: 'first' }, { root: second, id: 'second' }],
+    providerAliases: { 'pilot-openai': 'openai' }, cmoUsage: { path: db + '.usage.sqlite', expectedUid: process.getuid() } };
+  beginUsage(db, 'codex-visual', 'openai', model, Date.parse(bounds.start))(null, { id: 'same', usage: legacyShape });
+  await checkNative(config, [11, 0, 0, 100, 0]);
+});
+
+async function readRoots(t, configs, isolated, boundsForDay = bounds) {
+  const key = isolated ? 'imports' : 'codexRoots';
+  const list = [];
+  for (const config of configs) list.push(...(await journalReader(t, config, isolated)(boundsForDay))[key]);
+  return { [key]: list };
+}
+
+for (const isolated of [false, true]) {
+  for (const reverse of [false, true]) {
+    test('reset with and without an explicit origin, isolated=' + isolated + ', reverse=' + reverse, async t => {
+      const a = [cumulative(snapshot(22, 200)), cumulative(snapshot(11, 100))];
+      const b = [a[0], cumulative(snapshot(0, 0)), a[1]];
+      const config = checkpointFixture(t, reverse ? b : a);
+      const read = journalReader(t, config, isolated);
+      const { fetchImpl, reported } = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(), bounds, now, fetchImpl });
+      assert.equal((await refresh()).refresh.accepted, 2);
+      codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events: reverse ? a : b });
+      assert.equal((await refresh()).refresh.skipped, 2);
+      codexJournal(config.codexRoots[0].root, 'copy.jsonl', { events: reverse ? b : a });
+      const result = await refresh();
+      assert.equal(result.refresh.skipped, 2);
+      assert.equal(result.rows.reduce((s, r) => s + r.in + r.out, 0), 333);
+      assert.equal(reported.size, 2);
+    });
+
+    for (const response of [undefined, 'one']) {
+      test('disjoint step and call sources, isolated=' + isolated + ', reverse=' + reverse + ', response=' + response, async t => {
+        const sources = [checkpointFixture(t, [cumulative(legacyShape)]),
+          checkpointFixture(t, [record(response, snapshot(11, 100, 0))])];
+        await checkNative(await readRoots(t, reverse ? sources.reverse() : sources, isolated), [11, 0, 0, 100, 0]);
+      });
+    }
+
+    for (const mixed of [false, true]) {
+      test('neighboring receipts in either order, isolated=' + isolated + ', reverse=' + reverse + ', mixed=' + mixed, async t => {
+        const first = new Date(Date.parse(bounds.end) - 1000).toISOString();
+        const second = new Date(Date.parse(bounds.end) + 1000).toISOString();
+        const step = cumulative(legacyShape, first);
+        const call = { ...record('one', legacyShape), timestamp: second };
+        const sources = [checkpointFixture(t, [step]), checkpointFixture(t, mixed ? [step, call] : [call])];
+        const { fetchImpl, requests, reported } = nativeService();
+        const refresh = async period => refreshNoriUsage({ config: await readRoots(t, sources, isolated, period), bounds: period, now, fetchImpl });
+        const days = [bounds, calendarDayBounds({ date: '2026-11-06' })];
+        if (reverse) days.reverse();
+        assert.equal((await refresh(days[0])).refresh.accepted, 1);
+        await assert.rejects(refresh(days[1]), /Conflicting native reported/);
+        assert.equal(reported.size, 1);
+        assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('a single call cannot consume two equal steps from a different root, isolated=' + isolated, async t => {
+    const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100)), cumulative(snapshot(22, 200))]),
+      checkpointFixture(t, [record('one', snapshot(11, 100))])];
+    await checkNative(await readRoots(t, sources, isolated));
+  });
+}
+
+test('adjacent limits use opaque keys, omit rows and reject malformed references', async t => {
+  const timestamp = new Date(Date.parse(bounds.end) + 1000).toISOString();
+  const config = checkpointFixture(t, [{ ...record('private-id', snapshot(31415, 92653)), timestamp }]);
+  const source = await journalReader(t, config, true)();
+  const path = source.imports[0].path;
+  const exported = JSON.parse(readFileSync(path));
+  assert.deepEqual(exported.rows, []);
+  assert.equal(exported.turnKeys.length, 1);
+  const [[turn, kind, rid]] = exported.turnKeys;
+  assert.match(turn, /^[0-9a-f]{64}$/);
+  assert.equal(kind, 'call');
+  assert.match(rid, /^nori-usage:[0-9a-f]{64}$/);
+  const { turnLimits, ...metadata } = exported;
+  assert.deepEqual(turnLimits.map(tuple => tuple.slice(0, 6)), [[rid, 31415, 92653, null, false, null]]);
+  assert.match(turnLimits[0][6], /^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(exported), /gpt-5.4-mini/);
+  assert.doesNotMatch(JSON.stringify(metadata), /private-id|31415|92653|owned-thread|turn-1/);
+  exported.turnKeys[0][0] = 'invalid';
+  writeFileSync(path, JSON.stringify(exported));
+  await checkNative(source);
+});
+
+for (const isolated of [false, true]) {
+  for (const [kind, usage, expected] of [
+    ['input only', { input_tokens: 11 }],
+    ['output only', { output_tokens: 100 }],
+    ['empty', {}],
+    ['reported reasoning', snapshot(11, 100, 4), [11, 0, 0, 100, 4]],
+  ]) {
+    test('split roots require independent call evidence, isolated=' + isolated + ', ' + kind, async t => {
+      const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100))]),
+        checkpointFixture(t, [record('call', usage)])];
+      await checkNative(await readRoots(t, sources, isolated), expected);
+    });
+  }
+  test('pre-upgrade reported step across midnight in a separate root, isolated=' + isolated, async t => {
+    const before = new Date(Date.parse(bounds.end) - 1000).toISOString();
+    const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+    const day = calendarDayBounds({ date: '2026-11-06' });
+    const sources = [checkpointFixture(t, [cumulative(legacyShape, before)]),
+      checkpointFixture(t, [{ ...record('one', legacyShape), timestamp: after }])];
+    const { fetchImpl, requests, reported } = nativeService();
+    const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', before, legacyShape])).digest('hex');
+    reported.set(rid, { rid, t: before, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+      in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+    const config = await readRoots(t, sources, isolated, day);
+    await assert.rejects(refreshNoriUsage({ config, bounds: day, now, fetchImpl }), /Conflicting native reported/);
+    assert.equal(reported.size, 1);
+    assert.ok(requests.every(r => r.method !== 'POST'));
+  });
+}
+
+for (const isolated of [false, true]) {
+  test('explicit cumulative zero reasoning still contradicts a split call, isolated=' + isolated, async t => {
+    const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100, 0))]),
+      checkpointFixture(t, [record('one', snapshot(11, 100, 4))])];
+    await checkNative(await readRoots(t, sources, isolated));
+  });
+
+  test('another day cannot complete an input-only call, isolated=' + isolated, async t => {
+    const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+    const sources = [checkpointFixture(t, [cumulative(snapshot(11, 100))]),
+      checkpointFixture(t, [record('one', { input_tokens: 11 }), { ...record('two', snapshot(11, 100)), timestamp: after }])];
+    const { fetchImpl, requests, reported } = nativeService();
+    const refresh = async period => refreshNoriUsage({ config: await readRoots(t, sources, isolated, period), bounds: period, now, fetchImpl });
+    await assert.rejects(refresh(bounds), /refresh refused/);
+    assert.equal((await refresh(calendarDayBounds({ date: '2026-11-06' }))).refresh.accepted, 1);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    assert.equal(reported.size, 1);
+  });
+}
+
+for (const isolated of [false, true]) {
+  for (const [first, total, valid] of [[0, 2, false], [1, 0, false], [0, 1, true], [1, 2, true]]) {
+    test('split reasoning range across roots, isolated=' + isolated + ', first=' + first + ', total=' + total, async t => {
+      const events = sharedSpan([['a', first], ['b', undefined, total]]);
+      const sources = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const config = await readRoots(t, sources, isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+    });
+  }
+
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const sparse of [undefined, 0]) {
+      test('optional cache across roots, isolated=' + isolated + ', key=' + key + ', sparse=' + sparse, async t => {
+        const sources = [sparse, 4].map(value => checkpointFixture(t, [record('same', { ...snapshot(11, 100), [key]: value })]));
+        const config = await readRoots(t, sources, isolated);
+        await checkNative(config, sparse === 0 ? undefined : key === 'cached_input_tokens' ? [7, 4, 0, 100, 0] : [7, 0, 4, 100, 0]);
+      });
+    }
+  }
+}
+
+test('wider protected exports keep preceding legacy IDs when reading only the second day', async t => {
+  const before = new Date(Date.parse(bounds.end) - 1000).toISOString();
+  const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+  const day = calendarDayBounds({ date: '2026-11-06' });
+  const sources = [checkpointFixture(t, [cumulative(legacyShape, before)]),
+    checkpointFixture(t, [{ ...record('one', legacyShape), timestamp: after }])];
+  const { fetchImpl, requests, reported } = nativeService();
+  const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', before, legacyShape])).digest('hex');
+  reported.set(rid, { rid, t: before, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+    in: 11, out: 100, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+  const config = await readRoots(t, sources, true, { start: bounds.start, end: day.end });
+  await assert.rejects(refreshNoriUsage({ config, bounds: day, now, fetchImpl }), /Conflicting native reported/);
+  assert.equal(reported.size, 1);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
+
+for (const isolated of [false, true]) {
+  for (const local of ['a', 'b']) {
+    test('partly overlapping reasoning interval, isolated=' + isolated + ', local=' + local, async t => {
+      const events = sharedSpan([['a', 0], ['b', undefined, 2]]);
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record' || e.payload.turn_id === local)),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg' && e.payload.turn_id !== local))];
+      await checkNative(await readRoots(t, roots, isolated));
+    });
+  }
+}
+
+test('a malformed protected reasoning interval blocks refresh before any write', async t => {
+  const events = sharedSpan([['a', 0], ['b', undefined, 1]]).filter(e => e.type !== 'token_usage_record');
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path;
+  const data = JSON.parse(readFileSync(path));
+  assert.equal(data.reasoningRanges.length, 1);
+  const ids = data.reasoningRanges[0][2];
+  ids[1] = ids[0];
+  writeFileSync(path, JSON.stringify(data));
+  await checkNative(config);
+});
+
+test('a narrower import keeps only the selected share of an exported reasoning range', async t => {
+  const events = sharedSpan([['a', 0], ['b', undefined, 1]]);
+  const sources = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+    checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+  const config = await readRoots(t, sources, true);
+  const { fetchImpl } = nativeService();
+  const interval = { start: new Date(Date.parse(time) + 500).toISOString(), end: bounds.end };
+  const result = await refreshNoriUsage({ config, bounds: interval, now, fetchImpl });
+  assert.equal(result.refresh.accepted, 1);
+  assert.equal(result.rows[0].out, 1);
+});
+
+for (const isolated of [false, true]) {
+  for (const [label, first, second, valid] of [
+    ['incompatible totals', [undefined, 0], [undefined, 2], false],
+    ['agreeing totals', [undefined, 1], [undefined, 1], true],
+    ['overlapping bounds', [undefined, 0, undefined], [0, undefined, 2], false],
+    ['overlapping feasible bounds', [undefined, 1, undefined], [0, undefined, 2], true],
+  ]) {
+    test('shared step constraints across roots, isolated=' + isolated + ', ' + label, async t => {
+      const roots = [first, second].map(totals => checkpointFixture(t, totals.map((count, i) =>
+        cumulative(snapshot(11 * (i + 1), i + 1, count), new Date(Date.parse(time) + i * 1000).toISOString()))));
+      const config = await readRoots(t, roots, isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, first.length);
+    });
+  }
+
+  for (const closing of [false, true]) {
+    test('single step bound survives cross-root enrichment, isolated=' + isolated + ', closing=' + closing, async t => {
+      const a = snapshot(11, 1);
+      const roots = closing
+        ? [checkpointFixture(t, [cumulative(a), cumulative(snapshot(22, 1, 0))]),
+          checkpointFixture(t, [cumulative(snapshot(11, 1, 1))])]
+        : [checkpointFixture(t, [record('same', a), cumulative(snapshot(11, 1, 0))]),
+          checkpointFixture(t, [record('same', snapshot(11, 1, 1))])];
+      const config = await readRoots(t, roots, isolated);
+      const { fetchImpl, requests } = nativeService();
+      const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+      assert.equal(result.coverage.complete, false);
+      assert.ok(result.rows.every(r => r.out === 0));
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const sparse of [undefined, 0]) {
+      test('optional cumulative cache across roots, isolated=' + isolated + ', key=' + key + ', sparse=' + sparse, async t => {
+        const roots = [sparse, 4].map(n => checkpointFixture(t, [cumulative({ ...snapshot(11, 1), [key]: n })]));
+        await checkNative(await readRoots(t, roots, isolated), sparse === 0 ? undefined :
+          key === 'cached_input_tokens' ? [7, 4, 0, 1, 0] : [7, 0, 4, 1, 0]);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('a shared checkpoint still bounds two calls after enrichment, isolated=' + isolated, async t => {
+    const sources = [
+      checkpointFixture(t, [record('first', snapshot(11, 1)), record('second', snapshot(11, 1)), cumulative(snapshot(22, 2, 0))]),
+      checkpointFixture(t, [record('first', snapshot(11, 1, 1))]),
+    ];
+    await checkNative(await readRoots(t, sources, isolated));
+  });
+}
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const last of [0, 4]) {
+      test('cumulative cache gap binds both calls, isolated=' + isolated + ', ' + key + ', last=' + last, async t => {
+        const config = checkpointFixture(t, [
+          record('first', { ...snapshot(11, 1), [key]: 4 }), cumulative(snapshot(11, 1)),
+          record('last', { ...snapshot(11, 1), [key]: last }), cumulative({ ...snapshot(22, 2), [key]: 4 }),
+        ]);
+        const source = await journalReader(t, config, isolated)();
+        if (last) return checkNative(source);
+        const { fetchImpl, reported } = nativeService();
+        assert.equal((await refreshNoriUsage({ config: source, bounds, now, fetchImpl })).refresh.accepted, 2);
+        assert.deepEqual([...reported.values()].map(row => row.in), [7, 11]);
+      });
+    }
+    test('a cumulative cache gap cannot charge the ending subset twice, isolated=' + isolated + ', ' + key, async t => {
+      const sources = [checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative({ ...snapshot(22, 2), [key]: 4 })]),
+        checkpointFixture(t, [cumulative({ ...snapshot(11, 1), [key]: 4 })])];
+      const config = await readRoots(t, sources, isolated);
+      const { fetchImpl, reported } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+      assert.deepEqual([...reported.values()].map(row => row.in), [7, 11]);
+    });
+    test('a cumulative cache gap cannot price an unknown allocation, isolated=' + isolated + ', ' + key, async t => {
+      const config = checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative({ ...snapshot(22, 2), [key]: 4 })]);
+      await checkNative(await journalReader(t, config, isolated)());
+    });
+  }
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const count of [1, 2]) {
+      test('explicit cumulative zero after enrichment, isolated=' + isolated + ', ' + key + ', steps=' + count, async t => {
+        const events = [];
+        for (let i = 1; i <= count; i++) {
+          events.push(record('call-' + i, snapshot(11, 1)), cumulative({ ...snapshot(i * 11, i), [key]: 0 }));
+        }
+        const roots = [checkpointFixture(t, events), checkpointFixture(t, [record('call-1', { ...snapshot(11, 1), [key]: 1 })])];
+        await checkNative(await readRoots(t, roots, isolated));
+      });
+    }
+  }
+  for (const totalTokens of [undefined, 5]) {
+    test('explicit OpenClaw total survives cache enrichment, isolated=' + isolated + ', total=' + totalTokens, async t => {
+      const openclaw = nativeFixture(t, false, [{ input: 4, output: 1, totalTokens }]);
+      const acp = nativeFixture(t, true, [{ input_tokens: 10, output_tokens: 1, cached_input_tokens: 6, total_tokens: 11 }]);
+      const source = await journalReader(t, openclaw, isolated)();
+      await checkNative({ ...source, ...acp }, totalTokens ? undefined : [4, 6, 0, 1, 0]);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const valid of [false, true]) {
+    test('interleaved shared limits after enrichment, isolated=' + isolated + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a'], ['b', undefined, 1], ['a'], ['b', undefined, 2]]);
+      const copy = sharedSpan([['a', 0], ['b', valid ? 1 : 0], ['a', 0], ['b', valid ? 1 : 0]]);
+      const config = await readRoots(t, [checkpointFixture(t, events),
+        checkpointFixture(t, copy.filter(e => e.type !== 'event_msg'))], isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+    });
+  }
+}
+
+for (const cached of [0, 4]) {
+  test('narrow cache range keeps known excluded share, selected=' + cached, async t => {
+    const later = new Date(Date.parse(time) + 1000).toISOString();
+    const events = [record('a', { ...snapshot(11, 1), cached_input_tokens: 4 }), cumulative(snapshot(11, 1)),
+      { ...record('b', snapshot(11, 1)), timestamp: later }, cumulative({ ...snapshot(22, 2), cached_input_tokens: 4 }, later)];
+    const copy = [{ ...record('b', { ...snapshot(11, 1), cached_input_tokens: cached }), timestamp: later }];
+    const config = await readRoots(t, [checkpointFixture(t, events), checkpointFixture(t, copy)], true);
+    const { fetchImpl, requests } = nativeService();
+    const refresh = refreshNoriUsage({ config, bounds: { start: later, end: bounds.end }, now, fetchImpl });
+    if (cached) {
+      await assert.rejects(refresh, /refresh refused/);
+      assert.ok(requests.every(r => r.method !== 'POST'));
+    } else assert.equal((await refresh).refresh.accepted, 1);
+  });
+}
+
+for (const key of ['cached_input_tokens', 'cache_write_input_tokens']) {
+  test('a matching protected call can confirm a missing cache subset, ' + key, async t => {
+    const complete = { ...snapshot(11, 1), [key]: 4 };
+    const sources = [checkpointFixture(t, [record('one', snapshot(11, 1)), cumulative(complete)]),
+      checkpointFixture(t, [record('one', complete)])];
+    await checkNative(await readRoots(t, sources, true), key === 'cached_input_tokens' ? [7, 4, 0, 1, 0] : [7, 0, 4, 1, 0]);
+  });
+}
+
+test('a narrowed shared limit still accounts for explicit reasoning outside the receipt', async t => {
+  const events = sharedSpan([['a', 0], ['b', 0, 1], ['a'], ['b', undefined, 2]]);
+  const copy = sharedSpan([['a'], ['b'], ['a', 0], ['b', 0]]);
+  const config = await readRoots(t, [checkpointFixture(t, events),
+    checkpointFixture(t, copy.filter(e => e.type !== 'event_msg'))], true);
+  const { fetchImpl, requests } = nativeService();
+  const start = new Date(Date.parse(time) + 1500).toISOString();
+  await assert.rejects(refreshNoriUsage({ config, bounds: { start, end: bounds.end }, now, fetchImpl }), /refresh refused/);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
+
+test('malformed protected shared bounds and totals cannot authorize a write', async t => {
+  const events = sharedSpan([['a'], ['b', undefined, 1], ['a'], ['b', undefined, 2]]);
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  for (const change of [
+    data => { data.sharedLimits[0][2][0][2][0][0] = -1; },
+    data => { data.sharedLimits[0][1][0][0][0] = 'invalid'; },
+    data => { data.explicitTotals = [[data.rows[0].rid, -1]]; },
+    data => { data.cacheReadRanges = [[1, 0, [data.rows[0].rid]]]; },
+  ]) {
+    const data = JSON.parse(body);
+    change(data);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const [previous, total, valid] of [[undefined, 0, false], [1, 1, false], [1, 2, true]]) {
+      test('mixed turn across midnight, isolated=' + isolated + ', ' + key + ', prior=' + previous + ', total=' + total, async t => {
+        const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+        const prior = { ...record('before', { ...snapshot(11, 1), [key]: previous }), timestamp: before };
+        const first = checkpointFixture(t, [prior, cumulative(snapshot(11, 1), before),
+          record('after', snapshot(11, 1)), cumulative({ ...snapshot(22, 2), [key]: total })]);
+        codexJournal(first.codexRoots[0].root, 'prefix.jsonl', { events: [prior] });
+        const second = checkpointFixture(t, [record('after', { ...snapshot(11, 1), [key]: 1 })]);
+        const config = await readRoots(t, [first, second], isolated);
+        if (isolated) assert.ok(!readFileSync(config.imports[0].path, 'utf8').includes(before));
+        const expected = key === 'cached_input_tokens' ? [10, 1, 0, 1, 0] :
+          key === 'cache_write_input_tokens' ? [10, 0, 1, 1, 0] : [11, 0, 0, 1, 1];
+        await checkNative(config, valid ? expected : undefined);
+      });
+    }
+  }
+  for (const [first, last, valid] of [[1, 1, false], [0, 2, false], [1, 2, true], [undefined, 2, true]]) {
+    for (const reverse of [false, true]) {
+      test('interleaved copies compare cumulative endpoints, isolated=' + isolated + ', reverse=' + reverse +
+        ', first=' + first + ', last=' + last, async t => {
+        const sources = [[1, 2], [first, last]].map(([a, b]) => checkpointFixture(t,
+          sharedSpan([['a'], ['b', undefined, a], ['a'], ['b', undefined, b]])));
+        const config = await readRoots(t, reverse ? sources.reverse() : sources, isolated);
+        if (!valid) return checkNative(config);
+        const { fetchImpl } = nativeService();
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const [first, last, valid] of [[1, 0, false], [1, 4, false], [1, 3, true]]) {
+    test('interleaved sparse checkpoints bound later copies, isolated=' + isolated + ', first=' + first + ', last=' + last, async t => {
+      const sources = [[first, undefined], [undefined, last]].map(([a, b]) => checkpointFixture(t,
+        sharedSpan([['a'], ['b', undefined, a], ['a'], ['b', undefined, b]])));
+      const config = await readRoots(t, sources, isolated);
+      if (!valid) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 4);
+    });
+  }
+}
+
+test('protected physical intervals validate opaque step IDs and capacities before refresh', async t => {
+  const events = sharedSpan([['a'], ['b', undefined, 1], ['a'], ['b', undefined, 2]]);
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  for (const [index, invalid] of [[0, 'private'], [1, -1], [2, 'turn']]) {
+    const data = JSON.parse(body);
+    data.checkpointRanges[0][3][0][index] = invalid;
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const [current, total, valid] of [[1, 1, false], [0, 1, true], [1, 2, true]]) {
+      test('two turns across midnight, isolated=' + isolated + ', ' + key + ', current=' + current + ', total=' + total, async t => {
+        const events = sharedSpan([['a'], ['b']]);
+        for (const [i, item] of events.entries()) item.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+        events[1].payload.usage[key] = 1;
+        events[4].payload.usage[key] = current;
+        events[5].payload.info.total_token_usage[key] = total;
+        const config = await journalReader(t, checkpointFixture(t, events), isolated)();
+        const expected = key === 'cached_input_tokens' ? [11 - current, current, 0, 1, 0] :
+          key === 'cache_write_input_tokens' ? [11 - current, 0, current, 1, 0] : [11, 0, 0, 1, current];
+        await checkNative(config, valid ? expected : undefined);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) {
+    for (const [a, b, last, total, valid] of [[0, 0, 1, 1, false], [0, 0, 1, 0, true], [1, 1, 0, 0, false], [1, 1, 0, 1, true]]) {
+      test('joint physical and per-turn limits, isolated=' + isolated + ', reverse=' + reverse + ', a=' + a + ', b=' + b + ', total=' + total, async t => {
+        const roots = [[0, undefined], [undefined, total]].map(([start, end]) =>
+          checkpointFixture(t, sharedSpan([['a', a, start], ['b', b, end], ['a', last]])));
+        const config = await readRoots(t, reverse ? roots.reverse() : roots, isolated);
+        if (!valid) return checkNative(config);
+        const { fetchImpl } = nativeService();
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 3);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const value of [0, 1]) {
+      test('earlier turn consumes allowance before later enrichment, isolated=' + isolated + ', ' + key + ', value=' + value, async t => {
+        const events = sharedSpan([['a'], ['b']]);
+        for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+        events[1].payload.usage[key] = 1;
+        events[5].payload.info.total_token_usage[key] = 1;
+        const copy = structuredClone(events.slice(3, 5));
+        copy[1].payload.usage[key] = value;
+        const config = await readRoots(t, [checkpointFixture(t, events), checkpointFixture(t, copy)], isolated);
+        await checkNative(config, value ? undefined : [11, 0, 0, 1, 0]);
+      });
+    }
+  }
+  for (const total of [1, 2]) {
+    test('the earlier endpoint limits what a second turn can use, isolated=' + isolated + ', total=' + total, async t => {
+      const roots = [[1, undefined], [undefined, total]].map(([start, end]) =>
+        checkpointFixture(t, sharedSpan([['a', 0, start], ['b', 1, end], ['a', 1]])));
+      const config = await readRoots(t, roots, isolated);
+      if (total === 1) return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 3);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const key of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const mode of ['split', 'enrich']) {
+      for (const [current, total, valid] of [[1, 1, false], [0, 1, true], [1, 2, true]]) {
+        test('cross-day evidence from a different root, isolated=' + isolated + ', ' + mode + ', ' + key + ', current=' + current + ', total=' + total, async t => {
+          const events = sharedSpan([['a'], ['b']]);
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+          events[4].payload.usage[key] = current;
+          events[5].payload.info.total_token_usage[key] = total;
+          const other = structuredClone(events.filter(event => event.type !== 'event_msg'));
+          other[1].payload.usage[key] = 1;
+          const roots = mode === 'split' ? [events.filter(event => event.type !== 'token_usage_record'), other] : [events, other.slice(0, 2)];
+          const config = await readRoots(t, roots.map(root => checkpointFixture(t, root)), isolated);
+          const expected = key === 'cached_input_tokens' ? [11 - current, current, 0, 1, 0] :
+            key === 'cache_write_input_tokens' ? [11 - current, 0, current, 1, 0] : [11, 0, 0, 1, current];
+          await checkNative(config, valid ? expected : undefined);
+        });
+      }
+    }
+  }
+  for (const count of [undefined, 1]) {
+    for (const same of [false, true]) {
+      test('mixed roots cannot spend one checkpoint twice, isolated=' + isolated + ', same=' + same + ', reasoning=' + count, async t => {
+        const usage = snapshot(11, 1, count);
+        const roots = ['a', same ? 'a' : 'b'].map(id => checkpointFixture(t, [record(id, usage), cumulative(usage)]));
+        await checkNative(await readRoots(t, roots, isolated), same ? [11, 0, 0, 1, count ?? 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const wide of [false, true]) {
+  for (const [prior, total, valid] of [[[0], 2, false], [[0], 1, true], [[1], 1, false], [[1, 2], 3, false], [[1, 2], 4, true]]) {
+    test('bounded cache allowance across an export boundary, wide=' + wide + ', prior=' + prior + ', total=' + total, async t => {
+      const events = sharedSpan([...prior, 1].map((_, i) => ['turn' + i]));
+      for (const [i, event] of events.entries()) {
+        const index = Math.floor(i / 3);
+        event.timestamp = new Date(Date.parse(bounds.start) + (index - prior.length) * 1000).toISOString();
+        if (event.type === 'token_usage_record') event.payload.usage.cached_input_tokens = prior[index] ?? 1;
+      }
+      events.at(-1).payload.info.total_token_usage.cached_input_tokens = total;
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const period = wide ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      const config = await readRoots(t, roots, true, period);
+      await checkNative(config, valid ? [10, 1, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const prior of [1, 2]) {
+    test('unknown current cache cannot absorb a verified remainder, isolated=' + isolated + ', prior=' + prior, async t => {
+      const events = sharedSpan([['a'], ['b']]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+      events[1].payload.usage.cached_input_tokens = prior;
+      events[5].payload.info.total_token_usage.cached_input_tokens = 2;
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      await checkNative(await readRoots(t, roots, isolated), prior === 2 ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+test('protected boundary and allocation metadata contain no raw neighboring records and reject malformed keys', async t => {
+  const events = sharedSpan([['a'], ['b']]);
+  for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+  events[1].payload.usage.cached_input_tokens = 4;
+  events[4].payload.usage.cached_input_tokens = 1;
+  events[5].payload.info.total_token_usage.cached_input_tokens = 5;
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  assert.ok(!body.includes(events[0].timestamp));
+  assert.doesNotMatch(body, /step-0|step-1|owned-thread|cached_input_tokens/);
+  const exported = JSON.parse(body);
+  assert.equal(exported.rows.length, 1);
+  assert.equal(exported.rows[0].cache_read, 1);
+  assert.equal(exported.adjacent.length, 1);
+  assert.match(exported.adjacent[0][0], /^nori-usage:[a-f0-9]{64}$/);
+  assert.deepEqual(exported.adjacent[0].slice(1, 3), ['cached', 4]);
+  assert.match(exported.adjacent[0][3], /^[0-9a-f]{64}$/);
+  for (const change of [
+    data => { data.allocations[0][0][0] = 'invalid'; },
+    data => { data.adjacent[0][2] = -1; },
+    data => { data.adjacent[0][3] = 'unknown'; },
+    data => { data.boundaries[0][1] = -1; },
+    data => { data.adjacent.push([data.adjacent[0][0], 'cached', 3]); },
+  ]) {
+    const data = JSON.parse(body);
+    change(data);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});
+
+for (const isolated of [false, true]) {
+  for (const prefix of ['a', 'other']) {
+    test('a longer mixed copy must retain responses for shared increments, isolated=' + isolated + ', first=' + prefix, async t => {
+      const usage = snapshot(11, 1, 1);
+      const roots = [checkpointFixture(t, [record(prefix, usage), cumulative(usage)]),
+        checkpointFixture(t, [record('a', usage), cumulative(usage), record('b', usage), cumulative(snapshot(22, 2, 2))])];
+      const config = await readRoots(t, roots, isolated);
+      if (prefix !== 'a') return checkNative(config);
+      const { fetchImpl } = nativeService();
+      assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, 2);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const [field, values, total, valid] of [
+    ['reasoning_output_tokens', [2, undefined], 1, false],
+    ['reasoning_output_tokens', [2, undefined], 2, true],
+    ['reasoning_output_tokens', [2, undefined], 3, true],
+    ['reasoning_output_tokens', [2, undefined], 4, false],
+    ['cached_input_tokens', [4, undefined, 0], 1, false],
+    ['cached_input_tokens', [4, undefined, 0], 4, true],
+    ['cache_write_input_tokens', [4, undefined, 0], 1, false],
+    ['cache_write_input_tokens', [4, undefined, 0], 4, true],
+  ]) {
+    test('explicit neighboring subset bounds with unknown contributions, ' + mode + ', ' + field + ', total=' + total, async t => {
+      const events = sharedSpan(values.map((_, i) => ['part-' + i]));
+      for (const [i, event] of events.entries()) {
+        const n = Math.floor(i / 3);
+        event.timestamp = new Date(Date.parse(bounds.start) + (n - values.length + 1) * 1000).toISOString();
+        if (event.type === 'token_usage_record') event.payload.usage = { ...snapshot(11, n ? 1 : 3), [field]: values[n] };
+        if (event.type === 'event_msg') event.payload.info.total_token_usage = snapshot(11 * (n + 1), n + 3);
+      }
+      events.at(-1).payload.info.total_token_usage[field] = total;
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots, mode !== 'direct', period), valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+  for (const split of [false, true]) {
+    test('prior turn outside the closed interval is irrelevant, ' + mode + ', split=' + split, async t => {
+      const events = sharedSpan([['x', 0, 0], ['a', 1], ['a', 1], ['a', 1, 3]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 3) * 1000).toISOString();
+      const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      const config = await readRoots(t, roots.map(events => checkpointFixture(t, events)), mode !== 'direct', period);
+      await checkNative(config, [11, 0, 0, 1, 1]);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const total of [1, 2]) {
+    test('unknown neighboring turn can use only its own output, ' + mode + ', total=' + total, async t => {
+      const events = sharedSpan([['a', 0], ['b'], ['c', 0, total]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+        checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots, mode !== 'direct', period), total === 1 ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const field of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const split of [false, true]) {
+      for (const valid of [false, true]) {
+        test('neighboring calls retain individual limits across intervals, ' + mode + ', ' + field + ', split=' + split + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], ['a'], ['b']]);
+          const capacity = field === 'reasoning_output_tokens' ? 1 : 11;
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+          events[1].payload.usage[field] = 0;
+          if (split) {
+            events[2].payload.info.total_token_usage[field] = 0;
+            events[4].payload.usage[field] = 1;
+          }
+          events[7].payload.usage[field] = split ? 1 : 0;
+          events[8].payload.info.total_token_usage[field] = split ? (valid ? 2 : 1) : (valid ? capacity : capacity + 1);
+          const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+            checkpointFixture(t, events.filter(e => e.type !== 'event_msg'))];
+          const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+          const config = await readRoots(t, roots, mode !== 'direct', period);
+          const expected = !split ? [11, 0, 0, 1, 0] : field === 'reasoning_output_tokens' ? [11, 0, 0, 1, 1] :
+            field === 'cached_input_tokens' ? [10, 1, 0, 1, 0] : [10, 0, 1, 1, 0];
+          await checkNative(config, valid ? expected : undefined);
+        });
+      }
+    }
+  }
+}
+
+test('duplicate boundary evidence cannot increase an allowance or suppress unrelated calls', async t => {
+  const events = sharedSpan([['a', 0], ['a'], ['b', 0, 2], ['other', 0, 2]]);
+  for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+  const calls = events.filter(e => e.type !== 'event_msg');
+  const roots = [checkpointFixture(t, events.filter(e => e.type !== 'token_usage_record')),
+    checkpointFixture(t, calls), checkpointFixture(t, calls)];
+  const config = await readRoots(t, roots, true);
+  const { fetchImpl, requests } = nativeService();
+  const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+  assert.equal(result.coverage.complete, false);
+  assert.deepEqual(result.rows.map(r => r.t), [events.at(-1).timestamp]);
+  await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+  assert.ok(requests.every(r => r.method !== 'POST'));
+});
+
+test('protected interval groups validate capacities, membership and step references', async t => {
+  const events = sharedSpan([['a', 0], ['a'], ['b', 0, 1]]);
+  for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+  const config = await journalReader(t, checkpointFixture(t, events), true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  assert.ok(!body.includes(events[0].timestamp));
+  assert.equal(JSON.parse(body).turnLimits[0][2], 1);
+  for (const change of [
+    data => { data.turnLimits[0][2] = -1; },
+    data => { data.turnLimits[0][3] = -1; },
+    data => { data.turnLimits[0][4] = 'false'; },
+    data => { data.turnLimits[0][5] = 1.5; },
+    data => { data.turnLimits[0][6] = 'other-model'; },
+    data => { data.turnLimits[0][0] = data.rows[0].rid; },
+    data => { data.boundaries[0][1][0][1][0][0] = '0'.repeat(64); },
+    data => { data.boundaries[0][2][0][1] = -1; },
+  ]) {
+    const data = JSON.parse(body);
+    change(data);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    for (const split of ['separate', 'supplement']) {
+      for (const valid of [false, true]) {
+        test('join adjacent subset capacity by response, ' + mode + ', ' + key + ', ' + split + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], ['a'], ['c']]);
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+          const capacity = key === 'reasoning_output_tokens' ? 1 : 11;
+          events[7].payload.usage[key] = 0;
+          events[8].payload.info.total_token_usage[key] = capacity + (valid ? 0 : 1);
+          const first = structuredClone(events.slice(0, 2));
+          first[1].payload.usage[key] = 0;
+          const sources = [events.filter(e => e.type !== 'token_usage_record'), first,
+            events.slice(split === 'separate' ? 3 : 0).filter(e => e.type !== 'event_msg')];
+          const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+          await checkNative(await readRoots(t, sources.map(e => checkpointFixture(t, e)), mode !== 'direct', period),
+            valid ? [11, 0, 0, 1, 0] : undefined);
+        });
+      }
+    }
+    for (const reverse of [false, true]) {
+      for (const scenario of ['valid', 'invalid', 'disputed']) {
+        test('complementary endpoints across midnight, ' + mode + ', ' + key + ', reverse=' + reverse + ', ' + scenario, async t => {
+          const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+          const cap = key === 'reasoning_output_tokens' ? 1 : 11;
+          const roots = [[0, undefined], [undefined, scenario === 'invalid' ? cap + 1 : 1]].map(([a, b]) =>
+            checkpointFixture(t, [cumulative({ ...snapshot(11, 1), [key]: a }, before), cumulative({ ...snapshot(22, 2), [key]: b })]));
+          if (scenario === 'disputed') roots.push(checkpointFixture(t, [record('current', { ...snapshot(11, 1), [key]: 0 })]));
+          const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+          const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+          const expected = key === 'reasoning_output_tokens' ? [11, 0, 0, 1, 1] :
+            key === 'cached_input_tokens' ? [10, 1, 0, 1, 0] : [10, 0, 1, 1, 0];
+          await checkNative(config, scenario === 'valid' ? expected : undefined);
+        });
+      }
+    }
+  }
+}
+
+test('protected endpoint evidence is bounded and scoped to a physical step', async t => {
+  const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  const root = checkpointFixture(t, [cumulative(snapshot(11, 1, 0), before), cumulative(snapshot(22, 2))]);
+  const config = await journalReader(t, root, true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  const [step, turn, prior, input, output, start, end] = JSON.parse(body).endpoints[0];
+  assert.match(step, /^[0-9a-f]{64}$/);
+  assert.match(turn, /^[0-9a-f]{64}$/);
+  assert.match(prior, /^[0-9a-f]{64}$/);
+  assert.deepEqual([input, output, start, end], [11, 1, [0, null, null], [null, null, null]]);
+  assert.ok(!body.includes(before));
+  for (const [index, bad] of ['bad', 'bad', 'other', -1, null, [0.5, null, null], [], 'extra'].entries()) {
+    const data = JSON.parse(body);
+    data.endpoints[0][index] = bad;
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  }
+});
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    test('incompatible baseline counts on matching transitions, ' + mode + ', ' + key, async t => {
+      const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const roots = [0, 1].map(n => checkpointFixture(t, [
+        cumulative({ ...snapshot(11, 1), [key]: n }, before), cumulative({ ...snapshot(22, 2), [key]: n + 1 }),
+      ]));
+      const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots, mode !== 'direct', period));
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+  for (const reverse of [false, true]) {
+    for (const length of [2, 4]) for (const valid of [false, true]) {
+      test('split multi-step endpoints, ' + mode + ', ' + length + ', reverse=' + reverse + ', valid=' + valid, async t => {
+        const roots = [true, false].map(first => checkpointFixture(t, Array.from({ length: length + 1 }, (_, i) =>
+          cumulative(snapshot(11 * (i + 1), i + 1, first ? (i ? undefined : 0) : (i === length ? length + Number(!valid) : undefined)),
+            new Date(Date.parse(before) + i * 1000).toISOString()))));
+        const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+        if (!valid) return checkNative(config);
+        const { fetchImpl } = nativeService();
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl })).refresh.accepted, length);
+      });
+    }
+    if (mode === 'wide') continue; // A wide export requires complete primary counters on both days.
+    for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+      for (const valid of [false, true]) {
+        test('join neighboring capacity with sparse counts, ' + key + ', ' + mode + ', reverse=' + reverse + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], ['a'], ['c']]);
+          for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(before) + (Math.floor(i / 3) - 1) * 1000).toISOString();
+          events[7].payload.usage[key] = 0;
+          events[8].payload.info.total_token_usage[key] = (key === 'reasoning_output_tokens' ? 1 : 11) + Number(!valid);
+          const sparse = structuredClone(events.slice(0, 2));
+          sparse[1].payload.usage = { [key]: 0 };
+          const roots = [sparse, events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')]
+            .map(events => checkpointFixture(t, events));
+          await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct'), valid ? [11, 0, 0, 1, 0] : undefined);
+        });
+      }
+    }
+  }
+  if (mode !== 'wide') for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+    test('unrelated invalid neighboring counts stay local, ' + mode + ', ' + key, async t => {
+      const events = sharedSpan([['old'], ['new', 1]]).filter(e => e.type !== 'event_msg');
+      events[1].timestamp = before;
+      events[1].payload.usage[key] = 12;
+      await checkNative(await readRoots(t, [checkpointFixture(t, events)], mode !== 'direct'), [11, 0, 0, 1, 1]);
+    });
+  }
+}
+
+test('a cycle in the protected primary transitions blocks refresh', async t => {
+  const config = await journalReader(t, checkpointFixture(t, [cumulative(snapshot(11, 1)), cumulative(snapshot(22, 2))]), true)();
+  const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+  data.endpoints[0][2] = data.endpoints[1][0];
+  writeFileSync(path, JSON.stringify(data));
+  await checkNative(config);
+});
+
+for (const isolated of [false, true]) {
+  test('a contradictory neighbor linked to the selected interval is not ignored, isolated=' + isolated, async t => {
+    const events = sharedSpan([['a', 2], ['b', 0, 2]]);
+    for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+    const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+    await checkNative(await readRoots(t, roots.map(events => checkpointFixture(t, events)), isolated));
+  });
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  const start = Date.parse(bounds.start);
+  const at = seconds => new Date(start + seconds * 1000).toISOString();
+  const period = mode === 'wide' ? { start: at(-10), end: bounds.end } : bounds;
+  for (const split of [false, true]) {
+    for (const valid of [false, true]) {
+      for (const sameTurn of [false, true]) {
+        test('both cache subsets share one neighboring prompt, ' + mode + ', split=' + split + ', same=' + sameTurn + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], [sameTurn ? 'a' : 'b']]);
+          for (const [i, event] of events.entries()) event.timestamp = at(i < 3 ? -1 : 0);
+          Object.assign(events[4].payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+          Object.assign(events[5].payload.info.total_token_usage, { cached_input_tokens: 8, cache_write_input_tokens: valid ? 3 : 8 });
+          const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+          const config = await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+          await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+        });
+      }
+    }
+  }
+  for (const reverse of [true, false]) {
+    for (const valid of [false, true]) {
+      for (const steps of [2, 4]) {
+        test('known endpoint earlier than the last neighboring step, ' + mode + ', steps=' + steps + ', reverse=' + reverse + ', valid=' + valid, async t => {
+          const roots = [true, false].map(first => checkpointFixture(t, Array.from({ length: steps + 1 }, (_, i) =>
+            cumulative(snapshot(11 * (i + 1), i + 1, first ? (i ? undefined : 0) : (i === steps ? steps + Number(!valid) : undefined)),
+              at(i - steps)))));
+          const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+          await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+        });
+      }
+      for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+        test('neighboring primary bounds apply without explicit subsets, ' + mode + ', ' + key + ', reverse=' + reverse + ', valid=' + valid, async t => {
+          const events = sharedSpan([['a'], ['b']]);
+          for (const [i, event] of events.entries()) event.timestamp = at(i < 3 ? -1 : 0);
+          events[4].payload.usage[key] = 0;
+          events[2].payload.info.total_token_usage = snapshot(22, 2);
+          events[5].payload.info.total_token_usage = { ...snapshot(33, 3), [key]: (key === 'reasoning_output_tokens' ? 1 : 11) + Number(!valid) };
+          const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+          const config = await readRoots(t, (reverse ? roots.reverse() : roots).map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+          await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+        });
+      }
+    }
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const reverse of [true, false]) for (const valid of [false, true]) {
+    test('separate cache endpoints must fit one prompt, ' + mode + ', reverse=' + reverse + ', valid=' + valid, async t => {
+      const events = sharedSpan([['before'], ['today']]);
+      const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      for (const [i, event] of events.entries()) event.timestamp = i < 3 ? before : bounds.start;
+      Object.assign(events[4].payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+      const calls = checkpointFixture(t, events.filter(e => e.type !== 'event_msg'));
+      const roots = ['cached_input_tokens', 'cache_write_input_tokens'].map((key, i) => {
+        const steps = structuredClone(events.filter(e => e.type !== 'token_usage_record'));
+        steps.at(-1).payload.info.total_token_usage[key] = i && valid ? 3 : 8;
+        return checkpointFixture(t, steps);
+      });
+      roots.push(calls);
+      const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period),
+        valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+test('neighboring transitions contain no rows or timestamps and reject invalid counts', async t => {
+  const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  const root = checkpointFixture(t, [cumulative(snapshot(11, 1), before), cumulative(snapshot(22, 2, 1))]);
+  const config = await journalReader(t, root, true)();
+  const path = config.imports[0].path, body = readFileSync(path, 'utf8');
+  const data = JSON.parse(body);
+  assert.equal(data.rows.length, 1);
+  assert.equal(data.contextSteps.length, 1);
+  assert.equal(data.contextSteps[0][0], data.endpoints[0][2]);
+  assert.ok(!body.includes(before));
+  assert.doesNotMatch(body, /owned-thread|turn-1/);
+  data.contextSteps[0][5][0] = -1;
+  writeFileSync(path, JSON.stringify(data));
+  await checkNative(config);
+});
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  for (const split of [false, true]) for (const swap of [false, true]) {
+    for (const [call, checkpoint, total, valid] of [[0, 0, 3, true], [0, 0, 8, false],
+      [1, 0, 4, true], [1, 0, 5, false], [0, 2, 5, true], [0, 2, 6, false]]) {
+      test('joint cache allocation over differing intervals, ' + mode + ', split=' + split + ', swap=' + swap +
+        ', call=' + call + ', checkpoint=' + checkpoint + ', total=' + total, async t => {
+        const events = sharedSpan([['a'], ['b'], ['c']]);
+        for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+        const keys = ['cached_input_tokens', 'cache_write_input_tokens'];
+        const [read, write] = swap ? keys.reverse() : keys;
+        events[1].payload.usage[read] = call;
+        events[2].payload.info.total_token_usage[write] = checkpoint;
+        if (checkpoint) events[5].payload.info.total_token_usage[write] = total;
+        Object.assign(events[7].payload.usage, { [read]: 0, [write]: 0 });
+        Object.assign(events[8].payload.info.total_token_usage, { [read]: 8, [write]: total });
+        const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+        const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+        const config = await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+        await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  test('many interchangeable neighboring prompts support a valid cache split, ' + mode, async t => {
+    const events = sharedSpan(Array.from({ length: 81 }, (_, i) => ['turn-' + i]));
+    for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 80) * 1000).toISOString();
+    Object.assign(events.at(-2).payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+    Object.assign(events.at(-1).payload.info.total_token_usage, { cached_input_tokens: 440, cache_write_input_tokens: 440 });
+    const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+    const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+    await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period), [11, 0, 0, 1, 0]);
+  });
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) {
+  const at = seconds => new Date(Date.parse(bounds.start) + seconds * 1000).toISOString();
+  const period = mode === 'wide' ? { start: at(-2), end: bounds.end } : bounds;
+  for (const split of [false, true]) {
+    const sources = (t, events) => readRoots(t, (split ? [events.filter(e => e.type !== 'token_usage_record'),
+      events.filter(e => e.type !== 'event_msg')] : [events]).map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+    for (const same of [false, true]) for (const valid of [false, true]) {
+      test('zero input closes a cache interval, ' + mode + ', split=' + split + ', same=' + same + ', valid=' + valid, async t => {
+        const events = sharedSpan([['a'], ['b'], [same ? 'b' : 'c']]);
+        for (const [i, event] of events.entries()) event.timestamp = at(Math.floor(i / 3) - 2);
+        const zeros = { cached_input_tokens: 0, cache_write_input_tokens: 0 };
+        Object.assign(events[2].payload.info.total_token_usage, zeros);
+        Object.assign(events[7].payload.usage, zeros, { input_tokens: 0 });
+        Object.assign(events[8].payload.info.total_token_usage, { input_tokens: 22, cached_input_tokens: 8, cache_write_input_tokens: valid ? 3 : 8 });
+        await checkNative(await sources(t, events), valid ? [0, 0, 0, 1, 0] : undefined);
+      });
+    }
+    for (const valid of [false, true]) {
+      test('zero output closes a reasoning interval, ' + mode + ', split=' + split + ', valid=' + valid, async t => {
+        const events = sharedSpan([['a', 0], ['b', 0, valid ? 0 : 1]]);
+        for (const [i, event] of events.entries()) event.timestamp = at(i < 3 ? -1 : 0);
+        events[4].payload.usage.output_tokens = 0;
+        events[5].payload.info.total_token_usage.output_tokens = 1;
+        await checkNative(await sources(t, events), valid ? [11, 0, 0, 0, 0] : undefined);
+      });
+    }
+    for (const [key, count, valid] of [['total_tokens', 11, false], ['total_tokens', 12, true],
+      ['totalTokens', 13, false], ['reasoningTokens', 2, false], ['reasoningTokens', 1, true], ['cached_input_tokens', -1, false]]) {
+      test('linked neighboring counter conflict, ' + mode + ', split=' + split + ', ' + key + '=' + count, async t => {
+        const events = sharedSpan([['a', 1], ['b', 0, 1]]);
+        for (const [i, event] of events.entries()) event.timestamp = at(i < 3 ? -1 : 0);
+        events[1].payload.usage[key] = count;
+        await checkNative(await sources(t, events), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const split of [false, true]) {
+  for (const valid of [false, true]) {
+    test('an explicit all-zero call can close an interval without creating a second charge, ' + mode + ', split=' + split + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a'], ['b'], ['c']]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      const zeros = { cached_input_tokens: 0, cache_write_input_tokens: 0 };
+      Object.assign(events[2].payload.info.total_token_usage, zeros);
+      Object.assign(events[7].payload.usage, zeros, { input_tokens: 0, output_tokens: 0 });
+      Object.assign(events[8].payload.info.total_token_usage, { input_tokens: 22, output_tokens: 2, cached_input_tokens: 8, cache_write_input_tokens: valid ? 3 : 8 });
+      const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+      const period = mode === 'wide' ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, roots.map(events => checkpointFixture(t, events)), mode !== 'direct', period),
+        valid ? [0, 0, 0, 0, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  for (const [name, prior, read, write, reason, needed] of [
+    ['input only', { input_tokens: 11 }, 0, 0, 1, 12],
+    ['output only read', { output_tokens: 1 }, 1, 0, 0, 2],
+    ['output only write', { output_tokens: 1 }, 0, 1, 0, 2],
+    ['output only both caches', { output_tokens: 1 }, 1, 1, 0, 3],
+    ['total only', {}, 1, 1, 1, 3],
+    ['total only with read', { cached_input_tokens: 1 }, 1, 1, 1, 3],
+    ['total only with reasoning', { reasoning_output_tokens: 1 }, 1, 1, 1, 3],
+    ['total only with write', { cache_write_input_tokens: 1 }, 1, 1, 1, 3],
+  ]) for (const valid of [false, true]) {
+    test('neighboring partial total limits ' + name + ', isolated=' + isolated + ', reverse=' + reverse + ', valid=' + valid, async t => {
+      const events = sharedSpan([['a'], ['b', 0, reason]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+      events[1].payload.usage = { ...prior, total_tokens: needed - Number(!valid) };
+      Object.assign(events[4].payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+      Object.assign(events[5].payload.info.total_token_usage, { cached_input_tokens: read, cache_write_input_tokens: write });
+      const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+      const config = await readRoots(t, (reverse ? roots.reverse() : roots).map(e => checkpointFixture(t, e)), isolated);
+      await checkNative(config, valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const valid of [false, true]) {
+  for (const [name, a, b, prompt, output, read, write, reason] of [
+    ['shared total and zero write', { total_tokens: 2 }, { total_tokens: 1, output_tokens: 0, cache_write_input_tokens: 0 },
+      1, 2, 0, valid ? 0 : 1, 1],
+    ['partial call and sibling cache', { input_tokens: 1, total_tokens: 1, cached_input_tokens: 0 },
+      { output_tokens: 0, cache_write_input_tokens: 1 }, 3, 0, valid ? 1 : 2, 1, 0],
+    ['sparse total cannot borrow output', { total_tokens: 2, cached_input_tokens: 0 },
+      { output_tokens: 2, cache_write_input_tokens: 0, reasoning_output_tokens: 2 }, 2, 4, 0, 1, valid ? 3 : 4],
+  ]) {
+    test('sibling budget ' + name + ', isolated=' + isolated + ', valid=' + valid, async t => {
+      const events = sharedSpan([['prior'], ['prior'], ['today', 0]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      events[1].payload.usage = a;
+      events[4].payload.usage = b;
+      events[2].payload.info.total_token_usage = snapshot(1, 0);
+      events[5].payload.info.total_token_usage = snapshot(prompt, output);
+      Object.assign(events[7].payload.usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+      events[8].payload.info.total_token_usage = { ...snapshot(prompt + 11, output + 1, reason),
+        cached_input_tokens: read, cache_write_input_tokens: write };
+      const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+      await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const split of [false, true]) {
+  for (const [input, output, total, valid] of [
+    [undefined, undefined, 13, false], [11, undefined, 13, false], [undefined, 1, 13, false],
+    [11, undefined, 12, true], [10, undefined, 11, true], [undefined, 1, 12, true],
+    [undefined, 1, 11, true], [10, undefined, 12, false], [undefined, 2, 12, false],
+    [12, 1, 13, false], [11, 2, 13, false], [12, 1, undefined, false], [11, 2, undefined, false],
+    [12, undefined, undefined, false], [undefined, 2, undefined, false], [10, 1, 11, true],
+  ]) {
+    test('linked neighboring primary capacities, isolated=' + isolated + ', split=' + split +
+      ', input=' + input + ', output=' + output + ', total=' + total, async t => {
+      const events = sharedSpan([['a'], ['b', 0, 1]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (i < 3 ? -1000 : 0)).toISOString();
+      events[1].payload.usage = { input_tokens: input, output_tokens: output, total_tokens: total };
+      Object.assign(events[5].payload.info.total_token_usage, { cached_input_tokens: 0, cache_write_input_tokens: 0 });
+      const roots = split ? [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')] : [events];
+      await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide', 'wide-incomplete']) {
+  for (const [input, output, valid] of [[12, 1, false], [11, 2, false], [11, 1, true], [10, 1, true]]) {
+    test('linked neighboring calls share both primary capacities, ' + mode + ', input=' + input + ', output=' + output, async t => {
+      const events = sharedSpan([['a'], ['a'], ['b', 0, 1]]);
+      for (const [i, event] of events.entries()) event.timestamp = new Date(Date.parse(bounds.start) + (Math.floor(i / 3) - 2) * 1000).toISOString();
+      events[1].payload.usage = { input_tokens: 11, total_tokens: 12 };
+      events[4].payload.usage = { output_tokens: output, total_tokens: input + output };
+      // A wider export requires primary counts for every day it selects.
+      // A narrower reader cannot certify an already incomplete export.
+      if (mode === 'wide') {
+        events[1].payload.usage.output_tokens = 1;
+        events[4].payload.usage.input_tokens = input;
+      }
+      const roots = [events.filter(e => e.type !== 'token_usage_record'), events.filter(e => e.type !== 'event_msg')];
+      const period = mode.startsWith('wide') ? { start: events[0].timestamp, end: bounds.end } : bounds;
+      const config = await readRoots(t, roots.map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+      await checkNative(config, valid && mode !== 'wide-incomplete' ? [11, 0, 0, 1, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const side of ['before', 'after']) for (const reverse of [false, true]) {
+    for (const [input, output, total, reasoning, valid] of [
+      [11, undefined, 13, undefined, false], [11, 1, 13, undefined, false], [11, 1, 12, 2, false],
+      [11, 1, 12, 1, false], [11, 1, 12, 0, true], [11, undefined, 12, 0, true],
+    ]) {
+      for (const same of [true, false]) test('selected step with only adjacent calls, same=' + same + ', isolated=' + isolated + ', ' + side + ', reverse=' + reverse +
+        ', output=' + output + ', total=' + total + ', reasoning=' + reasoning, async t => {
+        const timestamp = new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+        const call = { ...record('adjacent', { input_tokens: input, output_tokens: output, total_tokens: total,
+          reasoning_output_tokens: reasoning }), timestamp };
+        const step = cumulative(snapshot(11, 1, 0));
+        const roots = (same ? [[call, step]] : [[call], [step]]).map(e => checkpointFixture(t, same && reverse ? e.reverse() : e));
+        await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+  for (const split of [false, true]) {
+    for (const [input, output, total, valid] of [[10, 1, 11, true], [10, undefined, 11, true], [undefined, 1, 11, true],
+      [11, 1, 12, true], [12, 1, 13, false], [11, undefined, 13, false], [10, 1, 12, false]]) {
+      test('mixed turn allows unused neighboring capacity, isolated=' + isolated + ', split=' + split +
+        ', input=' + input + ', output=' + output + ', total=' + total, async t => {
+        const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+        const prior = { ...record('before', { input_tokens: input, output_tokens: output, total_tokens: total,
+          reasoning_output_tokens: 1 }), timestamp: before };
+        const calls = [prior, record('after', snapshot(11, 1, 0))];
+        const steps = [cumulative(snapshot(11, 1), before), cumulative(snapshot(22, 2, 1))];
+        const roots = split ? [calls, steps] : [[prior, steps[0], calls[1], steps[1]]];
+        await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const split of [false, true]) {
+  for (const side of ['before', 'after']) {
+    for (const [input, output, reasoning, valid] of [[11, 1, 0, true], [11, 1, 1, false], [12, 1, 0, false], [11, 2, 0, false]]) {
+      test('selected call with only adjacent steps, isolated=' + isolated + ', split=' + split + ', ' + side +
+        ', input=' + input + ', output=' + output + ', reasoning=' + reasoning, async t => {
+        const timestamp = new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+        const step = cumulative(snapshot(11, 1, 0), timestamp);
+        const call = record('current', snapshot(input, output, reasoning));
+        const roots = split ? [[call], [step]] : [[call, step]];
+        await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const side of ['before', 'selected', 'after']) for (const reverse of [false, true]) {
+    for (const [name, evidence, valid] of [
+      ['bad total', { ...snapshot(11, 1), total_tokens: 13 }, false],
+      ['missing output', { input_tokens: 11, total_tokens: 12 }, false],
+      ['missing input', { output_tokens: 1, total_tokens: 12 }, false],
+      ['bad reasoning', snapshot(11, 1, 2), false],
+      ['valid', { ...snapshot(11, 1), total_tokens: 12 }, true],
+    ]) {
+      test('invalid step in another root, isolated=' + isolated + ', ' + side + ', reverse=' + reverse + ', ' + name, async t => {
+        const timestamp = side === 'selected' ? time :
+          new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+        const roots = [checkpointFixture(t, [cumulative(evidence, timestamp)]),
+          checkpointFixture(t, [record('current', snapshot(11, 1, 0))])];
+        await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 0] : undefined);
+      });
+    }
+  }
+
+  for (const side of ['before', 'after']) {
+    const timestamp = new Date(side === 'before' ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end)).toISOString();
+    for (const split of [false, true]) {
+      test('separate call outside receipt owns its step, isolated=' + isolated + ', ' + side + ', split=' + split, async t => {
+        const other = { ...record('other', snapshot(11, 1, 0)), timestamp };
+        const step = cumulative(snapshot(11, 1, 0), timestamp);
+        const current = record('current', snapshot(8, 2, 1));
+        const roots = split ? [[other, current], [step]] : [[other, step, current]];
+        await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated), [8, 0, 0, 2, 1]);
+      });
+    }
+    test('invalid step outside receipt in unrelated turn stays local, isolated=' + isolated + ', ' + side, async t => {
+      const roots = [checkpointFixture(t, [
+        { type: 'turn_context', timestamp, payload: { turn_id: 'unrelated', model: 'gpt-5.4-mini' } },
+        cumulative(snapshot(11, 1, 2), timestamp)]), checkpointFixture(t, [record('current', snapshot(11, 1, 0))])];
+      await checkNative(await readRoots(t, roots, isolated), [11, 0, 0, 1, 0]);
+    });
+  }
+  for (const withRecovery of [false, true]) test('a contradictory copy invalidates its step and next delta, isolated=' +
+    isolated + ', recovery copy=' + withRecovery, async t => {
+    const invalid = cumulative({ ...snapshot(11, 1), total_tokens: 13 });
+    const recovery = cumulative(snapshot(18, 5), new Date(Date.parse(time) + 1000).toISOString());
+    const next = cumulative(snapshot(26, 11), new Date(Date.parse(time) + 2000).toISOString());
+    const roots = [checkpointFixture(t, withRecovery ? [invalid, recovery] : [invalid]),
+      checkpointFixture(t, [cumulative(snapshot(11, 1)), recovery, next])];
+    const config = await readRoots(t, roots, isolated);
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, false);
+    assert.deepEqual(result.rows.map(row => [row.in, row.out]), [[8, 6]]);
+  });
+}
+
+for (const isolated of [false, true]) {
+  const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+  test('invalid step cannot leave a second copy of the disputed call, isolated=' + isolated, async t => {
+    const roots = [[cumulative(snapshot(11, 1, 2), before)], [record('current', snapshot(11, 1, 0))],
+      [cumulative(snapshot(11, 1, 0))]];
+    await checkNative(await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated));
+  });
+
+  test('independent adjacent call retains the old ledger guard, isolated=' + isolated, async t => {
+    const step = cumulative(legacyShape, before);
+    const config = checkpointFixture(t, [step]);
+    const { fetchImpl, requests, reported } = nativeService();
+    const read = journalReader(t, config, isolated);
+    const yesterday = calendarDayBounds({ date: '2026-11-04' });
+    assert.equal((await refreshNoriUsage({ config: await read(yesterday), bounds: yesterday, now, fetchImpl })).refresh.accepted, 1);
+    const other = { ...record('other', legacyShape), timestamp: before };
+    codexJournal(config.codexRoots[0].root, 'checkpoints.jsonl', { events: [other, step, record('current', snapshot(8, 2, 1))] });
+    await assert.rejects(refreshNoriUsage({ config: await read(), bounds, now, fetchImpl }), /Conflicting native reported/);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    assert.equal(reported.size, 1);
+  });
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const side of ['before', 'after']) {
+  const offset = side === 'before' ? Date.parse(bounds.start) - 2000 : Date.parse(bounds.end);
+  const first = new Date(offset).toISOString(), second = new Date(offset + 1000).toISOString();
+  const period = mode !== 'wide' ? bounds : side === 'before' ? { start: first, end: bounds.end } :
+    { start: bounds.start, end: new Date(offset + 2000).toISOString() };
+  for (const reverse of [false, true]) {
+    for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens']) {
+      const capacity = key === 'reasoning_output_tokens' ? 1 : 11;
+      for (const valid of [false, true]) {
+        test('a joined adjacent delta must fit, ' + mode + ', ' + side + ', ' + key + ', reverse=' + reverse + ', valid=' + valid, async t => {
+          const copy = (start, end) => checkpointFixture(t, [
+            { type: 'turn_context', timestamp: first, payload: { turn_id: 'earlier' } },
+            cumulative({ ...snapshot(11, 1), [key]: start }, first),
+            { type: 'turn_context', timestamp: second, payload: { turn_id: 'turn-1' } },
+            cumulative({ ...snapshot(22, 2), [key]: end }, second),
+          ]);
+          const roots = [checkpointFixture(t, [record('selected', { ...snapshot(11, 1), [key]: 1 })]),
+            copy(0, undefined), copy(undefined, valid ? 1 : capacity + 1)];
+          const expected = key === 'reasoning_output_tokens' ? [11, 0, 0, 1, 1] :
+            key === 'cached_input_tokens' ? [10, 1, 0, 1, 0] : [10, 0, 1, 1, 0];
+          await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period), valid ? expected : undefined);
+        });
+      }
+    }
+    for (const independent of [false, true]) {
+      test('adjacent copies disagree on a single step, ' + mode + ', ' + side + ', reverse=' + reverse +
+        ', independent=' + independent, async t => {
+        const roots = [[record('selected', snapshot(11, 2, 0))],
+          [cumulative(snapshot(11, 2, 1), first)], [cumulative(snapshot(11, 2, 2), first)]];
+        if (independent) roots.push([{ ...record('outside', snapshot(11, 2, 1)), timestamp: first }]);
+        const config = await readRoots(t, (reverse ? roots.reverse() : roots).map(e => checkpointFixture(t, e)), mode !== 'direct', period);
+        await checkNative(config, independent ? [11, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  for (const valid of [false, true]) {
+    test('conflicting adjacent prefix cannot supply a baseline, isolated=' + isolated + ', reverse=' + reverse +
+      ', valid=' + valid, async t => {
+      const first = new Date(Date.parse(bounds.start) - 2000).toISOString();
+      const second = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const prefix = { type: 'turn_context', timestamp: first, payload: { turn_id: 'earlier' } };
+      const roots = [checkpointFixture(t, [record('selected', snapshot(11, 1, 1))]),
+        checkpointFixture(t, [prefix, cumulative(snapshot(11, 1, 0), first),
+          { type: 'turn_context', timestamp: second, payload: { turn_id: 'turn-1' } },
+          cumulative(snapshot(22, 2, 1), second)]),
+        checkpointFixture(t, [prefix, cumulative(snapshot(11, 1, valid ? 0 : 1), first)])];
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [11, 0, 0, 1, 1] : undefined);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const reverse of [false, true]) {
+  for (const key of ['reasoning_output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'combined']) {
+    for (const valid of [false, true]) {
+      test('a broken joined checkpoint cannot be the next baseline, ' + mode + ', ' + key +
+        ', reverse=' + reverse + ', valid=' + valid, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const event = (i, fields) => [
+          { type: 'turn_context', timestamp: at(i - 3), payload: { turn_id: 'turn-' + i } },
+          cumulative({ ...snapshot(11 * i, i), ...fields }, at(i - 3)),
+        ];
+        const combined = key === 'combined', reasoning = key === 'reasoning_output_tokens';
+        const count = reasoning ? 2 : 12;
+        const prefix = event(1, combined ? { cached_input_tokens: valid ? 1 : 0, cache_write_input_tokens: 0 } :
+          { [key]: valid ? 1 : 0 });
+        const longer = [...event(1, {}), ...event(2, combined ? { cached_input_tokens: 6, cache_write_input_tokens: 6 } :
+          { [key]: count }), ...event(3, combined ? { cached_input_tokens: 7, cache_write_input_tokens: 6 } : { [key]: count + 1 })];
+        const roots = [checkpointFixture(t, prefix), checkpointFixture(t, longer)];
+        const period = mode === 'wide' ? { start: at(-2), end: bounds.end } : bounds;
+        const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+        const expected = reasoning ? [11, 0, 0, 1, 1] : key === 'cache_write_input_tokens' ? [10, 0, 1, 1, 0] : [10, 1, 0, 1, 0];
+        await checkNative(config, valid ? expected : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  for (const side of ['before', 'after', 'selected']) {
+    for (const [name, usage] of [['total', { ...snapshot(11, 1, 0), total_tokens: 13 }], ['reasoning', snapshot(11, 1, 2)]]) {
+      test('an independent neighboring call owns its broken step, ' + name + ', isolated=' + isolated +
+        ', ' + side + ', reverse=' + reverse, async t => {
+        const outside = new Date(side === 'after' ? Date.parse(bounds.end) : Date.parse(bounds.start) - 1000).toISOString();
+        const calls = [{ ...record('other', snapshot(11, 1, 0)), timestamp: outside }, record('current', snapshot(8, 2, 1))];
+        const roots = [checkpointFixture(t, calls), checkpointFixture(t, [cumulative(usage, side === 'selected' ? time : outside)])];
+        await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), side === 'selected' ? undefined : [8, 0, 0, 2, 1]);
+      });
+    }
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const reverse of [false, true]) {
+  for (const restore of [false, true]) {
+    test('a joined broken baseline affects one successor, ' + mode + ', reverse=' + reverse + ', restored=' + restore, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + (n - (restore ? 4 : 3)) * 1000).toISOString();
+      const step = (n, reason) => [
+        { type: 'turn_context', timestamp: at(n), payload: { turn_id: 't-' + n } },
+        cumulative(snapshot(11 * n, n, reason), at(n)),
+      ];
+      const roots = [checkpointFixture(t, step(1, 0)), checkpointFixture(t, [
+        ...step(1, undefined), ...step(2, 2), ...step(3, 3), ...(restore ? step(4, 4) : []),
+      ])];
+      const period = mode === 'wide' ? { start: at(1), end: bounds.end } : bounds;
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period),
+        restore ? [11, 0, 0, 1, 1] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const [name, usage] of [
+    ['valid', { ...snapshot(11, 3, 2), total_tokens: 14 }],
+    ['bad total', { ...snapshot(11, 3, 2), total_tokens: 15 }],
+    ['missing output', { input_tokens: 11, total_tokens: 14 }],
+    ['reasoning overflow', snapshot(11, 3, 4)],
+  ]) {
+    for (const recovery of ['zero', 'nonzero', 'repeated zero', 'repeated nonzero', 'none', 'current conflict']) {
+      test('recovered same-turn call, isolated=' + isolated + ', ' + layout + ', ' + name + ', ' + recovery, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const prior = { ...record('previous', { ...snapshot(11, 3, 2), total_tokens: 14 }), timestamp: at(-2) };
+        const current = { ...record('current', { ...snapshot(8, 2, 1), total_tokens: 10 }), timestamp: at(1) };
+        const previous = cumulative(usage, at(-2));
+        const nonzero = recovery.endsWith('nonzero'), missing = recovery === 'none';
+        const reset = cumulative(nonzero ? snapshot(11, 3, 2) : snapshot(0, 0, 0), at(-1));
+        const last = cumulative(nonzero || missing ? snapshot(19, 5, 3) : snapshot(8, 2, recovery === 'current conflict' ? 0 : 1), at(1));
+        const repeat = recovery.startsWith('repeated') ? [{ ...reset, timestamp: at(-0.5) }] : [];
+        const steps = [previous, ...(missing ? [] : [reset]), ...repeat, last];
+        const roots = (layout === 'same' ? [[prior, ...steps.slice(0, -1), current, last]] : [[prior, current], steps])
+          .map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        const valid = recovery !== 'current conflict' && (!missing || name === 'valid');
+        await checkNative(config, valid ? [8, 0, 0, 2, 1] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const split of [false, true]) {
+  for (const earlier of [false, true]) for (const valid of [false, true]) {
+    test('only pre-recovery contributions are isolated, isolated=' + isolated + ', split=' + split +
+      ', prefix=' + earlier + ', valid=' + valid, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+      const calls = [
+        ...(earlier ? [{ ...record('first', snapshot(1, 1, 1)), timestamp: at(-3) }] : []),
+        { ...record('previous', snapshot(11, 3, 2)), timestamp: at(-2) },
+        { ...record('selected', snapshot(8, 2, 1)), timestamp: at(1) },
+        { ...record('next', snapshot(5, 1, 1)), timestamp: after },
+      ];
+      const steps = [
+        ...(earlier ? [cumulative(snapshot(1, 1, 1), at(-3))] : []),
+        cumulative({ ...snapshot(11, 3, 2), total_tokens: 15 }, at(-2)),
+        cumulative(snapshot(0, 0, 0), at(-1)), cumulative(snapshot(8, 2, 1), at(1)),
+        cumulative(snapshot(13, 3, valid ? 2 : 1), after),
+      ];
+      const roots = split ? [calls, steps] : [[...calls, ...steps]];
+      const config = await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated);
+      await checkNative(config, valid ? [8, 0, 0, 2, 1] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const bad of ['total', 'missing', 'reasoning']) for (const shifted of [false, true]) for (const valid of [false, true]) {
+    test('restored sequence begins before midnight, isolated=' + isolated + ', ' + layout + ', ' + bad +
+      ', shifted=' + shifted + ', valid=' + valid, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const first = bad === 'missing' ? { input_tokens: 11 } :
+        bad === 'reasoning' ? snapshot(11, 3, 4) : { ...snapshot(11, 3, 2), total_tokens: 15 };
+      const call = (id, counts, n) => ({ ...record(id, counts), timestamp: at(n - (shifted && n < 0 ? 0.25 : 0)) });
+      const calls = [call('old', snapshot(11, 3, 2), -4), call('middle', snapshot(6, 1, valid ? 1 : 0), -1),
+        call('current', snapshot(8, 2, 1), 1)];
+      const steps = [cumulative(first, at(-4)), cumulative(snapshot(0, 0, 0), at(-3)),
+        cumulative(snapshot(6, 1, 1), at(-1)), cumulative(snapshot(14, 3, 2), at(1))];
+      const roots = (layout === 'same' ? [[...calls, ...steps]] : [calls, steps]).map(e => checkpointFixture(t, e));
+      await checkNative(await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated),
+        valid ? [8, 0, 0, 2, 1] : undefined);
+    });
+  }
+}
+
+for (const writes of [0, 1]) for (const adjacent of [true, false]) {
+  test('busy journal export fits the transport limit, writes=' + writes + ', adjacent=' + adjacent, async t => {
+    const prior = Date.parse(bounds.start) - (adjacent ? 2000000 : 0);
+    const events = Array.from({ length: 1900 }, (_, i) => cumulative(counters((i + 1) * 100, (i + 1) * 80, (i + 1) * 10),
+      new Date(prior + i * 1000).toISOString()));
+    for (const [i, e] of events.entries()) {
+      e.payload.info.total_token_usage.reasoning_output_tokens = i + 1;
+      e.payload.info.total_token_usage.cache_write_input_tokens = (i + 1) * writes;
+    }
+    const current = record('today', snapshot(8, 2, 1));
+    current.payload.turn_id = 'today';
+    const config = checkpointFixture(t, [...events, current]);
+    const imported = await journalReader(t, config, true)();
+    const body = readFileSync(imported.imports[0].path, 'utf8');
+    assert.ok(Buffer.byteLength(body) + 1 <= 8_000_000, String(Buffer.byteLength(body)));
+    assert.doesNotMatch(body, /owned-thread|turn-1|jsonl/);
+    const value = JSON.parse(body);
+    assert.equal(value.coverage.complete, true);
+    if (adjacent) await checkNative(imported, [8, 0, 0, 2, 1]);
+    else {
+      const { fetchImpl, reported } = nativeService();
+      const old = { ...legacyShape, input_tokens: 100, output_tokens: 10, cached_input_tokens: 80, cache_write_input_tokens: writes, reasoning_output_tokens: 1 };
+      const stamp = new Date(prior).toISOString();
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', stamp, old])).digest('hex');
+      reported.set(rid, { rid, t: stamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: 20 - writes, out: 10, cache_read: 80, cache_write: writes, reasoning: 1, priced: true, cost: 0.42, status: 200 });
+      const result = await collectNoriUsageSources({ config: imported, bounds, now, fetchImpl, readNativePrices: true });
+      assert.equal(result.coverage.complete, true);
+      assert.equal(result.rows.length, 1901);
+      assert.equal(result.rows.filter(row => row.rid === rid).length, 1);
+    }
+    const groups = adjacent ? value.priorGroups : value.checkpointGroups;
+    groups[0][1] += '?';
+    writeFileSync(imported.imports[0].path, JSON.stringify(value));
+    await checkNative(imported);
+  });
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const bad of ['total', 'reasoning', 'missing', 'valid']) for (const selectedBad of [false, true]) {
+    test('next-day reset separates independent calls, isolated=' + isolated + ', ' + layout + ', ' + bad +
+      ', selected conflict=' + selectedBad, async t => {
+      const at = n => new Date(Date.parse(bounds.end) + n * 1000).toISOString();
+      const last = bad === 'missing' ? { input_tokens: 11 } : bad === 'reasoning' ? snapshot(11, 3, 4)
+        : { ...snapshot(11, 3, 2), total_tokens: bad === 'total' ? 15 : 14 };
+      const calls = [{ ...record('a', snapshot(8, 2, 1)), timestamp: at(-1) },
+        { ...record('b', snapshot(11, 3, 2)), timestamp: at(2) }];
+      const steps = [cumulative(snapshot(8, 2, selectedBad ? 0 : 1), at(-1)),
+        cumulative(snapshot(0, 0, 0), at(1)), cumulative(last, at(2))];
+      const roots = (layout === 'same' ? [[...calls, ...steps]] : [calls, steps]).map(e => checkpointFixture(t, e));
+      await checkNative(await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated),
+        selectedBad ? undefined : [8, 0, 0, 2, 1]);
+    });
+  }
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const adjacent of [true, false]) {
+  for (const missing of ['input', 'output']) {
+    test('dense checkpoint inventory rejects a legacy missing ' + missing + ', ' + mode + ', adjacent=' + adjacent, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + (n - (adjacent ? 3 : 0)) * 1000).toISOString();
+      const steps = [1, 2].map(n => cumulative({ ...counters(100 * n, 80 * n, 10 * n),
+        cache_write_input_tokens: n, reasoning_output_tokens: n }, at(n)));
+      steps.splice(1, 0, { type: 'turn_context', timestamp: at(2), payload: { turn_id: 'turn-1' } });
+      steps.unshift({ type: 'turn_context', timestamp: at(1), payload: { turn_id: 'origin' } });
+      const sources = [checkpointFixture(t, steps)];
+      if (adjacent) sources.push(checkpointFixture(t, [record('late', { ...counters(100, 80, 10), cache_write_input_tokens: 1 })]));
+      const period = mode === 'wide' ? { start: at(0), end: bounds.end } : bounds;
+      const config = await readRoots(t, sources, mode !== 'direct', period);
+      const { fetchImpl, reported, requests } = nativeService();
+      const options = { config, bounds, now, fetchImpl };
+      const result = await collectNoriUsageSources(options);
+      assert.equal(result.coverage.complete, true);
+      assert.equal(result.rows.length, adjacent ? 1 : 2);
+      const old = { ...legacyShape, input_tokens: missing === 'input' ? 0 : 100,
+        output_tokens: missing === 'output' ? 0 : 10, reasoning_output_tokens: missing === 'output' ? 0 : 1 };
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', at(2), old])).digest('hex');
+      reported.set(rid, { rid, t: at(2), source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: old.input_tokens, out: old.output_tokens, cache_read: 0, cache_write: 0, reasoning: old.reasoning_output_tokens,
+        priced: true, cost: 0.42, status: 200 });
+      await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+      assert.ok(!requests.some(r => r.method === 'POST'));
+    });
+  }
+}
+
+for (const turns of ['same', 'different']) for (const adjacent of [false, true, 'restored']) {
+  test('busy mixed journal, ' + turns + ' turns, adjacent=' + adjacent, async t => {
+    const start = Date.parse(bounds.start) - (adjacent ? 2000000 : 0);
+    const events = adjacent === 'restored' ? [
+      cumulative({ input_tokens: 11 }, new Date(start - 1000).toISOString()),
+      cumulative(snapshot(0, 0, 0), new Date(start).toISOString()),
+    ] : [];
+    for (let n = 1; n <= 1900; n++) {
+      const timestamp = new Date(start + n * 1000).toISOString();
+      const turn_id = turns === 'same' ? 'turn-1' : 'step-' + n;
+      const call = record('response-' + n, { ...counters(100, 80, 10), cache_write_input_tokens: 1 });
+      call.payload.turn_id = turn_id;
+      events.push({ type: 'turn_context', timestamp, payload: { turn_id } }, { ...call, timestamp },
+        cumulative({ ...counters(n * 100, n * 80, n * 10), cache_write_input_tokens: n, reasoning_output_tokens: n }, timestamp));
+    }
+    if (adjacent) {
+      const today = record('today', snapshot(8, 2, 1));
+      today.payload.turn_id = 'today';
+      events.push(today);
+    }
+    const imported = await journalReader(t, checkpointFixture(t, events), true)();
+    const body = readFileSync(imported.imports[0].path, 'utf8');
+    const value = JSON.parse(body);
+    assert.equal(value.coverage.complete, true);
+    assert.equal(value.rows.length, adjacent ? 1 : 1900);
+    assert.ok(Buffer.byteLength(body) + 1 <= 8_000_000, String(Buffer.byteLength(body)));
+    const result = await collectNoriUsageSources({ config: imported, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, true);
+    assert.equal(result.rows.length, value.rows.length);
+  });
+}
+
+for (const isolated of [true, false]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const bad of ['total', 'missing', 'reasoning', 'valid']) for (const selectedBad of [false, true]) {
+    test('next-day reset with no following response, isolated=' + isolated + ', ' + layout + ', ' + bad +
+      ', selected conflict=' + selectedBad, async t => {
+      const at = n => new Date(Date.parse(bounds.end) + n * 1000).toISOString();
+      const last = bad === 'missing' ? { input_tokens: 0 } : bad === 'reasoning' ? snapshot(0, 0, 1)
+        : { ...snapshot(0, 0, 0), total_tokens: bad === 'total' ? 1 : 0 };
+      const calls = [{ ...record('a', snapshot(8, 2, 1)), timestamp: at(-1) }];
+      const steps = [cumulative(snapshot(8, 2, selectedBad ? 0 : 1), at(-1)),
+        cumulative(snapshot(0, 0, 0), at(1)), cumulative(last, at(2))];
+      const roots = (layout === 'same' ? [[...calls, ...steps]] : [calls, steps]).map(e => checkpointFixture(t, e));
+      await checkNative(await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated),
+        selectedBad ? undefined : [8, 0, 0, 2, 1]);
+    });
+  }
+}
+
+for (const kind of ['valid', 'truncated', 'digest', 'oversized', 'short bound', 'duplicate', 'rows', 'invalid constraint']) {
+  test('protected validation lists check the compressed envelope and decoded fields, ' + kind, async t => {
+    const config = await journalReader(t, checkpointFixture(t, [record('a', snapshot(8, 2, 1))]), true)();
+    const path = config.imports[0].path;
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    const lists = { turnKeys: data.turnKeys };
+    if (kind !== 'duplicate') delete data.turnKeys;
+    if (kind === 'rows') lists.rows = [];
+    if (kind === 'invalid constraint') lists.turnKeys[0][1] = 'invalid';
+    // Repeated markers compress well while still referring to the same call.
+    lists.turnKeys = Array(10).fill(lists.turnKeys[0]);
+    const raw = Buffer.from(JSON.stringify(lists));
+    const size = kind === 'oversized' ? 64 * 1024 * 1024 + 1 : raw.length - Number(kind === 'short bound');
+    const digest = kind === 'digest' ? '0'.repeat(64) : createHash('sha256').update(raw).digest('hex');
+    const bytes = zstdCompressSync(raw);
+    data.packedConstraints = [size, digest, (kind === 'truncated' ? bytes.subarray(0, -1) : bytes).toString('base64')];
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config, kind === 'valid' ? [8, 0, 0, 2, 1] : undefined);
+  });
+}
+
+for (const mode of ['direct', 'isolated', 'wide']) for (const layout of ['same', 'split', 'reverse']) {
+  for (const prefix of [false, true]) for (const reason of [0, 1]) for (const later of ['call', 'step', 'both', 'repeated zero']) {
+    test('checkpoint-only usage survives independent reset, ' + mode + ', ' + layout +
+      ', prefix=' + prefix + ', reasoning=' + reason + ', later=' + later, async t => {
+      const at = n => new Date(Date.parse(bounds.end) + n * 1000).toISOString();
+      const next = calendarDayBounds({ date: '2026-11-06' });
+      const usage = (input, output, reasoning) => ({ ...snapshot(input, output, reasoning), cached_input_tokens: 0,
+        cache_write_input_tokens: 0, total_tokens: input + output });
+      const calls = later === 'step' ? [] : [{ ...record('b', usage(7, 1, 0)), timestamp: at(2) }];
+      const steps = [cumulative(usage(8, 2, reason), at(-1)), cumulative(usage(0, 0, 0), at(1))];
+      if (later === 'repeated zero') steps.push(cumulative(usage(0, 0, 0), at(1.25)));
+      else if (later !== 'call') steps.push(cumulative(usage(7, 1, 0), at(2)));
+      const roots = (layout === 'same' ? [[...calls, ...steps]] : [calls, steps]).map(e => checkpointFixture(t, e));
+      if (prefix) roots.push(checkpointFixture(t, [steps[0]]));
+      if (layout === 'reverse') roots.reverse();
+      const read = period => readRoots(t, roots, mode !== 'direct', mode === 'wide' ? { ...bounds, end: next.end } : period);
+      const { fetchImpl, reported } = nativeService();
+      const refresh = async period => refreshNoriUsage({ config: await read(period), bounds: period, now, fetchImpl });
+      await checkNative(await read(bounds), [8, 0, 0, 2, reason]);
+      assert.equal((await refresh(bounds)).refresh.accepted, 1);
+      assert.equal((await refresh(next)).refresh.accepted, 1);
+      assert.equal((await refresh(bounds)).refresh.skipped, 1);
+      assert.equal((await refresh(next)).refresh.skipped, 1);
+      assert.equal(reported.size, 2);
+      assert.deepEqual([...reported.values()].map(r => [r.in, r.out, r.reasoning]), [[8, 2, reason], [7, 1, 0]]);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const side of ['before', 'after']) for (const total of [9, 10, 11]) {
+    test('a neighboring total checks the selected fallback, isolated=' + isolated + ', ' + layout +
+      ', ' + side + ', total=' + total, async t => {
+      const edge = Date.parse(side === 'before' ? bounds.start : bounds.end);
+      const offset = side === 'before' ? 1000 : -1000;
+      const step = cumulative(snapshot(8, 2, 0), new Date(edge + offset).toISOString());
+      const call = { ...record('neighbor', { total_tokens: total }), timestamp: new Date(edge - offset).toISOString() };
+      const other = record('other', snapshot(7, 1, 0));
+      other.payload.turn_id = 'other-turn';
+      const sources = (layout === 'same' ? [[call, step, other]] : [[step, other], [call]]).map(e => checkpointFixture(t, e));
+      const config = await readRoots(t, layout === 'reverse' ? sources.reverse() : sources, isolated);
+      const { fetchImpl, requests } = nativeService();
+      const options = { config, bounds, now, fetchImpl };
+      const result = await collectNoriUsageSources({ ...options, readNativePrices: false });
+      const valid = total <= 10;
+      assert.equal(result.coverage.complete, valid);
+      assert.deepEqual(result.rows.map(r => [r.in, r.out]).sort(), valid ? [[7, 1], [8, 2]] : [[7, 1]]);
+      const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, fetchImpl, now });
+      assert.equal(receipt.totals.totalTokens, valid ? 18 : 8);
+      if (valid) {
+        assert.equal((await refreshNoriUsage(options)).refresh.accepted, 2);
+        assert.equal((await refreshNoriUsage(options)).refresh.skipped, 2);
+      } else await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+      assert.equal(requests.filter(r => r.method === 'POST').length, valid ? 2 : 0);
+    });
+  }
+}
+
+for (const isolated of [true, false]) for (const split of [true, false]) for (const reverse of [true, false]) {
+  test('an adjacent call cannot rebook a selected step, isolated=' + isolated + ', split=' + split +
+    ', later day first=' + reverse, async t => {
+    const step = cumulative(legacyShape, new Date(Date.parse(bounds.end) - 1000).toISOString());
+    const call = { ...record('late', legacyShape), timestamp: new Date(Date.parse(bounds.end) + 1000).toISOString() };
+    const sources = (split ? [[step], [call]] : [[step, call]]).map(e => checkpointFixture(t, e));
+    const days = [bounds, calendarDayBounds({ date: '2026-11-06' })];
+    if (reverse) days.reverse();
+    const { fetchImpl, reported, requests } = nativeService();
+    const refresh = async period => refreshNoriUsage({ config: await readRoots(t, sources, isolated, period), bounds: period, now, fetchImpl });
+    assert.equal((await refresh(days[0])).refresh.accepted, 1);
+    await assert.rejects(refresh(days[1]), /Conflicting native reported/);
+    assert.equal(reported.size, 1);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+  });
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const baseline of [0, 12]) for (const prior of [false, true]) {
+    for (const total of [null, 9, 10, 11, 24, 25]) {
+      test('restored checkpoint-only capacity, isolated=' + isolated + ', ' + layout +
+        ', baseline=' + baseline + ', prior=' + prior + ', total=' + total, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const calls = [];
+        if (prior) calls.push({ ...record('old', snapshot(12, 4, 0)), timestamp: at(-4) });
+        if (total != null) calls.push({ ...record('fragment', { total_tokens: total }), timestamp: at(-1) });
+        const output = baseline ? 4 : 0;
+        const steps = [cumulative(snapshot(11, 3, 0), at(-5)),
+          cumulative({ ...snapshot(12, 4, 0), total_tokens: 17 }, at(-4)),
+          cumulative(snapshot(baseline, output, 0), at(-3)),
+          cumulative(snapshot(baseline + 8, output + 2, 0), at(1))];
+        const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        await checkNative(config, total == null || total <= 10 ? [8, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const baseline of [0, 12]) for (const reason of [0, 1]) {
+    test('a restored response needs no earlier response, isolated=' + isolated + ', ' + layout +
+      ', baseline=' + baseline + ', reason=' + reason, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const calls = [{ ...record('today', snapshot(8, 2, reason)), timestamp: at(1) }];
+      const output = baseline ? 4 : 0;
+      const steps = [cumulative(snapshot(11, 3, 0), at(-5)),
+        cumulative({ ...snapshot(12, 4, 0), total_tokens: 17 }, at(-4)),
+        cumulative(snapshot(baseline, output, 0), at(-3)),
+        cumulative(snapshot(baseline + 8, output + 2, 0), at(1))];
+      const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+      await checkNative(config, reason === 0 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const baseline of [0, 11]) for (const prior of [false, true]) {
+    for (const [input, reason] of [[8, 0], [9, 0], [8, 1]]) {
+      test('a restored adjacent increment constrains the selected response, isolated=' + isolated +
+        ', ' + layout + ', baseline=' + baseline + ', prior=' + prior + ', input=' + input + ', reason=' + reason, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const calls = [{ ...record('today', snapshot(input, 2, reason)), timestamp: at(1) }];
+        if (prior) calls.unshift({ ...record('previous', snapshot(11, 3, 0)), timestamp: at(-4) });
+        const output = baseline ? 3 : 0;
+        const steps = [cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(-4)),
+          cumulative(snapshot(baseline, output, 0), at(-3)),
+          cumulative(snapshot(baseline + 8, output + 2, 0), at(-1))];
+        const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        await checkNative(config, input === 8 && !reason ? [8, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const owner of [false, true]) for (const broken of [false, true]) {
+    test('only a response after recovery can own an adjacent step, isolated=' + isolated +
+      ', ' + layout + ', owner=' + owner + ', broken=' + broken, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const calls = [{ ...record('previous', snapshot(11, 3, 0)), timestamp: at(-5) },
+        { ...record('today', snapshot(owner ? 9 : 8, 2, 0)), timestamp: at(1) }];
+      if (owner) calls.push({ ...record('other', snapshot(8, 2, 0)), timestamp: at(-2) });
+      const steps = [cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(-5)),
+        cumulative(snapshot(0, 0, 0), at(-4)), cumulative(snapshot(8, 2, 0), at(-2))];
+      if (broken) steps.push(cumulative({ ...snapshot(8, 2, 0), total_tokens: 11 }, at(-1)));
+      const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+      await checkNative(config, owner ? [9, 0, 0, 2, 0] : broken ? undefined : [8, 0, 0, 2, 0]);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const prior of [true, false]) for (const repeated of [false, true]) for (const total of [16, 17]) {
+    test('restored capacity spans midnight without a selected response, isolated=' + isolated +
+      ', ' + layout + ', prior=' + prior + ', repeated=' + repeated + ', total=' + total, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const calls = [{ ...record('old', snapshot(11, 3, 0)), timestamp: at(-5) },
+        { ...record('fragment', { total_tokens: total }), timestamp: at(-1) }];
+      if (!prior) calls.shift();
+      const invalid = n => cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(n));
+      const steps = [...(repeated ? [invalid(-8), cumulative(snapshot(0, 0, 0), at(-7))] : []),
+        cumulative(snapshot(11, 3, 0), at(-5)), invalid(-4), cumulative(snapshot(0, 0, 0), at(-3)),
+        cumulative(snapshot(5, 1, 0), at(-2)), cumulative(snapshot(13, 3, 0), at(1))];
+      const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+      await checkNative(config, total === 16 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+}
+
+function repeatedRecovery(selected, priorReason = 0) {
+  const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+  const invalid = n => cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(n));
+  const prefix = [invalid(-7), cumulative(snapshot(0, 0, 0), at(-6)), cumulative(snapshot(5, 1, priorReason), at(-5))];
+  const steps = [...prefix, invalid(-4), cumulative(snapshot(0, 0, 0), at(-3)),
+    cumulative(snapshot(8, 2, 0), at(selected ? 1 : -1))];
+  return { at, steps, prefix };
+}
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  const label = ', isolated=' + isolated + ', reverse=' + reverse;
+  for (const total of [9, 10, 11, 16, 17]) {
+    test('a prefix cannot restore capacity before the latest recovery, total=' + total + label, async t => {
+      const { at, steps, prefix } = repeatedRecovery(true);
+      const fragment = { ...record('fragment', { total_tokens: total }), timestamp: at(-1) };
+      const roots = [steps, [fragment], prefix].map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, reverse ? roots.reverse() : roots, isolated);
+      await checkNative(config, total <= 10 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  for (const selected of [false, true]) for (const prior of [false, true]) for (const reason of [0, 1]) {
+    test('a prefix cannot change the restored response, selected step=' + selected +
+      ', prior call=' + prior + ', reasoning=' + reason + label, async t => {
+      const { at, steps, prefix } = repeatedRecovery(selected, 1);
+      const calls = [{ ...record('today', snapshot(8, 2, reason)), timestamp: at(1) }];
+      if (prior) calls.unshift({ ...record('old', snapshot(5, 1, 1)), timestamp: at(-5) });
+      const roots = [steps, calls, prefix].map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, reverse ? roots.reverse() : roots, isolated);
+      await checkNative(config, reason ? undefined : [8, 0, 0, 2, 0]);
+    });
+  }
+}
+
+for (const missing of [true, false]) {
+  test('a protected continuation needs a full block list, missing=' + missing, async t => {
+    const { steps, at } = repeatedRecovery(false);
+    const imported = await journalReader(t, checkpointFixture(t, [
+      ...steps, { ...record('today', snapshot(8, 2, 0)), timestamp: at(1) },
+    ]), true)();
+    await checkNative(imported, [8, 0, 0, 2, 0]);
+    const path = imported.imports[0].path, body = readFileSync(path, 'utf8');
+    assert.ok(!body.includes(at(-1)));
+    const data = JSON.parse(body);
+    const [, , step] = data.turnKeys.find(([, type]) => type === 'continued');
+    const i = data.callWindows.findIndex(([, id]) => id === step);
+    assert.notEqual(i, -1);
+    if (missing) data.callWindows.splice(i, 1);
+    else data.callWindows[i][2] = data.callWindows[i][2].slice(0, -4);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(imported);
+  });
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const before of [false, true]) for (const checkpoint of [false, true]) {
+    test('copies of one response across midnight, isolated=' + isolated + ', ' + layout +
+      ', earlier=' + before + ', checkpoint=' + checkpoint, async t => {
+      const edge = Date.parse(before ? bounds.start : bounds.end), offset = before ? 1000 : -1000;
+      const at = new Date(edge + offset).toISOString(), outside = new Date(edge - offset).toISOString();
+      const complete = { ...snapshot(8, 2, 0), cached_input_tokens: 0, cache_write_input_tokens: 0 };
+      for (const [other, valid] of [
+        [{ total_tokens: 11 }, false],
+        [{ ...complete, total_tokens: 11 }, false],
+        [snapshot(8, 2, 3), false],
+        [{ input_tokens: 7 }, false],
+        [{ output_tokens: 1 }, false],
+        [{ reasoning_output_tokens: 1 }, false],
+        [{ cached_input_tokens: 1 }, false],
+        [{ cache_write_input_tokens: 1 }, false],
+        [{ ...complete, total_tokens: 10 }, true],
+        [{ total_tokens: 10 }, true],
+        [{ input_tokens: 8 }, true],
+      ]) {
+        const today = [{ ...record('same', complete), timestamp: at }];
+        if (checkpoint) today.push(cumulative(complete, at));
+        const copy = { ...record('same', other), timestamp: outside };
+        const roots = (layout === 'same' ? [[...today, copy]] : [today, [copy]]).map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        await checkNative(config, valid ? [8, 0, 0, 2, 0] : undefined);
+      }
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const same of [true, false]) {
+    test('cross-day subsets constrain one response without supplying a primary, same root=' + same +
+      ', isolated=' + isolated, async t => {
+      const timestamp = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const details = { ...snapshot(8, 2, 1), total_tokens: 10, cached_input_tokens: 3,
+        cache_write_input_tokens: 2, cache_write_1h: 1 };
+      const other = { ...record('same', details), timestamp };
+      for (const [current, valid] of [[snapshot(8, 2), true], [{ input_tokens: 8 }, false],
+        [{ output_tokens: 2 }, false], [{ ...details, cache_write_1h: 0 }, false]]) {
+        const today = record('same', current);
+        const roots = (same ? [[other, today]] : [[other], [today]]).map(events => checkpointFixture(t, events));
+        await checkNative(await readRoots(t, roots, isolated), valid ? [3, 3, 2, 2, 1] : undefined);
+      }
+    });
+  }
+
+  test('ACP copies across midnight constrain the OpenClaw net prompt, isolated=' + isolated, async t => {
+    const timestamp = new Date(Date.parse(bounds.end) + 1000).toISOString();
+    const acp = nativeFixture(t, true, []);
+    codexJournal(acp.codexRoots[0].root, 'calls.jsonl', { model: 'gpt-6.2-sol', events: [
+      { ...record('same', { ...snapshot(8, 2, 1), cached_input_tokens: 3, total_tokens: 10 }), timestamp },
+    ] });
+    const source = await journalReader(t, acp, isolated)();
+    for (const [input, totalTokens, valid] of [[5, 10, true], [5, 7, false], [8, 10, false], [undefined, 10, false]]) {
+      const profile = nativeFixture(t, false, [{ input, output: 2, totalTokens }]);
+      await checkNative({ ...source, ...profile }, valid ? [5, 3, 0, 2, 1] : undefined);
+    }
+  });
+}
+
+for (const reverse of [true, false]) {
+  test('narrowing a wide export checks a matching response across midnight, reverse=' + reverse, async t => {
+    const timestamp = new Date(Date.parse(bounds.start) - 1000).toISOString();
+    for (const amount of [0, 1]) {
+      const today = checkpointFixture(t, [record('same', snapshot(8, 2, 0)), cumulative(snapshot(8, 2, 0))]);
+      const previous = checkpointFixture(t, [{ ...record('same', snapshot(8, 2, amount)), timestamp }]);
+      const config = await readRoots(t, reverse ? [previous, today] : [today, previous], true,
+        { start: timestamp, end: bounds.end });
+      await checkNative(config, amount === 0 ? [8, 0, 0, 2, 0] : undefined);
+    }
+  });
+}
+
+function adjacentJournal(t, usage, { turn, model, before, response = 'same' }) {
+  const root = fixture(t), copy = record(response, usage);
+  copy.timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+  if (!turn) delete copy.payload.turn_id;
+  copy.payload.model = model;
+  codexJournal(root, 'copy.jsonl', { events: [copy], withContext: turn });
+  return { codexRoots: [{ id: 'acp', root }] };
+}
+
+for (const isolated of [false, true]) for (const before of [false, true]) for (const reverse of [false, true]) {
+  const label = ', isolated=' + isolated + ', before=' + before + ', reverse=' + reverse;
+  for (const [usage, valid] of [[{ total_tokens: 11 }, false], [{ reasoning_output_tokens: 3 }, false],
+    [{ total_tokens: 10 }, true]]) {
+    test('provider response ID without turn context, ' + JSON.stringify(usage) + label, async t => {
+      const call = snapshot(8, 2, 0);
+      const roots = [checkpointFixture(t, [record('same', call), cumulative(call)]),
+        adjacentJournal(t, usage, { before, turn: false, model: 'gpt-5.4-mini' })];
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated), valid ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  for (const turn of [false, true]) for (const model of ['gpt-5.4-mini', 'other-model']) {
+    test('only matching models can supply adjacent subsets, turn=' + turn + ', model=' + model + label, async t => {
+      const roots = [checkpointFixture(t, [record('same', snapshot(8, 2))]),
+        adjacentJournal(t, { cached_input_tokens: 7, reasoning_output_tokens: 1 }, { before, turn, model })];
+      await checkNative(await readRoots(t, reverse ? roots.reverse() : roots, isolated),
+        model === 'gpt-5.4-mini' ? [1, 7, 0, 2, 1] : undefined);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  test('a response without turn context still owns its local checkpoint, isolated=' + isolated, async t => {
+    for (const input of [8, 9]) {
+      const root = fixture(t), call = record('orphan', snapshot(8, 2, 0));
+      delete call.payload.turn_id;
+      call.payload.model = 'gpt-5.4-mini';
+      codexJournal(root, 'calls.jsonl', { withContext: false, events: [call, cumulative(snapshot(input, 2, 0))] });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      await checkNative(config, input === 8 ? [8, 0, 0, 2, 0] : undefined);
+    }
+  });
+}
+
+for (const isolated of [false, true]) for (const reverse of [true, false]) {
+  test('model evidence stays with the reported subset, isolated=' + isolated + ', reverse=' + reverse, async t => {
+    const today = checkpointFixture(t, [record('same', snapshot(8, 2))]);
+    const known = adjacentJournal(t, { cached_input_tokens: 3 }, { turn: true, before: true });
+    const unknown = adjacentJournal(t, { reasoning_output_tokens: 1 }, { turn: false, before: false });
+    const roots = reverse ? [unknown, known, today] : [today, known, unknown];
+    await checkNative(await readRoots(t, roots, isolated), [5, 3, 0, 2, 0]);
+    const bad = adjacentJournal(t, { total_tokens: 11 }, { turn: false, before: false });
+    await checkNative(await readRoots(t, [...roots, bad], isolated));
+  });
+}
+
+for (const model of ['gpt-5.4-mini', 'other-model']) {
+  test('narrowed exports check a response without turn context, model=' + model, async t => {
+    const today = checkpointFixture(t, [record('same', snapshot(8, 2))]);
+    const other = adjacentJournal(t, { ...snapshot(8, 2, 1), cached_input_tokens: 3 }, { before: true, turn: false, model });
+    const source = await readRoots(t, [today, other], true,
+      { start: new Date(Date.parse(bounds.start) - 2000).toISOString(), end: bounds.end });
+    await checkNative(source, model === 'gpt-5.4-mini' ? [5, 3, 0, 2, 1] : undefined);
+  });
+}
+
+for (const isolated of [false, true]) for (const before of [false, true]) {
+  const label = ', isolated=' + isolated + ', before=' + before;
+  for (const [usage, valid] of [[{ total_tokens: 9 }, true], [{ total_tokens: 10 }, true],
+    [{ total_tokens: 11 }, false], [{ reasoning_output_tokens: 3 }, false]]) {
+    test('journal without turn context checks neighboring fragments, ' + JSON.stringify(usage) + label, async t => {
+      const root = fixture(t), call = record('fragment', usage);
+      delete call.payload.turn_id;
+      call.timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+      const events = [call, cumulative(snapshot(8, 2))];
+      codexJournal(root, 'local.jsonl', { withContext: false, events: before ? events : events.reverse() });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      await checkNative(config, valid ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  for (const [first, next, explicit, expected] of [
+    ['other-model', 'gpt-5.4-mini', undefined, undefined],
+    ['gpt-5.4-mini', 'other-model', undefined, [1, 7, 0, 2, 0]],
+    ['other-model', 'gpt-5.4-mini', 'gpt-5.4-mini', [1, 7, 0, 2, 0]],
+    ['gpt-5.4-mini', 'gpt-5.4-mini', 'other-model', undefined],
+    [undefined, 'gpt-5.4-mini', undefined, [8, 0, 0, 2, 0]],
+  ]) {
+    test('late response uses its own model, A=' + first + ', B=' + next + ', explicit=' + explicit + label, async t => {
+      const root = fixture(t), call = record('same', { cached_input_tokens: 7 });
+      const timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+      const context = (turn_id, model) => ({ type: 'turn_context', timestamp, payload: { turn_id, model } });
+      call.payload.turn_id = 'a';
+      call.payload.model = explicit;
+      codexJournal(root, 'copy.jsonl', { withContext: false, events: [
+        context('a', first), context('b', next), { ...call, timestamp },
+      ] });
+      const config = await readRoots(t, [checkpointFixture(t, [record('same', snapshot(8, 2))]),
+        { codexRoots: [{ id: 'acp', root }] }], isolated);
+      await checkNative(config, expected);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const input of [8, 9]) {
+    test('thread without turn context reconciles separate journal files, input=' + input + ', isolated=' + isolated, async t => {
+      const root = fixture(t), call = record('same', snapshot(input, 2, 0));
+      delete call.payload.turn_id;
+      call.payload.model = 'gpt-5.4-mini';
+      codexJournal(root, 'copy.jsonl', { withContext: false, events: [call] });
+      codexJournal(root, 'orig.jsonl', { withContext: false, events: [cumulative(snapshot(8, 2, 0))] });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      await checkNative(config, input === 8 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  test('delayed call retains the model at the time of its own turn, isolated=' + isolated, async t => {
+    const root = fixture(t), call = record('same', snapshot(8, 2, 0));
+    const context = (turn_id, model) => ({ type: 'turn_context', timestamp: time, payload: { turn_id, model } });
+    codexJournal(root, 'copy.jsonl', { withContext: false, events: [
+      context('turn-1', 'gpt-5.4-mini'), context('turn-2', 'other-model'), call, context('turn-1', 'later-model'),
+    ] });
+    const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.deepEqual(result.rows.map(row => row.model), ['gpt-5.4-mini']);
+    await checkNative(config, [8, 0, 0, 2, 0]);
+  });
+}
+
+for (const isolated of [false, true]) {
+  for (const split of [false, true]) for (const before of [false, true]) {
+    const label = ', isolated=' + isolated + ', split=' + split + ', before=' + before;
+    for (const [id, usage, valid] of [
+      ['bad id', { total_tokens: 11 }, false],
+      [{}, { output_tokens: 2, reasoning_output_tokens: 3 }, false],
+      ['valid', { total_tokens: 9 }, true],
+      [undefined, { total_tokens: 9 }, true],
+    ]) {
+      test('neighboring response identity ' + JSON.stringify(id) + label, async t => {
+        const timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+        const call = { ...record(id, usage), timestamp }, step = cumulative(snapshot(8, 2, 0));
+        const sources = split ? [checkpointFixture(t, [call]), checkpointFixture(t, [step])]
+          : [checkpointFixture(t, before ? [call, step] : [step, call])];
+        const config = await readRoots(t, sources, isolated);
+        await checkNative(config, valid ? [8, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+  for (const mixed of [false, true]) for (const active of ['turn-1', 'turn-2', undefined]) {
+    test('delayed checkpoint checks pre-upgrade context ID, active=' + active + ', isolated=' + isolated + ', mixed=' + mixed, async t => {
+      const root = fixture(t), step = cumulative(snapshot(8, 2, 0));
+      const context = turn_id => ({ type: 'turn_context', timestamp: time, payload: { turn_id, model: 'gpt-5.4-mini' } });
+      step.payload.turn_id = 'turn-1';
+      step.payload.model = 'gpt-5.4-mini';
+      const events = active ? [context('turn-1'), context(active), step] : [context(undefined), step];
+      if (mixed) {
+        // A copy under the declared turn should not hide the historical
+        // context used by another file containing this same transition.
+        codexJournal(root, 'a.jsonl', { events: [record('actual', snapshot(8, 2, 0)), step] });
+      }
+      codexJournal(root, 'late.jsonl', { withContext: false, events });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      const { reported, fetchImpl } = nativeService();
+      const old = { input_tokens: 8, output_tokens: 2, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', active, time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+      assert.equal(result.refresh.accepted, 0);
+      assert.equal(result.refresh.skipped, 1);
+      assert.equal(reported.size, 1);
+    });
+  }
+}
+
+for (const mode of ['direct', 'protected', 'wide']) for (const reverse of [false, true]) {
+  for (const old of [false, true]) for (const sparse of [false, true]) {
+    const label = mode + ', reverse=' + reverse + ', old=' + old + ', sparse=' + sparse;
+    test('mixed adjacent journal retains the reported checkpoint, ' + label, async t => {
+      const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const after = new Date(Date.parse(bounds.start) + 1000).toISOString();
+      const counts = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(counts, before);
+      const { fetchImpl, requests, reported } = nativeService();
+      if (old) {
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', before, counts])).digest('hex');
+        reported.set(rid, { rid, t: before, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      } else {
+        const yesterday = calendarDayBounds({ date: '2026-11-04' });
+        const config = checkpointFixture(t, [step]);
+        assert.equal((await refreshNoriUsage({ config, bounds: yesterday, now, fetchImpl })).refresh.accepted, 1);
+      }
+      const fragment = { ...record('actual', sparse ? { total_tokens: 10 } : counts), timestamp: before };
+      const call = { ...record('actual', counts), timestamp: after };
+      const roots = [checkpointFixture(t, [step, fragment]), checkpointFixture(t, [call])];
+      const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+      const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+      // A sparse call in a wide export is already incomplete there.
+      // Otherwise require the ledger check itself to reject a second charge.
+      const incomplete = mode === 'wide' && sparse;
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }),
+        incomplete ? /refresh refused/ : /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, old ? 0 : 1);
+      if (!incomplete) await checkNative(config, [8, 0, 0, 2, 0]);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const before of [false, true]) {
+  for (const [name, split, fields] of [
+    ['read', { cached_input_tokens: 3 }, [5, 3, 0, 2, 0]],
+    ['write', { cache_write_input_tokens: 3 }, [5, 0, 3, 2, 0]],
+    ['both', { cached_input_tokens: 2, cache_write_input_tokens: 1 }, [5, 2, 1, 2, 0]],
+  ]) {
+    test('final OpenClaw prompt must match adjacent evidence, ' + name + ', isolated=' + isolated + ', before=' + before, async t => {
+      const profile = nativeFixture(t, false, [{ input: 5, output: 2 }]);
+      const neighbor = (usage, model) => {
+        const source = adjacentJournal(t, usage, { before, turn: false, model });
+        source.codexRoots[0].providerAliases = { 'pilot-openai': 'openai' };
+        return source;
+      };
+      const check = async (roots, expected, current = profile) =>
+        checkNative({ ...current, ...await readRoots(t, roots, isolated) }, expected);
+      await check([neighbor({ cached_input_tokens: 0, cache_write_input_tokens: 0, total_tokens: 7 })], [5, 0, 0, 2, 0]);
+      if (name === 'both') {
+        const read = neighbor({ cached_input_tokens: 2 }, 'gpt-6.2-sol');
+        const unknownWrite = neighbor({ cache_write_input_tokens: 1, total_tokens: 10 });
+        await check([read, unknownWrite]);
+        await check([unknownWrite, read]);
+      }
+      for (const counts of [{}, { total_tokens: 10 }, { input_tokens: 8 }, { ...snapshot(8, 2), total_tokens: 10 }]) {
+        const unknown = neighbor({ ...counts, ...split });
+        await check([unknown]);
+        await check([neighbor({ ...counts, ...split }, 'gpt-6.2-sol')], fields);
+        await check([unknown, neighbor(split, 'gpt-6.2-sol')], fields);
+        await check([unknown], fields, nativeFixture(t, false, [{ input: 5, output: 2, cacheRead: fields[1], cacheWrite: fields[2] }]));
+      }
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const before of [false, true]) {
+  for (const layout of ['same', 'split', 'reverse']) {
+    test('trusted adjacent split before checkpoint validation, isolated=' + isolated + ', before=' + before + ', ' + layout, async t => {
+      const timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+      const root = events => {
+        const config = nativeFixture(t, true, []);
+        codexJournal(config.codexRoots[0].root, 'calls.jsonl', { model: 'gpt-6.2-sol', events });
+        return config;
+      };
+      const counts = { ...snapshot(8, 2, 0), cached_input_tokens: 3, total_tokens: 10 };
+      const step = cumulative(counts);
+      const copy = { ...record('same', counts), timestamp };
+      const read = async model => {
+        const other = { ...copy, payload: { ...copy.payload, model } };
+        const sources = layout === 'same' ? [root(before ? [other, step] : [step, other])] : [root([other]), root([step])];
+        return readRoots(t, layout === 'reverse' ? sources.reverse() : sources, isolated);
+      };
+      const config = await read('gpt-6.2-sol');
+      const complete = { input: 5, output: 2, totalTokens: 10 };
+      for (const model of ['other-model', 'Unknown model']) {
+        await checkNative({ ...await read(model), ...nativeFixture(t, false, [complete]) });
+      }
+      for (const [usage, valid] of [
+        [complete, true], [{ ...complete, cacheRead: 3 }, true],
+        [{ ...complete, totalTokens: 11 }, false], [{ ...complete, cacheRead: 0 }, false],
+        [{ output: 2, totalTokens: 10 }, false], [{ input: 5, totalTokens: 10 }, false],
+      ]) {
+        await checkNative({ ...config, ...nativeFixture(t, false, [usage]) }, valid ? [5, 3, 0, 2, 0] : undefined);
+      }
+    });
+  }
 }
