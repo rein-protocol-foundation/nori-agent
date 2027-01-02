@@ -5560,6 +5560,57 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const zero of [false, true]) for (const layout of ['single', 'split', 'reverse']) {
+    for (const skew of [-1, 0, 1]) for (const before of [false, true]) for (const mixed of [false, true]) {
+      test('same-clock repeats belong to their own increment across a reset, ' +
+        [mode, zero, layout, skew, before, mixed], async t => {
+        const observed = new Date(Date.parse(time) + skew).toISOString();
+        const total = snapshot(22, 2, 0), half = snapshot(11, 1, 0);
+        const events = [cumulative(total)];
+        if (before) events.push(cumulative(total, observed));
+        if (zero) events.push(cumulative(snapshot(0, 0, 0)));
+        events.push(cumulative(half), cumulative(total), cumulative(total, observed));
+        if (mixed) events.unshift(record('first', total), record('second', half), record('third', half));
+        const roots = [checkpointFixture(t, events)];
+        if (layout !== 'single') roots.push(checkpointFixture(t, [events.at(-1)]));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 3);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 3);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), [12, 12, 24]);
+      });
+    }
+  }
+
+  for (const skew of [-1, 0, 1]) for (const zero of [false, true]) for (const variant of ['distinct', 'reasoning', 'cache', 'model']) {
+    test('same-clock repeat evidence stays within the reset sequence, ' + [mode, skew, zero, variant], async t => {
+      const observed = new Date(Date.parse(time) + skew).toISOString();
+      const initial = { ...snapshot(22, 2, 0), cached_input_tokens: 0 };
+      const final = { ...snapshot(22, 2, 1), cached_input_tokens: 3 };
+      const repeat = cumulative({ ...final }, observed);
+      if (variant === 'reasoning') repeat.payload.info.total_token_usage.reasoning_output_tokens = 0;
+      if (variant === 'cache') repeat.payload.info.total_token_usage.cached_input_tokens = 2;
+      if (variant === 'model') repeat.payload.model = 'other-model';
+      const events = [cumulative(initial), cumulative(initial, observed)];
+      if (zero) events.push(cumulative(snapshot(0, 0, 0)));
+      events.push(cumulative({ ...snapshot(11, 1, 0), cached_input_tokens: 0 }), cumulative(final), repeat);
+      const root = checkpointFixture(t, events);
+      const service = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      if (variant !== 'distinct') {
+        await assert.rejects(refresh(), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        return;
+      }
+      assert.equal((await refresh()).refresh.accepted, 3);
+      assert.equal((await refresh()).refresh.skipped, 3);
+      assert.deepEqual([...service.reported.values()].map(r => [r.in, r.cache_read, r.reasoning]).sort(),
+        [[22, 0, 0], [11, 0, 0], [8, 3, 1]].sort());
+    });
+  }
+
   for (const skew of [0, 1, -1]) for (const zero of [false, true]) {
     for (const layout of ['single', 'local', 'split', 'reverse']) for (const copy of [false, true]) {
       test('an initial total survives two linked resets at the same clock, ' + [mode, skew, zero, layout, copy], async t => {

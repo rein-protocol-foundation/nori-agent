@@ -567,12 +567,23 @@ function journalDeltas(journals) {
   const transitions = new Map();
   for (const journal of journals) {
     // The implicit origin and an explicit all-zero baseline are equivalent.
-    let previous = [0, 0];
+    let previous = [0, 0], advance;
     for (const item of journal) {
       const { input, output } = item.evidence;
       const primary = [input, output];
       const start = input < previous[0] || output < previous[1] ? [0, 0] : previous;
-      item.checkpoint = hash(JSON.stringify([item.turn, item.t, start, primary]));
+      // A reset can bring the counters back to the same total in
+      // one millisecond. Only unchanged observations need their last
+      // advance to distinguish the two histories. Billable keys stay
+      // independent of how much history a journal copy retained.
+      const transition = [item.turn, item.t, start, primary];
+      if (advance && (input || output) && input === previous[0] && output === previous[1]) {
+        transition.push(advance.checkpoint);
+        if (item.turn === advance.turn && item.model && advance.model && item.model !== advance.model) {
+          item.evidence.conflict = true;
+        }
+      } else advance = item;
+      item.checkpoint = hash(JSON.stringify(transition));
       previous = primary;
       const prior = transitions.get(item.checkpoint);
       if (!prior) transitions.set(item.checkpoint, item);

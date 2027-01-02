@@ -247,6 +247,18 @@ guards from earlier development builds lack the block proof and fail
 validation. All 66 dispatch controls passed. The wider suite passed
 10,244 with the same three skips.
 
+Independent review blocked `3a1bb6b3`. Repeats on opposite sides of a
+reset shared a timestamp and counters but followed different increments.
+Of 384 controls, 168 failed. Coalescing observations at the exact time of
+the advance still failed 56 of 128 controls with a one-millisecond delay.
+Include the last advancing checkpoint in the ID of each unchanged nonzero
+observation. Keep the original billable IDs. All 384 now pass with clock
+offsets of −1, 0 and +1 ms, with and without an explicit zero. Both
+cumulative and mixed journals retain three charges totaling 48 tokens.
+Another 288 in-memory conflict controls refused before POST and 288
+rotation controls added no charge. All 66 dispatch checks passed. The
+wider suite passed 10,628 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous
