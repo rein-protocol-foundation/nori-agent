@@ -163,6 +163,18 @@ isolate the pair check. All 80 and seven protected import checks passed.
 All 66 dispatch checks passed. The wider suite passed 8,015 with the same
 three skips. Recheck the longer native label in CI.
 
+Independent review blocked `95f77338`. With the reset step shared across
+files, 72 of 192 checks refused the earlier receipt. Trace an unambiguous
+continuation back to the reset using full transition identities. Outside
+the private window, transmit only dedicated digests. All 192 checks now
+keep three charges totaling 48 tokens. Another 128 controls test missing
+or changed links, mixed evidence and root order. In two of those controls
+the combined mixed export at 25 hours already failed before ledger lookup
+on `250729f1` and `95f77338`. Those still require refusal with zero POST.
+Ten more checks cover protected link validation. All 330 assertions and
+66 dispatch controls passed. The wider suite passed 8,345 with the same
+three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

@@ -16,6 +16,8 @@ November 5 checkpoint produce a single simulated ten-token charge in either
 order, including the excluded 25-hour endpoint and one millisecond later.
 When a continuous journal proves a reset before midnight, equal totals
 on either side remain two ten-token charges in either reporting order.
+Across files, a shared (11,1) after a reset from (22,2) lets the second
+file advance to (22,2). Both date orders retain 48 tokens in three charges.
 [Verification and remaining work](implementation-and-deployment.md).
 
 同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。
@@ -24,6 +26,7 @@ on either side remain two ten-token charges in either reporting order.
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 连续日志证明午夜前发生重置时，两侧相同终值按两种顺序均保留两笔各 10 个 token。
+累计 (22,2) 重置后，两份日志共享 (11,1)，第二份续写到 (22,2)，正反序均保留三笔共 48 个 token。
 工单保持开放。[验证与待办](implementation-and-deployment-zh.md)。
 
 ## Narrowing a protected ACP export

@@ -213,13 +213,14 @@ disappear but their cumulative history remains, refuse a new charge for
 that transition even when it has a predecessor or follows a reset.
 An older 24-digit prefix can only veto a write.
 
-When a reset separates two dates in one continuous journal, the optional
-`ledgerResets` list records a digest of the ordered pair of complete
-transition IDs. It spans the ledger query dates without exporting the
-neighbor's time or counts. When reporting the earlier date second, only
-the exact later transition paired with the unique initial step can be
-excluded from the equal-total check. Other charges still count against
-that check. The pair never establishes a price or credits a row.
+When a journal proves a reset, the optional `ledgerResets` list binds its
+initial step to the first advancing step after the reset. Another file
+can continue from that exact step. For a charge on a neighboring date,
+follow the physical predecessors back to the reset. A missing link,
+branch or cycle cannot establish that relationship. Only a verified
+pair exempts that charge from the equal-total check. Other charges still
+count against that check. The pair never establishes a price or credits
+a row.
 Native agent groupings can therefore split by endpoint and offset. The
 daily receipt always uses the original agent label. No raw thread or
 response ID is included.
@@ -271,9 +272,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 不同日志的重复快照和明确重置终值恰好同时出现时，保留重复快照之前的独立增量。
 混合记录还在 `:acp-end-` 之前保留 `:acp-step-` 和末次增量标识的全部 64 位十六进制字符。
 调用记录消失、累计记录仍在时，即使该增量有前驱或位于重置后，也拒绝再次入账。
-旧版 24 位前缀只能阻止写入。连续日志证明跨日重置时，可选字段 `ledgerResets`
-按先后顺序保存两个完整增量标识的联合摘要，范围覆盖账本查询日期，不导出邻日时间或计数。
-补报前一天时，只有与唯一首步配对的那笔后续增量可从同终值检查中排除，
+旧版 24 位前缀只能阻止写入。可选字段 `ledgerResets` 将日志首步与重置后首个非零增量
+配对。另一个文件可以从该步续写。核对邻日账目时，沿实际前驱回溯到已确认的重置。
+缺失关联、分叉或循环都不能证明独立。补报前一天时，只有通过核验的后续增量可从同终值检查中排除，
 其余同终值账目仍需核验。不能据此认领账目或推算价格。
 原生账本按 agent
 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
@@ -355,10 +356,15 @@ but within those dates, optional `ledgerGuards` carry only the opaque
 turn, the opposite record type and 12-byte prefixes of candidate ledger
 IDs. Check them after aligning resets. A hit blocks refresh. It supplies
 no counters, timestamp, credit or pricing evidence.
+For a continuation outside the window, optional `ledgerLinks` pairs
+carry separate digests of the full step and predecessor IDs. These
+digests expose neither native request keys nor times or quantities.
 
-Magpie 按 UTC 自然日查询。超出前后 25 小时但仍在查询日期内的记录，仅通过
+Magpie 按 UTC 自然日查询。超出前后 25 小时但仍在查询日期内的记录，通过
 可选的 `ledgerGuards` 提供匿名轮次、对应记录类型和账本标识的 12 字节前缀。
 按重置区间核对后，命中只会阻止写入，不能提供计数、时间、抵扣或价格依据。
+窗口外的续写关联可用 `ledgerLinks` 保存，分别对本步和前驱的完整标识取专用摘要，
+不导出原生请求键、时间或计数。
 
 The optional `priorGroups` field groups legacy IDs by neighboring step.
 Readers also accept groups keyed by neighboring turn. For a delayed
