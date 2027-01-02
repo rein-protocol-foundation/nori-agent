@@ -50,7 +50,13 @@ a daily selection held the distant key. The simulated ledger now filters
 reported rows by the requested dates. Sixteen of 32 checks failed on
 `33fbb406`. All 32 passed after checking both dated rows and opaque
 neighbor keys against that query. Independent turns remained billable.
-The wider suite passed 3,446 with no failures. Two opt-in native
+The wider suite passed 3,446 with no failures.
+The tenth review found that a zero baseline in the call file could
+exclude a valid increment from another file. On `b6ebdbe3`, 28 of 150
+new comparisons failed. All passed after including the receipt dates
+that can see the call, including the last millisecond on either side of
+the window. The zero baseline has no billable row. The wider suite
+passed 3,596 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

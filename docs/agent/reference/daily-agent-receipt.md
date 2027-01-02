@@ -226,6 +226,10 @@ For an isolated Codex export spanning Los Angeles dates, a per-call record
 can displace a checkpoint on another day of the same turn. The optional
 `receiptDays` array stores separate sanitized selections for the affected
 full calendar days, including their coverage, constraints and ledger keys.
+When a turn contains a zero baseline and a call, include the receipt
+dates that can see the call within the 25-hour window. A separate file
+may hold the increment for one of those dates. The baseline contributes
+no charge or ledger key.
 All selections use one scan. A failed scan or a missing primary counter
 prevents this fallback. At most 32 affected days can be projected per
 export. A daily selection stops refresh when a related call or step from

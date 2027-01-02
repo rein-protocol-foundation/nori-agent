@@ -3927,3 +3927,45 @@ for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
     });
   }
 }
+
+for (const reverse of [false, true]) for (const before of [false, true]) {
+  for (const minutes of [-90, -1500, 30])
+  for (const input of [7, 8, 9]) for (const mode of ['direct', 'daily', 'combined', 'wide']) {
+    const label = mode + ', baseline=' + minutes + ', reverse=' + reverse + ', before=' + before + ', input=' + input;
+    test('zero baseline selects the receipt day without becoming a charge, ' + label, async t => {
+      const edge = Date.parse(before ? bounds.start : bounds.end);
+      const at = minutes => new Date(edge + (before ? -1 : 1) * minutes * 60000).toISOString();
+      const step = checkpointFixture(t, [cumulative(snapshot(8, 2, 0), at(-60))]);
+      const baseline = cumulative(snapshot(0, 0, 0), at(minutes));
+      const call = { ...record('actual', snapshot(input, 2, 0)), timestamp: at(60) };
+      const other = checkpointFixture(t, before ? [call, baseline] : [baseline, call]);
+      const roots = reverse ? [other, step] : [step, other];
+      const period = before ? { start: calendarDayBounds({ date: '2026-11-04' }).start, end: bounds.end }
+        : { start: bounds.start, end: calendarDayBounds({ date: '2026-11-06' }).end };
+      if (minutes === -1500) {
+        period.start = calendarDayBounds({ date: '2026-11-04' }).start;
+        period.end = calendarDayBounds({ date: '2026-11-06' }).end;
+      }
+      const config = mode === 'combined' ? await journalReader(t, await readRoots(t, roots, false), true)(period)
+        : await readRoots(t, roots, mode !== 'direct', mode === 'wide' ? period : bounds);
+      await checkNative(config, input <= 8 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+}
+
+for (const before of [false, true]) for (const input of [7, 8, 9]) {
+  test('zero baseline window includes the last visible millisecond, before=' + before + ', input=' + input, async t => {
+    const edge = Date.parse(before ? bounds.start : bounds.end);
+    const at = ms => new Date(edge + (before ? -ms : ms)).toISOString();
+    const step = checkpointFixture(t, [cumulative(snapshot(8, 2, 0), at(-3600000))]);
+    const baseline = cumulative(snapshot(0, 0, 0), at(-5400000));
+    const call = { ...record('actual', snapshot(input, 2, 0)), timestamp: at(25 * 3600000 - (before ? 0 : 1)) };
+    const other = checkpointFixture(t, before ? [call, baseline] : [baseline, call]);
+    const period = before ? { start: calendarDayBounds({ date: '2026-11-03' }).start, end: bounds.end }
+      : { start: bounds.start, end: calendarDayBounds({ date: '2026-11-07' }).end };
+    for (const [isolated, span] of [[false, bounds], [true, bounds], [true, period]]) {
+      const config = await readRoots(t, [step, other], isolated, span);
+      await checkNative(config, input <= 8 ? [8, 0, 0, 2, 0] : undefined);
+    }
+  });
+}
