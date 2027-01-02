@@ -105,7 +105,7 @@ test('native reported usage prices historical models and deduplicates after rest
   // second refresh sees just the call. Check the qualifier after restart.
   const mixed = [structuredClone(journal[0]), journal[1],
     { type: 'token_usage_record', payload: { response_id: 'native-mixed', turn_id: 'turn',
-      usage: { input_tokens: 8, output_tokens: 2 } } }, journal[2]];
+      usage: { input_tokens: 8, output_tokens: 2 } } }, snapshot(0, 4, 1), journal[2]];
   mixed[0].payload.id = 'mixed-thread';
   const writeMixed = events => writeFile(join(root, 'sessions', 'mixed.jsonl'), events.map(event =>
     JSON.stringify({ ...event, timestamp: event.type === 'token_usage_record' ? new Date(Date.parse(row.t) + 1).toISOString() : row.t })).join('\n') + '\n');
@@ -120,6 +120,11 @@ test('native reported usage prices historical models and deduplicates after rest
   const retry = await checkpoint();
   assert.equal(retry.refresh.skipped, 3);
   assert.deepEqual(retry.rows.map(r => r.rid).sort(), both.rows.map(r => r.rid).sort());
+  // Rotation can remove the call but leave both checkpoints. The
+  // terminal step still has a predecessor, so the origin guard alone
+  // cannot prevent the second charge.
+  await writeMixed(mixed.filter(event => event.type !== 'token_usage_record'));
+  await assert.rejects(checkpoint(), /Conflicting native reported usage identity/);
   const page = await (await fetch(`${origin}/v1/magpie/usage/requests?period=all&via=reported`)).json();
   assert.equal(page.total, 4);
   const historical = page.rows.find(entry => entry.rid === row.rid);
@@ -128,6 +133,6 @@ test('native reported usage prices historical models and deduplicates after rest
   assert.equal(historical.source, 'reported');
   assert.match(page.rows.find(entry => entry.in === 4).agent, /^nori:acp:codex:acp-end-[a-f0-9]{24}\.-1000\.r$/);
   const marker = page.rows.find(entry => entry.rid === call.rid).agent;
-  assert.match(marker, /^nori:acp:codex:acp-end-[a-f0-9]{24}\.-1$/);
+  assert.match(marker, /^nori:acp:codex:acp-step-[a-f0-9]{24}:acp-end-[a-f0-9]{24}\.-1$/);
   assert.match(page.rows.find(entry => entry.rid !== row.rid && entry.rid !== call.rid).rid, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
 });

@@ -204,6 +204,11 @@ observations through this step, including any repeated snapshots.
 A timestamp inside that interval cannot prove an independent charge.
 When a repeat and a confirmed reset end at the same instant in separate
 journals, preserve the distinct transition preceding the repeat.
+A mixed charge also carries `:acp-step-` and the first 24 hex digits of
+the terminal transition ID immediately before `:acp-end-`. If calls
+disappear but their cumulative history remains, refuse a new charge for
+that transition even when it has a predecessor or follows a reset.
+This marker can only veto a write. It cannot credit a different step.
 Native agent groupings can therefore split by endpoint and offset. The
 daily receipt always uses the original agent label. No raw thread or
 response ID is included.
@@ -251,6 +256,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 取该终值最早观察时间减去入账时间。末尾的 `.r` 表示已确认重置，此时时间差采用
 重置边界与后续各步的最早时间，包含重复快照。落在该区间内的时间无法证明用量独立。
 不同日志的重复快照和明确重置终值恰好同时出现时，保留重复快照之前的独立增量。
+混合记录还在 `:acp-end-` 之前保留 `:acp-step-` 和末次增量标识的前 24 位十六进制字符。
+调用记录消失、累计记录仍在时，即使该增量有前驱或位于重置后，也拒绝再次入账。
+此标记只能阻止写入，不能据此认领其他增量。
 原生账本按 agent
 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
 

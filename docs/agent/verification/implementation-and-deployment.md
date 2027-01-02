@@ -130,6 +130,16 @@ repeats of the first step after reset passed through without proof. These
 now refuse writes. All 352 new checks and 66 dispatch controls passed.
 The wider suite passed 7,432 with the same three skips.
 
+Independent review blocked `7c017b1f`. Removing the two calls but keeping
+the full cumulative journal and its final copy raised 24 tokens to 48.
+All 144 rotation checks failed before the fix. Mixed charges now retain
+the terminal transition on the native agent label. All 144 checks reject
+the second write, and 16 independent reset controls and 66 dispatch checks
+pass. The wider suite passed 7,592 with the same three skips. The native
+restart test now also removes the calls and retries with both checkpoints.
+CI runs that test. Both readers still double-count an isolated (22,2)
+followed only by a replacement (11,1) to (22,2) prefix ending 1 ms earlier.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

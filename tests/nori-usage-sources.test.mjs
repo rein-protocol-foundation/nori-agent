@@ -5552,6 +5552,58 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const reverse of [false, true]) for (const layout of ['alone', 'local', 'split']) {
+    for (const reset of ['none', 'zero', 'decrease']) for (const repeat of [false, true]) {
+      test('mixed charges survive removal of calls with cumulative history intact, ' +
+          [mode, reverse, layout, reset, repeat], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const earlier = cumulative(snapshot(33, 3, 0), at(-2000));
+        earlier.payload.turn_id = 'prior';
+        earlier.payload.model = 'gpt-5.4-mini';
+        const checkpoints = [...(reset === 'none' ? [] : [earlier]),
+          ...(reset === 'zero' ? [cumulative(snapshot(0, 0, 0), at(-1000))] : []),
+          cumulative(usage), cumulative(total, at(1000)), ...(repeat ? [cumulative(total, at(999))] : [])];
+        const records = [record('first', usage), { ...record('second', usage), timestamp: at(repeat ? 1001 : 1000) }];
+        const tail = checkpointFixture(t, [checkpoints.at(-1)]);
+        const service = nativeService();
+        const refresh = async (mixed, flip) => {
+          const full = checkpointFixture(t, [...(mixed ? records : []), ...checkpoints]);
+          const roots = [full];
+          if (layout === 'local') codexJournal(full.codexRoots[0].root, 'tail.jsonl', { events: [checkpoints.at(-1)] });
+          if (layout === 'split') roots.push(tail);
+          const config = await read(t, flip ? roots.reverse() : roots);
+          return refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        };
+        const count = reset === 'none' ? 2 : 3;
+        assert.equal((await refresh(true, reverse)).refresh.accepted, count);
+        service.requests.length = 0;
+        await assert.rejects(refresh(false, !reverse), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh(true, !reverse)).refresh.skipped, count);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), count === 2 ? 24 : 60);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const reverse of [false, true]) {
+    test('equal totals in an independent sequence after mixed charges, ' + [mode, zero, reverse], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const mixed = checkpointFixture(t, [record('first', usage), { ...record('second', usage), timestamp: at(1000) },
+        cumulative(usage), cumulative(total, at(1000))]);
+      const later = checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(2000)),
+        ...(zero ? [cumulative(snapshot(0, 0, 0), at(3000))] : []),
+        cumulative(usage, at(4000)), cumulative(total, at(5000))]);
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      const roots = reverse ? [later, mixed] : [mixed, later];
+      for (const root of roots) assert.equal((await refresh(root)).refresh.accepted, root === mixed ? 2 : 3);
+      for (const root of roots) assert.equal((await refresh(root)).refresh.skipped, root === mixed ? 2 : 3);
+      assert.equal(service.reported.size, 5);
+    });
+  }
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });

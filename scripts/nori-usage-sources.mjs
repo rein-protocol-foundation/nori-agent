@@ -226,7 +226,8 @@ function agentEndpoint(agent, timestamp) {
   // from this charge. An unchanged repeat may arrive after the write
   // with a timestamp earlier than the physical step.
   const at = Date.parse(timestamp) + Number(match[2]);
-  return { tag: match[1], boundary: match[3] && Number.isSafeInteger(at) ? at : -Infinity };
+  const step = /:acp-step-([0-9a-f]{24})$/.exec(agent.slice(0, match.index))?.[1];
+  return { tag: match[1], step, boundary: match[3] && Number.isSafeInteger(at) ? at : -Infinity };
 }
 async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set(), guards) {
   if (!rows.length) return { matched: 0, pending: 0 };
@@ -237,7 +238,7 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     end: new Date(interval.end + SANDBOX_WINDOW).toISOString(),
   } : options.bounds;
   let matched = 0; const seen = new Set();
-  const charged = new Map();
+  const charged = new Map(), mixedSteps = new Set();
   const checkpointKeys = { has: (wire, agent) => {
     const { id, tag } = unpackLedgerId(wire);
     return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag ?? agentEndpoint(agent)?.tag) ||
@@ -249,6 +250,10 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     actual.rid = id;
     const marker = agentEndpoint(actual.agent, actual.t);
     const key = tag ?? marker?.tag;
+    // A mixed journal may lose all its response rows while retaining
+    // the full cumulative chain. Check the exact terminal transition
+    // even if that transition still has a predecessor or a reset.
+    if (!tag && marker?.step) mixedSteps.add(marker.step);
     // A shorter journal may have been charged before the reset was
     // visible. Only an exact current ID with the same endpoint can use
     // the new evidence. Its full accounting still has to match below.
@@ -301,10 +306,12 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     if (mixed || reset) {
       const at = guards.clocks.get(row.rid);
       const offset = at == null ? '' : '.' + (at - Date.parse(row.t));
-      wire.agent = boundedName(row.agent + ':acp-end-' + tag + offset + (reset ? '.r' : ''));
+      const step = mixed ? ':acp-step-' + guards.calls.get(row.rid).slice(0, 24) : '';
+      wire.agent = boundedName(row.agent + step + ':acp-end-' + tag + offset + (reset ? '.r' : ''));
     }
     guards.wire.set(row.rid, wire);
-    if (guards.implicit.has(row.rid) && charged.get(tag) <= Date.parse(row.t)) {
+    if ((!mixed && mixedSteps.has(legacyTag(row.rid))) ||
+        (guards.implicit.has(row.rid) && charged.get(tag) <= Date.parse(row.t))) {
       throw new Error('Conflicting native reported usage identity');
     }
   }
@@ -1730,9 +1737,8 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
         continue;
       }
       tags.set(id, tag);
-      if (prior || origin) continue;
-      implicit.add(id);
       lookup.add(tag);
+      if (!prior && !origin) implicit.add(id);
     }
   }
   // Two aliases suffice to reject ambiguous old keys, but both calls may
