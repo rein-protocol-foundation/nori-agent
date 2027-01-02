@@ -232,6 +232,7 @@ export. A daily selection stops refresh when a related call or step from
 the wider interval falls outside its 25-hour lookback or lookahead.
 When separate files are narrowed, the reader compares their enclosing
 turn identities and reset boundaries before accepting any restored row.
+This includes checkpoints visible only in a different daily selection.
 Distant identities can only block a write. Their counts never enter the receipt. The normal
 single-day scheduler needs no extra selections.
 

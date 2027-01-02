@@ -3710,3 +3710,37 @@ for (const resetBeforeCall of [true, false]) for (const reverse of [true, false]
     assert.equal(reported.size, resetBeforeCall ? 4 : 0);
   });
 }
+
+for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
+  for (const reset of ['none', 'between', 'after']) for (const extra of [false, true]) for (const zero of [false, true]) {
+    const label = 'reverse=' + reverse + ', stepFirst=' + stepFirst + ', reset=' + reset + ', extra=' + extra + ', zero=' + zero;
+    test('a restored step guards later imports even when absent from the enclosing rows, ' + label, async t => {
+      const last = calendarDayBounds({ date: '2026-11-07' });
+      const at = ms => new Date(ms).toISOString();
+      const end = Date.parse(bounds.end), start = Date.parse(last.start);
+      const events = [
+        cumulative(snapshot(8, 2, 0), at(end - 7200000)),
+        { ...record('middle', zero ? snapshot(0, 0, 0) : snapshot(8, 2, 0)), timestamp: at(end + 360000) },
+      ];
+      if (reset !== 'none') events.push(cumulative(snapshot(0, 0, 0), at(start + (reset === 'between' ? 0 : 10800000))));
+      const a = checkpointFixture(t, events);
+      const b = checkpointFixture(t, [{ ...record('actual', snapshot(8, 2, 0)), timestamp: at(start + 7200000) }]);
+      if (extra) codexJournal(a.codexRoots[0].root, 'extra.jsonl', { thread: 'trigger', events: [
+        cumulative(snapshot(3, 2, 0), at(start - 360000)),
+        { ...record('trigger', snapshot(3, 2, 0)), timestamp: at(start + 360000) },
+      ] });
+      const config = await readRoots(t, reverse ? [b, a] : [a, b], true, { start: bounds.start, end: last.end });
+      const { fetchImpl, reported } = nativeService();
+      for (const day of stepFirst ? [bounds, last] : [last, bounds]) {
+        const options = { config, bounds: day, now, fetchImpl };
+        if (day === last && ((zero && !extra) || reset !== 'between')) {
+          await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+        } else {
+          const result = await refreshNoriUsage(options);
+          assert.equal(result.rows.filter(row => row.in === 8 && row.out === 2).length, 1);
+        }
+      }
+      assert.equal([...reported.values()].filter(row => row.in === 8).length, (!zero || extra) && reset === 'between' ? 2 : 1);
+    });
+  }
+}

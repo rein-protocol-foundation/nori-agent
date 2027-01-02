@@ -2568,32 +2568,38 @@ function unpackConstraints(value) {
 // A daily selection can be triggered by an unrelated turn in this file.
 // A different file may still need the omitted rows' identities. Keep a
 // separate, rejection-only inventory so no outer counts enter the receipt.
-function retainDistantKeys(outer, bounds, guards) {
+function retainDistantKeys(outer, receiptDays, bounds, guards) {
   const times = new Map();
-  for (const row of outer.rows) {
+  // A checkpoint can be billable only in a day selection. Its stable
+  // identity still belongs to the enclosing interval's reset sequence.
+  for (const view of [outer, ...receiptDays]) for (const row of view.rows) {
     const ms = Date.parse(row.t);
     if (!isUsageKey(row.rid) || !Number.isFinite(ms)) throw Error();
     if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000) times.set(row.rid, ms);
   }
   unpackConstraints(outer);
   const opaque = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
-  const { turnKeys = [], sequences = [], endpoints = [] } = outer;
-  if (![turnKeys, sequences, endpoints].every(Array.isArray) || turnKeys.length > MAX_ROWS ||
-      sequences.length > MAX_ROWS || endpoints.length > MAX_ROWS * 3) throw Error();
+  const { turnKeys = [], sequences = [], endpoints = [], contextSteps = [] } = outer;
+  if (![turnKeys, sequences, endpoints, contextSteps].every(Array.isArray) || turnKeys.length > MAX_ROWS ||
+      sequences.length > MAX_ROWS || endpoints.length > MAX_ROWS * 3 || contextSteps.length > MAX_ROWS * 3) throw Error();
   for (const [turn, key, low, high] of sequences) {
     if (low === null && high === null) continue;
     if (!opaque(turn) || !opaque(key) || !Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low >= high) throw Error();
     guards.sequences.push([turn, key, low, high, null, null]);
   }
-  for (const [step, turn] of endpoints) {
-    if (!opaque(step) || !opaque(turn)) throw Error();
-    guards.endpoints.push([step, turn]);
-  }
-  for (const [turn, kind, id] of turnKeys) {
-    if (!times.has(id) || (kind !== 'call' && kind !== 'step')) continue;
+  function retain(turn, kind, id) {
+    if (!times.has(id)) return;
     if (!opaque(turn)) throw Error();
     guards.keys.push([turn, kind, id]);
     guards.selectedTimes.set(id, times.get(id));
+  }
+  for (const list of [endpoints, contextSteps]) for (const [step, turn] of list) {
+    if (!opaque(step) || !opaque(turn)) throw Error();
+    guards.endpoints.push([step, turn]);
+    retain(turn, 'step', 'nori-usage:' + step);
+  }
+  for (const [turn, kind, id] of turnKeys) {
+    if (kind === 'call') retain(turn, kind, id);
   }
 }
 
@@ -2635,10 +2641,10 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
             day.interval.start !== expected.start || day.interval.end !== expected.end ||
             !Array.isArray(day.rows) || day.rows.length > MAX_ROWS) throw Error();
         dates.add(date);
-        if (span.start === bounds.start && span.end === bounds.end) {
-          retainDistantKeys(outer, bounds, ranges.guards);
-          value = day;
-        }
+        if (span.start === bounds.start && span.end === bounds.end) value = day;
+      }
+      if (interval.start !== bounds.start || interval.end !== bounds.end) {
+        retainDistantKeys(outer, receiptDays, bounds, ranges.guards);
       }
       interval = validateBounds(value.interval);
     }
