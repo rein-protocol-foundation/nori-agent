@@ -259,6 +259,19 @@ Another 288 in-memory conflict controls refused before POST and 288
 rotation controls added no charge. All 66 dispatch checks passed. The
 wider suite passed 10,628 with the same three skips.
 
+Independent review blocked `db105d33`. A shared repeat followed by a
+reset and a return to the original total lost the first 24 tokens in
+96 of 144 controls. Resolve the repeat's predecessor before matching
+post-reset totals. All 456 new checks pass, including historical keys,
+conflicts and reversed retries. In 16 three-file cases an earlier export
+already removed the initial row. The resulting cycle now blocks the
+refresh before POST. Direct reads and joint exports retain 48 tokens.
+Another synthetic control split mixed calls across roots so that one
+root lacked calls for its initial cumulative value. The baseline
+refused 136 of 144. The revised reader still refuses 88 of those cases.
+All 66 dispatch controls passed. The wider suite passed 11,084 with
+the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

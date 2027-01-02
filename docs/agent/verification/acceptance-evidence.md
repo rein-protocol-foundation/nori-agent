@@ -9,7 +9,9 @@ A different thread still contributes its own 24. A later confirmed reset
 preserves all 84 tokens across four charges. A decrease from (22,2) to
 (11,1) and a return to (22,2) keep three charges totaling 48 tokens,
 with or without an explicit zero. This also holds when both totals
-repeat within one millisecond. After rotation, the remaining
+repeat within one millisecond. Two files sharing a repeated (22,2) before
+the reset also retain all 48 tokens. Retrying in reverse skips three rows.
+After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
 The November 3 call and
@@ -39,6 +41,7 @@ day, both reporting orders retain 60 tokens across the two dates.
 后续确认的重置仍保留四笔共 84 个 token。累计从 (22,2) 降到 (11,1) 后回到 (22,2)，
 即使重置两侧在同一毫秒各重复了一次终值，
 无论中间是否显式归零，都保留三笔共 48 个 token。长日志消失后，末条副本也不能重复写入带防重标签的账目。
+两份日志在重置前共享重复的 (22,2) 快照时，仍保留 48 个 token，反序重试跳过三笔。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。

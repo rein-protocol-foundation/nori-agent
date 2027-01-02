@@ -5560,6 +5560,73 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const zero of [false, true]) for (const layout of ['local', 'mixed', 'split', 'reverse']) {
+    for (const skew of [-1, 0, 1]) for (const variant of ['alone', 'tail', 'conflict', 'prior']) {
+      if (layout === 'mixed' && variant === 'prior') continue;
+      test('a repeated checkpoint bridges two files across a real reset, ' + [mode, zero, layout, skew, variant], async t => {
+        const total = snapshot(22, 2, 0);
+        const shared = cumulative(total, new Date(Date.parse(time) + skew).toISOString());
+        const prefix = [cumulative(total), shared], suffix = [shared];
+        if (zero) suffix.push(cumulative(snapshot(0, 0, 0)));
+        suffix.push(cumulative(snapshot(11, 1, 0)), cumulative(total));
+        if (layout === 'mixed') {
+          prefix.unshift(record('first', total));
+          suffix.unshift(record('second', snapshot(11, 1, 0)), record('third', snapshot(11, 1, 0)));
+        }
+        if (variant === 'conflict') suffix[0] = cumulative(snapshot(22, 2, 1), shared.timestamp);
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local' || layout === 'mixed') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        else roots.push(checkpointFixture(t, suffix));
+        if (variant === 'tail') roots.push(checkpointFixture(t, [suffix.at(-1)]));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (variant === 'conflict') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        if (variant === 'prior') priorStep(service, time, 22, 2, [0, 0]);
+        assert.equal((await refresh()).refresh.accepted, variant === 'prior' ? 2 : 3);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 3);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), [12, 12, 24]);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const layout of ['local', 'split']) {
+    for (const skew of [-1, 0, 1]) for (const extra of [false, true]) {
+      test('a repeated checkpoint bridges three files across a real reset, ' + [mode, zero, layout, skew, extra], async t => {
+        const total = snapshot(22, 2, 0);
+        const shared = cumulative(total, new Date(Date.parse(time) + skew).toISOString());
+        const prefix = [cumulative(total), shared], suffix = [shared];
+        if (zero) suffix.push(cumulative(snapshot(0, 0, 0)));
+        suffix.push(cumulative(snapshot(11, 1, 0)), cumulative(total));
+        const middle = cumulative(total, new Date(Date.parse(time) + 12).toISOString());
+        suffix[0] = middle;
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        else roots.push(checkpointFixture(t, suffix));
+        roots.push(checkpointFixture(t, [shared, middle]));
+        if (extra) roots.push(checkpointFixture(t, [suffix.at(-1)]));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        // An independent export of prefix + suffix has already merged
+        // the initial row before seeing the middle file's observation.
+        if (layout === 'local' && skew && (mode === 'daily' || mode === 'wide')) {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 3);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 3);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), [12, 12, 24]);
+      });
+    }
+  }
+
   for (const zero of [false, true]) for (const layout of ['single', 'split', 'reverse']) {
     for (const skew of [-1, 0, 1]) for (const before of [false, true]) for (const mixed of [false, true]) {
       test('same-clock repeats belong to their own increment across a reset, ' +

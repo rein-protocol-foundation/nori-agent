@@ -1585,27 +1585,34 @@ function separateResetCopies(ranges) {
   // The first snapshot of a reset journal may itself be a copy of
   // another journal's increment. Follow that incoming edge before
   // deciding whether the old initial endpoint was a suffix.
-  const initial = new Map(), copies = new Map();
+  const initial = new Map(), copies = new Map(), repeats = new Set();
   for (const [step, , prior, input, output] of ranges.endpoints) {
     if (!prior && !ranges.origins.has(step)) initial.set(ledgerLink(step), step);
     const origin = ranges.origins.get(step);
     if (!prior || !origin || ranges.origins.has(origin)) continue;
     const key = ledgerLink(origin), target = ledgerLink(input || output ? step : prior);
     copies.set(key, copies.has(key) && copies.get(key) !== target ? null : target);
+    if (!input && !output) repeats.add(key);
   }
   // Resolve exact reset chains first. A later increment can return to
   // the initial amount at the very same clock, creating a false cycle
   // if its tentative alias is followed instead of the recorded edge.
-  const exact = ledgerResetOrigins(ranges);
-  const origins = copies.size ? ledgerResetOrigins(ranges, copies) : exact;
-  for (const [local, step] of [...pairs.values()]) {
-    const key = ledgerLink(step), direct = initial.get(exact.get(key));
-    if (direct) related.add(direct + step);
-    const first = initial.get(origins.get(key));
-    if (!first) continue;
-    related.add(first + step);
-    if (copies.has(ledgerLink(local))) pairs.set(first + step, [first, step]);
+  const recorded = [...pairs.values()];
+  function trace(aliases) {
+    const origins = ledgerResetOrigins(ranges, aliases);
+    for (const [local, step] of recorded) {
+      const first = initial.get(origins.get(ledgerLink(step)));
+      if (!first) continue;
+      related.add(first + step);
+      if (aliases?.has(ledgerLink(local))) pairs.set(first + step, [first, step]);
+    }
   }
+  trace();
+  // A file can resume on an unchanged observation. Follow its actual
+  // predecessor before considering a matching increment after the reset.
+  // A conflicting target stays unresolved in both passes.
+  if (repeats.size && repeats.size < copies.size) trace(new Map([...repeats].map(key => [key, copies.get(key)])));
+  if (copies.size) trace(copies);
   // A later file may have mistaken the pre-reset observation for a
   // copy of its last increment. Remove only that alias, never the row.
   const { roots } = endpointSequences(ranges);
@@ -1680,6 +1687,15 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
     const full = byId.get(replacements.get(tuple[0]));
     if (full) tuple.splice(0, 6, ...full.slice(0, 6));
     tuple[2] = replace(tuple[2]);
+  }
+  // Another export can supply a repeat after the first export already
+  // folded its predecessor away. A reset cannot follow its own later
+  // increment. Reject that cycle instead of silently losing the charge.
+  if (ranges.resetPairs.size && advancing.size) {
+    const { roots } = endpointSequences(ranges);
+    for (const [first, reset] of ranges.resetPairs.values()) {
+      if (advancing.has(first) && roots.get(replace(first)) === reset) ranges.invalidSteps.add(reset);
+    }
   }
   // Keep the owning step consistent in every inventory. The packed
   // historical IDs still name the original observations.
