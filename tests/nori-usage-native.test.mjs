@@ -83,12 +83,29 @@ test('native reported usage prices historical models and deduplicates after rest
   assert.equal(models.data.some(m => m.id === 'fixture/historical-model'), false);
   assert.equal((await refresh()).refresh.accepted, 1);
   assert.equal((await refresh()).refresh.skipped, 1);
+  // Exercise a guarded physical ID against the native append-only store.
+  const root = join(temp, 'acp');
+  await mkdir(join(root, 'sessions'), { recursive: true });
+  const journal = [
+    { type: 'session_meta', payload: { id: 'synthetic', originator: 'acpx', source: 'vscode', model_provider: 'fixture' } },
+    { type: 'turn_context', payload: { turn_id: 'turn', model: row.model } },
+    { type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 8, output_tokens: 2 } } } },
+  ];
+  await writeFile(join(root, 'sessions', 'test.jsonl'), journal.map(event =>
+    JSON.stringify({ ...event, timestamp: row.t })).join('\n') + '\n');
+  const checkpoint = () => refreshNoriUsage({ config: { codexRoots: [{ id: 'acp', root }] }, bounds, magpieUrl: origin });
+  const first = await checkpoint();
+  assert.equal(first.refresh.accepted, 1);
   await stop(); await start();
   assert.equal((await refresh()).refresh.skipped, 1);
+  const retry = await checkpoint();
+  assert.equal(retry.refresh.skipped, 1);
+  assert.equal(retry.rows[0].rid, first.rows[0].rid);
   const page = await (await fetch(`${origin}/v1/magpie/usage/requests?period=all&via=reported`)).json();
-  assert.equal(page.total, 1);
-  assert.equal(page.rows[0].priced, true);
-  assert.equal(page.rows[0].cost, 1.6);
-  assert.equal(page.rows[0].source, 'reported');
-  assert.equal(page.rows[0].rid, row.rid);
+  assert.equal(page.total, 2);
+  const historical = page.rows.find(entry => entry.rid === row.rid);
+  assert.equal(historical.priced, true);
+  assert.equal(historical.cost, 1.6);
+  assert.equal(historical.source, 'reported');
+  assert.match(page.rows.find(entry => entry.rid !== row.rid).rid, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
 });

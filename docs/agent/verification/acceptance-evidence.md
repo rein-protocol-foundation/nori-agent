@@ -5,12 +5,16 @@
 Refs #68 and #228 · SA-OBS-02 · 2027-01-02 PST · Codex · Open.
 The [offline regressions](../../../tests/nori-usage-sources.test.mjs) keep
 (11,1) followed by (22,2) at 24 tokens when another file starts at (22,2).
-A different thread still contributes its own 24. The November 3 call and
+A different thread still contributes its own 24. A later confirmed reset
+preserves all 84 tokens across four charges. After rotation, the remaining
+tail cannot repeat a guarded charge. The November 3 call and
 November 5 checkpoint produce a single simulated ten-token charge in either
 order, including the excluded 25-hour endpoint and one millisecond later.
 [Verification and remaining work](implementation-and-deployment.md).
 
-同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。11 月 3 日调用与
+同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。
+后续确认的重置仍保留四笔共 84 个 token。长日志消失后，末条副本也不能重复写入带防重标签的账目。
+11 月 3 日调用与
 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 工单保持开放。[验证与待办](implementation-and-deployment-zh.md)。
 

@@ -4897,6 +4897,74 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const reverse of [false, true]) for (const zero of [false, true]) {
+    for (const repeat of [false, true]) for (const first of ['both', 'long', 'reset']) {
+      test('confirmed reset owns its endpoint across restarts, ' + [mode, reverse, zero, repeat, first], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const n = repeat ? 1 : 2;
+        const last = cumulative(snapshot(n * 11, n, 0), at(1));
+        const long = checkpointFixture(t, [cumulative(snapshot(11, 1, 0)), last]);
+        const reset = checkpointFixture(t, [cumulative(snapshot((n + 1) * 11, n + 1, 0), at(-2)),
+          ...(zero ? [cumulative(snapshot(0, 0, 0), at(-1))] : []), last]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const count = first === 'long' ? n : first === 'reset' ? 2 : 0;
+        if (count) assert.equal((await refresh([first === 'long' ? long : reset])).refresh.accepted, count);
+        const roots = reverse ? [reset, long] : [long, reset];
+        const result = await refresh(roots);
+        assert.deepEqual([result.refresh.accepted, result.refresh.skipped], [2 + n - count, count]);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 2 + n);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), repeat ? 48 : 84);
+      });
+    }
+  }
+
+  for (const modern of [false, true]) for (const repeat of [false, true]) for (const copy of [true, false]) {
+    test('a lone tail cannot recharge a disappeared journal, ' + [mode, modern, repeat, copy], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const events = [cumulative(usage), cumulative(total, at(1))];
+      if (repeat) events.push(cumulative(total, at(2)));
+      const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+      const long = checkpointFixture(t, [...calls, ...events]), tail = checkpointFixture(t, [events.at(-1)]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(copy ? [long, tail] : [long])).refresh.accepted, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh([tail]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 2);
+      assert.equal((await refresh([long])).refresh.skipped, 2);
+    });
+  }
+
+  for (const mixed of [true, false]) for (const legacy of [true, false]) {
+    test('preserve exact ledger ID when checkpoint evidence changes, ' + [mode, mixed, legacy], async t => {
+      const service = nativeService(), usage = snapshot(11, 1, 0);
+      const call = record('original', usage);
+      const config = await read(t, [checkpointFixture(t, mixed ? [call, cumulative(usage)] : [cumulative(usage)])]);
+      const canonical = (await collectNoriUsageSources({ config, bounds, now, readNativePrices: false })).rows[0];
+      if (legacy) service.reported.set(canonical.rid, { ...canonical, priced: true, cost: 0.42, source: 'reported' });
+      const refresh = config => refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(config)).refresh[legacy ? 'skipped' : 'accepted'], 1);
+      const [wire] = service.reported.keys();
+      if (legacy) assert.equal(wire, canonical.rid);
+      else {
+        assert.match(wire, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
+        const data = Buffer.from(wire.split('.')[1], 'base64url');
+        assert.equal('nori-usage:' + data.toString('hex', 0, 32), canonical.rid);
+      }
+      const retry = await refresh(await read(t, [checkpointFixture(t, mixed ? [call] : [cumulative(usage)])]));
+      assert.equal(retry.refresh.skipped, 1);
+      assert.equal(retry.rows[0].rid, canonical.rid);
+      assert.equal(service.reported.size, 1);
+      const independent = checkpointFixture(t, []);
+      codexJournal(independent.codexRoots[0].root, 'checkpoints.jsonl', { thread: 'separate', events: [cumulative(usage)] });
+      assert.equal((await refresh(await read(t, [independent]))).refresh.accepted, 1);
+      assert.equal(service.reported.size, 2);
+    });
+  }
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });

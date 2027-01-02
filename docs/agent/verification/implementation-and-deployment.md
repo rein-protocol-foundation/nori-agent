@@ -19,8 +19,8 @@ explicit zero, contradictory subsets, historical IDs and restart. The wider
 suite passed 5,574 with three skips (two opt-in native checks and Linux UIDs).
 No live acceptance, replay or deployment. Keep the separate early rejection
 of independent neighboring calls and invalid whole-file control below open.
-Use matching readers and exporters. Revert the changes together if needed,
-without rewriting the append-only ledger.
+Use matching readers and exporters. Preserve support for tagged IDs on rollback.
+Leave the append-only ledger intact.
 
 Independent review blocked `bc6e7b67` on two controls. A mixed journal
 dropped a model conflict, and a repeated (22,2) snapshot could add another
@@ -29,6 +29,16 @@ The reader now checks each checkpoint's provider and model independently
 of the billing row and retains repeated endpoints. Another 24 cases check
 the next increment and both modern and historical ledger keys. All 120
 passed. The wider suite passed 5,694 with the same three skips.
+
+Independent review blocked `310f88d1` on reset collisions and a lone
+repeated snapshot after log rotation. Of 128 new controls, 88 failed before
+the fix. Defer alias checks until reset evidence is available. Preserve
+the physical ID and a rejection tag in new checkpoint-backed ledger keys.
+All 128 passed, along with 16 additional retry and separate-thread checks.
+The wider suite passed 5,838 with the same three skips. The opt-in native
+test now verifies a guarded ID across a synthetic Magpie restart in CI.
+No local native run. Unmatched pre-upgrade rows lack the new tag if all
+matching evidence is lost.
 
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**

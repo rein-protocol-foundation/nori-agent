@@ -202,7 +202,20 @@ function sameAccounting(expected, actual) {
   return actual.in != null && actual.out != null && Date.parse(expected.t) === Date.parse(actual.t) && expected.provider === actual.provider && expected.model === actual.model &&
     ['in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status'].every(key => whole(expected[key]) === whole(actual[key]));
 }
-async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set()) {
+// The opaque ledger key retains the complete physical ID. A short guard
+// may veto a new charge after log rotation, never match or price a row.
+function ledgerId(id, tag) {
+  return 'nori-usage:g1.' + Buffer.from(id.slice('nori-usage:'.length) + tag, 'hex').toString('base64url');
+}
+function unpackLedgerId(id) {
+  if (typeof id !== 'string' || !id.startsWith('nori-usage:g1.')) return { id };
+  if (id.length !== 'nori-usage:g1.'.length + 59) throw new Error('Conflicting native reported usage identity');
+  const bytes = Buffer.from(id.slice('nori-usage:g1.'.length), 'base64url');
+  const key = 'nori-usage:' + bytes.toString('hex', 0, 32), tag = bytes.toString('hex', 32);
+  if (bytes.length !== 44 || ledgerId(key, tag) !== id) throw new Error('Conflicting native reported usage identity');
+  return { id: key, tag };
+}
+async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set(), guards) {
   if (!rows.length) return { matched: 0, pending: 0 };
   const owned = new Map(rows.map(row => [row.rid, row]));
   const interval = validateBounds(options.bounds);
@@ -211,8 +224,16 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     end: new Date(interval.end + SANDBOX_WINDOW).toISOString(),
   } : options.bounds;
   let matched = 0; const seen = new Set();
-  const checkpointKeys = { has: id => priorKeys.has(id) || blocked.has(legacyTag(id)) };
+  const unmatched = new Set();
+  const checkpointKeys = { has: wire => {
+    const { id, tag } = unpackLedgerId(wire);
+    return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag) ||
+      (owned.has(id) && (tag || guards?.tags.has(id)));
+  } };
   for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported', checkpointKeys })) {
+    const wire = actual.rid;
+    const { id, tag } = unpackLedgerId(wire);
+    actual.rid = id;
     if (blocked.has(legacyTag(actual.rid))) throw new Error('Conflicting native reported usage identity');
     let row = owned.get(actual.rid);
     // Before stable transition IDs, the append-only ledger hashed optional
@@ -222,7 +243,10 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
       if (candidates.size !== 1) throw new Error('Conflicting native reported usage identity');
       row = owned.get(candidates.values().next().value);
     }
-    if (!row) continue;
+    if (!row) {
+      if (tag) unmatched.add(tag);
+      continue;
+    }
     if (seen.has(row)) throw new Error('Duplicate native reported usage identity');
     seen.add(row);
     // Only a host-confirmed response ID may reconcile the dispatch and
@@ -234,8 +258,17 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     if (typeof actual.priced !== 'boolean' || typeof actual.cost !== 'number' || !Number.isFinite(actual.cost) || actual.cost < 0) throw new Error('Invalid native reported pricing');
     // A refresh must submit the exact previously accepted ID for a retry.
     row.rid = actual.rid;
+    guards?.wire.set(row.rid, wire);
     row.priced = actual.priced; row.cost = actual.cost;
     if (at >= interval.start && at < interval.end) matched++;
+  }
+  if (guards) for (const row of rows) {
+    if (seen.has(row)) continue;
+    const tag = guards.tags.get(row.rid);
+    if (tag) guards.wire.set(row.rid, ledgerId(row.rid, tag));
+    if (guards.implicit.get(row.rid)?.some(value => unmatched.has(value))) {
+      throw new Error('Conflicting native reported usage identity');
+    }
   }
   return { matched, pending: rows.filter(row => Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end).length - matched };
 }
@@ -1145,6 +1178,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const dimensions = hash(JSON.stringify([map[item.provider] ?? item.provider, item.model || 'Unknown model']));
             rememberOrigin(ranges, step, sameInstant ? null : origin, dimensions);
             if (selected && repeated && origin && !sameInstant) item.repeatOrigin = origin;
+            if (!reset && !repeated) ranges.totals.set(step, endpointTag(
+              turnKey({ threadId: item.threadId, turn: item.turn }), item.total.input_tokens, item.total.output_tokens));
             // Daily rows already carry a time. A private or wide step
             // can fall in the hidden part of a different root's interval.
             if ((!selected || projection?.stepTimes) && !ranges.stepWindows.has(step)) {
@@ -1292,14 +1327,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       for (const [turn, group] of turns) {
         // Check a previously charged suffix against the selected calls
         // or the preceding increment, even when that suffix disappeared.
-        const selectedCalls = group.calls.filter(call => call.rid).slice(0, 2);
         for (const item of group.checkpoints) {
           if (!item.repeatOrigin) continue;
-          const targets = selectedCalls.length ? selectedCalls.map(call => call.rid) : ['nori-usage:' + item.predecessor];
-          for (const target of targets) {
-            rememberCheckpoint(priorKeys, 'nori-usage:' + item.repeatOrigin, target);
-            for (const alias of checkpointAliases(item, ranges, target)) rememberCheckpoint(priorKeys, alias, target);
-          }
+          const aliases = checkpointAliases(item, { legacyConflicts: [] }, null);
+          ranges.repeats.push([hash(checkpointIdentity(item)), packKeys(aliases)]);
         }
         if (!group.calls.length || !group.checkpoints.length) continue;
         // Reconcile per-call totals against each physical increment once.
@@ -1346,8 +1377,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           const aliases = checkpointAliases(item, ranges, candidates[0]);
           const step = hash(checkpointIdentity(item));
           aliases.push('nori-usage:' + step);
-          const origin = originKey(item, step);
-          if (origin && origin !== step) aliases.push('nori-usage:' + origin);
           for (const alias of aliases) {
             if (ids.has(alias)) continue;
             for (const rid of candidates) rememberCheckpoint(priorKeys, alias, rid);
@@ -1408,7 +1437,7 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
     if (!full || (tail && tail[1] !== full[1])) continue;
     const id = 'nori-usage:' + step, alias = 'nori-usage:' + origin;
     const current = identities.get(id), copy = identities.get(alias);
-    if (current) billing.set(id, alias);
+    if (full[3] || full[4]) billing.set(id, alias);
     if (!tail) continue;
     // A per-call journal may have replaced either row before the join.
     const tag = ranges.dimensions.get(origin) ?? (copy?.row && hash(JSON.stringify([copy.row.provider, copy.row.model])));
@@ -1457,29 +1486,54 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
   return billing;
 }
 
-// Use the endpoint identity for new ledger writes even when the predecessor
-// is available. If either representation was previously charged, compare the
-// actual accounting before reusing that key. Exports keep physical step IDs.
-function ledgerSteps(billing, identities, priorKeys, owners) {
-  const aliases = new Map();
+function endpointTag(turn, input, output) {
+  return hash(JSON.stringify(['acp-end', turn, input, output])).slice(0, 24);
+}
+
+// Keep the actual transition as the owner. Its implicit-zero alias can
+// later turn out to be a separate, confirmed reset in another journal.
+function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire) {
+  const tags = new Map(), implicit = new Map(), lookup = new Set();
+  const originals = new Map(ranges.sequences.map(([turn, key]) => [key, turn]));
+  const targets = id => identities.has(id) ? [owners.get(id) ?? id] : priorKeys.get(id) ?? [];
   for (const [id, alias] of billing) {
-    const target = owners.get(id) ?? id;
-    if (target !== id || identities.get(id).disputed) {
-      rememberCheckpoint(priorKeys, alias, target);
+    for (const target of targets(id)) rememberCheckpoint(priorKeys, alias, target);
+  }
+  const repeats = new Map();
+  for (const [step, packed] of ranges.repeats) {
+    if (!repeats.has(step)) repeats.set(step, new Set());
+    repeats.get(step).add(packed);
+  }
+  for (const [step, key, prior, input, output] of ranges.endpoints) {
+    const origin = ranges.origins.get(step);
+    if (!(input || output)) {
+      if (!origin || ranges.origins.get(origin) === origin || !repeats.has(step)) continue;
+      blocked.add(origin.slice(0, 24));
+      for (const packed of repeats.get(step)) {
+        for (const alias of packedIds(unpackKeys(packed, MAX_LEDGER_TAGS))) blocked.add(legacyTag(alias));
+      }
+      repeats.delete(step);
       continue;
     }
-    if (aliases.has(alias)) throw new Error('Conflicting native reported usage identity');
-    aliases.set(alias, id);
+    const turn = originals.get(key) ?? key, id = 'nori-usage:' + step;
+    const group = hash('acp-mixed:' + turn).slice(0, 24);
+    for (const target of targets(id)) {
+      // Mixed evidence verifies the turn as a whole. It does not prove
+      // which response owns any one physical increment.
+      if (target !== id) {
+        tags.set(target, group);
+        continue;
+      }
+      const tag = prior ? ranges.totals.get(step) : endpointTag(turn, input, output);
+      if (!tag) continue;
+      tags.set(id, tag);
+      if (prior || origin) continue;
+      implicit.set(id, [tag, group]);
+      lookup.add(tag);
+      lookup.add(group);
+    }
   }
-  for (const targets of priorKeys.values()) for (const id of [...targets]) {
-    if (!billing.has(id) || aliases.get(billing.get(id)) !== id) continue;
-    targets.delete(id);
-    targets.add(billing.get(id));
-  }
-  for (const [alias, id] of aliases) {
-    rememberCheckpoint(priorKeys, id, alias);
-    identities.get(id).row.rid = alias;
-  }
+  return { tags, implicit, lookup, wire };
 }
 
 // Matching turns may be split between isolated roots. Link opposite
@@ -2909,7 +2963,7 @@ function feasibleRanges(nodes) {
 // compress projected validation arrays, never the original journal.
 const constraintFields = new Set([
   ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
-  'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
+  'repeats', 'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows', 'origins',
   'recoveryWindows', 'sequences', 'turnKeys', 'inclusiveInputs', 'datedCallWindows', 'resetWindows', 'stepWindows',
 ]);
 function packConstraints(metadata) {
@@ -3354,12 +3408,25 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         ranges.ledgerGuards.push(tuple);
       }
     }
+    if (value.repeats !== undefined) {
+      if (!Array.isArray(value.repeats) || value.repeats.length > MAX_ROWS) throw Error();
+      for (const tuple of value.repeats) {
+        if (!Array.isArray(tuple) || tuple.length !== 2 || !opaque(tuple[0])) throw Error();
+        unpackKeys(tuple[1], MAX_LEDGER_TAGS);
+        ranges.repeats.push(tuple);
+      }
+    }
     if (value.origins !== undefined) {
       if (!Array.isArray(value.origins) || value.origins.length > MAX_ROWS) throw Error();
       const known = new Set([...(value.endpoints ?? []), ...(value.contextSteps ?? [])].map(([id]) => id));
       for (const tuple of value.origins) {
-        if (!Array.isArray(tuple) || tuple.length !== 3) throw Error();
-        const [step, origin, dimensions] = tuple;
+        if (!Array.isArray(tuple) || ![3, 4].includes(tuple.length)) throw Error();
+        const [step, origin, dimensions, tag] = tuple;
+        if (tuple.length === 4) {
+          if (typeof tag !== 'string' || !/^[0-9a-f]{24}$/.test(tag) ||
+              (ranges.totals.has(step) && ranges.totals.get(step) !== tag)) throw Error();
+          ranges.totals.set(step, tag);
+        }
         if (!known.delete(step) || !opaque(dimensions) || (origin !== null && !opaque(origin))) throw Error();
         if (origin && ranges.origins.has(step) && ranges.origins.get(step) !== origin) throw Error();
         rememberOrigin(ranges, step, origin, dimensions);
@@ -3740,7 +3807,7 @@ export async function collectNoriUsageSources(options) {
   return collectSources(options);
 }
 
-async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMetadata, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}, projection) {
+async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new Map(), exportMetadata, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}, projection) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Explicit Nori usage source configuration required');
   for (const key of ['profiles', 'codexRoots', 'imports']) if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].length > 32)) throw new Error('Invalid usage source configuration');
@@ -3806,7 +3873,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    interval, ledgerGuards: [], totals: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
@@ -3947,13 +4014,14 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     const identity = identities.get(row.rid);
     return !identity.disputed && !identity.incomplete;
   });
+  let guards;
   if (!exportMetadata) {
     blockLedgerNeighbors(ranges.ledgerGuards, turnKeys, identities, blocked);
-    ledgerSteps(billing, identities, priorKeys, owners);
+    guards = ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire);
   }
   let pricing = 'not-refreshed', native;
   if (requireNativePrices || readNativePrices) {
-    try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches, priorKeys, blocked); pricing = 'native-reported'; }
+    try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches, priorKeys, blocked, guards); pricing = 'native-reported'; }
     catch (error) {
       // Conflicting identities must fail rather than silently displaying one payload.
       if (requireNativePrices || /^(?:Conflicting|Duplicate) native reported usage identity$/.test(error.message)) throw error;
@@ -4017,7 +4085,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
       const known = new Set([...endpoints, ...contextSteps].map(([step]) => step));
       const origins = [...ranges.dimensions].filter(([step]) =>
         known.has(step) && (ranges.origins.has(step) || !ids.has('nori-usage:' + step)))
-        .map(([step, tag]) => [step, ranges.origins.get(step) ?? null, tag]);
+        .map(([step, tag]) => [step, ranges.origins.get(step) ?? null, tag,
+          ...(ranges.totals.has(step) ? [ranges.totals.get(step)] : [])]);
       if (origins.length > MAX_ROWS) throw Error();
       if (origins.length) exportMetadata.origins = origins;
     }
@@ -4033,7 +4102,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
       .filter(([target]) => !isUsageKey(target) || ids.has(target) || neighbors.has(target));
     if (guards.length > MAX_ROWS) throw Error();
     if (guards.length) exportMetadata.legacyConflicts = guards;
-    for (const name of ['ledgerGuards', 'priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
+    for (const name of ['repeats', 'ledgerGuards', 'priorGroups', 'callWindows', 'recoveryWindows', 'sequences', 'resetWindows']) {
       if (ranges[name].length > MAX_ROWS) throw Error();
       if (ranges[name].length) exportMetadata[name] = ranges[name];
     }
@@ -4171,12 +4240,15 @@ export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = 
   const gateway = await readNativeUsageRows({ bounds, magpieUrl, fetchImpl, via: 'through' });
   const gatewayResponseIds = gateway.filter(row => row.response_id && eligibleGateway(row)).map(gatewayEvidence);
   // Resolve immutable ledger timestamps and reject conflicts before any POST.
-  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, requireNativePrices: true, now });
+  const wire = new Map();
+  const result = await collectSources({ config, bounds, magpieUrl, fetchImpl, gatewayResponseIds, requireNativePrices: true, now, wire });
   const origin = nativeOrigin(magpieUrl);
   let accepted = 0, skipped = 0;
   for (let offset = 0; offset < result.rows.length; offset += 500) {
     const batch = result.rows.slice(offset, offset + 500).map(row => {
-      const { priced, cost, ...record } = row; return record;
+      const { priced, cost, ...record } = row;
+      record.rid = wire.get(row.rid) ?? row.rid;
+      return record;
     });
     const response = await nativeRequest(new URL('/v1/magpie/usage/requests', origin), fetchImpl,
       { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(batch) });

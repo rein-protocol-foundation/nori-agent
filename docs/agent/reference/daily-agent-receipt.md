@@ -171,17 +171,36 @@ Match the thread, turn, timestamp and both primary
 endpoint counts. Check provider, model and optional endpoint evidence
 before counting the longer journal's increment once. A leading zero alone
 does not establish a reset. Distinct threads and confirmed resets retain
-their own charges. Physical transition IDs stay in the export. For new
-ledger entries use the endpoint ID so losing the predecessor on restart
-cannot create a second charge. Check older transition and five-counter
-keys before submitting, and stop on a different amount.
+their own charges. Physical transition IDs stay in the export.
+The optional fourth element of an origin is a rejection tag for the
+thread, turn and cumulative primary counts. The optional `repeats` list
+pairs a repeated step with packed older five-counter keys. Resolve these
+only after all roots have supplied their reset evidence.
+
+New checkpoint-backed ledger IDs use `nori-usage:g1.` and the unpadded
+base64url encoding of the original 32-byte ID plus a 12-byte rejection
+tag. Keep the physical ID for receipts and use the exact stored ID for
+retries, including older entries. A matching tag alone cannot establish
+ownership or pricing. If the longer log disappears, an unmatched charge
+at the same cumulative counts can block an apparent first step. For mixed
+logs, only the whole turn is known to match, so an unmatched mixed charge
+can block an ambiguous first step in that turn. Confirmed resets remain
+independent. Older entries without a tag cannot supply this evidence after
+both the longer journal and its matching keys disappear. Keep a reader
+that recognizes tagged IDs when rolling back after the first such write.
 
 同一线程、轮次、时间及输入输出终值相同的累计快照，可能是长日志的末条副本。
 可选字段 `origins` 保存增量标识、适用时的零起点标识和供应商与模型的匿名标签。
 两个标识相同表示已确认重置。非零累计值重复出现时，即使没有新增用量，也要核对截断副本。
 核对供应商、模型及分项后只计长日志中的一次增量。开头的零值本身不能证明重置。
-独立线程和真实重置分别计量。导出保留增量标识，新账使用终值标识。重启后核对旧的
-增量键及五计数键，计数冲突时停止写入。
+独立线程和真实重置分别计量。导出保留增量标识。`origins` 第四项可带终值防重标签，
+`repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
+
+有累计依据的新账本键在 `nori-usage:g1.` 后用 base64url 编码完整 32 字节标识与
+12 字节防重标签。重试沿用账本原键。标签仅可阻止重计，不能认领金额。长日志消失后，
+未匹配的同终值旧账可能阻止仅剩的起始快照。混合日志只能核实整轮，因此同轮有未匹配
+的混合旧账时也会拦截归属不明的起始快照。旧账没有标签，若长日志和匹配键均丢失，
+无法从旧账恢复该证据。首次写入新标识后，回退时须保留能识别该格式的读取逻辑。
 
 Adding optional reasoning or cache counters cannot create
 another charge. A protected version-one export may include `checkpointKeys`,
