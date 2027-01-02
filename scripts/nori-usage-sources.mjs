@@ -1012,16 +1012,15 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
           if (selected) group.relevant = true;
-          if (selected && item.usage && (item.usage.input_tokens || item.usage.output_tokens) &&
+          if (ms < bounds.end && item.usage && (item.usage.input_tokens || item.usage.output_tokens) &&
               item.recoveryAt != null && item.recoveryAt >= bounds.start - 25 * 3600000 && item.recoveryAt < bounds.start &&
-              (group.recoveryAt == null || item.recoveryAt > group.recoveryAt) &&
+              (group.recoveryAt == null || item.recoveryAt > group.recoveryAt ||
+                (item.recoveryAt === group.recoveryAt && selected && Date.parse(group.resumed.t) < bounds.start)) &&
               validIdentity(item.turn) && validIdentity(item.threadId)) {
-            // This step starts from a restored baseline on another day.
+            // This step can precede the response across midnight.
             // Keep the old turn identity for ledger checks across roots.
             group.recoveryAt = item.recoveryAt;
-            const id = 'nori-usage:' + hash(checkpointIdentity(item));
-            rememberTurn(turnKeys, item, id, 'resumed');
-            ranges.recoveryWindows.push([turnKey(item), id, timeWindow(item, item.recoveryAt, bounds.start)]);
+            group.resumed = item;
           }
           if (!item.p && !item.usage && validIdentity(item.turn) && validIdentity(item.threadId)) {
             // A broken transition has no billable row, but a different root
@@ -1053,7 +1052,14 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       }
       const observations = [];
       for (const group of turns.values()) {
-        const { calls, checkpoints, recoveryAt } = group;
+        const { calls, checkpoints, recoveryAt, resumed } = group;
+        if (resumed) {
+          // One window per turn. Prefer a selected step, falling back to
+          // the preceding increment when only the response is selected.
+          const id = 'nori-usage:' + hash(checkpointIdentity(resumed));
+          rememberTurn(turnKeys, resumed, id, 'resumed');
+          ranges.recoveryWindows.push([turnKey(resumed), id, timeWindow(resumed, recoveryAt, bounds.start)]);
+        }
         if (recoveryAt != null) for (const step of checkpoints) {
           if (!step.usage && Date.parse(step.t) <= recoveryAt && Date.parse(step.t) >= bounds.start - 25 * 3600000) {
             rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'earlier');
@@ -1129,7 +1135,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // With no selected checkpoint, a neighboring call can account
         // for its own steps. Do not bind them to a separate current call.
         const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
-        const outside = group.calls.filter(item => !item.rid);
+        const outside = group.calls.filter(item => !item.rid &&
+          (group.recoveryAt == null || Date.parse(item.t) >= group.recoveryAt));
         const independent = ids.size && outside.length && outside.every(item => item.outsideRid && !ids.has(item.outsideRid));
         const separate = independent && group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
         // Late per-call evidence supersedes the cumulative receipt, but an
@@ -1251,7 +1258,7 @@ function checkLegacyConflicts(groups, turnKeys, identities, reject, checkLedger)
   return blocked;
 }
 
-function linkTurnKeys(keys, identities, priorKeys, conflict, cmo, priorGroups) {
+function linkTurnKeys({ links: keys, turnKeys }, identities, priorKeys, conflict, cmo, priorGroups) {
   const turns = new Map(), stepTurns = new Map();
   for (const [key, kind, rid] of keys) {
     if (kind === 'step') stepTurns.set(rid, key);
@@ -1263,13 +1270,18 @@ function linkTurnKeys(keys, identities, priorKeys, conflict, cmo, priorGroups) {
     turns.get(key)[status].add(rid);
     if (kind === 'call' && identities.has(rid)) turns.get(key).selectedCall = true;
   }
+  // A call before recovery remains a ledger key, but cannot account
+  // for an invalid step after the restored baseline.
+  for (const [key, kind, rid] of turnKeys) {
+    if (kind === 'call' && !identities.has(rid)) turns.get(key).outsideCall = true;
+  }
   // Do not expand unrelated neighboring inventories on the receiving host.
   for (const [key, packed] of priorGroups) {
     const group = turns.get(stepTurns.get(key) ?? key);
     if (!group?.selectedCall) continue;
     for (const id of packedIds(unpackKeys(packed, 243))) group.prior.add(id);
   }
-  for (const { call, step, prior, incomplete, invalidStep, invalidAdjacentStep } of turns.values()) {
+  for (const { call, step, prior, incomplete, invalidStep, invalidAdjacentStep, outsideCall } of turns.values()) {
     if ((!call.size || !step.size) && !incomplete.size && !invalidStep.size && !invalidAdjacentStep.size) continue;
     const calls = [...call].filter(id => identities.has(id));
     const steps = [...step].filter(id => identities.has(id));
@@ -1285,7 +1297,7 @@ function linkTurnKeys(keys, identities, priorKeys, conflict, cmo, priorGroups) {
     // matching step. Keep independent deltas and their old ledger guards.
     // Neighboring calls may own their own bad step. A selected bad step
     // must still block its turn even if a separate outside call exists.
-    const linkedFailure = invalidStep.size || (invalidAdjacentStep.size && calls.length === call.size);
+    const linkedFailure = invalidStep.size || (invalidAdjacentStep.size && !outsideCall);
     const disputedTurn = ambiguous || (linkedFailure && calls.length);
     const disputedSteps = disputedTurn ? steps : steps.filter(id => invalidStep.has(id));
     if (disputedTurn || disputedSteps.length) {
@@ -1626,6 +1638,15 @@ function assignSequences(ranges, keys, identities) {
 function afterRecovery(ranges, turnKeys, identities) {
   const resumed = new Set(), earlier = new Set();
   const selected = new Set(ranges.endpoints.map(([step]) => 'nori-usage:' + step));
+  // A restored increment immediately before midnight can be the only
+  // checkpoint for a selected response in this or another root.
+  const calls = new Set();
+  for (const [turn, kind, id] of turnKeys) {
+    if (kind === 'call' && identities.has(id)) calls.add(turn);
+  }
+  for (const [step, turn] of ranges.contextSteps) {
+    if (calls.has(turn)) selected.add('nori-usage:' + step);
+  }
   for (const [turn, kind, id] of turnKeys) {
     if (kind === 'resumed' && selected.has(id)) resumed.add(turn);
     if (kind === 'earlier' && !identities.has(id)) earlier.add(id);
@@ -1644,7 +1665,7 @@ function afterRecovery(ranges, turnKeys, identities) {
     }
   }
   for (const [, kind, id] of turnKeys) if (kind === 'continued') earlier.delete(id);
-  // The selected increment proves which sequence is active even if
+  // The linked increment proves which sequence is active even if
   // neither side has a per-call record. Older steps cannot lend capacity,
   // and older calls cannot consume it. Keep their unfiltered ledger keys.
   const excluded = (turn, id) => resumed.has(turn) && earlier.has(id);
@@ -2982,7 +3003,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
   assignSequences(ranges, turnKeys, identities);
   const active = afterRecovery(ranges, turnKeys, identities);
-  linkTurnKeys(active.links, identities, priorKeys, conflict, cmo, ranges.priorGroups);
+  linkTurnKeys(active, identities, priorKeys, conflict, cmo, ranges.priorGroups);
   const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.

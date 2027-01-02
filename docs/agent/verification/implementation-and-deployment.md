@@ -251,7 +251,15 @@ compare while retaining old ledger keys. All 168 cases passed with zero
 and nonzero baselines. A separate pre-existing limitation remains when
 a wide export is narrowed. A complete neighboring response in the same
 journal can hide a selected cumulative step.
-The wider suite passed 2,635 tests. Two opt-in integrations and a Linux UID test
+Review 38 found that an old response could mask a mismatch between a
+restored increment before midnight and a response after midnight. Half of
+72 controls failed. The reader now retains that increment when the day has
+only the response. Four of 24 ownership checks also exposed a later invalid
+step that the old response could mask. Twelve of 48 cross-day capacity
+checks exposed stale capacity when the first increment came before midnight.
+The reader now prefers a selected increment for the latest recovery and
+uses the earlier increment when needed. All 144 additions passed.
+The wider suite passed 2,779 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

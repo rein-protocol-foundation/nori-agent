@@ -2983,3 +2983,60 @@ for (const isolated of [false, true]) for (const layout of ['same', 'split', 're
     });
   }
 }
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const baseline of [0, 11]) for (const prior of [false, true]) {
+    for (const [input, reason] of [[8, 0], [9, 0], [8, 1]]) {
+      test('a restored adjacent increment constrains the selected response, isolated=' + isolated +
+        ', ' + layout + ', baseline=' + baseline + ', prior=' + prior + ', input=' + input + ', reason=' + reason, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const calls = [{ ...record('today', snapshot(input, 2, reason)), timestamp: at(1) }];
+        if (prior) calls.unshift({ ...record('previous', snapshot(11, 3, 0)), timestamp: at(-4) });
+        const output = baseline ? 3 : 0;
+        const steps = [cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(-4)),
+          cumulative(snapshot(baseline, output, 0), at(-3)),
+          cumulative(snapshot(baseline + 8, output + 2, 0), at(-1))];
+        const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        await checkNative(config, input === 8 && !reason ? [8, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const owner of [false, true]) for (const broken of [false, true]) {
+    test('only a response after recovery can own an adjacent step, isolated=' + isolated +
+      ', ' + layout + ', owner=' + owner + ', broken=' + broken, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const calls = [{ ...record('previous', snapshot(11, 3, 0)), timestamp: at(-5) },
+        { ...record('today', snapshot(owner ? 9 : 8, 2, 0)), timestamp: at(1) }];
+      if (owner) calls.push({ ...record('other', snapshot(8, 2, 0)), timestamp: at(-2) });
+      const steps = [cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(-5)),
+        cumulative(snapshot(0, 0, 0), at(-4)), cumulative(snapshot(8, 2, 0), at(-2))];
+      if (broken) steps.push(cumulative({ ...snapshot(8, 2, 0), total_tokens: 11 }, at(-1)));
+      const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+      await checkNative(config, owner ? [9, 0, 0, 2, 0] : broken ? undefined : [8, 0, 0, 2, 0]);
+    });
+  }
+}
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const prior of [true, false]) for (const repeated of [false, true]) for (const total of [16, 17]) {
+    test('restored capacity spans midnight without a selected response, isolated=' + isolated +
+      ', ' + layout + ', prior=' + prior + ', repeated=' + repeated + ', total=' + total, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const calls = [{ ...record('old', snapshot(11, 3, 0)), timestamp: at(-5) },
+        { ...record('fragment', { total_tokens: total }), timestamp: at(-1) }];
+      if (!prior) calls.shift();
+      const invalid = n => cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(n));
+      const steps = [...(repeated ? [invalid(-8), cumulative(snapshot(0, 0, 0), at(-7))] : []),
+        cumulative(snapshot(11, 3, 0), at(-5)), invalid(-4), cumulative(snapshot(0, 0, 0), at(-3)),
+        cumulative(snapshot(5, 1, 0), at(-2)), cumulative(snapshot(13, 3, 0), at(1))];
+      const roots = (layout === 'same' ? [[...steps, ...calls]] : [steps, calls]).map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+      await checkNative(config, total === 16 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+}

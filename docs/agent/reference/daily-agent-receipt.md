@@ -182,7 +182,10 @@ A separate neighboring call may own a neighboring step. The first valid
 checkpoint after a break restores the baseline without creating a charge.
 The `recoveryStep` and `adjacentRecoveryStep` markers distinguish this case
 so later independent deltas remain visible. The `resumed` marker identifies
-a selected increment from a baseline restored in the preceding 25 hours.
+an increment from a baseline restored in the preceding 25 hours. Prefer a
+selected increment. If only a response falls on the selected day, check
+it against the preceding restored increment. An older call cannot own a
+step after recovery.
 The `earlier` marker identifies previous calls and steps. A `continued`
 step still belongs to the restored sequence. For calls in separate roots,
 `callWindows` and `recoveryWindows` carry opaque, turn-specific hashes of
