@@ -263,8 +263,12 @@ and reasoning counts. They use the same opaque call IDs so the reader can
 combine fragments from different roots before checking a related interval.
 When a neighboring ACP record has the same provider and response ID as a
 selected native call, compare the counters even without a checkpoint
-or turn ID. A response without a turn uses a separate opaque reference
-across sources. The local journal still reconciles its calls and snapshots.
+or turn ID. Without a turn or a local checkpoint, a response uses its own
+opaque reference. If the thread has snapshots without a turn, the reader
+keeps those snapshots and the corresponding calls together across files
+and receipt boundaries. An explicit response model takes precedence.
+Otherwise a delayed response uses the context of its own turn, even if
+another turn has started.
 Each `turnLimits` and `adjacent` tuple may end with a response-specific
 model hash. Conflicting known models block refresh. An absent model or an
 older tuple without that hash can reveal a contradiction but cannot supply

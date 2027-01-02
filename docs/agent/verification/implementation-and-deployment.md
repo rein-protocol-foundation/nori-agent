@@ -283,7 +283,14 @@ development when a response and snapshot both lacked a turn. The fix
 retains local grouping and isolates only cross-source references. All
 64 additions passed, including missing and conflicting model evidence,
 local deduplication and narrowed protected imports.
-The wider suite passed 2,931 tests. Two opt-in integrations and a Linux UID test
+Review 42 reproduced a missing capacity check across midnight without a
+turn ID and a delayed response taking the next turn's model. Of the first
+36 cases, 20 failed before the fix. A separate probe caught double counting
+when the snapshot and call were in different files. The reader now keeps
+the thread's fallback group across files and checks the response against
+its own turn's model. All 42 additions passed through direct and protected
+reads.
+The wider suite passed 2,973 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

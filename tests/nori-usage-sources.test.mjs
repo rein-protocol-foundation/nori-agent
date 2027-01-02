@@ -3241,3 +3241,65 @@ for (const model of ['gpt-5.4-mini', 'other-model']) {
     await checkNative(source, model === 'gpt-5.4-mini' ? [5, 3, 0, 2, 1] : undefined);
   });
 }
+
+for (const isolated of [false, true]) for (const before of [false, true]) {
+  const label = ', isolated=' + isolated + ', before=' + before;
+  for (const [usage, valid] of [[{ total_tokens: 9 }, true], [{ total_tokens: 10 }, true],
+    [{ total_tokens: 11 }, false], [{ reasoning_output_tokens: 3 }, false]]) {
+    test('journal without turn context checks neighboring fragments, ' + JSON.stringify(usage) + label, async t => {
+      const root = fixture(t), call = record('fragment', usage);
+      delete call.payload.turn_id;
+      call.timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+      const events = [call, cumulative(snapshot(8, 2))];
+      codexJournal(root, 'local.jsonl', { withContext: false, events: before ? events : events.reverse() });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      await checkNative(config, valid ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  for (const [first, next, explicit, expected] of [
+    ['other-model', 'gpt-5.4-mini', undefined, undefined],
+    ['gpt-5.4-mini', 'other-model', undefined, [1, 7, 0, 2, 0]],
+    ['other-model', 'gpt-5.4-mini', 'gpt-5.4-mini', [1, 7, 0, 2, 0]],
+    ['gpt-5.4-mini', 'gpt-5.4-mini', 'other-model', undefined],
+    [undefined, 'gpt-5.4-mini', undefined, [8, 0, 0, 2, 0]],
+  ]) {
+    test('late response uses its own model, A=' + first + ', B=' + next + ', explicit=' + explicit + label, async t => {
+      const root = fixture(t), call = record('same', { cached_input_tokens: 7 });
+      const timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+      const context = (turn_id, model) => ({ type: 'turn_context', timestamp, payload: { turn_id, model } });
+      call.payload.turn_id = 'a';
+      call.payload.model = explicit;
+      codexJournal(root, 'copy.jsonl', { withContext: false, events: [
+        context('a', first), context('b', next), { ...call, timestamp },
+      ] });
+      const config = await readRoots(t, [checkpointFixture(t, [record('same', snapshot(8, 2))]),
+        { codexRoots: [{ id: 'acp', root }] }], isolated);
+      await checkNative(config, expected);
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const input of [8, 9]) {
+    test('thread without turn context reconciles separate journal files, input=' + input + ', isolated=' + isolated, async t => {
+      const root = fixture(t), call = record('same', snapshot(input, 2, 0));
+      delete call.payload.turn_id;
+      call.payload.model = 'gpt-5.4-mini';
+      codexJournal(root, 'copy.jsonl', { withContext: false, events: [call] });
+      codexJournal(root, 'orig.jsonl', { withContext: false, events: [cumulative(snapshot(8, 2, 0))] });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      await checkNative(config, input === 8 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  test('delayed call retains the model at the time of its own turn, isolated=' + isolated, async t => {
+    const root = fixture(t), call = record('same', snapshot(8, 2, 0));
+    const context = (turn_id, model) => ({ type: 'turn_context', timestamp: time, payload: { turn_id, model } });
+    codexJournal(root, 'copy.jsonl', { withContext: false, events: [
+      context('turn-1', 'gpt-5.4-mini'), context('turn-2', 'other-model'), call, context('turn-1', 'later-model'),
+    ] });
+    const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+    const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+    assert.deepEqual(result.rows.map(row => row.model), ['gpt-5.4-mini']);
+    await checkNative(config, [8, 0, 0, 2, 0]);
+  });
+}

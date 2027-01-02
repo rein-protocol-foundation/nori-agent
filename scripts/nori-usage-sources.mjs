@@ -885,7 +885,13 @@ function codexSequences(thread, bounds, ranges) {
     if (!turns.has(item.turn)) turns.set(item.turn, []);
     turns.get(item.turn).push(item);
   }
-  for (const events of turns.values()) {
+  for (const [turn, events] of turns) {
+    // A journal and its copies can split the calls and snapshots across
+    // files. Preserve the thread's existing fallback group across midnight.
+    // Standalone responses still use their own keys when there is no step.
+    if (turn == null && events.some(item => !item.p && validIdentity(item.threadId))) {
+      for (const item of events) item.localGroup = true;
+    }
     if (!events.some(item => item.usage && !item.total.input_tokens && !item.total.output_tokens)) continue;
     const byTime = events.filter(event => Number.isFinite(Date.parse(event.t)))
       .sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
@@ -976,15 +982,24 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           try { event = JSON.parse(line); } catch { entry.invalid++; continue; }
           const p = event.payload ?? {};
           if (event.type === 'session_meta') meta ??= p;
-          if (event.type === 'turn_context') { turn = p.turn_id ?? turn; model = p.model ?? model; if (turn && model) contexts.set(turn, model); }
+          if (event.type === 'turn_context') {
+            const next = p.turn_id ?? turn;
+            model = p.model ?? (next === turn ? model : contexts.get(next));
+            turn = next;
+            if (validIdentity(turn) && model) contexts.set(turn, model);
+          }
+          // A delayed record may name a different turn from the latest
+          // context. Capture its own model before a later switch.
+          const owner = p.turn_id ?? turn;
+          const captured = p.model ?? (owner === turn ? model : contexts.get(owner));
           if (event.type === 'token_usage_record' && (p.usage != null || p.response_id)) {
-            records.push({ t: event.timestamp, p, turn: p.turn_id ?? turn, model });
+            records.push({ t: event.timestamp, p, turn: owner, model: captured });
           }
           if (event.type === 'event_msg' && p.type === 'token_count' && p.info?.total_token_usage) {
             const raw = p.info.total_token_usage;
             const evidence = typeof raw === 'object' && !Array.isArray(raw)
               ? counterEvidence(nativeCounters(raw, true)) : { conflict: true };
-            legacy.push({ t: event.timestamp, turn, model, evidence });
+            legacy.push({ t: event.timestamp, turn: owner, model: captured, evidence });
           }
         }
         if (!meta || !idPattern.test(source.id) || !allowed.has(meta.originator) ||
@@ -993,9 +1008,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         if (gateways.has(provider)) { entry.excludedGateway += records.length || legacy.length; continue; }
         let thread = threads.get(threadId);
         if (!thread) { thread = { records: [], journals: [] }; threads.set(threadId, thread); }
-        for (const record of records) thread.records.push({ ...record, model: record.p.model ?? record.model ?? contexts.get(record.turn), provider, threadId, cli: meta.originator !== 'acpx' });
-        if (legacy.length) thread.journals.push(legacy.map(record => ({ ...record, model: record.model ?? contexts.get(record.turn),
-          provider, threadId, cli: meta.originator !== 'acpx' })));
+        const project = record => ({
+          ...record, model: record.model ?? contexts.get(record.turn), provider, threadId,
+          cli: meta.originator !== 'acpx',
+        });
+        for (const record of records) thread.records.push(project(record));
+        if (legacy.length) thread.journals.push(legacy.map(project));
       } catch { issue(entry, 'Owned Codex journal unavailable or malformed'); }
     }
     for (const thread of threads.values()) {
@@ -1016,13 +1034,13 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               item.recoveryAt != null && item.recoveryAt >= bounds.start - 25 * 3600000 && item.recoveryAt < bounds.start &&
               (group.recoveryAt == null || item.recoveryAt > group.recoveryAt ||
                 (item.recoveryAt === group.recoveryAt && selected && Date.parse(group.resumed.t) < bounds.start)) &&
-              validIdentity(item.turn) && validIdentity(item.threadId)) {
+              canLink(item)) {
             // This step can precede the response across midnight.
             // Keep the old turn identity for ledger checks across roots.
             group.recoveryAt = item.recoveryAt;
             group.resumed = item;
           }
-          if (!item.p && !item.usage && validIdentity(item.turn) && validIdentity(item.threadId)) {
+          if (!item.p && !item.usage && canLink(item)) {
             // A broken transition has no billable row, but a different root
             // can hold the call or a conflicting copy of the same step.
             const recovery = item.previous === null && item.total;
@@ -1206,7 +1224,7 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 // Matching turns may be split between isolated roots. Link opposite
 // representations only. Distinct per-call IDs never join on a turn alone.
 function canLink(item) {
-  return validIdentity(item.p?.response_id) || (validIdentity(item.turn) && validIdentity(item.threadId));
+  return !!item.localGroup || validIdentity(item.p?.response_id) || (validIdentity(item.turn) && validIdentity(item.threadId));
 }
 function turnKey(item) {
   return item.sequence ?? hash(JSON.stringify(['codex-turn', item.threadId, item.turn]));
@@ -1214,7 +1232,7 @@ function turnKey(item) {
 function referenceKey(item) {
   // A stable provider response can be checked without any turn context.
   // Keep its references apart from every turn and unrelated orphan call.
-  if (validIdentity(item.p?.response_id) && !(validIdentity(item.turn) && validIdentity(item.threadId))) {
+  if (!item.localGroup && validIdentity(item.p?.response_id) && !(validIdentity(item.turn) && validIdentity(item.threadId))) {
     return hash(JSON.stringify(['codex-response-only', item.provider, item.p.response_id]));
   }
   return turnKey(item);
