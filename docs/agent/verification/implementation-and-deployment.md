@@ -159,6 +159,15 @@ millisecond on either side. Another 480 in-memory cases exercised zero
 and nonzero baselines at three different distances from midnight.
 All 54 original comparisons passed. The wider suite passed 4,715 with
 no failures.
+The twenty-fourth review found a visible row hiding an out-of-range
+copy of the same response in a separate file. On `f10109e8`, 12 of
+108 cases charged the same 10 tokens twice. The reader now checks the
+ledger query window for each observation, keeping the private copy
+separate from the row time. All 108 passed, covering both ledger
+boundaries to the millisecond, both reporting orders, separate files,
+reversed copies and historical keys. Another 576 in-memory checks varied
+the spacing of the copies. All 54 original comparisons passed. The
+wider suite passed 4,823 with no failures.
 
 A separate invalid-export control still fails closed as on `c40449b9`.
 Remove the local call from the checkpoint file, leaving a bad (11,3)

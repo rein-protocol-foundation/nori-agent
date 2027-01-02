@@ -4521,3 +4521,46 @@ for (const mode of ['direct', 'daily', 'combined', 'wide', 'mixed']) for (const 
     });
   }
 }
+
+for (const before of [false, true]) for (const offset of [-1, 0, 1]) {
+  for (const layout of ['together', 'swapped', 'split']) for (const reverse of [false, true]) {
+    for (const prior of ['call', 'step', 'legacy']) {
+      const label = [before, offset, layout, reverse, prior].join(', ');
+      test('a visible response cannot hide a private copy beyond the ledger query, ' + label, async t => {
+        const farDay = calendarDayBounds({ date: before ? '2026-11-03' : '2026-11-07' });
+        const neighbor = calendarDayBounds({ date: before ? '2026-11-04' : '2026-11-06' });
+        const narrow = before ? { start: neighbor.start, end: bounds.end } : { start: bounds.start, end: neighbor.end };
+        const full = before ? { start: farDay.start, end: bounds.end } : { start: bounds.start, end: farDay.end };
+        const cutoff = Date.parse(before ? '2026-11-04T00:00:00Z' : '2026-11-08T00:00:00Z');
+        const edge = Date.parse(before ? bounds.start : bounds.end);
+        const hour = before ? 3600000 : -3600000;
+        const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+        const copy = ms => ({ ...record('actual', usage), timestamp: new Date(ms).toISOString() });
+        const near = copy(edge - hour), far = copy(cutoff + offset);
+        const step = cumulative(usage, new Date(edge + hour).toISOString());
+        const groups = [[near, step], ...(layout === 'split' ? [[near], [far]]
+          : layout === 'swapped' ? [[near, far]] : [[far, near]])];
+        const roots = (reverse ? groups.reverse() : groups).map(events => checkpointFixture(t, events));
+        const { fetchImpl, requests, reported } = nativeService();
+        const refresh = (config, bounds) => refreshNoriUsage({ config, bounds, now, fetchImpl });
+        if (prior === 'legacy') {
+          const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+          const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+          reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+            in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+        } else {
+          const first = checkpointFixture(t, [prior === 'call' ? far : step]);
+          const initial = await readRoots(t, [first], true, full);
+          assert.equal((await refresh(initial, prior === 'call' ? farDay : bounds)).refresh.accepted, 1);
+        }
+        const config = await readRoots(t, roots, true, prior === 'call' ? narrow : full);
+        if (prior === 'call') for (const file of config.imports) {
+          assert.ok(!readFileSync(file.path, 'utf8').includes(far.timestamp));
+        }
+        await assert.rejects(refresh(config, prior === 'call' ? bounds : farDay), /refresh refused|Conflicting native reported/);
+        assert.equal(reported.size, 1);
+        assert.equal(requests.filter(r => r.method === 'POST').length, prior === 'legacy' ? 0 : 1);
+      });
+    }
+  }
+}

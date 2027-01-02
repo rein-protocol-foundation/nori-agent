@@ -293,8 +293,10 @@ These blocks establish interval membership only. They supply no counters,
 new ledger identities or timestamps outside the export.
 A file with no matching daily selection retains its full key inventory.
 Check those keys against the dates requested from the reported ledger.
-For a private neighbor timestamp, use the possible range on its side of
-the export. If the query cannot rule out a prior charge, exclude the
+Check each private observation separately, even if another copy of the
+same response has a row in this file. The earlier marker applies only
+to the call that follows it. Use the possible time range on that side
+of the export. If the query cannot rule out a prior charge, exclude the
 related row and refuse refresh. A reset separates counter intervals,
 but copies of the same response still have one ledger ID. If a copy
 lies outside the reported query dates, block a checkpoint linked to

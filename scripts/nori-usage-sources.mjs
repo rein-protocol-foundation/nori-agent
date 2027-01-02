@@ -2913,10 +2913,9 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         dated.set(key, { packed, ms });
       }
     }
-    function addTurn(turn, kind, rid, observation) {
+    function addTurn(turn, kind, rid, observation, window) {
       const key = [turn, kind, rid];
       turnKeys.push(key);
-      const window = !observation && (kind === 'call' || kind === 'earlier') && takeWindow(turn, kind, rid);
       if (window) ranges.referenceWindows.set(key, window);
       else if (observation && !current.has(rid)) bindDatedWindow(ranges, key, observation);
       const ms = window ? windowTimes.get(window) : observation?.ms ?? Date.parse(exportedRows.get(rid)?.t);
@@ -2997,12 +2996,10 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     // reported query can actually see the corresponding date.
     const { queryStart, queryEnd } = nativeQueryWindow(bounds);
     const checkWindow = interval.start !== bounds.start || interval.end !== bounds.end;
-    const distant = new Set();
     for (const candidate of value.rows) {
       const ms = Date.parse(candidate?.t);
       exportedRows.set(candidate.rid, candidate);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
-      else if (checkWindow && (ms < queryStart || ms >= queryEnd)) distant.add(candidate.rid);
     }
     const totals = new Map();
     if (value.explicitTotals !== undefined) {
@@ -3013,22 +3010,17 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         totals.set(pair[0], whole(pair[1]));
       }
     }
-    // An export may hold only an opaque key for a neighbor just outside
-    // its interval. If the possible time range extends beyond the query,
-    // the ledger cannot rule out an earlier charge. Keep times private.
-    if (checkWindow) {
-      const before = interval.start - 25 * 3600000 < queryStart;
-      const after = interval.end + 25 * 3600000 > queryEnd;
-      const earlier = new Set(turns.filter(([, kind]) => kind === 'earlier').map(([, , id]) => id));
-      for (const [, kind, id] of turns) {
-        if ((kind === 'call' || kind === 'step') && !exportedRows.has(id) &&
-            (earlier.has(id) ? before : after)) distant.add(id);
-      }
-    }
-    for (const tuple of turns) {
+    // A response may have both a visible row and private copies on
+    // either side of this export. Only the dated reference owns the row
+    // time. A private earlier marker immediately precedes its own call.
+    const before = interval.start - 25 * 3600000 < queryStart;
+    const after = interval.end + 25 * 3600000 > queryEnd;
+    const earlierSteps = new Set(turns.filter(([, kind]) => kind === 'earlier').map(([, , id]) => id));
+    for (const [index, tuple] of turns.entries()) {
       const [turn, kind, rid] = tuple;
       const observation = dated.get(tuple);
-      if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
+      const window = !observation && (kind === 'call' || kind === 'earlier') && takeWindow(turn, kind, rid);
+      if (kind === 'call' && !window && !current.has(rid) && exportedRows.has(rid)) {
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           adjacentCalls.add(rid);
@@ -3038,8 +3030,17 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
-      const key = addTurn(turn, missing ? 'incomplete' : kind, rid, observation);
-      if (distant.has(rid) && (kind === 'call' || kind === 'step')) ranges.guards.keys.push(key);
+      const key = addTurn(turn, missing ? 'incomplete' : kind, rid, observation, window);
+      if (!checkWindow || (kind !== 'call' && kind !== 'step')) continue;
+      const ms = ranges.referenceTimes.get(key);
+      if (Number.isFinite(ms)) {
+        if (ms < queryStart || ms >= queryEnd) ranges.guards.keys.push(key);
+      } else {
+        const previous = turns[index - 1];
+        const earlier = kind === 'step' ? earlierSteps.has(rid)
+          : previous?.[1] === 'earlier' && previous[0] === turn && previous[2] === rid;
+        if (earlier ? before : after) ranges.guards.keys.push(key);
+      }
     }
     if (value.legacyConflicts !== undefined) {
       if (!Array.isArray(value.legacyConflicts) || value.legacyConflicts.length > MAX_ROWS) throw Error();
