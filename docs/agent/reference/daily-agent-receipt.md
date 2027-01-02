@@ -249,6 +249,9 @@ Match checkpoint identities in the same pass, even if only the enclosing
 file includes a reset at or beyond the daily lookahead. Keep each file's
 time with its own reference. Copies of one response can straddle a
 reset, so sharing one timestamp across files can hide a ledger match.
+Match anonymous windows per observation in each file, in call order.
+An earlier marker shares the following call's window. A dated copy
+outside the closed intervals cannot inherit another copy's match.
 A file with no matching daily selection retains its full key inventory.
 Check those keys against the dates requested from the reported ledger.
 For a private neighbor timestamp, use the possible range on its side of

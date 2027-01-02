@@ -75,7 +75,14 @@ beyond the receipt date fell just outside the enclosing export. On
 `c51f5549`, 60 of 90 cases failed. Using the nearest private observation
 on either side to select visible days fixed all 90 without exporting
 its timestamp. The dispatch comparison passed 54 of 54. The wider suite
-passed 3,830 with no failures. Two opt-in native
+passed 3,830 with no failures.
+The fourteenth review found that a response after a reset could take
+the anonymous interval of its earlier copy. On `cf0fe36f`, 90 of 108
+new cases failed. A timestamp-only correction still failed eight earlier
+direct and daily checks. Binding each reference to its own timestamp
+or private window fixed all 108 cases across six file orders, both
+reporting orders and prior ledger IDs. The original 54 comparisons
+passed. The wider suite passed 3,938 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
