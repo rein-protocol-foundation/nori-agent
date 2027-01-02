@@ -4,7 +4,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
 import { constants as fsConstants } from 'node:fs';
-import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { open, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { resolve, join, relative, isAbsolute, dirname, basename } from 'node:path';
@@ -1104,11 +1104,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // below, just as if it came from a separate root.
         for (const item of calls) observations.push(item);
         const selected = item => Date.parse(item.t) >= bounds.start && Date.parse(item.t) < bounds.end;
-        if (!calls.length) {
+        if (!calls.some(selected)) {
+          // Another root may supply today's copy of a neighboring call.
+          // Keep its step and all old ledger keys even when neither is
+          // billable in this root. Only selected steps can become rows.
           for (const item of checkpoints) observations.push(item);
-        } else if (!calls.some(selected) && checkpoints.some(selected)) {
-          for (const item of checkpoints) if (selected(item)) observations.push(item);
-          group.calls = [];
+          if (checkpoints.some(selected)) group.calls = [];
         }
       }
       for (const item of observations) {
@@ -1615,7 +1616,9 @@ function boundaryComponents(field, spans, byTurn, free, target) {
 // blocks. Membership requires one shared opaque block ID.
 // The 25-hour lookback fits in 27 levels of millisecond blocks.
 function timeBlock(item, level, index) {
-  return createHash('sha256').update(JSON.stringify(['codex-window', item.threadId, item.turn, level, index])).digest();
+  // Both consumers key membership by turn. Reuse the thread's block
+  // tags across turns so compressed exports can share repeated intervals.
+  return createHash('sha256').update(JSON.stringify(['codex-window', item.threadId, level, index])).digest();
 }
 function callWindow(item, ms) {
   return Buffer.concat(Array.from({ length: 27 }, (_, level) =>
@@ -2504,7 +2507,9 @@ function packConstraints(metadata) {
   const raw = Buffer.from(JSON.stringify(lists));
   if (raw.length < 1024 * 1024) return;
   if (raw.length > MAX_FILE) throw Error();
-  const packed = zstdCompressSync(raw).toString('base64');
+  // A call and its supporting step can be several MiB apart in the
+  // projection. Let Zstandard reuse their blocks without reordering them.
+  const packed = zstdCompressSync(raw, { params: { [zlibConstants.ZSTD_c_windowLog]: 23 } }).toString('base64');
   if (packed.length >= raw.length) return;
   for (const key of Object.keys(lists)) delete metadata[key];
   metadata.packedConstraints = [raw.length, hash(raw), packed];
@@ -2598,7 +2603,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         for (const id of packedIds(bytes)) pairs.push([id, pair[0]]);
       }
     }
-    const current = new Set(), neighbors = new Map(), exportedRows = new Map();
+    const current = new Set(), neighbors = new Map(), adjacentCalls = new Set(), exportedRows = new Map();
     if (value.inclusiveInputs !== undefined && (!Array.isArray(value.inclusiveInputs) ||
         value.inclusiveInputs.length > MAX_ROWS || !value.inclusiveInputs.every(isUsageKey))) throw Error();
     const inclusive = new Set(value.inclusiveInputs ?? []);
@@ -2620,6 +2625,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
+          adjacentCalls.add(rid);
           ranges.selectedTimes.set(rid, ms);
           rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }), row.model);
           if (ms < bounds.start) turnKeys.push([turn, 'earlier', rid]);
@@ -2649,6 +2655,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       }
       if (current.has(pair[1])) rememberCheckpoint(priorKeys, pair[0], pair[1]);
       else if (neighbors.has(pair[1])) ranges.priorGroups.push([pair[1], packKeys([pair[0]])]);
+      else if (adjacentCalls.has(pair[1])) ranges.narrowedAliases.push(pair);
     }
     for (const { field, property } of subsets) importRanges(value[property], ranges[field], exportedRows, current, field);
     sharedLimits(value.sharedLimits, exportedRows, current, ranges.shared);
@@ -3101,10 +3108,15 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
-    allocations: [], adjacent: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], selectedTimes: new Map(), callWindows: [] };
+    allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], selectedTimes: new Map(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
+  // A wider export may have attached the old step keys to a call that
+  // is outside this receipt locally but selected by another source.
+  for (const [legacy, rid] of ranges.narrowedAliases) {
+    if (identities.has(rid)) rememberCheckpoint(priorKeys, legacy, rid);
+  }
   assignSequences(ranges, turnKeys, identities);
   const active = afterRecovery(ranges, turnKeys, identities);
   linkTurnKeys(active, identities, priorKeys, conflict, cmo, ranges.priorGroups);

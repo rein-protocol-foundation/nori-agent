@@ -3349,3 +3349,38 @@ for (const isolated of [false, true]) {
     });
   }
 }
+
+for (const mode of ['direct', 'protected', 'wide']) for (const reverse of [false, true]) {
+  for (const old of [false, true]) for (const sparse of [false, true]) {
+    const label = mode + ', reverse=' + reverse + ', old=' + old + ', sparse=' + sparse;
+    test('mixed adjacent journal retains the reported checkpoint, ' + label, async t => {
+      const before = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const after = new Date(Date.parse(bounds.start) + 1000).toISOString();
+      const counts = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(counts, before);
+      const { fetchImpl, requests, reported } = nativeService();
+      if (old) {
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', before, counts])).digest('hex');
+        reported.set(rid, { rid, t: before, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      } else {
+        const yesterday = calendarDayBounds({ date: '2026-11-04' });
+        const config = checkpointFixture(t, [step]);
+        assert.equal((await refreshNoriUsage({ config, bounds: yesterday, now, fetchImpl })).refresh.accepted, 1);
+      }
+      const fragment = { ...record('actual', sparse ? { total_tokens: 10 } : counts), timestamp: before };
+      const call = { ...record('actual', counts), timestamp: after };
+      const roots = [checkpointFixture(t, [step, fragment]), checkpointFixture(t, [call])];
+      const period = mode === 'wide' ? { start: before, end: bounds.end } : bounds;
+      const config = await readRoots(t, reverse ? roots.reverse() : roots, mode !== 'direct', period);
+      // A sparse call in a wide export is already incomplete there.
+      // Otherwise require the ledger check itself to reject a second charge.
+      const incomplete = mode === 'wide' && sparse;
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }),
+        incomplete ? /refresh refused/ : /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, old ? 0 : 1);
+      if (!incomplete) await checkNative(config, [8, 0, 0, 2, 0]);
+    });
+  }
+}

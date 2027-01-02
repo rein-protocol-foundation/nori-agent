@@ -188,8 +188,10 @@ it against the preceding restored increment. An older call cannot own a
 step after recovery.
 The `earlier` marker identifies previous calls and steps. Each source marks
 steps in its restored sequence with `continued`. For calls and continued
-steps, `callWindows` and `recoveryWindows` carry opaque, turn-specific
-hashes of aligned time blocks. The reader checks the marker and size of
+steps, `callWindows` and `recoveryWindows` carry opaque hashes of
+aligned time blocks within the thread. Each lookup also requires the
+same turn key. Repeated blocks can therefore compress across turns
+without letting one turn match a different turn's recovery window. The reader checks the marker and size of
 each block list. It includes a neighboring point only when it matches
 every applicable recovery window for that turn. This selects the latest
 recovery through the start of the day, excluding midnight itself. A short
@@ -215,7 +217,10 @@ The optional `priorGroups` field groups legacy IDs by neighboring step.
 Readers also accept groups keyed by neighboring turn. For a delayed
 snapshot, check both the declared turn and the active context used by
 older collectors. Copies may have different active contexts, but still
-represent one physical step.
+represent one physical step. A neighboring step keeps its ledger keys
+even if its journal also contains a per-call fragment outside this day.
+When narrowing a wider export, retain the aliases of a neighboring
+response if another source selects that response on this day.
 Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
 row instead of repeating the target in each pair. Each group uses canonical
 base64 for the concatenated full 32-byte IDs. Readers also accept the original

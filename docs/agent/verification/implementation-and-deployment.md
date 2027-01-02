@@ -296,7 +296,15 @@ upgrade. Of the first 38 cases, 20 failed before correction. The reader
 keeps an opaque marker for the conflict and checks historical context
 keys even for copies of the same step. All 44 additions passed, including
 six cases combining snapshots with per-call records.
-The wider suite passed 3,017 tests. Two opt-in integrations and a Linux UID test
+Review 44 found that a neighboring response fragment could hide a
+reported step from another root. Of 24 checks, 20 failed before the fix.
+The reader retains the neighboring step keys and rechecks aliases when
+another root selects a response from a wider export. All 24 passed with
+both ledger formats and source orders. Retaining keys initially increased
+the 1,900-step restored export to 11,565,343 bytes. Sharing time blocks
+within a thread and matching by turn kept it under 7.1 MB with the
+8,000,000-byte transport limit unchanged.
+The wider suite passed 3,041 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll
