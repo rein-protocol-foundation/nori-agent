@@ -287,6 +287,19 @@ All 408 new regressions and 66 dispatch controls passed. The wider
 suite passed 11,492 with the same three skips. Scaffold and whitespace
 checks passed. Native persistence remains for CI.
 
+Independent review blocked `510b2a45`. Two fragments could start at
+either (33,3) or (22,2) across a reset. The reader chose 60 tokens even
+when the original journal recorded 72. It now checks which advances
+and resets the same journal or protected export witnessed together.
+Without evidence of the order it excludes both possible first charges
+and refuses the refresh before POST. A continuous journal establishes
+the correct total in either direction. Both retries skip four charges.
+All 288 new cases and 66 dispatch controls passed. The wider suite passed
+11,780 with the same three skips. Scaffold and whitespace checks passed.
+In 24 separate controls an already incomplete export containing both
+ambiguous fragments remained invalid even with another file proving
+the order. Include that evidence before producing the export.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

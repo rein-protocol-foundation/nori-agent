@@ -174,6 +174,9 @@ When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
 Follow the same predecessor through any ordinary increments between
 the shared observation and the reset, including opaque ledger links.
+Two files can each start at the other's last total. If both orders fit
+but imply different initial charges across a reset, refuse the refresh
+unless a continuous journal establishes which observation came first.
 If a separate export has already merged that increment and the combined
 history places the reset after its own successor, refuse the refresh.
 If copies of that repeat disagree, check the last advancing step in the
@@ -270,6 +273,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 重置两侧的重复快照。计费行标识保持不变。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
 若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
+若两份日志都从对方的终值开始，两种顺序都成立却会计入不同的重置前首笔，
+必须由连续日志证明先后关系，否则拒绝刷新。
 若单独导出时已经合并了该增量，合并历史后又发现重置指向自身后续的增量，则拒绝刷新。
 重复快照的副本有冲突时，即使轮次已经改变，也要核对同一序列中最近的非零增量，
 排除争议用量并拒绝刷新。

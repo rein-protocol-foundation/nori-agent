@@ -5462,6 +5462,43 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const zero of [false, true]) for (const skew of [-1, 0, 1]) {
+    for (const layout of ['local', 'split', 'reverse']) for (const proof of ['none', 'tail', 'forward', 'backward']) {
+      test('opposite ACP joins across a reset require an unambiguous history, ' +
+        [mode, zero, skew, layout, proof], async t => {
+        const start = cumulative(snapshot(33, 3, 0));
+        const middle = cumulative(snapshot(22, 2, 0), new Date(Date.parse(time) + skew).toISOString());
+        const a = [start, ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), cumulative(snapshot(11, 1, 0)), middle];
+        const b = [middle, start];
+        const roots = [checkpointFixture(t, a)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: b });
+        else roots.push(checkpointFixture(t, b));
+        if (proof === 'tail') roots.push(checkpointFixture(t, [start]));
+        if (proof === 'forward' || proof === 'backward') {
+          const events = proof === 'forward' ? [...a, start] : [middle, ...a];
+          if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'complete.jsonl', { events });
+          else roots.push(checkpointFixture(t, events));
+        }
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (proof === 'none' || proof === 'tail') {
+          const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          assert.ok(receipt.rows.every(row => row.in !== 22 && row.in !== 33));
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        const amounts = proof === 'forward' ? [12, 12, 12, 36] : [12, 12, 12, 24];
+        assert.equal((await refresh()).refresh.accepted, 4);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 4);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), amounts);
+      });
+    }
+  }
+
   for (const history of ['start', 'resume', 'advance']) for (const zero of [false, true])
     for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
     test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant, history], async t => {

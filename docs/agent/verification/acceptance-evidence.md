@@ -13,6 +13,10 @@ repeat within one millisecond. Two files sharing a repeated (22,2) before
 the reset also retain all 48 tokens. Retrying in reverse skips three rows.
 If the second file advances to (33,3) before the reset, the ledger keeps
 four charges totaling 60 tokens and skips all four on retry.
+The fragments (33,3) → (11,1) → (22,2) and (22,2) → (33,3) alone
+leave the first charge ambiguous and produce no POST. With a continuous
+journal, starting at (33,3) yields 72 tokens and starting at (22,2)
+yields 60. Both retries skip four rows.
 After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
@@ -45,6 +49,9 @@ day, both reporting orders retain 60 tokens across the two dates.
 无论中间是否显式归零，都保留三笔共 48 个 token。长日志消失后，末条副本也不能重复写入带防重标签的账目。
 两份日志在重置前共享重复的 (22,2) 快照时，仍保留 48 个 token，反序重试跳过三笔。
 如果第二份日志在重置前先增加到 (33,3)，账本保留四笔共 60 个 token，重试跳过四笔。
+只有 (33,3) → (11,1) → (22,2) 和 (22,2) → (33,3) 两个片段时，无法确定首笔，
+不发出 POST。连续日志从 (33,3) 开始时计 72 个 token，从 (22,2) 开始时计 60 个，
+反序重试均跳过四笔。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。
