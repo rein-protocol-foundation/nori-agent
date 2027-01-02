@@ -1163,6 +1163,15 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           // billable in this root. Only selected steps can become rows.
           for (const item of checkpoints) observations.push(item);
           if (checkpoints.some(selected)) group.calls = [];
+        } else if (projection?.displacedDates) {
+          // Record displacement here, before merging roots. Another root
+          // can supply both a copy of this step and a reset separating it
+          // from the call, so the merged ID inventory cannot tell us this.
+          for (const item of checkpoints) {
+            if (selected(item) && item.usage && Object.values(item.usage).some(Boolean)) {
+              projection.displacedDates.add(receiptDate.format(Date.parse(item.t)));
+            }
+          }
         }
       }
       for (const item of observations) {
@@ -3852,7 +3861,7 @@ function receiptWindow(date) {
 
 // Select candidates without deciding whether distant identities conflict.
 // Only the importer sees the reset evidence from all protected files.
-function receiptSelections({ stepTimes, mixedCalls, copies, interval, before, after }, endpoints, turnKeys, identities) {
+function receiptSelections({ stepTimes, mixedCalls, displacedDates, copies, interval, before, after }, endpoints, turnKeys, identities) {
   const steps = new Map(), days = new Map();
   function selection(date) {
     if (days.has(date)) return;
@@ -3871,16 +3880,12 @@ function receiptSelections({ stepTimes, mixedCalls, copies, interval, before, af
   for (const observations of copies.values()) for (const time of observations.keys()) selectVisibleDays(Date.parse(time));
   if (before != null) selectVisibleDays(before);
   if (after != null) selectVisibleDays(after);
+  for (const date of displacedDates) selection(date);
   for (const [step, turn] of endpoints) {
     const ms = stepTimes.get(step);
     if (!Number.isFinite(ms)) continue;
-    // A local call can displace this step before another root supplies
-    // a reset between them. Recheck the step's own date even if the
-    // call now belongs to a different sequence outside the day window.
-    const date = receiptDate.format(ms);
-    if (!identities.has('nori-usage:' + step)) selection(date);
     if (!steps.has(turn)) steps.set(turn, new Set());
-    steps.get(turn).add(date);
+    steps.get(turn).add(receiptDate.format(ms));
   }
   for (const [turn, kind, rid] of turnKeys) {
     if (kind !== 'call' || !identities.has(rid)) continue;
@@ -3898,7 +3903,8 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   const interval = validateBounds(bounds);
   const wide = config.codexRoots?.length && !config.profiles?.length && !config.imports?.length && !config.cmoUsage &&
     receiptDate.format(interval.start) !== receiptDate.format(interval.end - 1);
-  const projection = wide ? { scans: new Map(), copies: new Map(), stepTimes: new Map(), mixedCalls: new Set(), datedCalls: new Map(), interval } : null;
+  const projection = wide ? { scans: new Map(), copies: new Map(), stepTimes: new Map(),
+    mixedCalls: new Set(), displacedDates: new Set(), datedCalls: new Map(), interval } : null;
   async function select(bounds, context) {
     const exportMetadata = {};
     const result = await collectSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false }, context);

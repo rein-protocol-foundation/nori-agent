@@ -4663,9 +4663,9 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) for (const reverse o
   }
 }
 
-for (const mode of ['direct', 'daily', 'wide', 'combined']) for (const reverse of [false, true]) {
-  for (const offset of [-1, 0, 1]) for (const order of ['call', 'step', 'legacy']) {
-    test('a displaced checkpoint retains its date across another root’s reset, ' + [mode, reverse, offset, order], async t => {
+for (const mode of ['direct', 'daily', 'combined daily', 'wide', 'combined']) for (const reverse of [false, true]) {
+  for (const copy of [false, true]) for (const offset of [-1, 0, 1]) for (const order of ['call', 'step', 'legacy']) {
+    test('a displaced checkpoint retains its date across another root’s reset, ' + [mode, reverse, copy, offset, order], async t => {
       const first = calendarDayBounds({ date: '2026-11-04' });
       const next = calendarDayBounds({ date: '2026-11-06' });
       const span = { start: first.start, end: next.end };
@@ -4673,14 +4673,18 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) for (const reverse o
       const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
       const step = cumulative(usage, at(-1));
       const call = { ...record('actual', usage), timestamp: at(25, offset) };
-      const roots = [checkpointFixture(t, [step, call]),
-        checkpointFixture(t, [cumulative(snapshot(16, 4, 0), at(2)), cumulative(snapshot(0, 0, 0), at(24))])];
+      const other = copy ? [step, cumulative(snapshot(0, 0, 0), at(2))]
+        : [cumulative(snapshot(16, 4, 0), at(2)), cumulative(snapshot(0, 0, 0), at(24))];
+      const roots = [checkpointFixture(t, [step, call]), checkpointFixture(t, other)];
       if (reverse) roots.reverse();
       const { fetchImpl, reported } = nativeService();
       const config = mode === 'combined' ? await journalReader(t, await readRoots(t, roots, false), true)(span)
         : await readRoots(t, roots, mode === 'wide', span);
-      const refresh = async day => refreshNoriUsage({ bounds: day, now, fetchImpl,
-        config: mode === 'daily' ? await readRoots(t, roots, true, day) : config });
+      const refresh = async day => {
+        const source = mode === 'combined daily' ? await journalReader(t, config, true)(day)
+          : mode === 'daily' ? await readRoots(t, roots, true, day) : config;
+        return refreshNoriUsage({ bounds: day, now, fetchImpl, config: source });
+      };
       if (order === 'legacy') {
         const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
         const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');

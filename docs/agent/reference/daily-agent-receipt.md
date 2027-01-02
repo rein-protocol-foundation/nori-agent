@@ -243,7 +243,9 @@ For an isolated Codex export spanning Los Angeles dates, a per-call record
 can displace a checkpoint on another day of the same turn. The optional
 `receiptDays` array stores separate sanitized selections for the affected
 full calendar days, including their coverage, constraints and ledger keys.
-Always include the date of a displaced increment. Another root may place
+Always include the date of a displaced increment. Each root records
+these dates before reconciliation, even if a second root contains the
+same checkpoint. Another root may place
 a reset between that step and the call that displaced it, even when the
 call is beyond the daily lookup window.
 When a turn contains checkpoints and a call, include the receipt dates

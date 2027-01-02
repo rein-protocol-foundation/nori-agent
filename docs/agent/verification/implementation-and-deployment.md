@@ -200,6 +200,14 @@ All 72 passed, including both ledger orders and the historical key.
 Varying the checkpoint and reset times passed 576 more comparisons.
 The original 54 passed. The wider suite passed 5,106 with three skips.
 
+Review 28 repeated the November 4 checkpoint in the root with the reset.
+On `25c2353f`, the merged inventory hid the local displacement and 12 of
+180 comparisons rejected valid usage. Each root now records displaced
+dates before reconciliation. All 180 passed across direct reads, daily
+and wide exports, separate and combined files, and both ledger orders
+and historical keys. Varying the times passed another 1,440 comparisons.
+The original 54 passed. The wider suite passed 5,214 with three skips.
+
 A separate invalid-export control still fails closed as on `c40449b9`.
 Remove the local call from the checkpoint file, leaving a bad (11,3)
 snapshot reporting 15, a zero recovery, then a valid (8,2) step on the
