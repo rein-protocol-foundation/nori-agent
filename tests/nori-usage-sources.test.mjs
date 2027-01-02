@@ -3744,3 +3744,60 @@ for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
     });
   }
 }
+
+for (const before of [false, true]) for (const priorStep of [false, true]) {
+  for (const layout of ['same', 'split', 'reverse']) for (const trigger of [false, true]) {
+    const label = 'before=' + before + ', priorStep=' + priorStep + ', ' + layout + ', trigger=' + trigger;
+    test('neighbor outside the wide interval still guards the selected day, ' + label, async t => {
+      const middle = calendarDayBounds({ date: '2026-11-06' });
+      const last = calendarDayBounds({ date: '2026-11-07' });
+      const [prior, current] = before ? [bounds, last] : [last, bounds];
+      const period = before ? { start: middle.start, end: last.end } : { start: bounds.start, end: middle.end };
+      const at = ms => new Date(ms).toISOString();
+      const priorTime = before ? at(Date.parse(prior.end) - 7200000) : at(Date.parse(prior.start) + 7200000);
+      const currentTime = before ? current.start : at(Date.parse(current.end) - 1000);
+      const step = cumulative(snapshot(8, 2, 0), priorStep ? priorTime : currentTime);
+      const call = { ...record('actual', snapshot(8, 2, 0)), timestamp: priorStep ? currentTime : priorTime };
+      const old = priorStep ? step : call, fresh = priorStep ? call : step;
+      const { fetchImpl, reported, requests } = nativeService();
+      const first = checkpointFixture(t, [old]);
+      await refreshNoriUsage({ config: first, bounds: prior, now, fetchImpl });
+      const roots = (layout === 'same' ? [[old, fresh]] : [[old], [fresh]]).map(events => checkpointFixture(t, events));
+      if (trigger) {
+        const edge = Date.parse(before ? middle.end : middle.start);
+        codexJournal(roots[0].codexRoots[0].root, 'extra.jsonl', { thread: 'trigger', events: [
+          cumulative(snapshot(3, 2, 0), at(edge - 1000)),
+          { ...record('trigger', snapshot(3, 2, 0)), timestamp: at(edge + 1000) },
+        ] });
+      }
+      const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, true, period);
+      await assert.rejects(refreshNoriUsage({ config, bounds: current, now, fetchImpl }), /refresh refused|Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    });
+  }
+}
+
+for (const reverse of [true, false]) {
+  test('outside call belongs before reset even when its time is private, reverse=' + reverse, async t => {
+    const middle = calendarDayBounds({ date: '2026-11-06' });
+    const last = calendarDayBounds({ date: '2026-11-07' });
+    const at = ms => new Date(ms).toISOString();
+    const outside = at(Date.parse(bounds.end) - 7200000);
+    const a = checkpointFixture(t, [{ ...record('previous', snapshot(8, 2, 0)), timestamp: outside }]);
+    const b = checkpointFixture(t, [
+      cumulative(snapshot(8, 2, 0), middle.start),
+      cumulative(snapshot(0, 0, 0), at(Date.parse(middle.start) + 1000)),
+      cumulative(snapshot(6, 2, 0), last.start),
+    ]);
+    codexJournal(a.codexRoots[0].root, 'extra.jsonl', { thread: 'extra', events: [
+      cumulative(snapshot(4, 1, 0), at(Date.parse(last.start) - 1000)),
+      { ...record('trigger', snapshot(4, 1, 0)), timestamp: last.start },
+    ] });
+    const config = await readRoots(t, reverse ? [b, a] : [a, b], true, { start: middle.start, end: last.end });
+    for (const entry of config.imports) assert.ok(!readFileSync(entry.path, 'utf8').includes(outside));
+    const { fetchImpl } = nativeService();
+    const result = await refreshNoriUsage({ config, bounds: last, now, fetchImpl });
+    assert.deepEqual(result.rows.map(r => r.in).sort(), [4, 6]);
+  });
+}

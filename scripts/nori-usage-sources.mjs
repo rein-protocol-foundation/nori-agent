@@ -2568,38 +2568,57 @@ function unpackConstraints(value) {
 // A daily selection can be triggered by an unrelated turn in this file.
 // A different file may still need the omitted rows' identities. Keep a
 // separate, rejection-only inventory so no outer counts enter the receipt.
-function retainDistantKeys(outer, receiptDays, bounds, guards) {
+function retainDistantKeys(outer, receiptDays, selected, bounds, guards) {
   const times = new Map();
   // A checkpoint can be billable only in a day selection. Its stable
   // identity still belongs to the enclosing interval's reset sequence.
   for (const view of [outer, ...receiptDays]) for (const row of view.rows) {
     const ms = Date.parse(row.t);
     if (!isUsageKey(row.rid) || !Number.isFinite(ms)) throw Error();
-    if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000) times.set(row.rid, ms);
+    times.set(row.rid, ms);
+  }
+  // Neighbors outside the export have no timestamp or row. Compare
+  // identity inventories instead of treating missing times as absent usage.
+  const retained = new Set();
+  if (selected) {
+    for (const [, kind, id] of selected.turnKeys ?? []) if (kind === 'call' || kind === 'step') retained.add(id);
+    for (const list of [selected.endpoints, selected.contextSteps]) {
+      for (const [step] of list ?? []) retained.add('nori-usage:' + step);
+    }
   }
   unpackConstraints(outer);
   const opaque = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
-  const { turnKeys = [], sequences = [], endpoints = [], contextSteps = [] } = outer;
-  if (![turnKeys, sequences, endpoints, contextSteps].every(Array.isArray) || turnKeys.length > MAX_ROWS ||
-      sequences.length > MAX_ROWS || endpoints.length > MAX_ROWS * 3 || contextSteps.length > MAX_ROWS * 3) throw Error();
-  for (const [turn, key, low, high] of sequences) {
-    if (low === null && high === null) continue;
-    if (!opaque(turn) || !opaque(key) || !Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low >= high) throw Error();
-    guards.sequences.push([turn, key, low, high, null, null]);
+  const { turnKeys = [], sequences = [], endpoints = [], contextSteps = [], callWindows = [] } = outer;
+  if (![turnKeys, sequences, endpoints, contextSteps, callWindows].every(Array.isArray) ||
+      turnKeys.length > MAX_ROWS || callWindows.length > MAX_ROWS || sequences.length > MAX_ROWS ||
+      endpoints.length > MAX_ROWS * 3 || contextSteps.length > MAX_ROWS * 3) throw Error();
+  for (const [turn, key, low, high, earlier, later] of sequences) {
+    if (!opaque(turn) || !opaque(key) || ((low !== null || high !== null) &&
+        (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low >= high))) throw Error();
+    if (earlier !== null) unpackKeys(earlier, 54);
+    if (later !== null) unpackKeys(later, 54);
+    guards.sequences.push([turn, key, low, high, earlier, later]);
+  }
+  for (const [turn, id, packed] of callWindows) {
+    if (!opaque(turn) || !isUsageKey(id) || unpackKeys(packed, 27).length !== 27 * 32) throw Error();
+    guards.callWindows.push([turn, id, packed]);
   }
   function retain(turn, kind, id) {
-    if (!times.has(id)) return;
-    if (!opaque(turn)) throw Error();
+    const ms = times.get(id);
+    if (ms == null) {
+      if (!selected || retained.has(id)) return;
+    } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) return;
+    if (!opaque(turn) || !isUsageKey(id)) throw Error();
     guards.keys.push([turn, kind, id]);
-    guards.selectedTimes.set(id, times.get(id));
+    if (ms != null) guards.selectedTimes.set(id, ms);
   }
-  for (const list of [endpoints, contextSteps]) for (const [step, turn] of list) {
+  for (const list of [endpoints, contextSteps]) for (const [step, turn, , input, output] of list) {
     if (!opaque(step) || !opaque(turn)) throw Error();
     guards.endpoints.push([step, turn]);
-    retain(turn, 'step', 'nori-usage:' + step);
+    if (input || output) retain(turn, 'step', 'nori-usage:' + step);
   }
   for (const [turn, kind, id] of turnKeys) {
-    if (kind === 'call') retain(turn, kind, id);
+    if (kind === 'call' || kind === 'step') retain(turn, kind, id);
   }
 }
 
@@ -2613,7 +2632,7 @@ function checkDistantKeys(ranges, turnKeys, identities, reject) {
   const sequences = [...guards.sequences, ...ranges.sequences];
   const endpoints = [...guards.endpoints, ...ranges.endpoints.map(([step, turn]) => [step, turn])];
   assignSequences({ sequences, endpoints, selectedTimes: guards.selectedTimes,
-    contextSteps: [], checkpoints: [], callWindows: [], recoveryWindows: [] },
+    contextSteps: [], checkpoints: [], callWindows: guards.callWindows, recoveryWindows: [] },
     [...guards.keys, ...selected], identities);
   const opposite = new Set(guards.keys.map(([turn, kind]) => turn + (kind === 'call' ? 'step' : 'call')));
   for (const [turn, kind, id] of selected) if (opposite.has(turn + kind)) reject(id);
@@ -2628,6 +2647,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const exported = Date.parse(value.exportedAt);
     let interval = validateBounds(value.interval);
     if (value.schemaVersion !== 1 || value.sourceId !== source.id || !Number.isFinite(exported) || exported > now + 60_000 || now - exported > source.maxAgeHours * 3_600_000 || interval.start > bounds.start || interval.end < bounds.end || !Array.isArray(value.rows) || value.rows.length > MAX_ROWS) throw new Error('Stale or incomplete source export');
+    let enclosing;
     if (value.receiptDays !== undefined || value.receiptDigest !== undefined) {
       const { receiptDays, receiptDigest, ...outer } = value;
       if (!Array.isArray(receiptDays) || receiptDays.length > MAX_RECEIPT_DAYS ||
@@ -2644,12 +2664,16 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         if (span.start === bounds.start && span.end === bounds.end) value = day;
       }
       if (interval.start !== bounds.start || interval.end !== bounds.end) {
-        retainDistantKeys(outer, receiptDays, bounds, ranges.guards);
+        enclosing = { outer, receiptDays };
       }
       interval = validateBounds(value.interval);
     }
     if (!value.coverage?.complete) issue(entry, 'Exporter reported incomplete coverage');
     unpackConstraints(value);
+    if (enclosing) {
+      const { outer, receiptDays } = enclosing;
+      retainDistantKeys(outer, receiptDays, value.receiptDays ? null : value, bounds, ranges.guards);
+    }
     // Optional version-one metadata. Old exports have no aliases. Neither
     // the ledger nor an individual exported row receives extra fields.
     const turns = value.turnKeys === undefined ? [] : value.turnKeys;
@@ -3219,7 +3243,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
-    guards: { sequences: [], endpoints: [], keys: [], selectedTimes: new Map() },
+    guards: { sequences: [], endpoints: [], keys: [], callWindows: [], selectedTimes: new Map() },
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], selectedTimes: new Map(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));

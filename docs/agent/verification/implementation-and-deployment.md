@@ -26,7 +26,11 @@ wider suite passed 3,176 with no failures. A fourth review reproduced
 a second charge for a checkpoint visible only in a daily selection.
 Eight of the initial 24 cases failed. The reader now checks identities
 from every selection against the enclosing reset intervals. All 48 cases
-with explicit zero and nonzero calls passed. The wider suite passed 3,224. Two opt-in native
+with explicit zero and nonzero calls passed. The wider suite passed 3,224.
+A fifth review found that neighbors outside the enclosing interval had
+only opaque metadata. Ten of 24 new checks failed before retaining those
+keys. All 24 and two private-time reset controls now pass. The wider suite
+passed 3,250 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
