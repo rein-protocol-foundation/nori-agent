@@ -290,7 +290,13 @@ when the snapshot and call were in different files. The reader now keeps
 the thread's fallback group across files and checks the response against
 its own turn's model. All 42 additions passed through direct and protected
 reads.
-The wider suite passed 2,973 tests. Two opt-in integrations and a Linux UID test
+Review 43 found that malformed response IDs could bypass neighboring
+checkpoint checks and delayed snapshots could be charged again on
+upgrade. Of the first 38 cases, 20 failed before correction. The reader
+keeps an opaque marker for the conflict and checks historical context
+keys even for copies of the same step. All 44 additions passed, including
+six cases combining snapshots with per-call records.
+The wider suite passed 3,017 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

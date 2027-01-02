@@ -212,7 +212,10 @@ identities retain the original turn. Without a verified boundary, a late
 response must still be checked against the earlier checkpoint.
 
 The optional `priorGroups` field groups legacy IDs by neighboring step.
-Readers also accept groups keyed by neighboring turn.
+Readers also accept groups keyed by neighboring turn. For a delayed
+snapshot, check both the declared turn and the active context used by
+older collectors. Copies may have different active contexts, but still
+represent one physical step.
 Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
 row instead of repeating the target in each pair. Each group uses canonical
 base64 for the concatenated full 32-byte IDs. Readers also accept the original
@@ -268,7 +271,9 @@ opaque reference. If the thread has snapshots without a turn, the reader
 keeps those snapshots and the corresponding calls together across files
 and receipt boundaries. An explicit response model takes precedence.
 Otherwise a delayed response uses the context of its own turn, even if
-another turn has started.
+another turn has started. A malformed neighboring response ID leaves
+only an opaque conflict marker for related checkpoint validation. It
+cannot supply counts or match a response.
 Each `turnLimits` and `adjacent` tuple may end with a response-specific
 model hash. Conflicting known models block refresh. An absent model or an
 older tuple without that hash can reveal a contradiction but cannot supply

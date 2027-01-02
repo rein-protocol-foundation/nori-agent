@@ -526,6 +526,16 @@ function journalDeltas(journals) {
 // current count (missing baseline or reset), or zero. Check only possible
 // IDs. Never price from these variants or infer a missing field from them.
 function checkpointAliases(item, ranges, target) {
+  const ids = turnAliases(item, ranges, target);
+  // The original collector keyed a delayed snapshot by the active context.
+  // Check that old ledger key too, without changing the snapshot's owner.
+  if (item.contextTurn !== item.turn) {
+    ids.push(...turnAliases({ ...item, turn: item.contextTurn }, ranges, target));
+  }
+  return ids;
+}
+
+function turnAliases(item, ranges, target) {
   let variants = [{}];
   for (const key of codexKeys) {
     const end = item.total[key] ?? 0, start = item.previous?.[key] ?? 0;
@@ -999,7 +1009,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const raw = p.info.total_token_usage;
             const evidence = typeof raw === 'object' && !Array.isArray(raw)
               ? counterEvidence(nativeCounters(raw, true)) : { conflict: true };
-            legacy.push({ t: event.timestamp, turn: owner, model: captured, evidence });
+            legacy.push({ t: event.timestamp, turn: owner, contextTurn: turn, model: captured, evidence });
           }
         }
         if (!meta || !idPattern.test(source.id) || !allowed.has(meta.originator) ||
@@ -1113,9 +1123,14 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             let rid;
             if (item.p) {
               const id = item.p.response_id;
-              if (id != null && !validIdentity(id)) continue;
-              rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
-                : responseIdentity(map[item.provider] ?? item.provider, id);
+              // Preserve the conflict for related checkpoints. A malformed
+              // ID never identifies a response or supplies counters.
+              if (id != null && !validIdentity(id)) {
+                rid = hash(JSON.stringify(['invalid-codex-call', referenceKey(item), item.t]));
+              } else {
+                rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
+                  : responseIdentity(map[item.provider] ?? item.provider, id);
+              }
               item.outsideRid = 'nori-usage:' + rid;
               if (ms < bounds.start) {
                 rememberTurn(turnKeys, item, item.outsideRid, 'earlier');
@@ -1167,10 +1182,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // matching call can reuse that key. Multiple candidates must stop
         // refresh if the old step exists, without a quadratic cross product.
         const candidates = [...ids].slice(0, 2);
-        const seen = new Set();
+        const seen = new Set(), contexts = new Set();
         for (const item of group.checkpoints) {
-          if (!candidates.length || !item.usage || seen.has(item.checkpoint) ||
-              !Object.values(item.usage).some(Boolean)) continue;
+          if (!candidates.length || !item.usage || !Object.values(item.usage).some(Boolean)) continue;
+          const context = JSON.stringify([item.checkpoint, item.contextTurn]);
+          if (contexts.has(context)) continue;
+          contexts.add(context);
           seen.add(item.checkpoint);
           const aliases = checkpointAliases(item, ranges, candidates[0]);
           aliases.push('nori-usage:' + hash(checkpointIdentity(item)));

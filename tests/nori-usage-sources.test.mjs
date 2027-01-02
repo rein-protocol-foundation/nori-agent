@@ -3303,3 +3303,49 @@ for (const isolated of [false, true]) {
     await checkNative(config, [8, 0, 0, 2, 0]);
   });
 }
+
+for (const isolated of [false, true]) {
+  for (const split of [false, true]) for (const before of [false, true]) {
+    const label = ', isolated=' + isolated + ', split=' + split + ', before=' + before;
+    for (const [id, usage, valid] of [
+      ['bad id', { total_tokens: 11 }, false],
+      [{}, { output_tokens: 2, reasoning_output_tokens: 3 }, false],
+      ['valid', { total_tokens: 9 }, true],
+      [undefined, { total_tokens: 9 }, true],
+    ]) {
+      test('neighboring response identity ' + JSON.stringify(id) + label, async t => {
+        const timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+        const call = { ...record(id, usage), timestamp }, step = cumulative(snapshot(8, 2, 0));
+        const sources = split ? [checkpointFixture(t, [call]), checkpointFixture(t, [step])]
+          : [checkpointFixture(t, before ? [call, step] : [step, call])];
+        const config = await readRoots(t, sources, isolated);
+        await checkNative(config, valid ? [8, 0, 0, 2, 0] : undefined);
+      });
+    }
+  }
+  for (const mixed of [false, true]) for (const active of ['turn-1', 'turn-2', undefined]) {
+    test('delayed checkpoint checks pre-upgrade context ID, active=' + active + ', isolated=' + isolated + ', mixed=' + mixed, async t => {
+      const root = fixture(t), step = cumulative(snapshot(8, 2, 0));
+      const context = turn_id => ({ type: 'turn_context', timestamp: time, payload: { turn_id, model: 'gpt-5.4-mini' } });
+      step.payload.turn_id = 'turn-1';
+      step.payload.model = 'gpt-5.4-mini';
+      const events = active ? [context('turn-1'), context(active), step] : [context(undefined), step];
+      if (mixed) {
+        // A copy under the declared turn should not hide the historical
+        // context used by another file containing this same transition.
+        codexJournal(root, 'a.jsonl', { events: [record('actual', snapshot(8, 2, 0)), step] });
+      }
+      codexJournal(root, 'late.jsonl', { withContext: false, events });
+      const config = await journalReader(t, { codexRoots: [{ id: 'acp', root }] }, isolated)();
+      const { reported, fetchImpl } = nativeService();
+      const old = { input_tokens: 8, output_tokens: 2, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
+      const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', active, time, old])).digest('hex');
+      reported.set(rid, { rid, t: time, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+        in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+      assert.equal(result.refresh.accepted, 0);
+      assert.equal(result.refresh.skipped, 1);
+      assert.equal(reported.size, 1);
+    });
+  }
+}
