@@ -304,7 +304,12 @@ both ledger formats and source orders. Retaining keys initially increased
 the 1,900-step restored export to 11,565,343 bytes. Sharing time blocks
 within a thread and matching by turn kept it under 7.1 MB with the
 8,000,000-byte transport limit unchanged.
-The wider suite passed 3,041 tests. Two opt-in integrations and a Linux UID test
+Review 45 found that a cache split with no model could satisfy the
+initial comparison but disappear from the priced row. All 12 new groups
+failed before correction. The final row now has to satisfy the neighboring
+prompt, total and cache lower bounds for OpenClaw net input. All 12 passed,
+including explicit zero, partial model evidence and trusted split controls.
+The wider suite passed 3,053 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

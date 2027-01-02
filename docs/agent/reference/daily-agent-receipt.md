@@ -284,7 +284,9 @@ model hash. Conflicting known models block refresh. An absent model or an
 older tuple without that hash can reveal a contradiction but cannot supply
 a priced split. Only copies with matching model evidence can supply explicit
 cache or reasoning subsets. The selected call still needs its own primary
-counts. A conflicting copy
+counts. Check the final priced prompt and total against the neighboring
+counts again. For OpenClaw, an unverified cache split cannot supply the
+difference between net input and the reported inclusive prompt. A conflicting copy
 excludes the response and stops refresh. A copy of that response cannot
 consume the same cumulative allowance twice.
 For an incomplete neighboring call, a reported total less the known side

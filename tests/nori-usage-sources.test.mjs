@@ -3384,3 +3384,36 @@ for (const mode of ['direct', 'protected', 'wide']) for (const reverse of [false
     });
   }
 }
+
+for (const isolated of [false, true]) for (const before of [false, true]) {
+  for (const [name, split, fields] of [
+    ['read', { cached_input_tokens: 3 }, [5, 3, 0, 2, 0]],
+    ['write', { cache_write_input_tokens: 3 }, [5, 0, 3, 2, 0]],
+    ['both', { cached_input_tokens: 2, cache_write_input_tokens: 1 }, [5, 2, 1, 2, 0]],
+  ]) {
+    test('final OpenClaw prompt must match adjacent evidence, ' + name + ', isolated=' + isolated + ', before=' + before, async t => {
+      const profile = nativeFixture(t, false, [{ input: 5, output: 2 }]);
+      const neighbor = (usage, model) => {
+        const source = adjacentJournal(t, usage, { before, turn: false, model });
+        source.codexRoots[0].providerAliases = { 'pilot-openai': 'openai' };
+        return source;
+      };
+      const check = async (roots, expected, current = profile) =>
+        checkNative({ ...current, ...await readRoots(t, roots, isolated) }, expected);
+      await check([neighbor({ cached_input_tokens: 0, cache_write_input_tokens: 0, total_tokens: 7 })], [5, 0, 0, 2, 0]);
+      if (name === 'both') {
+        const read = neighbor({ cached_input_tokens: 2 }, 'gpt-6.2-sol');
+        const unknownWrite = neighbor({ cache_write_input_tokens: 1, total_tokens: 10 });
+        await check([read, unknownWrite]);
+        await check([unknownWrite, read]);
+      }
+      for (const counts of [{}, { total_tokens: 10 }, { input_tokens: 8 }, { ...snapshot(8, 2), total_tokens: 10 }]) {
+        const unknown = neighbor({ ...counts, ...split });
+        await check([unknown]);
+        await check([neighbor({ ...counts, ...split }, 'gpt-6.2-sol')], fields);
+        await check([unknown, neighbor(split, 'gpt-6.2-sol')], fields);
+        await check([unknown], fields, nativeFixture(t, false, [{ input: 5, output: 2, cacheRead: fields[1], cacheWrite: fields[2] }]));
+      }
+    });
+  }
+}

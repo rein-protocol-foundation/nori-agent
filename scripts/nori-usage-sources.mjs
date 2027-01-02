@@ -82,7 +82,7 @@ function nativeCounters(raw, codex = false) {
 
 // OpenClaw input excludes cache reads and writes. Codex input includes both.
 // Totals and reasoning constrain the split, but cannot supply a missing side.
-function resolveNative(evidence, row) {
+function resolveNative(evidence, row, adjacent) {
   const { uncached, input, output, total, cached = 0, writes = 0, writes1h = 0, reasoning = 0 } = evidence;
   if (evidence.conflict || writes1h > writes || (output != null && reasoning > output)) return 'conflict';
   const cache = cached + writes;
@@ -91,6 +91,12 @@ function resolveNative(evidence, row) {
   if (prompt == null || output == null) return 'missing';
   const sum = prompt + output;
   if (!Number.isSafeInteger(sum) || (total != null && total !== sum)) return 'conflict';
+  // Unverified model splits cannot change the price. Check the actual
+  // prompt after removing those splits, including the minimum implied by
+  // OpenClaw's net input and any independently observed cache counts.
+  if (adjacent && ((adjacent.total != null && adjacent.total !== sum) ||
+      (adjacent.input != null && adjacent.input !== prompt) ||
+      (uncached != null && (adjacent.cached > cached || adjacent.writes > writes)))) return 'conflict';
   Object.assign(row, { in: prompt - cache, out: output, cache_read: cached, cache_write: writes,
     cache_write_1h: writes1h, reasoning });
 }
@@ -2156,9 +2162,10 @@ function reconcileAdjacent(ranges, owners, identities, reject) {
       // The same native response can straddle the reporting boundary even
       // without checkpoints. Check every known counter, but never let
       // neighboring evidence supply a missing primary count.
+      identity.adjacent ??= {};
       const combined = { ...current };
       const known = tagged.get(id), expected = modelTag(id, identity.row.model);
-      if (evidence.conflict || (known && expected && known.tag !== expected) ||
+      if (evidence.conflict || !mergeEvidence(identity.adjacent, evidence) || (known && expected && known.tag !== expected) ||
           !mergeEvidence(combined, evidence) || resolveNative(combined, {}) === 'conflict') {
         reject(id);
       } else if (known && known.tag === expected) {
@@ -3177,7 +3184,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   // native price lookup, export or refresh can see a partial or disputed row.
   for (const identity of identities.values()) {
     if (!identity.evidence) continue;
-    const failure = resolveNative(identity.evidence, identity.row);
+    const failure = resolveNative(identity.evidence, identity.row, identity.adjacent);
     if (!failure) continue;
     const { entry } = identity;
     entry.records--;
