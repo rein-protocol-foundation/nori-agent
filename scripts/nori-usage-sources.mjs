@@ -1100,7 +1100,7 @@ function codexSequences(thread, bounds, ranges, wide) {
   return items.filter(item => !item.origin);
 }
 
-async function collectCodex(source, config, bounds, accept, { comparisons, priorKeys, turnKeys, ranges, projection }) {
+async function collectCodex(source, config, bounds, accept, { comparisons, priorKeys, turnKeys, ranges, projection, pendingMixed }) {
   const entry = sourceEntry(source, 'codex-owned');
   // These two private homes are isolated by Unix account. Shared homes must
   // explicitly opt in and can restrict ownership to a canonical project tree.
@@ -1318,14 +1318,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         (item.p ? group.calls : group.checkpoints).push(item);
         turns.set(key, group);
       }
-      function rememberNeighborStep(item) {
-        const target = 'nori-usage:' + hash(checkpointIdentity(item));
-        rememberTurn(turnKeys, item, target);
-        const aliases = checkpointAliases(item, ranges, target);
-        const origin = originKey(item, target.slice('nori-usage:'.length));
-        if (origin && 'nori-usage:' + origin !== target) aliases.push('nori-usage:' + origin);
-        if (aliases.length) ranges.priorGroups.push([target, packKeys(aliases)]);
-      }
       const observations = [];
       for (const group of turns.values()) {
         const { calls, checkpoints, recoveryAt, resumed } = group;
@@ -1424,6 +1416,21 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
         } catch { entry.invalid++; issue(entry, 'Invalid owned Codex usage metadata'); }
       }
+      // Mixed journals must see the same reset evidence as cumulative
+      // rows before either path filters an apparent suffix.
+      if ([...turns.values()].some(group => group.calls.length && group.checkpoints.length)) {
+        pendingMixed.push({ entry, turns, reconcileThread });
+      } else reconcileThread(turns);
+    }
+    function rememberNeighborStep(item) {
+      const target = 'nori-usage:' + hash(checkpointIdentity(item));
+      rememberTurn(turnKeys, item, target);
+      const aliases = checkpointAliases(item, ranges, target);
+      const origin = originKey(item, target.slice('nori-usage:'.length));
+      if (origin && 'nori-usage:' + origin !== target) aliases.push('nori-usage:' + origin);
+      if (aliases.length) ranges.priorGroups.push([target, packKeys(aliases)]);
+    }
+    function reconcileThread(turns) {
       const mixed = new Map();
       for (const [turn, group] of turns) {
         // Check a previously charged suffix against the selected calls
@@ -1541,14 +1548,23 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 // A journal can resume at an earlier journal's reset step. Resolve the
 // physical chain before an apparent suffix removes its initial endpoint.
 // Keep derived relationships local so each import checks all files anew.
-function resetRelations(ranges) {
+function separateResetCopies(ranges) {
   const pairs = ranges.resetPairs, related = new Set(pairs.keys());
-  if (pairs.size < 2) return related;
-  const origins = ledgerResetOrigins(ranges), initial = new Map();
-  for (const [first] of pairs.values()) initial.set(ledgerLink(first), first);
-  for (const [, step] of pairs.values()) {
-    const first = initial.get(origins.get(ledgerLink(step)));
-    if (first) related.add(first + step);
+  if (!pairs.size) return related;
+  if (pairs.size > 1) {
+    const origins = ledgerResetOrigins(ranges), initial = new Map();
+    for (const [first] of pairs.values()) initial.set(ledgerLink(first), first);
+    for (const [, step] of pairs.values()) {
+      const first = initial.get(origins.get(ledgerLink(step)));
+      if (first) related.add(first + step);
+    }
+  }
+  // A later file may have mistaken the pre-reset observation for a
+  // copy of its last increment. Remove only that alias, never the row.
+  const { roots } = endpointSequences(ranges);
+  for (const [step, , prior] of [...ranges.endpoints, ...ranges.contextSteps]) {
+    const origin = ranges.origins.get(step), root = roots.get(prior);
+    if (origin && ranges.origins.get(origin) !== origin && root && related.has(origin + root)) ranges.origins.delete(step);
   }
   return related;
 }
@@ -1556,26 +1572,15 @@ function resetRelations(ranges) {
 // A suffix copy has no independent usage at its first endpoint. Keep
 // the longer transition and reconcile the copy's optional *end* counters
 // against it. Never add the copy's full totals to the delta or its limits.
-function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict, related) {
+function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
   const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
   const byId = new Map(endpoints.map(tuple => [tuple[0], tuple]));
   const replacements = new Map(), billing = new Map();
   const beforeReset = new Set([...ranges.resetPairs.values()].map(([first]) => first));
-  let roots;
   for (const [step, origin] of ranges.origins) {
     if (step === origin || ranges.origins.get(origin) === origin) continue;
     const full = byId.get(step), tail = byId.get(origin);
     if (!full || (tail && tail[1] !== full[1])) continue;
-    if (beforeReset.has(origin)) {
-      // A second root can continue from a copied reset without seeing
-      // the earlier observation that happens to share the suffix ID.
-      roots ??= endpointSequences(ranges).roots;
-      const root = roots.get(full[2]);
-      if (root && related.has(origin + root)) {
-        ranges.origins.delete(step);
-        continue;
-      }
-    }
     const id = 'nori-usage:' + step, alias = 'nori-usage:' + origin;
     const current = identities.get(id), copy = identities.get(alias);
     if (full[3] || full[4]) billing.set(id, alias);
@@ -4237,9 +4242,15 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
     interval, ledgerGuards: [], ledgerResets: [], ledgerLinks: [], totals: new Map(), endpointTimes: new Map(), resetTimes: new Map(), resetPairs: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
-  const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
+  const pendingMixed = [];
+  const metadata = { comparisons, priorKeys, turnKeys, ranges, projection, pendingMixed };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
+  const related = separateResetCopies(ranges);
+  for (const { entry, turns, reconcileThread } of pendingMixed) {
+    try { reconcileThread(turns); } catch { issue(entry, 'Owned Codex root unavailable'); }
+  }
+  pendingMixed.length = 0;
   // A day may resolve a cross-date ownership conflict differently, but
   // it must never rescue a failed scan or a missing primary counter.
   if (projection?.stepTimes) {
@@ -4261,8 +4272,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
     if (identities.has(rid)) rememberCheckpoint(priorKeys, legacy, rid);
   }
   alignWindowKeys(ranges, turnKeys);
-  const related = resetRelations(ranges);
-  const billing = joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict, related);
+  const billing = joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict);
   if (projection?.stepTimes && !projection.blocked) {
     projection.days = receiptSelections(projection, ranges.endpoints, turnKeys, identities);
   }

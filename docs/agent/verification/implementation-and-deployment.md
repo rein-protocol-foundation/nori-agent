@@ -195,6 +195,16 @@ file orders, older ledger keys, a previously charged suffix, gaps and
 branches. Ambiguous paths refused refresh before POST. All 66 dispatch
 controls passed. The wider suite passed 9,038 with the same three skips.
 
+Independent review blocked `0b4185e0`. Mixed journals filtered the first
+increment before checking reset evidence. All 32 equal-clock cases failed
+while the 64 one-millisecond controls passed. Defer mixed reconciliation
+until every source has supplied its reset evidence. All 96 controls now
+retain 48 or 60 tokens, skip retries and block an isolated tail after
+rotation. Another 32 reject missing or excessive counts and conflicting
+models or reasoning before POST. A separate in-memory run also passed
+96 controls with any optional tail in another root. All 66 dispatch
+checks passed. The wider suite passed 9,166 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

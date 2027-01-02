@@ -5481,6 +5481,54 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const skew of [0, 1, -1]) for (const twice of [false, true]) {
+    for (const reverse of [false, true]) for (const copy of [false, true]) {
+      test('mixed journals preserve the first charge across a shared reset, ' + [mode, skew, twice, reverse, copy], async t => {
+        const total = snapshot(22, 2, 0), shared = snapshot(11, 1, 0), small = snapshot(4, 1, 0);
+        const end = new Date(Date.parse(time) + skew).toISOString();
+        const last = cumulative(total, end);
+        const a = [record('first', total), cumulative(total), record('second', shared), cumulative(shared)];
+        const b = [cumulative(shared), ...(twice ? [record('third', small), cumulative(small)] : []),
+          { ...record('last', twice ? snapshot(18, 1, 0) : shared), timestamp: end }, last];
+        const root = checkpointFixture(t, reverse ? b : a);
+        codexJournal(root.codexRoots[0].root, 'second.jsonl', { events: reverse ? a : b });
+        if (copy) codexJournal(root.codexRoots[0].root, 'tail.jsonl', { events: [last] });
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+        const count = twice ? 4 : 3;
+        assert.equal((await refresh()).refresh.accepted, count);
+        assert.equal((await refresh()).refresh.skipped, count);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), twice ? 60 : 48);
+        service.requests.length = 0;
+        const rotated = await read(t, [checkpointFixture(t, [last])]);
+        await assert.rejects(refreshNoriUsage({ config: rotated, bounds, now, fetchImpl: service.fetchImpl }),
+          /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh()).refresh.skipped, count);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) for (const change of ['missing', 'extra', 'model', 'reasoning']) {
+    test('mixed journals still reject disputed usage across a shared reset, ' + [mode, reverse, change], async t => {
+      const total = snapshot(22, 2, 0), shared = snapshot(11, 1, 0);
+      const last = structuredClone(shared);
+      if (change === 'missing') delete last.output_tokens;
+      if (change === 'extra') last.input_tokens++;
+      const a = [record('first', total), cumulative(total), record('second', shared), cumulative(shared)];
+      const b = [cumulative(shared), record('last', last), cumulative(total)];
+      const root = checkpointFixture(t, reverse ? b : a);
+      codexJournal(root.codexRoots[0].root, 'second.jsonl', { events: reverse ? a : b });
+      codexJournal(root.codexRoots[0].root, 'tail.jsonl', {
+        events: [cumulative(snapshot(22, 2, change === 'reasoning' ? 1 : 0))],
+        model: change === 'model' ? 'another-model' : 'gpt-5.4-mini',
+      });
+      const service = nativeService(), config = await read(t, [root]);
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    });
+  }
+
   for (const skew of [0, 1, -1]) for (const zero of [false, true]) {
     for (const layout of ['single', 'local', 'split', 'reverse']) for (const copy of [false, true]) {
       test('an initial total survives two linked resets at the same clock, ' + [mode, skew, zero, layout, copy], async t => {

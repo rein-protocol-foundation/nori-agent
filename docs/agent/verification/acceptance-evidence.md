@@ -22,6 +22,8 @@ If the second file instead resets to zero before returning to (22,2),
 both orders retain three charges totaling 60 tokens.
 For two files sharing (11,1) in (22,2) → (11,1) → (4,1) → (22,2),
 all four charges survive even at one timestamp. A retry skips all four.
+With per-call records in the same directory, one reset retains 48 tokens
+and two retain 60. A rotated tail alone cannot add another charge.
 [Verification and remaining work](implementation-and-deployment.md).
 
 同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。
@@ -34,6 +36,7 @@ all four charges survive even at one timestamp. A retry skips all four.
 如果第二份先归零再回到 (22,2)，正反序均保留三笔共 60 个 token。
 两份文件在 (22,2) → (11,1) → (4,1) → (22,2) 中共享 (11,1) 时，即便时间相同，
 也保留四笔共 60 个 token，重试跳过全部四笔。
+同目录有逐调用记录时，一次重置保留 48 个 token，两次保留 60 个。轮换后仅剩末条也不能再次入账。
 工单保持开放。[验证与待办](implementation-and-deployment-zh.md)。
 
 ## Narrowing a protected ACP export

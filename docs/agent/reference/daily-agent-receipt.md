@@ -189,8 +189,9 @@ independent. Optional `resetPairs` link the initial physical step to the
 first advancing step after a reset observed in the same journal. A copy
 can continue from that exact step. Before removing a suspected copy or
 comparing equal totals, follow the verified chain across consecutive
-resets, even when the clocks coincide. Rebuild cross-file relationships
-on each import from the original evidence. A matching amount or turn
+resets, even when the clocks coincide. Apply this check before comparing
+per-call totals with the increments in a mixed journal. Rebuild cross-file
+relationships on each import from the original evidence. A matching amount or turn
 alone cannot establish a reset. The optional `repeats` list
 pairs a repeated step with packed older five-counter keys. Resolve these
 only after all roots have supplied their reset evidence.
@@ -259,6 +260,7 @@ that recognizes tagged IDs when rolling back after the first such write.
 导出起点代替。
 `resetPairs` 可记录同一日志的首个增量和确认重置后的首个非零增量的标识。
 其他副本从同一步骤续写时，先沿实际前后关系核对连续重置，再去重并比较终值。
+混合日志也要先完成这一步，再核对逐调用合计与累计增量。
 每次导入都从原始证据重新核对跨文件关系。即使时间和累计量相同，也保留重置前的
 独立用量。仅计数或轮次相同不能证明重置。
 `repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
