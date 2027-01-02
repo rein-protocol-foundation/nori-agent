@@ -1192,21 +1192,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // With no selected checkpoint, a neighboring call can account
         // for its own steps. Do not bind them to a separate current call.
         const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
-        // A baseline can affect the whole turn without producing a
-        // billable endpoint. Another file may hold the actual increment
-        // on any receipt day that can see this response.
-        if (projection?.baselineDates && group.checkpoints.some(step =>
-          step.usage && !Object.values(step.usage).some(Boolean))) {
-          for (const call of group.calls) if (call.rid) {
-            const ms = Date.parse(call.t);
-            const first = receiptDate.format(Math.max(bounds.start, ms - 25 * 3600000));
-            const last = receiptDate.format(Math.min(bounds.end - 1, ms + 25 * 3600000));
-            // Iterate calendar labels, independent of the LA day's length.
-            for (let d = Date.parse(first); d <= Date.parse(last); d += 86400000) {
-              projection.baselineDates.add(new Date(d).toISOString().slice(0, 10));
-            }
-          }
-        }
+        // Keep mixed calls even when a zero baseline produced no endpoint.
+        if (projection?.mixedCalls) for (const id of ids) projection.mixedCalls.add(id);
         // An adjacent copy of a selected response is checked by RID
         // below. It cannot consume the turn's capacity a second time.
         group.calls = group.calls.filter(item => !ids.has(item.outsideRid));
@@ -3557,7 +3544,7 @@ function receiptWindow(date) {
 // Both inventories have passed assignSequences. This matters when only
 // one root saw the reset. Keep displaced steps via endpoints, and carry
 // stable row IDs because a narrower window can omit the reset itself.
-function receiptSelections({ stepTimes, baselineDates }, endpoints, turnKeys, identities) {
+function receiptSelections({ stepTimes, mixedCalls, interval }, endpoints, turnKeys, identities) {
   const turns = new Map(), days = new Map();
   function selection(date) {
     if (!days.has(date)) {
@@ -3566,7 +3553,15 @@ function receiptSelections({ stepTimes, baselineDates }, endpoints, turnKeys, id
     }
     return days.get(date);
   }
-  for (const date of baselineDates) selection(date);
+  // Other files can supply increments on any day that sees the call.
+  // Iterate LA calendar labels so the window also spans short/long days.
+  function selectVisibleDays(ms) {
+    const first = receiptDate.format(Math.max(interval.start, ms - 25 * 3600000));
+    const last = receiptDate.format(Math.min(interval.end - 1, ms + 25 * 3600000));
+    for (let d = Date.parse(first); d <= Date.parse(last); d += 86400000) {
+      selection(new Date(d).toISOString().slice(0, 10));
+    }
+  }
   function observe(turn, kind, rid, ms) {
     if (!Number.isFinite(ms)) return;
     const span = turns.get(turn) ?? { dates: new Map(), first: ms, last: ms };
@@ -3580,7 +3575,10 @@ function receiptSelections({ stepTimes, baselineDates }, endpoints, turnKeys, id
   }
   for (const [step, turn] of endpoints) observe(turn, 'step', 'nori-usage:' + step, stepTimes.get(step));
   for (const [turn, kind, rid] of turnKeys) {
-    if (kind === 'call' && identities.has(rid)) observe(turn, kind, rid, Date.parse(identities.get(rid).row.t));
+    if (kind !== 'call' || !identities.has(rid)) continue;
+    const ms = Date.parse(identities.get(rid).row.t);
+    if (mixedCalls.has(rid) || turns.get(turn)?.step) selectVisibleDays(ms);
+    observe(turn, kind, rid, ms);
   }
   for (const span of turns.values()) {
     if (!span.call || !span.step || span.dates.size < 2) continue;
@@ -3599,7 +3597,7 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   const interval = validateBounds(bounds);
   const wide = config.codexRoots?.length && !config.profiles?.length && !config.imports?.length && !config.cmoUsage &&
     receiptDate.format(interval.start) !== receiptDate.format(interval.end - 1);
-  const projection = wide ? { scans: new Map(), stepTimes: new Map(), baselineDates: new Set() } : null;
+  const projection = wide ? { scans: new Map(), stepTimes: new Map(), mixedCalls: new Set(), interval } : null;
   async function select(bounds, context) {
     const exportMetadata = {};
     const result = await collectSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false }, context);

@@ -56,7 +56,14 @@ exclude a valid increment from another file. On `b6ebdbe3`, 28 of 150
 new comparisons failed. All passed after including the receipt dates
 that can see the call, including the last millisecond on either side of
 the window. The zero baseline has no billable row. The wider suite
-passed 3,596 with no failures. Two opt-in native
+passed 3,596 with no failures.
+The eleventh review reproduced the same rejection with a nonzero
+checkpoint beside the call. On `c38e943c`, 24 of 128 comparisons failed.
+All 128 passed after selecting the affected dates for mixed turns across
+roots. Four earlier tests expected a refusal even after a reset. Direct
+and single-day reads confirmed independent IDs on either side, now
+checked against the wide result. Without the reset, the duplicate remains
+blocked. The wider suite passed 3,724 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

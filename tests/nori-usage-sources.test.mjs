@@ -3737,14 +3737,23 @@ for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
       const { fetchImpl, reported } = nativeService();
       for (const day of stepFirst ? [bounds, last] : [last, bounds]) {
         const options = { config, bounds: day, now, fetchImpl };
-        if (day === last && ((zero && !extra) || reset !== 'between')) {
+        // An intervening reset separates two charges regardless of
+        // whether an independent turn triggered a selection in this file.
+        if (day === last && reset !== 'between') {
           await assert.rejects(refreshNoriUsage(options), /refresh refused/);
         } else {
           const result = await refreshNoriUsage(options);
-          assert.equal(result.rows.filter(row => row.in === 8 && row.out === 2).length, 1);
+          const target = result.rows.filter(row => row.in === 8 && row.out === 2);
+          assert.equal(target.length, 1);
+          if (reset === 'between' && zero && !extra) for (const isolated of [false, true]) {
+            const reference = await readRoots(t, reverse ? [b, a] : [a, b], isolated, day);
+            const direct = await collectNoriUsageSources({ config: reference, bounds: day, now, readNativePrices: false });
+            assert.equal(direct.coverage.complete, true);
+            assert.deepEqual(direct.rows.map(r => r.rid), target.map(r => r.rid));
+          }
         }
       }
-      assert.equal([...reported.values()].filter(row => row.in === 8).length, (!zero || extra) && reset === 'between' ? 2 : 1);
+      assert.equal([...reported.values()].filter(row => row.in === 8).length, reset === 'between' ? 2 : 1);
     });
   }
 }
@@ -3968,4 +3977,29 @@ for (const before of [false, true]) for (const input of [7, 8, 9]) {
       await checkNative(config, input <= 8 ? [8, 0, 0, 2, 0] : undefined);
     }
   });
+}
+
+for (const reverse of [false, true]) for (const before of [false, true]) {
+  for (const split of [false, true])
+  for (const input of [7, 8, 9, 10]) for (const mode of ['direct', 'daily', 'combined', 'wide']) {
+    const label = mode + ', split=' + split + ', reverse=' + reverse + ', before=' + before + ', input=' + input;
+    test('a nonzero checkpoint beside the call cannot mask a separate daily increment, ' + label, async t => {
+      const edge = Date.parse(before ? bounds.start : bounds.end);
+      const at = hours => new Date(edge + (before ? -1 : 1) * hours * 3600000).toISOString();
+      const target = checkpointFixture(t, [cumulative(snapshot(8, 2, 0), at(-1))]);
+      const small = cumulative(snapshot(1, 0, 0), at(4));
+      const call = { ...record('actual', snapshot(input, 2, 0)), timestamp: at(3) };
+      const other = split ? await readRoots(t, [checkpointFixture(t, [small]), checkpointFixture(t, [call])], false)
+        : checkpointFixture(t, before ? [small, call] : [call, small]);
+      const roots = reverse ? [other, target] : [target, other];
+      const neighbor = calendarDayBounds({ date: before ? '2026-11-04' : '2026-11-06' });
+      const period = before ? { start: neighbor.start, end: bounds.end } : { start: bounds.start, end: neighbor.end };
+      const combined = mode === 'combined' ? await journalReader(t, await readRoots(t, roots, false), true)(period) : null;
+      const read = day => combined ?? readRoots(t, roots, mode !== 'direct', mode === 'wide' ? period : day);
+      await checkNative(await read(bounds), input <= 9 ? [8, 0, 0, 2, 0] : undefined);
+      const { fetchImpl, requests } = nativeService();
+      await assert.rejects(refreshNoriUsage({ config: await read(neighbor), bounds: neighbor, now, fetchImpl }), /refresh refused/);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 0);
+    });
+  }
 }
