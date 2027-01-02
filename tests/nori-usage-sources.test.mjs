@@ -5462,27 +5462,34 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
-  for (const zero of [false, true]) for (const skew of [-1, 0, 1]) {
-    for (const layout of ['local', 'split', 'reverse']) for (const proof of ['none', 'tail', 'forward', 'backward']) {
+  for (const zero of [false, true]) for (const skew of [-1, 0, 1]) for (const kind of ['advance', 'repeat', 'extra']) {
+    const repeat = kind !== 'advance';
+    if (repeat && !skew) continue;
+    for (const layout of ['local', 'split', 'reverse']) for (const proof of ['none', 'tail', 'forward', 'backward', 'both']) {
       test('opposite ACP joins across a reset require an unambiguous history, ' +
-        [mode, zero, skew, layout, proof], async t => {
+        [mode, zero, skew, layout, proof, kind], async t => {
         const start = cumulative(snapshot(33, 3, 0));
-        const middle = cumulative(snapshot(22, 2, 0), new Date(Date.parse(time) + skew).toISOString());
+        const shifted = new Date(Date.parse(time) + skew).toISOString();
+        const middle = cumulative(snapshot(22, 2, 0), repeat ? time : shifted);
         const a = [start, ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), cumulative(snapshot(11, 1, 0)), middle];
-        const b = [middle, start];
+        const b = [middle];
+        if (kind === 'extra') b.push(cumulative(snapshot(25, 3, 0)));
+        if (repeat) b.push(cumulative(snapshot(33, 3, 0), shifted));
+        b.push(start);
         const roots = [checkpointFixture(t, a)];
         if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: b });
         else roots.push(checkpointFixture(t, b));
         if (proof === 'tail') roots.push(checkpointFixture(t, [start]));
+        if (proof === 'both') roots.push(checkpointFixture(t, [...a, ...b.slice(1)]), checkpointFixture(t, [...b, ...a.slice(1)]));
         if (proof === 'forward' || proof === 'backward') {
-          const events = proof === 'forward' ? [...a, start] : [middle, ...a];
+          const events = proof === 'forward' ? [...a, ...b.slice(1)] : [...b, ...a.slice(1)];
           if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'complete.jsonl', { events });
           else roots.push(checkpointFixture(t, events));
         }
         if (layout === 'reverse') roots.reverse();
         const service = nativeService();
         const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
-        if (proof === 'none' || proof === 'tail') {
+        if (proof === 'none' || proof === 'tail' || proof === 'both') {
           const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
           assert.equal(receipt.coverage.complete, false);
           assert.ok(receipt.rows.every(row => row.in !== 22 && row.in !== 33));
@@ -5490,10 +5497,11 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
           assert.ok(service.requests.every(r => r.method !== 'POST'));
           return;
         }
-        const amounts = proof === 'forward' ? [12, 12, 12, 36] : [12, 12, 12, 24];
-        assert.equal((await refresh()).refresh.accepted, 4);
+        const amounts = kind === 'extra' ? [4, 8, 12, 12] : [12, 12, 12];
+        amounts.push(proof === 'forward' ? 36 : 24);
+        assert.equal((await refresh()).refresh.accepted, amounts.length);
         roots.reverse();
-        assert.equal((await refresh()).refresh.skipped, 4);
+        assert.equal((await refresh()).refresh.skipped, amounts.length);
         assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), amounts);
       });
     }

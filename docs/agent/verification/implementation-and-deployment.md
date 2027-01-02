@@ -300,6 +300,19 @@ In 24 separate controls an already incomplete export containing both
 ambiguous fragments remained invalid even with another file proving
 the order. Include that evidence before producing the export.
 
+Independent review blocked `7f7454c5`. Repeating (33,3) one millisecond
+after an advance let the reader choose 60 tokens without proving the
+order. Of 192 new controls, 144 initially failed. The reader now follows
+repeats to the last advance before comparing the possible starts. It
+traces observed successors from each reset so a copied fragment cannot
+hide a longer journal's ordering. All 168 contradictory histories refused
+to POST. Six still displayed a disputed amount on partial receipts until
+the reader excluded both possible starts. Another 192 in-memory controls
+with repeats on both ends and two intervening increments passed.
+All 552 new regressions and 66 dispatch controls passed. The wider
+suite passed 12,332 with the same three skips. Scaffold and whitespace
+checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

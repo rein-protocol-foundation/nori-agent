@@ -1583,12 +1583,51 @@ function rememberCheckpoint(priorKeys, legacy, current) {
   priorKeys.get(legacy).add(current);
 }
 
+// Before joining a fragment, an advance can have both an implicit
+// and a physical predecessor. Follow the recorded path from the reset
+// through later advances and repeats, without using tentative aliases.
+function protectResetStarts(ranges, related) {
+  const next = new Map(), reached = new Map(), pending = [];
+  for (const [step, , prior] of ranges.endpoints) {
+    if (!prior) continue;
+    if (!next.has(prior)) next.set(prior, new Set());
+    next.get(prior).add(step);
+  }
+  for (const [, root] of ranges.resetPairs.values()) {
+    if (!reached.has(root)) pending.push(root);
+    reached.set(root, root);
+  }
+  for (const prior of pending) {
+    const root = reached.get(prior);
+    for (const step of next.get(prior) ?? []) {
+      if (reached.has(step) && (!reached.get(step) || reached.get(step) === root)) continue;
+      reached.set(step, reached.has(step) ? null : root);
+      pending.push(step);
+    }
+  }
+  const protectedStarts = new Map();
+  for (const [step, root] of reached) {
+    const origin = ranges.origins.get(step);
+    if (!origin || !root || !related.has(origin + root)) continue;
+    ranges.origins.delete(step);
+    // Two continuous histories can disagree about which end was first.
+    // Keep neither disputed starting amount on a partial receipt.
+    const first = protectedStarts.get(root);
+    if (first && first !== origin) {
+      ranges.invalidSteps.add(first);
+      ranges.invalidSteps.add(origin);
+    }
+    protectedStarts.set(root, origin);
+  }
+}
+
 // A journal can resume at an earlier journal's reset step. Resolve the
 // physical chain before an apparent suffix removes its initial endpoint.
 // Preserve the verified first step if the local start will be folded away.
 function separateResetCopies(ranges) {
   const pairs = ranges.resetPairs, related = new Set(pairs.keys());
   if (!pairs.size) return related;
+  protectResetStarts(ranges, related);
   // The first snapshot of a reset journal may itself be a copy of
   // another journal's increment. Follow that incoming edge before
   // deciding whether the old initial endpoint was a suffix.
@@ -1608,6 +1647,7 @@ function separateResetCopies(ranges) {
   // if its tentative alias is followed instead of the recorded edge.
   const recorded = [...pairs.values()];
   const confirmed = new Set(related), alternatives = new Set();
+  const unchanged = new Map([...repeats].map(key => [key, copies.get(key)]));
   function trace(aliases, advances = aliases) {
     const origins = ledgerResetOrigins(ranges, aliases, advances);
     for (const [local, step] of recorded) {
@@ -1616,7 +1656,11 @@ function separateResetCopies(ranges) {
       related.add(first + step);
       const key = ledgerLink(local);
       if (aliases?.has(key)) {
-        if (!repeats.has(key) && !confirmed.has(first + step)) alternatives.add(first + step);
+        // A repeat proves continuity only as far as its last advance.
+        // Joining an earlier increment still needs independent evidence.
+        if (!confirmed.has(first + step) && resolveCopy(unchanged, key) !== ledgerLink(first)) {
+          alternatives.add(first + step);
+        }
         pairs.set(first + step, [first, step]);
       }
     }
@@ -1624,7 +1668,7 @@ function separateResetCopies(ranges) {
   trace();
   // A file can resume on an unchanged observation. Follow its actual
   // predecessor before considering a matching increment after the reset.
-  if (repeats.size && repeats.size < copies.size) trace(new Map([...repeats].map(key => [key, copies.get(key)])));
+  if (repeats.size && repeats.size < copies.size) trace(unchanged);
   // Ordinary increments can also follow a shared checkpoint. Never
   // use a post-reset increment to replace the start of its own history.
   if (copies.size) {
