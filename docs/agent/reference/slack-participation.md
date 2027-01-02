@@ -20,7 +20,7 @@ and Jev billing opt-out yield normal silent completion before worker dispatch.
 Explicit mentions, direct replies to the bot, DMs and native controls retain their native behavior.
 The adapter uses OpenClaw’s own control-command and abort detectors as well as native intent facts.
 The existing router still checks manual model choice, attachments, current authority, restricted routes
-and billing. A positive decision adds one Jev request ahead of any separate Jev model-routing decision.
+and billing. The Jev participation evaluation is separate from any later model-routing decision.
 The participation gate leaves positive decisions to native delivery, including native silence.
 With the default group-mention acknowledgement policy, the gate starts the configured Slack
 reaction on the admitted source message as soon as Jev chooses participation. It uses the native
@@ -133,9 +133,9 @@ It creates no listener, sender grant, provider, alternate reply or permission to
    Only the passive decision receives this owner. The Slack source, worker and evidence keep
    the original main identity. Missing or changed authority stops classification without fallback.
    Keep the assignment window off. After settlement restore both guards before removing the role.
-   On OpenClaw 2026.11.13 the caller's `assertCurrent` runs at each physical dispatch and retry.
-   The grant permits at most 32 checks, including preparation and completion. Revocation, drift or
-   expiry rejects further checks. Verify that no proxy, provider or retry bypasses that contract.
+   The grant allows up to 32 `assertCurrent` callbacks per evaluation, including SDK preparation
+   and completion. Revocation, drift or expiry fails the next check. The HTTP client can resend
+   between callbacks. Rejecting a late result cannot recall a request already sent.
 5. The existing general default must be a verified medium/high subscription route with a distinct
    managed key restricted to that single upstream model, no router or native fallbacks and no
    competing main scoped policy. Independently confirm the subscription covers this use with
@@ -153,13 +153,13 @@ It creates no listener, sender grant, provider, alternate reply or permission to
    entries and verify the original scopes and health. Expiry denies new guarded work, leaves the
    configuration in place and cannot refund in-flight requests. Never replay a source.
 
-**Conditional Jev ceiling.** Recheck the [context limits](https://docs.typesafe.ai/models) and
-[published price](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost) before use.
-At USD 0.042 per million input tokens, zero output charge and at most a 1.1 multiplier, the standard
-context bound is `32 × 65,536 × 0.042 × 1.1 / 1,000,000` USD, rounded up to 10 US cents per slot.
-With the 262,144-token extended limit the corresponding bound is 39 cents per slot. Multiply by
-the full slot count before activation. These figures cover only guarded Jev calls under the verified
-tariff and dispatch contract. If the effective limit, price or retry behavior is unknown, stop.
+**Jev spending remains unbounded by these checks.** In a [loopback assignment test](../verification/acceptance-evidence.md#assignment-decision-deadlines)
+on OpenClaw 2026.11.13, the shared decision transport sent two POSTs after HTTP 421 without
+another callback. Neither the slot count nor the callback count establishes a billable request
+limit. Keep this window off until an independent spending cap covers all retries or the transport
+enforces a verified limit before every send, including resends. In the latter case, also verify the
+[context limits](https://docs.typesafe.ai/models) and [tariff](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost)
+for the entire window. The assignment deadline does not apply to passive classification.
 
 **Uncovered paths.** Slack audio/media preprocessing and plugin-owned claims can precede
 `reply_dispatch`. Missing bindings or handlers may fall through to native dispatch. No zero-call
@@ -454,10 +454,11 @@ cd vendor/openclaw
 ../../.toolchain/node_modules/node/bin/node --import ./scripts/tsx.mjs ../../scripts/slack-participation-shadow.ts --input /private/runtime/slack-readback.json --output /private/runtime/shadow.json
 ```
 
-To make at most one hosted Jev call, pass `--allow-paid-jev` with the separately authorized API
+To permit one hosted Jev evaluation, pass `--allow-paid-jev` with the separately authorized API
 key in `REIN_PARTICIPATION_TEST_JEV_KEY`. The driver uses the pinned Slack text projection, native
 context builder, participation implementation and TypeSafe provider transport. It saves typed gate
-outcome, hosted call count, classifier model and usage when observed, and latency. It opens no Slack
+outcome, provider evaluation count, classifier model and usage when observed, and latency.
+`hostedCalls` does not count HTTP resends. The driver opens no Slack
 connection and performs no model-worker or Slack delivery operation. Context fields derived from
 binding state, native live ingress, commands and visible Slack outcomes require separate gateway
 verification. A no-credential run yields no hosted classification.

@@ -63,16 +63,27 @@ to qualify. Registration review, each comparison batch and each progress review 
 before evaluation. A registration with 65 comparable candidates needs three slots. Exact resolution
 can still skip comparison. The private intent database records operation and policy hashes and
 window times. Overlapping changes, duplicates, missing preflight, expiry and storage failures deny
-the call or result. Unknown outcomes consume their slot. Each slot permits 32 native preflight
-checks including retries. Preserve the database across reloads and rollback.
+the call or result. Unknown outcomes consume their slot. Preserve the database across reloads and rollback.
+
+With this window set, each evaluation keeps the earlier of its native timeout and the remaining
+window. A deadline signal supplements caller cancellation. It can interrupt a pending connection
+or retry. A late result is rejected even if cancellation fails. Each slot allows up to 32 SDK
+`assertCurrent` callbacks. The transport can [resend between callbacks](../verification/acceptance-evidence.md#assignment-decision-deadlines),
+and cancellation cannot undo a send. Never use these counts to approve spending. A fixed budget
+requires a separate cap covering retries or a verified cost bound enforced before every send.
 
 两个选项默认均不配置。只对获准频道中 main/default 收到的新提及文字使用
 `assignmentIntake.decisionWindow`。起止为毫秒时间戳，含开始不含结束，最长 15 分钟。沿用上述
 固定托管版本、付费决策开关及项目、镜像、私有受众和发送者授权，不切换共享模型。共用
 1–12 次额度，登记审核、每批比较、每次进度审核在调用前各占一次。65 个可比较候选加登记审核
 共需三次，精确定位仍可跳过比较。私有登记库记录操作与策略摘要和窗口时间，重载或回退时保留。
-窗口重叠且策略变动、重复操作、缺少预检、过期或存储异常都会拒绝调用或结果。未知结果不退款，
-每次最多允许 32 次原生预检，含重试。
+窗口重叠且策略变动、重复操作、缺少预检、过期或存储异常都会拒绝调用或结果。未知结果也占用名额。
+
+仅配置该窗口时，每次决策取原生超时与窗口剩余时间中的较短值，同时保留调用方取消信号，
+并在窗口截止时请求取消。这能中断部分等待中的连接或重试。即使取消未生效，也会拒绝过期结果。
+每个名额最多允许 SDK 调用 32 次 `assertCurrent`。传输层可能在[两次检查之间重发](../verification/acceptance-evidence.md#assignment-decision-deadlines)，
+已发请求无法撤回。不可据名额或检查次数放行。固定预算需要覆盖重试的独立硬限额，
+或在每次发送及重发前强制执行已核实的费用上限。
 
 To restrict the worker too, copy those four fields into `rein-router.config.slackAssignmentWindow`
 and add `workspaceId`, `channelId`, `senderIds` (exact assignment sender list, all in the room's
@@ -91,11 +102,11 @@ then restore prior settings together and retain both ledgers. Never replay an ol
 匹配的请求。登记、定位及已开启的进度动作仍由原任务循环授权。范围内其他工具、嵌套分发和后台
 唤醒均拒绝，派单工具缺失也会拒绝。等运行结束后一起恢复原设置，保留两份账本，不重放旧事件。
 
-These are call limits. Verify [provider terms, dispatch checks and uncovered paths](slack-participation.md)
+These limits count evaluations and gateway invocations. Verify [provider terms, transport retries and uncovered paths](slack-participation.md)
 independently before any funded trial. Preprocessing, untagged completions, independent plugins,
 execution and subsequent review need separate coverage. A restricted run cannot prove those scenarios.
 
-这是调用次数限制。实测前须另核对[供应商条款、逐次预检与未覆盖路径](slack-participation.md)。
+这里限制的是决策和网关调用次数。实测前须另核对[供应商条款、传输重试与未覆盖路径](slack-participation.md)。
 预处理、无来源补全、独立插件、实际执行及后续审阅均须另有费用保障，不能据此验收这些场景。
 
 ### Dedicated review during a trial / 测试窗口独立审核

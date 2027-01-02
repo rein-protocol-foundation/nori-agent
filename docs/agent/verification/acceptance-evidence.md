@@ -144,6 +144,27 @@ mirror and the original thread's link, goal, acceptance and next step. No live a
 
 R28 / Discovery · 2026-12-28 PST · Codex. Synthetic checks covered the catalog IDs returned on Dec 26, Nori aliases, foreign IDs, revoked access, stale and fresh runs, bounded revision, queue-only completion, provider failure, empty results and redacted monitor alerts. Node passed 226 with one Linux UID skip. The watchdog suite also passed 19 standalone Python tests. No production searches or messages.
 
+## Assignment decision deadlines
+
+Refs #211 · v2.1 scenarios 1–7 · 2027-01-02 PST · Codex · Open, offline only.
+A loopback TLS receiver counted complete POSTs from the native OpenClaw and TypeSafe
+2026.11.13 decision path with Undici 8.12.3. A synthetic 3.8-second window allowed
+one evaluation. Delaying CONNECT or the first HTTP 421 until 75 ms past expiry
+reproduced late sends on `250729f1`. With the [window deadline](../reference/assignment-intake.md),
+the counts fell from one to zero and two to one respectively. A delayed success
+still consumed one slot and one POST and gave no usable result. An immediate 421
+followed by 200 still delivered two identical POSTs between SDK checks 10 and 11
+(14 total). These observations establish neither a retry ceiling nor provider billing.
+[Regression tests](../../../tests/assignment-budget.test.mjs) simulate the boundary
+without contacting a provider. Verify an independent spending bound before live
+acceptance. The three fresh ordinary interactions and both tracker counts remain pending.
+
+仅离线验证，工单开放。使用锁定版原生决策路径和本机 TLS 接收端，在 3.8 秒窗口内预留一个名额。
+将连接或首次 421 响应延迟到截止后 75 毫秒，修复前后完整 POST 分别从一次降至零次、
+两次降至一次。延迟成功仍占一个名额、发一次请求，结果被拒。立即返回 421 再返回 200 时，
+共 14 次 SDK 检查，第 10 与第 11 次之间仍收到两份相同请求。不能据此推算重发上限或真实费用。
+待独立核实费用硬限制后，再逐条验收新提问、查进度和讨论想法的回复及双端工单数。
+
 ## Slack assignment limits
 
 Refs #211–217 · v2.1 scenarios 1–7 · 2026-12-28 PST · Codex · Local only, open.

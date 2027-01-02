@@ -292,7 +292,7 @@ export function createAssignmentIntake({ config, stateDir, liveConfig, decisions
         const id = digest(channel.workspaceId, p.channelId);
         const event = digest('event', id, record.id);
         const evaluator = p.decisionWindow ? boundedDecisions({ decisions, open: () => db ??= ledger(stateDir),
-          check, policy: p, channel, event, digest }) : decisions;
+          check, policy: p, channel, event, digest, clock }) : decisions;
         if (!lookup && !writingProgress && !await review(evaluator, source.agentId, record.message, draft, signal, check)) denied();
         check();
         db ??= ledger(stateDir);
