@@ -96,16 +96,31 @@ test('native reported usage prices historical models and deduplicates after rest
   const checkpoint = () => refreshNoriUsage({ config: { codexRoots: [{ id: 'acp', root }] }, bounds, magpieUrl: origin });
   const first = await checkpoint();
   assert.equal(first.refresh.accepted, 1);
+  // A mixed journal must retain its provider response ID even when a
+  // second refresh sees just the call. Check the qualifier after restart.
+  const mixed = [structuredClone(journal[0]), journal[1],
+    { type: 'token_usage_record', payload: { response_id: 'native-mixed', turn_id: 'turn',
+      usage: { input_tokens: 8, output_tokens: 2 } } }, journal[2]];
+  mixed[0].payload.id = 'mixed-thread';
+  const writeMixed = events => writeFile(join(root, 'sessions', 'mixed.jsonl'), events.map(event =>
+    JSON.stringify({ ...event, timestamp: row.t })).join('\n') + '\n');
+  await writeMixed(mixed);
+  const both = await checkpoint();
+  assert.equal(both.refresh.accepted, 1);
+  const call = both.rows.find(entry => entry.rid !== first.rows[0].rid);
+  assert.equal(call.agent, 'nori:acp:codex');
   await stop(); await start();
+  await writeMixed(mixed.slice(0, 3));
   assert.equal((await refresh()).refresh.skipped, 1);
   const retry = await checkpoint();
-  assert.equal(retry.refresh.skipped, 1);
-  assert.equal(retry.rows[0].rid, first.rows[0].rid);
+  assert.equal(retry.refresh.skipped, 2);
+  assert.deepEqual(retry.rows.map(r => r.rid).sort(), [first.rows[0].rid, call.rid].sort());
   const page = await (await fetch(`${origin}/v1/magpie/usage/requests?period=all&via=reported`)).json();
-  assert.equal(page.total, 2);
+  assert.equal(page.total, 3);
   const historical = page.rows.find(entry => entry.rid === row.rid);
   assert.equal(historical.priced, true);
   assert.equal(historical.cost, 1.6);
   assert.equal(historical.source, 'reported');
-  assert.match(page.rows.find(entry => entry.rid !== row.rid).rid, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
+  assert.match(page.rows.find(entry => entry.rid === call.rid).agent, /^nori:acp:codex:acp-end-[a-f0-9]{24}$/);
+  assert.match(page.rows.find(entry => entry.rid !== row.rid && entry.rid !== call.rid).rid, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
 });

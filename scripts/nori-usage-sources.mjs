@@ -193,7 +193,7 @@ export async function readNativeUsageRows({ bounds, via, magpieUrl, fetchImpl = 
     // across midnight only for a known checkpoint key, never for totals.
     if (rows.length === total) return rows.filter(row =>
       (Date.parse(row.t) >= interval.start && Date.parse(row.t) < interval.end) ||
-      (via === 'reported' && checkpointKeys?.has(row.rid)));
+      (via === 'reported' && checkpointKeys?.has(row.rid, row.agent)));
     if (!value.rows.length) throw new Error('Native usage pagination truncated');
   }
   throw new Error('Native usage page limit exceeded');
@@ -215,6 +215,11 @@ function unpackLedgerId(id) {
   if (bytes.length !== 44 || ledgerId(key, tag) !== id) throw new Error('Conflicting native reported usage identity');
   return { id: key, tag };
 }
+// Per-call IDs must stay identical with or without checkpoint evidence.
+// Qualify only the native mixed source, never the receipt's agent label.
+function mixedTag(agent) {
+  return typeof agent === 'string' ? /:acp-end-([0-9a-f]{24})$/.exec(agent)?.[1] : undefined;
+}
 async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set(), guards) {
   if (!rows.length) return { matched: 0, pending: 0 };
   const owned = new Map(rows.map(row => [row.rid, row]));
@@ -224,16 +229,18 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     end: new Date(interval.end + SANDBOX_WINDOW).toISOString(),
   } : options.bounds;
   let matched = 0; const seen = new Set();
-  const unmatched = new Set();
-  const checkpointKeys = { has: wire => {
+  const charged = new Map();
+  const checkpointKeys = { has: (wire, agent) => {
     const { id, tag } = unpackLedgerId(wire);
-    return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag) ||
+    return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag ?? mixedTag(agent)) ||
       (owned.has(id) && (tag || guards?.tags.has(id)));
   } };
   for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported', checkpointKeys })) {
     const wire = actual.rid;
     const { id, tag } = unpackLedgerId(wire);
     actual.rid = id;
+    const endpoint = tag ?? mixedTag(actual.agent);
+    if (endpoint) charged.set(endpoint, Math.min(charged.get(endpoint) ?? Infinity, Date.parse(actual.t)));
     if (blocked.has(legacyTag(actual.rid))) throw new Error('Conflicting native reported usage identity');
     let row = owned.get(actual.rid);
     // Before stable transition IDs, the append-only ledger hashed optional
@@ -243,10 +250,7 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
       if (candidates.size !== 1) throw new Error('Conflicting native reported usage identity');
       row = owned.get(candidates.values().next().value);
     }
-    if (!row) {
-      if (tag) unmatched.add(tag);
-      continue;
-    }
+    if (!row) continue;
     if (seen.has(row)) throw new Error('Duplicate native reported usage identity');
     seen.add(row);
     // Only a host-confirmed response ID may reconcile the dispatch and
@@ -258,15 +262,18 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     if (typeof actual.priced !== 'boolean' || typeof actual.cost !== 'number' || !Number.isFinite(actual.cost) || actual.cost < 0) throw new Error('Invalid native reported pricing');
     // A refresh must submit the exact previously accepted ID for a retry.
     row.rid = actual.rid;
-    guards?.wire.set(row.rid, wire);
+    guards?.wire.set(row.rid, { rid: wire });
     row.priced = actual.priced; row.cost = actual.cost;
     if (at >= interval.start && at < interval.end) matched++;
   }
   if (guards) for (const row of rows) {
     if (seen.has(row)) continue;
     const tag = guards.tags.get(row.rid);
-    if (tag) guards.wire.set(row.rid, ledgerId(row.rid, tag));
-    if (guards.implicit.get(row.rid)?.some(value => unmatched.has(value))) {
+    if (!tag) continue;
+    if (guards.calls.has(row.rid)) {
+      guards.wire.set(row.rid, { agent: boundedName(row.agent + ':acp-end-' + tag) });
+    } else guards.wire.set(row.rid, { rid: ledgerId(row.rid, tag) });
+    if (guards.implicit.has(row.rid) && charged.get(tag) <= Date.parse(row.t)) {
       throw new Error('Conflicting native reported usage identity');
     }
   }
@@ -1178,8 +1185,8 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const dimensions = hash(JSON.stringify([map[item.provider] ?? item.provider, item.model || 'Unknown model']));
             rememberOrigin(ranges, step, sameInstant ? null : origin, dimensions);
             if (selected && repeated && origin && !sameInstant) item.repeatOrigin = origin;
-            if (!reset && !repeated) ranges.totals.set(step, endpointTag(
-              turnKey({ threadId: item.threadId, turn: item.turn }), item.total.input_tokens, item.total.output_tokens));
+            if (selected && !repeated) ranges.totals.set(step, endpointTag(
+              item.threadId, item.total.input_tokens, item.total.output_tokens));
             // Daily rows already carry a time. A private or wide step
             // can fall in the hidden part of a different root's interval.
             if ((!selected || projection?.stepTimes) && !ranges.stepWindows.has(step)) {
@@ -1486,25 +1493,46 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
   return billing;
 }
 
-function endpointTag(turn, input, output) {
-  return hash(JSON.stringify(['acp-end', turn, input, output])).slice(0, 24);
+function endpointTag(thread, input, output) {
+  return hash(JSON.stringify(['acp-end', thread, input, output])).slice(0, 24);
+}
+
+// Rotation may leave a prefix plus a later unchanged total, without the
+// intervening zero increment that proves a copy. A cumulative counter is
+// thread-wide. Changing turns alone cannot establish a new baseline.
+function checkDetachedEndpoints(ranges, reject) {
+  const first = new Map(), ambiguous = new Set();
+  for (const [step, , , input, output] of ranges.endpoints) {
+    const tag = ranges.totals.get(step);
+    if (!tag || !(input || output) || ranges.origins.get(step) === step) continue;
+    if (first.has(tag) && first.get(tag) !== step) ambiguous.add(tag);
+    first.set(tag, step);
+  }
+  for (const [step, , prior] of ranges.endpoints) {
+    if (!prior && !ranges.origins.has(step) && ambiguous.has(ranges.totals.get(step))) reject('nori-usage:' + step);
+  }
 }
 
 // Keep the actual transition as the owner. Its implicit-zero alias can
 // later turn out to be a separate, confirmed reset in another journal.
 function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire) {
-  const tags = new Map(), implicit = new Map(), lookup = new Set();
-  const originals = new Map(ranges.sequences.map(([turn, key]) => [key, turn]));
+  const tags = new Map(), implicit = new Set(), lookup = new Set(), calls = new Set();
   const targets = id => identities.has(id) ? [owners.get(id) ?? id] : priorKeys.get(id) ?? [];
   for (const [id, alias] of billing) {
     for (const target of targets(id)) rememberCheckpoint(priorKeys, alias, target);
   }
-  const repeats = new Map();
+  // A copied prefix may come last in file order. Only a nonzero
+  // successor advances the endpoint represented by a mixed charge.
+  const continued = new Set();
+  for (const [, , prior, input, output] of ranges.endpoints) {
+    if (prior && (input || output)) continued.add(prior);
+  }
+  const terminal = new Set(), repeats = new Map();
   for (const [step, packed] of ranges.repeats) {
     if (!repeats.has(step)) repeats.set(step, new Set());
     repeats.get(step).add(packed);
   }
-  for (const [step, key, prior, input, output] of ranges.endpoints) {
+  for (const [step, , prior, input, output] of ranges.endpoints) {
     const origin = ranges.origins.get(step);
     if (!(input || output)) {
       if (!origin || ranges.origins.get(origin) === origin || !repeats.has(step)) continue;
@@ -1515,25 +1543,23 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
       repeats.delete(step);
       continue;
     }
-    const turn = originals.get(key) ?? key, id = 'nori-usage:' + step;
-    const group = hash('acp-mixed:' + turn).slice(0, 24);
+    const id = 'nori-usage:' + step, tag = ranges.totals.get(step);
+    if (!tag) continue;
     for (const target of targets(id)) {
-      // Mixed evidence verifies the turn as a whole. It does not prove
-      // which response owns any one physical increment.
       if (target !== id) {
-        tags.set(target, group);
+        calls.add(target);
+        if (continued.has(step) && terminal.has(target)) continue;
+        if (!continued.has(step)) terminal.add(target);
+        tags.set(target, tag);
         continue;
       }
-      const tag = prior ? ranges.totals.get(step) : endpointTag(turn, input, output);
-      if (!tag) continue;
       tags.set(id, tag);
       if (prior || origin) continue;
-      implicit.set(id, [tag, group]);
+      implicit.add(id);
       lookup.add(tag);
-      lookup.add(group);
     }
   }
-  return { tags, implicit, lookup, wire };
+  return { tags, implicit, lookup, calls, wire };
 }
 
 // Matching turns may be split between isolated roots. Link opposite
@@ -3934,6 +3960,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   }
   for (const [turn, , id] of turnKeys) if (ranges.uncertainResets.has(turn)) reject(id);
   checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval);
+  checkDetachedEndpoints(active.ranges, reject);
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
@@ -4084,7 +4111,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
     if (ranges.dimensions.size) {
       const known = new Set([...endpoints, ...contextSteps].map(([step]) => step));
       const origins = [...ranges.dimensions].filter(([step]) =>
-        known.has(step) && (ranges.origins.has(step) || !ids.has('nori-usage:' + step)))
+        known.has(step) && (ranges.origins.has(step) || ranges.totals.has(step) || !ids.has('nori-usage:' + step)))
         .map(([step, tag]) => [step, ranges.origins.get(step) ?? null, tag,
           ...(ranges.totals.has(step) ? [ranges.totals.get(step)] : [])]);
       if (origins.length > MAX_ROWS) throw Error();
@@ -4247,7 +4274,7 @@ export async function refreshNoriUsage({ config, bounds, magpieUrl, fetchImpl = 
   for (let offset = 0; offset < result.rows.length; offset += 500) {
     const batch = result.rows.slice(offset, offset + 500).map(row => {
       const { priced, cost, ...record } = row;
-      record.rid = wire.get(row.rid) ?? row.rid;
+      Object.assign(record, wire.get(row.rid));
       return record;
     });
     const response = await nativeRequest(new URL('/v1/magpie/usage/requests', origin), fetchImpl,

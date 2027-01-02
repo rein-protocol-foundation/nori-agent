@@ -173,20 +173,28 @@ before counting the longer journal's increment once. A leading zero alone
 does not establish a reset. Distinct threads and confirmed resets retain
 their own charges. Physical transition IDs stay in the export.
 The optional fourth element of an origin is a rejection tag for the
-thread, turn and cumulative primary counts. The optional `repeats` list
+thread and cumulative primary counts. Those counts span turns. If a prefix
+and an apparent first step share an endpoint but the observation proving
+the copy is missing, refuse ambiguous usage. A confirmed reset remains
+independent. The optional `repeats` list
 pairs a repeated step with packed older five-counter keys. Resolve these
 only after all roots have supplied their reset evidence.
 
-New checkpoint-backed ledger IDs use `nori-usage:g1.` and the unpadded
+New cumulative-only ledger IDs use `nori-usage:g1.` and the unpadded
 base64url encoding of the original 32-byte ID plus a 12-byte rejection
 tag. Keep the physical ID for receipts and use the exact stored ID for
-retries, including older entries. A matching tag alone cannot establish
-ownership or pricing. If the longer log disappears, an unmatched charge
-at the same cumulative counts can block an apparent first step. For mixed
-logs, only the whole turn is known to match, so an unmatched mixed charge
-can block an ambiguous first step in that turn. Confirmed resets remain
-independent. Older entries without a tag cannot supply this evidence after
-both the longer journal and its matching keys disappear. Keep a reader
+retries, including older entries. Per-call IDs stay identical whether
+or not a cumulative journal is present. For a new mixed charge the
+native reported agent label can carry `:acp-end-` and the 24 hex digits
+of the endpoint tag. Native agent groupings can therefore split by
+endpoint. The daily receipt always uses the original agent label. No
+raw thread or response ID is included.
+
+A matching tag alone cannot establish ownership or pricing. If a longer
+log disappears, a charge at or before the apparent first step can block
+another charge at the same cumulative counts. Check even previously
+matched entries. Older entries or call-only writes without this evidence
+cannot establish that link once the matching IDs disappear. Keep a reader
 that recognizes tagged IDs when rolling back after the first such write.
 
 同一线程、轮次、时间及输入输出终值相同的累计快照，可能是长日志的末条副本。
@@ -196,11 +204,15 @@ that recognizes tagged IDs when rolling back after the first such write.
 独立线程和真实重置分别计量。导出保留增量标识。`origins` 第四项可带终值防重标签，
 `repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
 
-有累计依据的新账本键在 `nori-usage:g1.` 后用 base64url 编码完整 32 字节标识与
-12 字节防重标签。重试沿用账本原键。标签仅可阻止重计，不能认领金额。长日志消失后，
-未匹配的同终值旧账可能阻止仅剩的起始快照。混合日志只能核实整轮，因此同轮有未匹配
-的混合旧账时也会拦截归属不明的起始快照。旧账没有标签，若长日志和匹配键均丢失，
-无法从旧账恢复该证据。首次写入新标识后，回退时须保留能识别该格式的读取逻辑。
+累计计数跨轮次延续，终值标签按线程及累计输入、输出生成。日志轮换后，前缀与单独的
+起始快照终值相同但缺少证明副本的中间记录时，拒绝有歧义的写入。纯累计新账本键在
+`nori-usage:g1.` 后用 base64url 编码完整 32 字节标识与 12 字节防重标签。逐调用记录
+始终沿用原请求标识。混合日志的新账可在原生 agent 名称后附加 `:acp-end-` 和 24 位
+十六进制标签，因此原生账本按 agent 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
+
+重试沿用账本原键。标签仅可阻止重计，不能认领金额。已有相同终值的更早或同一时刻
+记录，即使已与前缀匹配，也要核对剩余起始快照。旧账和仅含调用的写入没有该标签，
+若匹配键丢失，无法恢复该关联。首次写入新标识后，回退时须保留能识别该格式的读取逻辑。
 
 Adding optional reasoning or cache counters cannot create
 another charge. A protected version-one export may include `checkpointKeys`,

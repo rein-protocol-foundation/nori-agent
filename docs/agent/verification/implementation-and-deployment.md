@@ -40,6 +40,18 @@ test now verifies a guarded ID across a synthetic Magpie restart in CI.
 No local native run. Unmatched pre-upgrade rows lack the new tag if all
 matching evidence is lost.
 
+Independent review blocked `61a19eff` on a rotated prefix plus a repeated
+endpoint and concurrent call-only and mixed refreshes. Initially 48 of
+72 failed. A further 16 empty-ledger cases and four of eight prefix-order
+checks also failed. Check cumulative endpoints across turns, including
+charges already matched to the prefix. Keep the response ID stable during
+concurrent refreshes. Only the native mixed agent label carries the extra
+tag, so native groupings can split while Nori's receipt stays unchanged.
+All 96 controls and 66 dispatch probes passed. The wider suite passed
+5,934 with the same three skips. Native mixed-label persistence and
+restart checks run in CI. A call-only first write cannot supply a
+checkpoint tag after the fact.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

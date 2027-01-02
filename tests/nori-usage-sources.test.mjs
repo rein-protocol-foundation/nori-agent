@@ -1141,6 +1141,7 @@ for (const reverse of [true, false]) {
     old.rows[0].rid = old.checkpointKeys[0][0];
     delete old.checkpointKeys;
     delete old.endpoints; // Pre-upgrade exports did not carry physical transitions.
+    delete old.origins;
     const path = join(fixture(t), 'previous.json');
     writeFileSync(path, JSON.stringify(old), { mode: 0o600 });
     config.imports.push({ ...config.imports[0], path, id: old.sourceId });
@@ -4948,7 +4949,7 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
       const refresh = config => refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
       assert.equal((await refresh(config)).refresh[legacy ? 'skipped' : 'accepted'], 1);
       const [wire] = service.reported.keys();
-      if (legacy) assert.equal(wire, canonical.rid);
+      if (legacy || mixed) assert.equal(wire, canonical.rid);
       else {
         assert.match(wire, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
         const data = Buffer.from(wire.split('.')[1], 'base64url');
@@ -4962,6 +4963,89 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
       codexJournal(independent.codexRoots[0].root, 'checkpoints.jsonl', { thread: 'separate', events: [cumulative(usage)] });
       assert.equal((await refresh(await read(t, [independent]))).refresh.accepted, 1);
       assert.equal(service.reported.size, 2);
+    });
+  }
+
+  for (const reverse of [false, true]) for (const modern of [false, true]) {
+    for (const changeTurn of [false, true]) for (const prefix of [false, true]) {
+      test('rotation preserves repeated endpoints across turns, ' + [mode, reverse, modern, changeTurn, prefix], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+        const events = [...calls, cumulative(usage), cumulative(total, at(1))];
+        const last = cumulative(total, at(2));
+        if (changeTurn) last.payload.turn_id = 'turn-2';
+        const long = checkpointFixture(t, [...events, last]), short = checkpointFixture(t, [last]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh([long])).refresh.accepted, 2);
+        const roots = prefix ? [checkpointFixture(t, events), short] : [short];
+        if (reverse) roots.reverse();
+        service.requests.length = 0;
+        await assert.rejects(refresh(roots), /Conflicting native reported|Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal(service.reported.size, 2);
+        assert.equal((await refresh([long])).refresh.skipped, 2);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) {
+    test('concurrent mixed and call-only refresh share one request ID, ' + [mode, reverse], async t => {
+      const usage = snapshot(11, 1, 0), call = record('shared', usage);
+      const only = await read(t, [checkpointFixture(t, [call])]);
+      const mixed = await read(t, [checkpointFixture(t, [call, cumulative(usage)])]);
+      const service = nativeService();
+      const gate = Promise.withResolvers();
+      let readers = 0;
+      const fetchImpl = async (url, options) => {
+        const response = await service.fetchImpl(url, options);
+        if (new URL(url).searchParams.get('via') === 'reported' && ++readers <= 2) {
+          if (readers === 2) gate.resolve();
+          await gate.promise;
+        }
+        return response;
+      };
+      const refresh = config => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      const results = await Promise.all((reverse ? [only, mixed] : [mixed, only]).map(refresh));
+      assert.deepEqual(results.map(r => r.refresh.accepted).sort(), [0, 1]);
+      assert.equal(service.reported.size, 1);
+      assert.equal((await refresh(only)).refresh.skipped, 1);
+      assert.equal((await refresh(mixed)).refresh.skipped, 1);
+    });
+  }
+
+  for (const changeTurn of [false, true]) for (const reverse of [false, true]) {
+    test('a gap between a prefix and a lone repeat cannot create fresh usage, ' + [mode, changeTurn, reverse], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const total = snapshot(22, 2, 0);
+      const prefix = checkpointFixture(t, [cumulative(snapshot(11, 1, 0)), cumulative(total, at(1))]);
+      const repeat = cumulative(total, at(2));
+      if (changeTurn) repeat.payload.turn_id = 'turn-2';
+      const tail = checkpointFixture(t, [repeat]);
+      const service = nativeService();
+      const config = await read(t, reverse ? [tail, prefix] : [prefix, tail]);
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+      assert.equal(service.reported.size, 0);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const reverse of [false, true]) {
+    test('a mixed prefix cannot replace the terminal guard, ' + [mode, reverse], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const first = cumulative(usage), last = cumulative(total, at(1)), repeat = cumulative(total, at(2));
+      const events = [record('first', usage), { ...record('second', usage), timestamp: at(1) }, first, last, repeat];
+      const long = checkpointFixture(t, events);
+      codexJournal(long.codexRoots[0].root, reverse ? 'a.jsonl' : 'z.jsonl', { events: [first] });
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(long)).refresh.accepted, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh(checkpointFixture(t, [repeat])), /Conflicting native reported/);
+      assert.equal(service.reported.size, 2);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
     });
   }
 
