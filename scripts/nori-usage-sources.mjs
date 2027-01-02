@@ -2136,7 +2136,7 @@ function feasibleSubsets(upper, constraints) {
   return solve(upper.map(() => 0), upper, 0);
 }
 
-function reconcileAdjacent(ranges, owners, identities, reject) {
+function indexAdjacent(ranges) {
   const adjacent = new Map(), tagged = new Map();
   function observe(id, fragment, tag) {
     if (!adjacent.has(id)) adjacent.set(id, {});
@@ -2153,6 +2153,21 @@ function reconcileAdjacent(ranges, owners, identities, reject) {
   for (const [id, input, output, total, conflict, writes1h, tag] of ranges.turnLimits) {
     observe(id, { input, output, total, conflict, writes1h }, tag);
   }
+  return { adjacent, tagged };
+}
+
+function mergeAdjacentSubsets(current, { adjacent, tagged }, id, model) {
+  if (adjacent.get(id)?.conflict) return false;
+  const known = tagged.get(id);
+  if (!known) return true;
+  const expected = modelTag(id, model);
+  if (!expected) return true;
+  const { cached, writes, writes1h, reasoning, total } = known;
+  return known.tag === expected && mergeEvidence(current, { cached, writes, writes1h, reasoning, total });
+}
+
+function reconcileAdjacent(neighbors, owners, identities, reject) {
+  const { adjacent } = neighbors;
   // A sparse neighboring call can constrain a related interval. Check
   // everything known after joining copies, without demanding absent sides.
   for (const [id, evidence] of adjacent) {
@@ -2164,14 +2179,9 @@ function reconcileAdjacent(ranges, owners, identities, reject) {
       // neighboring evidence supply a missing primary count.
       identity.adjacent ??= {};
       const combined = { ...current };
-      const known = tagged.get(id), expected = modelTag(id, identity.row.model);
-      if (evidence.conflict || !mergeEvidence(identity.adjacent, evidence) || (known && expected && known.tag !== expected) ||
-          !mergeEvidence(combined, evidence) || resolveNative(combined, {}) === 'conflict') {
+      if (!mergeEvidence(identity.adjacent, evidence) || !mergeEvidence(combined, evidence) ||
+          resolveNative(combined, {}) === 'conflict' || !mergeAdjacentSubsets(current, neighbors, id, identity.row.model)) {
         reject(id);
-      } else if (known && known.tag === expected) {
-        for (const field of ['cached', 'writes', 'writes1h', 'reasoning', 'total']) {
-          if (known[field] != null) current[field] = known[field];
-        }
       }
       adjacent.delete(id);
       continue;
@@ -3126,6 +3136,17 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   }
   assignSequences(ranges, turnKeys, identities);
   const active = afterRecovery(ranges, turnKeys, identities);
+  const neighbors = indexAdjacent(active.ranges);
+  // A call must be complete before a cumulative step can join it, even
+  // when a reciprocal ledger alias later selects the step as owner.
+  // Apply verified subsets by response ID first, never primary counts.
+  for (const id of neighbors.tagged.keys()) {
+    const identity = identities.get(id);
+    if (!identity?.evidence) continue;
+    const next = { ...identity.evidence };
+    // Keep conflicts for the owner-aware rejection pass below.
+    if (mergeAdjacentSubsets(next, neighbors, id, identity.row.model)) identity.evidence = next;
+  }
   linkTurnKeys(active, identities, priorKeys, conflict, cmo, ranges.priorGroups);
   const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
@@ -3146,7 +3167,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
   // rebuilds them from the endpoints after it narrows the export.
-  const adjacent = reconcileAdjacent(active.ranges, owners, identities, reject);
+  const adjacent = reconcileAdjacent(neighbors, owners, identities, reject);
   const joined = reconcileEndpoints(active.ranges, active.turnKeys, identities, evidenceFor, reject);
   checkAllocations(ranges.allocations, reject);
   checkBoundaries(active.ranges, joined, active.turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata, adjacent);

@@ -309,7 +309,13 @@ initial comparison but disappear from the priced row. All 12 new groups
 failed before correction. The final row now has to satisfy the neighboring
 prompt, total and cache lower bounds for OpenClaw net input. All 12 passed,
 including explicit zero, partial model evidence and trusted split controls.
-The wider suite passed 3,053 tests. Two opt-in integrations and a Linux UID test
+Review 46 found that the collector checked call completeness before a
+matching adjacent cache split could explain the OpenClaw total. All 12
+new groups failed before correction. The collector now applies verified
+subsets before linking calls and checkpoints, then checks the final owner.
+All 12 passed across both days and source orders, including controls for
+missing primary counts, explicit zero, unknown models and conflicting totals.
+The wider suite passed 3,065 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

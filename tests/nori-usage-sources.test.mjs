@@ -3417,3 +3417,36 @@ for (const isolated of [false, true]) for (const before of [false, true]) {
     });
   }
 }
+
+for (const isolated of [false, true]) for (const before of [false, true]) {
+  for (const layout of ['same', 'split', 'reverse']) {
+    test('trusted adjacent split before checkpoint validation, isolated=' + isolated + ', before=' + before + ', ' + layout, async t => {
+      const timestamp = new Date(before ? Date.parse(bounds.start) - 1000 : Date.parse(bounds.end) + 1000).toISOString();
+      const root = events => {
+        const config = nativeFixture(t, true, []);
+        codexJournal(config.codexRoots[0].root, 'calls.jsonl', { model: 'gpt-6.2-sol', events });
+        return config;
+      };
+      const counts = { ...snapshot(8, 2, 0), cached_input_tokens: 3, total_tokens: 10 };
+      const step = cumulative(counts);
+      const copy = { ...record('same', counts), timestamp };
+      const read = async model => {
+        const other = { ...copy, payload: { ...copy.payload, model } };
+        const sources = layout === 'same' ? [root(before ? [other, step] : [step, other])] : [root([other]), root([step])];
+        return readRoots(t, layout === 'reverse' ? sources.reverse() : sources, isolated);
+      };
+      const config = await read('gpt-6.2-sol');
+      const complete = { input: 5, output: 2, totalTokens: 10 };
+      for (const model of ['other-model', 'Unknown model']) {
+        await checkNative({ ...await read(model), ...nativeFixture(t, false, [complete]) });
+      }
+      for (const [usage, valid] of [
+        [complete, true], [{ ...complete, cacheRead: 3 }, true],
+        [{ ...complete, totalTokens: 11 }, false], [{ ...complete, cacheRead: 0 }, false],
+        [{ output: 2, totalTokens: 10 }, false], [{ input: 5, totalTokens: 10 }, false],
+      ]) {
+        await checkNative({ ...config, ...nativeFixture(t, false, [usage]) }, valid ? [5, 3, 0, 2, 0] : undefined);
+      }
+    });
+  }
+}

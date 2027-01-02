@@ -283,8 +283,9 @@ Each `turnLimits` and `adjacent` tuple may end with a response-specific
 model hash. Conflicting known models block refresh. An absent model or an
 older tuple without that hash can reveal a contradiction but cannot supply
 a priced split. Only copies with matching model evidence can supply explicit
-cache or reasoning subsets. The selected call still needs its own primary
-counts. Check the final priced prompt and total against the neighboring
+cache or reasoning subsets. Apply those verified subsets before checking
+whether the call is complete enough to match a cumulative step. The
+selected call still needs its own primary counts. Check the final priced prompt and total against the neighboring
 counts again. For OpenClaw, an unverified cache split cannot supply the
 difference between net input and the reported inclusive prompt. A conflicting copy
 excludes the response and stops refresh. A copy of that response cannot
