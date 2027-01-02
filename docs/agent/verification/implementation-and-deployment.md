@@ -207,7 +207,18 @@ The revised control shifts only earlier calls. Recovery now follows the
 sequence across roots. Packing full legacy IDs keeps both 1,900-step
 fixtures below 8 MB. All 74 additions passed, including reuse of a
 pre-upgrade ledger ID and rejection of malformed groups.
-The wider suite passed 2,109 tests. Two opt-in integrations and a Linux UID test
+Review 33 found that an independent bad step after a next-day reset
+could invalidate the selected response. With nonzero cache writes the
+1,900-step fixture also exceeded the transport and alias limits. Twenty
+of 52 cases initially failed. The reader now separates subsequent calls
+after a confirmed zero reset and indexes incompatible primary counts
+separately for rejection only. All 48 reset cases and four volume cases
+passed. With cache writes, exports measured 5,762,403 bytes for neighboring
+steps and 7,151,637 for selected steps, including the final newline. Six
+additional controls initially grouped two steps under a single late call
+and correctly failed. With distinct turns all 12 legacy ledger cases
+rejected incompatible counts before any simulated write.
+The wider suite passed 2,171 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

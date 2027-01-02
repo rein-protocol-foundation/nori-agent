@@ -191,13 +191,22 @@ and the start of the selected day (exclusive) without exporting a neighboring
 timestamp. The reader checks the marker and size of each block list. For
 independent responses on both sides of recovery it excludes only evidence
 before recovery. Repeated snapshots and intervening increments preserve
-the restored baseline's scope. Ledger IDs are unchanged.
+the restored baseline's scope. A valid zero checkpoint on the following day
+can start an independent sequence. The `beforeReset` and `afterReset` markers
+and `resetWindows` use the same block comparison to separate later responses
+from a confirmed selected step. Calls before the reset still constrain it.
+Ledger IDs are unchanged.
 
 The optional `priorGroups` field groups legacy IDs by neighboring turn.
 Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
 row instead of repeating the target in each pair. Each group uses canonical
 base64 for the concatenated full 32-byte IDs. Readers also accept the original
-`prior` and `checkpointKeys` entries. The scheduler's 8 MB limit still applies.
+`prior` and `checkpointKeys` entries. For more than 32 legacy counter combinations
+per step, `legacyConflicts` separately indexes old variants whose primary counts
+disagree with the step. It stores 12-byte prefixes grouped by opaque row or turn
+ID. A hit, including a coincidental prefix match, can only block a refresh.
+Reuse still requires the full identifier and identical accounting. The scheduler's
+8 MB limit still applies.
 
 When copies reveal a contradiction
 only after import, the reader checks the affected interval against linked

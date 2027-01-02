@@ -192,7 +192,7 @@ function sameAccounting(expected, actual) {
   return actual.in != null && actual.out != null && Date.parse(expected.t) === Date.parse(actual.t) && expected.provider === actual.provider && expected.model === actual.model &&
     ['in', 'out', 'cache_read', 'cache_write', 'cache_write_1h', 'reasoning', 'status'].every(key => whole(expected[key]) === whole(actual[key]));
 }
-async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map()) {
+async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set()) {
   if (!rows.length) return { matched: 0, pending: 0 };
   const owned = new Map(rows.map(row => [row.rid, row]));
   const interval = validateBounds(options.bounds);
@@ -201,7 +201,9 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     end: new Date(interval.end + SANDBOX_WINDOW).toISOString(),
   } : options.bounds;
   let matched = 0; const seen = new Set();
-  for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported', checkpointKeys: priorKeys })) {
+  const checkpointKeys = { has: id => priorKeys.has(id) || blocked.has(legacyTag(id)) };
+  for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported', checkpointKeys })) {
+    if (blocked.has(legacyTag(actual.rid))) throw new Error('Conflicting native reported usage identity');
     let row = owned.get(actual.rid);
     // Before stable transition IDs, the append-only ledger hashed optional
     // counters too. Only reuse an unambiguous, accounting-identical old row.
@@ -523,7 +525,7 @@ function journalDeltas(journals) {
 // counts) set to zero. Each component could be the difference, the entire
 // current count (missing baseline or reset), or zero. Check only possible
 // IDs. Never price from these variants or infer a missing field from them.
-function checkpointAliases(item) {
+function checkpointAliases(item, ranges, target) {
   let variants = [{}];
   for (const key of codexKeys) {
     const end = item.total[key] ?? 0, start = item.previous?.[key] ?? 0;
@@ -531,9 +533,20 @@ function checkpointAliases(item) {
     variants = variants.flatMap(prefix => [...values].map(value => ({ ...prefix, [key]: value })));
   }
   // The old collector skipped empty deltas and rejected cache overflow.
-  return variants.filter(value => Object.values(value).some(Boolean) &&
-    value.cached_input_tokens + value.cache_write_input_tokens <= value.input_tokens)
-    .map(value => 'nori-usage:' + hash(codexIdentity(item, value)));
+  const ids = [], conflicts = [];
+  for (const value of variants) {
+    if (!Object.values(value).some(Boolean) ||
+        value.cached_input_tokens + value.cache_write_input_tokens > value.input_tokens) continue;
+    const id = hash(codexIdentity(item, value));
+    // Only a different primary count goes into the rejection index.
+    // A hit can stop a refresh, never establish identity or grant credit.
+    // Keep the complete ID for every potentially compatible combination.
+    if (variants.length > 32 && (value.input_tokens !== item.usage.input_tokens ||
+        value.output_tokens !== item.usage.output_tokens)) conflicts.push(id.slice(0, 24));
+    else ids.push('nori-usage:' + id);
+  }
+  if (conflicts.length) ranges.legacyConflicts.push([target, Buffer.from(conflicts.join(''), 'hex').toString('base64')]);
+  return ids;
 }
 
 function checkpointIdentity(item) {
@@ -953,6 +966,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
           if (selected) group.relevant = true;
+          if (ms >= bounds.end && item.usage && item.total.input_tokens === 0 && item.total.output_tokens === 0) {
+            group.resetAt = Math.min(group.resetAt ?? ms, ms);
+          }
           if (selected && item.usage && (item.usage.input_tokens || item.usage.output_tokens) &&
               item.recoveryAt != null && item.recoveryAt >= bounds.start - 25 * 3600000 && item.recoveryAt < bounds.start &&
               (group.recoveryAt == null || item.recoveryAt > group.recoveryAt) &&
@@ -962,7 +978,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             group.recoveryAt = item.recoveryAt;
             const id = 'nori-usage:' + hash(checkpointIdentity(item));
             rememberTurn(turnKeys, item, id, 'resumed');
-            ranges.recoveryWindows.push([turnKey(item), id, recoveryWindow(item, bounds.start)]);
+            ranges.recoveryWindows.push([turnKey(item), id, timeWindow(item, item.recoveryAt, bounds.start)]);
           }
           if (!item.p && !item.usage && validIdentity(item.turn) && validIdentity(item.threadId)) {
             // A broken transition has no billable row, but a different root
@@ -993,7 +1009,20 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         turns.set(item.turn, group);
       }
       const observations = [];
-      for (const { calls, checkpoints, recoveryAt } of turns.values()) {
+      for (const group of turns.values()) {
+        const { calls, checkpoints, recoveryAt, resetAt } = group;
+        if (resetAt != null) {
+          const anchor = checkpoints.find(step => step.usage && Date.parse(step.t) >= bounds.start &&
+            Date.parse(step.t) < bounds.end && (step.usage.input_tokens || step.usage.output_tokens));
+          if (anchor && validIdentity(anchor.turn) && validIdentity(anchor.threadId)) {
+            const id = 'nori-usage:' + hash(checkpointIdentity(anchor));
+            rememberTurn(turnKeys, anchor, id, 'beforeReset');
+            ranges.resetWindows.push([turnKey(anchor), id, timeWindow(anchor, resetAt, bounds.end + 25 * 3600000)]);
+            for (const step of checkpoints) if (Date.parse(step.t) >= resetAt && Date.parse(step.t) < bounds.end + 25 * 3600000) {
+              rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'afterReset');
+            }
+          } else delete group.resetAt;
+        }
         if (recoveryAt != null) for (const step of checkpoints) {
           if (step.recoveryAt === recoveryAt && step.usage && Date.parse(step.t) < bounds.start) {
             rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'continued');
@@ -1019,12 +1048,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               item.outsideRid = 'nori-usage:' + rid;
               if (ms < bounds.start) {
                 rememberTurn(turnKeys, item, item.outsideRid, 'earlier');
-                ranges.callWindows.push([turnKey(item), item.outsideRid, callWindow(item, ms)]);
               }
+              ranges.callWindows.push([turnKey(item), item.outsideRid, callWindow(item, ms)]);
               rememberAdjacent(ranges, item.outsideRid, checkpointCall(item).evidence);
             } else if (item.usage && Object.values(item.usage).some(Boolean)) {
               rid = hash(checkpointIdentity(item));
-              const aliases = checkpointAliases(item);
+              const aliases = checkpointAliases(item, ranges, turnKey(item));
               if (aliases.length) ranges.priorGroups.push([turnKey(item), packKeys(aliases)]);
             }
             if (rid) rememberTurn(turnKeys, item, 'nori-usage:' + rid);
@@ -1041,7 +1070,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             agent: `nori:${source.id}:${item.cli ? 'cli' : 'codex'}`, aliases: map,
             responseId: item.p?.response_id, identity });
           if (!item.p) {
-            for (const alias of checkpointAliases(item)) rememberCheckpoint(priorKeys, alias, row.rid);
+            for (const alias of checkpointAliases(item, ranges, row.rid)) rememberCheckpoint(priorKeys, alias, row.rid);
           }
           item.rid = row.rid;
           if (validIdentity(item.turn) && validIdentity(item.threadId)) rememberTurn(turnKeys, item, row.rid);
@@ -1060,6 +1089,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           group.calls = group.calls.filter(item => item.rid || Date.parse(item.t) >= group.recoveryAt);
           group.checkpoints = group.checkpoints.filter(item => item.recoveryAt === group.recoveryAt || Date.parse(item.t) >= bounds.start);
         }
+        // A valid zero checkpoint starts a new sequence. Check the
+        // selected calls without a later response owned by that sequence.
+        if (group.resetAt != null && independent && outside.some(item => Date.parse(item.t) >= group.resetAt)) {
+          group.calls = group.calls.filter(item => Date.parse(item.t) < group.resetAt);
+          group.checkpoints = group.checkpoints.filter(item => Date.parse(item.t) < group.resetAt);
+        }
         const separate = independent && group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
         // Late per-call evidence supersedes the cumulative receipt, but an
         // earlier refresh may already have recorded the step. A single
@@ -1071,7 +1106,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           if (!candidates.length || !item.usage || seen.has(item.checkpoint) ||
               !Object.values(item.usage).some(Boolean)) continue;
           seen.add(item.checkpoint);
-          const aliases = checkpointAliases(item);
+          const aliases = checkpointAliases(item, ranges, candidates[0]);
           aliases.push('nori-usage:' + hash(checkpointIdentity(item)));
           for (const alias of aliases) {
             if (ids.has(alias)) continue;
@@ -1125,20 +1160,55 @@ function rememberTurn(keys, item, rid, kind = item.p ? 'call' : 'step') {
 function packKeys(keys) {
   return Buffer.from(keys.map(id => id.slice('nori-usage:'.length)).join(''), 'hex').toString('base64');
 }
-function unpackKeys(value, limit) {
-  if (typeof value !== 'string' || !value.length || value.length > Math.ceil(limit * 32 / 3) * 4) throw Error();
+function unpackKeys(value, limit, width = 32) {
+  if (typeof value !== 'string' || !value.length || value.length > Math.ceil(limit * width / 3) * 4) throw Error();
   const bytes = Buffer.from(value, 'base64');
-  if (bytes.length % 32 || bytes.length > limit * 32 || bytes.toString('base64') !== value) throw Error();
+  if (bytes.length % width || bytes.length > limit * width || bytes.toString('base64') !== value) throw Error();
   return bytes;
 }
 function* packedIds(bytes) {
   for (let i = 0; i < bytes.length; i += 32) yield 'nori-usage:' + bytes.toString('hex', i, i + 32);
 }
 
+// A mismatched legacy primary count can never be an accounting match.
+// Compare its compact rejection tag with observed IDs only. Even an
+// accidental collision can only refuse the refresh. No tag is a row key.
+function legacyTag(id) {
+  return isUsageKey(id) ? id.slice('nori-usage:'.length, 'nori-usage:'.length + 24) : null;
+}
+function checkLegacyConflicts(groups, turnKeys, identities, reject, checkLedger) {
+  const blocked = new Set();
+  if (!groups.length) return blocked;
+  const known = new Map(), calls = new Map();
+  for (const id of identities.keys()) {
+    const tag = legacyTag(id);
+    if (!known.has(tag)) known.set(tag, []);
+    known.get(tag).push(id);
+  }
+  for (const [turn, kind, id] of turnKeys) {
+    if (kind !== 'call' || !identities.has(id)) continue;
+    if (!calls.has(turn)) calls.set(turn, new Set());
+    calls.get(turn).add(id);
+  }
+  for (const [target, packed] of groups) {
+    const targets = identities.has(target) ? [target] : calls.get(target);
+    if (!targets) continue;
+    const bytes = unpackKeys(packed, 243, 12);
+    for (let i = 0; i < bytes.length; i += 12) {
+      const tag = bytes.toString('hex', i, i + 12);
+      if (checkLedger) blocked.add(tag);
+      if (!known.has(tag)) continue;
+      for (const id of known.get(tag)) reject(id);
+      for (const id of targets) reject(id);
+    }
+  }
+  return blocked;
+}
+
 function linkTurnKeys(keys, identities, priorKeys, conflict, cmo, priorGroups) {
   const turns = new Map();
   for (const [key, kind, rid] of keys) {
-    if (kind === 'resumed' || kind === 'earlier' || kind === 'continued') continue;
+    if (kind === 'resumed' || kind === 'earlier' || kind === 'continued' || kind === 'beforeReset' || kind === 'afterReset') continue;
     if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set(), invalidStep: new Set(), invalidAdjacentStep: new Set() });
     // A recovering checkpoint has no usable delta either. Its own end
     // counts can serve as the next baseline, unlike a broken checkpoint.
@@ -1425,10 +1495,10 @@ function boundaryComponents(field, spans, byTurn, free, target) {
   }
 }
 
-// Compare a neighboring call with another root's recovery window without
-// exporting either timestamp. A call belongs to one aligned block at each
-// power-of-two scale. Cover the half-open interval [recovery, day start)
-// with disjoint blocks. Membership requires one shared opaque block ID.
+// Compare a neighboring call with another root's recovery or reset window
+// without exporting either timestamp. A call belongs to one aligned block
+// at each power-of-two scale. Cover a half-open interval with disjoint
+// blocks. Membership requires one shared opaque block ID.
 // The 25-hour lookback fits in 27 levels of millisecond blocks.
 function timeBlock(item, level, index) {
   return createHash('sha256').update(JSON.stringify(['codex-window', item.threadId, item.turn, level, index])).digest();
@@ -1437,9 +1507,8 @@ function callWindow(item, ms) {
   return Buffer.concat(Array.from({ length: 27 }, (_, level) =>
     timeBlock(item, level, Math.floor(ms / 2 ** level)))).toString('base64');
 }
-function recoveryWindow(item, end) {
+function timeWindow(item, start, end) {
   const blocks = [];
-  let start = item.recoveryAt;
   for (let level = 0; start < end; level++) {
     if (start % 2) blocks.push(timeBlock(item, level, start++));
     if (end % 2) blocks.push(timeBlock(item, level, --end));
@@ -1449,9 +1518,9 @@ function recoveryWindow(item, end) {
   return Buffer.concat(blocks).toString('base64');
 }
 
-// Split only the validation view. Keep ledger aliases and raw export
-// metadata unchanged. A later day can still contribute to the resumed
-// sequence, while an independently owned earlier call cannot.
+// Split only the validation view. Retain ledger aliases across the boundary.
+// A later response still contributes unless a zero reset starts a separate
+// sequence. Likewise, preserve earlier responses since the last recovery.
 function afterRecovery(ranges, turnKeys, identities) {
   const resumed = new Set(), earlier = new Set(), current = new Set(), previous = new Set();
   const selected = new Set(ranges.endpoints.map(([step]) => 'nori-usage:' + step));
@@ -1459,33 +1528,43 @@ function afterRecovery(ranges, turnKeys, identities) {
     if (kind === 'resumed' && selected.has(id)) resumed.add(turn);
     if (kind === 'earlier' && !identities.has(id)) earlier.add(id);
   }
-  if (!resumed.size) return { ranges, turnKeys };
+  if (!resumed.size && !ranges.resetWindows.length) return { ranges, turnKeys };
   const windows = new Map();
   for (const [turn, id, packed] of ranges.recoveryWindows) {
     if (!selected.has(id)) continue;
     if (!windows.has(turn)) windows.set(turn, new Set());
     for (const key of packedIds(unpackKeys(packed, 54))) windows.get(turn).add(key);
   }
+  const resets = new Map(), later = new Set(), following = new Set();
+  for (const [turn, id, packed] of ranges.resetWindows) {
+    if (!selected.has(id)) continue;
+    if (!resets.has(turn)) resets.set(turn, new Set());
+    for (const key of packedIds(unpackKeys(packed, 54))) resets.get(turn).add(key);
+  }
   for (const [turn, id, packed] of ranges.callWindows) {
-    const window = windows.get(turn);
-    if (!window) continue;
+    if (identities.has(id) || (!windows.has(turn) && !resets.has(turn))) continue;
     for (const key of packedIds(unpackKeys(packed, 27))) {
-      if (window.has(key)) { earlier.delete(id); break; }
+      if (windows.get(turn)?.has(key)) earlier.delete(id);
+      if (resets.get(turn)?.has(key)) later.add(id);
     }
   }
   for (const [, kind, id] of turnKeys) if (kind === 'continued') earlier.delete(id);
   for (const [turn, kind, id] of turnKeys) {
-    if (kind !== 'call' || !resumed.has(turn)) continue;
+    if (kind === 'afterReset' && !identities.has(id)) later.add(id);
+    if (kind !== 'call' || (!resumed.has(turn) && !resets.has(turn))) continue;
     if (identities.has(id)) current.add(turn);
-    if (earlier.has(id)) previous.add(turn);
+    if (resumed.has(turn) && earlier.has(id)) previous.add(turn);
+    if (resets.has(turn) && later.has(id)) following.add(turn);
   }
-  const separate = turn => current.has(turn) && previous.has(turn);
+  const separate = turn => current.has(turn) && (previous.has(turn) || following.has(turn));
+  const excluded = (turn, id) => current.has(turn) &&
+    ((previous.has(turn) && earlier.has(id)) || (following.has(turn) && later.has(id)));
   return {
     turnKeys: turnKeys.filter(([turn, kind, id]) =>
-      !separate(turn) || !earlier.has(id) || (kind !== 'call' && kind !== 'step')),
+      !excluded(turn, id) || (kind !== 'call' && kind !== 'step')),
     ranges: {
       ...ranges,
-      contextSteps: ranges.contextSteps.filter(([step, turn]) => !separate(turn) || !earlier.has('nori-usage:' + step)),
+      contextSteps: ranges.contextSteps.filter(([step, turn]) => !excluded(turn, 'nori-usage:' + step)),
       // Rebuild these intervals from the retained endpoints. Source-local
       // projections can still include the old sequence's contributions.
       boundaries: ranges.boundaries.filter(([, , members]) => !members.some(([turn]) => separate(turn))),
@@ -2217,10 +2296,10 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const turns = value.turnKeys === undefined ? [] : value.turnKeys;
     if (!Array.isArray(turns) || turns.length > MAX_ROWS || !turns.every(pair =>
       Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && /^[a-f0-9]{64}$/.test(pair[0]) &&
-      ['call', 'step', 'prior', 'incomplete', 'invalidStep', 'invalidAdjacentStep', 'recoveryStep', 'adjacentRecoveryStep', 'resumed', 'earlier', 'continued'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
+      ['call', 'step', 'prior', 'incomplete', 'invalidStep', 'invalidAdjacentStep', 'recoveryStep', 'adjacentRecoveryStep', 'resumed', 'earlier', 'continued', 'beforeReset', 'afterReset'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
       throw new Error('Invalid turn inventory');
     }
-    for (const [name, kind, limit] of [['callWindows', 'earlier', 27], ['recoveryWindows', 'resumed', 54]]) {
+    for (const [name, kind, limit] of [['callWindows', 'call', 27], ['recoveryWindows', 'resumed', 54], ['resetWindows', 'beforeReset', 54]]) {
       const tuples = value[name] === undefined ? [] : value[name];
       if (!Array.isArray(tuples) || tuples.length > MAX_ROWS) throw Error();
       const markers = new Set(turns.filter(([, k]) => k === kind).map(([turn, , id]) => turn + id));
@@ -2234,7 +2313,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         ranges[name].push(tuple);
       }
       for (const [turn, type, id] of turns) {
-        if (type === (name === 'callWindows' ? 'call' : 'resumed') &&
+        if (type === (name === 'callWindows' ? 'earlier' : kind) &&
             markers.has(turn + id) && !supplied.has(turn + id)) throw Error();
       }
     }
@@ -2286,6 +2365,19 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
       turnKeys.push([turn, missing ? 'incomplete' : kind, rid]);
+    }
+    if (value.legacyConflicts !== undefined) {
+      if (!Array.isArray(value.legacyConflicts) || value.legacyConflicts.length > MAX_ROWS) throw Error();
+      const turnIds = new Map(turns.filter(([, kind]) => kind === 'step' || kind === 'call').map(([turn, , id]) => [id, turn]));
+      const knownTurns = new Set(turnIds.values());
+      for (const pair of value.legacyConflicts) {
+        if (!Array.isArray(pair) || pair.length !== 2) throw Error();
+        const [target, packed] = pair;
+        unpackKeys(packed, 243, 12);
+        if (knownTurns.has(target) || (isUsageKey(target) && current.has(target))) ranges.legacyConflicts.push(pair);
+        else if (turnIds.has(target)) ranges.legacyConflicts.push([turnIds.get(target), packed]);
+        else if (!isUsageKey(target) || !exportedRows.has(target)) throw Error();
+      }
     }
     for (const pair of pairs) {
       if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
@@ -2739,7 +2831,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
-    allocations: [], adjacent: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], recoveryWindows: [], callWindows: [] };
+    allocations: [], adjacent: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], resetWindows: [], callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
@@ -2759,6 +2851,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     const operation = cmo?.byRid.get(rid);
     if (operation) operation.conflict = true;
   }
+  const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
+    requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
   // rebuilds them from the endpoints after it narrows the export.
   const active = afterRecovery(ranges, turnKeys, identities);
@@ -2839,7 +2933,7 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   });
   let pricing = 'not-refreshed', native;
   if (requireNativePrices || readNativePrices) {
-    try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches, priorKeys); pricing = 'native-reported'; }
+    try { native = await applyNativeReported(undisputed, { bounds, magpieUrl, fetchImpl }, dispatches, priorKeys, blocked); pricing = 'native-reported'; }
     catch (error) {
       // Conflicting identities must fail rather than silently displaying one payload.
       if (requireNativePrices || /^(?:Conflicting|Duplicate) native reported usage identity$/.test(error.message)) throw error;
@@ -2906,7 +3000,11 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     if (ranges.boundaries.length) exportMetadata.boundaries = ranges.boundaries;
     if (ranges.turnLimits.length) exportMetadata.turnLimits = ranges.turnLimits;
     if (explicitTotals.length) exportMetadata.explicitTotals = explicitTotals;
-    for (const name of ['priorGroups', 'callWindows', 'recoveryWindows']) {
+    const guards = ranges.legacyConflicts.map(([target, packed]) => [owners.get(target) ?? target, packed])
+      .filter(([target]) => !isUsageKey(target) || ids.has(target));
+    if (guards.length > MAX_ROWS) throw Error();
+    if (guards.length) exportMetadata.legacyConflicts = guards;
+    for (const name of ['priorGroups', 'callWindows', 'recoveryWindows', 'resetWindows']) {
       if (ranges[name].length > MAX_ROWS) throw Error();
       if (ranges[name].length) exportMetadata[name] = ranges[name];
     }
