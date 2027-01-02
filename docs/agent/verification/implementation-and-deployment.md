@@ -330,6 +330,17 @@ continuous evidence. All 288 same-directory controls and 66 dispatch
 checks passed. The wider suite passed 12,620 with the same three skips.
 Scaffold and whitespace checks passed. Native persistence remains for CI.
 
+Independent review blocked `0da426ef`. At the second reset, checking
+only the local predecessor lost the ambiguity from the first reset.
+All 96 cases without a proven order posted 108 tokens even though 132
+was also possible. The reader now compares each proposed start with
+the original chain before joining any copies. All 384 four-file cases
+passed, including both proven orders, contradictory histories and
+reverse retries. Another 768 five-file controls passed with either an
+intervening advance or a third reset. All 66 dispatch checks passed.
+The wider suite passed 13,004 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

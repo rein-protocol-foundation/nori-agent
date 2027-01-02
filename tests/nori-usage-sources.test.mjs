@@ -5539,6 +5539,33 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const order of ['abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
+    'cabd', 'cadb', 'cbad', 'cbda', 'cdab', 'cdba', 'dabc', 'dacb', 'dbac', 'dbca', 'dcab', 'dcba']) {
+    for (const proof of ['none', 'lower', 'higher', 'both']) {
+      test('a circular ACP history across consecutive resets needs a proven start, ' + [mode, order, proof], async t => {
+        const [one, two, three, four] = [1, 2, 3, 4].map(n => cumulative(snapshot(11 * n, n, 0)));
+        const files = { a: [one, two], b: [two, four], c: [four, three], d: [three, one] };
+        const roots = [...order].map(key => checkpointFixture(t, files[key]));
+        if (proof === 'lower' || proof === 'both') roots.push(checkpointFixture(t, [two, four, three, one, two]));
+        if (proof === 'higher' || proof === 'both') roots.push(checkpointFixture(t, [four, three, one, two, four]));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (proof === 'none' || proof === 'both') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          assert.ok(receipt.rows.every(row => row.in !== 44));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 5);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 5);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), proof === 'lower' ? 108 : 132);
+      });
+    }
+  }
+
   for (const history of ['start', 'resume', 'advance']) for (const zero of [false, true])
     for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
     test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant, history], async t => {

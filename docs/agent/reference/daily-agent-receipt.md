@@ -179,6 +179,9 @@ total. Trace the reset through all shared physical steps, even when
 the reset and the later increase are in different files. If more than
 one order fits and the orders imply different initial charges, refuse
 the refresh unless a continuous journal establishes the starting point.
+For successive resets, compare each proposed start with the start of
+the entire observed chain. A later reset alone cannot settle an earlier
+choice between two possible copies.
 An unchanged closing snapshot identifies its last advance. It cannot
 prove that an earlier increment in another file came before the reset.
 Trace the observed steps after the reset before removing any copies.
@@ -283,6 +286,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的
 实际步骤追溯重置。如果多种顺序都成立却会计入不同的重置前首笔，必须由连续日志
 证明起点，否则拒绝刷新。
+连续重置时，要把每个推测的起点与整段实测历史的起点核对。后一次重置本身不能
+消除前一次重置中哪条是副本的歧义。
 重复末条只能指向上一次实际增量，不能证明另一文件中更早的增量发生在重置前。
 删除副本前，先沿重置后实际记录的步骤核对顺序。若两份历史各自证明的首笔不同，
 则排除两笔并拒绝刷新。

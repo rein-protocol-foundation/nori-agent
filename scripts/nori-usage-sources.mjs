@@ -1641,19 +1641,22 @@ function separateResetCopies(ranges) {
   const recorded = [...pairs.values()];
   const confirmed = new Set(related), alternatives = new Set();
   const unchanged = new Map([...repeats].map(key => [key, copies.get(key)]));
+  const physical = ledgerResetOrigins(ranges);
   function trace(aliases, advances = aliases) {
-    const origins = ledgerResetOrigins(ranges, aliases, advances);
+    const origins = aliases ? ledgerResetOrigins(ranges, aliases, advances) : physical;
     for (const [local, step] of recorded) {
-      const first = initial.get(origins.get(ledgerLink(step)));
+      const reset = ledgerLink(step);
+      const first = initial.get(origins.get(reset));
       if (!first) continue;
       related.add(first + step);
-      const key = ledgerLink(local);
-      if (aliases?.has(key)) {
-        // A repeat proves continuity only as far as its last advance.
-        // Joining an earlier increment still needs independent evidence.
-        if (!confirmed.has(first + step) && resolveCopy(unchanged, key) !== ledgerLink(first)) {
-          alternatives.add(first + step);
-        }
+      // Compare with the start of the entire observed chain. A later
+      // reset may have no local copy even though the first reset did.
+      // An unchanged observation alone never adds an initial charge.
+      if (aliases && !confirmed.has(first + step) &&
+          resolveCopy(unchanged, physical.get(reset) ?? ledgerLink(local)) !== ledgerLink(first)) {
+        alternatives.add(first + step);
+      }
+      if (aliases?.has(ledgerLink(local))) {
         pairs.set(first + step, [first, step]);
       }
     }
