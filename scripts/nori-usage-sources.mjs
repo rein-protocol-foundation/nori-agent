@@ -1065,7 +1065,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'earlier');
           }
           if (step.recoveryAt === recoveryAt && step.usage && Date.parse(step.t) < bounds.start) {
-            rememberTurn(turnKeys, step, 'nori-usage:' + hash(checkpointIdentity(step)), 'continued');
+            const id = 'nori-usage:' + hash(checkpointIdentity(step));
+            rememberTurn(turnKeys, step, id, 'continued');
+            ranges.callWindows.push([turnKey(step), id, callWindow(step, Date.parse(step.t))]);
           }
         }
         // A per-call record outside the receipt constrains the evidence
@@ -1629,7 +1631,9 @@ function assignSequences(ranges, keys, identities) {
     }
     tuple[0] = list[low]?.low <= ms ? list[low].key : assigned.get(turn + id) ?? turn;
   }
-  for (const tuple of ranges.callWindows) tuple[0] = assigned.get(tuple[0] + tuple[1]) ?? tuple[0];
+  for (const list of [ranges.callWindows, ranges.recoveryWindows]) {
+    for (const tuple of list) tuple[0] = assigned.get(tuple[0] + tuple[1]) ?? tuple[0];
+  }
 }
 
 // Split only the validation view. Retain ledger aliases across the boundary.
@@ -1649,26 +1653,35 @@ function afterRecovery(ranges, turnKeys, identities) {
   }
   for (const [turn, kind, id] of turnKeys) {
     if (kind === 'resumed' && selected.has(id)) resumed.add(turn);
-    if (kind === 'earlier' && !identities.has(id)) earlier.add(id);
+    if (kind === 'earlier' && !identities.has(id)) earlier.add(turn + id);
   }
   if (!resumed.size) return { ranges, turnKeys, links: turnKeys };
+  // Each recovery window ends at midnight. The intersection starts at
+  // the latest recovery, even if a prefix copy stops after an older one.
+  // A point matches exactly one disjoint block in each containing window.
+  // Count shared blocks once per window to avoid scanning every copy for
+  // each neighboring call or step.
   const windows = new Map();
   for (const [turn, id, packed] of ranges.recoveryWindows) {
     if (!selected.has(id)) continue;
-    if (!windows.has(turn)) windows.set(turn, new Set());
-    for (const key of packedIds(unpackKeys(packed, 54))) windows.get(turn).add(key);
-  }
-  for (const [turn, id, packed] of ranges.callWindows) {
-    if (identities.has(id) || !windows.has(turn)) continue;
-    for (const key of packedIds(unpackKeys(packed, 27))) {
-      if (windows.get(turn).has(key)) earlier.delete(id);
+    if (!windows.has(turn)) windows.set(turn, { count: 0, blocks: new Map() });
+    const window = windows.get(turn);
+    window.count++;
+    for (const key of packedIds(unpackKeys(packed, 54))) {
+      window.blocks.set(key, (window.blocks.get(key) ?? 0) + 1);
     }
   }
-  for (const [, kind, id] of turnKeys) if (kind === 'continued') earlier.delete(id);
+  for (const [turn, id, packed] of ranges.callWindows) {
+    const window = windows.get(turn);
+    if (!window || !earlier.has(turn + id)) continue;
+    let matches = 0;
+    for (const key of packedIds(unpackKeys(packed, 27))) matches += window.blocks.get(key) ?? 0;
+    if (matches === window.count) earlier.delete(turn + id);
+  }
   // The linked increment proves which sequence is active even if
   // neither side has a per-call record. Older steps cannot lend capacity,
   // and older calls cannot consume it. Keep their unfiltered ledger keys.
-  const excluded = (turn, id) => resumed.has(turn) && earlier.has(id);
+  const excluded = (turn, id) => resumed.has(turn) && earlier.has(turn + id);
   const links = turnKeys.filter(([turn, kind, id]) => !excluded(turn, id) ||
     (kind !== 'invalidAdjacentStep' && kind !== 'adjacentRecoveryStep'));
   return {
@@ -2453,7 +2466,8 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     for (const [name, kind, limit] of [['callWindows', 'call', 27], ['recoveryWindows', 'resumed', 54]]) {
       const tuples = value[name] === undefined ? [] : value[name];
       if (!Array.isArray(tuples) || tuples.length > MAX_ROWS) throw Error();
-      const markers = new Set(turns.filter(([, k]) => k === kind).map(([turn, , id]) => turn + id));
+      const markers = new Set(turns.filter(([, k]) => k === kind || (kind === 'call' && k === 'continued'))
+        .map(([turn, , id]) => turn + id));
       const supplied = new Set();
       for (const tuple of tuples) {
         if (!Array.isArray(tuple) || tuple.length !== 3 || typeof tuple[0] !== 'string' ||
@@ -2464,7 +2478,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         ranges[name].push(tuple);
       }
       for (const [turn, type, id] of turns) {
-        if (type === (name === 'callWindows' ? 'earlier' : kind) &&
+        if ((name === 'callWindows' ? type === 'earlier' || type === 'continued' : type === kind) &&
             markers.has(turn + id) && !supplied.has(turn + id)) throw Error();
       }
     }

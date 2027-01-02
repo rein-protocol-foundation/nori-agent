@@ -2802,10 +2802,13 @@ for (const mode of ['direct', 'isolated', 'wide']) for (const adjacent of [true,
   }
 }
 
-for (const turns of ['same', 'different']) for (const adjacent of [false, true]) {
+for (const turns of ['same', 'different']) for (const adjacent of [false, true, 'restored']) {
   test('busy mixed journal, ' + turns + ' turns, adjacent=' + adjacent, async t => {
     const start = Date.parse(bounds.start) - (adjacent ? 2000000 : 0);
-    const events = [];
+    const events = adjacent === 'restored' ? [
+      cumulative({ input_tokens: 11 }, new Date(start - 1000).toISOString()),
+      cumulative(snapshot(0, 0, 0), new Date(start).toISOString()),
+    ] : [];
     for (let n = 1; n <= 1900; n++) {
       const timestamp = new Date(start + n * 1000).toISOString();
       const turn_id = turns === 'same' ? 'turn-1' : 'step-' + n;
@@ -3039,4 +3042,57 @@ for (const isolated of [false, true]) for (const layout of ['same', 'split', 're
       await checkNative(config, total === 16 ? [8, 0, 0, 2, 0] : undefined);
     });
   }
+}
+
+function repeatedRecovery(selected, priorReason = 0) {
+  const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+  const invalid = n => cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(n));
+  const prefix = [invalid(-7), cumulative(snapshot(0, 0, 0), at(-6)), cumulative(snapshot(5, 1, priorReason), at(-5))];
+  const steps = [...prefix, invalid(-4), cumulative(snapshot(0, 0, 0), at(-3)),
+    cumulative(snapshot(8, 2, 0), at(selected ? 1 : -1))];
+  return { at, steps, prefix };
+}
+
+for (const isolated of [false, true]) for (const reverse of [false, true]) {
+  const label = ', isolated=' + isolated + ', reverse=' + reverse;
+  for (const total of [9, 10, 11, 16, 17]) {
+    test('a prefix cannot restore capacity before the latest recovery, total=' + total + label, async t => {
+      const { at, steps, prefix } = repeatedRecovery(true);
+      const fragment = { ...record('fragment', { total_tokens: total }), timestamp: at(-1) };
+      const roots = [steps, [fragment], prefix].map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, reverse ? roots.reverse() : roots, isolated);
+      await checkNative(config, total <= 10 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+  for (const selected of [false, true]) for (const prior of [false, true]) for (const reason of [0, 1]) {
+    test('a prefix cannot change the restored response, selected step=' + selected +
+      ', prior call=' + prior + ', reasoning=' + reason + label, async t => {
+      const { at, steps, prefix } = repeatedRecovery(selected, 1);
+      const calls = [{ ...record('today', snapshot(8, 2, reason)), timestamp: at(1) }];
+      if (prior) calls.unshift({ ...record('old', snapshot(5, 1, 1)), timestamp: at(-5) });
+      const roots = [steps, calls, prefix].map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, reverse ? roots.reverse() : roots, isolated);
+      await checkNative(config, reason ? undefined : [8, 0, 0, 2, 0]);
+    });
+  }
+}
+
+for (const missing of [true, false]) {
+  test('a protected continuation needs a full block list, missing=' + missing, async t => {
+    const { steps, at } = repeatedRecovery(false);
+    const imported = await journalReader(t, checkpointFixture(t, [
+      ...steps, { ...record('today', snapshot(8, 2, 0)), timestamp: at(1) },
+    ]), true)();
+    await checkNative(imported, [8, 0, 0, 2, 0]);
+    const path = imported.imports[0].path, body = readFileSync(path, 'utf8');
+    assert.ok(!body.includes(at(-1)));
+    const data = JSON.parse(body);
+    const [, , step] = data.turnKeys.find(([, type]) => type === 'continued');
+    const i = data.callWindows.findIndex(([, id]) => id === step);
+    assert.notEqual(i, -1);
+    if (missing) data.callWindows.splice(i, 1);
+    else data.callWindows[i][2] = data.callWindows[i][2].slice(0, -4);
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(imported);
+  });
 }

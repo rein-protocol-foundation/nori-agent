@@ -186,12 +186,14 @@ an increment from a baseline restored in the preceding 25 hours. Prefer a
 selected increment. If only a response falls on the selected day, check
 it against the preceding restored increment. An older call cannot own a
 step after recovery.
-The `earlier` marker identifies previous calls and steps. A `continued`
-step still belongs to the restored sequence. For calls in separate roots,
-`callWindows` and `recoveryWindows` carry opaque, turn-specific hashes of
-aligned time blocks. A match places the call between recovery (inclusive)
-and the start of the selected day (exclusive) without exporting a neighboring
-timestamp. The reader checks the marker and size of each block list.
+The `earlier` marker identifies previous calls and steps. Each source marks
+steps in its restored sequence with `continued`. For calls and continued
+steps, `callWindows` and `recoveryWindows` carry opaque, turn-specific
+hashes of aligned time blocks. The reader checks the marker and size of
+each block list. It includes a neighboring point only when it matches
+every applicable recovery window for that turn. This selects the latest
+recovery through the start of the day, excluding midnight itself. A short
+copy cannot restore older capacity. Neighboring timestamps stay private.
 A selected increment establishes the restored sequence even when either
 side lacks per-call records. Older steps cannot increase its capacity and
 older calls cannot consume it. The reader still checks earlier ledger IDs.
