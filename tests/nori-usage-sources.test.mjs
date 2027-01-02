@@ -5049,6 +5049,49 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const reverse of [false, true]) for (const repeat of [false, true]) {
+    for (const skew of [-1, 0, 1, 3600000]) {
+      test('rotated mixed endpoint uses the checkpoint clock, ' + [mode, reverse, repeat, skew], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+        const events = [cumulative(usage), record('first', usage), second(cumulative(total, at(1000)))];
+        if (repeat) events.push(second(cumulative(total, at(2000))));
+        const last = events.at(-1);
+        events.push(second({ ...record('second', usage), timestamp: at((repeat ? 2000 : 1000) + skew) }));
+        const long = checkpointFixture(t, events), tail = checkpointFixture(t, [last]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const first = await refresh(reverse ? [tail, long] : [long, tail]);
+        assert.equal(first.refresh.accepted, 2);
+        assert.equal(first.rows.reduce((sum, row) => sum + row.in + row.out, 0), 24);
+        assert.ok(first.rows.some(row => row.t === events.at(-1).timestamp));
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.equal(service.reported.size, 2);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh([long])).refresh.skipped, 2);
+      });
+    }
+  }
+
+  test('an earlier independent step can precede a mixed reset despite the response clock, ' + mode, async t => {
+    const at = ms => new Date(Date.parse(time) + ms).toISOString();
+    const usage = snapshot(11, 1, 0);
+    const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+    const reset = checkpointFixture(t, [
+      cumulative(snapshot(22, 2, 0), at(-3000)), cumulative(snapshot(0, 0, 0), at(-2000)),
+      second({ ...record('independent', usage), timestamp: at(-1) }), second(cumulative(usage, at(1))),
+    ]);
+    const earlier = checkpointFixture(t, [cumulative(usage)]);
+    const service = nativeService();
+    const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+    assert.equal((await refresh(reset)).refresh.accepted, 2);
+    assert.equal((await refresh(earlier)).refresh.accepted, 1);
+    assert.equal((await refresh(reset)).refresh.skipped, 2);
+    assert.equal(service.reported.size, 3);
+  });
+
   for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
     test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
       const early = calendarDayBounds({ date: '2026-11-03' });
@@ -5075,4 +5118,18 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
       assert.equal(service.reported.size, 1);
     });
   }
+}
+
+for (const change of ['before', 'end', 'fraction', 'absent']) {
+  test('validate protected checkpoint clock, ' + change, async t => {
+    const root = checkpointFixture(t, [cumulative(snapshot(11, 1, 0))]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    const origin = data.origins[0];
+    assert.equal(origin[4], Date.parse(time));
+    if (change === 'absent') origin.pop();
+    else origin[4] = { before: Date.parse(bounds.start) - 1, end: Date.parse(bounds.end), fraction: Date.parse(time) + 0.5 }[change];
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config, change === 'absent' ? [11, 0, 0, 1, 0] : undefined);
+  });
 }

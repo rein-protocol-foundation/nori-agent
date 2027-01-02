@@ -103,7 +103,7 @@ test('native reported usage prices historical models and deduplicates after rest
       usage: { input_tokens: 8, output_tokens: 2 } } }, journal[2]];
   mixed[0].payload.id = 'mixed-thread';
   const writeMixed = events => writeFile(join(root, 'sessions', 'mixed.jsonl'), events.map(event =>
-    JSON.stringify({ ...event, timestamp: row.t })).join('\n') + '\n');
+    JSON.stringify({ ...event, timestamp: event.type === 'token_usage_record' ? new Date(Date.parse(row.t) + 1).toISOString() : row.t })).join('\n') + '\n');
   await writeMixed(mixed);
   const both = await checkpoint();
   assert.equal(both.refresh.accepted, 1);
@@ -121,6 +121,7 @@ test('native reported usage prices historical models and deduplicates after rest
   assert.equal(historical.priced, true);
   assert.equal(historical.cost, 1.6);
   assert.equal(historical.source, 'reported');
-  assert.match(page.rows.find(entry => entry.rid === call.rid).agent, /^nori:acp:codex:acp-end-[a-f0-9]{24}$/);
+  const marker = page.rows.find(entry => entry.rid === call.rid).agent;
+  assert.match(marker, /^nori:acp:codex:acp-end-[a-f0-9]{24}\.-1$/);
   assert.match(page.rows.find(entry => entry.rid !== row.rid && entry.rid !== call.rid).rid, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
 });

@@ -52,6 +52,15 @@ All 96 controls and 66 dispatch probes passed. The wider suite passed
 restart checks run in CI. A call-only first write cannot supply a
 checkpoint tag after the fact.
 
+Independent review blocked `24e2083c` when a response arrived 1 ms
+after its cumulative endpoint. Before the fix 32 of 64 clock comparisons
+double-counted a lone final copy after rotation. Carry the checkpoint
+time inside the protected interval and store the signed offset on the
+mixed charge. Keep the call's timestamp and request ID. All 64 passed,
+as did four independent reset cases, four protected import controls and
+66 dispatch checks. The wider suite passed 6,006 with the same three
+skips. The opt-in native test checks a negative offset after restart.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

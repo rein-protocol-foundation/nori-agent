@@ -173,7 +173,9 @@ before counting the longer journal's increment once. A leading zero alone
 does not establish a reset. Distinct threads and confirmed resets retain
 their own charges. Physical transition IDs stay in the export.
 The optional fourth element of an origin is a rejection tag for the
-thread and cumulative primary counts. Those counts span turns. If a prefix
+thread and cumulative primary counts. An optional fifth element gives
+the checkpoint time in epoch milliseconds within the exported interval.
+Those counts span turns. If a prefix
 and an apparent first step share an endpoint but the observation proving
 the copy is missing, refuse ambiguous usage. A confirmed reset remains
 independent. The optional `repeats` list
@@ -186,8 +188,11 @@ tag. Keep the physical ID for receipts and use the exact stored ID for
 retries, including older entries. Per-call IDs stay identical whether
 or not a cumulative journal is present. For a new mixed charge the
 native reported agent label can carry `:acp-end-` and the 24 hex digits
-of the endpoint tag. Native agent groupings can therefore split by
-endpoint. The daily receipt always uses the original agent label. No
+of the endpoint tag. When known, append a dot and the signed difference
+in milliseconds between the checkpoint time and the call time. Use the
+checkpoint time to compare charges after rotation. A tag with no offset
+cannot prove that a checkpoint came later. Native agent groupings can
+therefore split by endpoint and offset. The daily receipt always uses the original agent label. No
 raw thread or response ID is included.
 
 A matching tag alone cannot establish ownership or pricing. If a longer
@@ -202,13 +207,16 @@ that recognizes tagged IDs when rolling back after the first such write.
 两个标识相同表示已确认重置。非零累计值重复出现时，即使没有新增用量，也要核对截断副本。
 核对供应商、模型及分项后只计长日志中的一次增量。开头的零值本身不能证明重置。
 独立线程和真实重置分别计量。导出保留增量标识。`origins` 第四项可带终值防重标签，
+第五项可记录导出区间内的快照时间，单位为自 Unix 纪元起的毫秒数。
 `repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
 
 累计计数跨轮次延续，终值标签按线程及累计输入、输出生成。日志轮换后，前缀与单独的
 起始快照终值相同但缺少证明副本的中间记录时，拒绝有歧义的写入。纯累计新账本键在
 `nori-usage:g1.` 后用 base64url 编码完整 32 字节标识与 12 字节防重标签。逐调用记录
 始终沿用原请求标识。混合日志的新账可在原生 agent 名称后附加 `:acp-end-` 和 24 位
-十六进制标签，因此原生账本按 agent 统计时可能分组。日报仍使用原名称，不含线程或响应原文。
+十六进制标签。若已知快照时间，再附加小数点分隔符和快照时间减去调用时间的毫秒差。
+日志轮换后按快照时间判断先后。缺少时间差的标签无法证明快照更晚。原生账本按 agent
+统计时可能分组。日报仍使用原名称，不含线程或响应原文。
 
 重试沿用账本原键。标签仅可阻止重计，不能认领金额。已有相同终值的更早或同一时刻
 记录，即使已与前缀匹配，也要核对剩余起始快照。旧账和仅含调用的写入没有该标签，

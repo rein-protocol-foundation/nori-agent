@@ -217,8 +217,14 @@ function unpackLedgerId(id) {
 }
 // Per-call IDs must stay identical with or without checkpoint evidence.
 // Qualify only the native mixed source, never the receipt's agent label.
-function mixedTag(agent) {
-  return typeof agent === 'string' ? /:acp-end-([0-9a-f]{24})$/.exec(agent)?.[1] : undefined;
+function mixedEndpoint(agent, timestamp) {
+  if (typeof agent !== 'string') return;
+  const match = /:acp-end-([0-9a-f]{24})(?:\.(-?\d{1,16}))?$/.exec(agent);
+  if (!match) return;
+  // An older tag without the checkpoint clock cannot prove that its
+  // charge came later. Never use the response clock for this decision.
+  const at = Date.parse(timestamp) + Number(match[2]);
+  return { tag: match[1], at: Number.isSafeInteger(at) ? at : -Infinity };
 }
 async function applyNativeReported(rows, options, dispatches = new Map(), priorKeys = new Map(), blocked = new Set(), guards) {
   if (!rows.length) return { matched: 0, pending: 0 };
@@ -232,15 +238,15 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
   const charged = new Map();
   const checkpointKeys = { has: (wire, agent) => {
     const { id, tag } = unpackLedgerId(wire);
-    return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag ?? mixedTag(agent)) ||
+    return priorKeys.has(id) || blocked.has(legacyTag(id)) || guards?.lookup.has(tag ?? mixedEndpoint(agent)?.tag) ||
       (owned.has(id) && (tag || guards?.tags.has(id)));
   } };
   for (const actual of await readNativeUsageRows({ ...options, bounds, via: 'reported', checkpointKeys })) {
     const wire = actual.rid;
     const { id, tag } = unpackLedgerId(wire);
     actual.rid = id;
-    const endpoint = tag ?? mixedTag(actual.agent);
-    if (endpoint) charged.set(endpoint, Math.min(charged.get(endpoint) ?? Infinity, Date.parse(actual.t)));
+    const endpoint = tag ? { tag, at: Date.parse(actual.t) } : mixedEndpoint(actual.agent, actual.t);
+    if (endpoint) charged.set(endpoint.tag, Math.min(charged.get(endpoint.tag) ?? Infinity, endpoint.at));
     if (blocked.has(legacyTag(actual.rid))) throw new Error('Conflicting native reported usage identity');
     let row = owned.get(actual.rid);
     // Before stable transition IDs, the append-only ledger hashed optional
@@ -271,7 +277,9 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     const tag = guards.tags.get(row.rid);
     if (!tag) continue;
     if (guards.calls.has(row.rid)) {
-      guards.wire.set(row.rid, { agent: boundedName(row.agent + ':acp-end-' + tag) });
+      const at = guards.calls.get(row.rid);
+      const marker = ':acp-end-' + tag + (at == null ? '' : '.' + (at - Date.parse(row.t)));
+      guards.wire.set(row.rid, { agent: boundedName(row.agent + marker) });
     } else guards.wire.set(row.rid, { rid: ledgerId(row.rid, tag) });
     if (guards.implicit.has(row.rid) && charged.get(tag) <= Date.parse(row.t)) {
       throw new Error('Conflicting native reported usage identity');
@@ -1185,8 +1193,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const dimensions = hash(JSON.stringify([map[item.provider] ?? item.provider, item.model || 'Unknown model']));
             rememberOrigin(ranges, step, sameInstant ? null : origin, dimensions);
             if (selected && repeated && origin && !sameInstant) item.repeatOrigin = origin;
-            if (selected && !repeated) ranges.totals.set(step, endpointTag(
-              item.threadId, item.total.input_tokens, item.total.output_tokens));
+            if (selected && !repeated) {
+              ranges.totals.set(step, endpointTag(item.threadId, item.total.input_tokens, item.total.output_tokens));
+              ranges.endpointTimes.set(step, ms);
+            }
             // Daily rows already carry a time. A private or wide step
             // can fall in the hidden part of a different root's interval.
             if ((!selected || projection?.stepTimes) && !ranges.stepWindows.has(step)) {
@@ -1516,7 +1526,7 @@ function checkDetachedEndpoints(ranges, reject) {
 // Keep the actual transition as the owner. Its implicit-zero alias can
 // later turn out to be a separate, confirmed reset in another journal.
 function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wire) {
-  const tags = new Map(), implicit = new Set(), lookup = new Set(), calls = new Set();
+  const tags = new Map(), implicit = new Set(), lookup = new Set(), calls = new Map();
   const targets = id => identities.has(id) ? [owners.get(id) ?? id] : priorKeys.get(id) ?? [];
   for (const [id, alias] of billing) {
     for (const target of targets(id)) rememberCheckpoint(priorKeys, alias, target);
@@ -1547,9 +1557,9 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
     if (!tag) continue;
     for (const target of targets(id)) {
       if (target !== id) {
-        calls.add(target);
         if (continued.has(step) && terminal.has(target)) continue;
         if (!continued.has(step)) terminal.add(target);
+        calls.set(target, ranges.endpointTimes.get(step));
         tags.set(target, tag);
         continue;
       }
@@ -3446,9 +3456,14 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       if (!Array.isArray(value.origins) || value.origins.length > MAX_ROWS) throw Error();
       const known = new Set([...(value.endpoints ?? []), ...(value.contextSteps ?? [])].map(([id]) => id));
       for (const tuple of value.origins) {
-        if (!Array.isArray(tuple) || ![3, 4].includes(tuple.length)) throw Error();
-        const [step, origin, dimensions, tag] = tuple;
-        if (tuple.length === 4) {
+        if (!Array.isArray(tuple) || ![3, 4, 5].includes(tuple.length)) throw Error();
+        const [step, origin, dimensions, tag, at] = tuple;
+        if (tuple.length === 5) {
+          if (!Number.isSafeInteger(at) || at < interval.start || at >= interval.end ||
+              (ranges.endpointTimes.has(step) && ranges.endpointTimes.get(step) !== at)) throw Error();
+          ranges.endpointTimes.set(step, at);
+        }
+        if (tuple.length >= 4) {
           if (typeof tag !== 'string' || !/^[0-9a-f]{24}$/.test(tag) ||
               (ranges.totals.has(step) && ranges.totals.get(step) !== tag)) throw Error();
           ranges.totals.set(step, tag);
@@ -3899,7 +3914,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], totals: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    interval, ledgerGuards: [], totals: new Map(), endpointTimes: new Map(), repeats: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
     stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
@@ -4113,7 +4128,9 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
       const origins = [...ranges.dimensions].filter(([step]) =>
         known.has(step) && (ranges.origins.has(step) || ranges.totals.has(step) || !ids.has('nori-usage:' + step)))
         .map(([step, tag]) => [step, ranges.origins.get(step) ?? null, tag,
-          ...(ranges.totals.has(step) ? [ranges.totals.get(step)] : [])]);
+          ...(ranges.totals.has(step) ? [ranges.totals.get(step)] : []),
+          ...(ranges.endpointTimes.has(step) && ranges.endpointTimes.get(step) >= interval.start &&
+            ranges.endpointTimes.get(step) < interval.end ? [ranges.endpointTimes.get(step)] : [])]);
       if (origins.length > MAX_ROWS) throw Error();
       if (origins.length) exportMetadata.origins = origins;
     }
