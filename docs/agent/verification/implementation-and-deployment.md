@@ -185,6 +185,16 @@ reversed or ambiguous links, cycles and incorrect reset evidence. All 66
 dispatch controls passed. The wider suite passed 8,750 with the same
 three skips.
 
+Independent review blocked `1eb9c68e`. In 144 of 192 initial controls,
+two files sharing a reset step lost the first charge or refused refresh.
+Trace the complete reset chain before removing a suspected copy and use
+the same proof when comparing totals. Rebuild those links on import.
+All 192 controls keep four charges totaling 60 tokens, including clocks
+that coincide or differ by one millisecond. Another 96 checks cover six
+file orders, older ledger keys, a previously charged suffix, gaps and
+branches. Ambiguous paths refused refresh before POST. All 66 dispatch
+controls passed. The wider suite passed 9,038 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

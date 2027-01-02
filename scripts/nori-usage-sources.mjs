@@ -1538,10 +1538,25 @@ function rememberCheckpoint(priorKeys, legacy, current) {
   priorKeys.get(legacy).add(current);
 }
 
+// A journal can resume at an earlier journal's reset step. Resolve the
+// physical chain before an apparent suffix removes its initial endpoint.
+// Keep derived relationships local so each import checks all files anew.
+function resetRelations(ranges) {
+  const pairs = ranges.resetPairs, related = new Set(pairs.keys());
+  if (pairs.size < 2) return related;
+  const origins = ledgerResetOrigins(ranges), initial = new Map();
+  for (const [first] of pairs.values()) initial.set(ledgerLink(first), first);
+  for (const [, step] of pairs.values()) {
+    const first = initial.get(origins.get(ledgerLink(step)));
+    if (first) related.add(first + step);
+  }
+  return related;
+}
+
 // A suffix copy has no independent usage at its first endpoint. Keep
 // the longer transition and reconcile the copy's optional *end* counters
 // against it. Never add the copy's full totals to the delta or its limits.
-function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
+function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict, related) {
   const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
   const byId = new Map(endpoints.map(tuple => [tuple[0], tuple]));
   const replacements = new Map(), billing = new Map();
@@ -1556,7 +1571,7 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
       // the earlier observation that happens to share the suffix ID.
       roots ??= endpointSequences(ranges).roots;
       const root = roots.get(full[2]);
-      if (root && ranges.resetPairs.has(origin + root)) {
+      if (root && related.has(origin + root)) {
         ranges.origins.delete(step);
         continue;
       }
@@ -1635,7 +1650,7 @@ function endpointTag(thread, input, output) {
 // Rotation may leave a prefix plus a later unchanged total, without the
 // intervening zero increment that proves a copy. A cumulative counter is
 // thread-wide. Changing turns alone cannot establish a new baseline.
-function checkDetachedEndpoints(ranges, { roots, boundaries, sharedResets }, reject) {
+function checkDetachedEndpoints(ranges, { roots, boundaries, sharedResets }, reject, related) {
   const initial = new Map(), ambiguous = new Set(), separated = new Set();
   for (const [step, , prior, input, output] of ranges.endpoints) {
     const tag = ranges.totals.get(step);
@@ -1650,7 +1665,7 @@ function checkDetachedEndpoints(ranges, { roots, boundaries, sharedResets }, rej
     // Without that link the earlier observation must strictly precede
     // the verified boundary, just as it must on a separate refresh.
     const root = roots.get(step);
-    if (root && ranges.resetPairs.has(first + root)) separated.add(step);
+    if (root && related.has(first + root)) separated.add(step);
     else if (!sharedResets.has('nori-usage:' + step) &&
         !(ranges.endpointTimes.get(first) < boundaries.get(step))) ambiguous.add(tag);
   }
@@ -4246,7 +4261,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
     if (identities.has(rid)) rememberCheckpoint(priorKeys, legacy, rid);
   }
   alignWindowKeys(ranges, turnKeys);
-  const billing = joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict);
+  const related = resetRelations(ranges);
+  const billing = joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict, related);
   if (projection?.stepTimes && !projection.blocked) {
     projection.days = receiptSelections(projection, ranges.endpoints, turnKeys, identities);
   }
@@ -4281,7 +4297,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   for (const [turn, , id] of turnKeys) if (ranges.uncertainResets.has(turn)) reject(id);
   checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval);
   const sequences = endpointSequences(active.ranges);
-  sequences.separated = checkDetachedEndpoints(active.ranges, sequences, reject);
+  sequences.separated = checkDetachedEndpoints(active.ranges, sequences, reject, related);
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader

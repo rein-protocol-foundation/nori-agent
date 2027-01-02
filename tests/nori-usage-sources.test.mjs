@@ -5481,6 +5481,62 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const skew of [0, 1, -1]) for (const zero of [false, true]) {
+    for (const layout of ['single', 'local', 'split', 'reverse']) for (const copy of [false, true]) {
+      test('an initial total survives two linked resets at the same clock, ' + [mode, skew, zero, layout, copy], async t => {
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0));
+        const last = cumulative(total, new Date(Date.parse(time) + skew).toISOString());
+        const zeros = () => zero ? [cumulative(snapshot(0, 0, 0))] : [];
+        const prefix = [cumulative(total), ...zeros(), shared];
+        const suffix = [shared, ...zeros(), cumulative(snapshot(4, 1, 0)), last];
+        if (layout === 'single') prefix.push(...suffix.slice(1));
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        if (layout === 'split' || layout === 'reverse') roots.push(checkpointFixture(t, suffix));
+        if (copy) roots.push(checkpointFixture(t, [last]));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 4);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 4);
+        assert.deepEqual([...service.reported.values()].map(row => row.in + row.out).sort((a, b) => a - b), [5, 12, 19, 24]);
+      });
+    }
+  }
+
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const history of ['legacy', 'later', 'gap', 'branch']) {
+      test('reset ancestry across three journals requires an exact path, ' + [mode, order, history], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0));
+        const bridge = cumulative(snapshot(4, 1, 0));
+        const last = cumulative(total, at(1));
+        const journals = {
+          a: checkpointFixture(t, [cumulative(total), shared]),
+          b: checkpointFixture(t, [shared, cumulative(snapshot(15, 2, 0)), bridge]),
+          c: checkpointFixture(t, [history === 'gap' ? { ...bridge, timestamp: at(-1) } : bridge,
+            cumulative(snapshot(3, 1, 0)), last]),
+        };
+        const roots = [...order].map(key => journals[key]);
+        const service = nativeService();
+        const refresh = async files => refreshNoriUsage({ config: await read(t, files), bounds, now, fetchImpl: service.fetchImpl });
+        if (history === 'branch') roots.push(checkpointFixture(t, [shared, cumulative(snapshot(7, 1, 0))]));
+        if (history === 'branch' || history === 'gap') {
+          await assert.rejects(refresh(roots), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        if (history === 'legacy') priorStep(service, time, 22, 2);
+        else assert.equal((await refresh([journals.c])).refresh.accepted, 3);
+        const result = await refresh(roots);
+        assert.equal(result.refresh.accepted, history === 'legacy' ? 5 : 3);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 6);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 70);
+      });
+    }
+  }
+
   for (const zero of [false, true]) for (const repeat of [false, true]) {
     for (const mixed of [false, true]) for (const layout of ['alone', 'local', 'split']) {
       test('the pre-reset observation shares a clock with the final copy, ' + [mode, zero, repeat, mixed, layout], async t => {

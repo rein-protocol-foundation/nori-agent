@@ -20,6 +20,8 @@ Across files, a shared (11,1) after a reset from (22,2) lets the second
 file advance to (22,2). Both date orders retain 48 tokens in three charges.
 If the second file instead resets to zero before returning to (22,2),
 both orders retain three charges totaling 60 tokens.
+For two files sharing (11,1) in (22,2) → (11,1) → (4,1) → (22,2),
+all four charges survive even at one timestamp. A retry skips all four.
 [Verification and remaining work](implementation-and-deployment.md).
 
 同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。
@@ -30,6 +32,8 @@ both orders retain three charges totaling 60 tokens.
 连续日志证明午夜前发生重置时，两侧相同终值按两种顺序均保留两笔各 10 个 token。
 累计 (22,2) 重置后，两份日志共享 (11,1)，第二份续写到 (22,2)，正反序均保留三笔共 48 个 token。
 如果第二份先归零再回到 (22,2)，正反序均保留三笔共 60 个 token。
+两份文件在 (22,2) → (11,1) → (4,1) → (22,2) 中共享 (11,1) 时，即便时间相同，
+也保留四笔共 60 个 token，重试跳过全部四笔。
 工单保持开放。[验证与待办](implementation-and-deployment-zh.md)。
 
 ## Narrowing a protected ACP export
