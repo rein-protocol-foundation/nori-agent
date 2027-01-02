@@ -1162,6 +1162,22 @@ Restore both plugin settings and remove the trial role after settlement without 
 
 R28 / Discovery · 2026-12-28 PST · Codex. Matched exact CMO catalog IDs, preserved search limits and added a next step on draft reads, a bounded retry where supported and an independent alert for silent incomplete runs. Scaffold and 226 Node tests passed with one Linux UID skip. Native CI pending. Check the next scheduled run against the CMO ledger. The current installed monitor recognizes the generic marker. Separately install the reviewed monitor for specific wording. No historical replay or manual deployment.
 
+Refs #211 · v2.1 · 2027-01-02 PST · Codex · [Assignment decision deadlines](acceptance-evidence.md#assignment-decision-deadlines).
+Open. With Node 26.13.1 and cached dependencies, two initial regressions failed on
+`250729f1` (unchanged timeout and no deadline cancellation). All 199 offline tests,
+the scaffold and whitespace checks passed after the fix.
+
+```sh
+node --test --test-timeout=30000 tests/assignment-*.test.mjs tests/slack-{task-loop,text-window,participation,participation-review}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+Nine isolated native loopback cases covered review, 64 candidates, progress, immediate
+and late 421, delayed connection and response, external abort and an expired start.
+Only explicit assignment windows gain cancellation. No real inference or Slack or
+tracker changes. Leave funded trials off pending independent coverage of resends.
+
 Refs #211–217 · 2026-12-28 PST · Codex · [Local verification only](acceptance-evidence.md#slack-assignment-limits).
 Node 26.13.1 with cached OpenClaw 2026.11.13, `REIN_TEST_SQLITE_SDK=openclaw/plugin-sdk/sqlite-runtime node --test tests/{assignment-*,slack-text-window,slack-task-loop,scoped-router,usage-limits,plugin-boundaries,router-split,subscription-router,slack-participation,slack-participation-review,subscription-policy,router-tool-call-guard,router-internal-turns}.test.mjs`.
 After supplying the offline SDK, fixing a missing simulated preflight and updating the exact dispatch-hook list,
