@@ -215,6 +215,25 @@ refuse a rotated tail before POST and skip all three charges on retry.
 All 66 dispatch checks passed. The wider suite passed 9,550 with the
 same three skips.
 
+Independent review blocked `693629d6`. A neighboring suffix left a
+dangling historical key. A reset after a copied ordinary increment also
+lost its predecessor when the later date was reported first. Of 224
+controls, 72 failed before the fix. Keep the historical keys on the
+surviving step and follow the last advancing observation through copies.
+Resolve exact reset chains first, which restored 64 equal-clock controls
+that failed during development. All 400 new checks and 66 dispatch
+controls passed. The wider suite passed 9,950 with the same three skips.
+
+One separate export control remains open. Put (22,2) → (33,3) and
+a later (33,3) → next-day (22,2) in separate files in one root. Put
+the two observations of (33,3) together only in another root. Export
+the roots separately. The first export already reports incomplete
+coverage without the connecting file. All 32 daily and wide controls
+still refuse the incomplete input as on `693629d6`. The baseline instead
+accepted four charges where the earlier date should have two. Do not
+override an export's reported failure. The three-root controls with
+each journal exported separately pass.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

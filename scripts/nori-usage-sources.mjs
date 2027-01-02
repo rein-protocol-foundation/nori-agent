@@ -1556,17 +1556,33 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 
 // A journal can resume at an earlier journal's reset step. Resolve the
 // physical chain before an apparent suffix removes its initial endpoint.
-// Keep derived relationships local so each import checks all files anew.
+// Preserve the verified first step if the local start will be folded away.
 function separateResetCopies(ranges) {
   const pairs = ranges.resetPairs, related = new Set(pairs.keys());
   if (!pairs.size) return related;
-  if (pairs.size > 1) {
-    const origins = ledgerResetOrigins(ranges), initial = new Map();
-    for (const [first] of pairs.values()) initial.set(ledgerLink(first), first);
-    for (const [, step] of pairs.values()) {
-      const first = initial.get(origins.get(ledgerLink(step)));
-      if (first) related.add(first + step);
-    }
+  // The first snapshot of a reset journal may itself be a copy of
+  // another journal's increment. Follow that incoming edge before
+  // deciding whether the old initial endpoint was a suffix.
+  const initial = new Map(), copies = new Map();
+  for (const [step, , prior, input, output] of ranges.endpoints) {
+    if (!prior && !ranges.origins.has(step)) initial.set(ledgerLink(step), step);
+    const origin = ranges.origins.get(step);
+    if (!prior || !origin || ranges.origins.has(origin)) continue;
+    const key = ledgerLink(origin), target = ledgerLink(input || output ? step : prior);
+    copies.set(key, copies.has(key) && copies.get(key) !== target ? null : target);
+  }
+  // Resolve exact reset chains first. A later increment can return to
+  // the initial amount at the very same clock, creating a false cycle
+  // if its tentative alias is followed instead of the recorded edge.
+  const exact = ledgerResetOrigins(ranges);
+  const origins = copies.size ? ledgerResetOrigins(ranges, copies) : exact;
+  for (const [local, step] of [...pairs.values()]) {
+    const key = ledgerLink(step), direct = initial.get(exact.get(key));
+    if (direct) related.add(direct + step);
+    const first = initial.get(origins.get(key));
+    if (!first) continue;
+    related.add(first + step);
+    if (copies.has(ledgerLink(local))) pairs.set(first + step, [first, step]);
   }
   // A later file may have mistaken the pre-reset observation for a
   // copy of its last increment. Remove only that alias, never the row.
@@ -1632,18 +1648,42 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
   if (!replacements.size && !allocated.size) return billing;
   // A later increment links to the last *nonzero* transition. The
   // endpoint reconciler inserts repeated observations between them.
-  function replace(id) {
-    const tuple = byId.get(replacements.get(id));
-    return !tuple ? id : tuple[3] || tuple[4] ? tuple[0] : tuple[2];
+  const advancing = new Map();
+  for (const [origin, step] of replacements) {
+    const tuple = byId.get(step);
+    advancing.set(origin, tuple[3] || tuple[4] ? step : tuple[2]);
   }
+  function replace(id) { return resolveCopy(advancing, id); }
   for (const tuple of endpoints) {
     const full = byId.get(replacements.get(tuple[0]));
     if (full) tuple.splice(0, 6, ...full.slice(0, 6));
     tuple[2] = replace(tuple[2]);
   }
-  for (const key of turnKeys) {
-    const step = replacements.get(key[2].slice('nori-usage:'.length));
-    if (step) key[2] = 'nori-usage:' + step;
+  // Keep the owning step consistent in every inventory. The packed
+  // historical IDs still name the original observations.
+  function retarget(key, index) {
+    if (!isUsageKey(key[index])) return;
+    const step = replacements.get(key[index].slice('nori-usage:'.length));
+    if (step) key[index] = 'nori-usage:' + step;
+  }
+  for (const key of turnKeys) retarget(key, 2);
+  for (const list of [ranges.priorGroups, ranges.legacyConflicts]) {
+    for (const pair of list) retarget(pair, 0);
+  }
+  for (const list of [ranges.recoveryWindows, ranges.callWindows]) {
+    for (const window of list) retarget(window, 1);
+  }
+  // A journal may resume at a copied total and then reset. The reset
+  // followed the actual increment, not a new implicit-zero charge.
+  if (ranges.ledgerResets.length || ranges.ledgerLinks.length) {
+    const links = new Map();
+    for (const copy of replacements.keys()) {
+      const prior = replace(copy);
+      if (prior) links.set(ledgerLink(copy), ledgerLink(prior));
+    }
+    for (const list of [ranges.ledgerResets, ranges.ledgerLinks]) {
+      for (const pair of list) pair[1] = links.get(pair[1]) ?? pair[1];
+    }
   }
   for (const targets of priorKeys.values()) for (const id of [...targets]) {
     const step = replacements.get(id.slice('nori-usage:'.length));
@@ -1750,9 +1790,24 @@ function endpointSequences(ranges) {
   return { selected, continued, observed, sharedResets, boundaries, roots };
 }
 
+// Repeated totals can bridge several files. Memoize the last advancing
+// predecessor, leaving cycles and conflicting copies unresolved.
+function resolveCopy(copies, id) {
+  if (!copies?.has(id)) return id;
+  const path = [];
+  while (copies.has(id)) {
+    const next = copies.get(id);
+    copies.set(id, null);
+    path.push(id);
+    id = next;
+  }
+  for (const key of path) copies.set(key, id);
+  return id;
+}
+
 // Follow exact advancing transitions across files. Context outside the
 // private window contributes only opaque links, never token capacity.
-function ledgerResetOrigins(ranges) {
+function ledgerResetOrigins(ranges, copies) {
   const origins = new Map();
   if (!ranges.ledgerResets.length) return origins;
   const parents = new Map(), successors = new Map(), resets = new Set(), roots = new Map();
@@ -1769,7 +1824,7 @@ function ledgerResetOrigins(ranges) {
     }
   }
   for (const [step, prior] of ranges.ledgerLinks) link(step, prior);
-  for (const [step, prior] of ranges.ledgerResets) link(step, prior, true);
+  for (const [step, prior] of ranges.ledgerResets) link(step, resolveCopy(copies, prior), true);
   for (const id of ranges.invalidSteps) roots.set(ledgerLink(id), null);
   for (const id of parents.keys()) {
     if (roots.has(id)) continue;
@@ -2366,6 +2421,14 @@ function assignSequences(ranges, keys) {
     if (!dated.has(turn)) dated.set(turn, new Map());
     dated.get(turn).set(ms, undefined);
   }
+  // Unchanged totals have no billing row or dated turn key of their
+  // own. Use their observed time to match a copy across a reset.
+  for (const [step, key] of ranges.endpoints) {
+    const turn = original.get(key) ?? key, ms = ranges.endpointTimes.get(step);
+    if (!intervals.has(turn) || !Number.isFinite(ms)) continue;
+    if (!dated.has(turn)) dated.set(turn, new Map());
+    dated.get(turn).set(ms, undefined);
+  }
   for (const [turn, matches] of dated) {
     const times = [...matches.keys()].sort((a, b) => a - b);
     const n = times.length, tree = new Array(2 * n);
@@ -2411,6 +2474,7 @@ function assignSequences(ranges, keys) {
     const turn = original.get(key) ?? key, id = turn + 'nori-usage:' + step;
     if (!intervals.has(turn)) continue;
     let match = firstReset(turn, assigned.get(id), key === turn ? undefined : key);
+    match = firstReset(turn, match, dated.get(turn)?.get(ranges.endpointTimes.get(step)));
     const packed = ranges.stepWindows.get(step) ?? continued.get('nori-usage:' + step);
     if (packed) match = matchWindow(turn, match, packed);
     if (match) assigned.set(id, match);

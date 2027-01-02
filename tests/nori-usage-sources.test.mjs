@@ -5462,22 +5462,24 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
-  for (const zero of [false, true]) for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
-    test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant], async t => {
+  for (const resumed of [false, true]) for (const zero of [false, true]) for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
+    test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant, resumed], async t => {
       const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
       const start = cumulative(snapshot(33, 3, 0));
       const reset = cumulative(snapshot(11, 1, 0), at(2));
       const later = [cumulative(snapshot(22, 2, 0), at(3)), cumulative(snapshot(33, 3, 0), variant === 'same-time' ? time : at(4))];
       if (variant === 'other-turn') for (const event of later) Object.assign(event.payload, { turn_id: 'turn-2', model: 'gpt-5.4-mini' });
-      const roots = [checkpointFixture(t, [start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset]),
+      const middle = cumulative(snapshot(44, 4, 0), at(1));
+      const roots = [checkpointFixture(t, [resumed ? middle : start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset]),
         checkpointFixture(t, [reset, ...later]), checkpointFixture(t, [later.at(-1)])];
+      if (resumed) roots.unshift(checkpointFixture(t, [start, middle]));
       if (reverse) roots.reverse();
       const service = nativeService();
       const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
-      assert.equal((await refresh()).refresh.accepted, 4);
+      assert.equal((await refresh()).refresh.accepted, resumed ? 5 : 4);
       roots.reverse();
-      assert.equal((await refresh()).refresh.skipped, 4);
-      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 72);
+      assert.equal((await refresh()).refresh.skipped, resumed ? 5 : 4);
+      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), resumed ? 84 : 72);
     });
   }
 
@@ -5803,6 +5805,48 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
         for (const day of days) assert.equal((await refresh(day)).refresh.skipped, 1);
         assert.deepEqual([...service.reported.values()].map(row => [row.t, row.in, row.out]).sort(),
           [[at(-1800000), 8, 2], [at(gap), 8, 2]]);
+      });
+    }
+  }
+
+  for (const side of [-1, 1]) for (const reverse of [false, true]) for (const repeated of [false, true]) {
+    test('neighboring suffix keys round-trip alongside an independent thread, ' + [mode, side, reverse, repeated], async t => {
+      const at = ms => new Date(Date.parse(side < 0 ? bounds.start : bounds.end) + side * 3000 + ms).toISOString();
+      const total = snapshot(22, 2, 0), last = cumulative(total, at(0));
+      const full = [cumulative(snapshot(11, 1, 0), at(-2000)), ...(repeated ? [cumulative(total, at(-1000))] : []), last];
+      const root = checkpointFixture(t, reverse ? [last] : full);
+      const dir = root.codexRoots[0].root;
+      codexJournal(dir, 'second.jsonl', { events: reverse ? full : [last] });
+      codexJournal(dir, 'independent.jsonl', { thread: 'independent', events: [cumulative(snapshot(33, 3, 0))] });
+      const service = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh()).refresh.accepted, 1);
+      assert.equal((await refresh()).refresh.skipped, 1);
+      assert.deepEqual([...service.reported.values()].map(row => row.in + row.out), [36]);
+    });
+  }
+
+  for (const gap of [1000, 25 * 3600000 - 1, 25 * 3600000, 25 * 3600000 + 1]) {
+    for (const layout of ['local', 'split', 'reverse', 'repeat', 'repeat-reverse']) for (const zero of [false, true]) for (const laterFirst of [false, true]) {
+      test('an ordinary checkpoint copy connects an overnight reset, ' + [mode, gap, layout, zero, laterFirst], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(33, 3, 0), at(-2000));
+        const repeated = layout.startsWith('repeat');
+        const prefix = [cumulative(total, at(-4000)), repeated ? cumulative(snapshot(33, 3, 0), at(-3000)) : shared];
+        const suffix = [shared, ...(zero ? [cumulative(snapshot(0, 0, 0), at(-1000))] : []), cumulative(total, at(gap))];
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'continuation.jsonl', { events: suffix });
+        else roots.push(checkpointFixture(t, suffix));
+        if (repeated) roots.push(checkpointFixture(t, [prefix[1], shared]));
+        if (layout.endsWith('reverse')) roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const days = laterFirst ? [bounds, early] : [early, bounds];
+        for (const day of days) assert.equal((await refresh(day)).refresh.accepted, day === early ? 2 : 1);
+        roots.reverse();
+        for (const day of days) assert.equal((await refresh(day)).refresh.skipped, day === early ? 2 : 1);
+        assert.deepEqual([...service.reported.values()].map(row => row.in + row.out).sort((a, b) => a - b), [12, 24, 24]);
       });
     }
   }
