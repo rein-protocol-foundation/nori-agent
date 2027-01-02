@@ -266,7 +266,15 @@ intersection of the recovery windows for their turn. With a capacity of 10,
 totals of 9 and 10 pass, while 11, 16 and 17 block refresh in both orders.
 All 56 additions passed, including two 1,900-step transport checks and two
 malformed continuation checks.
-The wider suite passed 2,835 tests. Two opt-in integrations and a Linux UID test
+Review 40 found that a neighboring ACP copy with the same response ID
+could hide a contradictory total or excessive reasoning. All 24 groups
+of cross-midnight checks failed before correction. Matching native copies
+now constrain one response before cumulative checks, even without a
+checkpoint. Explicit subsets can agree or conflict. Neighboring copies
+cannot supply a missing input or output. All 32 additions passed, including
+direct reads, protected imports, narrow reads of wider exports and the
+OpenClaw net input convention.
+The wider suite passed 2,867 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

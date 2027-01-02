@@ -3096,3 +3096,78 @@ for (const missing of [true, false]) {
     await checkNative(imported);
   });
 }
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const before of [false, true]) for (const checkpoint of [false, true]) {
+    test('copies of one response across midnight, isolated=' + isolated + ', ' + layout +
+      ', earlier=' + before + ', checkpoint=' + checkpoint, async t => {
+      const edge = Date.parse(before ? bounds.start : bounds.end), offset = before ? 1000 : -1000;
+      const at = new Date(edge + offset).toISOString(), outside = new Date(edge - offset).toISOString();
+      const complete = { ...snapshot(8, 2, 0), cached_input_tokens: 0, cache_write_input_tokens: 0 };
+      for (const [other, valid] of [
+        [{ total_tokens: 11 }, false],
+        [{ ...complete, total_tokens: 11 }, false],
+        [snapshot(8, 2, 3), false],
+        [{ input_tokens: 7 }, false],
+        [{ output_tokens: 1 }, false],
+        [{ reasoning_output_tokens: 1 }, false],
+        [{ cached_input_tokens: 1 }, false],
+        [{ cache_write_input_tokens: 1 }, false],
+        [{ ...complete, total_tokens: 10 }, true],
+        [{ total_tokens: 10 }, true],
+        [{ input_tokens: 8 }, true],
+      ]) {
+        const today = [{ ...record('same', complete), timestamp: at }];
+        if (checkpoint) today.push(cumulative(complete, at));
+        const copy = { ...record('same', other), timestamp: outside };
+        const roots = (layout === 'same' ? [[...today, copy]] : [today, [copy]]).map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        await checkNative(config, valid ? [8, 0, 0, 2, 0] : undefined);
+      }
+    });
+  }
+}
+
+for (const isolated of [false, true]) {
+  for (const same of [true, false]) {
+    test('cross-day subsets constrain one response without supplying a primary, same root=' + same +
+      ', isolated=' + isolated, async t => {
+      const timestamp = new Date(Date.parse(bounds.start) - 1000).toISOString();
+      const details = { ...snapshot(8, 2, 1), total_tokens: 10, cached_input_tokens: 3,
+        cache_write_input_tokens: 2, cache_write_1h: 1 };
+      const other = { ...record('same', details), timestamp };
+      for (const [current, valid] of [[snapshot(8, 2), true], [{ input_tokens: 8 }, false],
+        [{ output_tokens: 2 }, false], [{ ...details, cache_write_1h: 0 }, false]]) {
+        const today = record('same', current);
+        const roots = (same ? [[other, today]] : [[other], [today]]).map(events => checkpointFixture(t, events));
+        await checkNative(await readRoots(t, roots, isolated), valid ? [3, 3, 2, 2, 1] : undefined);
+      }
+    });
+  }
+
+  test('ACP copies across midnight constrain the OpenClaw net prompt, isolated=' + isolated, async t => {
+    const timestamp = new Date(Date.parse(bounds.end) + 1000).toISOString();
+    const acp = nativeFixture(t, true, []);
+    codexJournal(acp.codexRoots[0].root, 'calls.jsonl', { model: 'gpt-6.2-sol', events: [
+      { ...record('same', { ...snapshot(8, 2, 1), cached_input_tokens: 3, total_tokens: 10 }), timestamp },
+    ] });
+    const source = await journalReader(t, acp, isolated)();
+    for (const [input, totalTokens, valid] of [[5, 10, true], [5, 7, false], [8, 10, false], [undefined, 10, false]]) {
+      const profile = nativeFixture(t, false, [{ input, output: 2, totalTokens }]);
+      await checkNative({ ...source, ...profile }, valid ? [5, 3, 0, 2, 1] : undefined);
+    }
+  });
+}
+
+for (const reverse of [true, false]) {
+  test('narrowing a wide export checks a matching response across midnight, reverse=' + reverse, async t => {
+    const timestamp = new Date(Date.parse(bounds.start) - 1000).toISOString();
+    for (const amount of [0, 1]) {
+      const today = checkpointFixture(t, [record('same', snapshot(8, 2, 0)), cumulative(snapshot(8, 2, 0))]);
+      const previous = checkpointFixture(t, [{ ...record('same', snapshot(8, 2, amount)), timestamp }]);
+      const config = await readRoots(t, reverse ? [previous, today] : [today, previous], true,
+        { start: timestamp, end: bounds.end });
+      await checkNative(config, amount === 0 ? [8, 0, 0, 2, 0] : undefined);
+    }
+  });
+}

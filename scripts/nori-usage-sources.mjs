@@ -1137,9 +1137,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // With no selected checkpoint, a neighboring call can account
         // for its own steps. Do not bind them to a separate current call.
         const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
+        // An adjacent copy of a selected response is checked by RID
+        // below. It cannot consume the turn's capacity a second time.
+        group.calls = group.calls.filter(item => !ids.has(item.outsideRid));
         const outside = group.calls.filter(item => !item.rid &&
           (group.recoveryAt == null || Date.parse(item.t) >= group.recoveryAt));
-        const independent = ids.size && outside.length && outside.every(item => item.outsideRid && !ids.has(item.outsideRid));
+        const independent = ids.size && outside.length && outside.every(item => item.outsideRid);
         const separate = independent && group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
         // Late per-call evidence supersedes the cumulative receipt, but an
         // earlier refresh may already have recorded the step. A single
@@ -1499,8 +1502,8 @@ function checkShared([field, groups, constraints], evidenceFor, exporting) {
 }
 
 // A different root may supply the subset or its capacity. Carry these
-// independently under the same opaque call ID. Validate only if the call
-// actually participates in an interval that touches this receipt.
+// independently under the same opaque call ID. Validate only against a
+// matching response or an interval that touches this receipt.
 function rememberAdjacent(ranges, id, evidence) {
   for (const { field } of subsets) {
     if (evidence[field] != null) ranges.adjacent.push([id, field, evidence[field]]);
@@ -2074,17 +2077,8 @@ function feasibleSubsets(upper, constraints) {
   return solve(upper.map(() => 0), upper, 0);
 }
 
-function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, exporting) {
-  if (!ranges.boundaries.length && !joined.subsetSteps.length && !joined.boundaries.length && !joined.invalidTurns.size) return;
-  const turns = new Map(), adjacent = new Map(), incomplete = new Set();
-  for (const [turn, kind, key] of turnKeys) {
-    if (kind === 'incomplete') incomplete.add(turn);
-    if (kind !== 'call' && kind !== 'step') continue;
-    if (!turns.has(turn)) turns.set(turn, { call: new Set(), step: new Set() });
-    const id = owners.get(key) ?? key;
-    turns.get(turn)[kind].add(id);
-    if (kind === 'call' && !identities.has(id)) turns.get(turn).outsideCall = true;
-  }
+function reconcileAdjacent(ranges, owners, identities, reject) {
+  const adjacent = new Map();
   function observe(id, fragment) {
     if (!adjacent.has(id)) adjacent.set(id, {});
     const prior = adjacent.get(id);
@@ -2096,11 +2090,41 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
   }
   // A sparse neighboring call can constrain a related interval. Check
   // everything known after joining copies, without demanding absent sides.
-  for (const evidence of adjacent.values()) {
+  for (const [id, evidence] of adjacent) {
+    const current = identities.get(owners.get(id) ?? id)?.evidence;
+    if (current) {
+      // The same native response can straddle the reporting boundary even
+      // without checkpoints. Check every known counter, but never let
+      // neighboring evidence supply a missing primary count.
+      const combined = { ...current };
+      if (evidence.conflict || !mergeEvidence(combined, evidence) || resolveNative(combined, {}) === 'conflict') {
+        reject(id);
+      } else {
+        for (const field of ['cached', 'writes', 'writes1h', 'reasoning', 'total']) {
+          if (evidence[field] != null) current[field] = evidence[field];
+        }
+      }
+      adjacent.delete(id);
+      continue;
+    }
     const minimum = (evidence.input ?? (evidence.cached ?? 0) + (evidence.writes ?? 0)) +
       (evidence.output ?? evidence.reasoning ?? 0);
     if (resolveNative(evidence, {}) === 'conflict' ||
         (evidence.total != null && minimum > evidence.total)) evidence.conflict = true;
+  }
+  return adjacent;
+}
+
+function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, exporting, adjacent) {
+  if (!ranges.boundaries.length && !joined.subsetSteps.length && !joined.boundaries.length && !joined.invalidTurns.size) return;
+  const turns = new Map(), incomplete = new Set();
+  for (const [turn, kind, key] of turnKeys) {
+    if (kind === 'incomplete') incomplete.add(turn);
+    if (kind !== 'call' && kind !== 'step') continue;
+    if (!turns.has(turn)) turns.set(turn, { call: new Set(), step: new Set() });
+    const id = owners.get(key) ?? key;
+    turns.get(turn)[kind].add(id);
+    if (kind === 'call' && !identities.has(id)) turns.get(turn).outsideCall = true;
   }
   function turnBounds(turn, field, capacity, selected = new Set(), outside = new Set()) {
     const group = turns.get(turn);
@@ -2581,7 +2605,11 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       const kept = ids.filter(id => current.has(id));
       if (kept.length) ranges.allocations.push([steps, kept]);
     }
-    const outsideCalls = new Set(turns.filter(([, kind, rid]) => kind === 'call' && !current.has(rid)).map(([, , rid]) => rid));
+    // A journal may contain both the selected row and a neighboring
+    // copy. The latter still needs its own validated window.
+    const windows = new Set((value.callWindows ?? []).map(([turn, id]) => turn + id));
+    const outsideCalls = new Set(turns.filter(([turn, kind, rid]) =>
+      kind === 'call' && (!current.has(rid) || windows.has(turn + rid))).map(([, , rid]) => rid));
     for (const [id, field, count] of value.adjacent ?? []) {
       if (!outsideCalls.has(id) || !subsets.some(s => s.field === field) || !Number.isSafeInteger(count) || count < 0) throw Error();
       ranges.adjacent.push([id, field, count]);
@@ -3037,9 +3065,10 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
   // rebuilds them from the endpoints after it narrows the export.
+  const adjacent = reconcileAdjacent(active.ranges, owners, identities, reject);
   const joined = reconcileEndpoints(active.ranges, active.turnKeys, identities, evidenceFor, reject);
   checkAllocations(ranges.allocations, reject);
-  checkBoundaries(active.ranges, joined, active.turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
+  checkBoundaries(active.ranges, joined, active.turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata, adjacent);
   checkCheckpoints([...ranges.checkpoints, ...joined.checkpoints], turnKeys, owners, identities, conflict, evidenceFor, !!exportMetadata);
   for (const { field } of subsets) {
     checkRanges([...ranges[field], ...joined[field]], owners, identities, evidenceFor, conflict, field, !!exportMetadata);

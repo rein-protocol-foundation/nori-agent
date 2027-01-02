@@ -261,6 +261,12 @@ upper bounds. It also preserves explicit totals, one-hour writes and a
 flag for malformed or contradictory counters. The `adjacent` list carries explicit cache reads, cache writes
 and reasoning counts. They use the same opaque call IDs so the reader can
 combine fragments from different roots before checking a related interval.
+When a neighboring ACP record has the same provider and response ID as a
+selected native call, compare the counters even without a checkpoint.
+Compatible copies may supply explicit cache or reasoning subsets. The
+selected call still needs its own primary counts. A conflicting copy
+excludes the response and stops refresh. A copy of that response cannot
+consume the same cumulative allowance twice.
 For an incomplete neighboring call, a reported total less the known side
 limits the other side. With neither side known, cache reads, writes and
 reasoning share the total. The reader checks that the fragments fit within
