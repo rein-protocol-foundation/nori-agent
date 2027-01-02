@@ -249,11 +249,21 @@ async function applyNativeReported(rows, options, dispatches = new Map(), priorK
     actual.rid = id;
     const marker = agentEndpoint(actual.agent, actual.t);
     const key = tag ?? marker?.tag;
-    if (key) {
-      // If the current journals prove two separate transitions ending at
-      // this instant, the reset owns its own ID, not the earlier step.
-      const boundary = guards?.sharedResets.has(id) ? Date.parse(actual.t)
-        : marker?.tag === key ? marker.boundary : -Infinity;
+    // A shorter journal may have been charged before the reset was
+    // visible. Only an exact current ID with the same endpoint can use
+    // the new evidence. Its full accounting still has to match below.
+    const sameStep = key && owned.has(id) && guards?.tags.get(id) === key;
+    if (key && !(sameStep && guards.separated.has(id))) {
+      let boundary = marker?.tag === key ? marker.boundary : -Infinity;
+      if (guards?.sharedResets.has(id)) {
+        // A repeat and a distinct reset end at the same instant.
+        boundary = Date.parse(actual.t);
+      } else if (sameStep && guards.resets.has(id)) {
+        // New evidence can supply a missing boundary, but cannot move
+        // an existing one forward.
+        const observed = guards.clocks.get(id);
+        boundary = boundary === -Infinity ? observed : Math.min(boundary, observed);
+      }
       charged.set(key, Math.min(charged.get(key) ?? Infinity, boundary));
     }
     if (blocked.has(legacyTag(actual.rid))) throw new Error('Conflicting native reported usage identity');
@@ -1595,8 +1605,8 @@ function endpointTag(thread, input, output) {
 // Rotation may leave a prefix plus a later unchanged total, without the
 // intervening zero increment that proves a copy. A cumulative counter is
 // thread-wide. Changing turns alone cannot establish a new baseline.
-function checkDetachedEndpoints(ranges, roots, reject) {
-  const initial = new Map(), ambiguous = new Set();
+function checkDetachedEndpoints(ranges, { roots, boundaries, sharedResets }, reject) {
+  const initial = new Map(), ambiguous = new Set(), separated = new Set();
   for (const [step, , prior, input, output] of ranges.endpoints) {
     const tag = ranges.totals.get(step);
     if (!tag || prior || ranges.origins.has(step) || !(input || output)) continue;
@@ -1605,15 +1615,19 @@ function checkDetachedEndpoints(ranges, roots, reject) {
   }
   for (const [step, , , input, output] of ranges.endpoints) {
     const tag = ranges.totals.get(step), first = initial.get(tag);
-    if (!first || first === step || !(input || output) || ranges.origins.get(step) === step) continue;
-    // A different file may continue a journal from the reset step.
-    // Require the exact same transition, never just the same amount.
+    if (!first || first === step || !(input || output)) continue;
+    // A continuous journal can prove the order even with skewed clocks.
+    // Without that link the earlier observation must strictly precede
+    // the verified boundary, just as it must on a separate refresh.
     const root = roots.get(step);
-    if (!root || !ranges.resetPairs.has(first + root)) ambiguous.add(tag);
+    if (root && ranges.resetPairs.has(first + root)) separated.add(step);
+    else if (!sharedResets.has('nori-usage:' + step) &&
+        !(ranges.endpointTimes.get(first) < boundaries.get(step))) ambiguous.add(tag);
   }
   for (const [step, , prior] of ranges.endpoints) {
     if (!prior && !ranges.origins.has(step) && ambiguous.has(ranges.totals.get(step))) reject('nori-usage:' + step);
   }
+  return separated;
 }
 
 // Use the same physical chain for in-memory validation and for the
@@ -1733,17 +1747,18 @@ function ledgerSteps(ranges, billing, identities, priorKeys, owners, blocked, wi
       if (!tags.has(target)) mixed.set(target, latest(mixed.get(target), last));
     }
   }
-  const resets = new Set(), clocks = new Map();
+  const resets = new Set(), clocks = new Map(), separated = new Set();
   for (const [target, step] of mixed) {
     tags.set(target, ranges.totals.get(step));
   }
   for (const id of tags.keys()) {
     const step = mixed.get(id) ?? id.slice('nori-usage:'.length);
     const boundary = boundaries.get(step);
+    if (sequences.separated.has(step)) separated.add(id);
     if (boundary != null) resets.add(id);
     if (mixed.has(id) || resets.has(id)) clocks.set(id, boundary ?? observed.get(step));
   }
-  return { tags, implicit, lookup, calls: mixed, clocks, resets, sharedResets, wire };
+  return { tags, implicit, lookup, calls: mixed, clocks, resets, sharedResets, separated, wire };
 }
 
 // Matching turns may be split between isolated roots. Link opposite
@@ -4166,7 +4181,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   for (const [turn, , id] of turnKeys) if (ranges.uncertainResets.has(turn)) reject(id);
   checkDistantKeys(ranges, turnKeys, identities, reject, priorKeys, interval);
   const sequences = endpointSequences(active.ranges);
-  checkDetachedEndpoints(active.ranges, sequences.roots, reject);
+  sequences.separated = checkDetachedEndpoints(active.ranges, sequences, reject);
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader

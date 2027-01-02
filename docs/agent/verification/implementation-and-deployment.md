@@ -119,6 +119,17 @@ All 375 new assertions, including 32 detached repeats and seven protected
 import checks, and the 66 dispatch controls passed. The wider suite
 passed 7,080 with the same three skips.
 
+Independent review blocked `5e72d7c5`. Of 288 new controls, 32 rejected
+the initial step when a longer journal revealed a reset after the first
+refresh. Another 96 rejected an earlier independent step in a second root.
+The baseline accepted 48 representative controls. Use the new physical
+relationship for a matching charge, and otherwise compare with the earliest
+confirmed reset boundary. Of 32 additional clock checks, 16 initially
+allowed a later zero to override the recorded boundary. Another 32 detached
+repeats of the first step after reset passed through without proof. These
+now refuse writes. All 352 new checks and 66 dispatch controls passed.
+The wider suite passed 7,432 with the same three skips.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

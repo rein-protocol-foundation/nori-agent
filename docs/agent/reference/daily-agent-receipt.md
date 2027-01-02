@@ -217,9 +217,12 @@ confirmed successor to its predecessor when timestamps disagree.
 A matching tag alone cannot establish ownership or pricing. If a longer
 log disappears, an apparent first step at the same cumulative counts
 cannot establish an independent charge by its timestamp alone. A repeat
-may be backdated and arrive after the original charge. Allow a distinct
-earlier step only when the recorded reset boundary separates it. Check
-even previously matched entries. Older entries or call-only writes without this evidence
+may be backdated and arrive after the original charge. A later scan can
+prove that the first step preceded a reset if the charged ID, endpoint
+tag and accounting all match. Without that physical link, a separate
+observation must strictly precede the earliest verified reset boundary.
+Apply this rule both across roots and on retries. Keep the ledger intact.
+Older entries or call-only writes without this evidence
 cannot establish that link once the matching IDs disappear. Keep a reader
 that recognizes tagged IDs when rolling back after the first such write.
 
@@ -256,8 +259,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 时间戳与已确认的先后关系不一致时，以累计序列为准。
 
 重试沿用账本原键。标签仅可阻止重计，不能认领金额。重复快照的时间戳可能早于
-首次入账的增量。日志轮换后，终值相同的起始快照只有在已确认的重置边界之前，
-才可作为独立的更早记录入账。已匹配的账目也参与核对。旧账和仅含调用的写入没有该标签，
+首次入账的增量。新读到的完整日志可证明首步发生在重置前，但须核对已入账标识、
+终值标签和计价字段。没有直接关联时，独立观察必须严格早于已确认的最早重置边界。
+跨根读取和重试都遵循此规则，不改写账本。旧账和仅含调用的写入没有该标签，
 若匹配键丢失，无法恢复该关联。首次写入新标识后，回退时须保留能识别该格式的读取逻辑。
 
 Adding optional reasoning or cache counters cannot create
