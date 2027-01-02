@@ -176,7 +176,11 @@ that journal. Copies start their own count so a complete copy adds no
 charge. A truncated journal can number identical resets differently.
 If its initial total also appears as an increment, check its position
 against every matching reset in the same thread, turn and millisecond.
-When that start is itself a reset, use the enclosing journal's evidence.
+Use the original turn for this comparison. A copy may lack the explicit
+zero that gave another copy a local interval. Different import orders
+must produce the same result. Conflicting turn assignments invalidate
+the affected step. When the start is itself a reset, use the enclosing
+journal's evidence.
 Refuse the refresh if the reset counts leave the initial charge ambiguous.
 When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
@@ -296,7 +300,9 @@ that recognizes tagged IDs when rolling back after the first such write.
 的增量序列，按该增量在单份日志内的出现次数区分后续记录。各副本独立计数，完整
 副本不会增加费用。截短日志中相同重置的序号可能错位。若短文件的首个累计值也对应
 其他文件中的增量，核对该起点与同一线程、轮次、毫秒内每次同值重置的先后关系。
-起点本身也是重置时，使用包含该起点的更完整日志核对。归属不明时拒绝刷新。
+比较时使用原始轮次。副本可能缺少另一份日志划分区间所用的归零记录，读取顺序
+不应影响结果。若原始轮次互相矛盾，排除该步骤。起点本身也是重置时，使用包含
+该起点的更完整日志核对。归属不明时拒绝刷新。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
 若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
 多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的

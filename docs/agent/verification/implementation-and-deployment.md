@@ -379,6 +379,19 @@ or failed closed. The wider suite passed 14,124 with the same three
 skips. Scaffold and whitespace checks passed. Native persistence remains
 for CI.
 
+Independent review blocked `b4e70a35`. A zero timestamped one
+millisecond after the nonzero snapshots could give the same step
+different local interval IDs across roots. A later copy overwrote the
+earlier assignment. Of 216 new checks, 12 failed in the initial or
+reverse order. Reset comparisons now use the underlying turn from the
+daily and enclosing exports. All 216 passed across six orders and four
+read paths. Six more import controls confirmed matching turn assignments
+and rejected contradictions. Another 6,156 skewed-clock comparisons and
+3,015 direct reads with multiple distinct zero timestamps preserved the
+exact amount or refused ambiguous suffixes. All 66 dispatch checks passed.
+The wider suite passed 14,346 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

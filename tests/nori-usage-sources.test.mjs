@@ -5644,6 +5644,40 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const skew of [-1, 0, 1]) for (const variant of ['short', 'copy', 'proven']) {
+      test('ACP reset ownership survives a different local cutoff, ' + [mode, order, skew, variant], async t => {
+        const half = cumulative(snapshot(11, 1, 0)), total = cumulative(snapshot(22, 2, 0));
+        const zero = cumulative(snapshot(0, 0, 0), new Date(Date.parse(time) + skew).toISOString());
+        const events = [half, total, zero, total];
+        const files = {
+          a: checkpointFixture(t, events),
+          b: checkpointFixture(t, variant === 'copy' ? events : events.slice(1)),
+          c: checkpointFixture(t, [total]),
+        };
+        const roots = [...order].map(key => files[key]);
+        const service = nativeService();
+        const refresh = async configs => refreshNoriUsage({ config: await read(t, configs), bounds, now, fetchImpl: service.fetchImpl });
+        const charged = () => [...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0);
+        assert.equal((await refresh([files.a, files.c])).refresh.accepted, 3);
+        assert.equal(charged(), 48);
+        service.requests.length = 0;
+        if (variant === 'short') {
+          await assert.rejects(refresh(roots), /Incomplete owned/);
+          await assert.rejects(refresh(roots.reverse()), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal(charged(), 48);
+          return;
+        }
+        const extra = Number(variant === 'proven');
+        if (extra) roots.push(checkpointFixture(t, [...events, zero, total]));
+        assert.equal((await refresh(roots)).refresh.accepted, extra);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 3 + extra);
+        assert.equal(charged(), 48 + extra * 24);
+      });
+    }
+  }
+
   for (const order of ['ab', 'ba', 'abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
     'cabd', 'cadb', 'cbad', 'cbda', 'cdab', 'cdba', 'dabc', 'dacb', 'dbac', 'dbca', 'dcab', 'dcba']) {
     for (const alternate of order.length === 2 ? [true] : [false, true]) for (const proof of ['none', 'lower', 'higher', 'both']) {
@@ -6597,6 +6631,32 @@ for (const order of [[0, 0], [1, 0], [-1], [2], [0.5], '0']) {
     data.allocations[0][2] = order;
     writeFileSync(path, JSON.stringify(data));
     await checkNative(config);
+  });
+}
+
+for (const reverse of [false, true]) for (const change of ['match', 'turn', 'step']) {
+  test('protected ACP reset ownership must agree across copies, ' + [reverse, change], async t => {
+    const zero = cumulative(snapshot(0, 0, 0), new Date(Date.parse(time) + 1).toISOString());
+    const total = cumulative(snapshot(22, 2, 0));
+    const events = [cumulative(snapshot(11, 1, 0)), total, zero, total];
+    const config = await readRoots(t, [checkpointFixture(t, events), checkpointFixture(t, events)], true);
+    const path = config.imports[1].path, data = JSON.parse(readFileSync(path));
+    const [sequence] = data.sequences;
+    const other = 'f'.repeat(64);
+    if (change === 'turn') sequence[0] = other;
+    if (change === 'step') {
+      const [[, reset]] = data.resetPairs;
+      data.endpoints.find(([id]) => id === reset)[1] = other;
+    }
+    writeFileSync(path, JSON.stringify(data));
+    if (reverse) config.imports.reverse();
+    const service = nativeService();
+    const refresh = refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+    if (change === 'match') assert.equal((await refresh).refresh.accepted, 3);
+    else {
+      await assert.rejects(refresh, /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    }
   });
 }
 

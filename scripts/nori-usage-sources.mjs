@@ -1589,9 +1589,16 @@ function rememberCheckpoint(priorKeys, legacy, current) {
 // through later advances and repeats, without using tentative aliases.
 function protectResetStarts(ranges, related) {
   const next = new Map(), reached = new Map(), pending = [], stamps = new Map();
-  for (const [step, turn, prior] of ranges.endpoints) {
+  for (const [step, key, prior] of ranges.endpoints) {
     if (ranges.origins.get(step) === step && ranges.totals.has(step) && ranges.endpointTimes.has(step)) {
-      stamps.set(step, [turn, ranges.totals.get(step), ranges.endpointTimes.get(step)].join(':'));
+      // Copies can disagree about the local cutoff. The physical
+      // transition was keyed by the underlying turn, before partitioning.
+      const turn = ranges.sequenceTurns.get(key) ?? key;
+      const stamp = [turn, ranges.totals.get(step), ranges.endpointTimes.get(step)].join(':');
+      if (ranges.uncertainResets.has(key) || (stamps.has(step) && stamps.get(step) !== stamp)) {
+        ranges.invalidSteps.add(step);
+        stamps.set(step, null);
+      } else stamps.set(step, stamp);
     }
     if (!prior) continue;
     if (!next.has(prior)) next.set(prior, new Set());
@@ -2535,15 +2542,29 @@ function timeWindow(item, start, end) {
   return Buffer.concat(blocks).toString('base64');
 }
 
+// The reset check precedes mixed-call selection. Use the same underlying
+// turns there and when assigning the selected calls to reset intervals.
+function indexSequenceTurns(ranges) {
+  const owners = new Map();
+  for (const sequences of [ranges.sequences, ranges.guards.sequences]) {
+    for (const [turn, key] of sequences) {
+      if (owners.has(key) && owners.get(key) !== turn) {
+        ranges.uncertainResets.add(key);
+        owners.set(key, null);
+      } else owners.set(key, turn);
+    }
+  }
+  return owners;
+}
+
 // A call-only root has no reset events. Assign its calls to the same
 // interval as the root with checkpoints before deduplication. Never use
 // the time comparison to merge response identities.
 function assignSequences(ranges, keys) {
   if (!ranges.sequences.length) return;
-  const intervals = new Map(), blocks = new Map(), assigned = new Map(), original = new Map();
+  const intervals = new Map(), blocks = new Map(), assigned = new Map(), original = ranges.sequenceTurns;
   const ends = new Map(), laterEnds = new Set(), cuts = new Map(ranges.resetWindows);
   for (const [turn, key, low, high, earlier, later] of ranges.sequences) {
-    original.set(key, turn);
     if (!intervals.has(turn)) intervals.set(turn, []);
     if (low !== null) intervals.get(turn).push({ low, high, key });
     if (high !== null && later === null) ends.set(key, high);
@@ -4518,6 +4539,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection, pendingMixed };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
+  ranges.sequenceTurns = indexSequenceTurns(ranges);
   const related = separateResetCopies(ranges);
   for (const { entry, turns, reconcileThread } of pendingMixed) {
     try { reconcileThread(turns); } catch { issue(entry, 'Owned Codex root unavailable'); }

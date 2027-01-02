@@ -43,6 +43,11 @@ For (11,1) → (22,2) → (11,1) → zero → (11,1), the four charges total
 uncertain. Refresh stops before POST and the ledger stays at 48.
 A continuous history proving an additional initial (22,2) permits
 exactly one more charge. Retrying skips all five.
+For (11,1) → (22,2) → zero → (22,2), moving the zero one millisecond
+earlier or later leaves 48 tokens on the ledger. Across all six orders
+of the full journal, its final snapshot and a copy missing the first
+step, an uncertain extra charge stops refresh before POST. A continuous
+journal proving another reset permits one additional 24-token charge.
 After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
@@ -94,6 +99,9 @@ day, both reporting orders retain 60 tokens across the two dates.
 (11,1) → (22,2) → (11,1) → 归零 → (11,1) 共四笔 48 个 token。加入从第二条
 开始的截短副本后，顺序有歧义，刷新不发出 POST，账本仍为 48 个。连续日志证明
 另有更早的 (22,2) 起点时只新增一笔，重试跳过全部五笔。
+(11,1) → (22,2) → 归零 → (22,2) 中，归零时间前后偏移 1 毫秒均保留 48 个 token。
+完整日志、末条副本和缺首条的副本按六种顺序读取，归属有歧义时都不发出 POST。
+连续日志能证明还有一次重置时，才允许再计 24 个 token。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。
