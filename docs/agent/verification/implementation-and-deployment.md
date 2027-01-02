@@ -34,7 +34,12 @@ passed 3,250 with no failures. The sixth review reproduced a missed reset
 when one file used a daily selection and another used its enclosing data.
 Twelve of 32 checks failed initially. All 32 and another 32 with the call
 and checkpoint dates exchanged passed after retaining the original time
-and reset intervals. The wider suite passed 3,282 with no failures. Two opt-in native
+and reset intervals. The wider suite passed 3,282 with no failures.
+The seventh review found that a reset at least 25 hours after the end of
+the day could separate a call from its checkpoint across files. Of 96
+additional cases, 24 failed before the fix. Assigning both identities in
+one pass across the daily and enclosing data passed all 128 reset cases.
+The wider suite passed 3,378 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

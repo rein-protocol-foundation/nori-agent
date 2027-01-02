@@ -237,6 +237,8 @@ For a neighbor beyond the enclosing interval, the reader compares missing
 identities and opaque time blocks without exporting the neighbor's time.
 Inside the enclosing interval, compare the originally reported call times
 against both enclosing and daily reset intervals when combining files.
+Match checkpoint identities in the same pass, even if only the enclosing
+file includes a reset at or beyond the daily lookahead.
 Distant identities can only block a write. Their counts never enter the receipt. The normal
 single-day scheduler needs no extra selections.
 

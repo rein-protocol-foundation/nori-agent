@@ -2628,20 +2628,28 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges) {
   }
 }
 
+// Resolve ownership once for all imports. A checkpoint or call may be
+// visible in the daily view while only its enclosing export saw the reset.
+// The extra tuples participate in assignment only, never in pricing.
+function alignWindowKeys(ranges, turnKeys, identities) {
+  const { guards } = ranges;
+  if (!guards.sequences.length && !ranges.sequences.length) return;
+  assignSequences({
+    ...ranges,
+    sequences: [...ranges.sequences, ...guards.sequences],
+    endpoints: [...ranges.endpoints, ...guards.endpoints],
+    callWindows: [...ranges.callWindows, ...guards.callWindows],
+    selectedTimes: new Map([...guards.selectedTimes, ...ranges.selectedTimes]),
+  }, [...turnKeys, ...guards.keys], identities);
+}
+
 function checkDistantKeys(ranges, turnKeys, identities, reject) {
-  const guards = ranges.guards;
+  const { guards } = ranges;
   if (!guards.keys.length) return;
-  // A reset in the original interval can be beyond the selected day's
-  // lookahead. Align both sides without changing the pricing inventory.
-  const selected = turnKeys.filter(([, kind, id]) =>
-    (kind === 'call' || kind === 'step') && identities.has(id)).map(tuple => [...tuple]);
-  const sequences = [...guards.sequences, ...ranges.sequences];
-  const endpoints = [...guards.endpoints, ...ranges.endpoints.map(([step, turn]) => [step, turn])];
-  assignSequences({ sequences, endpoints, selectedTimes: guards.selectedTimes,
-    contextSteps: [], checkpoints: [], callWindows: guards.callWindows, recoveryWindows: [] },
-    [...guards.keys, ...selected], identities);
   const opposite = new Set(guards.keys.map(([turn, kind]) => turn + (kind === 'call' ? 'step' : 'call')));
-  for (const [turn, kind, id] of selected) if (opposite.has(turn + kind)) reject(id);
+  for (const [turn, kind, id] of turnKeys) {
+    if (identities.has(id) && opposite.has(turn + kind)) reject(id);
+  }
 }
 
 async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys, ranges }) {
@@ -3265,12 +3273,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   for (const [legacy, rid] of ranges.narrowedAliases) {
     if (identities.has(rid)) rememberCheckpoint(priorKeys, legacy, rid);
   }
-  // One root can supply a daily view while another still has its
-  // enclosing rows. Match their timestamps against both sets of reset
-  // intervals, without copying wider time bounds into a new export.
-  const sequences = ranges.guards.sequences.length
-    ? [...ranges.sequences, ...ranges.guards.sequences] : ranges.sequences;
-  assignSequences({ ...ranges, sequences }, turnKeys, identities);
+  alignWindowKeys(ranges, turnKeys, identities);
   if (projection?.stepTimes && !projection.blocked) {
     projection.days = receiptSelections(projection.stepTimes, ranges.endpoints, turnKeys, identities);
   }

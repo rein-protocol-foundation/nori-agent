@@ -3803,18 +3803,20 @@ for (const reverse of [true, false]) {
 }
 
 for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
+  for (const reset of [2000, 25 * 3600000 - 1, 25 * 3600000, 26 * 3600000])
   for (const trigger of ['call', 'step', 'both', 'neither']) for (const input of [8, 9]) {
-    const label = 'reverse=' + reverse + ', stepFirst=' + stepFirst + ', trigger=' + trigger + ', input=' + input;
+    const label = 'reset=' + reset + ', reverse=' + reverse + ', stepFirst=' + stepFirst + ', trigger=' + trigger + ', input=' + input;
     test('narrowed and enclosing reset intervals align across files, ' + label, async t => {
       const first = calendarDayBounds({ date: '2026-11-04' });
       const last = calendarDayBounds({ date: '2026-11-06' });
       const at = ms => new Date(ms).toISOString();
       const edge = Date.parse(last.start), start = Date.parse(bounds.start);
+      const offset = reset === 2000 ? 1000 : 3600000;
       const a = checkpointFixture(t, [
-        cumulative(snapshot(8, 2, 0), at(edge - 1000)),
-        cumulative(snapshot(0, 0, 0), at(edge + 2000)),
+        cumulative(snapshot(8, 2, 0), at(edge - offset)),
+        cumulative(snapshot(0, 0, 0), at(edge + reset)),
       ]);
-      const b = checkpointFixture(t, [{ ...record('target', snapshot(input, 2, 0)), timestamp: at(edge + 1000) }]);
+      const b = checkpointFixture(t, [{ ...record('target', snapshot(input, 2, 0)), timestamp: at(edge + offset) }]);
       for (const [source, side] of [[a, 'step'], [b, 'call']]) {
         if (trigger !== side && trigger !== 'both') continue;
         codexJournal(source.codexRoots[0].root, 'other.jsonl', { thread: side, events: [
@@ -3823,7 +3825,8 @@ for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
         ] });
       }
       const roots = reverse ? [b, a] : [a, b];
-      const config = await readRoots(t, roots, true, { start: first.start, end: last.end });
+      const end = reset === 2000 ? last.end : calendarDayBounds({ date: '2026-11-07' }).end;
+      const config = await readRoots(t, roots, true, { start: first.start, end });
       const { fetchImpl, reported, requests } = nativeService();
       for (const day of stepFirst ? [bounds, last] : [last, bounds]) {
         const options = { config, bounds: day, now, fetchImpl };
