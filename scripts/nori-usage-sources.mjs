@@ -1661,17 +1661,20 @@ function protectResetStarts(ranges, related) {
 }
 
 // Following a single predecessor cannot distinguish a cycle from a
-// missing start. Check all reset edges together with the proposed joins
-// before deleting a charge. Conflicting histories can also supply two
-// predecessors for a reset, only one of which closes the cycle.
-function checkResetCycles(ranges) {
+// missing start. Two unchanged observations can point to each other's
+// starting charge even without a reset. Include the same neighboring
+// observations that can replace a step in joinSuffixes.
+function checkCheckpointCycles(ranges) {
+  const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
+  if (!ranges.resetPairs.size && !endpoints.some(([step, , prior, input, output]) =>
+    prior && !input && !output && ranges.origins.has(step))) return;
   const next = new Map(), incoming = new Map(), steps = new Map();
   function link(from, to) {
     if (!next.has(from)) next.set(from, []);
     next.get(from).push(to);
     incoming.set(to, (incoming.get(to) ?? 0) + 1);
   }
-  for (const [step, , prior] of ranges.endpoints) {
+  for (const [step, , prior] of endpoints) {
     const id = ledgerLink(step);
     steps.set(id, step);
     if (prior) link(ledgerLink(prior), id);
@@ -1694,7 +1697,14 @@ function checkResetCycles(ranges) {
       }
     }
   }
-  for (const id of incoming.keys()) if (steps.has(id)) ranges.invalidSteps.add(steps.get(id));
+  for (const id of incoming.keys()) {
+    const step = steps.get(id);
+    if (!step) continue;
+    // Keep disputed rows until their owners have been rejected. Folding
+    // both sides first can leave an empty, apparently complete receipt.
+    if (ranges.origins.get(step) !== step) ranges.origins.delete(step);
+    ranges.invalidSteps.add(step);
+  }
   for (const [first, reset] of ranges.resetPairs.values()) {
     if (incoming.has(ledgerLink(reset))) ranges.invalidSteps.add(first);
   }
@@ -1774,7 +1784,6 @@ function separateResetCopies(ranges) {
     const origin = ranges.origins.get(step), root = roots.get(prior);
     if (origin && ranges.origins.get(origin) !== origin && root && related.has(origin + root)) ranges.origins.delete(step);
   }
-  checkResetCycles(ranges);
   return related;
 }
 
@@ -4541,6 +4550,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, wire = new
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
   ranges.sequenceTurns = indexSequenceTurns(ranges);
   const related = separateResetCopies(ranges);
+  checkCheckpointCycles(ranges);
   for (const { entry, turns, reconcileThread } of pendingMixed) {
     try { reconcileThread(turns); } catch { issue(entry, 'Owned Codex root unavailable'); }
   }

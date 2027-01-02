@@ -5678,6 +5678,70 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const order of ['ab', 'ba', 'abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const skew of [-1, 1]) for (const kind of ['cycle', 'charged', 'only', 'valid']) {
+      test('ACP repeated observations cannot remove both starting charges, ' + [mode, order, skew, kind], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const total = snapshot(22, 2, 0);
+        const events = [cumulative(total), cumulative(total, at(skew)), cumulative(total, at(kind === 'valid' ? 2 : 0))];
+        if (kind !== 'only') events.push(cumulative(snapshot(33, 3, 0), at(3)));
+        const files = {
+          a: checkpointFixture(t, events),
+          b: checkpointFixture(t, events.slice(1)),
+          c: checkpointFixture(t, [events.at(-1)]),
+        };
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const roots = [...order].map(key => files[key]);
+        const charged = () => [...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0);
+        if (kind === 'valid') {
+          assert.equal((await refresh(roots)).refresh.accepted, 2);
+          assert.equal((await refresh(roots.reverse())).refresh.skipped, 2);
+          assert.equal(charged(), 36);
+          return;
+        }
+        if (kind === 'charged') assert.equal((await refresh([files.a, files.c])).refresh.accepted, 2);
+        service.requests.length = 0;
+        await assert.rejects(refresh(roots), /Incomplete owned/);
+        await assert.rejects(refresh(roots.reverse()), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal(charged(), kind === 'charged' ? 36 : 0);
+        const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, now, readNativePrices: false });
+        assert.equal(receipt.coverage.complete, false);
+        assert.deepEqual(receipt.rows, []);
+      });
+    }
+  }
+
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const midnight of [false, true]) for (const cycle of [false, true]) {
+      test('ACP repeated totals across three files require an acyclic order, ' + [mode, order, midnight, cycle], async t => {
+        const start = midnight ? Date.parse(bounds.start) : Date.parse(time);
+        const point = ms => cumulative(snapshot(22, 2, 0), new Date(start + ms).toISOString());
+        const files = {
+          a: checkpointFixture(t, [point(0), point(midnight ? -1 : 1)]),
+          b: checkpointFixture(t, [point(midnight ? -1 : 1), point(2)]),
+          c: checkpointFixture(t, [point(2), point(cycle ? 0 : 3)]),
+        };
+        codexJournal(files.a.codexRoots[0].root, 'independent.jsonl', {
+          thread: 'independent', events: [cumulative(snapshot(44, 4, 0))],
+        });
+        const service = nativeService();
+        const config = await read(t, [...order].map(key => files[key]));
+        const refresh = refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        if (cycle) {
+          await assert.rejects(refresh, /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+          assert.deepEqual(receipt.rows.map(row => row.in), [44]);
+        } else {
+          assert.equal((await refresh).refresh.accepted, 2);
+          assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 72);
+        }
+      });
+    }
+  }
+
   for (const order of ['ab', 'ba', 'abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
     'cabd', 'cadb', 'cbad', 'cbda', 'cdab', 'cdba', 'dabc', 'dacb', 'dbac', 'dbca', 'dcab', 'dcba']) {
     for (const alternate of order.length === 2 ? [true] : [false, true]) for (const proof of ['none', 'lower', 'higher', 'both']) {

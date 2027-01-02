@@ -197,7 +197,10 @@ choice between two possible copies.
 Before removing copies, check the reset links, increments and proposed
 matches together. If they form a cycle, exclude the disputed starts and
 the steps that depend on the cycle. Refuse the refresh even when each
-fragment on its own has valid counters.
+fragment on its own has valid counters. This also applies when no reset
+was observed. Repeated totals in two or more files can identify each
+other as copies. Check neighboring observations before folding any
+rows so a cycle cannot erase every candidate for the initial charge.
 An unchanged closing snapshot identifies its last advance. It cannot
 prove that an earlier increment in another file came before the reset.
 Trace the observed steps after the reset before removing any copies.
@@ -312,6 +315,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 消除前一次重置中哪条是副本的歧义。
 删除副本前，一并核对重置关系、实际增量与拟合并的副本。若这些关联构成循环，
 排除有争议的起点和依赖该循环的步骤。即使单独看每份日志的计数都有效，也要拒绝刷新。
+没有重置时也要检查循环。多份文件中的重复累计可能互相指认为副本。合并前一并核对
+邻日观察，避免所有候选首笔都被删除。
 重复末条只能指向上一次实际增量，不能证明另一文件中更早的增量发生在重置前。
 删除副本前，先沿重置后实际记录的步骤核对顺序。若两份历史各自证明的首笔不同，
 则排除两笔并拒绝刷新。

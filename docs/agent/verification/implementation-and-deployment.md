@@ -392,6 +392,20 @@ exact amount or refused ambiguous suffixes. All 66 dispatch checks passed.
 The wider suite passed 14,346 with the same three skips. Scaffold and
 whitespace checks passed. Native persistence remains for CI.
 
+Independent review blocked `d9370b8b`. Without a reset, two journals
+could identify each other's starting observations as copies and charge
+only 12 of 36 tokens. Initially 192 of 256 checks failed. Check proposed
+joins for cycles before dropping rows, including adjacent observations.
+A further 96 checks cover three files and a separate thread across
+midnight. The first run of those checks used the wall clock to read
+synthetic exports, so 36 receipt assertions saw expired files. Using the
+fixture clock for both reads and refreshes confirmed that independent
+charges remain visible. All 352 passed, along with 512 additional
+comparisons, 2,538 enumerated timestamp and suffix cases and all 66
+dispatch checks. The wider suite passed 14,698 with the same three
+skips. Scaffold and whitespace checks passed. Native persistence remains
+for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous
