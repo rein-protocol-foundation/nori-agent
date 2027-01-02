@@ -4782,22 +4782,31 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
 
   for (const field of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
     for (const zero of [false, true]) for (const layout of ['local', 'split', 'reverse']) {
-      for (const variant of ['fresh', 'retry', 'complete', 'distinct']) {
-        test('ACP subset ownership across a reset, ' + [mode, field, zero, layout, variant], async t => {
+      for (const variant of ['fresh', 'retry', 'complete', 'distinct']) for (const skew of [0, -1, 1, -2, 2]) {
+        test('ACP subset ownership across a reset, ' + [mode, field, zero, layout, variant, skew], async t => {
           const amount = field === 'reasoning_output_tokens' ? 1 : 5;
-          const at = variant === 'distinct' ? new Date(Date.parse(time) + 1).toISOString() : time;
-          const last = cumulative({ ...snapshot(11, 1), [field]: amount }, at);
-          const events = [cumulative(snapshot(11, 1)), cumulative(snapshot(22, 2)),
-            ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), last];
+          const reasoning = !skew || field === 'reasoning_output_tokens' ? undefined : 0;
+          const total = snapshot(11, 1, reasoning);
+          const at = i => new Date(Date.parse(time) + i).toISOString();
+          const distinct = variant === 'distinct';
+          const last = cumulative({ ...total, [field]: amount }, at(distinct && !skew ? 1 : 0));
+          const events = [cumulative(total, at(distinct && skew ? 3 : 0)), cumulative(snapshot(22, 2, reasoning)),
+            ...(zero ? [cumulative(snapshot(0, 0, 0))] : []),
+            ...(skew ? [cumulative(total, at(skew))] : []),
+            ...(Math.abs(skew) === 1 ? [cumulative(total)] : []), last];
           const root = checkpointFixture(t, events), service = nativeService();
           const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
-          const counts = () => [...service.reported.values()].reduce((total, row) =>
-            total.map((v, i) => v + [row.in, row.cache_read, row.cache_write, row.out, row.reasoning][i]), [0, 0, 0, 0, 0]);
-          const expected = field === 'reasoning_output_tokens' ? [33, 0, 0, 3, 1]
-            : field === 'cached_input_tokens' ? [28, 5, 0, 3, 0] : [28, 0, 5, 3, 0];
+          const check = () => {
+            const rows = [...service.reported.values()];
+            assert.equal(rows.length, 3);
+            const sum = key => rows.reduce((n, row) => n + row[key], 0);
+            assert.deepEqual(['in', 'cache_read', 'cache_write', 'out', 'reasoning'].map(sum),
+              field === 'reasoning_output_tokens' ? [33, 0, 0, 3, 1]
+                : field === 'cached_input_tokens' ? [28, 5, 0, 3, 0] : [28, 0, 5, 3, 0]);
+          };
           if (variant === 'retry') {
             assert.equal((await refresh([root])).refresh.accepted, 3);
-            assert.deepEqual(counts(), expected);
+            check();
             service.requests.length = 0;
           }
           const roots = [root], copy = variant === 'complete' ? events : [last];
@@ -4807,11 +4816,12 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
           if (variant === 'fresh' || variant === 'retry') {
             await assert.rejects(refresh(roots), /Incomplete owned/);
             assert.ok(service.requests.every(r => r.method !== 'POST'));
-            assert.equal(service.reported.size, variant === 'retry' ? 3 : 0);
+            if (variant === 'retry') check();
+            else assert.equal(service.reported.size, 0);
           } else {
             assert.equal((await refresh(roots)).refresh.accepted, 3);
             assert.equal((await refresh(roots.reverse())).refresh.skipped, 3);
-            assert.deepEqual(counts(), expected);
+            check();
           }
         });
       }

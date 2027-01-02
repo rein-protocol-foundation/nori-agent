@@ -568,7 +568,7 @@ function journalDeltas(journals) {
   for (const journal of journals) {
     // The implicit origin and an explicit all-zero baseline are equivalent.
     let previous = [0, 0], advance;
-    const occurrences = new Map();
+    const occurrences = new Map(), repeats = new Map();
     for (const item of journal) {
       const { input, output } = item.evidence;
       const primary = [input, output];
@@ -592,6 +592,16 @@ function journalDeltas(journals) {
         }
       }
       item.checkpoint = hash(JSON.stringify(transition));
+      // Within one file, identical repeats name the same preceding
+      // advance. Keep their combined evidence local to this journal.
+      if (item !== advance) {
+        const evidence = repeats.get(item.checkpoint);
+        if (!evidence) repeats.set(item.checkpoint, item.evidence);
+        else {
+          if (item.evidence.conflict || !mergeEvidence(evidence, item.evidence)) evidence.conflict = true;
+          item.evidence = evidence;
+        }
+      }
       previous = primary;
       const prior = transitions.get(item.checkpoint);
       // Keep each file's original subset evidence. A truncated copy can
@@ -2886,20 +2896,21 @@ function reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject) {
     item.observed = true;
   }
   // A file-local occurrence number cannot place a sparse copy on
-  // either side of a reset. Only complete optional counts by step
-  // when that observation can identify a single advancing endpoint.
-  const occurrences = new Map();
+  // either side of a reset. Include repeats at their own clocks, but
+  // identify their owner before splicing them into the chain below.
+  const occurrences = new Map(), supplements = [];
   for (const item of byStep.values()) {
     const at = ranges.endpointTimes.get(item.step), tag = ranges.totals.get(item.step);
-    if (at == null || !tag || !(item.input || item.output)) continue;
+    if (at == null || !tag) continue;
     const turn = ranges.sequenceTurns.get(item.turn) ?? item.turn;
     const stamp = turn + ':' + at + ':' + tag;
-    const other = occurrences.get(stamp);
-    if (!other) occurrences.set(stamp, item);
-    else {
-      if (item.supplemented) item.invalid = item.invalidEnd = true;
-      if (other.supplemented) other.invalid = other.invalidEnd = true;
-    }
+    const owner = item.input || item.output ? item.step : item.prior;
+    if (!occurrences.has(stamp)) occurrences.set(stamp, owner);
+    else if (occurrences.get(stamp) !== owner) occurrences.set(stamp, null);
+    if (item.supplemented) supplements.push([stamp, item]);
+  }
+  for (const [stamp, item] of supplements) {
+    if (!occurrences.get(stamp)) item.invalid = item.invalidEnd = true;
   }
   // A repeated snapshot can report a previously absent subset. Attach it
   // after the last increment, keeping the same successor when another
@@ -2913,6 +2924,14 @@ function reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject) {
       // charge. Keep the physical increment before splicing in repeats,
       // so a disputed copy also invalidates the row it describes.
       item.increment = prior;
+      // A repeat closes the very same endpoint. One report suffices
+      // even without a second repeat to supply the matching start.
+      // Neighboring evidence is only a constraint on this receipt.
+      const at = ranges.endpointTimes.get(item.step), start = ranges.endpointTimes.get(prior.step);
+      if (!item.invalid && at != null && start != null && selected.has(item.step) && selected.has(prior.step) &&
+          receiptDate.format(at) === receiptDate.format(start) && combine(prior.end, item.end)) {
+        item.invalid = prior.invalid = prior.invalidEnd = true;
+      }
       repeats.push(item);
       continue;
     }
@@ -3303,9 +3322,17 @@ function reconcileAdjacent(neighbors, owners, identities, reject) {
 function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, exporting, adjacent) {
   if (!ranges.boundaries.length && !joined.subsetSteps.length && !joined.boundaries.length && !joined.invalidTurns.size) return;
   const turns = new Map(), incomplete = new Set();
+  // A selected tail can have been folded into a repeat. Its counts
+  // constrain the actual increment in the joined view. The absence of
+  // a billable row for the repeat does not make it a neighboring charge.
+  const repeats = new Set();
+  for (const [step, , prior, input, output] of ranges.endpoints) {
+    if (prior && !input && !output) repeats.add('nori-usage:' + step);
+  }
   for (const [turn, kind, key] of turnKeys) {
     if (kind === 'incomplete') incomplete.add(turn);
     if (kind !== 'call' && kind !== 'step') continue;
+    if (kind === 'step' && repeats.has(key) && !identities.has(key) && !owners.has(key)) continue;
     if (!turns.has(turn)) turns.set(turn, { call: new Set(), step: new Set() });
     const id = owners.get(key) ?? key;
     turns.get(turn)[kind].add(id);

@@ -430,6 +430,18 @@ and checked completion at a distinct time. All 66 dispatch checks and
 15,562 wider tests passed with the same three skips. Scaffold and
 whitespace checks passed. Native persistence remains for CI.
 
+Independent review blocked `d47528eb`. A repeat after a reset could
+share the first charge's time and double its cache count from five to
+ten. Match repeats by time and group them by the advance they describe.
+Of 576 new cases, 240 initially failed. The first fix left 16 failures
+where a selected repeat counted as an outside charge. The baseline
+also refused the distinct-time cache control. Removing the intermediate
+repeat exposed another 432 failures in 576 checks. One same-day repeat
+now supplies the endpoint without needing another copy. All 1,152 cases,
+576 further controls with extra repeats and 66 dispatch checks passed.
+The wider suite passed 16,714 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous
