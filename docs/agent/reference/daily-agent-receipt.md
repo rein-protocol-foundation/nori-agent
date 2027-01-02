@@ -182,11 +182,24 @@ A separate neighboring call may own a neighboring step. The first valid
 checkpoint after a break restores the baseline without creating a charge.
 The `recoveryStep` and `adjacentRecoveryStep` markers distinguish this case
 so later independent deltas remain visible. The `resumed` marker identifies
-the first increment from a baseline restored before the receipt window.
-The `earlier` marker distinguishes earlier calls and steps from later ones
-by opaque ID. For independent responses on both sides of recovery, the
-reader separates the earlier evidence before checking the resumed interval.
-Repeated snapshots do not consume the baseline. Ledger IDs are unchanged. When copies reveal a contradiction
+a selected increment from a baseline restored in the preceding 25 hours.
+The `earlier` marker identifies previous calls and steps. A `continued`
+step still belongs to the restored sequence. For calls in separate roots,
+`callWindows` and `recoveryWindows` carry opaque, turn-specific hashes of
+aligned time blocks. A match places the call between recovery (inclusive)
+and the start of the selected day (exclusive) without exporting a neighboring
+timestamp. The reader checks the marker and size of each block list. For
+independent responses on both sides of recovery it excludes only evidence
+before recovery. Repeated snapshots and intervening increments preserve
+the restored baseline's scope. Ledger IDs are unchanged.
+
+The optional `priorGroups` field groups legacy IDs by neighboring turn.
+Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
+row instead of repeating the target in each pair. Each group uses canonical
+base64 for the concatenated full 32-byte IDs. Readers also accept the original
+`prior` and `checkpointKeys` entries. The scheduler's 8 MB limit still applies.
+
+When copies reveal a contradiction
 only after import, the reader checks the affected interval against linked
 calls on the selected day. A disputed endpoint cannot serve as the next
 step's baseline, even if the conflicting copy stops at that endpoint.

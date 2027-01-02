@@ -199,7 +199,15 @@ calls still constrain it. Of 96 initial cases, 36 failed. Ten of 16 cases
 with later calls and 36 of 48 cases with repeated recovery snapshots also
 failed before correction. All 160 additions passed, including missing
 recovery and conflicting current counts.
-The wider suite passed 2,035 tests. Two opt-in integrations and a Linux UID test
+Review 32 found that a pre-midnight increment consumed the recovery
+marker and that 1,900 neighboring snapshots exceeded the export limit.
+Before correction 37 of 73 initial cases failed. A timing control also
+shifted a selected response and correctly triggered the identity check.
+The revised control shifts only earlier calls. Recovery now follows the
+sequence across roots. Packing full legacy IDs keeps both 1,900-step
+fixtures below 8 MB. All 74 additions passed, including reuse of a
+pre-upgrade ledger ID and rejection of malformed groups.
+The wider suite passed 2,109 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

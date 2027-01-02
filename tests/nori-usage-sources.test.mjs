@@ -2696,3 +2696,54 @@ for (const isolated of [false, true]) for (const split of [false, true]) {
     });
   }
 }
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const bad of ['total', 'missing', 'reasoning']) for (const shifted of [false, true]) for (const valid of [false, true]) {
+    test('restored sequence begins before midnight, isolated=' + isolated + ', ' + layout + ', ' + bad +
+      ', shifted=' + shifted + ', valid=' + valid, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const first = bad === 'missing' ? { input_tokens: 11 } :
+        bad === 'reasoning' ? snapshot(11, 3, 4) : { ...snapshot(11, 3, 2), total_tokens: 15 };
+      const call = (id, counts, n) => ({ ...record(id, counts), timestamp: at(n - (shifted && n < 0 ? 0.25 : 0)) });
+      const calls = [call('old', snapshot(11, 3, 2), -4), call('middle', snapshot(6, 1, valid ? 1 : 0), -1),
+        call('current', snapshot(8, 2, 1), 1)];
+      const steps = [cumulative(first, at(-4)), cumulative(snapshot(0, 0, 0), at(-3)),
+        cumulative(snapshot(6, 1, 1), at(-1)), cumulative(snapshot(14, 3, 2), at(1))];
+      const roots = (layout === 'same' ? [[...calls, ...steps]] : [calls, steps]).map(e => checkpointFixture(t, e));
+      await checkNative(await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated),
+        valid ? [8, 0, 0, 2, 1] : undefined);
+    });
+  }
+}
+
+for (const adjacent of [true, false]) test('busy journal export fits the transport limit, adjacent=' + adjacent, async t => {
+  const prior = Date.parse(bounds.start) - (adjacent ? 2000000 : 0);
+  const events = Array.from({ length: 1900 }, (_, i) => cumulative(counters((i + 1) * 100, (i + 1) * 80, (i + 1) * 10),
+    new Date(prior + i * 1000).toISOString()));
+  for (const [i, e] of events.entries()) e.payload.info.total_token_usage.reasoning_output_tokens = i + 1;
+  const current = record('today', snapshot(8, 2, 1));
+  current.payload.turn_id = 'today';
+  const config = checkpointFixture(t, [...events, current]);
+  const imported = await journalReader(t, config, true)();
+  const body = readFileSync(imported.imports[0].path, 'utf8');
+  assert.ok(Buffer.byteLength(body) + 1 <= 8_000_000);
+  assert.doesNotMatch(body, /owned-thread|turn-1|jsonl/);
+  const value = JSON.parse(body);
+  if (adjacent) await checkNative(imported, [8, 0, 0, 2, 1]);
+  else {
+    const { fetchImpl, reported } = nativeService();
+    const old = { ...legacyShape, input_tokens: 100, output_tokens: 10, cached_input_tokens: 80, reasoning_output_tokens: 1 };
+    const stamp = new Date(prior).toISOString();
+    const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(['codex', 'owned-thread', 'turn-1', stamp, old])).digest('hex');
+    reported.set(rid, { rid, t: stamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+      in: 20, out: 10, cache_read: 80, cache_write: 0, reasoning: 1, priced: true, cost: 0.42, status: 200 });
+    const result = await collectNoriUsageSources({ config: imported, bounds, now, fetchImpl, readNativePrices: true });
+    assert.equal(result.coverage.complete, true);
+    assert.equal(result.rows.length, 1901);
+    assert.equal(result.rows.filter(row => row.rid === rid).length, 1);
+  }
+  const groups = adjacent ? value.priorGroups : value.checkpointGroups;
+  groups[0][1] += '?';
+  writeFileSync(imported.imports[0].path, JSON.stringify(value));
+  await checkNative(imported);
+});
