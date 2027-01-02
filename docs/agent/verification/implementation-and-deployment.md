@@ -22,6 +22,20 @@ of independent neighboring calls and invalid whole-file control below open.
 Use matching readers and exporters. Revert the changes together if needed,
 without rewriting the append-only ledger.
 
+Independent review blocked `bc6e7b67` on two controls. A mixed journal
+dropped a model conflict, and a repeated (22,2) snapshot could add another
+24 tokens after restart. Forty of 96 new comparisons failed initially.
+The reader now checks each checkpoint's provider and model independently
+of the billing row and retains repeated endpoints. Another 24 cases check
+the next increment and both modern and historical ledger keys. All 120
+passed. The wider suite passed 5,694 with the same three skips.
+
+A separate baseline limitation remains. With three calls of (11,1) and
+checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
+snapshots together in a separate fallback root causes an ambiguous
+multi-call allocation. Both `250729f1` and the current reader refuse
+all four read paths. This control is separate from a single final copy.
+
 Refs #68 and #228 · SA-OBS-02 · 2027-01-01 PST · Codex · [Protected ACP export](acceptance-evidence.md#narrowing-a-protected-acp-export).
 Open, offline checks only. Node 24.16.0, existing local dependencies, zsh.
 

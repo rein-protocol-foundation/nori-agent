@@ -4786,6 +4786,68 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     });
   }
 
+  for (const local of [false, true]) for (const modern of [false, true]) {
+    for (const repeat of [false, true]) for (const variant of ['match', 'model', 'provider']) {
+      test('suffix endpoint retains dimensions and zero increments, ' + [mode, local, modern, repeat, variant], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+        const events = [...calls, cumulative(usage), cumulative(total, at(1))];
+        if (repeat) events.push(cumulative(total, at(2)));
+        const roots = [checkpointFixture(t, events)];
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 2);
+        service.requests.length = 0;
+        if (!local) roots.push(checkpointFixture(t, []));
+        const root = roots.at(-1).codexRoots[0].root;
+        const file = local ? 'tail.jsonl' : 'checkpoints.jsonl';
+        codexJournal(root, file, { events: [events.at(-1)], model: variant === 'model' ? 'other-model' : 'gpt-5.4-mini' });
+        if (variant === 'provider') {
+          const path = join(root, 'sessions/2026/11/05', file);
+          writeFileSync(path, readFileSync(path, 'utf8').replace('pilot-openai', 'another-provider'));
+        }
+        if (variant === 'match') {
+          const result = await refresh();
+          assert.deepEqual([result.refresh.accepted, result.refresh.skipped], [0, 2]);
+          assert.equal(result.rows.reduce((n, r) => n + r.in + r.out, 0), 24);
+        } else {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+        assert.equal(service.reported.size, 2);
+      });
+    }
+  }
+
+  for (const modern of [false, true]) for (const first of ['long', 'suffix', 'legacy']) {
+    test('suffix starting at a repeat preserves the following step, ' + [mode, modern, first], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const repeated = cumulative(total, at(2)), last = cumulative(snapshot(33, 3, 0), at(3));
+      const calls = modern ? [0, 1, 3].map(i => ({ ...record('response-' + i, usage), timestamp: at(i) })) : [];
+      const long = checkpointFixture(t, [...calls, cumulative(usage), cumulative(total, at(1)), repeated, last]);
+      const tail = checkpointFixture(t, [repeated]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      if (first === 'long') {
+        assert.equal((await refresh([long])).refresh.accepted, 3);
+        // The modern journal already has three distinct call IDs. Only
+        // the cumulative-only case also copies the following transition.
+        if (!modern) codexJournal(tail.codexRoots[0].root, 'checkpoints.jsonl', { events: [repeated, last] });
+        const result = await refresh([tail, long]);
+        assert.equal(result.refresh.skipped, 3);
+        assert.equal(service.reported.size, 3);
+      } else {
+        if (first === 'legacy') priorStep(service, at(2), 22, 2);
+        else assert.equal((await refresh([tail])).refresh.accepted, 1);
+        service.requests.length = 0;
+        await assert.rejects(refresh([long]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      }
+    });
+  }
+
   for (const kind of ['thread', 'reset', 'suffix', 'conflict', 'complement']) {
     test('suffix copy checks endpoint evidence, ' + [kind, mode], async t => {
       const later = new Date(Date.parse(time) + 1000).toISOString();

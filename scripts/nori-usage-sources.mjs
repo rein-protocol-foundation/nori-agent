@@ -580,6 +580,16 @@ function originKey(item, step) {
   return hash(checkpointIdentity({ threadId: item.threadId, checkpoint }));
 }
 
+// A mixed journal can replace a checkpoint with its calls before the
+// other root is read. Keep the checkpoint's own dimensions independently
+// of whether it produced a row.
+function rememberOrigin(ranges, step, origin, dimensions) {
+  if (origin) ranges.origins.set(step, origin);
+  const previous = ranges.dimensions.get(step);
+  if (previous && previous !== dimensions) ranges.invalidSteps.add(step);
+  ranges.dimensions.set(step, dimensions);
+}
+
 function checkpointIdentity(item) {
   return JSON.stringify(['codex-checkpoint', item.threadId, item.checkpoint]);
 }
@@ -1115,9 +1125,9 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               : (selected ? 'invalidStep' : 'invalidAdjacentStep');
             rememberTurn(turnKeys, item, 'nori-usage:' + hash(checkpointIdentity(item)), kind);
           }
-          const closes = item.predecessor && subsets.some(({ key }) =>
-            item.previous?.[key] == null && item.total?.[key] != null);
-          if (item.usage && (closes || Object.values(item.usage).some(Boolean))) {
+          // Even an unchanged nonzero checkpoint can be the only
+          // observation in a truncated copy at this particular time.
+          if (item.usage && (item.predecessor || Object.values(item.usage).some(Boolean))) {
             // Retain links through entirely sparse steps. Only a primary
             // reset or a broken baseline breaks the cumulative sequence.
             const reset = resetsCounters(item.total, item.previous);
@@ -1128,7 +1138,13 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const target = selected ? ranges.endpoints : ranges.contextSteps;
             const step = hash(checkpointIdentity(item));
             const origin = originKey(item, step);
-            if (origin && (item.usage.input_tokens || item.usage.output_tokens)) ranges.origins.set(step, origin);
+            // Repeating a snapshot at the very same instant adds no
+            // new origin. Its predecessor already guards that identity.
+            const repeated = !item.usage.input_tokens && !item.usage.output_tokens;
+            const sameInstant = repeated && (origin === item.predecessor || origin === ranges.origins.get(item.predecessor));
+            const dimensions = hash(JSON.stringify([map[item.provider] ?? item.provider, item.model || 'Unknown model']));
+            rememberOrigin(ranges, step, sameInstant ? null : origin, dimensions);
+            if (selected && repeated && origin && !sameInstant) item.repeatOrigin = origin;
             // Daily rows already carry a time. A private or wide step
             // can fall in the hidden part of a different root's interval.
             if ((!selected || projection?.stepTimes) && !ranges.stepWindows.has(step)) {
@@ -1274,6 +1290,17 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
       }
       const mixed = new Map();
       for (const [turn, group] of turns) {
+        // Check a previously charged suffix against the selected calls
+        // or the preceding increment, even when that suffix disappeared.
+        const selectedCalls = group.calls.filter(call => call.rid).slice(0, 2);
+        for (const item of group.checkpoints) {
+          if (!item.repeatOrigin) continue;
+          const targets = selectedCalls.length ? selectedCalls.map(call => call.rid) : ['nori-usage:' + item.predecessor];
+          for (const target of targets) {
+            rememberCheckpoint(priorKeys, 'nori-usage:' + item.repeatOrigin, target);
+            for (const alias of checkpointAliases(item, ranges, target)) rememberCheckpoint(priorKeys, alias, target);
+          }
+        }
         if (!group.calls.length || !group.checkpoints.length) continue;
         // Reconcile per-call totals against each physical increment once.
         // The endpoint join below still checks all optional evidence.
@@ -1383,12 +1410,10 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
     const current = identities.get(id), copy = identities.get(alias);
     if (current) billing.set(id, alias);
     if (!tail) continue;
-    // A journal with per-call rows can own the full transition even
-    // though the fallback row itself was never selected in that file.
-    const owners = current ? [current] : [...priorKeys.get(id) ?? []].map(key => identities.get(key));
-    if (copy && (copy.evidence?.conflict || !owners.length || owners.some(owner =>
-        !owner?.row || copy.row.model !== owner.row.model || copy.row.provider !== owner.row.provider) ||
-        (current && copy.row.t !== current.row.t) ||
+    // A per-call journal may have replaced either row before the join.
+    const tag = ranges.dimensions.get(origin) ?? (copy?.row && hash(JSON.stringify([copy.row.provider, copy.row.model])));
+    if (ranges.dimensions.get(step) !== tag) ranges.invalidSteps.add(step);
+    if (copy && (copy.evidence?.conflict || (current && copy.row.t !== current.row.t) ||
         tail[3] < full[3] || tail[4] < full[4] || (tail[3] === full[3] && tail[4] === full[4]))) {
       if (current) current.disputed = true;
       copy.disputed = true;
@@ -1405,7 +1430,12 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
     replacements.set(origin, step);
   }
   if (!replacements.size) return billing;
-  const replace = id => replacements.get(id) ?? id;
+  // A later increment links to the last *nonzero* transition. The
+  // endpoint reconciler inserts repeated observations between them.
+  function replace(id) {
+    const tuple = byId.get(replacements.get(id));
+    return !tuple ? id : tuple[3] || tuple[4] ? tuple[0] : tuple[2];
+  }
   for (const tuple of endpoints) {
     const full = byId.get(replacements.get(tuple[0]));
     if (full) tuple.splice(0, 6, ...full.slice(0, 6));
@@ -2112,7 +2142,7 @@ function afterRecovery(ranges, turnKeys, identities) {
 // alone. A copy may supply the missing baseline for another copy's end.
 // Apply exact differences only to the checkpoint itself. A mixed turn
 // retains the difference as a constraint, not an inferred per-call split.
-function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, evidenceFor, reject) {
+function reconcileEndpoints({ endpoints, contextSteps, invalidSteps }, turnKeys, identities, evidenceFor, reject) {
   const joined = { reasoning: [], cached: [], writes: [], checkpoints: [], boundaries: [], subsetSteps: [], invalidTurns: new Set() };
   const selected = new Set(endpoints.map(([step]) => step));
   const byStep = new Map(), byTurn = new Map(), brokenBaselines = new Set();
@@ -2144,7 +2174,7 @@ function reconcileEndpoints({ endpoints, contextSteps }, turnKeys, identities, e
   for (const [step, turn, prior, input, output, start, end] of [...endpoints, ...contextSteps]) {
     if (!byStep.has(step)) byStep.set(step, { step, turn, prior, input, output, start: [], end: [], rid: 'nori-usage:' + step });
     const item = byStep.get(step);
-    if (turn !== item.turn || input !== item.input || output !== item.output ||
+    if (invalidSteps.has(step) || turn !== item.turn || input !== item.input || output !== item.output ||
         (prior && item.prior && prior !== item.prior)) item.invalid = true;
     item.prior ??= prior;
     if (combine(item.start, start)) item.invalid = item.invalidStart = true;
@@ -3327,11 +3357,12 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     if (value.origins !== undefined) {
       if (!Array.isArray(value.origins) || value.origins.length > MAX_ROWS) throw Error();
       const known = new Set([...(value.endpoints ?? []), ...(value.contextSteps ?? [])].map(([id]) => id));
-      for (const pair of value.origins) {
-        if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(opaque)) throw Error();
-        const [step, origin] = pair;
-        if (!known.has(step) || (ranges.origins.has(step) && ranges.origins.get(step) !== origin)) throw Error();
-        ranges.origins.set(step, origin);
+      for (const tuple of value.origins) {
+        if (!Array.isArray(tuple) || tuple.length !== 3) throw Error();
+        const [step, origin, dimensions] = tuple;
+        if (!known.delete(step) || !opaque(dimensions) || (origin !== null && !opaque(origin))) throw Error();
+        if (origin && ranges.origins.has(step) && ranges.origins.get(step) !== origin) throw Error();
+        rememberOrigin(ranges, step, origin, dimensions);
       }
     }
     const mixedSteps = new Set((value.allocations ?? []).flatMap(([steps]) => steps));
@@ -3775,7 +3806,8 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     guards: { sequences: [], endpoints: [], keys: [], callWindows: [] },
-    interval, ledgerGuards: [], origins: new Map(), stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
+    interval, ledgerGuards: [], origins: new Map(), dimensions: new Map(), invalidSteps: new Set(),
+    stepWindows: new Map(), resetWindows: [], uncertainResets: new Set(),
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], referenceTimes: new WeakMap(), referenceWindows: new WeakMap(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
@@ -3981,10 +4013,13 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
       (projected ? endpoints : contextSteps).push(tuple);
     }
     if (contextSteps.length > MAX_ROWS * 3) throw Error();
-    if (ranges.origins.size) {
+    if (ranges.dimensions.size) {
       const known = new Set([...endpoints, ...contextSteps].map(([step]) => step));
-      exportMetadata.origins = [...ranges.origins].filter(([step]) => known.has(step));
-      if (exportMetadata.origins.length > MAX_ROWS) throw Error();
+      const origins = [...ranges.dimensions].filter(([step]) =>
+        known.has(step) && (ranges.origins.has(step) || !ids.has('nori-usage:' + step)))
+        .map(([step, tag]) => [step, ranges.origins.get(step) ?? null, tag]);
+      if (origins.length > MAX_ROWS) throw Error();
+      if (origins.length) exportMetadata.origins = origins;
     }
     if (endpoints.length) exportMetadata.endpoints = endpoints;
     if (contextSteps.length) exportMetadata.contextSteps = contextSteps;

@@ -163,9 +163,11 @@ incomplete, excludes the row from known charges and stops refresh before any
 write. A broken cumulative checkpoint cannot serve as the next delta's baseline.
 
 A cumulative Codex journal can start with a copy of the last snapshot
-in a longer journal. The optional `origins` pairs link each transition
-to the ID it would have with an implicit zero baseline. A self-pair marks
-a confirmed reset. Match the thread, turn, timestamp and both primary
+in a longer journal. The optional `origins` entries carry a transition
+ID, its implicit-zero ID when applicable, and an opaque provider and
+model tag. Identical IDs mark a confirmed reset. Even a repeated
+nonzero snapshot with no new tokens can identify a truncated copy.
+Match the thread, turn, timestamp and both primary
 endpoint counts. Check provider, model and optional endpoint evidence
 before counting the longer journal's increment once. A leading zero alone
 does not establish a reset. Distinct threads and confirmed resets retain
@@ -175,7 +177,8 @@ cannot create a second charge. Check older transition and five-counter
 keys before submitting, and stop on a different amount.
 
 同一线程、轮次、时间及输入输出终值相同的累计快照，可能是长日志的末条副本。
-可选字段 `origins` 保存增量和零起点的匿名标识对，两个标识相同表示已确认重置。
+可选字段 `origins` 保存增量标识、适用时的零起点标识和供应商与模型的匿名标签。
+两个标识相同表示已确认重置。非零累计值重复出现时，即使没有新增用量，也要核对截断副本。
 核对供应商、模型及分项后只计长日志中的一次增量。开头的零值本身不能证明重置。
 独立线程和真实重置分别计量。导出保留增量标识，新账使用终值标识。重启后核对旧的
 增量键及五计数键，计数冲突时停止写入。
