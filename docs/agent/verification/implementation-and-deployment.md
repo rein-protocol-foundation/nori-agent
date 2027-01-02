@@ -452,6 +452,21 @@ repeat between the reset and the report. Those and all 66 dispatch checks
 passed. The wider suite passed 17,434 with the same three skips. Scaffold
 and whitespace checks passed. Native persistence remains for CI.
 
+Independent review blocked `fc25b82a`. A sparse two-step copy and an
+isolated final report could leave two possible owners for one subset.
+Three file orders allowed a write and three refused it. Compare all
+candidate endpoints before folding the copy and count the duplicate
+once. The 288 ambiguous cases initially failed on the first refresh or
+its reverse. All 432 new cases now pass, including explicit zeros. Another
+432 checks reversed the clock skew and used matching nonzero controls.
+All passed, as did 144 mixed-journal checks and 66 dispatch controls.
+The wider suite passed 17,866 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
+The reviewer also found that after two (11,1) calls with cumulative
+(11,1) and (22,2), retaining only the **first** snapshot can charge it
+again. This remains open on both the baseline and this branch.
+
 A separate baseline limitation remains. With three calls of (11,1) and
 checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
 snapshots together in a separate fallback root causes an ambiguous

@@ -1830,6 +1830,7 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
   const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
   const byId = new Map(endpoints.map(tuple => [tuple[0], tuple]));
   const replacements = new Map(), billing = new Map();
+  const competing = new Map();
   const beforeReset = new Set([...ranges.resetPairs.values()].map(([first]) => first));
   for (const [step, origin] of ranges.origins) {
     if (step === origin || ranges.origins.get(origin) === origin) continue;
@@ -1849,14 +1850,36 @@ function joinSuffixes(ranges, turnKeys, identities, priorKeys, conflict) {
       conflict(copy.entry);
       continue;
     }
-    if (copy) {
+    if (copy && !copy.suffix) {
       copy.disputed = true;
       copy.suffix = true;
       copy.entry.records--;
       copy.entry.duplicates++;
     }
     ranges.stepWindows.delete(origin);
-    replacements.set(origin, step);
+    const previous = replacements.get(origin);
+    if (previous) {
+      if (!competing.has(origin)) competing.set(origin, new Set([previous]));
+      competing.get(origin).add(step);
+    }
+    // Use a stable representative only for bookkeeping. A truncated
+    // observation cannot choose between different physical owners.
+    if (!previous || step < previous) replacements.set(origin, step);
+  }
+  if (competing.size) {
+    // Check every observation before rewriting the tuples, including
+    // sparse copies of the same step. A subset must not be filled on
+    // just one side of a reset according to file traversal order.
+    const disputed = new Set();
+    for (const [step, , , , , , end] of endpoints) {
+      const origin = competing.has(step) ? step : ranges.origins.get(step);
+      const candidates = competing.get(origin);
+      if (!candidates || (step !== origin && !candidates.has(step))) continue;
+      if (end.some((count, i) => count !== byId.get(origin)[6][i])) disputed.add(origin);
+    }
+    for (const origin of disputed) {
+      for (const step of competing.get(origin)) ranges.invalidSteps.add(step);
+    }
   }
   // A reset or its initial observation may have the exact same ID
   // as a standalone copy. Keep the endpoint for validation, but let the

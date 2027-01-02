@@ -4832,6 +4832,43 @@ for (const mode of ['direct', 'daily', 'wide', 'combined']) {
     }
   }
 
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const field of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+      for (const zero of [false, true]) for (const variant of ['fresh', 'retry', 'same']) {
+        test('ACP competing repeat owners cannot borrow a subset, ' + [mode, order, field, zero, variant], async t => {
+          const reasoning = field === 'reasoning_output_tokens' ? undefined : 0;
+          const half = snapshot(11, 1, reasoning), total = snapshot(22, 2, reasoning);
+          const at = new Date(Date.parse(time) + 1).toISOString();
+          const amount = variant === 'same' ? 0 : field === 'reasoning_output_tokens' ? 1 : 5;
+          if (variant === 'same') half[field] = 0;
+          const last = cumulative({ ...half, [field]: amount }, at);
+          const roots = {
+            a: checkpointFixture(t, [cumulative(half), cumulative(total),
+              ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), cumulative(half), last]),
+            b: checkpointFixture(t, [cumulative(half), variant === 'same' ? last : cumulative(half, at)]),
+            c: checkpointFixture(t, [last]),
+          };
+          const service = nativeService();
+          const refresh = async files => refreshNoriUsage({ config: await read(t, files), bounds, now, fetchImpl: service.fetchImpl });
+          if (variant === 'retry') {
+            assert.equal((await refresh([roots.a])).refresh.accepted, 3);
+            service.requests.length = 0;
+          }
+          const files = [...order].map(key => roots[key]);
+          if (variant === 'same') {
+            assert.equal((await refresh(files)).refresh.accepted, 3);
+            assert.equal((await refresh(files.reverse())).refresh.skipped, 3);
+          } else {
+            await assert.rejects(refresh(files), /Incomplete owned/);
+            await assert.rejects(refresh(files.reverse()), /Incomplete owned/);
+            assert.ok(service.requests.every(r => r.method !== 'POST'));
+            assert.equal(service.reported.size, variant === 'retry' ? 3 : 0);
+          }
+        });
+      }
+    }
+  }
+
   for (const reverse of [false, true]) for (const gap of [0, 1000]) {
     test('suffix copy preserves both equal increments, ' + [mode, reverse, gap], async t => {
       const first = cumulative(snapshot(11, 1, 0));

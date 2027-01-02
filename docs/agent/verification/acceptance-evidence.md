@@ -70,6 +70,9 @@ For a reset from 22/2 to 11/1 at the first 11/1's timestamp, copy both
 the reset step and its repeat one millisecond later. The repeat supplies
 five cache reads. Ambiguous ownership must stop the first write and any
 retry without changing the ledger. A complete copy keeps five reads.
+Omit the cache field from the two-snapshot copy and add the final report
+as a third file. All six file orders refuse the ambiguous report, including
+on reversed retries. Consistent explicit zeros allow three charges once.
 After rotation, the remaining
 tail cannot repeat a guarded charge. After appending a third or fifth
 call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
@@ -138,6 +141,8 @@ day, both reporting orders retain 60 tokens across the two dates.
 首笔为 11/1，累计从 22/2 重置为同一毫秒的 11/1。再过 1 毫秒补报 5 个缓存
 读取。若同时复制重置和补报两条，归属不明时首刷和重试都应拒绝写入，账本
 保持原样。复制完整日志仍计 5 个缓存读取。
+从末两条副本中去掉缓存字段，再用第三份文件单独提供末条补报。六种文件顺序
+及反序重试均拒绝有歧义的补报。各份记录明确报告零且一致时，三笔用量各计一次。
 混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
 11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
 两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。

@@ -196,6 +196,10 @@ that increment. A neighboring repeat only constrains the interval.
 Bind a same-day report to its increment within each file before comparing
 copies. If a shortened file would assign that report to an earlier
 increment across a reset, refuse the refresh.
+When a standalone snapshot matches several physical observations, check
+its subset counts against every candidate before folding the copy. A
+missing field and an explicit zero differ. Changing file order must not
+select which charge receives a late report.
 When a file resumes at a repeated total, trace that observation to the
 preceding increment before comparing it with later totals after a reset.
 Follow the same predecessor through any ordinary increments between
@@ -332,6 +336,8 @@ that recognizes tagged IDs when rolling back after the first such write.
 补全对应增量的分项。邻日重复快照只用于约束区间。
 先在各文件内把同日补报关联到对应增量，再核对副本。若截短文件把同一份补报
 关联到重置前的另一笔增量，拒绝刷新。
+独立快照能匹配多次观察时，合并前逐一核对各候选的分项。字段缺失与明确报告零
+含义不同，不能由文件读取顺序决定哪一笔获得补报。
 若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
 若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
 多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的
