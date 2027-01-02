@@ -218,7 +218,16 @@ steps and 7,151,637 for selected steps, including the final newline. Six
 additional controls initially grouped two steps under a single late call
 and correctly failed. With distinct turns all 12 legacy ledger cases
 rejected incompatible counts before any simulated write.
-The wider suite passed 2,171 tests. Two opt-in integrations and a Linux UID test
+Review 34 found that a bad checkpoint after the following day's zero
+reset still affected an earlier confirmed response when no further call
+was available. Eighteen of 48 controls initially failed. Both selected-day
+mixed journals also exceeded 8 MB. The zero now separates subsequent
+checkpoints independently of call availability. Compressing repeated
+validation lists reduced 1,900-step exports from 9,272,643 to 6,565,071
+bytes for a single turn and from 8,919,824 to 5,870,889 for separate
+turns. All 60 additions passed, including neighboring journals and eight
+compressed import checks. Larger exports remain subject to the byte limit.
+The wider suite passed 2,231 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll

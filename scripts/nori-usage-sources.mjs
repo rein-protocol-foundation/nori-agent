@@ -4,7 +4,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
 import { constants as fsConstants } from 'node:fs';
-import { zstdDecompressSync } from 'node:zlib';
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { open, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { resolve, join, relative, isAbsolute, dirname, basename } from 'node:path';
@@ -1089,10 +1089,10 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           group.calls = group.calls.filter(item => item.rid || Date.parse(item.t) >= group.recoveryAt);
           group.checkpoints = group.checkpoints.filter(item => item.recoveryAt === group.recoveryAt || Date.parse(item.t) >= bounds.start);
         }
-        // A valid zero checkpoint starts a new sequence. Check the
-        // selected calls without a later response owned by that sequence.
-        if (group.resetAt != null && independent && outside.some(item => Date.parse(item.t) >= group.resetAt)) {
-          group.calls = group.calls.filter(item => Date.parse(item.t) < group.resetAt);
+        // A verified zero after a selected checkpoint ends its sequence,
+        // even if the next sequence never emits a per-call record.
+        if (group.resetAt != null && ids.size) {
+          group.calls = group.calls.filter(item => Date.parse(item.t) < group.resetAt || ids.has(item.outsideRid));
           group.checkpoints = group.checkpoints.filter(item => Date.parse(item.t) < group.resetAt);
         }
         const separate = independent && group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
@@ -1205,9 +1205,15 @@ function checkLegacyConflicts(groups, turnKeys, identities, reject, checkLedger)
   return blocked;
 }
 
-function linkTurnKeys(keys, identities, priorKeys, conflict, cmo, priorGroups) {
-  const turns = new Map();
+function linkTurnKeys(keys, identities, priorKeys, conflict, cmo, priorGroups, resets) {
+  const turns = new Map(), outside = new Set();
   for (const [key, kind, rid] of keys) {
+    if (kind === 'afterReset' && resets.has(key)) outside.add(key + rid);
+  }
+  for (const [key, kind, rid] of keys) {
+    // Keep the aliases for ledger lookups. Only the validation failure
+    // belongs to the separate sequence. Never mask an in-day failure.
+    if ((kind === 'invalidAdjacentStep' || kind === 'adjacentRecoveryStep') && outside.has(key + rid)) continue;
     if (kind === 'resumed' || kind === 'earlier' || kind === 'continued' || kind === 'beforeReset' || kind === 'afterReset') continue;
     if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set(), invalidStep: new Set(), invalidAdjacentStep: new Set() });
     // A recovering checkpoint has no usable delta either. Its own end
@@ -1528,14 +1534,14 @@ function afterRecovery(ranges, turnKeys, identities) {
     if (kind === 'resumed' && selected.has(id)) resumed.add(turn);
     if (kind === 'earlier' && !identities.has(id)) earlier.add(id);
   }
-  if (!resumed.size && !ranges.resetWindows.length) return { ranges, turnKeys };
+  if (!resumed.size && !ranges.resetWindows.length) return { ranges, turnKeys, resets: new Map() };
   const windows = new Map();
   for (const [turn, id, packed] of ranges.recoveryWindows) {
     if (!selected.has(id)) continue;
     if (!windows.has(turn)) windows.set(turn, new Set());
     for (const key of packedIds(unpackKeys(packed, 54))) windows.get(turn).add(key);
   }
-  const resets = new Map(), later = new Set(), following = new Set();
+  const resets = new Map(), later = new Set();
   for (const [turn, id, packed] of ranges.resetWindows) {
     if (!selected.has(id)) continue;
     if (!resets.has(turn)) resets.set(turn, new Set());
@@ -1554,12 +1560,12 @@ function afterRecovery(ranges, turnKeys, identities) {
     if (kind !== 'call' || (!resumed.has(turn) && !resets.has(turn))) continue;
     if (identities.has(id)) current.add(turn);
     if (resumed.has(turn) && earlier.has(id)) previous.add(turn);
-    if (resets.has(turn) && later.has(id)) following.add(turn);
   }
-  const separate = turn => current.has(turn) && (previous.has(turn) || following.has(turn));
+  const separate = turn => current.has(turn) && (previous.has(turn) || resets.has(turn));
   const excluded = (turn, id) => current.has(turn) &&
-    ((previous.has(turn) && earlier.has(id)) || (following.has(turn) && later.has(id)));
+    ((previous.has(turn) && earlier.has(id)) || (resets.has(turn) && later.has(id)));
   return {
+    resets,
     turnKeys: turnKeys.filter(([turn, kind, id]) =>
       !excluded(turn, id) || (kind !== 'call' && kind !== 'step')),
     ranges: {
@@ -2282,6 +2288,43 @@ function feasibleRanges(nodes) {
   return true;
 }
 
+// A busy journal repeats opaque steps in several validation lists. Keep
+// rows, ownership, coverage and interval in the original envelope. Only
+// compress projected validation arrays, never the original journal.
+const constraintFields = new Set([
+  ...subsets.map(s => s.property), 'sharedLimits', 'checkpointRanges', 'endpoints', 'contextSteps',
+  'allocations', 'adjacent', 'boundaries', 'turnLimits', 'explicitTotals', 'callWindows',
+  'recoveryWindows', 'resetWindows', 'turnKeys', 'inclusiveInputs',
+]);
+function packConstraints(metadata) {
+  const lists = Object.fromEntries(Object.entries(metadata).filter(([key]) => constraintFields.has(key)));
+  const raw = Buffer.from(JSON.stringify(lists));
+  if (raw.length < 1024 * 1024) return;
+  if (raw.length > MAX_FILE) throw Error();
+  const packed = zstdCompressSync(raw).toString('base64');
+  if (packed.length >= raw.length) return;
+  for (const key of Object.keys(lists)) delete metadata[key];
+  metadata.packedConstraints = [raw.length, hash(raw), packed];
+}
+function unpackConstraints(value) {
+  const tuple = value.packedConstraints;
+  if (tuple === undefined) return;
+  if (!Array.isArray(tuple) || tuple.length !== 3) throw Error();
+  const [size, digest, packed] = tuple;
+  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_FILE ||
+      typeof packed !== 'string' || !packed.length || packed.length >= size) throw Error();
+  const bytes = Buffer.from(packed, 'base64');
+  if (bytes.toString('base64') !== packed) throw Error();
+  const raw = zstdDecompressSync(bytes, { maxOutputLength: size });
+  if (raw.length !== size || hash(raw) !== digest) throw Error();
+  const lists = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+  if (!lists || typeof lists !== 'object' || !Object.keys(lists).length) throw Error();
+  for (const [key, list] of Object.entries(lists)) {
+    if (!constraintFields.has(key) || Object.hasOwn(value, key) || !Array.isArray(list)) throw Error();
+    value[key] = list;
+  }
+}
+
 async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys, ranges }) {
   const entry = sourceEntry(source, 'protected-export');
   try {
@@ -2291,6 +2334,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const exported = Date.parse(value.exportedAt), interval = validateBounds(value.interval);
     if (value.schemaVersion !== 1 || value.sourceId !== source.id || !Number.isFinite(exported) || exported > now + 60_000 || now - exported > source.maxAgeHours * 3_600_000 || interval.start > bounds.start || interval.end < bounds.end || !Array.isArray(value.rows) || value.rows.length > MAX_ROWS) throw new Error('Stale or incomplete source export');
     if (!value.coverage?.complete) issue(entry, 'Exporter reported incomplete coverage');
+    unpackConstraints(value);
     // Optional version-one metadata. Old exports have no aliases. Neither
     // the ledger nor an individual exported row receives extra fields.
     const turns = value.turnKeys === undefined ? [] : value.turnKeys;
@@ -2835,7 +2879,8 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   const metadata = { comparisons, priorKeys, turnKeys, ranges };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
-  linkTurnKeys(turnKeys, identities, priorKeys, conflict, cmo, ranges.priorGroups);
+  const active = afterRecovery(ranges, turnKeys, identities);
+  linkTurnKeys(turnKeys, identities, priorKeys, conflict, cmo, ranges.priorGroups, active.resets);
   const owners = reconcileCheckpointKeys(priorKeys, identities, conflict, cmo);
   // Check the very same evidence that will be priced. Profile rows, other
   // journals and protected imports may all complete a sparse response.
@@ -2855,7 +2900,6 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
   // rebuilds them from the endpoints after it narrows the export.
-  const active = afterRecovery(ranges, turnKeys, identities);
   const joined = reconcileEndpoints(active.ranges, active.turnKeys, identities, evidenceFor, reject);
   checkAllocations(ranges.allocations, reject);
   checkBoundaries(active.ranges, joined, active.turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
@@ -3029,6 +3073,7 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   if (!idPattern.test(config.sourceId ?? '')) throw new Error('Export requires sourceId');
   const exportMetadata = {};
   const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false });
+  packConstraints(exportMetadata);
   return { schemaVersion: 1, ...exportMetadata, sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
     interval: { start: new Date(bounds.start).toISOString(), end: new Date(bounds.end).toISOString() }, ...result };
 }

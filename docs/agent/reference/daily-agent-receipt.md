@@ -194,8 +194,9 @@ before recovery. Repeated snapshots and intervening increments preserve
 the restored baseline's scope. A valid zero checkpoint on the following day
 can start an independent sequence. The `beforeReset` and `afterReset` markers
 and `resetWindows` use the same block comparison to separate later responses
-from a confirmed selected step. Calls before the reset still constrain it.
-Ledger IDs are unchanged.
+from a confirmed selected step. The reset itself separates subsequent
+checkpoints, even when no later per-call record is available. Calls before
+the reset still constrain the selected step. Ledger IDs are unchanged.
 
 The optional `priorGroups` field groups legacy IDs by neighboring turn.
 Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
@@ -207,6 +208,14 @@ disagree with the step. It stores 12-byte prefixes grouped by opaque row or turn
 ID. A hit, including a coincidental prefix match, can only block a refresh.
 Reuse still requires the full identifier and identical accounting. The scheduler's
 8 MB limit still applies.
+
+For validation lists of at least 1 MiB, the exporter uses `packedConstraints`
+if it reduces size. It contains the original byte count, a SHA-256 checksum
+and base64-encoded Zstandard data. Only the projected lists are eligible.
+Usage rows, ownership and interval remain in the original envelope. The reader
+limits decompression to the declared size (at most 64 MiB), checks the exact
+length and checksum, rejects duplicate or unexpected fields and applies the
+same checks to each decoded list as to an uncompressed export.
 
 When copies reveal a contradiction
 only after import, the reader checks the affected interval against linked

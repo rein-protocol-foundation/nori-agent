@@ -2800,3 +2800,70 @@ for (const mode of ['direct', 'isolated', 'wide']) for (const adjacent of [true,
     });
   }
 }
+
+for (const turns of ['same', 'different']) for (const adjacent of [false, true]) {
+  test('busy mixed journal, ' + turns + ' turns, adjacent=' + adjacent, async t => {
+    const start = Date.parse(bounds.start) - (adjacent ? 2000000 : 0);
+    const events = [];
+    for (let n = 1; n <= 1900; n++) {
+      const timestamp = new Date(start + n * 1000).toISOString();
+      const turn_id = turns === 'same' ? 'turn-1' : 'step-' + n;
+      const call = record('response-' + n, { ...counters(100, 80, 10), cache_write_input_tokens: 1 });
+      call.payload.turn_id = turn_id;
+      events.push({ type: 'turn_context', timestamp, payload: { turn_id } }, { ...call, timestamp },
+        cumulative({ ...counters(n * 100, n * 80, n * 10), cache_write_input_tokens: n, reasoning_output_tokens: n }, timestamp));
+    }
+    if (adjacent) {
+      const today = record('today', snapshot(8, 2, 1));
+      today.payload.turn_id = 'today';
+      events.push(today);
+    }
+    const imported = await journalReader(t, checkpointFixture(t, events), true)();
+    const body = readFileSync(imported.imports[0].path, 'utf8');
+    const value = JSON.parse(body);
+    assert.equal(value.coverage.complete, true);
+    assert.equal(value.rows.length, adjacent ? 1 : 1900);
+    assert.ok(Buffer.byteLength(body) + 1 <= 8_000_000, String(Buffer.byteLength(body)));
+    const result = await collectNoriUsageSources({ config: imported, bounds, now, readNativePrices: false });
+    assert.equal(result.coverage.complete, true);
+    assert.equal(result.rows.length, value.rows.length);
+  });
+}
+
+for (const isolated of [true, false]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const bad of ['total', 'missing', 'reasoning', 'valid']) for (const selectedBad of [false, true]) {
+    test('next-day reset with no following response, isolated=' + isolated + ', ' + layout + ', ' + bad +
+      ', selected conflict=' + selectedBad, async t => {
+      const at = n => new Date(Date.parse(bounds.end) + n * 1000).toISOString();
+      const last = bad === 'missing' ? { input_tokens: 0 } : bad === 'reasoning' ? snapshot(0, 0, 1)
+        : { ...snapshot(0, 0, 0), total_tokens: bad === 'total' ? 1 : 0 };
+      const calls = [{ ...record('a', snapshot(8, 2, 1)), timestamp: at(-1) }];
+      const steps = [cumulative(snapshot(8, 2, selectedBad ? 0 : 1), at(-1)),
+        cumulative(snapshot(0, 0, 0), at(1)), cumulative(last, at(2))];
+      const roots = (layout === 'same' ? [[...calls, ...steps]] : [calls, steps]).map(e => checkpointFixture(t, e));
+      await checkNative(await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated),
+        selectedBad ? undefined : [8, 0, 0, 2, 1]);
+    });
+  }
+}
+
+for (const kind of ['valid', 'truncated', 'digest', 'oversized', 'short bound', 'duplicate', 'rows', 'invalid constraint']) {
+  test('protected validation lists check the compressed envelope and decoded fields, ' + kind, async t => {
+    const config = await journalReader(t, checkpointFixture(t, [record('a', snapshot(8, 2, 1))]), true)();
+    const path = config.imports[0].path;
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    const lists = { turnKeys: data.turnKeys };
+    if (kind !== 'duplicate') delete data.turnKeys;
+    if (kind === 'rows') lists.rows = [];
+    if (kind === 'invalid constraint') lists.turnKeys[0][1] = 'invalid';
+    // Repeated markers compress well while still referring to the same call.
+    lists.turnKeys = Array(10).fill(lists.turnKeys[0]);
+    const raw = Buffer.from(JSON.stringify(lists));
+    const size = kind === 'oversized' ? 64 * 1024 * 1024 + 1 : raw.length - Number(kind === 'short bound');
+    const digest = kind === 'digest' ? '0'.repeat(64) : createHash('sha256').update(raw).digest('hex');
+    const bytes = zstdCompressSync(raw);
+    data.packedConstraints = [size, digest, (kind === 'truncated' ? bytes.subarray(0, -1) : bytes).toString('base64')];
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config, kind === 'valid' ? [8, 0, 0, 2, 1] : undefined);
+  });
+}
