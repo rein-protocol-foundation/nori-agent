@@ -3548,3 +3548,54 @@ test('wide and daily alternatives are exclusive and cannot be detached or modifi
     await checkNative(config);
   }
 });
+
+for (const reverse of [false, true]) for (const split of [false, true]) {
+  for (const stepFirst of [false, true]) for (const offset of [-1, 0, 1, 6 * 3600000]) {
+    const label = 'reverse=' + reverse + ', split=' + split + ', stepFirst=' + stepFirst + ', offset=' + offset;
+    test('wide selection keeps the ledger guard at the 25-hour boundary, ' + label, async t => {
+      const last = calendarDayBounds({ date: '2026-11-07' });
+      const period = { start: bounds.start, end: last.end };
+      const times = [Date.parse(bounds.end) - 1000, Date.parse(bounds.end) + 25 * 3600000 + offset];
+      const [stepTime, callTime] = (reverse ? times.reverse() : times).map(t => new Date(t).toISOString());
+      const step = cumulative(snapshot(8, 2, 0), stepTime);
+      const call = { ...record('adjacent', snapshot(8, 2, 0)), timestamp: callTime };
+      const roots = (split ? [[step], [call]] : [[step, call]]).map(events => checkpointFixture(t, events));
+      const config = await journalReader(t, await readRoots(t, roots, false), true)(period);
+      const { fetchImpl, requests, reported } = nativeService();
+      const first = stepFirst !== reverse ? bounds : last;
+      const second = first === bounds ? last : bounds;
+      const refresh = bounds => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      for (const day of [first, second]) {
+        if (day === bounds && offset >= 0) {
+          await assert.rejects(refresh(day), /refresh refused/);
+        } else if (reported.size) {
+          await assert.rejects(refresh(day), /Conflicting native reported/);
+        } else {
+          assert.equal((await refresh(day)).refresh.accepted, 1);
+        }
+      }
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    });
+  }
+}
+
+test('a turn beyond both lookup windows cannot hide an independent daily row', async t => {
+  const last = calendarDayBounds({ date: '2026-11-10' });
+  const step = cumulative(snapshot(8, 2, 0));
+  const call = { ...record('far', snapshot(8, 2, 0)), timestamp: last.start };
+  const other = record('other', snapshot(7, 1, 0));
+  other.payload.turn_id = 'other';
+  other.payload.model = 'gpt-5.4-mini';
+  const source = checkpointFixture(t, [step, other, call]);
+  const config = await journalReader(t, source, true)({ start: bounds.start, end: last.end });
+  const { fetchImpl, requests } = nativeService();
+  for (const day of [bounds, last]) {
+    const options = { config, bounds: day, now, fetchImpl };
+    const result = await collectNoriUsageSources({ ...options, readNativePrices: false });
+    assert.equal(result.coverage.complete, false);
+    assert.deepEqual(result.rows.map(row => row.in), day === bounds ? [7] : []);
+    await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+  }
+  assert.equal(requests.filter(r => r.method === 'POST').length, 0);
+});

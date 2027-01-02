@@ -1056,6 +1056,16 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
           issue(entry, 'Invalid owned Codex usage timestamp');
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
+          if (selected && projection?.turns && (item.p || (item.usage && Object.values(item.usage).some(Boolean)))) {
+            // A second owned root can hold the opposite representation.
+            const span = projection.turns.get(key) ?? { dates: new Set(), first: ms, last: ms };
+            span.dates.add(receiptDate.format(ms));
+            span.first = Math.min(span.first, ms);
+            span.last = Math.max(span.last, ms);
+            if (item.p) span.call = true;
+            else span.step = true;
+            projection.turns.set(key, span);
+          }
           if (selected) group.relevant = true;
           if (ms < bounds.end && item.usage && (item.usage.input_tokens || item.usage.output_tokens) &&
               item.recoveryAt != null && item.recoveryAt >= bounds.start - 25 * 3600000 && item.recoveryAt < bounds.start &&
@@ -1096,7 +1106,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         turns.set(key, group);
       }
       const observations = [];
-      for (const [turn, group] of turns) {
+      for (const group of turns.values()) {
         const { calls, checkpoints, recoveryAt, resumed } = group;
         if (resumed) {
           // One window per turn. Prefer a selected step, falling back to
@@ -1121,17 +1131,6 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // below, just as if it came from a separate root.
         for (const item of calls) observations.push(item);
         const selected = item => Date.parse(item.t) >= bounds.start && Date.parse(item.t) < bounds.end;
-        if (projection?.turns && group.relevant) {
-          // A second owned root may hold the opposite representation.
-          const dates = projection.turns.get(turn) ?? { calls: new Set(), steps: new Set() };
-          for (const call of calls) if (selected(call)) dates.calls.add(receiptDate.format(Date.parse(call.t)));
-          for (const step of checkpoints) {
-            if (selected(step) && step.usage && Object.values(step.usage).some(Boolean)) {
-              dates.steps.add(receiptDate.format(Date.parse(step.t)));
-            }
-          }
-          projection.turns.set(turn, dates);
-        }
         if (!calls.some(selected)) {
           // Another root may supply today's copy of a neighboring call.
           // Keep its step and all old ledger keys even when neither is
@@ -3213,6 +3212,11 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     const operation = cmo?.byRid.get(rid);
     if (operation) operation.conflict = true;
   }
+  if (projection?.unsafe?.size) {
+    // Do not restore a charge if the day cannot see all the ledger
+    // identities for this turn. Keep independent known rows visible.
+    for (const [turn, , rid] of turnKeys) if (projection.unsafe.has(turn)) reject(rid);
+  }
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
@@ -3424,17 +3428,28 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   // Filtering selected rows cannot recover a checkpoint displaced by
   // a call on a different day. Preserve the daily selection and all its
   // ledger guards together. Never concatenate it with the wider rows.
-  const days = new Set(), receiptDays = [];
-  for (const { calls, steps } of projection.turns.values()) {
-    if (!calls.size || !steps.size || (calls.size === 1 && steps.size === 1 && calls.has(steps.values().next().value))) continue;
-    for (const date of calls) days.add(date);
-    for (const date of steps) days.add(date);
+  const days = new Map(), receiptDays = [];
+  for (const [key, span] of projection.turns) {
+    if (!span.call || !span.step || span.dates.size < 2) continue;
+    for (const date of span.dates) {
+      if (!days.has(date)) {
+        if (days.size >= MAX_RECEIPT_DAYS + 2) throw Error('Too many daily checkpoint selections');
+        days.set(date, { day: receiptWindow(date), unsafe: new Set() });
+      }
+      const { day, unsafe } = days.get(date);
+      if (span.first < Date.parse(day.start) - 25 * 3600000 || span.last >= Date.parse(day.end) + 25 * 3600000) {
+        unsafe.add(key);
+      }
+    }
   }
-  for (const date of days) {
-    const day = receiptWindow(date);
+  for (const { day, unsafe } of days.values()) {
     if (Date.parse(day.start) < interval.start || Date.parse(day.end) > interval.end) continue;
     if (receiptDays.length >= MAX_RECEIPT_DAYS) throw Error('Too many daily checkpoint selections');
-    receiptDays.push(await select(day, { scans: projection.scans }));
+    const selection = await select(day, { scans: projection.scans, unsafe });
+    // Even a reset or an unlinked fragment can change the projected
+    // turn key. An unverified ledger guard must always stop the write.
+    if (unsafe.size) selection.coverage.complete = selection.coverage.readable = false;
+    receiptDays.push(selection);
   }
   if (receiptDays.length) {
     value.receiptDigest = hash(JSON.stringify([value, receiptDays]));

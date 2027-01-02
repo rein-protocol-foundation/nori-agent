@@ -228,7 +228,10 @@ can displace a checkpoint on another day of the same turn. The optional
 full calendar days, including their coverage, constraints and ledger keys.
 All selections use one scan. A failed scan or a missing primary counter
 prevents this fallback. At most 32 affected days can be projected per
-export. The normal single-day scheduler needs no extra selections.
+export. A daily selection stops refresh when a related call or step from
+the wider interval falls outside its 25-hour lookback or lookahead.
+The reader cannot safely check every ledger key in that case. The normal
+single-day scheduler needs no extra selections.
 
 After checking ownership, freshness and the enclosing interval, the reader
 checks the `receiptDigest` over the enclosing data and selections, then

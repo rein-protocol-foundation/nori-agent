@@ -10,7 +10,11 @@ git diff --check
 ```
 
 On `c40449b9`, 4 of 54 dispatch comparisons failed. After the fix all 54
-passed. The wider suite passed 3,099 with no failures. Two opt-in native
+passed. The initial wider suite passed 3,099 with no failures. Independent
+review then reproduced a second charge when the call was exactly 25 hours
+past the checkpoint day's end. Of the 32 boundary cases, 24 failed before
+the correction. All 32 and an additional unrelated-row control now pass.
+The final wider suite passed 3,132 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
