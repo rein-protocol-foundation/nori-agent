@@ -1207,7 +1207,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             const key = rememberTurn(turnKeys, item, row.rid);
             if (item.p) {
               ranges.referenceTimes.set(key, ms);
-              if (projection?.datedCalls) projection.datedCalls.set(row.rid, { threadId: item.threadId });
+              if (projection?.datedCalls) projection.datedCalls.set(key, { threadId: item.threadId });
             }
           }
           if (accept(row, entry, nativeCounters(raw, true))) entry.records++;
@@ -2643,10 +2643,9 @@ function indexCallWindows(windows) {
 // A dated call can fall in the private part of another file's reset
 // interval. Keep its block match local to the reference and out of the
 // per-call accounting evidence.
-function bindDatedWindow(ranges, key, dated) {
+function bindDatedWindow(ranges, key, observation) {
   const [turn, , id] = key;
-  if (!dated.has(id)) return;
-  const window = [turn, id, dated.get(id)];
+  const window = [turn, id, observation.packed];
   ranges.guards.callWindows.push(window);
   ranges.referenceWindows.set(key, window);
 }
@@ -2656,14 +2655,13 @@ function bindDatedWindow(ranges, key, dated) {
 // or omitted identities to reject duplicates. Never use outer counts.
 function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTimes, dated) {
   const { guards } = ranges;
-  const times = new Map();
+  const stepTimes = new Map();
   // A checkpoint can be billable only in a day selection. Its stable
   // identity still belongs to the enclosing interval's reset sequence.
   for (const view of [outer, ...receiptDays]) for (const row of view.rows) {
     const ms = Date.parse(row.t);
     if (!isUsageKey(row.rid) || !Number.isFinite(ms)) throw Error();
-    if (!times.has(row.rid)) times.set(row.rid, new Set());
-    times.get(row.rid).add(ms);
+    stepTimes.set(row.rid, ms);
   }
   // Neighbors outside the export have no timestamp or row. Compare
   // identity inventories instead of treating missing times as absent usage.
@@ -2686,42 +2684,30 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTi
     if (later !== null) unpackKeys(later, 54);
     guards.sequences.push([turn, key, low, high, earlier, later]);
   }
-  const privateWindows = new Set();
+  // Match a private daily reference to its own in-range observation.
+  // The same RID can occur on both sides of a reset, even in one file.
+  const visible = new Map();
+  for (const [key, { packed, ms }] of dated) visible.set(key[2] + packed, ms);
   const takeWindow = indexCallWindows(callWindows);
   for (const window of callWindows) {
     const [turn, id, packed] = window;
     if (!opaque(turn) || !isUsageKey(id) || unpackKeys(packed, 27).length !== 27 * 32) throw Error();
     guards.callWindows.push(window);
-    privateWindows.add(id + packed);
   }
-  // A day can see two copies of one response on opposite sides of a
-  // reset. Only the copy inside the enclosing export has a visible time.
-  // Its window appears in the day but not in the outer private inventory.
   for (const window of selected?.callWindows ?? []) {
     const [, id, packed] = window;
-    if (privateWindows.has(id + packed)) {
-      retained.add(id + packed);
-      continue;
-    }
-    if (dated.has(id) && dated.get(id) !== packed) continue;
-    // With several dated copies the RID does not identify a time.
-    // Let each private observation match its own reset blocks instead.
-    const observations = times.get(id);
-    if (observations?.size !== 1) continue;
-    const [ms] = observations;
-    if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000 &&
+    const ms = visible.get(id + packed);
+    if (ms == null) retained.add(id + packed);
+    else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000 &&
         (ms < bounds.start || ms >= bounds.end)) windowTimes.set(window, ms);
   }
-  const checked = new Set();
-  function retain(turn, kind, id) {
-    const window = kind === 'call' && takeWindow(turn, kind, id);
-    if (window || !times.has(id)) return guard(turn, kind, id, window);
-    const key = turn + kind + id;
-    if (checked.has(key)) return;
-    checked.add(key);
-    for (const ms of times.get(id)) guard(turn, kind, id, null, ms);
-  }
-  function guard(turn, kind, id, window, ms) {
+  function retain(reference) {
+    const [turn, kind, id] = reference;
+    const observation = dated.get(reference);
+    const window = !observation && kind === 'call' && takeWindow(turn, kind, id);
+    if (kind === 'call' && !observation && !window) throw Error();
+    // Checkpoint IDs include the time. Response IDs do not.
+    const ms = kind === 'step' ? stepTimes.get(id) : observation?.ms;
     if (ms == null) {
       if (!selected || retained.has(window ? id + window[2] : id)) return;
     } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
@@ -2732,15 +2718,15 @@ function retainWindowKeys(outer, receiptDays, selected, bounds, ranges, windowTi
     guards.keys.push(key);
     if (ms != null) ranges.referenceTimes.set(key, ms);
     if (window) ranges.referenceWindows.set(key, window);
-    else if (kind === 'call') bindDatedWindow(ranges, key, dated);
+    else if (observation) bindDatedWindow(ranges, key, observation);
   }
   for (const list of [endpoints, contextSteps]) for (const [step, turn, , input, output] of list) {
     if (!opaque(step) || !opaque(turn)) throw Error();
     guards.endpoints.push([step, turn]);
-    if (input || output) retain(turn, 'step', 'nori-usage:' + step);
+    if (input || output) retain([turn, 'step', 'nori-usage:' + step]);
   }
-  for (const [turn, kind, id] of turnKeys) {
-    if (kind === 'call' || kind === 'step') retain(turn, kind, id);
+  for (const key of turnKeys) {
+    if (key[1] === 'call' || key[1] === 'step') retain(key);
   }
 }
 
@@ -2807,20 +2793,25 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     if (parent !== value) unpackConstraints(parent);
     if (parent.datedCallWindows !== undefined) {
       const windows = parent.datedCallWindows;
-      if (!Array.isArray(windows) || windows.length > parent.rows.length) throw Error();
-      const ids = new Set(parent.rows.map(row => row.rid));
-      for (const [id, packed] of windows) {
-        if (!ids.has(id) || dated.has(id) || unpackKeys(packed, 27).length !== 27 * 32) throw Error();
-        dated.set(id, packed);
+      const span = validateBounds(parent.interval);
+      if (!Array.isArray(windows) || windows.length > MAX_ROWS || !Array.isArray(parent.turnKeys)) throw Error();
+      for (const tuple of windows) {
+        if (!Array.isArray(tuple) || tuple.length !== 3) throw Error();
+        const [index, packed, ms] = tuple;
+        const key = parent.turnKeys[index];
+        if (!Number.isSafeInteger(index) || !Array.isArray(key) || key[1] !== 'call' || !isUsageKey(key[2]) ||
+            dated.has(key) || !Number.isSafeInteger(ms) || ms < span.start || ms >= span.end ||
+            unpackKeys(packed, 27).length !== 27 * 32) throw Error();
+        dated.set(key, { packed, ms });
       }
     }
-    function addTurn(turn, kind, rid) {
+    function addTurn(turn, kind, rid, observation) {
       const key = [turn, kind, rid];
       turnKeys.push(key);
-      const window = (kind === 'call' || kind === 'earlier') && takeWindow(turn, kind, rid);
+      const window = !observation && (kind === 'call' || kind === 'earlier') && takeWindow(turn, kind, rid);
       if (window) ranges.referenceWindows.set(key, window);
-      else if ((kind === 'call' || kind === 'earlier') && !current.has(rid)) bindDatedWindow(ranges, key, dated);
-      const ms = window ? windowTimes.get(window) : Date.parse(exportedRows.get(rid)?.t);
+      else if (observation && !current.has(rid)) bindDatedWindow(ranges, key, observation);
+      const ms = window ? windowTimes.get(window) : observation?.ms ?? Date.parse(exportedRows.get(rid)?.t);
       if (Number.isFinite(ms)) ranges.referenceTimes.set(key, ms);
       return key;
     }
@@ -2927,18 +2918,20 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
             (earlier.has(id) ? before : after)) distant.add(id);
       }
     }
-    for (const [turn, kind, rid] of turns) {
+    for (const tuple of turns) {
+      const [turn, kind, rid] = tuple;
+      const observation = dated.get(tuple);
       if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           adjacentCalls.add(rid);
           rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }), row.model);
-          if (ms < bounds.start) addTurn(turn, 'earlier', rid);
+          if (ms < bounds.start) addTurn(turn, 'earlier', rid, observation);
         }
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
-      const key = addTurn(turn, missing ? 'incomplete' : kind, rid);
+      const key = addTurn(turn, missing ? 'incomplete' : kind, rid, observation);
       if (distant.has(rid) && (kind === 'call' || kind === 'step')) ranges.guards.keys.push(key);
     }
     if (value.legacyConflicts !== undefined) {
@@ -3653,9 +3646,14 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     } else if (checkpointKeys.length) exportMetadata.checkpointKeys = checkpointKeys;
     if (projection?.datedCalls?.size) {
       const windows = [];
-      for (const row of selected) {
-        const item = projection.datedCalls.get(row.rid);
-        if (item) windows.push([row.rid, callWindow(item, Date.parse(row.t))]);
+      // Keep one reference per observed call, including calls that
+      // reconciliation omitted from the billable rows. The position in
+      // turnKeys preserves its sequence even for repeated response IDs.
+      for (const [index, key] of turnKeys.entries()) {
+        const item = projection.datedCalls.get(key);
+        if (!item) continue;
+        const ms = ranges.referenceTimes.get(key);
+        windows.push([index, callWindow(item, ms), ms]);
       }
       if (windows.length) exportMetadata.datedCallWindows = windows;
     }

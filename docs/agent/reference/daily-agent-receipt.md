@@ -255,6 +255,11 @@ Match checkpoint identities in the same pass, even if only the enclosing
 file includes a reset at or beyond the daily lookahead. Keep each file's
 time with its own reference. Copies of one response can straddle a
 reset, so sharing one timestamp across files can hide a ledger match.
+Within a wide export, each dated call window points to one position
+in the turn inventory and includes that observation's in-range time.
+Keep the reference even when the response has no billable row. Only
+a checkpoint identity includes its time, so a response ID alone cannot
+assign a call to a reset interval. Out-of-range times stay private.
 Match anonymous windows per observation in each file, in call order.
 An earlier marker shares the following call's window. A dated copy
 outside the closed intervals cannot inherit another copy's match.

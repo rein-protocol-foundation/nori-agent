@@ -117,6 +117,14 @@ and moving interval cases passed. Fourteen controls rejected incomplete
 or conflicting observations and malformed scans. Another 72 in-memory
 cases passed with reversed copy order and six reset times. The original
 54 comparisons passed. The wider suite passed 4,247 with no failures.
+The nineteenth review found that a distant copy without a billable row
+lost its ledger check. A copy after a reset could also block a valid
+earlier charge. On `42dd6abe`, 16 of 52 cases failed. Retaining the
+time and reset assignment of each in-range observation fixed all 52.
+Another 100 in-memory cases passed with reversed event order and more
+boundary times. Invalid indices, duplicate references, out-of-range
+times and malformed blocks were rejected. All 54 original comparisons
+passed. The wider suite passed 4,299 with no failures.
 Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

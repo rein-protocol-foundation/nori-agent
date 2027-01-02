@@ -4264,9 +4264,18 @@ test('compressed wide call windows survive narrowing and reject invalid blocks',
   const small = await readRoots(t, [checkpointFixture(t, events.slice(0, 1))], true, span);
   const file = small.imports[0].path;
   const data = JSON.parse(readFileSync(file, 'utf8'));
-  data.datedCallWindows[0][1] = data.datedCallWindows[0][1].slice(0, -4);
-  writeFileSync(file, JSON.stringify(data));
-  assert.equal((await read(small)).coverage.complete, false);
+  for (const change of [
+    windows => { windows[0][1] = windows[0][1].slice(0, -4); },
+    windows => { windows[0][0] = data.turnKeys.length; },
+    windows => { windows[0][2] = Date.parse(span.end); },
+    windows => { windows[0][2] = Date.parse(span.start) - 1; },
+    windows => windows.push(windows[0]),
+  ]) {
+    const altered = structuredClone(data);
+    change(altered.datedCallWindows);
+    writeFileSync(file, JSON.stringify(altered));
+    assert.equal((await read(small)).coverage.complete, false);
+  }
 });
 
 for (const variant of ['same day', 'counts', 'model', 'total', 'missing', 'complement', 'scan']) {
@@ -4289,6 +4298,52 @@ for (const variant of ['same day', 'counts', 'model', 'total', 'missing', 'compl
       assert.equal(data.coverage.complete, false);
       assert.equal(data.receiptDays, undefined);
       await checkNative(config);
+    });
+  }
+}
+
+for (const split of [false, true]) for (const reverse of [false, true]) {
+  for (const partial of [false, true]) for (const before of [true, false]) {
+    const label = 'split=' + split + ', reverse=' + reverse + ', partial=' + partial + ', before=' + before;
+    test('a distant copy still guards a checkpoint when its day has no exported row, ' + label, async t => {
+      const far = calendarDayBounds({ date: before ? '2026-11-02' : '2026-11-08' });
+      const period = before ? { start: far.start, end: calendarDayBounds({ date: '2026-11-06' }).end }
+        : { start: calendarDayBounds({ date: '2026-11-04' }).start, end: far.end };
+      const at = (iso, hour) => new Date(Date.parse(iso) + hour * 3600000).toISOString();
+      if (partial) {
+        if (before) period.start = at(far.start, 20);
+        else period.end = at(far.start, 4);
+      }
+      const usage = snapshot(8, 2, 0);
+      const copy = timestamp => ({ ...record('same', usage), timestamp });
+      const old = copy(at(far.start, before ? 22 : 2));
+      const near = copy(before ? at(bounds.end, 1) : at(bounds.start, -1));
+      const step = cumulative(usage, before ? at(bounds.end, -1) : at(bounds.start, 1));
+      const events = before ? [old, step, near] : [near, step, old];
+      const roots = split ? [[step], events.filter(e => e !== step)] : [events];
+      const configs = (reverse ? roots.reverse() : roots).map(events => checkpointFixture(t, events));
+      const { fetchImpl, reported, requests } = nativeService();
+      const prior = checkpointFixture(t, [old]);
+      assert.equal((await refreshNoriUsage({ config: prior, bounds: far, now, fetchImpl })).refresh.accepted, 1);
+      const config = await readRoots(t, configs, true, period);
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl }), /refresh refused/);
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    });
+  }
+
+  for (const hour of [24.999, 25, 26]) for (const mode of ['direct', 'daily', 'wide']) {
+    const label = 'split=' + split + ', reverse=' + reverse + ', hour=' + hour + ', mode=' + mode;
+    test('the copy after a reset cannot guard a checkpoint before that reset, ' + label, async t => {
+      const period = { start: bounds.start, end: calendarDayBounds({ date: '2026-11-07' }).end };
+      const at = h => new Date(Date.parse(bounds.end) + h * 3600000).toISOString();
+      const usage = snapshot(8, 2, 0);
+      const copy = h => ({ ...record('same', usage), timestamp: at(h) });
+      const step = cumulative(usage, at(-1)), zero = cumulative(snapshot(0, 0, 0), at(2));
+      const roots = split ? [[step, zero], [copy(1), copy(hour)]] : [[step, copy(1), zero, copy(hour)]];
+      const configs = (reverse ? roots.reverse() : roots).map(events => checkpointFixture(t, events));
+      const config = await readRoots(t, configs, mode !== 'direct', mode === 'wide' ? period : bounds);
+      await checkNative(config, [8, 0, 0, 2, 0]);
     });
   }
 }
