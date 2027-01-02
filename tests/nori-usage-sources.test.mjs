@@ -4494,3 +4494,30 @@ for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
     }
   }
 }
+
+for (const mode of ['direct', 'daily', 'combined', 'wide', 'mixed']) for (const reverse of [false, true]) {
+  for (const offset of [-1, 0, 1, 2000]) for (const input of [4, 5]) {
+    const label = [mode, reverse, offset, input].join(', ');
+    test('a dated call in a separate export consumes capacity from recovery onward, ' + label, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const span = { start: first.start, end: bounds.end };
+      const at = ms => new Date(Date.parse(bounds.start) + ms).toISOString();
+      const a = checkpointFixture(t, [
+        cumulative({ ...snapshot(11, 3, 0), total_tokens: 15 }, at(-4000)),
+        cumulative(snapshot(0, 0, 0), at(-3000)),
+        { ...record('a', snapshot(4, 1, 0)), timestamp: at(-2000) },
+        cumulative(snapshot(8, 2, 0), at(1000)),
+      ]);
+      const b = checkpointFixture(t, [{ ...record('b', snapshot(input, 1, 0)), timestamp: at(-3000 + offset) }]);
+      const roots = reverse ? [b, a] : [a, b];
+      let config;
+      if (mode === 'mixed') {
+        const imports = [];
+        for (const root of roots) imports.push(...(await journalReader(t, root, true)(root === a ? bounds : span)).imports);
+        config = { imports };
+      } else if (mode === 'combined') config = await journalReader(t, await readRoots(t, roots, false), true)(span);
+      else config = await readRoots(t, roots, mode !== 'direct', mode === 'wide' ? span : bounds);
+      await checkNative(config, offset < 0 || input === 4 ? [8, 0, 0, 2, 0] : undefined);
+    });
+  }
+}

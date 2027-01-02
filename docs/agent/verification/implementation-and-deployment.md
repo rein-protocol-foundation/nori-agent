@@ -150,6 +150,24 @@ boundaries and opaque blocks. All 144 cases passed across six root orders,
 four read paths and matching or excessive usage. Another 960 in-memory
 checks varied the second reset and the call time. The original 54
 comparisons passed. The wider suite passed 4,635 with no failures.
+The twenty-third review found that a call from a separate wide file
+could escape the recovered checkpoint's limit. On `247db31c`, 12 of
+80 cases failed. The reader now checks the preceding call's time block
+against the recovery in the other file. All 80 passed across both file
+orders and five read paths, including the recovery instant and one
+millisecond on either side. Another 480 in-memory cases exercised zero
+and nonzero baselines at three different distances from midnight.
+All 54 original comparisons passed. The wider suite passed 4,715 with
+no failures.
+
+A separate invalid-export control still fails closed as on `c40449b9`.
+Remove the local call from the checkpoint file, leaving a bad (11,3)
+snapshot reporting 15, a zero recovery, then a valid (8,2) step on the
+next day. Put the matching call in another root before midnight. The
+invalid wide checkpoint export blocks narrowing even though a new daily
+export can use the recovered baseline. With these inputs 20 of 80
+controls still rejected valid usage, down from 26 mismatches on the
+baseline where six mixed imports also admitted excess usage.
 Two opt-in native checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

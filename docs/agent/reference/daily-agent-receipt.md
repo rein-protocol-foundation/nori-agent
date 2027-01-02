@@ -195,7 +195,11 @@ without letting one turn match a different turn's recovery window. The reader ch
 each block list. It includes a neighboring point only when it matches
 every applicable recovery window for that turn. This selects the latest
 recovery through the start of the day, excluding midnight itself. A short
-copy cannot restore older capacity. Neighboring timestamps stay private.
+copy cannot restore older capacity. When narrowing a wide export, use
+the preceding call's dated block for this same test, even if the recovery
+is in a different file. A call at the recovery instant counts toward the
+restored interval. Distant ledger keys supply no capacity. Neighboring
+timestamps stay private.
 A selected increment establishes the restored sequence even when either
 side lacks per-call records. Older steps cannot increase its capacity and
 older calls cannot consume it. The reader still checks earlier ledger IDs.

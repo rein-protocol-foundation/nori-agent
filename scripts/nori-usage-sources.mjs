@@ -2721,9 +2721,13 @@ function indexCallWindows(windows) {
 // interval. Keep its block match local to the reference and out of the
 // per-call accounting evidence.
 function bindDatedWindow(ranges, key, observation) {
-  const [turn, , id] = key;
+  const [turn, kind, id] = key;
   const window = [turn, id, observation.packed];
-  ranges.guards.callWindows.push(window);
+  // Narrowing creates one earlier marker for each preceding call in
+  // the receipt's lookback. Its time must also pass the recovery test.
+  // Distant ledger guards have no marker and cannot supply usage.
+  const windows = kind === 'earlier' ? ranges.callWindows : ranges.guards.callWindows;
+  windows.push(window);
   ranges.referenceWindows.set(key, window);
 }
 
